@@ -1,0 +1,246 @@
+# The operating system
+
+Status: design, nothing built yet.
+
+This page covers what every box does before any service runs on it: boot,
+disks, access, updates and health.
+
+## Goals
+
+- Boxes recover without anyone present.
+- The fleet grows to other machines in other homes.
+- It stays up as close to always as possible.
+- Anyone can eventually join, and a hostile box cannot harm anything beyond
+  what it was handed.
+- No rented servers and no paid services.
+
+For now only **admin boxes** are designed for. Boxes belonging to other people
+come later.
+
+The OS knows nothing about placement, failover or storage across boxes. It
+gives each box an identity and an owner, reports what the box has, and runs
+what a signed release says.
+
+## Hardware
+
+- x86_64 or ARM. Nothing in the OS is tied to one of them.
+- UEFI, Secure Boot with our own keys, TPM 2.0.
+- Wired Ethernet, needed to unlock the disks at boot.
+- At least 4 threads, 8 GB memory and a 128 GB system disk.
+- Set to power on again after a power cut.
+- A box takes its whole disk: no desktop, no dual boot.
+
+ARM counts as supported only once an ARM machine has installed, unlocked,
+updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
+
+## Build
+
+- One OS definition for every box.
+- A small facts file per box: disks, unlock, network.
+- No services in the OS.
+- Adding a box changes no code.
+
+## Disks
+
+- ZFS with its own encryption. Each pool has one encrypted root holding
+  everything, and a check fails if anything sits outside it.
+- One pool for a single disk or for matching disks (mirror or RAIDZ).
+  A fast system disk plus other disks gives a system pool and a data pool.
+- Space is shared within a pool, with some reserved so a full pool cannot stop
+  services starting or an update installing.
+- The system stays on disk between boots. It is not erased at each boot.
+- Compressed swap in memory, none on disk.
+- Encrypted copies sent off site are only trusted once restoring them has been
+  tested.
+
+Storage across boxes is a separate layer that runs on top of ZFS. It starts at
+2 data + 1 parity, kept as one setting.
+
+## Unlock
+
+Admin boxes need two halves to make the disk key:
+
+- one sealed in the box's TPM, released only under its own signed boot;
+- one held by a Cloudflare Worker, released to that TPM only when the box
+  appears to be at home, or after approval. A box marked stolen gets nothing.
+
+The Worker changes rarely and is separate from the other Workers. A running box
+checks that it could fetch its half, and raises an alert if not. The recovery
+key can open the disks without the Worker (see Recovery).
+
+The early boot gets its network address automatically, so a box that moves can
+still ask for approval.
+
+## Access
+
+- SSH on admin boxes, with a key held in the admin's laptop TPM behind a PIN,
+  and the offline spare. The admin has root.
+- Remotely, through a separate Cloudflare tunnel on each box, which no fleet
+  service can change or delete. At home, over the local network.
+- Over the network, keys only: no password login.
+- Each admin box has its own keyboard password, for repair by someone standing at
+  it. It does not work over the network.
+- The firewall blocks incoming connections by default. At home only SSH is open;
+  the tunnel connects outward. A service declares any port it needs.
+
+## Secrets
+
+- A secret is made on the box whenever possible, and never leaves it. The box's
+  identity key and the key that opens its secrets file are made in its TPM.
+- A secret sent to a box, such as its tunnel credential or keyboard password
+  hash, is encrypted to that box alone, committed to the repository and
+  delivered by a release.
+- No secret is shared between boxes.
+- The admin edits secrets with a key behind the laptop TPM PIN. The offline spare
+  can open them too.
+- The repository is public, so old ciphertext stays public. If a key that opens
+  it leaks, every secret it covered is replaced, not just the key.
+
+## Releases
+
+- Boxes pull releases from a self-hosted git, with a second source for the same
+  signed files if it is down. SSH is the last way in.
+- Admin boxes prepare a release. The admin's own device checks and signs it,
+  with the same kind of key as for SSH. The signing key is never on a box.
+- Before signing, the device shows the commit and the changes, and confirms that
+  two admin boxes built identical results.
+- The offline spare key can sign too, and boxes trust it from the start. The same
+  spare logs in over SSH and opens secrets.
+- A box refuses a release older than the one it has.
+
+## Bad releases
+
+A new release is on trial until the box proves it healthy. Otherwise the box
+returns to the previous one by itself.
+
+- The rollback timer is set before switching, and the check is still owed after
+  a reboot.
+- Healthy means: no important OS unit failed, pools healthy, network up, a
+  release can be fetched, clock correct, SSH and the tunnel up.
+- A network check counts against a release only if it passed just before the
+  switch.
+- Waiting for unlock is not a failed boot. The trial starts once the disk opens.
+- Both the new and the previous release can unlock the disk.
+- A release that failed is not tried again.
+- No update starts without room for both releases.
+- A release that never finishes booting rolls back, and a hardware watchdog
+  covers hangs where the box has one.
+- A broken service raises an alert and does not roll back the OS. Services may
+  add their own checks later.
+
+## Update order and reboots
+
+- The signed release lists the boxes, least important first.
+- A box starts only after the earlier ones have reported healthy for a while,
+  through a Cloudflare Worker. If it cannot read that, it waits.
+- A box reboots by itself only when the kernel or early boot changed, in a
+  nightly window, after confirming it can unlock again.
+- A release is not healthy until the box has booted it.
+- A box that is offline and never started the release is skipped. One that
+  started and went silent stops the rollout.
+- A release can be signed for all boxes at once, for urgent fixes.
+- Old and new releases must work side by side.
+
+## Reporting and alerts
+
+Each box sends a report signed with its TPM key to a Cloudflare Worker, which
+emails an inbox outside Commonty.
+
+| Alert          | When                                                |
+|----------------|-----------------------------------------------------|
+| Box silent     | No report for 15 minutes (it reports every 5)       |
+| Low space      | Warning at 80% full, urgent at 90%                  |
+| Disk trouble   | Errors or an unhealthy pool                         |
+| Service        | A unit fails or keeps restarting                    |
+| Update         | A rollback, or a rollout that stops                 |
+| Unlock         | Waiting at boot, or the half cannot be fetched      |
+| Remote access  | The tunnel is down                                  |
+
+One email when a problem starts, a daily reminder, and one when it clears. A
+weekly "all well" email shows the path still works. Reports carry box and unit
+names and numbers only.
+
+## Recovery
+
+Two keys are kept on paper, together, in two safe places away from the boxes:
+the **recovery key**, which opens disks, and the **offline spare**. They are
+separate so each can be replaced alone. Whoever takes both has everything.
+
+- Each box keeps its disk key, encrypted to the recovery key, on its boot
+  partition. A copy is also in the repository.
+- When the Worker cannot be reached, or a moved box cannot ask for approval, the
+  admin opens that box's copy on the laptop and types the disk key at the box.
+- The recovery key itself is never typed into a box.
+- If a box dies and its disk survives, its disk key reads it in another machine.
+- Recovery is tested when each box is installed.
+
+## Installation
+
+The old USB installer is not carried over.
+
+- One installation engine with two front ends. A command line comes first, so
+  boxes can be set up while the rest is built.
+- A graphical installer is built **last**. It should look and work as well as
+  Ubuntu's, and do everything needed on the machine: keyboard, network, disks,
+  box name, password, firmware checks with guidance, progress, and clear errors
+  with a retry. The admin still approves from the laptop.
+- The installer can set up Wi-Fi, but an admin box needs a cable to unlock until
+  Wi-Fi at boot exists.
+- Nothing is erased until every check passes and the named disks are confirmed.
+  A failed install can be run again.
+- A machine holding data is not installed over until that data is backed up
+  elsewhere and a restore has been tested.
+- An install counts as working only after succeeding from an empty disk in a VM
+  and on real hardware.
+
+The command-line flow: the admin sets the firmware by hand, boots
+the stock NixOS installer carrying the admin's SSH key, and runs one command from
+the laptop on the same network. After the key fingerprint on the box's screen is
+compared, nixos-anywhere and disko install it. The first boot sets up the Secure
+Boot keys and both unlock halves, then reboots to prove it unlocks alone.
+
+Before the self-hosted git and two admin builders exist, boxes pull from the
+second source and the laptop stands in as a builder. Signing shows when this
+exception is in use.
+
+The unlock Worker reads a signed list of boxes, so adding one does not change its
+code.
+
+## What depends on Cloudflare
+
+Unlock, remote access, rollout order and alerts. During an outage, running boxes
+keep running, but updates pause and a rebooted box stays locked until its disk
+key is typed in. Losing the account would mean doing that on each reboot until
+all four are replaced.
+
+## Carried over from the old system
+
+To be ported and trimmed rather than rewritten: the two-half unlock, the signed
+release format, the two-box build check, the update agent's rollback guard, and
+the Worker that mails.
+
+## To prove before relying on it
+
+- Whether the signed boot loader can roll back a release that never boots.
+- A release that breaks unlock itself: after a long wait the box should try the
+  previous release once. Test with the network cut before and after.
+- Automatic addressing during early boot.
+- ARM builds without an ARM builder (emulation is slow).
+- Report storage and mail fit within Cloudflare's free limits.
+- Typing a disk key at the unlock screen, in a form reasonable to enter by hand.
+- Secure Boot keys and unlock setup during an unattended first boot.
+
+## Later
+
+- Boxes belonging to other people: joining, their unlock, and no owner login.
+- Service levels: owner's boxes only, admin boxes only, any box.
+- Storage software for 2 + 1 across boxes.
+- Placement, failover and voting.
+- Network, sign-in, services, mail server, data migration, off-site backups.
+- What access automated agents have, compared with the admin.
+
+## First milestone
+
+One box definition that builds in a VM, installs from nothing, survives a reboot
+unlocked, takes a signed update and rolls back a bad one. It is installed from
+the command line.
