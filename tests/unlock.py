@@ -53,7 +53,7 @@ with subtest("until it enrols, the box opens with the install's key"):
     box.fail("test -e /run/commonty")
 
 with subtest("the admin enrols it, and the install's key is destroyed"):
-    enrol(laptop, worker, box)
+    enrol(laptop, box)
     box.fail(f"tpm2_nvreadpublic {INSTALL_KEY}")
     assert laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age") != first_copy
 
@@ -78,7 +78,7 @@ with subtest("with the service unreachable it waits, then comes up by itself"):
     unlocked_by("both halves")
 
 with subtest("marked stolen it stays shut, and only its own disk key opens it"):
-    service(worker, "/test/stolen", box="box", stolen=True)
+    admin(laptop, "stolen box")
     power_cycle()
     waits_saying(box, "the unlock service refused this box")
     box.send_console("0" * 64 + "\n")
@@ -86,14 +86,21 @@ with subtest("marked stolen it stays shut, and only its own disk key opens it"):
     box.send_console(disk_key + "\n")
     up()
     unlocked_by("typed")
-    service(worker, "/test/stolen", box="box", stolen=False)
+    assert "STOLEN" in admin(laptop, "status")
+    admin(laptop, "found box")
 
 with subtest("somewhere new it waits until approved"):
-    service(worker, "/test/move", box="box")
-    # the stand-in tells places apart by what it last saw
+    # another house: a router the box has not seen, behind another address
+    worker.succeed(
+        "ip link set eth1 address 02:00:00:00:00:99",
+        "echo 203.0.113.9 > /run/public-ip",
+    )
+    # the laptop forgets the router's old address, as it would in time
+    laptop.succeed("ip neigh flush dev eth1")
     power_cycle()
     waits_saying(box, "this box started somewhere new")
-    service(worker, "/test/approve", box="box")
+    assert "WAITING at 203.0.113.9" in admin(laptop, "status")
+    admin(laptop, "approve box")
     up()
     unlocked_by("both halves")
     box.shutdown()

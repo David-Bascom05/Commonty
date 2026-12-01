@@ -20,6 +20,11 @@
       type = lib.types.str;
       description = "Where the service keeping each box's second half of its disk key answers.";
     };
+    secretsEditors = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "The admin's age recipients, which can open every box's secrets file.";
+    };
     recoveryRecipient = lib.mkOption {
       type = lib.types.str;
       description = "The recovery key's public half (age1...): every box's disk key is kept encrypted to it.";

@@ -1,0 +1,18 @@
+{
+  "adminKeys": [
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare"
+  ],
+  "releaseKeys": [
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare"
+  ],
+  "secretsEditors": [
+    "age1tag1qvukmg8yjfl9anffekuj9aa6q8790zrsuellwyl524vmq8cwma2sx9x2kyj",
+    "age1qupzk43vcpxdqrpu8r97pcwxaepfnlehrl0eufslsh7ujq7dy3cs65m2sk"
+  ],
+  "recoveryRecipient": "age1y6fydvz3g4gs8d3k5c3nms94vejpvkfzeyg2k3lxmppnr0y75s5s59rj5l",
+  "unlockUrl": "https://commonty-os-unlock.davidsprojects7.workers.dev",
+  "releaseSources": [],
+  "releaseCaches": []
+}

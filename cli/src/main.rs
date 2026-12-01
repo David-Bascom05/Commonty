@@ -4,6 +4,7 @@ mod install;
 mod machine;
 mod secrets;
 mod ssh;
+mod unlock;
 
 use clap::{Parser, Subcommand};
 
@@ -31,6 +32,9 @@ enum Command {
     /// Who can open each box's secrets
     #[command(subcommand)]
     Secrets(secrets::Secrets),
+    /// Run the unlock service: its boxes, approvals and deployment
+    #[command(subcommand)]
+    Unlock(unlock::Unlock),
     /// Say what was built, for the admin to compare and sign
     Manifest(approve::Manifest),
     /// Check that the builds agree, show what changed, and sign a release
@@ -48,6 +52,7 @@ fn main() -> anyhow::Result<()> {
         Command::Enrol(args) => enrol::run(&args),
         Command::Recover(args) => enrol::recover(&args),
         Command::Secrets(command) => secrets::run(&command),
+        Command::Unlock(command) => unlock::run(&command),
         Command::Manifest(args) => approve::manifest(&args),
         Command::Approve(args) => approve::approve(&args),
     }

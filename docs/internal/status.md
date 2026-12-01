@@ -5,7 +5,8 @@ hardware yet.
 
 ## Proven in virtual machines
 
-With a software TPM, Secure Boot firmware and a stand-in for the unlock service:
+With a software TPM, Secure Boot firmware and the unlock service's own code run
+on an ordinary machine:
 
 - Installing from an empty disk, and unlocking unattended after enrolment.
 - Staying locked when marked stolen, somewhere new, or in another machine, and
@@ -27,7 +28,5 @@ With a software TPM, Secure Boot firmware and a stand-in for the unlock service:
 
 ## Not built yet
 
-- The unlock service on Cloudflare, including approval and the signed list of
-  boxes it reads.
 - Reports and alerts, rollout order between boxes, and the Cloudflare tunnel.
 - The graphical installer.

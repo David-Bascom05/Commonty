@@ -59,15 +59,16 @@ def first_boot(box):
     box.wait_for_unit("multi-user.target")
 
 
-def service(worker, path, **body):
-    """what the admin or a member does at the unlock service"""
-    worker.succeed(
-        f"curl -sf -X POST http://127.0.0.1:8000{path} -d {shlex.quote(json.dumps(body))}"
-    )
+SERVICE = "--url http://192.168.1.250:8000 --key /etc/admin-key --repo /tmp/fleet"
 
 
-def enrol(laptop, worker, box):
-    """`commonty enrol`, with the admin giving the unlock service the box's key"""
+def admin(laptop, order):
+    """an order to the unlock service, signed with the admin's key"""
+    return laptop.succeed(f"commonty unlock {order} {SERVICE}")
+
+
+def enrol(laptop, box):
+    """`commonty enrol`, with the admin publishing the box's key"""
     find = "ip -4 -o addr show | grep -o '192.168.1.1[0-9][0-9]'"
     address = box.wait_until_succeeds(find, timeout=120).split()[0]
     shown = box.succeed("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub").split()[1]
@@ -80,11 +81,6 @@ def enrol(laptop, worker, box):
         "test -s /tmp/fleet/boxes/box.key || test -e /tmp/enrol.done", timeout=120
     )
     laptop.succeed("test -s /tmp/fleet/boxes/box.key || { cat /tmp/enrol.log; false; }")
-    service(
-        worker,
-        "/test/key",
-        box="box",
-        key=laptop.succeed("cat /tmp/fleet/boxes/box.key"),
-    )
+    admin(laptop, "publish")
     laptop.wait_until_succeeds("test -s /tmp/enrol.done", timeout=400)
     laptop.succeed("grep -qx 0 /tmp/enrol.done || { cat /tmp/enrol.log; false; }")

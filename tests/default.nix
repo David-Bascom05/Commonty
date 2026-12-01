@@ -65,6 +65,22 @@ in
     builtins.unsafeDiscardStringContext (evaluates "aarch64-linux")
   );
 
+  # the unlock service, with signatures made by ssh-keygen itself
+  worker =
+    pkgs.runCommand "unlock-worker-test"
+      {
+        nativeBuildInputs = [
+          pkgs.openssh
+          pkgs.nodejs
+        ];
+      }
+      ''
+        cp ${../workers/unlock/worker.js} worker.js
+        cp ${../workers/unlock/worker.test.mjs} worker.test.mjs
+        HOME=$TMPDIR node --test worker.test.mjs
+        touch $out
+      '';
+
   access = vm "access" { };
   secrets = vm "secrets" { };
   install = vm "install" { helpers = [ ./lib/installed.py ]; };

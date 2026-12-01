@@ -3,6 +3,7 @@
   rustPlatform,
   makeWrapper,
   age,
+  curl,
   git,
   nixos-anywhere,
   openssh,
@@ -30,6 +31,7 @@ rustPlatform.buildRustPackage {
     wrapProgram $out/bin/commonty --prefix PATH : ${
       lib.makeBinPath [
         age
+        curl
         git
         nixos-anywhere
         openssh

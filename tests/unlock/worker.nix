@@ -1,8 +1,13 @@
-# The stand-in for the unlock service, which is also the house's router: the
-# box gets its address from here, whatever it is
+# The unlock service, run here from its own code, on a machine that is also the
+# house's router: the box gets its address from here, whatever it is
 { pkgs, ... }:
 let
-  python = pkgs.python3.withPackages (p: [ p.cryptography ]);
+  keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
+  service = pkgs.runCommand "unlock-service" { } ''
+    mkdir $out
+    cp ${../../workers/unlock/worker.js} $out/worker.js
+    cp ${../../workers/unlock/serve.mjs} $out/serve.mjs
+  '';
 in
 {
   networking = {
@@ -27,6 +32,11 @@ in
   };
   systemd.services.unlock = {
     wantedBy = [ "multi-user.target" ];
-    serviceConfig.ExecStart = "${python}/bin/python3 ${./worker.py}";
+    environment = {
+      ADMIN_KEYS = keys.snakeOilEd25519PublicKey;
+      # what Cloudflare would see as the house's address, when a test moves it
+      PUBLIC_IP = "/run/public-ip";
+    };
+    serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/serve.mjs";
   };
 }

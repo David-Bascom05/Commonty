@@ -98,7 +98,7 @@ ready(laptop, installer)
 install(laptop, installer)
 move_to(installer, box)
 first_boot(box)
-enrol(laptop, worker, box)
+enrol(laptop, box)
 
 with subtest("a signed release is tried and kept, without a restart"):
     before = boot_id()
