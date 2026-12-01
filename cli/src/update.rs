@@ -1,0 +1,203 @@
+//! What a box remembers about releases, and the decisions that need nothing
+//! but that memory
+use crate::health::Before;
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+/// A release that ran out of boot tries without ever reaching a running
+/// system may only have been waiting for the network to open its disks: it is
+/// offered this many times before it counts as failed
+const UNREACHED_LIMIT: u32 = 2;
+
+#[derive(Serialize, Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct State {
+    /// the release this box keeps
+    pub counter: u64,
+    pub trial: Option<Trial>,
+    /// releases never to be tried again
+    pub failed: Vec<u64>,
+    /// releases that went away before their system ever ran, and how often
+    unreached: BTreeMap<u64, u32>,
+    /// the trial release whose system has run
+    ran: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Trial {
+    pub counter: u64,
+    pub system: String,
+    pub previous: String,
+    /// whether it is tried by restarting into it
+    pub restart: bool,
+    pub created: u64,
+    pub before: Before,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Plan {
+    Try,
+    /// not newer than what the box keeps
+    Old,
+    Failed,
+}
+
+impl State {
+    pub fn load(dir: &Path) -> Result<Self> {
+        match fs::read(dir.join("state.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).context("state.json"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Whole or not at all, and on the disk before anything depends on it
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        let new = dir.join("state.json.new");
+        fs::write(&new, serde_json::to_vec_pretty(self)?)?;
+        fs::File::open(&new)?.sync_all()?;
+        fs::rename(&new, dir.join("state.json"))?;
+        fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    }
+
+    pub fn plan(&self, counter: u64) -> Plan {
+        if counter <= self.counter {
+            Plan::Old
+        } else if self.failed.contains(&counter) {
+            Plan::Failed
+        } else {
+            Plan::Try
+        }
+    }
+
+    pub fn kept(&mut self, trial: &Trial) {
+        self.counter = trial.counter;
+        self.trial = None;
+        self.unreached.clear();
+    }
+
+    pub fn failed(&mut self, trial: &Trial) {
+        self.failed.push(trial.counter);
+        self.trial = None;
+    }
+
+    pub fn reached(&mut self, counter: u64) {
+        self.ran = Some(counter);
+    }
+
+    /// The box is no longer on the trial's system, and did not keep it
+    pub fn gave_up(&mut self, trial: &Trial) {
+        if !trial.restart || self.ran == Some(trial.counter) {
+            return self.failed(trial);
+        }
+        let times = self.unreached.entry(trial.counter).or_default();
+        *times += 1;
+        if *times >= UNREACHED_LIMIT {
+            return self.failed(trial);
+        }
+        self.trial = None;
+    }
+}
+
+/// Whether moving to `new` needs a restart: its kernel, early boot or kernel
+/// command line differ from what this boot used
+pub fn needs_restart(booted: &Path, new: &Path) -> Result<bool> {
+    for part in ["kernel", "initrd", "kernel-modules"] {
+        if fs::canonicalize(booted.join(part))? != fs::canonicalize(new.join(part))? {
+            return Ok(true);
+        }
+    }
+    Ok(fs::read(booted.join("kernel-params"))? != fs::read(new.join("kernel-params"))?)
+}
+
+pub fn free_bytes(path: &Path) -> Result<u64> {
+    let out = Command::new("df")
+        .args(["--output=avail", "--block-size=1"])
+        .arg(path)
+        .output()
+        .context("running df")?;
+    String::from_utf8(out.stdout)?
+        .lines()
+        .nth(1)
+        .context("df said nothing")?
+        .trim()
+        .parse()
+        .context("df's number")
+}
+
+/// Is `hour` in a window written 3-5 (3:00 up to 5:00; 23-2 wraps)
+pub fn within(window: &str, hour: u64) -> Result<bool> {
+    let (from, to) = window.split_once('-').context("a window is written 3-5")?;
+    let (from, to): (u64, u64) = (from.parse()?, to.parse()?);
+    if from > 23 || to > 24 || from == to {
+        bail!("{window} is not a window of hours");
+    }
+    Ok(if from < to {
+        (from..to).contains(&hour)
+    } else {
+        hour >= from || hour < to
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::health::Network;
+
+    fn trial(counter: u64, restart: bool) -> Trial {
+        Trial {
+            counter,
+            system: "new".into(),
+            previous: "old".into(),
+            restart,
+            created: 0,
+            before: Before {
+                failed: vec![],
+                network: Network::Reached,
+            },
+        }
+    }
+
+    #[test]
+    fn never_older_and_never_a_failed_one_again() {
+        let mut s = State::default();
+        s.kept(&trial(3, false));
+        assert_eq!(s.plan(3), Plan::Old);
+        assert_eq!(s.plan(2), Plan::Old);
+        s.failed(&trial(4, false));
+        assert_eq!(s.plan(4), Plan::Failed);
+        assert_eq!(s.plan(5), Plan::Try);
+    }
+
+    #[test]
+    fn a_release_that_never_ran_gets_a_second_chance_only() {
+        let mut s = State::default();
+        s.gave_up(&trial(1, true));
+        assert_eq!(s.plan(1), Plan::Try);
+        s.gave_up(&trial(1, true));
+        assert_eq!(s.plan(1), Plan::Failed);
+    }
+
+    #[test]
+    fn one_that_ran_and_went_away_has_failed() {
+        let mut s = State::default();
+        s.reached(1);
+        s.gave_up(&trial(1, true));
+        assert_eq!(s.plan(1), Plan::Failed);
+        // and so has a switched one, which was running when it was lost
+        s.gave_up(&trial(2, false));
+        assert_eq!(s.plan(2), Plan::Failed);
+    }
+
+    #[test]
+    fn windows() {
+        assert!(within("3-5", 3).unwrap() && !within("3-5", 5).unwrap());
+        assert!(within("23-2", 0).unwrap() && !within("23-2", 12).unwrap());
+        assert!(within("5-5", 0).is_err() && within("x", 0).is_err());
+    }
+}

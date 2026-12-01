@@ -10,6 +10,11 @@
     trusted-users = [ "root" ];
   };
   nix.channel.enable = false;
+  # a box does not carry the whole of nixpkgs' source around
+  nixpkgs.flake = {
+    setFlakeRegistry = false;
+    setNixPath = false;
+  };
 
   zramSwap.enable = true;
   swapDevices = lib.mkForce [ ];

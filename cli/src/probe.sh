@@ -1,0 +1,54 @@
+# what a machine is, one "key value" a line, for cli/src/machine.rs
+set -eu
+efi() {
+  f=/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c
+  [ -r "$f" ] && od -An -tu1 -j4 -N1 "$f" | tr -d ' ' || true
+}
+echo "arch $(uname -m)"
+[ -d /sys/firmware/efi ] && echo "uefi 1"
+echo "setup-mode $(efi SetupMode)"
+echo "tpm $(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null || true)"
+echo "threads $(nproc)"
+awk '/^MemTotal:/ {print "memory " $2 * 1024}' /proc/meminfo
+
+driver() {
+  d=$(readlink -f "$1/driver/module" 2>/dev/null) && basename "$d" || true
+}
+for n in /sys/class/net/*; do
+  [ -e "$n/device" ] || continue
+  [ -e "$n/wireless" ] && continue
+  echo "wired $(basename "$n")"
+  m=$(driver "$n/device")
+  [ -z "$m" ] || echo "module $m"
+done
+# the drivers behind every disk, up to the bus it hangs from
+for b in /sys/block/*; do
+  [ -e "$b/device" ] || continue
+  d=$(readlink -f "$b/device")
+  while [ "$d" != /sys/devices ] && [ "$d" != / ]; do
+    m=$(driver "$d")
+    [ -z "$m" ] || echo "module $m"
+    d=$(dirname "$d")
+  done
+done
+
+# disks: a stable name, the size, whether it is in use, and what it calls itself
+for b in /sys/block/*; do
+  name=$(basename "$b")
+  [ -e "$b/device" ] || continue
+  [ "$(cat "$b/ro")" = 0 ] || continue
+  [ "$(cat "$b/size")" != 0 ] || continue
+  id=
+  for link in /dev/disk/by-id/*; do
+    [ "$(readlink -f "$link")" = "/dev/$name" ] || continue
+    case $(basename "$link") in
+      wwn-* | nvme-eui.*) [ -n "$id" ] || id=$link ;;
+      *) id=$link && break ;;
+    esac
+  done
+  [ -n "$id" ] || continue
+  used=0
+  if lsblk -nro MOUNTPOINTS "/dev/$name" | grep -q .; then used=1; fi
+  model=$(lsblk -dnro MODEL "/dev/$name" | head -n1)
+  echo "disk $id $(($(cat "$b/size") * 512)) $used $model"
+done

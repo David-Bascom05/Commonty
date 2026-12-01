@@ -1,11 +1,13 @@
 { inputs }:
 {
-  # one box from the fleet's settings and the box's own facts
+  # one box: the fleet's settings, and the box's own facts as the installer
+  # wrote them (boxes/<name>.json)
   mkBox =
     {
       name,
       fleet,
       facts,
+      secrets ? null,
       modules ? [ ],
     }:
     inputs.nixpkgs.lib.nixosSystem {
@@ -13,14 +15,15 @@
       modules = [
         ./os.nix
         {
+          networking.hostName = name;
+          networking.hostId = facts.hostId;
+          nixpkgs.hostPlatform = facts.system;
           commonty = {
             inherit fleet;
-          }
-          // facts.commonty;
-          networking.hostName = name;
-          nixpkgs.hostPlatform = facts.system;
+            inherit (facts) disks initrdModules;
+          };
+          commonty.secretsFile = secrets;
         }
-        (facts.module or { })
       ]
       ++ modules;
     };

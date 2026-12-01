@@ -1,0 +1,129 @@
+# Releases on the box (docs/design/os.md, Releases and Bad releases): fetch,
+# try, and keep or go back
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.commonty.update;
+  fleet = config.commonty.fleet;
+  agent = pkgs.callPackage ../../cli/package.nix { agentOnly = true; };
+  signers = pkgs.writeText "allowed-signers" (
+    lib.concatMapStrings (key: "admin namespaces=\"commonty-release\" ${key}\n") fleet.releaseKeys
+  );
+  command =
+    step:
+    lib.escapeShellArgs (
+      [
+        (lib.getExe' agent "commonty-agent")
+        "--name=${config.networking.hostName}"
+        "--signers=${signers}"
+        "--deadline=${toString cfg.deadline}"
+      ]
+      ++ map (s: "--source=${s}") fleet.releaseSources
+      ++ map (c: "--cache=${c}") fleet.releaseCaches
+      ++ lib.optional (cfg.window != null) "--window=${cfg.window}"
+      # never restart into disks that could not be opened again
+      ++ lib.optional config.commonty.unlock.enable "--before-restart=systemctl start commonty-enrol.service"
+      ++ [ step ]
+    );
+  needs = [
+    config.nix.package
+    config.systemd.package
+    config.boot.zfs.package
+    pkgs.bash
+    pkgs.coreutils
+    pkgs.curl
+    pkgs.openssh
+  ];
+in
+{
+  options.commonty.update = {
+    interval = lib.mkOption {
+      type = lib.types.str;
+      default = "5min";
+      description = "How often the box looks for a release.";
+    };
+    window = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "3-5";
+      description = "The UTC hours in which the box restarts itself for a release. null: any hour.";
+    };
+    deadline = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 600;
+      description = "Seconds a release has to become healthy before the box goes back.";
+    };
+  };
+
+  config = lib.mkIf (fleet.releaseSources != [ ]) {
+    # a new entry has two tries at booting well, then the one before it boots
+    boot.lanzaboote.bootCounting.initialTries = 2;
+
+    # an early boot that fails restarts, and so uses up a try, instead of
+    # sitting at a dead prompt
+    boot.kernelParams = [ "panic=30" ];
+    boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = "60s";
+    boot.initrd.systemd.services.commonty-initrd-failed = {
+      description = "Restart after a failed early boot";
+      wantedBy = [ "emergency.target" ];
+      unitConfig.DefaultDependencies = false;
+      serviceConfig.Type = "oneshot";
+      script = ''
+        sleep 20
+        systemctl --force reboot
+      '';
+    };
+
+    # the proof of a release that was restarted into. The boot only counts as
+    # good once this has passed.
+    systemd.services.commonty-boot-check = {
+      description = "Prove the release this box restarted into";
+      wantedBy = [ "multi-user.target" ];
+      requiredBy = [ "boot-complete.target" ];
+      before = [ "boot-complete.target" ];
+      wants = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+        "sshd.service"
+        "commonty-disk-check.service"
+      ];
+      path = needs;
+      restartIfChanged = false;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = command "boot-check";
+        TimeoutStartSec = cfg.deadline + 120;
+      };
+    };
+
+    systemd.services.commonty-update = {
+      description = "Look for a newer release and try it";
+      wants = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+        "commonty-boot-check.service"
+      ];
+      path = needs;
+      # it switches the system it is part of: never restarted by that
+      restartIfChanged = false;
+      unitConfig.X-StopOnRemoval = false;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = command "update";
+        TimeoutStartSec = "infinity";
+      };
+    };
+    systemd.timers.commonty-update = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnActiveSec = cfg.interval;
+        OnUnitActiveSec = cfg.interval;
+        RandomizedDelaySec = "30s";
+      };
+    };
+  };
+}

@@ -1,6 +1,29 @@
 { lib, ... }:
 {
   options.commonty.fleet = {
+    releaseSources = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Where releases are published: the fleet's own git first, then a second place.";
+    };
+    releaseCaches = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Binary caches the released systems come from.";
+    };
+    releaseKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "SSH public keys a release may be signed with: the admin's and the offline spare.";
+    };
+    unlockUrl = lib.mkOption {
+      type = lib.types.str;
+      description = "Where the service keeping each box's second half of its disk key answers.";
+    };
+    recoveryRecipient = lib.mkOption {
+      type = lib.types.str;
+      description = "The recovery key's public half (age1...): every box's disk key is kept encrypted to it.";
+    };
     adminKeys = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
       description = "SSH public keys that log in as admin: the laptop's TPM key and the offline spare.";

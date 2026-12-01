@@ -1,0 +1,367 @@
+//! On a box: take the newest signed release, put it on trial, and keep it only
+//! if the box is healthy under it (docs/design/os.md, Releases and Bad
+//! releases).
+//!
+//! A release that leaves the kernel and early boot alone is switched to
+//! without becoming what the box boots: a hang or restart during the trial
+//! lands on the old one. One that changes them is installed with a limited
+//! number of boot tries, and the boot loader goes back by itself when they
+//! run out.
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use commonty::health::{self, Network};
+use commonty::release::{self, Release, System};
+use commonty::update::{self, Plan, State, Trial};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const PROFILE: &str = "/nix/var/nix/profiles/system";
+
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Step,
+    /// This box's name
+    #[arg(long)]
+    name: String,
+    /// Where releases are published: <source>/release.json and .sig
+    #[arg(long = "source", required = true)]
+    sources: Vec<String>,
+    /// Binary caches the systems come from
+    #[arg(long = "cache", required = true)]
+    caches: Vec<String>,
+    /// The release keys, as `ssh-keygen -Y verify` reads them
+    #[arg(long)]
+    signers: PathBuf,
+    #[arg(long, default_value = "/var/lib/commonty/update")]
+    state: PathBuf,
+    /// Seconds a release has to become healthy
+    #[arg(long, default_value_t = 600)]
+    deadline: u64,
+    /// UTC hours in which the box may restart itself, as 3-5. Any, if unset
+    #[arg(long)]
+    window: Option<String>,
+    /// A command that must succeed before a restart: that the disks can be
+    /// opened again
+    #[arg(long)]
+    before_restart: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Step {
+    /// Look for a newer release and try it
+    Update,
+    /// At boot: if this boot is a release's trial, prove it or restart
+    BootCheck,
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    fs::create_dir_all(&cli.state)?;
+    match cli.command {
+        Step::Update => update(&cli),
+        Step::BootCheck => boot_check(&cli),
+    }
+}
+
+fn update(cli: &Cli) -> Result<()> {
+    let mut state = State::load(&cli.state)?;
+    let running = current()?;
+    if let Some(trial) = state.trial.clone() {
+        if trial.restart && running == trial.system {
+            println!("release {} is on trial from boot", trial.counter);
+            return Ok(());
+        }
+        if fs::canonicalize(PROFILE)?.to_string_lossy() == trial.system {
+            // proved and made what the box boots, then stopped before saying so
+            state.kept(&trial);
+            state.save(&cli.state)?;
+        } else {
+            // a trial nothing is running any more: the box restarted out of it
+            state.gave_up(&trial);
+            state.save(&cli.state)?;
+            go_back(&trial)?;
+        }
+    }
+
+    let Some(release) = newest(cli)? else {
+        println!("no release can be had from any source");
+        return Ok(());
+    };
+    let Some(system) = release.boxes.get(&cli.name) else {
+        println!("release {} has nothing for this box", release.counter);
+        return Ok(());
+    };
+    match state.plan(release.counter) {
+        Plan::Try => {}
+        Plan::Old => return Ok(()),
+        Plan::Failed => {
+            println!("release {} failed here before", release.counter);
+            return Ok(());
+        }
+    }
+    if system.system == running {
+        state.counter = release.counter;
+        return state.save(&cli.state);
+    }
+
+    fetch(cli, system)?;
+    let restart =
+        update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
+    if restart && !in_window(cli.window.as_deref())? {
+        println!("release {} waits for the restart window", release.counter);
+        return Ok(());
+    }
+    let before = health::Before {
+        failed: health::failed_units()?,
+        network: Network::Reached,
+    };
+    let trial = Trial {
+        counter: release.counter,
+        system: system.system.clone(),
+        previous: running.clone(),
+        restart,
+        created: release.created,
+        before,
+    };
+
+    if restart {
+        if let Some(command) = &cli.before_restart {
+            run("sh", &["-c", command])
+                .context("the disks might not open again: not restarting")?;
+        }
+        state.trial = Some(trial);
+        state.save(&cli.state)?;
+        make_default(&system.system)?;
+        println!("release {}: restarting into it", release.counter);
+        return run("systemctl", &["reboot"]);
+    }
+
+    // if this program dies in the middle, the old system comes back anyway
+    let revert = format!("{running}/bin/switch-to-configuration");
+    run(
+        "systemd-run",
+        &[
+            "--unit=commonty-revert",
+            "--collect",
+            &format!("--on-active={}s", cli.deadline + 120),
+            &revert,
+            "test",
+        ],
+    )?;
+    state.trial = Some(trial.clone());
+    state.save(&cli.state)?;
+    println!("release {}: switching to it on trial", release.counter);
+    let switched = switch(&system.system, "test");
+    let healthy = switched.and_then(|()| prove(cli, &trial));
+    match healthy {
+        Ok(()) => {
+            make_default(&system.system)?;
+            state.kept(&trial);
+            state.save(&cli.state)?;
+            run("systemctl", &["stop", "commonty-revert.timer"])?;
+            println!("release {} is kept", release.counter);
+            Ok(())
+        }
+        Err(why) => {
+            println!("release {}: {why:#}; going back", release.counter);
+            state.failed(&trial);
+            state.save(&cli.state)?;
+            switch(&running, "test")?;
+            run("systemctl", &["stop", "commonty-revert.timer"])?;
+            bail!("release {} was rolled back", release.counter)
+        }
+    }
+}
+
+fn boot_check(cli: &Cli) -> Result<()> {
+    let mut state = State::load(&cli.state)?;
+    let Some(trial) = state.trial.clone() else {
+        return Ok(());
+    };
+    if current()? != trial.system {
+        // the boot loader went back, or someone chose another entry
+        state.gave_up(&trial);
+        state.save(&cli.state)?;
+        println!(
+            "release {} did not stay: this is another system",
+            trial.counter
+        );
+        return go_back(&trial);
+    }
+    if !trial.restart {
+        return Ok(());
+    }
+    state.reached(trial.counter);
+    state.save(&cli.state)?;
+    match prove(cli, &trial) {
+        Ok(()) => {
+            state.kept(&trial);
+            state.save(&cli.state)?;
+            println!("release {} is kept", trial.counter);
+            Ok(())
+        }
+        Err(why) => {
+            println!("release {}: {why:#}; restarting", trial.counter);
+            run("systemctl", &["reboot"])?;
+            bail!("release {} did not prove itself", trial.counter)
+        }
+    }
+}
+
+/// Wait for the box to be healthy, up to the deadline
+fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(cli.deadline);
+    loop {
+        let reached = || newest(cli).map(|r| r.is_some()).unwrap_or(false);
+        match health::check(&trial.before, trial.created, reached) {
+            Ok(()) => {
+                let failed = health::newly_failed(&trial.before)?;
+                if !failed.is_empty() {
+                    println!("note: failed under this release: {}", failed.join(" "));
+                }
+                return Ok(());
+            }
+            Err(why) if Instant::now() >= until => return Err(why),
+            Err(_) => std::thread::sleep(Duration::from_secs(5)),
+        }
+    }
+}
+
+/// The newest release any source has that a release key signed
+fn newest(cli: &Cli) -> Result<Option<Release>> {
+    let mut best: Option<Release> = None;
+    for source in &cli.sources {
+        let message = cli.state.join("fetched.json");
+        let signature = cli.state.join("fetched.json.sig");
+        let got = download(&format!("{source}/release.json"), &message)
+            .and_then(|()| download(&format!("{source}/release.json.sig"), &signature))
+            .and_then(|()| release::verify(&fs::read(&message)?, &signature, &cli.signers));
+        match got {
+            Ok(r) if best.as_ref().is_none_or(|b| r.counter > b.counter) => best = Some(r),
+            Ok(_) => {}
+            Err(why) => println!("{source}: {why:#}"),
+        }
+    }
+    Ok(best)
+}
+
+fn download(url: &str, to: &Path) -> Result<()> {
+    run(
+        "curl",
+        &[
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--location",
+            "--max-time",
+            "30",
+            "--max-filesize",
+            "1000000",
+            "--output",
+            to.to_str().context("a path")?,
+            url,
+        ],
+    )
+}
+
+/// Bring the system here, and check it is bit for bit what was signed
+fn fetch(cli: &Cli, system: &System) -> Result<()> {
+    let free = update::free_bytes(Path::new("/nix/store"))?;
+    // as much again as all of it: room for it beside what runs now
+    if free < system.bytes {
+        bail!(
+            "no room: {} MB free, the release is {} MB",
+            free / 1_000_000,
+            system.bytes / 1_000_000
+        );
+    }
+    let copied = cli.caches.iter().any(|cache| {
+        run(
+            "nix",
+            &[
+                "--extra-experimental-features",
+                "nix-command",
+                "copy",
+                "--no-check-sigs",
+                "--from",
+                cache,
+                &system.system,
+            ],
+        )
+        .is_ok()
+    });
+    if !copied {
+        bail!("no cache has the whole of {}", system.system);
+    }
+    let here = release::closure(&system.system)?;
+    if here.closure != system.closure {
+        bail!("what arrived is not what was signed: refusing it");
+    }
+    // keep it from being collected while it is on trial
+    let root = cli.state.join("trial-root");
+    run(
+        "nix-store",
+        &[
+            "--add-root",
+            root.to_str().context("a path")?,
+            "--realise",
+            &system.system,
+        ],
+    )
+}
+
+fn switch(system: &str, action: &str) -> Result<()> {
+    let program = format!("{system}/bin/switch-to-configuration");
+    let status = Command::new(&program)
+        .arg(action)
+        .status()
+        .with_context(|| format!("running {program}"))?;
+    // 4: it switched, and some unit did not start. Whether that matters is
+    // for the health check
+    match status.code() {
+        Some(0 | 4) => Ok(()),
+        _ => bail!("{program} {action} failed ({status})"),
+    }
+}
+
+/// Make the old system what the box boots again, where the release had taken
+/// that place
+fn go_back(trial: &Trial) -> Result<()> {
+    let default = fs::canonicalize(PROFILE)?;
+    if default.to_string_lossy() == trial.previous {
+        return Ok(());
+    }
+    // as a new, newest entry: whichever came between has no say any more
+    make_default(&trial.previous)
+}
+
+/// What the box boots from now on
+fn make_default(system: &str) -> Result<()> {
+    run("nix-env", &["--profile", PROFILE, "--set", system])?;
+    switch(system, "boot")
+}
+
+fn current() -> Result<String> {
+    Ok(fs::canonicalize("/run/current-system")?
+        .to_string_lossy()
+        .into_owned())
+}
+
+fn in_window(window: Option<&str>) -> Result<bool> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    window.map_or(Ok(true), |w| update::within(w, (now.as_secs() / 3600) % 24))
+}
+
+fn run(program: &str, args: &[&str]) -> Result<()> {
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .with_context(|| format!("running {program}"))?;
+    if !status.success() {
+        bail!("{program} {} failed ({status})", args.join(" "));
+    }
+    Ok(())
+}

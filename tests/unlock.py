@@ -1,0 +1,97 @@
+def unlocked_by(how):
+    line = shlex.quote(f"unlock: unlocked ({how})")
+    box.wait_until_succeeds(f"journalctl -b -o cat | grep -F {line}", timeout=60)
+
+
+def power_cycle():
+    box.crash()
+    box.start(allow_reboot=True)
+
+
+def waits_saying(machine, text):
+    # searched whole: the driver's own wait reads a line a second, and falls
+    # minutes behind a booting machine
+    retry(lambda _: f"unlock: {text}" in machine.get_console_log(), 300)
+
+
+def up():
+    waits_saying(box, "unlocked (")
+    box.connect()
+    box.wait_for_unit("multi-user.target")
+
+
+worker.start()
+worker.wait_for_unit("unlock.service")
+worker.wait_for_unit("dnsmasq.service")
+ready(laptop, installer)
+
+with subtest("the install gives the pools the box's own key"):
+    install(laptop, installer)
+    first_copy = laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age")
+move_to(installer, box)
+first_boot(box)
+
+with subtest("until it enrols, the box opens with the install's key"):
+    unlocked_by("the install's key")
+    # asked again until the network is up and the service has answered
+    box.wait_until_succeeds(
+        "systemctl start commonty-enrol.service && "
+        "journalctl -u commonty-enrol -o cat | grep 'waiting for the admin'",
+        timeout=120,
+    )
+    box.succeed("test -e /boot/commonty/unlock/bootstrap.priv")
+    box.fail("test -e /run/commonty")
+
+with subtest("the admin enrols it, and the install's key is destroyed"):
+    enrol(laptop, worker, box)
+    box.fail("test -e /boot/commonty/unlock/bootstrap.priv")
+    assert laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age") != first_copy
+
+laptop.succeed(f"cp {nix['recoveryKey']} /tmp/recovery-key")
+disk_key = laptop.succeed(
+    "commonty recover /tmp/fleet/recovery/box.age -i /tmp/recovery-key"
+).strip()
+
+with subtest("at home it restarts by itself, from both halves"):
+    box.shutdown()
+    box.start(allow_reboot=True)
+    up()
+    unlocked_by("both halves")
+    box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
+
+with subtest("with the service unreachable it waits, then comes up by itself"):
+    worker.succeed("systemctl kill -s STOP unlock.service")
+    power_cycle()
+    waits_saying(box, "the unlock service cannot be reached")
+    worker.succeed("systemctl kill -s CONT unlock.service")
+    up()
+    unlocked_by("both halves")
+
+with subtest("marked stolen it stays shut, and only its own disk key opens it"):
+    service(worker, "/test/stolen", box="box", stolen=True)
+    power_cycle()
+    waits_saying(box, "the unlock service refused this box")
+    box.send_console("0" * 64 + "\n")
+    waits_saying(box, "that is not this box's disk key")
+    box.send_console(disk_key + "\n")
+    up()
+    unlocked_by("typed")
+    service(worker, "/test/stolen", box="box", stolen=False)
+
+with subtest("somewhere new it waits until approved"):
+    service(worker, "/test/move", box="box")
+    # the stand-in tells places apart by what it last saw
+    power_cycle()
+    waits_saying(box, "this box started somewhere new")
+    service(worker, "/test/approve", box="box")
+    up()
+    unlocked_by("both halves")
+    box.shutdown()
+
+with subtest("the disks in another machine open for nobody"):
+    for name in ["empty0.qcow2", "empty1.qcow2"]:
+        shutil.copy(box.state_dir / name, thief.state_dir / name)
+    thief.start(allow_reboot=True)
+    waits_saying(thief, "the TPM will not sign under this boot")
+    assert "unlock: unlocked" not in thief.get_console_log()
+    thief.crash()

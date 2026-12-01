@@ -1,0 +1,84 @@
+# On the running box. While the install's key is still there: make the TPM's
+# signing key and half under this signed boot, give the unlock service the
+# other half, move the pools to the key the two make, and destroy the
+# install's. Safe to stop anywhere and run again. Afterwards: check in, so the
+# service knows where home is and the box knows it can still unlock.
+#
+# From the wrapper: BOX, URL, RECOVERY, POOLS.
+read -r -a pools <<<"$POOLS"
+dir=/boot/commonty/unlock
+
+if [ ! -e "$dir/bootstrap.priv" ]; then
+  status=$(ask unlock/checkin "unlock checkin" "$dir/sig")
+  [ "$status" = 200 ] && exit 0
+  say "the unlock service would not take this box's check-in ($status): a restart may not unlock"
+  exit 1
+fi
+
+if ! secure_boot_on; then
+  say "Secure Boot is not on with this box's keys yet; keeping the install's key"
+  exit 0
+fi
+
+if [ ! -s "$dir/sig.priv" ]; then
+  primary
+  signed_boot_policy
+  tpm2_create -Q -C "$work/primary.ctx" -G ecc256:ecdsa-sha256 -L "$work/policy" \
+    -a 'fixedtpm|fixedparent|sensitivedataorigin|sign|noda' -u "$dir/sig.pub" -r "$dir/sig.priv"
+  flush
+fi
+primary
+tpm2_load -Q -C "$work/primary.ctx" -u "$dir/sig.pub" -r "$dir/sig.priv" -c "$work/sign.ctx"
+tpm2_readpublic -Q -c "$work/sign.ctx" -f der -o "$work/spki"
+flush
+mkdir -p /var/lib/commonty
+(umask 022 && base64 -w0 <"$work/spki" >/var/lib/commonty/box-key.spki)
+
+[ -s "$dir/half.priv" ] || seal "$(random_hex)" "$dir/half" signed-boot
+sync
+half=$(unseal "$dir/half" signed-boot)
+
+# the service keeps the first half it is given; a run stopped after giving it
+# gets the same one back
+status=$(ask unlock unlock "$dir/sig")
+case $status in
+  200) share=$(cat "$work/answer") ;;
+  404)
+    share=$(random_hex)
+    status=$(ask unlock/share "unlock share" "$dir/sig" "$share")
+    if [ "$status" != 200 ]; then
+      say "the unlock service did not keep the half ($status)"
+      exit 1
+    fi
+    ;;
+  403)
+    say "waiting for the admin to give the unlock service this box's key"
+    exit 0
+    ;;
+  *)
+    say "the unlock service cannot be asked yet ($status)"
+    exit 0
+    ;;
+esac
+key=$(xor "$half" "$share")
+
+mkdir -p /run/commonty
+# the system pool last: while it is still under the install's key, the box
+# boots with that, and this runs again
+for ((i = ${#pools[@]} - 1; i >= 0; i--)); do
+  pool=${pools[i]}
+  write_pool_key "$key" "$pool" "/run/commonty/$pool.new"
+  # stopped here before: this pool is under the new key and shut
+  if [ "$(zfs get -H -o value keystatus "$pool/enc")" != available ]; then
+    zfs load-key -L "file:///run/commonty/$pool.new" "$pool/enc"
+  fi
+  zfs change-key -o keyformat=raw -o "keylocation=file:///run/commonty/$pool.new" "$pool/enc"
+  zfs set "keylocation=file:///run/commonty/$pool.key" "$pool/enc"
+  rm -f "/run/commonty/$pool.new"
+done
+printf '%s\n' "$key" | age -r "$RECOVERY" -o "$dir/recovery.new"
+mv "$dir/recovery.new" "$dir/recovery.age"
+sync
+rm -f "$dir/bootstrap.pub" "$dir/bootstrap.priv"
+sync
+say "enrolled: this box now needs both halves"

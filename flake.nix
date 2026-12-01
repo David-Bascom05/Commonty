@@ -23,6 +23,34 @@
     {
       lib = import ./nix/box.nix { inherit inputs; };
 
+      # every box that has been installed: boxes/<name>.json beside fleet.json
+      nixosConfigurations =
+        nixpkgs.lib.mapAttrs'
+          (
+            file: _:
+            let
+              name = nixpkgs.lib.removeSuffix ".json" file;
+            in
+            nixpkgs.lib.nameValuePair name (
+              self.lib.mkBox {
+                inherit name;
+                fleet = nixpkgs.lib.importJSON ./fleet.json;
+                facts = nixpkgs.lib.importJSON ./boxes/${file};
+                secrets = if builtins.pathExists ./secrets/${name}.yaml then ./secrets/${name}.yaml else null;
+              }
+            )
+          )
+          (
+            nixpkgs.lib.filterAttrs (file: _: nixpkgs.lib.hasSuffix ".json" file) (
+              if builtins.pathExists ./boxes then builtins.readDir ./boxes else { }
+            )
+          );
+
+      packages = forSystems (system: rec {
+        commonty = nixpkgs.legacyPackages.${system}.callPackage ./cli/package.nix { };
+        default = commonty;
+      });
+
       checks = forSystems (
         system:
         import ./tests {

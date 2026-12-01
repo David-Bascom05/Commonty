@@ -1,0 +1,90 @@
+# Installing a box in a test (tests/lib/installed.nix)
+import json
+import shlex
+import shutil
+
+INSTALL = "commonty install box root@installer -i /etc/admin-key --repo /tmp/fleet"
+SYSTEM = "/dev/disk/by-id/virtio-system"
+DATA = "/dev/disk/by-id/virtio-data"
+
+
+def fingerprint(installer):
+    """what the installer's screen shows"""
+    return installer.succeed("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub").split()[1]
+
+
+def ready(laptop, installer):
+    laptop.start()
+    installer.start()
+    installer.wait_for_unit("sshd.service")
+    installer.wait_for_open_port(22)
+    laptop.wait_for_unit("multi-user.target")
+    # a box installed before keeps its id: the test's system was built with it
+    laptop.succeed(
+        "mkdir -p /tmp/fleet/boxes",
+        "echo "
+        + shlex.quote(json.dumps(nix["facts"]))
+        + " > /tmp/fleet/boxes/box.json",
+    )
+
+
+def install(laptop, installer):
+    laptop.succeed(
+        f"cd /tmp && {INSTALL} --fingerprint {fingerprint(installer)} "
+        f"--system-disk {SYSTEM} --data-disk {DATA} --test-machine --yes "
+        f"--store-paths {nix['disko']} {nix['toplevel']} >&2",
+        timeout=900,
+    )
+
+
+def move_to(installer, box):
+    """the same machine, restarted without the installer: its disks and TPM"""
+    installer.shutdown()
+    for name in ["empty0.qcow2", "empty1.qcow2"]:
+        shutil.copy(installer.state_dir / name, box.state_dir / name)
+    shutil.copytree(
+        installer.state_dir / "installer-swtpm",
+        box.state_dir / "box-swtpm",
+        ignore=shutil.ignore_patterns("socket*", "pid"),
+        dirs_exist_ok=True,
+    )
+
+
+def first_boot(box):
+    """it makes its Secure Boot keys, enrols them and restarts by itself"""
+    box.start(allow_reboot=True)
+    box.connect()
+    box.connected = False
+    box.connect()
+    box.wait_for_unit("multi-user.target")
+
+
+def service(worker, path, **body):
+    """what the admin or a member does at the unlock service"""
+    worker.succeed(
+        f"curl -sf -X POST http://127.0.0.1:8000{path} -d {shlex.quote(json.dumps(body))}"
+    )
+
+
+def enrol(laptop, worker, box):
+    """`commonty enrol`, with the admin giving the unlock service the box's key"""
+    find = "ip -4 -o addr show | grep -o '192.168.1.1[0-9][0-9]'"
+    address = box.wait_until_succeeds(find, timeout=120).split()[0]
+    shown = box.succeed("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub").split()[1]
+    laptop.succeed(
+        f"(commonty enrol box admin@{address} -i /etc/admin-key --fingerprint {shown} "
+        "--repo /tmp/fleet --known-hosts /tmp/box-known "
+        "> /tmp/enrol.log 2>&1; echo $? > /tmp/enrol.done) >&2 &"
+    )
+    laptop.wait_until_succeeds(
+        "test -s /tmp/fleet/boxes/box.key || test -e /tmp/enrol.done", timeout=120
+    )
+    laptop.succeed("test -s /tmp/fleet/boxes/box.key || { cat /tmp/enrol.log; false; }")
+    service(
+        worker,
+        "/test/key",
+        box="box",
+        key=laptop.succeed("cat /tmp/fleet/boxes/box.key"),
+    )
+    laptop.wait_until_succeeds("test -s /tmp/enrol.done", timeout=400)
+    laptop.succeed("grep -qx 0 /tmp/enrol.done || { cat /tmp/enrol.log; false; }")

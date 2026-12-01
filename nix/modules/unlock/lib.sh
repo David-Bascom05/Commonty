@@ -1,0 +1,130 @@
+# Shared by the three things that touch the disk key (nix/modules/unlock).
+# The key is 32 bytes, held as hex. Once enrolled it is never stored: it is
+# the xor of a half sealed in this TPM and a half the unlock service keeps,
+# so either alone says nothing about it.
+export TPM2TOOLS_TCTI=device:/dev/tpmrm0
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+say() {
+  echo "unlock: $*"
+  if [ -n "${CONSOLE:-}" ]; then echo "unlock: $*" >/dev/console 2>/dev/null || true; fi
+}
+
+random_hex() { openssl rand -hex 32; }
+
+xor() {
+  local a=$1 b=$2 out='' byte i
+  [ "${#a}" = 64 ] && [ "${#b}" = 64 ] || return 1
+  for ((i = 0; i < 64; i += 2)); do
+    printf -v byte '%02x' "$((16#${a:i:2} ^ 16#${b:i:2}))"
+    out+=$byte
+  done
+  echo "$out"
+}
+
+# each pool has its own key, made from the box's
+write_pool_key() {
+  local key=$1 pool=$2 file=$3
+  openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt "hexkey:$key" \
+    -kdfopt salt:commonty -kdfopt "info:pool:$pool" -binary -out "$file" HKDF
+}
+
+efi_flag() {
+  local f=/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c
+  [ -r "$f" ] && [ "$(od -An -tu1 -j4 -N1 "$f" | tr -d ' ')" = "$2" ]
+}
+
+secure_boot_on() { efi_flag SecureBoot 1 && efi_flag SetupMode 0; }
+
+flush() { tpm2_flushcontext -t >/dev/null 2>&1 || true; }
+
+primary() { tpm2_createprimary -Q -C o -G ecc256 -c "$work/primary.ctx"; }
+
+# a TPM policy: only under the Secure Boot state of this boot (PCR 7)
+signed_boot_policy() {
+  tpm2_startauthsession -Q -S "$work/trial.ctx"
+  tpm2_policypcr -Q -S "$work/trial.ctx" -l sha256:7 -L "$work/policy"
+  tpm2_flushcontext "$work/trial.ctx"
+}
+
+signed_boot_session() {
+  tpm2_startauthsession -Q --policy-session -S "$work/session.ctx"
+  tpm2_policypcr -Q -S "$work/session.ctx" -l sha256:7
+}
+
+end_session() { tpm2_flushcontext "$work/session.ctx" >/dev/null 2>&1 || true; }
+
+# seal <hex> <files> [signed-boot]
+seal() {
+  local policy=(-a 'fixedtpm|fixedparent|noda|userwithauth')
+  primary
+  if [ "${3:-}" = signed-boot ]; then
+    signed_boot_policy
+    policy=(-L "$work/policy" -a 'fixedtpm|fixedparent|noda')
+  fi
+  printf '%s' "$1" | tpm2_create -Q -C "$work/primary.ctx" "${policy[@]}" \
+    -i - -u "$2.pub" -r "$2.priv"
+  flush
+}
+
+# unseal <files> [signed-boot]; prints the hex
+unseal() {
+  local auth=() result=0
+  primary || return 1
+  tpm2_load -Q -C "$work/primary.ctx" -u "$1.pub" -r "$1.priv" -c "$work/object.ctx" || return 1
+  if [ "${2:-}" = signed-boot ]; then
+    signed_boot_session || return 1
+    auth=(-p "session:$work/session.ctx")
+  fi
+  tpm2_unseal -c "$work/object.ctx" "${auth[@]}" || result=1
+  end_session
+  flush
+  return "$result"
+}
+
+router() {
+  local gateway
+  gateway=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
+  [ -n "$gateway" ] || return 0
+  ping -c1 -W1 "$gateway" >/dev/null 2>&1 || true
+  ip -4 neigh show "$gateway" 2>/dev/null | awk '/lladdr/ {print tolower($5); exit}'
+}
+
+sign() {
+  local files=$1 result=0
+  primary || return 1
+  tpm2_load -Q -C "$work/primary.ctx" -u "$files.pub" -r "$files.priv" -c "$work/sign.ctx" || return 1
+  signed_boot_session || return 1
+  tpm2_sign -Q -c "$work/sign.ctx" -g sha256 -s ecdsa -f plain -p "session:$work/session.ctx" \
+    -o "$work/signature" "$work/message" || result=1
+  end_session
+  flush
+  return "$result"
+}
+
+# ask <path> <words signed> <box's key files> [share]
+# A request signed by this box's TPM key. Prints the HTTP status, 000 for no
+# answer, or "tpm" when the TPM would not sign; the answer's body is left in
+# $work/answer.
+ask() {
+  local path=$1 words=$2 files=$3 share=${4:-} at last field signature
+  at=$(date +%s)
+  if [ -n "$share" ]; then
+    field=share last=$share
+  else
+    field=mac last=$(router)
+  fi
+  printf 'commonty %s v1\0%s\0%s\0%s' "$words" "$BOX" "$at" "$last" >"$work/message"
+  sign "$files" || {
+    echo tpm
+    return 0
+  }
+  signature=$(base64 -w0 <"$work/signature" | tr '+/' '-_' | tr -d '=')
+  : >"$work/answer"
+  curl -sS --max-time 20 -o "$work/answer" -w '%{http_code}' -X POST "$URL/api/$path" \
+    -H 'content-type: application/json' \
+    --data "{\"box\":\"$BOX\",\"at\":$at,\"$field\":\"$last\",\"sig\":\"$signature\"}" \
+    2>"$work/error" || cat "$work/error" >&2
+}
