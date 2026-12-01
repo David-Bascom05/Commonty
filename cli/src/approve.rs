@@ -1,5 +1,6 @@
 //! Making a release: builders say what they built; the admin's own machine
 //! checks that they agree, shows what changed, and signs.
+use crate::install::check_name;
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release, System};
 use serde::{Deserialize, Serialize};
@@ -52,12 +53,36 @@ pub struct Approve {
     pub yes: bool,
 }
 
+/// A builder's words are shown to the admin, handed to git and run on boxes:
+/// nothing is taken that is not exactly the shape it says it is
+fn check_shape<'a>(
+    rev: &str,
+    boxes: impl IntoIterator<Item = (&'a String, &'a System)>,
+) -> Result<()> {
+    if !matches!(rev.len(), 40 | 64) || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("{rev:?} is not a full commit id");
+    }
+    for (name, system) in boxes {
+        check_name(name)?;
+        let store_name = system.system.strip_prefix("/nix/store/").unwrap_or("");
+        let plain = |c: char| c.is_ascii_alphanumeric() || "+-._?=".contains(c);
+        if store_name.len() < 34 || !store_name.chars().all(plain) {
+            bail!("{:?} is not a system in the nix store", system.system);
+        }
+        if system.closure.len() != 64 || !system.closure.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("{name}: that is not a digest of a closure");
+        }
+    }
+    Ok(())
+}
+
 pub fn manifest(args: &Manifest) -> Result<()> {
     let mut boxes = BTreeMap::new();
     for pair in &args.systems {
         let (name, path) = pair.split_once('=').context("say <box>=<system>")?;
         boxes.insert(name.to_string(), release::closure(path)?);
     }
+    check_shape(&args.rev, &boxes)?;
     let build = Build {
         rev: args.rev.clone(),
         boxes,
@@ -100,8 +125,14 @@ pub fn approve(args: &Approve) -> Result<()> {
             bail!("two builders must agree; the same file was named twice");
         }
     }
+    for build in &builds {
+        check_shape(&build.rev, &build.boxes)?;
+    }
     let build = agreed(&builds, args.one_builder)?;
     let previous: Option<Release> = args.previous.as_deref().map(read).transpose()?;
+    if let Some(p) = &previous {
+        check_shape(&p.rev, &p.boxes)?;
+    }
     let release = Release {
         counter: previous.as_ref().map_or(1, |p| p.counter + 1),
         rev: build.rev.clone(),
@@ -139,7 +170,8 @@ fn show_changes(repo: &Path, previous: Option<&Release>, release: &Release) {
     let shown = Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(["--no-pager", "log", "--stat", "--no-decorate", &range, "--"])
+        .args(["--no-pager", "log", "--stat", "--no-decorate"])
+        .args(["--end-of-options", &range, "--"])
         .status();
     if !shown.is_ok_and(|s| s.success()) {
         println!("WARNING: the changes since the last release cannot be shown from here.");
@@ -194,6 +226,34 @@ mod tests {
             rev: rev.into(),
             boxes,
         }
+    }
+
+    #[test]
+    fn only_what_has_the_right_shape_is_taken() {
+        let rev = "a".repeat(40);
+        let good = build(
+            &rev,
+            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-one-26.05",
+        );
+        let mut good = good;
+        good.boxes.get_mut("one").unwrap().closure = "0".repeat(64);
+        assert!(check_shape(&good.rev, &good.boxes).is_ok());
+        for bad in ["--output=/tmp/x", "main", "HEAD~1", &"g".repeat(40)] {
+            assert!(check_shape(bad, &good.boxes).is_err(), "{bad}");
+        }
+        for bad in [
+            "--help",
+            "/nix/store/short",
+            "/tmp/a-system-somewhere-else-entirely-x",
+        ] {
+            let mut wrong = good.boxes.clone();
+            wrong.get_mut("one").unwrap().system = bad.into();
+            assert!(check_shape(&rev, &wrong).is_err(), "{bad}");
+        }
+        let mut named = good.boxes.clone();
+        let system = named.remove("one").unwrap();
+        named.insert("one\u{1b}[2J".into(), system);
+        assert!(check_shape(&rev, &named).is_err());
     }
 
     #[test]

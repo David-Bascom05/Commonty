@@ -1,3 +1,5 @@
+import hashlib
+
 STATE = "/var/lib/commonty/update/state.json"
 published = {"counter": 0}
 RELEASES = json.loads(str(nix["releases"]))
@@ -6,10 +8,10 @@ RELEASES = json.loads(str(nix["releases"]))
 def publish(name, key="/etc/admin-key", change=None):
     """two builders say what they built; the admin checks and signs it"""
     for builder in ["a", "b"]:
+        # a stand-in for the commit the release was built from
+        rev = hashlib.sha1(name.encode()).hexdigest()
         build = json.loads(
-            worker.succeed(
-                f"commonty manifest --rev {name} box={RELEASES[name]}"
-            )
+            worker.succeed(f"commonty manifest --rev {rev} box={RELEASES[name]}")
         )
         if change:
             change(build["boxes"]["box"])
@@ -82,6 +84,8 @@ def next_boot():
 
 def settled():
     box.wait_for_unit("commonty-boot-check.service", timeout=300)
+    # its own network can come later than that, where nothing was on trial
+    box.wait_until_succeeds("curl -sf http://192.168.1.250/release.json", timeout=120)
 
 
 worker.start()
