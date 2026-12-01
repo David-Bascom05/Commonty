@@ -51,7 +51,19 @@ let
         boot.kernelParams = pkgs.lib.mkAfter [ "console=ttyS0,115200n8" ];
       }
     ]
-    ++ [ (if unlock then { commonty.unlock.wait = 5; } else ./test-key.nix) ]
+    ++ [
+      (
+        if unlock then
+          {
+            commonty.unlock.wait = 5;
+            # for the test to look into the TPM with
+            environment.systemPackages = [ pkgs.tpm2-tools ];
+            environment.variables.TPM2TOOLS_TCTI = "device:/dev/tpmrm0";
+          }
+        else
+          ./test-key.nix
+      )
+    ]
     ++ boxModules;
   };
   inherit (box.config.system.build) toplevel diskoScript;

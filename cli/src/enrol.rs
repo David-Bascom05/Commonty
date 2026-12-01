@@ -40,7 +40,7 @@ cat /var/lib/commonty/secrets-key.pub
 const FINISH: &str = "set -e
 for i in $(seq 1 120); do
   sudo systemctl start commonty-enrol.service || true
-  if sudo test ! -e /boot/commonty/unlock/bootstrap.priv; then
+  if sudo test -e /boot/commonty/unlock/enrolled; then
     sudo base64 -w0 /boot/commonty/unlock/recovery.age
     exit 0
   fi

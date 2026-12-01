@@ -38,6 +38,30 @@ efi_flag() {
 
 secure_boot_on() { efi_flag SecureBoot 1 && efi_flag SetupMode 0; }
 
+# The install's one-time key lives in the TPM's own storage, never on a disk:
+# between install and enrolment anything running on this machine can read it,
+# and once erased there is no copy left to recover
+install_key_index=0x01800c0e
+
+install_key_present() { tpm2_nvreadpublic "$install_key_index" >/dev/null 2>&1; }
+
+install_key_erase() {
+  if install_key_present; then tpm2_nvundefine -Q "$install_key_index" -C o; fi
+}
+
+# <hex>
+install_key_store() {
+  local i
+  install_key_erase
+  tpm2_nvdefine -Q "$install_key_index" -C o -s 32 -a 'ownerread|ownerwrite'
+  for ((i = 0; i < 64; i += 2)); do printf '%b' "\\x${1:i:2}"; done |
+    tpm2_nvwrite -Q "$install_key_index" -C o -i -
+}
+
+install_key_read() {
+  tpm2_nvread "$install_key_index" -C o -s 32 | od -An -v -tx1 | tr -d ' \n'
+}
+
 flush() { tpm2_flushcontext -t >/dev/null 2>&1 || true; }
 
 primary() { tpm2_createprimary -Q -C o -G ecc256 -c "$work/primary.ctx"; }
@@ -56,29 +80,22 @@ signed_boot_session() {
 
 end_session() { tpm2_flushcontext "$work/session.ctx" >/dev/null 2>&1 || true; }
 
-# seal <hex> <files> [signed-boot]
+# seal <hex> <files>, to be opened only under this signed boot
 seal() {
-  local policy=(-a 'fixedtpm|fixedparent|noda|userwithauth')
   primary
-  if [ "${3:-}" = signed-boot ]; then
-    signed_boot_policy
-    policy=(-L "$work/policy" -a 'fixedtpm|fixedparent|noda')
-  fi
-  printf '%s' "$1" | tpm2_create -Q -C "$work/primary.ctx" "${policy[@]}" \
-    -i - -u "$2.pub" -r "$2.priv"
+  signed_boot_policy
+  printf '%s' "$1" | tpm2_create -Q -C "$work/primary.ctx" -L "$work/policy" \
+    -a 'fixedtpm|fixedparent|noda' -i - -u "$2.pub" -r "$2.priv"
   flush
 }
 
-# unseal <files> [signed-boot]; prints the hex
+# unseal <files>; prints the hex
 unseal() {
-  local auth=() result=0
+  local result=0
   primary || return 1
   tpm2_load -Q -C "$work/primary.ctx" -u "$1.pub" -r "$1.priv" -c "$work/object.ctx" || return 1
-  if [ "${2:-}" = signed-boot ]; then
-    signed_boot_session || return 1
-    auth=(-p "session:$work/session.ctx")
-  fi
-  tpm2_unseal -c "$work/object.ctx" "${auth[@]}" || result=1
+  signed_boot_session || return 1
+  tpm2_unseal -c "$work/object.ctx" -p "session:$work/session.ctx" || result=1
   end_session
   flush
   return "$result"

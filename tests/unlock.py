@@ -1,3 +1,7 @@
+# where the install's one-time key sits in the TPM until the box enrols
+INSTALL_KEY = "0x01800c0e"
+
+
 def unlocked_by(how):
     line = shlex.quote(f"unlock: unlocked ({how})")
     box.wait_until_succeeds(f"journalctl -b -o cat | grep -F {line}", timeout=60)
@@ -27,6 +31,12 @@ ready(laptop, installer)
 
 with subtest("the install gives the pools the box's own key"):
     install(laptop, installer)
+    # nothing that opens the disks is written to the boot partition
+    left = installer.succeed(
+        f"mkdir -p /tmp/esp && mount {SYSTEM}-part1 /tmp/esp "
+        "&& ls /tmp/esp/commonty/unlock && umount /tmp/esp"
+    )
+    assert left.split() == ["recovery.age"], left
     first_copy = laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age")
 move_to(installer, box)
 first_boot(box)
@@ -39,12 +49,12 @@ with subtest("until it enrols, the box opens with the install's key"):
         "journalctl -u commonty-enrol -o cat | grep 'waiting for the admin'",
         timeout=120,
     )
-    box.succeed("test -e /boot/commonty/unlock/bootstrap.priv")
+    box.succeed(f"tpm2_nvreadpublic {INSTALL_KEY}")
     box.fail("test -e /run/commonty")
 
 with subtest("the admin enrols it, and the install's key is destroyed"):
     enrol(laptop, worker, box)
-    box.fail("test -e /boot/commonty/unlock/bootstrap.priv")
+    box.fail(f"tpm2_nvreadpublic {INSTALL_KEY}")
     assert laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age") != first_copy
 
 laptop.succeed(f"cp {nix['recoveryKey']} /tmp/recovery-key")

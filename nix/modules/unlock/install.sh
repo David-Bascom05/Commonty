@@ -1,6 +1,6 @@
 # Run once by `commonty install`, inside the new system, with its pools open
 # under the installer's throwaway keys: give them the box's own. Until the box
-# enrols at its first boot, the key is sealed in the TPM under no policy, and
+# enrols at its first boot, the key is in the TPM under no condition, and
 # whoever has the whole machine can open it.
 #
 # From the wrapper: BOX, RECOVERY (an age recipient), POOLS.
@@ -8,10 +8,10 @@ read -r -a pools <<<"$POOLS"
 dir=/boot/commonty/unlock
 mkdir -p "$dir" /run/commonty
 # a box installed before must not keep that install's files
-rm -f "$dir"/{bootstrap,half,sig}.{pub,priv} "$dir"/recovery.age
+rm -f "$dir"/{half,sig}.{pub,priv} "$dir"/recovery.age "$dir"/enrolled
 
 key=$(random_hex)
-seal "$key" "$dir/bootstrap"
+install_key_store "$key"
 printf '%s\n' "$key" | age -r "$RECOVERY" -o "$dir/recovery.age"
 for pool in "${pools[@]}"; do
   write_pool_key "$key" "$pool" "/run/commonty/$pool.new"

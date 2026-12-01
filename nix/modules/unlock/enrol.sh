@@ -1,16 +1,21 @@
 # On the running box. While the install's key is still there: make the TPM's
 # signing key and half under this signed boot, give the unlock service the
-# other half, move the pools to the key the two make, and destroy the
-# install's. Safe to stop anywhere and run again. Afterwards: check in, so the
-# service knows where home is and the box knows it can still unlock.
+# other half, move the pools to the key the two make, and erase the install's.
+# Safe to stop anywhere and run again. Afterwards: check in, so the service
+# knows where home is and the box knows it can still unlock.
 #
 # From the wrapper: BOX, URL, RECOVERY, POOLS.
 read -r -a pools <<<"$POOLS"
 dir=/boot/commonty/unlock
 
-if [ ! -e "$dir/bootstrap.priv" ]; then
+if ! install_key_present; then
   status=$(ask unlock/checkin "unlock checkin" "$dir/sig")
-  [ "$status" = 200 ] && exit 0
+  if [ "$status" = 200 ]; then
+    # tells `commonty enrol` it is done, where a run stopped just after
+    # erasing the install's key had not yet
+    [ -e "$dir/enrolled" ] || : >"$dir/enrolled"
+    exit 0
+  fi
   say "the unlock service would not take this box's check-in ($status): a restart may not unlock"
   exit 1
 fi
@@ -34,9 +39,9 @@ flush
 mkdir -p /var/lib/commonty
 (umask 022 && base64 -w0 <"$work/spki" >/var/lib/commonty/box-key.spki)
 
-[ -s "$dir/half.priv" ] || seal "$(random_hex)" "$dir/half" signed-boot
+[ -s "$dir/half.priv" ] || seal "$(random_hex)" "$dir/half"
 sync
-half=$(unseal "$dir/half" signed-boot)
+half=$(unseal "$dir/half")
 
 # the service keeps the first half it is given; a run stopped after giving it
 # gets the same one back
@@ -79,6 +84,7 @@ done
 printf '%s\n' "$key" | age -r "$RECOVERY" -o "$dir/recovery.new"
 mv "$dir/recovery.new" "$dir/recovery.age"
 sync
-rm -f "$dir/bootstrap.pub" "$dir/bootstrap.priv"
+install_key_erase
+: >"$dir/enrolled"
 sync
 say "enrolled: this box now needs both halves"

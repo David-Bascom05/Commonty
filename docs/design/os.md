@@ -71,11 +71,11 @@ key can open the disks without the Worker (see Recovery).
 The early boot gets its network address automatically, so a box that moves can
 still ask for approval.
 
-Between install and first boot the box opens with a one-time key sealed in its
-TPM under no condition, because the signed boot it will be tied to does not
-exist yet. Until it enrols, whoever has the whole machine can open it. Enrolling
-replaces the disk key, so the recovery copy changes too, and destroys the
-one-time key.
+Between install and first boot the box opens with a one-time key held in its
+TPM's own storage under no condition, because the signed boot it will be tied to
+does not exist yet. It is never written to a disk. Until the box enrols, whoever
+has the whole machine can open it. Enrolling replaces the disk key, so the
+recovery copy changes too, and erases the one-time key from the TPM.
 
 ## Access
 

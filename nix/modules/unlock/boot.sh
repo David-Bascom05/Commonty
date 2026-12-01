@@ -38,8 +38,8 @@ done_with() {
   exit 0
 }
 
-if [ -e "$files/bootstrap.priv" ]; then
-  if key=$(unseal "$files/bootstrap") && opens "$key"; then done_with "$key" "the install's key"; fi
+if install_key_present; then
+  if key=$(install_key_read) && opens "$key"; then done_with "$key" "the install's key"; fi
 fi
 
 # a release on trial that cannot open the disks must not wait for ever: after
@@ -56,7 +56,7 @@ while true; do
   if [ -e "$files/half.priv" ] && [ -e "$files/sig.priv" ]; then
     case $(ask unlock unlock "$files/sig") in
       200)
-        if half=$(unseal "$files/half" signed-boot) &&
+        if half=$(unseal "$files/half") &&
           key=$(xor "$half" "$(cat "$work/answer")") && opens "$key"; then
           done_with "$key" "both halves"
         fi
