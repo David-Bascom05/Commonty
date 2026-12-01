@@ -15,8 +15,14 @@ on an ordinary machine:
 - Rolling back after a failed check, with a switch and with a restart, and from
   releases that never finish booting or cannot unlock.
 
+## Deployed
+
+The unlock service is live at `fleet.json`'s `unlockUrl`. It accepts orders signed
+by either admin key and refuses others. No box has used it yet.
+
 ## To prove before relying on it
 
+- A real box enrolling and unlocking against the live service.
 - Everything above on real hardware, including typing a disk key at a real
   keyboard and screen.
 - A box with mirrored or RAIDZ disks.
