@@ -71,6 +71,12 @@ key can open the disks without the Worker (see Recovery).
 The early boot gets its network address automatically, so a box that moves can
 still ask for approval.
 
+Between install and first boot the box opens with a one-time key sealed in its
+TPM under no condition, because the signed boot it will be tied to does not
+exist yet. Until it enrols, whoever has the whole machine can open it. Enrolling
+replaces the disk key, so the recovery copy changes too, and destroys the
+one-time key.
+
 ## Access
 
 - SSH on admin boxes, with a key held in the admin's laptop TPM behind a PIN,
@@ -113,13 +119,19 @@ still ask for approval.
 A new release is on trial until the box proves it healthy. Otherwise the box
 returns to the previous one by itself.
 
-- The rollback timer is set before switching, and the check is still owed after
-  a reboot.
-- Healthy means: no important OS unit failed, pools healthy, network up, a
-  release can be fetched, clock correct, SSH and the tunnel up.
+- A release that leaves the kernel and early boot alone is switched to without
+  becoming what the box boots, with a timer set to switch back. A hang or restart
+  during the trial lands on the old one.
+- A release that changes them gets two tries at booting well, after which the
+  boot loader goes back by itself.
+- Healthy means: SSH, local disks, the Nix daemon, the disk check and the update
+  timer are running; pools healthy; a release can still be fetched; the clock is
+  not behind the release. The tunnel joins this list when it is built.
 - A network check counts against a release only if it passed just before the
   switch.
-- Waiting for unlock is not a failed boot. The trial starts once the disk opens.
+- A release still on trial that cannot open the disks restarts after half an
+  hour, using up a try. One that never reached a running system may only have met
+  an outage, so it is offered once more before it counts as failed.
 - Both the new and the previous release can unlock the disk.
 - A release that failed is not tried again.
 - No update starts without room for both releases.
@@ -218,17 +230,6 @@ all four are replaced.
 To be ported and trimmed rather than rewritten: the two-half unlock, the signed
 release format, the two-box build check, the update agent's rollback guard, and
 the Worker that mails.
-
-## To prove before relying on it
-
-- Whether the signed boot loader can roll back a release that never boots.
-- A release that breaks unlock itself: after a long wait the box should try the
-  previous release once. Test with the network cut before and after.
-- Automatic addressing during early boot.
-- ARM builds without an ARM builder (emulation is slow).
-- Report storage and mail fit within Cloudflare's free limits.
-- Typing a disk key at the unlock screen, in a form reasonable to enter by hand.
-- Secure Boot keys and unlock setup during an unattended first boot.
 
 ## Later
 
