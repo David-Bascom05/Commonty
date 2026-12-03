@@ -73,7 +73,7 @@ The namespace must not be a Lean keyword (`example` failed).
 - `./check.sh`: builds everything and audits that the headline theorems use
   only Lean's standard axioms (no `sorry`, no axiom from an untranslated body).
 
-## What is proved about storage/core (815f94b)
+## What is proved about storage/core (6c1a8c1)
 
 Every theorem is about the Lean that Aeneas generated from the Rust (`core-lean/Core`,
 source commit in `core-lean/SOURCE_REV`), extracted with no patch and no hand-written std
@@ -87,6 +87,19 @@ proved ones use (it is still a full theorem about the generated code).
 
 ```
 module    function                status  property                                          theorem
+account   same_hash               spec    true <-> equal                                    account.same_hash_spec
+          contains_key, subset    spec    membership; every key of a in b                   account.{contains_key,subset}_spec
+          may_sign                proved  true <-> the root or a device of the account      account.may_sign_spec
+          step_ok                 proved  generation +1, or the same when no device left    account.step_ok_spec
+          links_ok, chain_ok      proved  first link the root's, each later one signed by   account.{links_ok,chain_ok}_spec
+                                          the root or a device of the link before and a
+                                          valid step (the model's AccountChain.ChainOk)
+          opens, needs_rewrite    spec    bundle gen <= held; bundle gen < current          account.{opens,needs_rewrite}_spec
+          next_rewrite            proved  the first bundle older than current; none <->     account.next_rewrite_spec
+                                          every bundle current (re-encryption done)
+          may_replace             proved  an extension, or a longer branch the root         account.may_replace_spec
+                                          signed; never shorter, never another branch      account.may_replace_never_back
+                                          but the root's
 durable   surviving               proved  = #distinct pieces < n held outside failed       durable.surviving_spec
           rebuildable             proved  true <-> valid ratio and >= k pieces survive      durable.rebuildable_spec
                                           k+m on distinct places, any <= m lost: true       durable.rebuildable_of_distinct
@@ -135,6 +148,10 @@ nearest   by_distance             proved  every index once, sorted by (distance,
           nearest                 proved  <= k valid held indices, nearest first, and none  nearest.nearest_spec
                                           left out is nearer
           nearer                  spec    = (distance, index) comparison                    nearest.nearer_spec
+pad       padme                   proved  = the Padmé length (padmeN): >= len, a multiple   pad.padme_spec, padmeN_ge,
+                                          of 2^(E-S) less than one step above when it       padmeN_step
+                                          rounds; no overflow, no panic
+          bit_len, pow2           spec    bits of x; 2^min(n,63)                            pad.{bit_len,pow2}_spec
 order     compare_hash            proved  lexicographic order on bytes                      order.compare_hash_spec
           compare_bytes           proved  lexicographic order on bytes                      order.compare_bytes_spec
           compare_u64             spec                                                      order.compare_u64_spec
@@ -205,6 +222,14 @@ throttle  take                    proved  per step: granted + left <= before + r
           refill                  proved  <= burst, + at most rate per second               throttle.refill_spec
           add_capped, times       spec    checked arithmetic, capped                        throttle.*_spec
 ```
+
+Changes since 815f94b (Rust at 6c1a8c1):
+- `account` is new: who may sign an owner's account (`may_sign`), the chain rule
+  (`chain_ok`, the model's `Storage.AccountChain.ChainOk` with generations), the order of a
+  revoke's re-encryption (`next_rewrite`) and which chain a box takes (`may_replace`, the
+  rule `Storage.AccountChain.Accepts` models; `may_replace_never_back` is the monotonicity
+  `revoked_stays_out` rests on).
+- `pad::padme` is new: the length a sealed chunk is padded to.
 
 Changes since 25f700c (Rust at 815f94b):
 - `repair::give_way_to` is new: the only rule by which a box drops a good copy (the owner's

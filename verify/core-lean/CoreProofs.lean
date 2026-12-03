@@ -30,3 +30,5 @@ import CoreProofs.Listing
 import CoreProofs.ConflictName
 import CoreProofs.GroupSizes
 import CoreProofs.GiveWay
+import CoreProofs.Account
+import CoreProofs.Pad
