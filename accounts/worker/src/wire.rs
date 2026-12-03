@@ -3,7 +3,7 @@
 // client can rebuild them exactly.
 
 use commonty_accounts_core::log::{Action, Entry, Key};
-use commonty_accounts_core::name::Name;
+use commonty_accounts_core::username::Name;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

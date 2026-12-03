@@ -2,7 +2,7 @@ use commonty_accounts_core::log::{
     apply, check, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
     Refused, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
 };
-use commonty_accounts_core::name::{valid, Name};
+use commonty_accounts_core::username::{valid, Name};
 use proptest::prelude::*;
 
 const OWNER: Key = [0; 32];

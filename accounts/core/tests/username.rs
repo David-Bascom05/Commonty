@@ -1,4 +1,4 @@
-use commonty_accounts_core::name::{reserved, valid, well_formed, Name, RESERVED_COUNT};
+use commonty_accounts_core::username::{reserved, valid, well_formed, Name, RESERVED_COUNT};
 use proptest::prelude::*;
 
 // the rule written the plain way, to compare against

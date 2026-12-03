@@ -27,6 +27,6 @@
 )]
 
 pub mod log;
-pub mod name;
 pub mod org;
 pub mod usage;
+pub mod username;

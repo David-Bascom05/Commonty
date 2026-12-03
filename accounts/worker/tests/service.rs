@@ -1,5 +1,5 @@
 use commonty_accounts_core::log::{Action, Entry, Key, Refused};
-use commonty_accounts_core::name::Name;
+use commonty_accounts_core::username::Name;
 use commonty_accounts_worker::service::{check_log, route, Failure, Route, Service};
 use commonty_accounts_worker::wire::{request, signed_bytes, Kind, Record};
 use ed25519_dalek::{Signer, SigningKey};

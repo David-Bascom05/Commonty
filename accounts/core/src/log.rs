@@ -10,7 +10,7 @@
 // are refused, never freed: a freed name could be taken to impersonate), and a
 // member has at most 5 invite requests open.
 
-use crate::name::{same, valid, Name};
+use crate::username::{same, valid, Name};
 
 pub type Key = [u8; 32];
 
