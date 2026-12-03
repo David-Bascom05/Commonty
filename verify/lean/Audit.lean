@@ -32,3 +32,4 @@ open StorageCore
 #print axioms nearest.by_distance_spec
 #print axioms gc.live_set_union
 #print axioms gc.bundle_fate_delete_iff
+#print axioms place.survivable_spec
