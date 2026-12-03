@@ -10,7 +10,7 @@ the size.
 | Measure (docs/design/storage.md) | Target | Measured | |
 | --- | --- | --- | --- |
 | Encrypting and splitting (chunk, name, seal, pack, 2+1 split, piece hashes) | > 1 GB/s | 1175–1388 MB/s | met, with little margin under load |
-| Listing 10,000 files from the local index | < 100 ms | 0.71–0.78 ms (3.0–3.6 ms including opening the index from disk) | met |
+| Listing 10,000 files from the local index | < 100 ms | 0.71–0.78 ms (3.0–6.1 ms including opening the index and replaying its log) | met |
 | A movie starting: first 64 KB from the middle of a 512 MB file, on a device that never saw it | < 1 s | 0.65–0.76 ms | met (local boxes; no network in this test) |
 | A file already on the device | disk speed | 5549–8179 MB/s | met: faster than the NVMe reads cold |
 | Saving | done on the device at once | 1024–1058 MB/s to the device's cache | met |
@@ -26,7 +26,7 @@ one thread: sealing                               1706-1828 MB/s
 one thread: Reed-Solomon 2+1                      4591-6109 MB/s
 upload to 3 boxes on the same disk (2+1)           160-498 MB/s
 whole file read back from the boxes               3603-4459 MB/s
-10,000 small saves, one after another             40-43 s
+10,000 small saves, one after another             13.5 s with the index log (40-43 s rewriting the catalog each time)
 ```
 
 Notes on the numbers:
@@ -42,8 +42,10 @@ Notes on the numbers:
 - Uploading to directories on the same disk is limited by the fsync after
   every piece and record (three per bundle, written in parallel). Real boxes
   are behind a network, which is slower than this anyway.
-- Small saves take about 4 ms each because the whole catalog is rewritten and
-  synced on every save; see NOTES.md.
+- Small saves took about 4 ms each while the whole catalog was rewritten and
+  synced on every save. With the append-only index log each save appends one
+  record and syncs it: 1.35 ms, which is the fsync. Opening the index replays
+  the log, so opening and listing 10,000 files went from 3 ms to 6 ms.
 - Reading from boxes in the house and from boxes elsewhere could not be
   measured here: there is no network layer yet (the relay is later work). The
   range-read path fetches only the blocks of the data pieces it needs (a 100 KB
