@@ -26,11 +26,11 @@ pub enum BundleFate {
 
 // `chunks` and `sizes` describe one bundle; `live` is sorted
 pub fn bundle_fate(chunks: &[Hash], sizes: &[u64], live: &[Hash]) -> BundleFate {
-    let mut live_bytes: u64 = 0;
-    let mut total: u64 = 0;
+    let mut live_bytes: u128 = 0;
+    let mut total: u128 = 0;
     let mut i = 0;
     while i < chunks.len() {
-        let size = if i < sizes.len() { sizes[i] } else { 0 };
+        let size = if i < sizes.len() { sizes[i] as u128 } else { 0 };
         total += size;
         if contains_hash(live, &chunks[i]) {
             live_bytes += size;

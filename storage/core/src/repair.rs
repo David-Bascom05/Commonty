@@ -1,6 +1,7 @@
 use crate::durable::Holder;
 use crate::order::{contains_u64, sort_u64};
 use crate::place::{choose, Place};
+use crate::ratio::valid_ratio;
 
 // seconds of silence before a missing piece is rebuilt
 pub const URGENT_AFTER: u64 = 600;
@@ -99,8 +100,12 @@ pub fn threshold(spare: u64) -> u64 {
 
 // The fixed rule for who rebuilds a piece: the live holders sorted by place,
 // taking turns by piece number. Every box with the same reports picks the same.
-pub fn repairer(alive: &[u64], piece: u64) -> u64 {
-    alive[(piece % alive.len() as u64) as usize]
+// None when no holder is alive.
+pub fn repairer(alive: &[u64], piece: u64) -> Option<u64> {
+    if alive.is_empty() {
+        return None;
+    }
+    Some(alive[(piece % alive.len() as u64) as usize])
 }
 
 // the newest live copy of a piece, by (gen, place)
@@ -126,7 +131,11 @@ fn kept_copy(reports: &[Report], piece: u64) -> Option<Holder> {
     best
 }
 
-pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u64) -> Plan {
+// None for an invalid ratio (k = 0, or more than MAX_PIECES pieces)
+pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u64) -> Option<Plan> {
+    if !valid_ratio(k, m) {
+        return None;
+    }
     let n = k + m;
     let alive = alive_places(reports, n);
     let mut surviving = 0;
@@ -143,7 +152,8 @@ pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u6
     let stuck = surviving < k;
     let spare = if stuck { 0 } else { surviving - k };
     let wait = threshold(spare);
-    let gen = max_gen(reports) + 1;
+    let top = max_gen(reports);
+    let gen = if top == u64::MAX { top } else { top + 1 };
     let mut tasks: Vec<Task> = Vec::new();
     let mut waiting: Vec<u64> = Vec::new();
     let mut no_room = 0;
@@ -151,20 +161,21 @@ pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u6
     let mut i = 0;
     while i < missing.len() {
         let piece = missing[i];
-        if stuck || piece_silence(reports, piece) < wait {
+        let by = repairer(&alive, piece);
+        if stuck || by.is_none() || piece_silence(reports, piece) < wait {
             waiting.push(piece);
         } else {
-            match choose(places, &existing, 1, piece_size) {
-                Some(target) => {
+            match (choose(places, &existing, 1, piece_size), by) {
+                (Some(target), Some(by)) if !target.is_empty() => {
                     tasks.push(Task {
                         piece,
-                        repairer: repairer(&alive, piece),
+                        repairer: by,
                         target: target[0],
                         gen,
                     });
                     existing.push(target[0]);
                 }
-                None => {
+                _ => {
                     waiting.push(piece);
                     no_room += 1;
                 }
@@ -185,14 +196,14 @@ pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u6
         }
         j += 1;
     }
-    Plan {
+    Some(Plan {
         tasks,
         waiting,
         remove,
         stuck,
         no_room,
         spare,
-    }
+    })
 }
 
 fn contains_holder(list: &[Holder], h: &Holder) -> bool {

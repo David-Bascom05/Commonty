@@ -59,7 +59,7 @@ proptest! {
             }
         }
         let ps = places(10, &down);
-        let p = plan(k, m, &reports(&holders, &down, silence), &ps, 1);
+        let p = plan(k, m, &reports(&holders, &down, silence), &ps, 1).unwrap();
         let mut actions: Vec<Action> = (0..p.tasks.len()).map(Action::Task).collect();
         actions.extend((0..p.remove.len()).map(Action::Remove));
         let mut done = vec![false; actions.len()];
@@ -93,7 +93,7 @@ proptest! {
         let holders: Vec<Holder> = (0..n).map(|i| Holder { piece: i, place: i, gen: 0 }).collect();
         let ps = places(12, &down);
         let rs = reports(&holders, &down, LOST);
-        let p = plan(k, m, &rs, &ps, 1);
+        let p = plan(k, m, &rs, &ps, 1).unwrap();
         let alive: Vec<u64> = holders.iter().filter(|h| !down.contains(&h.place)).map(|h| h.place).collect();
         let mut pieces: Vec<u64> = p.tasks.iter().map(|t| t.piece).collect();
         pieces.sort();
@@ -102,7 +102,7 @@ proptest! {
         let mut covered = 0;
         for place in &alive {
             // every box works out the plan alone, from the same reports
-            let mine = tasks_for(&plan(k, m, &rs, &ps, 1), *place);
+            let mine = tasks_for(&plan(k, m, &rs, &ps, 1).unwrap(), *place);
             covered += mine.len();
         }
         prop_assert_eq!(covered, p.tasks.len());
@@ -134,10 +134,10 @@ fn urgency_follows_the_spare_count() {
         .collect();
     let ps = places(8, &[3]);
     // 2+2 with one silent: a spare is left, so wait about a day
-    let p = plan(2, 2, &reports(&holders, &[3], URGENT_AFTER + 1), &ps, 1);
+    let p = plan(2, 2, &reports(&holders, &[3], URGENT_AFTER + 1), &ps, 1).unwrap();
     assert!(p.tasks.is_empty());
     assert_eq!(p.waiting, vec![3]);
-    let p = plan(2, 2, &reports(&holders, &[3], RELAXED_AFTER), &ps, 1);
+    let p = plan(2, 2, &reports(&holders, &[3], RELAXED_AFTER), &ps, 1).unwrap();
     assert_eq!(p.tasks.len(), 1);
     // 2+1 with one silent: no spare left, ten minutes
     let holders: Vec<Holder> = (0..3)
@@ -147,9 +147,9 @@ fn urgency_follows_the_spare_count() {
             gen: 0,
         })
         .collect();
-    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER - 1), &ps, 1);
+    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER - 1), &ps, 1).unwrap();
     assert!(p.tasks.is_empty());
-    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER), &ps, 1);
+    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER), &ps, 1).unwrap();
     assert_eq!(p.tasks.len(), 1);
     assert_eq!(p.spare, 0);
 }
@@ -180,7 +180,7 @@ fn a_returning_box_drops_what_was_rebuilt() {
         },
     ];
     let ps = places(8, &[]);
-    let p = plan(2, 1, &reports(&holders, &[], 0), &ps, 1);
+    let p = plan(2, 1, &reports(&holders, &[], 0), &ps, 1).unwrap();
     assert!(p.tasks.is_empty());
     assert_eq!(
         p.remove,
@@ -205,7 +205,7 @@ fn no_room_is_reported_not_hidden() {
     for p in &mut ps {
         p.free = 0;
     }
-    let p = plan(2, 1, &reports(&holders, &[2], LOST), &ps, 1);
+    let p = plan(2, 1, &reports(&holders, &[2], LOST), &ps, 1).unwrap();
     assert_eq!(p.no_room, 1);
     assert_eq!(p.waiting, vec![2]);
 }
@@ -280,7 +280,7 @@ fn repair_converges_while_boxes_come_and_go() {
                     },
                 })
                 .collect();
-            let p = plan(k, m, &rs, &ps, 1);
+            let p = plan(k, m, &rs, &ps, 1).unwrap();
             for t in &p.tasks {
                 holders = apply_task(&holders, t);
             }

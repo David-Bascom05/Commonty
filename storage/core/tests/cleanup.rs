@@ -80,7 +80,7 @@ proptest! {
         let bound = pass_chance(held, total, checks) as f64 / ONE as f64;
         let exact = (held as f64 / total as f64).powi(checks as i32);
         prop_assert!(bound + 1e-12 >= exact);
-        let (num, den) = pass_chance_distinct(held, total, checks.min(total));
+        let (num, den) = pass_chance_distinct(held, total, checks.min(total)).unwrap();
         prop_assert!((num as f64 / den as f64) <= exact + 1e-12);
     }
 }

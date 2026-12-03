@@ -9,6 +9,7 @@
 // plain matches and subtractions over std helpers, so Aeneas sees simple code
 #![allow(
     clippy::implicit_saturating_sub,
+    clippy::manual_range_contains,
     clippy::manual_unwrap_or_default,
     clippy::question_mark
 )]

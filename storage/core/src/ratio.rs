@@ -29,12 +29,12 @@ pub fn in_folder(folder: &[u8], path: &[u8]) -> bool {
     folder.len() == path.len() || folder[folder.len() - 1] == b'/' || path[folder.len()] == b'/'
 }
 
-// the ratio of the deepest folder rule covering `path`, else the default
+// the ratio of the deepest valid folder rule covering `path`, else the default
 pub fn ratio_for(rules: &[Rule], path: &[u8]) -> (u64, u64) {
     let mut best: Option<usize> = None;
     let mut i = 0;
     while i < rules.len() {
-        if in_folder(&rules[i].folder, path) {
+        if valid_ratio(rules[i].k, rules[i].m) && in_folder(&rules[i].folder, path) {
             best = match best {
                 None => Some(i),
                 Some(b) => {
@@ -57,19 +57,30 @@ pub fn ratio_for(rules: &[Rule], path: &[u8]) -> (u64, u64) {
     }
 }
 
+// the most pieces a stripe may have: the erasure code's limit, and small
+// enough that every loop over pieces is short
+pub const MAX_PIECES: u64 = 255;
+
 pub fn valid_ratio(k: u64, m: u64) -> bool {
-    k >= 1 && k + m <= 255
+    k >= 1 && k <= MAX_PIECES && m <= MAX_PIECES - k
 }
 
 // bytes per piece for a bundle of `len` bytes: the bundle padded so each of
 // the k data pieces is a multiple of 64 bytes and none is empty
-pub fn piece_len(len: u64, k: u64) -> u64 {
+// None for k = 0 or k beyond MAX_PIECES
+pub fn piece_len(len: u64, k: u64) -> Option<u64> {
+    if k == 0 || k > MAX_PIECES {
+        return None;
+    }
     let per = len / k + if len % k == 0 { 0 } else { 1 };
-    let rounded = (per / 64 + if per % 64 == 0 { 0 } else { 1 }) * 64;
+    // per is at most 2^64 / 1, so the 64-byte rounding is done in u128
+    let rounded = (per as u128 / 64 + if per % 64 == 0 { 0 } else { 1 }) * 64;
     if rounded == 0 {
-        64
+        Some(64)
+    } else if rounded > u64::MAX as u128 {
+        None
     } else {
-        rounded
+        Some(rounded as u64)
     }
 }
 
@@ -114,15 +125,19 @@ fn count_true(v: &[bool]) -> u64 {
     n
 }
 
-pub fn start(old_k: u64, old_m: u64, new_k: u64, new_m: u64) -> Migration {
-    Migration {
+// None unless both ratios are valid
+pub fn start(old_k: u64, old_m: u64, new_k: u64, new_m: u64) -> Option<Migration> {
+    if !valid_ratio(old_k, old_m) || !valid_ratio(new_k, new_m) {
+        return None;
+    }
+    Some(Migration {
         old_k,
         old_m,
         new_k,
         new_m,
         old_have: filled(old_k + old_m, true),
         new_have: filled(new_k + new_m, false),
-    }
+    })
 }
 
 pub fn new_complete(m: &Migration) -> bool {

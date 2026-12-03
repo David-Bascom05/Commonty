@@ -35,7 +35,7 @@ proptest! {
         ok in 1u64..5, om in 0u64..3, nk in 1u64..5, nm in 0u64..3,
         events in prop::collection::vec(event(), 0..60),
     ) {
-        let mut s = start(ok, om, nk, nm);
+        let mut s = start(ok, om, nk, nm).unwrap();
         for e in events {
             s = match e {
                 Event::Follow => apply(&s, next_step(&s)),
@@ -63,7 +63,7 @@ proptest! {
 
     #[test]
     fn pieces_cover_the_bundle(len in 0u64..10_000_000, k in 1u64..16) {
-        let p = piece_len(len, k);
+        let p = piece_len(len, k).unwrap();
         prop_assert!(p * k >= len);
         prop_assert_eq!(p % 64, 0);
         prop_assert!(p > 0);

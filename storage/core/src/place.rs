@@ -1,4 +1,5 @@
 use crate::order::{contains_u64, count_u64, sort_u64_descending};
+use crate::ratio::MAX_PIECES;
 
 // One disk of one box. Ids are unique at each level: two places share a region
 // exactly when their `region` numbers are equal, and likewise for homes and
@@ -62,7 +63,12 @@ fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
         region: 0,
         home: 0,
         box_id: 0,
-        free_left: p.free - taken * size,
+        // has_room holds, so taken * size <= free
+        free_left: if size == 0 {
+            p.free
+        } else {
+            p.free - taken * size
+        },
         id: p.id,
     };
     let mut i = 0;
@@ -93,8 +99,12 @@ pub fn has_room(free: u64, taken: u64, size: u64) -> bool {
 }
 
 // Where `count` new pieces of `size` bytes go, given the places already
-// holding pieces of the same stripe. None when there is not room for them all.
+// holding pieces of the same stripe. None when there is not room for them
+// all, or for more than MAX_PIECES.
 pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Option<Vec<u64>> {
+    if count > MAX_PIECES {
+        return None;
+    }
     let mut used: Vec<Place> = Vec::new();
     let mut i = 0;
     while i < existing.len() {
@@ -200,7 +210,8 @@ fn group_sizes(used: &[Place], level: u8) -> Vec<u64> {
 pub fn survivable(sizes_descending: &[u64], m: u64) -> u64 {
     let mut lost = 0;
     let mut t = 0;
-    while t < sizes_descending.len() && lost + sizes_descending[t] <= m {
+    while t < sizes_descending.len() && sizes_descending[t] <= m && lost <= m - sizes_descending[t]
+    {
         lost += sizes_descending[t];
         t += 1;
     }
