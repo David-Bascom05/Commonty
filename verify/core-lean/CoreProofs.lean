@@ -6,3 +6,4 @@ import CoreProofs.History
 import CoreProofs.MergeL
 import CoreProofs.MergeIds
 import CoreProofs.MergeVersions
+import CoreProofs.Place
