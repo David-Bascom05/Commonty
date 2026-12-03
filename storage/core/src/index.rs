@@ -2,7 +2,7 @@ use crate::order::{compare_bytes, compare_hash, compare_u64, Hash};
 use core::cmp::Ordering;
 
 // a version is named by the device that made it and that device's counter
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VersionId {
     pub device: u64,
     pub seq: u64,
@@ -11,7 +11,7 @@ pub struct VersionId {
 // One save of one path. A delete is a version with `deleted`; a rename is a
 // delete at the old path and a version at the new one, both children of the
 // old version. `content` names the file's chunk list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Version {
     pub id: VersionId,
     pub path: Vec<u8>,
@@ -22,9 +22,51 @@ pub struct Version {
     pub deleted: bool,
 }
 
+fn copy_parent(p: &Option<VersionId>) -> Option<VersionId> {
+    match p {
+        None => None,
+        Some(x) => Some(VersionId {
+            device: x.device,
+            seq: x.seq,
+        }),
+    }
+}
+
+// written out rather than derived: the derives reach std code Aeneas has no model of
+impl Clone for Version {
+    fn clone(&self) -> Version {
+        Version {
+            id: self.id,
+            path: self.path.clone(),
+            parent: copy_parent(&self.parent),
+            content: self.content,
+            size: self.size,
+            time: self.time,
+            deleted: self.deleted,
+        }
+    }
+}
+
+impl PartialEq for Version {
+    fn eq(&self, other: &Version) -> bool {
+        matches!(compare_version(self, other), Ordering::Equal)
+    }
+}
+
+impl Eq for Version {}
+
+impl Default for Index {
+    fn default() -> Index {
+        Index {
+            versions: Vec::new(),
+            forgotten: Vec::new(),
+        }
+    }
+}
+
 // An owner's file index: every version seen, and the versions history
 // thinning or a confirmed purge let go. Both only grow, so merging is a union.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Index {
     pub versions: Vec<Version>,
     pub forgotten: Vec<VersionId>,
@@ -78,7 +120,7 @@ pub fn compare_version(a: &Version, b: &Version) -> Ordering {
 pub fn versions_canonical(v: &[Version]) -> bool {
     let mut i = 1;
     while i < v.len() {
-        if compare_version(&v[i - 1], &v[i]) != Ordering::Less {
+        if !matches!(compare_version(&v[i - 1], &v[i]), Ordering::Less) {
             return false;
         }
         i += 1;
@@ -89,7 +131,7 @@ pub fn versions_canonical(v: &[Version]) -> bool {
 pub fn ids_canonical(v: &[VersionId]) -> bool {
     let mut i = 1;
     while i < v.len() {
-        if compare_id(&v[i - 1], &v[i]) != Ordering::Less {
+        if !matches!(compare_id(&v[i - 1], &v[i]), Ordering::Less) {
             return false;
         }
         i += 1;
@@ -193,9 +235,10 @@ pub fn sort_versions(v: &[Version]) -> Vec<Version> {
         }
         runs = next;
     }
-    match runs.pop() {
-        Some(r) => r,
-        None => Vec::new(),
+    if runs.len() == 1 {
+        runs[0].clone()
+    } else {
+        Vec::new()
     }
 }
 
@@ -218,9 +261,10 @@ pub fn sort_ids(v: &[VersionId]) -> Vec<VersionId> {
         }
         runs = next;
     }
-    match runs.pop() {
-        Some(r) => r,
-        None => Vec::new(),
+    if runs.len() == 1 {
+        runs[0].clone()
+    } else {
+        Vec::new()
     }
 }
 
@@ -291,7 +335,7 @@ fn wins_over(a: &Version, b: &Version) -> bool {
     if a.time != b.time {
         return a.time > b.time;
     }
-    compare_id(&a.id, &b.id) == Ordering::Greater
+    matches!(compare_id(&a.id, &b.id), Ordering::Greater)
 }
 
 fn listed(idx: &Index, is_head: &[bool], i: usize) -> bool {
@@ -307,7 +351,10 @@ pub fn listing(idx: &Index) -> Vec<Entry> {
     while start < idx.versions.len() {
         let mut end = start + 1;
         while end < idx.versions.len()
-            && compare_bytes(&idx.versions[end].path, &idx.versions[start].path) == Ordering::Equal
+            && matches!(
+                compare_bytes(&idx.versions[end].path, &idx.versions[start].path),
+                Ordering::Equal
+            )
         {
             end += 1;
         }
@@ -349,13 +396,17 @@ pub fn listing(idx: &Index) -> Vec<Entry> {
     out
 }
 
+fn in_history(idx: &Index, path: &[u8], i: usize) -> bool {
+    let v = &idx.versions[i];
+    matches!(compare_bytes(&v.path, path), Ordering::Equal) && !contains_id(&idx.forgotten, &v.id)
+}
+
 // versions of one path still kept, oldest id first
 pub fn history(idx: &Index, path: &[u8]) -> Vec<u64> {
     let mut out: Vec<u64> = Vec::new();
     let mut i = 0;
     while i < idx.versions.len() {
-        let v = &idx.versions[i];
-        if compare_bytes(&v.path, path) == Ordering::Equal && !contains_id(&idx.forgotten, &v.id) {
+        if in_history(idx, path, i) {
             out.push(i as u64);
         }
         i += 1;

@@ -1,5 +1,5 @@
 use crate::durable::Holder;
-use crate::order::{contains_u64, sort_u64};
+use crate::order::{contains_u64, same_bool, sort_u64};
 use crate::place::{choose, Place};
 use crate::ratio::valid_ratio;
 
@@ -11,7 +11,7 @@ pub const LOST: u64 = u64::MAX;
 
 // What a checking box knows about one sibling: whether its holder answered
 // with the piece intact, and if not, for how long it has been silent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Report {
     pub holder: Holder,
     pub alive: bool,
@@ -26,7 +26,7 @@ pub struct Task {
     pub gen: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Plan {
     pub tasks: Vec<Task>,
     // missing pieces not yet due
@@ -89,6 +89,14 @@ fn max_gen(reports: &[Report]) -> u64 {
     }
     g
 }
+
+impl PartialEq for Report {
+    fn eq(&self, o: &Report) -> bool {
+        self.holder == o.holder && same_bool(self.alive, o.alive) && self.silent_for == o.silent_for
+    }
+}
+
+impl Eq for Report {}
 
 pub fn threshold(spare: u64) -> u64 {
     if spare == 0 {
@@ -176,7 +184,11 @@ pub fn plan(
     while i < missing.len() {
         let piece = missing[i];
         let by = repairer(&alive, piece);
-        if stuck || by.is_none() || piece_silence(reports, piece) < wait {
+        let no_repairer = match by {
+            None => true,
+            Some(_) => false,
+        };
+        if stuck || no_repairer || piece_silence(reports, piece) < wait {
             waiting.push(piece);
         } else {
             match (choose(places, &existing, 1, piece_size), by) {
@@ -200,7 +212,7 @@ pub fn plan(
     let mut remove: Vec<Holder> = Vec::new();
     let mut j = 0;
     while j < reports.len() {
-        let r = &reports[j];
+        let r = reports[j];
         if r.alive && r.holder.piece < n {
             if let Some(kept) = kept_copy(reports, r.holder.piece) {
                 if kept.place != r.holder.place && !contains_holder(&remove, &r.holder) {
@@ -245,7 +257,12 @@ pub fn tasks_for(plan: &Plan, place: u64) -> Vec<Task> {
 
 // a rebuilt piece written: the sibling list gains its new holder
 pub fn apply_task(holders: &[Holder], task: &Task) -> Vec<Holder> {
-    let mut out = holders.to_vec();
+    let mut out: Vec<Holder> = Vec::new();
+    let mut i = 0;
+    while i < holders.len() {
+        out.push(holders[i]);
+        i += 1;
+    }
     out.push(Holder {
         piece: task.piece,
         place: task.target,

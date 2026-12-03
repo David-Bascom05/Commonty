@@ -89,7 +89,11 @@ pub fn thin(times: &[u64], must_keep: &[bool], now: u64, policy: &Policy) -> Vec
     let mut keep: Vec<bool> = Vec::new();
     let mut i = 0;
     while i < times.len() {
-        let forced = (i < must_keep.len() && must_keep[i]) || top == Some(i);
+        let is_top = match top {
+            Some(t) => t == i,
+            None => false,
+        };
+        let forced = (i < must_keep.len() && must_keep[i]) || is_top;
         let a = age(now, times[i]);
         let k = match *policy {
             Policy::Forever => true,

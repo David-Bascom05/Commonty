@@ -27,7 +27,7 @@ use commonty_storage_core::ratio::{
 };
 use rayon::prelude::*;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -115,7 +115,7 @@ pub struct Client {
     keys: Keys,
     pub cat: Catalog,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
-    parents: HashSet<VersionId>,
+    parents: BTreeSet<VersionId>,
     headers: Mutex<HashMap<Hash, Arc<Header>>>,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
@@ -205,7 +205,7 @@ impl Client {
             keys,
             cat,
             stores: HashMap::new(),
-            parents: HashSet::new(),
+            parents: BTreeSet::new(),
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
@@ -228,7 +228,7 @@ impl Client {
             keys: Keys::from_master(master),
             cat,
             stores: HashMap::new(),
-            parents: HashSet::new(),
+            parents: BTreeSet::new(),
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
