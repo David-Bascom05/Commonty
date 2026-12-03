@@ -25,6 +25,7 @@
         ./access/tunnel.nix
         ./updates
         ./alerts
+        ./storage
         {
           networking.hostName = name;
           networking.hostId = facts.hostId;

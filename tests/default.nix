@@ -115,6 +115,9 @@ in
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../storage/package.nix { runTests = true; };
 
+  # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
+  storage-boxes = vm "storage" "storage" { timeout = 1200; };
+
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
   install = vm "install" "install" { helpers = [ ./lib/installed.py ]; };
