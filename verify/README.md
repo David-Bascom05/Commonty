@@ -65,23 +65,25 @@ The namespace must not be a Lean keyword (`example` failed).
 - `probe/`: one function per Rust feature, to see what translates. Results in
   `SUBSET.md`.
 - `core-lean/Core/`: storage/core translated (`./extract-core.sh`, source rev in
-  `core-lean/SOURCE_REV`). `Types.lean`/`Funs.lean` are generated; only
-  `FunsExternal.lean` (std models) and `TypesExternal.lean` are hand-kept.
-- `core-lean/CoreProofs/`: the proofs about it. `BLOCKERS.md`: what does not
-  translate and the Rust change that fixes it (`blockers.patch`).
+  `core-lean/SOURCE_REV`). `Types.lean`/`Funs.lean` are generated and used
+  unchanged; `FunsExternal.lean`/`TypesExternal.lean` are Aeneas' templates with
+  no std model in them.
+- `core-lean/CoreProofs/`: the proofs about it. `BLOCKERS.md`: what did not
+  translate and the Rust changes that fixed it.
 - `./check.sh`: builds everything and audits that the headline theorems use
   only Lean's standard axioms (no `sorry`, no axiom from an untranslated body).
 
-## What is proved about storage/core (081b171)
+## What is proved about storage/core (3a7440f)
 
 Every theorem is about the Lean that Aeneas generated from the Rust (`core-lean/Core`,
-source commit in `core-lean/SOURCE_REV`), so it also covers panics and overflow: each
-`f ⦃ r => P r ⦄` means `f` returns (no panic, no overflow) and its result satisfies `P`.
-`./check.sh` builds all of it and checks that every listed theorem rests only on Lean's three
-standard axioms. Every function of the crate translates; nothing is blocked.
+source commit in `core-lean/SOURCE_REV`), extracted with no patch and no hand-written std
+model, so it also covers panics and overflow: each `f ⦃ r => P r ⦄` means `f` returns (no
+panic, no overflow) and its result satisfies `P`. `./check.sh` builds all of it and checks
+that every listed headline theorem rests only on Lean's three standard axioms. Every function
+of the crate translates and every function has a theorem; nothing is left unproved.
 
-Status per function. "proved" names the property and theorem; "spec" means a helper with a
-functional spec used by the proved ones; "-" is not proved yet, with the reason.
+"proved" names the property and theorem; "spec" marks a helper whose functional spec the
+proved ones use (it is still a full theorem about the generated code).
 
 ```
 module    function                status  property                                          theorem
@@ -89,35 +91,46 @@ durable   surviving               proved  = #distinct pieces < n held outside fa
           rebuildable             proved  true <-> valid ratio and >= k pieces survive      durable.rebuildable_spec
                                           k+m on distinct places, any <= m lost: true       durable.rebuildable_of_distinct
           spare                   proved  survivors - k, floored; 0 for a bad ratio         durable.spare_spec
+          Holder ==               spec    field equality                                    durable.Holder.eq_spec
 gc        deletable               proved  never a referenced or pinned chunk; = filter      gc.deletable_safe, gc.deletable_spec
           live_set                proved  sorted union of referenced and pinned             gc.live_set_union
-          bundle_fate             proved  Delete <-> no chunk of the bundle is live         gc.bundle_fate_delete_iff
+          bundle_fate             proved  Delete <-> no chunk of the bundle is live; total  gc.bundle_fate_delete_iff
+                                          for every input (no length hypothesis)
+          add_u128                spec    exact u128 sum                                    gc.add_u128_spec
 history   thin                    proved  keeps pinned, in-window, and a newest version     history.thin_keeps
           newest                  spec    latest time, ties to the later position           history.newest_spec
-          age/tier/bucket/
-          newest_in_bucket        spec    total (no panic)                                  history.*_spec
+          age, tier, bucket,
+          newest_in_bucket        spec    exact values, total                               history.{age,tier,bucket,newest_in_bucket}_spec
+          MONTH, DEFAULT_THIN     proved  30 days; Thin 30 days / 365 days, no overflow     history.MONTH_spec, history.DEFAULT_THIN_spec
 index     compare_id              proved  three-way lexicographic order on (device, seq)    index.compare_id_spec
           compare_version         proved  three-way lexicographic order on all fields       index.compare_version_spec
+          compare_parent          spec    order on Option id                                index.compare_parent_spec
           merge_ids               proved  sorted union; comm, assoc, idem                   index.merge_ids_{spec,comm,assoc,idem}
           merge_versions          proved  sorted union                                      index.merge_versions_spec
           merge                   proved  comm, assoc, idem, keeps canonical; = Finset      index.merge_{comm,assoc,idem,canonical,union}
                                           union (the model's Storage.merge)
           sort_ids                proved  canonical, same members                           index.sort_ids_spec
+          sort_versions           proved  canonical (strictly sorted), same members         index.sort_versions_spec
+          insert                  proved  canonical, = old members plus the new version     index.insert_spec
           forget                  proved  tombstones: keeps every id, adds exactly the ids  index.forget_spec
           contains_id             proved  binary search = membership (sorted input)        index.contains_id_spec
           parents                 proved  canonical list of every parent id                index.parents_spec
           heads                   proved  head <-> no version names it as parent           index.heads_spec
                                           (the model's ¬Superseded)
-          compare_parent,
-          copy_parent, clone      spec    order / identity                                  index.compare_parent_spec, ...
-          sort_versions           -       same shape as sort_ids; not done (time)
-          insert                  -       merge_versions with one version; not stated yet
+          ids_canonical,
           versions_canonical,
-          ids_canonical, canonical -      the Canonical predicate is used as a hypothesis instead
-          listing, listed,
-          wins_over               -       not done (time): nested loops over path groups
-          history, in_history,
-          conflict_name           -       not done (time)
+          canonical               proved  true <-> the Canonical predicate                  index.{ids,versions}_canonical_spec, index.canonical_spec
+          in_history, history     proved  = indices of that path's versions not forgotten   index.in_history_spec, index.history_spec
+          wins_over               proved  later time, then larger id                        index.wins_over_spec
+          listed                  proved  head, not deleted, not forgotten                  index.listed_spec
+          listing                 proved  (canonical index) every listed version exactly    index.listing_spec
+                                          once; per path one plain entry that no listed
+                                          version of the path beats; every other listed
+                                          version of the path is a conflict entry
+          conflict_name           proved  path[..d] ++ " (conflict from " ++ device ++ ")"  index.conflict_name_spec
+                                          ++ path[d..], d the last '.' of the file name
+                                          past its first byte (else the end)
+          copy_parent, clone      proved  identity                                          index.copy_parent_spec, index.Version.clone_spec
 nearest   by_distance             proved  every index once, sorted by (distance, index)     nearest.by_distance_spec
           nearest                 proved  <= k valid held indices, nearest first, and none  nearest.nearest_spec
                                           left out is nearer
@@ -126,21 +139,35 @@ order     compare_hash            proved  lexicographic order on bytes          
           compare_bytes           proved  lexicographic order on bytes                      order.compare_bytes_spec
           compare_u64             spec                                                      order.compare_u64_spec
           contains_hash           proved  binary search = membership (sorted input)        order.contains_hash_spec
-          contains_u64, count_u64 spec    membership, count                                 order.contains_u64_spec, ...
+          contains_u64, count_u64 spec    membership, count                                 order.contains_u64_spec, order.count_u64_spec
           sort_u64                proved  ascending permutation of the input                order.sort_u64_spec
-          same_bool, sort_u64_descending,
-          distinct_u64, hashes_strictly_sorted  -  not needed by the proved properties yet
+          sort_u64_descending     proved  descending permutation of the input               order.sort_u64_descending_spec
+          distinct_u64            proved  strictly ascending, same members                  order.distinct_u64_spec
+          hashes_strictly_sorted  proved  true <-> strictly sorted                          order.hashes_strictly_sorted_spec
+          same_bool               proved  true <-> equal                                    order.same_bool_spec
 place     choose                  proved  never reuses a disk (all distinct, none of the    place.choose_never_reuses_disk
                                           stripe's stored disks); regions spread first      place.choose_spec
+          disk_used               spec    stored here or already taken                      place.disk_used_spec
           survivable              proved  largest t with the t largest groups <= m          place.survivable_spec
+          level_key               proved  region / home / box / disk id by level            place.level_key_spec
+          group_sizes             proved  per distinct domain its count, largest first      place.group_sizes_spec
+          spread                  proved  per level: #distinct domains of the chosen        place.spread_spec
+                                          places, failures = survivable of their sizes
+                                          (unknown ids count as a domain of their own)
+          up_disks, up_regions,
+          up_boxes                proved  = #distinct ids / regions / boxes that are up    place.up_{disks,regions,boxes}_spec
+          roomy_disks             proved  = #distinct up disks with room                    place.roomy_disks_spec
           find_place, crowding,
           less_crowded, has_room  spec                                                      place.*_spec
-          spread, group_sizes,
-          level_key               -       not done (time); survivable is the core of it
-          up_disks/regions/boxes,
-          roomy_disks             -       counters, not done
-ratio     effective_ratio         proved  = model's effective for D >= k disks; DIFFERS     ratio.effective_ratio_spec,
-                                          below k (counterexample 4+4 on 2 disks)           ratio.effective_ratio_below_k_differs
+ratio     effective_ratio         proved  = the model's effectiveProp, every input:         ratio.effective_ratio_spec
+                                          none <-> bad ratio or no disks
+                                  proved  spare never drops as disks are added              ratio.effective_ratio_spare_mono
+          ratio_for               proved  the deepest rule covering the path, else 2+1      ratio.ratio_for_spec
+          pick, deeper_rule,
+          in_folder               proved  invariant / depth order / folder prefix           ratio.{pick,deeper_rule,in_folder}_spec
+          piece_len               proved  multiple of 64, >= 64, k*p >= len, and under      ratio.piece_len_spec, ratio.piece_len_enough
+                                          ceil(len/k) + 64 (no wasted block)
+          current                 proved  the migration's current (k, m)                    ratio.current_spec
           start                   proved  old set full, new empty, margin old_m             ratio.start_spec
           apply                   proved  any step keeps one set complete, margin kept      ratio.apply_safe
           lose_new                proved  costs at most one unit of margin                  ratio.lose_new_spec
@@ -148,11 +175,7 @@ ratio     effective_ratio         proved  = model's effective for D >= k disks; 
                                           the new set is complete
           readable                proved  = margin 0; readable from any margin             ratio.readable_spec, migration_readable
           new_complete, count_true,
-          filled, first_with,
-          valid_ratio             spec                                                      ratio.*_spec
-          ratio_for, pick,
-          deeper_rule, in_folder  -       not done (time)
-          piece_len, current      -       not done
+          filled, valid_ratio     spec                                                      ratio.*_spec
 repair    plan                    proved  each missing piece: one task or waiting, never    repair.plan_one_repairer
                                           two tasks; repairer = rule's choice
           alive_places            proved  sorted live places; same for any report order     repair.alive_places_spec,
@@ -162,34 +185,35 @@ repair    plan                    proved  each missing piece: one task or waitin
                                           survivors
           apply_remove            proved  removes exactly that holder; never lowers         repair.apply_remove_{spec,never_worse}
                                           survivors when the piece is kept elsewhere
+          tasks_for               proved  = the tasks whose repairer is that place          repair.tasks_for_spec
           piece_alive, piece_silence,
           max_gen, kept_copy,
           contains_holder, threshold spec total (no panic)                                  repair.*_spec
-          tasks_for               -       filter, not done
 spot      pass_chance             proved  >= model's (1-p)^N: an upper bound on cheating    spot.pass_chance_spec
+          pass_chance_distinct    proved  = prod (h-j)/(T-j) exactly, denominator nonzero   spot.pass_chance_distinct_spec
+          gcd                     proved  = Nat.gcd (1 when both are 0)                     spot.gcd_spec
           checks_needed           proved  answer n => (1-1/T)^n <= target                   spot.checks_needed_sound
-          ceil_div                spec                                                      spot.ceil_div_spec
-          pass_chance_distinct, gcd -     not done (time)
-throttle  take                    proved  per-step budget; never starves                    throttle.take_budget, throttle.take_eventually
-                                  proved  any window: let through <= start + rate * secs    budget_window (sums take_budget)
-                                          (an oversized request counts as one full bucket)
+          ceil_div, ONE           spec                                                      spot.ceil_div_spec, spot.ONE_spec
+throttle  take                    proved  per step: granted + left <= before + rate*secs;   throttle.take_budget
+                                          granted only if want <= burst
+                                  proved  never starves a request within burst              throttle.take_eventually
+                                  proved  any window: granted <= burst + rate * seconds     throttle_window_exact (from take_budget)
           refill                  proved  <= burst, + at most rate per second               throttle.refill_spec
-          add_capped, times       spec    saturating arithmetic                             throttle.*_spec
+          add_capped, times       spec    checked arithmetic, capped                        throttle.*_spec
 ```
 
-Findings:
-- `ratio::effective_ratio` matches the model's `effective` (k' = min(k, s), m' = s - k',
-  s = min(n, D)) only when there are at least `k` disks. Below `k` the code keeps
-  `ceil(D*k/n)` data pieces and the rest parity, where the model keeps D data pieces and no
-  parity: target 4+4 on 2 disks gives 1+1 in the code and 2+0 in the model
-  (`ratio.effective_ratio_below_k_differs`). One of the two should change.
-- `throttle::take` lets a request bigger than the bucket through when the bucket is full, so
-  in a window the bytes let through can exceed `start + rate * seconds` by that request's
-  excess over `burst`. The proved budget counts such a request as one full bucket.
-- `gc::bundle_fate` sums sizes in u128 and doubles the live total; it is total only for
-  fewer than 2^63 chunks (a hypothesis of the theorem, never reached in practice).
+Changes since 081b171 (Rust at 3a7440f):
+- `effective_ratio` now matches the model's proportional rule `effectiveProp`
+  (`max 1 ⌈D·k/n⌉` data pieces below `n` disks) for every input, and the model's
+  `effectiveProp_spare_mono` carries over to the code (`ratio.effective_ratio_spare_mono`).
+  The old 4+4-on-2-disks difference is gone.
+- `throttle::take` no longer lets an oversized request through, so the budget is exact:
+  `burst + rate * seconds` over any window, no exception for big requests.
+- `gc::bundle_fate` is total: `gc.bundle_fate_delete_iff` has no length hypothesis.
+- `place::choose` uses `disk_used` and `times` uses `checked_mul`, so `extract-core.sh`
+  applies no patch and `FunsExternal.lean` has no model.
 
-Relation to the abstract models (storage-proofs 2217a8b, `proofs/storage/Storage`):
+Relation to the abstract models (storage-proofs, `proofs/storage/Storage`):
 their types are mathematical (ids in `ℕ`, an index as a `Finset`, abstract repair states)
 and differ from the generated ones, and building their Lake project would write into their
 worktree, so this project does not import it. Where a model function exists it is copied with
@@ -197,15 +221,16 @@ its source and proved equal or refined:
 - merge: `mergeL_toFinset`, `index.merge_union`: as sets the extracted merge is `Finset`
   union, which is `Storage.merge`; their `merge_comm`, `converge`, `keep_both` apply.
 - heads: `index.heads_spec` is `Storage.heads`' `¬ Superseded` on the extracted index.
-- effective ratio: `modelEffective` copied from `Storage.effective` (PlacementDistinct.lean).
+- effective ratio: `CoreProofs/ModelEffective.lean` is `Storage.effectiveProp` and its
+  `effectiveProp_spare_mono`, copied from storage-proofs dbcfff3 (`EffectiveRatio.lean`).
 - spot checks: `modelPass` is the right side of `Storage.SpotCheck.pass_probability`,
   which the model proves equal to the exact probability.
 - migration: `OneComplete` is the model's `Inv.oneComplete`; `ratio.apply_safe` keeps it
   for every step the code can take, wrong ones included.
 
-Trusted, besides Lean, the Aeneas library and Charon/Aeneas' translation: the model of
-`u64::saturating_mul` in `core-lean/Core/FunsExternal.lean` (`bool !=` and `Option: Debug`
-stay axioms, reached by no function proved), and one textual fix `extract-core.sh` applies
-to the generated Lean for an Aeneas bug (BLOCKERS.md). Assumptions in the statements: inputs
-fit in memory (sums of lengths below `usize::MAX`), and the sorted inputs the Rust doc
-comments require.
+Trusted, besides Lean, the Aeneas library and Charon/Aeneas' translation: nothing else.
+`bool !=` and `Option: Debug` (from derives) stay axioms in `FunsExternal.lean`; no proved
+function reaches them, and the audit would fail if one did. Assumptions in the statements:
+inputs fit in memory (sums of lengths below `usize::MAX`), the sorted inputs the Rust doc
+comments require (e.g. `listing` takes a canonical index, `contains_*` sorted slices), and
+for `throttle_window_exact` a bucket that starts at most full.
