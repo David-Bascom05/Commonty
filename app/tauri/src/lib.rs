@@ -1,0 +1,91 @@
+//! The Commonty app (docs/design/app.md): a window that runs only the app's
+//! own pages and asks the app for a few narrow things
+mod background;
+mod commands;
+mod device;
+mod oslock;
+mod signin;
+mod smoke;
+#[cfg(desktop)]
+mod updater;
+
+use commonty_app_core::lock::Why;
+use device::Device;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{Manager, WindowEvent};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let context = tauri::generate_context!();
+    if std::env::args().any(|a| a == "--audit") {
+        let problems = smoke::audit(context.config());
+        for p in &problems {
+            eprintln!("audit: {p}");
+        }
+        std::process::exit(if problems.is_empty() { 0 } else { 1 });
+    }
+    smoke::start();
+    let builder = background::plugins(tauri::Builder::default());
+    #[cfg(desktop)]
+    let builder = builder.plugin(updater::plugin());
+    builder
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let device = Device::open(&dir);
+            let settings = device.settings();
+            background::apply(app.handle(), &settings);
+            app.manage(device);
+
+            #[cfg(desktop)]
+            {
+                background::tray(app)?;
+                let started_hidden = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                if started_hidden && settings.background {
+                    if let Some(w) = app.get_webview_window("main") {
+                        w.hide()?;
+                    }
+                }
+            }
+
+            let handle = app.handle().clone();
+            oslock::watch(Arc::new(move || {
+                handle.state::<Device>().lock(Why::SystemLocked)
+            }));
+            #[cfg(desktop)]
+            updater::start(app.handle().clone());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(15));
+                handle.state::<Device>().tick();
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let device = window.state::<Device>();
+                device.lock(Why::WindowClosed);
+                // with background on, closing hides to the tray, locked
+                if cfg!(desktop) && device.settings().background {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            // a phone app off the screen is closed, as far as the lock goes
+            #[cfg(mobile)]
+            WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::status,
+            commands::list_things,
+            commands::open_thing,
+            commands::unlock,
+            commands::lock,
+            commands::activity,
+            commands::sign_in,
+            commands::set_setting,
+        ])
+        .run(context)
+        .expect("the app could not start");
+}

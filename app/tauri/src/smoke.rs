@@ -1,0 +1,47 @@
+//! `--smoke`: start, and exit 0 once the bundled page has loaded under its
+//! content policy and called a command through the isolation frame; exit 1
+//! if it has not within a minute. `--audit`: check the configuration built
+//! into this binary. Both for CI on each system
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+static SMOKE: AtomicBool = AtomicBool::new(false);
+
+pub fn start() {
+    if !std::env::args().any(|a| a == "--smoke") {
+        return;
+    }
+    SMOKE.store(true, Ordering::SeqCst);
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(60));
+        eprintln!("smoke: the page never called status");
+        std::process::exit(1);
+    });
+}
+
+pub fn seen_status() {
+    if SMOKE.load(Ordering::SeqCst) {
+        println!("smoke: the page loaded and called status");
+        std::process::exit(0);
+    }
+}
+
+/// Problems with the configuration built in, for `--audit`
+pub fn audit(config: &tauri::Config) -> Vec<String> {
+    let conf = match serde_json::to_value(config) {
+        Ok(c) => c,
+        Err(e) => return vec![format!("the configuration does not serialise: {e}")],
+    };
+    let parse = |name: &str, text: &str| {
+        serde_json::from_str(text).map_err(|e| format!("{name}: {e}"))
+    };
+    let caps = match parse("capabilities/main.json", include_str!("../capabilities/main.json")) {
+        Ok(c) => vec![("main.json".to_string(), c)],
+        Err(e) => return vec![e],
+    };
+    let fleet = match parse("fleet.json", include_str!("../../../fleet.json")) {
+        Ok(f) => f,
+        Err(e) => return vec![e],
+    };
+    commonty_app_core::audit::audit(&conf, &caps, &fleet)
+}

@@ -1,0 +1,19 @@
+[package]
+name = "commonty-app-core"
+description = "The Commonty app's logic: releases, updates, locking, the window's commands, the config audit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# app.json's signature, as Tauri's updater checks its packages
+minisign-verify = "0.3"
+base64 = "0.22"
+
+[dev-dependencies]
+proptest = "1"
+# test update keys, made in each test: the real key stays offline
+minisign = "0.7"

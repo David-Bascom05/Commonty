@@ -1,0 +1,9 @@
+//! The Commonty app's logic, apart from any window or system: which release
+//! to take, when to lock, what the window may ask for, and the audit that
+//! holds the window's configuration to docs/design/app.md
+pub mod audit;
+pub mod commands;
+pub mod lock;
+pub mod release;
+pub mod settings;
+pub mod update;

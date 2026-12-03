@@ -1,0 +1,138 @@
+# The app on real Windows, Mac and Linux machines, and compiled for Android
+# (docs/design/app.md, Must hold). Bundles are built for app-v* tags; they are
+# signed offline afterwards, never here (docs/internal/releases.md)
+name: app
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "storage/**", "fleet.json", ".github/workflows/app.yml"]
+    tags: ["app-v*"]
+  pull_request:
+    paths: ["app/**", "storage/**", "fleet.json", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LINUX_DEPS: >-
+    libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+    libtss2-dev libssl-dev patchelf
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - name: Linux libraries, a software TPM and a keyring for the tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # one package per word
+          sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        if: runner.os != 'Linux'
+        run: cargo test --workspace
+      - name: Tests, the key store's against a software TPM and a private keyring
+        if: runner.os == 'Linux'
+        run: |
+          cargo test -p commonty-app-core -p commonty-app
+          sh keystore/test-session.sh cargo test -p commonty-app-keystore
+      - name: The configuration audit
+        shell: bash
+        run: cargo run -q -p commonty-app -- --audit
+      - name: The window, loaded and driven
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p commonty-app
+          home=$(mktemp -d)
+          HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data \
+            timeout 180 xvfb-run -a dbus-run-session -- target/debug/commonty-app --smoke
+
+  android:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - name: The key store and the logic, for Android
+        run: >-
+          cargo clippy --target aarch64-linux-android
+          -p commonty-app-keystore -p commonty-app-core -- -D warnings
+
+  bundle:
+    if: startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch'
+    needs: [test, android]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: macos-latest
+            platform: darwin-aarch64
+          - os: macos-15-intel
+            platform: darwin-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # one package per word
+          sudo apt-get install -y $LINUX_DEPS
+      - run: cargo install --locked tauri-cli@^2
+      - name: Build, with a key made for this run only
+        # Tauri will not make updater packages without a key to sign them;
+        # these signatures are thrown away and the packages signed offline
+        run: |
+          key=$(mktemp -d)/throwaway.key
+          cargo tauri signer generate --ci -w "$key" -p ''
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+            cargo tauri build
+          find target/release/bundle -name '*.sig' -delete
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.platform }}
+          path: |
+            app/target/release/bundle/**/*
+          if-no-files-found: error

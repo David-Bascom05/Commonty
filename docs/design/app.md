@@ -42,8 +42,10 @@ people's homes, so private things open only in code installed on the device.
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
-  releases `app-v0.N`. Boxes read the signed list for OS releases and the app
-  for app releases; neither relies on "latest".
+  releases `app-v0.N`. Each finds its newest release through a signed file in
+  the release tagged `index`: `os.json` for boxes, `app.json` for the app.
+  Neither relies on "latest" or GitHub's API
+  ([publishing](../internal/releases.md)).
 - A page on commonty.org offers the right download for each system. Each
   release's fingerprints are in the signed release and on that page, for the
   first install.

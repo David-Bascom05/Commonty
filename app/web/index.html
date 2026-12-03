@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Commonty</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Commonty</h1>
+    <button id="lock" hidden>Lock</button>
+  </header>
+
+  <main>
+    <section id="join" hidden>
+      <h2>Sign in or join with an invite</h2>
+      <form id="approve">
+        <label for="code">Code from a device already signed in, or from your invite</label>
+        <input id="code" autocomplete="off" spellcheck="false" required>
+        <button>Continue</button>
+      </form>
+      <div id="ways"></div>
+      <p class="error" id="join-error"></p>
+    </section>
+
+    <section id="locked" hidden>
+      <h2>Locked</h2>
+      <form id="unlock">
+        <label for="pin" id="pin-label" hidden>Device PIN</label>
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off" hidden>
+        <button>Unlock</button>
+      </form>
+      <p class="error" id="unlock-error"></p>
+    </section>
+
+    <section id="home" hidden>
+      <div class="split">
+        <div class="pane">
+          <h2>Your things</h2>
+          <ul id="things"></ul>
+          <p id="empty" hidden>Nothing here yet.</p>
+        </div>
+        <div class="pane" id="view">
+          <h2 id="view-name"></h2>
+          <pre id="view-text"></pre>
+          <p id="view-note"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="settings" hidden>
+      <h2>This device</h2>
+      <label><input type="checkbox" id="background"> Keep running in the tray</label>
+      <label><input type="checkbox" id="autostart"> Start with the computer</label>
+      <label>Lock after <input type="number" id="idle" min="1" max="1440"> minutes idle</label>
+      <p class="quiet" id="about"></p>
+      <p class="error" id="settings-error"></p>
+    </section>
+  </main>
+</body>
+</html>

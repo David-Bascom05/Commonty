@@ -1,0 +1,55 @@
+//! The window's commands: core::commands::COMMANDS, each a thin call into
+//! the device. Whatever the window sends is checked here
+use crate::device::Device;
+use commonty_app_core::commands::{SignIn, Status, Thing, View};
+use commonty_app_core::lock::Why;
+use commonty_app_core::settings::Settings;
+use tauri::State;
+
+#[tauri::command]
+pub fn status(device: State<'_, Device>) -> Status {
+    crate::smoke::seen_status();
+    device.status()
+}
+
+#[tauri::command]
+pub fn list_things(device: State<'_, Device>) -> Result<Vec<Thing>, String> {
+    device.things()
+}
+
+#[tauri::command]
+pub fn open_thing(device: State<'_, Device>, name: String) -> Result<View, String> {
+    device.view(&name)
+}
+
+#[tauri::command(async)]
+pub fn unlock(device: State<'_, Device>, pin: Option<String>) -> Result<(), String> {
+    device.unlock(pin.as_deref())
+}
+
+#[tauri::command]
+pub fn lock(device: State<'_, Device>) {
+    device.lock(Why::Asked)
+}
+
+#[tauri::command]
+pub fn activity(device: State<'_, Device>) {
+    device.activity()
+}
+
+#[tauri::command(async)]
+pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<(), String> {
+    device.sign_in(&way)
+}
+
+#[tauri::command]
+pub fn set_setting(
+    app: tauri::AppHandle,
+    device: State<'_, Device>,
+    name: String,
+    value: serde_json::Value,
+) -> Result<Settings, String> {
+    let settings = device.set_setting(&name, &value)?;
+    crate::background::apply(&app, &settings);
+    Ok(settings)
+}

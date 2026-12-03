@@ -1,0 +1,50 @@
+[package]
+name = "commonty-app"
+description = "The Commonty app: the only way to open private things (docs/design/app.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+default-run = "commonty-app"
+
+[lib]
+name = "commonty_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "commonty-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = ["isolation"] }
+commonty-app-core = { path = "../core" }
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-keystore = { path = "../keystore" }
+commonty-storage = { path = "../../storage/store" }
+# custom-protocol: the window serves only the bundled pages, never a dev server
+tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+getrandom = "0.2"
+
+[target.'cfg(any(target_os = "linux", windows, target_os = "macos"))'.dependencies]
+# called from Rust only: no capability grants the window their commands
+tauri-plugin-autostart = "2.7"
+# 2.12 and later: requireSignedVersion, downgrades refused by the config
+tauri-plugin-updater = "2.14"
+# the release list, through the same TLS the updater uses
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# logind: the session locking, the computer going to sleep
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[dev-dependencies]
+tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
+# test release keys, made in each test: the real key stays offline
+minisign = "0.7"
+base64 = "0.22"

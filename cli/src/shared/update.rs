@@ -36,6 +36,10 @@ pub struct Trial {
     pub restart: bool,
     pub created: u64,
     pub before: Before,
+    /// where the release's files are: reaching them is part of its health.
+    /// None in a trial an older agent began
+    #[serde(default)]
+    pub base: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -160,7 +164,15 @@ mod tests {
                 failed: vec![],
                 network: Network::Reached,
             },
+            base: None,
         }
+    }
+
+    #[test]
+    fn a_trial_an_older_agent_began_still_loads() {
+        let old = r#"{"counter":3,"system":"s","previous":"p","restart":true,"created":1,
+            "before":{"failed":[],"network":"Reached"}}"#;
+        assert_eq!(serde_json::from_str::<Trial>(old).unwrap().base, None);
     }
 
     #[test]

@@ -26,10 +26,12 @@ struct Cli {
     /// This box's name
     #[arg(long)]
     name: String,
-    /// Where releases are published: <source>/release.json and .sig
+    /// Where releases are published: <source>/release.json and .sig, or,
+    /// for an address ending in /releases, where its index names
     #[arg(long = "source", required = true)]
     sources: Vec<String>,
-    /// Binary caches the systems come from
+    /// Binary caches the systems come from. A source's own address stands
+    /// for the files of the release taken from it
     #[arg(long = "cache", required = true)]
     caches: Vec<String>,
     /// The release keys, as `ssh-keygen -Y verify` reads them
@@ -87,7 +89,7 @@ fn update(cli: &Cli) -> Result<()> {
         }
     }
 
-    let Some(release) = newest(cli)? else {
+    let Some((release, place)) = newest(cli, state.counter)? else {
         println!("no release can be had from any source");
         return Ok(());
     };
@@ -108,7 +110,7 @@ fn update(cli: &Cli) -> Result<()> {
         return state.save(&cli.state);
     }
 
-    fetch(cli, system)?;
+    fetch(cli, system, &place)?;
     let restart =
         update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
     if restart && !in_window(cli.window.as_deref())? {
@@ -126,6 +128,7 @@ fn update(cli: &Cli) -> Result<()> {
         restart,
         created: release.created,
         before,
+        base: Some(place.base.clone()),
     };
 
     if restart {
@@ -216,7 +219,18 @@ fn boot_check(cli: &Cli) -> Result<()> {
 fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(cli.deadline);
     loop {
-        let reached = || newest(cli).map(|r| r.is_some()).unwrap_or(false);
+        // the release's own files, never the index: it is what the box needs
+        // to reach, and an index may be rate-limited or behind
+        let reached = || match &trial.base {
+            Some(base) => {
+                let place = release::Place {
+                    base: base.clone(),
+                    counter: Some(trial.counter),
+                };
+                release::fetch_at(&place, release::download, &cli.state, &cli.signers).is_ok()
+            }
+            None => newest(cli, None).map(|r| r.is_some()).unwrap_or(false),
+        };
         match health::check(&trial.before, trial.created, reached) {
             Ok(()) => {
                 let failed = health::newly_failed(&trial.before)?;
@@ -231,17 +245,20 @@ fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
     }
 }
 
-/// The newest release any source has that a release key signed
-fn newest(cli: &Cli) -> Result<Option<Release>> {
-    let mut best: Option<Release> = None;
+/// The newest release any source has that a release key signed, and where
+/// its files are
+fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Place)>> {
+    let mut best: Option<(Release, release::Place)> = None;
     for source in &cli.sources {
-        let message = cli.state.join("fetched.json");
-        let signature = cli.state.join("fetched.json.sig");
-        let got = download(&format!("{source}/release.json"), &message)
-            .and_then(|()| download(&format!("{source}/release.json.sig"), &signature))
-            .and_then(|()| release::verify(&fs::read(&message)?, &signature, &cli.signers));
+        let got = release::locate(source, kept, release::download, &cli.state, &cli.signers)
+            .and_then(|place| {
+                Ok((
+                    release::fetch_at(&place, release::download, &cli.state, &cli.signers)?,
+                    place,
+                ))
+            });
         match got {
-            Ok(r) if best.as_ref().is_none_or(|b| r.counter > b.counter) => best = Some(r),
+            Ok(r) if best.as_ref().is_none_or(|b| r.0.counter > b.0.counter) => best = Some(r),
             Ok(_) => {}
             Err(why) => println!("{source}: {why:#}"),
         }
@@ -249,27 +266,8 @@ fn newest(cli: &Cli) -> Result<Option<Release>> {
     Ok(best)
 }
 
-fn download(url: &str, to: &Path) -> Result<()> {
-    run(
-        "curl",
-        &[
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--location",
-            "--max-time",
-            "30",
-            "--max-filesize",
-            "1000000",
-            "--output",
-            to.to_str().context("a path")?,
-            url,
-        ],
-    )
-}
-
 /// Bring the system here, and check it is bit for bit what was signed
-fn fetch(cli: &Cli, system: &System) -> Result<()> {
+fn fetch(cli: &Cli, system: &System, place: &release::Place) -> Result<()> {
     let free = update::free_bytes(Path::new("/nix/store"))?;
     // as much again as all of it: room for it beside what runs now
     if free < system.bytes {
@@ -282,7 +280,7 @@ fn fetch(cli: &Cli, system: &System) -> Result<()> {
     // kept from being collected while it is on trial. Each path comes from
     // whichever cache has it: none is trusted, the digest below decides
     let root = cli.state.join("trial-root");
-    let caches = cli.caches.join(" ");
+    let caches = caches(&cli.caches, place).join(" ");
     let mut args = vec![
         "--realise",
         &system.system,
@@ -305,6 +303,23 @@ fn fetch(cli: &Cli, system: &System) -> Result<()> {
         bail!("what arrived is not what was signed: refusing it");
     }
     Ok(())
+}
+
+/// An indexed source among the caches stands for the files of the release
+/// found there
+fn caches(caches: &[String], place: &release::Place) -> Vec<String> {
+    caches
+        .iter()
+        .map(|c| {
+            if !release::indexed(c) {
+                c.clone()
+            } else if place.base.starts_with(&format!("{c}/")) {
+                place.base.clone()
+            } else {
+                release::latest(c)
+            }
+        })
+        .collect()
 }
 
 fn switch(system: &str, action: &str) -> Result<()> {
@@ -369,4 +384,38 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
         bail!("{program} {} failed ({status})", args.join(" "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_among_the_caches_is_the_release_found_there() {
+        let gh = "https://github.com/o/r/releases".to_string();
+        let flat = "http://192.168.1.250".to_string();
+        let public = "https://cache.nixos.org".to_string();
+        let all = [gh.clone(), flat.clone(), public.clone()];
+        let indexed = release::Place {
+            base: format!("{gh}/download/v0.7"),
+            counter: Some(7),
+        };
+        assert_eq!(
+            caches(&all, &indexed),
+            [indexed.base.clone(), flat.clone(), public.clone()]
+        );
+        let fallen_back = release::Place {
+            base: release::latest(&gh),
+            counter: None,
+        };
+        assert_eq!(caches(&all, &fallen_back)[0], release::latest(&gh));
+        let elsewhere = release::Place {
+            base: flat.clone(),
+            counter: None,
+        };
+        assert_eq!(
+            caches(&all, &elsewhere),
+            [release::latest(&gh), flat, public]
+        );
+    }
 }
