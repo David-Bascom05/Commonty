@@ -1,0 +1,119 @@
+# Accounts
+
+Status: design, nothing built yet.
+
+This page covers who has an account, how they sign in, and what is kept
+about them. Git (git.md) and storage (storage.md) build on it.
+
+## Who joins
+
+- Invites only, for now. Joining by bringing a qualifying box comes later.
+- Admins invite. Members can ask for someone to be invited; an admin approves.
+- Admins can propose that someone becomes an admin. Only the fleet's owner
+  (David) approves that.
+
+## What an account has
+
+- A username: the person picks it at sign-up and may change it. Lowercase
+  letters, numbers and hyphens, 2 to 39 characters. Names like `admin`, `git`,
+  `api` and `www` are reserved. A changed name stays reserved for its account
+  and redirects, so links do not break and nobody can take it.
+- A display name, and a profile photo if they want one.
+- An email address, private unless they choose to show it.
+- The boxes they own.
+- A storage limit, never below what their own boxes give.
+
+## Names
+
+- One Cloudflare Worker keeps the list of names, as a Durable Object: it takes
+  one request at a time, so two people cannot claim one name.
+- Every claim is signed by the claimer's key and every invite by an admin, and
+  the list is an append-only log the clients check. A Worker that lies can
+  refuse or delay a claim, never give a name to another key.
+- Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
+  the log, who may sign what, invites and approvals), and `accounts`, sign-in
+  and talking to the Worker. The Worker is Rust too (workers-rs), using
+  `accounts-core`, so the rules exist once.
+
+## Signing in
+
+- Passkeys first. Sign-up registers at least two (a laptop and a phone, or a
+  phone and a security key); each unlocks the account on its own, and the
+  account warns while it is down to one. A passkey unlocks the account's keys
+  itself (WebAuthn PRF), and synced passkeys count.
+- A password, optionally, through OPAQUE: the password never leaves the
+  device, and every guess goes through the Worker, which allows a few tries
+  and then locks. It must be at least 12 characters, pass a strength estimate
+  of 10^12 guesses (zxcvbn), and not be on a common or leaked password list
+  shipped with the app.
+- A recovery key, saved by the person.
+- Signing in happens once per device. The browser extension or the app holds
+  the device's key and signs in to every service; services do not ask again.
+- Keys are only unlocked by code installed on the device: the extension or
+  the app (git.md, Public and private).
+
+## Losing things
+
+- A lost device or passkey: any other one adds a replacement.
+- Passkeys all lost: a device already signed in can register new ones.
+- Everything lost but the recovery key: it restores the account and every
+  file.
+- Everything lost, recovery key included: the account and its files are gone
+  for good. There is no admin reset and no recovery contacts: nobody else can
+  ever take an account over or open its files.
+- A stolen device is revoked from any other device or passkey. It is cut off at
+  once: its key is removed, and boxes and the Worker refuse it. What is written
+  next uses keys it never had, and older data is re-encrypted in the
+  background. What it had already cached cannot be taken back, so device keys
+  live in the device's secure hardware and the cache is encrypted at rest.
+- So each device gets its own keys, not the owner's master key (storage
+  changes this).
+
+## Privacy
+
+Nobody should be able to put an account, a box and a place together.
+
+- No box's internet address is shown to anyone. Boxes are reached through
+  Cloudflare tunnels and the relay; boxes only connect directly inside one
+  house.
+- A box's region is coarse ("US East"), never a city. A home's name is an
+  opaque label.
+- Public pages never say which box served them or whose it is.
+- "This box is mine" is a record the owner signs, encrypted to the owner's own
+  devices. A member sees their boxes and no one else's. Admins see boxes, how
+  they are and what is wrong, never whose they are.
+- Email and photo are private by default and never tied to a box.
+- Later, a box will vouch that its owner may join with a ring signature: one
+  of the fleet's qualifying boxes vouches, without saying which.
+
+## Storage limits
+
+- Usage counts every piece stored, spares included: at 2+1 a 1 GB file uses
+  1.5 GB. A member who gives 4 TB can keep about 2.7 TB of files. The account
+  page says both.
+- Compression counts: what is stored is what is used.
+- Boxes do not know whose pieces they hold, so limits are enforced with
+  anonymous upload tokens matching each account's limit (as Privacy Pass).
+- Going above the limit is for later.
+
+## What is proved
+
+1. No two accounts hold one name at once, renames included.
+2. A name is only a name: the checking function is proved, and nothing
+   unchecked reaches a path, a page or a command. A password is only bytes into
+   OPAQUE.
+3. Only an account's own key changes that account, old messages replayed
+   included.
+4. Nobody can reach an account's files without one of its passkeys, devices
+   or its recovery key: not admins, boxes, the Worker or Cloudflare.
+5. After a revoke finishes, nothing a revoked device holds opens a current
+   file.
+6. What anyone but a box's owner sees is the same whichever account owns
+   which box.
+7. No account stores more than its limit.
+
+## Later
+
+- Joining by bringing a box.
+- Going above the storage limit.
+- How long sign-in lasts on a device, organisations, deleting an account.

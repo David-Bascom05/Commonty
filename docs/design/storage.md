@@ -34,6 +34,11 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - A file is cut into chunks named by a fingerprint keyed to its owner.
   Identical chunks are stored once; a box learns nothing from the names.
 - Small files and git repositories are packed into larger bundles first.
+- Each chunk is compressed before it is encrypted, with zstd, and kept as it
+  is where that does not shrink it (photos, video and music mostly). Each chunk
+  records its codec in one byte, so codecs can be added later; only lossless,
+  bit-exact ones, never lossy. JPEG to lossless JPEG XL (about 20% smaller,
+  the same file back) is the next one worth adding.
 - Each bundle is encrypted on the owner's device, then split into k+m pieces,
   any k of which rebuild it. Every piece carries its own fingerprint, so a
   corrupted piece is found before it is used.
@@ -62,6 +67,10 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - A new device is approved by one the owner already has.
 - Every key is derived from the owner's master key, or stored encrypted under
   it, so the recovery key recovers everything.
+- Each device gets its own keys, not the master key, so a stolen one can be
+  revoked: cut off at once, new data under keys it never had, older data
+  re-encrypted in the background (accounts.md, Losing things). To build: today
+  every device gets the master key.
 - One recovery key, downloaded when the owner starts. Losing it and every
   device loses the files: nobody can reset it. Emailing a locked copy may come
   later.
@@ -87,6 +96,12 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - A box's region is where Cloudflare sees its internet address. A box cannot
   set it.
 - Reads come from the nearest pieces.
+- Large files (over about 64 MB) put one data piece on a box in the owner's
+  own home, for speed, when that box has room: not if it is fuller than the
+  fleet's average or past its fill limit. Small files ignore ownership. The
+  rules above always come first; this only picks which piece is local.
+- A box holds anyone's encrypted pieces and is not set up with an owner. To
+  build: today each box keeps one owner's records, named in its settings.
 - With fewer places than pieces, pieces share regions, homes or boxes, never a
   disk, and an alert says what is missing until there are enough. On one box,
   the ratio only protects against a disk failing.
@@ -173,6 +188,13 @@ Not proofs, and as important:
   crashes in one program, each failure replayable exactly.
 - Crashing a box at every point of a write, and checking nothing is corrupted.
 - The speed targets, on every change.
+
+## Privacy of the fleet's own files
+
+- The fleet's repository is public, and today it describes each box: its time
+  zone, disk serial numbers and host id, and fleet.json names the owner's
+  storage key. Box facts and owner keys must be encrypted in the repository,
+  as secrets are, or kept out of it (accounts.md, Privacy). To fix soon.
 
 ## Later
 
