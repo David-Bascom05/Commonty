@@ -11,3 +11,5 @@ import CoreProofs.Repair
 import CoreProofs.Ratio
 import CoreProofs.Migration
 import CoreProofs.Spot
+import CoreProofs.Sort
+import CoreProofs.RepairPlan
