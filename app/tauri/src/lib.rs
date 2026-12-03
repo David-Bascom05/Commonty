@@ -6,6 +6,8 @@ mod device;
 mod oslock;
 mod signin;
 mod smoke;
+#[cfg(desktop)]
+mod updater;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -24,7 +26,10 @@ pub fn run() {
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     smoke::start();
-    background::plugins(tauri::Builder::default())
+    let builder = background::plugins(tauri::Builder::default());
+    #[cfg(desktop)]
+    let builder = builder.plugin(updater::plugin());
+    builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let device = Device::open(&dir);
@@ -47,6 +52,8 @@ pub fn run() {
             oslock::watch(Arc::new(move || {
                 handle.state::<Device>().lock(Why::SystemLocked)
             }));
+            #[cfg(desktop)]
+            updater::start(app.handle().clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));

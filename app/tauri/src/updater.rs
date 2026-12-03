@@ -1,0 +1,269 @@
+//! The app updating itself (docs/design/app.md, Getting it and updating).
+//! Only from Rust: no capability gives the window the updater's commands.
+//! The release list is read for `app-v*` tags, never "latest"; the newest
+//! release newer than this one names its manifest; Tauri's updater installs
+//! it only if the release key signed it for that very version
+//! (requireSignedVersion in tauri.conf.json) and it is strictly newer
+use crate::device::Device;
+use commonty_app_core::release::{self, Version};
+use commonty_app_core::update::{self, Decision};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_updater::UpdaterExt;
+
+/// tauri.conf.json's updater key until the offline release key's public
+/// half is put there (docs/internal/app-release.md); nothing is checked
+const NO_KEY: &str = "NO-RELEASE-KEY-YET";
+const EVERY: Duration = Duration::from_secs(6 * 3600);
+
+pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config> {
+    tauri_plugin_updater::Builder::new().build()
+}
+
+/// owner/repo: the first GitHub release address in fleet.json
+pub fn repo() -> Option<String> {
+    let fleet: serde_json::Value = serde_json::from_str(include_str!("../../../fleet.json")).ok()?;
+    fleet["releaseSources"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| release::github_repo(s.as_str()?))
+        .next()
+}
+
+fn release_key<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let key = app.config().plugins.0.get("updater")?.get("pubkey")?.as_str()?;
+    (key != NO_KEY && !key.is_empty()).then(|| key.to_string())
+}
+
+pub fn start<R: Runtime>(app: AppHandle<R>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match check(&app).await {
+                Ok(said) => eprintln!("updates: {said}"),
+                Err(e) => eprintln!("updates: {e}"),
+            }
+            tokio_sleep(EVERY).await;
+        }
+    });
+}
+
+async fn tokio_sleep(d: Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // the provider tauri-plugin-updater 2.14 installs itself
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(30))
+        .https_only(true)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    if release_key(app).is_none() {
+        return Ok("no release key in this build: not checking".into());
+    }
+    let repo = repo().ok_or("fleet.json names no GitHub releases")?;
+    let running = app.package_info().version.to_string();
+    let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
+    let body = client()?
+        .get(release::list_url(&repo))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("the release list: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    let list = release::parse_list(&body)?;
+    let Some(offer) = release::app_offer(&list, &repo, running_v) else {
+        return Ok(format!("{running_v} is the newest"));
+    };
+    let listed = offer.version;
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![offer.manifest.parse().map_err(|e| format!("{e}"))?])
+        .map_err(|e| e.to_string())?
+        .version_comparator(move |current, remote| {
+            update::decide(&current.to_string(), listed, &remote.version.to_string())
+                == Decision::Install
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    let Some(found) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(format!("{listed} is listed but not an update for this one"));
+    };
+    // the bytes are checked against the release key and the version before
+    // anything is installed
+    found
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("{listed}: {e}"))?;
+    // restart into it once nothing is open
+    while app.state::<Device>().status().unlocked {
+        tokio_sleep(Duration::from_secs(60)).await;
+    }
+    app.restart()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn b64(s: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(s)
+    }
+
+    struct Keys {
+        pk: minisign::PublicKey,
+        sk: minisign::SecretKey,
+    }
+
+    impl Keys {
+        fn new() -> Keys {
+            let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+            Keys { pk: kp.pk, sk: kp.sk }
+        }
+        fn public(&self) -> String {
+            b64(&self.pk.to_box().unwrap().to_string())
+        }
+        /// as `tauri signer sign`: with --app-version, the trusted comment names it
+        fn sign(&self, bytes: &[u8], version: Option<&str>) -> String {
+            let comment = match version {
+                Some(v) => format!("timestamp:1700000000\tfile:app.tar.gz\tversion:{v}"),
+                None => "timestamp:1700000000\tfile:app.tar.gz".into(),
+            };
+            let sig = minisign::sign(None, &self.sk, bytes, Some(&comment), None).unwrap();
+            b64(&sig.to_string())
+        }
+    }
+
+    /// Serve one body to every request, on a port of its own
+    fn serve(body: String) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        format!("http://{addr}/update.json")
+    }
+
+    /// The app's own updater settings from tauri.conf.json, with a test key
+    /// and, for the local server only, plain http
+    fn app(public: &str) -> tauri::App<tauri::test::MockRuntime> {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut updater = conf["plugins"]["updater"].clone();
+        updater["pubkey"] = public.into();
+        updater["dangerousInsecureTransportProtocol"] = true.into();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().plugins.0.insert("updater".into(), updater);
+        context.package_info_mut().version = "0.3.0".parse().unwrap();
+        tauri::test::mock_builder()
+            .plugin(plugin())
+            .build(context)
+            .unwrap()
+    }
+
+    fn manifest(version: &str, signature: &str) -> String {
+        serde_json::json!({
+            "version": version,
+            "platforms": {
+                "linux-x86_64": { "url": "http://127.0.0.1:9/app.tar.gz", "signature": signature },
+                "windows-x86_64": { "url": "http://127.0.0.1:9/app.zip", "signature": signature },
+                "darwin-aarch64": { "url": "http://127.0.0.1:9/app.tar.gz", "signature": signature },
+                "darwin-x86_64": { "url": "http://127.0.0.1:9/app.tar.gz", "signature": signature }
+            }
+        })
+        .to_string()
+    }
+
+    /// What the app's updater makes of a release listed as `listed`
+    fn offered(
+        keys: &Keys,
+        listed: &str,
+        announced: &str,
+        signature: &str,
+    ) -> Option<tauri_plugin_updater::Update> {
+        let app = app(&keys.public());
+        let listed = Version::parse(listed).unwrap();
+        let url = serve(manifest(announced, signature));
+        let updater = app
+            .handle()
+            .updater_builder()
+            .endpoints(vec![url.parse().unwrap()])
+            .unwrap()
+            .version_comparator(move |current, remote| {
+                update::decide(&current.to_string(), listed, &remote.version.to_string())
+                    == Decision::Install
+            })
+            .build()
+            .unwrap();
+        tauri::async_runtime::block_on(updater.check()).unwrap()
+    }
+
+    const PACKAGE: &[u8] = b"the new app";
+
+    #[test]
+    fn signed_for_its_version_and_newer_installs() {
+        let k = Keys::new();
+        let u = offered(&k, "0.4", "0.4.0", &k.sign(PACKAGE, Some("0.4.0"))).unwrap();
+        u.verify(PACKAGE).unwrap();
+        assert!(u.verify(b"something else").is_err());
+    }
+
+    #[test]
+    fn a_signature_without_its_version_is_refused() {
+        let k = Keys::new();
+        let u = offered(&k, "0.4", "0.4.0", &k.sign(PACKAGE, None)).unwrap();
+        assert!(u.verify(PACKAGE).is_err());
+    }
+
+    #[test]
+    fn an_old_release_passed_off_as_new_is_refused() {
+        // a signed 0.2 package under a manifest that says 0.4
+        let k = Keys::new();
+        let u = offered(&k, "0.4", "0.4.0", &k.sign(PACKAGE, Some("0.2.0"))).unwrap();
+        assert!(u.verify(PACKAGE).is_err());
+    }
+
+    #[test]
+    fn another_key_is_refused() {
+        let (k, stranger) = (Keys::new(), Keys::new());
+        let u = offered(&k, "0.4", "0.4.0", &stranger.sign(PACKAGE, Some("0.4.0"))).unwrap();
+        assert!(u.verify(PACKAGE).is_err());
+    }
+
+    #[test]
+    fn older_the_same_or_not_the_listed_one_is_no_update() {
+        let k = Keys::new();
+        for (listed, announced) in [("0.2", "0.2.0"), ("0.3", "0.3.0"), ("0.4", "0.5.0")] {
+            let sig = k.sign(PACKAGE, Some(announced));
+            assert!(offered(&k, listed, announced, &sig).is_none(), "{announced}");
+        }
+    }
+
+    #[test]
+    fn the_repo_is_the_fleets() {
+        assert_eq!(repo().as_deref(), Some("David-Bascom05/Commonty"));
+    }
+}

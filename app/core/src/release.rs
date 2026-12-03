@@ -122,13 +122,14 @@ pub fn valid_repo(repo: &str) -> bool {
     matches!(repo.split_once('/'), Some((o, r)) if ok(o) && ok(r))
 }
 
-/// owner/repo of a GitHub releases address, as fleet.json's releaseSources
-/// write it: `https://github.com/<owner>/<repo>/releases`
+/// owner/repo of a GitHub releases address in fleet.json's releaseSources:
+/// `https://github.com/<owner>/<repo>/releases`, or `.../releases/latest/download`
+/// as the boxes read it today. Only the repo is taken: the app never follows "latest"
 pub fn github_repo(source: &str) -> Option<String> {
     let rest = source.strip_prefix("https://github.com/")?;
-    let repo = rest
-        .strip_suffix("/releases")
-        .or_else(|| rest.strip_suffix("/releases/"))?;
+    let repo = ["/releases", "/releases/", "/releases/latest/download"]
+        .iter()
+        .find_map(|suffix| rest.strip_suffix(suffix))?;
     valid_repo(repo).then(|| repo.to_string())
 }
 
@@ -264,8 +265,13 @@ mod tests {
     #[test]
     fn the_repo_comes_from_a_releases_address() {
         assert_eq!(github_repo("https://github.com/a/b/releases").as_deref(), Some("a/b"));
+        assert_eq!(
+            github_repo("https://github.com/a/b/releases/latest/download").as_deref(),
+            Some("a/b")
+        );
         for other in [
-            "https://github.com/a/b/releases/latest/download",
+            "https://github.com/a/b/releases/latest",
+            "https://github.com/a/b/releases/download/v0.1",
             "https://github.com/a/b",
             "https://example.com/a/b/releases",
             "https://github.com/a/b/c/releases",
