@@ -227,7 +227,7 @@ fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
                     base: base.clone(),
                     counter: Some(trial.counter),
                 };
-                release::fetch_at(&place, download, &cli.state, &cli.signers).is_ok()
+                release::fetch_at(&place, release::download, &cli.state, &cli.signers).is_ok()
             }
             None => newest(cli, None).map(|r| r.is_some()).unwrap_or(false),
         };
@@ -250,10 +250,10 @@ fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
 fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Place)>> {
     let mut best: Option<(Release, release::Place)> = None;
     for source in &cli.sources {
-        let got =
-            release::locate(source, kept, download, &cli.state, &cli.signers).and_then(|place| {
+        let got = release::locate(source, kept, release::download, &cli.state, &cli.signers)
+            .and_then(|place| {
                 Ok((
-                    release::fetch_at(&place, download, &cli.state, &cli.signers)?,
+                    release::fetch_at(&place, release::download, &cli.state, &cli.signers)?,
                     place,
                 ))
             });
@@ -264,25 +264,6 @@ fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Plac
         }
     }
     Ok(best)
-}
-
-fn download(url: &str, to: &Path) -> Result<()> {
-    run(
-        "curl",
-        &[
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--location",
-            "--max-time",
-            "30",
-            "--max-filesize",
-            "1000000",
-            "--output",
-            to.to_str().context("a path")?,
-            url,
-        ],
-    )
 }
 
 /// Bring the system here, and check it is bit for bit what was signed

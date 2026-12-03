@@ -51,12 +51,16 @@ async fn tokio_sleep(d: Duration) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
 }
 
-fn client() -> Result<reqwest::Client, String> {
+/// The provider tauri-plugin-updater 2.14 installs itself, if none is yet
+fn tls() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // the provider tauri-plugin-updater 2.14 installs itself
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    tls();
     reqwest::Client::builder()
         .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(30))
@@ -65,21 +69,33 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// An index and its signature are a few hundred bytes
+const MOST_INDEX: usize = 64 * 1024;
+
 async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
-    let body = client
+    let response = client
         .get(url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("{url}: {e}"))?
-        .bytes()
-        .await
         .map_err(|e| format!("{url}: {e}"))?;
-    // an index is a few hundred bytes
-    if body.len() > 64 * 1024 {
-        return Err(format!("{url}: too large"));
+    read_capped(response, MOST_INDEX).await.map_err(|e| format!("{url}: {e}"))
+}
+
+/// The body, refused as soon as it says or turns out to be more than `cap`:
+/// never held whole first
+async fn read_capped(mut response: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
+    if response.content_length().is_some_and(|n| n > cap as u64) {
+        return Err("too large".into());
     }
-    Ok(body.to_vec())
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > cap {
+            return Err("too large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
@@ -276,5 +292,64 @@ mod tests {
     #[test]
     fn the_repo_is_the_fleets() {
         assert_eq!(repo().as_deref(), Some("David-Bascom05/Commonty"));
+    }
+
+    /// Answer one request with `head`, then send `chunks` chunks of 16 KiB
+    /// for as long as the reader takes them; how many it took is sent back
+    fn stream(head: &'static str, chunks: usize) -> (String, std::sync::mpsc::Receiver<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let mut sent = 0;
+            if s.write_all(head.as_bytes()).is_ok() {
+                let chunk = vec![b'x'; 16 * 1024];
+                while sent < chunks
+                    && write!(s, "{:x}\r\n", chunk.len()).is_ok()
+                    && s.write_all(&chunk).is_ok()
+                    && s.write_all(b"\r\n").is_ok()
+                {
+                    sent += 1;
+                }
+                let _ = s.write_all(b"0\r\n\r\n");
+            }
+            let _ = tx.send(sent);
+        });
+        (format!("http://{addr}/app.json"), rx)
+    }
+
+    fn read(url: &str, cap: usize) -> Result<Vec<u8>, String> {
+        tauri::async_runtime::block_on(async {
+            tls();
+            let response = reqwest::Client::new().get(url).send().await.unwrap();
+            read_capped(response, cap).await
+        })
+    }
+
+    const CHUNKED: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+
+    #[test]
+    fn an_endless_index_is_cut_off_at_the_cap() {
+        // 64 MiB offered without a length: the reader stops after the cap
+        let (url, sent) = stream(CHUNKED, 4096);
+        assert_eq!(read(&url, MOST_INDEX).unwrap_err(), "too large");
+        let taken = sent.recv().unwrap();
+        assert!(taken < 4096, "the whole body was sent: {taken} chunks");
+        // within the cap it is read whole
+        let (url, _) = stream(CHUNKED, 2);
+        assert_eq!(read(&url, MOST_INDEX).unwrap().len(), 32 * 1024);
+    }
+
+    #[test]
+    fn an_index_that_says_it_is_too_large_is_not_read() {
+        let (url, sent) = stream(
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000000000\r\nConnection: close\r\n\r\n",
+            0,
+        );
+        assert_eq!(read(&url, MOST_INDEX).unwrap_err(), "too large");
+        let _ = sent.recv();
     }
 }

@@ -18,6 +18,10 @@ const SIGNER: &str = "admin";
 /// The GitHub release whose files say which release of each kind is newest
 pub const INDEX_TAG: &str = "index";
 pub const OS_INDEX: &str = "os.json";
+/// An index and its signature are a few hundred bytes
+pub const MOST_INDEX: u64 = 64 * 1024;
+/// A release lists each box's system: far less than this
+pub const MOST_RELEASE: u64 = 1_000_000;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Release {
@@ -151,7 +155,7 @@ pub struct Place {
 pub fn locate(
     source: &str,
     kept: Option<u64>,
-    get: impl Fn(&str, &Path) -> Result<()>,
+    get: impl Fn(&str, &Path, u64) -> Result<()>,
     work: &Path,
     signers: &Path,
 ) -> Result<Place> {
@@ -164,7 +168,8 @@ pub fn locate(
     let message = work.join("index.json");
     let signature = work.join("index.json.sig");
     let url = index_url(source);
-    let got = get(&url, &message).and_then(|()| get(&format!("{url}.sig"), &signature));
+    let got = get(&url, &message, MOST_INDEX)
+        .and_then(|()| get(&format!("{url}.sig"), &signature, MOST_INDEX));
     if let Err(why) = got {
         // until every box reads the index (docs/internal/releases.md)
         println!("{source}: no index ({why:#}); trying the release marked latest");
@@ -190,19 +195,49 @@ pub fn locate(
 /// The release at `place`, signed, and the one the index named
 pub fn fetch_at(
     place: &Place,
-    get: impl Fn(&str, &Path) -> Result<()>,
+    get: impl Fn(&str, &Path, u64) -> Result<()>,
     work: &Path,
     signers: &Path,
 ) -> Result<Release> {
     let message = work.join("fetched.json");
     let signature = work.join("fetched.json.sig");
-    get(&format!("{}/release.json", place.base), &message)?;
-    get(&format!("{}/release.json.sig", place.base), &signature)?;
+    get(
+        &format!("{}/release.json", place.base),
+        &message,
+        MOST_RELEASE,
+    )?;
+    get(
+        &format!("{}/release.json.sig", place.base),
+        &signature,
+        MOST_INDEX,
+    )?;
     let release = verify(&fs::read(&message)?, &signature, signers)?;
     if place.counter.is_some_and(|c| c != release.counter) {
         bail!("the index and the release it names disagree");
     }
     Ok(release)
+}
+
+/// Download `url` to `to`, refused once it says or turns out to be more than
+/// `most` bytes: curl stops the transfer there rather than taking it all
+pub fn download(url: &str, to: &Path, most: u64) -> Result<()> {
+    let most = most.to_string();
+    let status = Command::new("curl")
+        .args(["--silent", "--show-error", "--fail", "--location"])
+        .args(["--max-time", "30", "--max-filesize", &most, "--output"])
+        .arg(to)
+        .arg(url)
+        .status()
+        .context("running curl")?;
+    if !status.success() {
+        let _ = fs::remove_file(to);
+        bail!("{url}: download failed ({status})");
+    }
+    if fs::metadata(to)?.len() > most.parse::<u64>()? {
+        let _ = fs::remove_file(to);
+        bail!("{url}: more than {most} bytes");
+    }
+    Ok(())
 }
 
 /// The line `ssh-keygen -Y verify` wants for each public key
@@ -400,9 +435,10 @@ mod tests {
 
     type Served = std::collections::HashMap<String, Vec<u8>>;
 
-    fn serve(files: &Served) -> impl Fn(&str, &Path) -> Result<()> + '_ {
-        move |url, to| {
+    fn serve(files: &Served) -> impl Fn(&str, &Path, u64) -> Result<()> + '_ {
+        move |url, to, most| {
             let body = files.get(url).with_context(|| format!("404 {url}"))?;
+            assert!(most <= MOST_RELEASE);
             fs::write(to, body)?;
             Ok(())
         }
@@ -520,5 +556,56 @@ mod tests {
                 counter: None
             }
         );
+    }
+
+    /// Answer one request with `head`, then 16 KiB chunks until the reader
+    /// hangs up or `chunks` are sent; how many went is sent back
+    fn stream(head: &'static str, chunks: usize) -> (String, std::sync::mpsc::Receiver<usize>) {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let mut sent = 0;
+            if s.write_all(head.as_bytes()).is_ok() {
+                let chunk = vec![b'x'; 16 * 1024];
+                while sent < chunks
+                    && write!(s, "{:x}\r\n", chunk.len()).is_ok()
+                    && s.write_all(&chunk).is_ok()
+                    && s.write_all(b"\r\n").is_ok()
+                {
+                    sent += 1;
+                }
+                let _ = s.write_all(b"0\r\n\r\n");
+            }
+            let _ = tx.send(sent);
+        });
+        (format!("http://{addr}/os.json"), rx)
+    }
+
+    const CHUNKED: &str =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+
+    #[test]
+    fn an_endless_download_is_cut_off_at_the_cap() {
+        let k = Keys::new("endless");
+        let to = k.dir.join("got");
+        // 64 MiB offered without a length
+        let (url, sent) = stream(CHUNKED, 4096);
+        assert!(download(&url, &to, MOST_INDEX).is_err());
+        let taken = sent.recv().unwrap();
+        assert!(taken < 4096, "the whole body was sent: {taken} chunks");
+        assert!(!to.exists());
+        let (url, _) = stream(CHUNKED, 2);
+        download(&url, &to, MOST_INDEX).unwrap();
+        assert_eq!(fs::metadata(&to).unwrap().len(), 32 * 1024);
+        let (url, _) = stream(
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000000000\r\nConnection: close\r\n\r\n",
+            0,
+        );
+        assert!(download(&url, &to, MOST_INDEX).is_err());
     }
 }
