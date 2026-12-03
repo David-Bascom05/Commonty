@@ -274,3 +274,105 @@ function reaches them, and the audit would fail if one did. Assumptions in the s
 inputs fit in memory (sums of lengths below `usize::MAX`), the sorted inputs the Rust doc
 comments require (e.g. `listing` takes a canonical index, `contains_*` sorted slices), and
 for `throttle_window_exact` a bucket that starts at most full.
+
+## What is proved about accounts/core (SOURCE_REV in accounts-lean/)
+
+`./extract-accounts.sh` translates `accounts/core` at a commit (default `HEAD`) into
+`accounts-lean/Accounts/` (namespace `AccountsCore`); `accounts-lean/AccountsProofs/` proves it,
+built as the `Accounts` and `AccountsProofs` libraries of `lean/lakefile.toml`. Every function
+translates with no patch; `FunsExternal.lean` holds one axiom, `Debug` of field-less enums,
+which no proved function reaches. `./check.sh` refuses to run when `accounts-lean` is older
+than `accounts/core/src`, and audits the headline theorems below with the storage ones.
+
+The model's username rule and succession rule are copied verbatim into
+`AccountsProofs/Model.lean` and `AccountsProofs/Succession.lean` from `proofs/storage/Accounts`;
+`org.successor_spec` proves `org::successor` computes the model's `successor`, and
+`username.valid_spec` proves the Rust decides exactly
+`Accounts.ValidName` on the same bytes: the model's item 2 (`Accounts.name_safe`) holds of
+every name the code accepts.
+
+```
+module    function                status  property                                          theorem
+username  valid                   proved  true <-> Accounts.ValidName (the model's rule)    username.valid_spec
+          well_formed             proved  true <-> Accounts.WellFormed                      username.well_formed_spec
+          reserved                proved  true <-> bytes in Accounts.reservedWords          username.reserved_spec
+          reserved_is             proved  true <-> the i-th reserved word                   username.reserved_is_spec
+          Name::new               proved  some exactly when valid, holding those bytes      username.Name.new_spec
+          bytes_ok, name_byte,
+          www, same, copy_bytes,
+          same_name, Name::bytes  spec    loop/byte facts, equality, copy                   username.*_spec
+log       apply                   proved  Ok <-> check allows; refused changes nothing;     log.apply_spec
+                                          old seq -> Replayed; Ok does effect + seq + time
+                                  proved  keeps NamesInv: no two accounts hold one name,    log.apply_inv
+                                          keys distinct, names valid, <= 5 old names,
+                                          <= 5 open requests per member
+                                  proved  seq <= signer's last: Replayed, nothing changed   log.apply_replayed
+                                  proved  after Ok the seq is the signer's last             log.apply_records_seq
+                                  proved  names change only on the signer's account,       log.apply_own_key
+                                          admin flags only when the owner signed
+          replay                  proved  any log that replays builds a NamesInv state;     log.replay_spec
+                                          no hypothesis, never panics
+          check                   proved  Ok <-> fresh seq, time not back, action's rules   log.check_spec
+          check_heartbeat,
+          heartbeat_allowed       proved  Ok <-> account exists, last seen a day ago        log.check_heartbeat_spec
+          check_claim, _rename,
+          _invite, _request,
+          _propose, _approve,
+          _decline, rename_allowed proved  Ok <-> the rule as a predicate (ClaimOK, ...)   log.check_*_spec, log.rename_allowed_spec
+          effect                  proved  exactly what each action changes (EffectPost)     log.effect_spec
+          set_seq, rename_account,
+          make_admin              proved  setSeq; one account renamed, old name kept;       log.set_seq_spec, log.rename_account_spec,
+                                          one admin flag set                                log.make_admin_spec
+          holder, account_of,
+          last_seq, holds,
+          in_names, contains_key,
+          requested, open_requests,
+          without_requests,
+          is_admin, may_join,
+          same_key, new_names     spec    first match / none, count, filter, equality       log.*_spec
+          clone, == (derives)     spec    identity, equality                                log.*.clone_spec, eq_spec
+org       act                     proved  never panics; refused changes nothing; per-op     org.act_spec
+                                          result (Remove/Leave: key gone, epoch + 1)
+                                  proved  a non-owner never makes, demotes or removes an    org.act_owners_by_owners
+                                          owner
+                                  proved  the last owner stays an owner                     org.act_last_owner_stays
+                                  proved  nobody raises their own rank                      org.act_no_self_raise
+                                  proved  demoting to guest: only guest entries, same       org.act_demote
+                                          epoch (no read-key change)
+          accepts_write           proved  true <-> the signer's own entry's role writes     org.accepts_write_spec
+          succeed                 proved  refused while an owner is active; NoSuccessor     org.succeed_spec
+                                          iff no active admin or member; else the model's
+                                          successor is the one owner, keys/epoch unchanged
+          successor               proved  = Accounts.Succession.successor of the members    org.successor_spec,
+                                          (unique, never a guest or inactive)               org.successor_correct
+          oldest_active,
+          has_active_owner,
+          retire_owners, active,
+          active_at, rank,
+          may_assign              spec    loops, the year rule, ranks, assign table         org.*_spec
+                                  proved  a guest's request other than Leave is refused,    org.act_guest
+                                          nothing changes
+          may                     proved  exactly the permission table                      org.may_spec
+          keys_for                proved  current epoch exactly for members                 org.keys_for_spec
+          drop_member             proved  member filtered out, epoch + 1, Exhausted at max  org.drop_member_spec
+          member_of, owners,
+          without, last_owner,
+          is_owner, is_manager,
+          may_write, may_remove,
+          family, work, new_org,
+          things_leave, member_is spec    first match, count, filter, presets, tables       org.*_spec
+          clone, == (derives)     spec    identity, equality                                org.*.clone_spec, eq_spec
+usage     charge                  proved  Some (used+add) exactly when it fits the limit    usage.charge_spec
+          charge_shared           proved  each member +ceil(add/n) and within its limit;    usage.charge_shared_spec
+                                          n * share >= add; None if anyone is full
+          stored                  proved  ceil(len/k) * (k+m), None iff k = 0 or overflow   usage.stored_spec
+          capacity                proved  limit/(k+m)*k, never above the limit              usage.capacity_spec
+          limit, release,
+          ceil_div, all_fit,
+          add_each                spec    max, truncated sub, ceiling, loops                usage.*_spec
+```
+
+Assumptions in the statements: inputs fit in memory (`Caps`: every list of the state below
+`usize::MAX`; `replay` needs none, since a state grows by at most one per entry), and for
+`check`/`apply` that no two accounts hold one name, which `apply` itself keeps
+(`log.apply_inv`) and `replay` starts from. Not proved: the derived `Debug` impls (formatting).

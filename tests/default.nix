@@ -236,10 +236,13 @@ in
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../storage/package.nix { runTests = true; };
 
+  # accounts: the core's unit and property tests, the Worker's logic
+  accounts = pkgs.callPackage ../accounts/package.nix { runTests = true; };
+
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../cli/package.nix { runTests = true; };
 
-  # Cargo.nix matches Cargo.lock in both workspaces (else: nix run .#cargo-nix)
+  # Cargo.nix matches Cargo.lock in every workspace (else: nix run .#cargo-nix)
   cargo-nix =
     let
       rust = import ../nix/rust.nix {
@@ -248,7 +251,8 @@ in
       };
       stale =
         rust.stale ../cli/Cargo.nix ../cli/Cargo.lock
-        ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock;
+        ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock
+        ++ rust.stale ../accounts/Cargo.nix ../accounts/Cargo.lock;
     in
     if stale == [ ] then
       pkgs.runCommand "cargo-nix-current" { } "touch $out"

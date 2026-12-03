@@ -1,0 +1,421 @@
+use commonty_accounts_core::log::{
+    apply, check, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
+    Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
+};
+use commonty_accounts_core::username::{valid, Name};
+use proptest::prelude::*;
+
+const OWNER: Key = [0; 32];
+
+fn key(i: u8) -> Key {
+    [i; 32]
+}
+
+fn name(s: &str) -> Name {
+    Name::new(s.as_bytes()).unwrap()
+}
+
+fn entry(signer: Key, seq: u64, action: Action) -> Entry {
+    entry_at(signer, seq, action, 0)
+}
+
+fn entry_at(signer: Key, seq: u64, action: Action, at: u64) -> Entry {
+    Entry {
+        signer,
+        seq,
+        action,
+        at,
+    }
+}
+
+fn later(signer: Key, seq: u64, action: Action) -> Entry {
+    entry_at(signer, seq, action, RENAME_GAP)
+}
+
+// what can be compared: per account its key, names (current first) and admin flag
+fn view(s: &Names) -> Vec<(Key, Vec<Vec<u8>>, bool)> {
+    s.accounts
+        .iter()
+        .map(|a| {
+            let mut n = vec![a.name.bytes().to_vec()];
+            n.extend(a.old.iter().map(|o| o.bytes().to_vec()));
+            (a.key, n, a.admin)
+        })
+        .collect()
+}
+
+fn whole(s: &Names) -> String {
+    format!("{s:?}")
+}
+
+#[test]
+fn join_rename_and_admins() {
+    let mut s = new_names(OWNER);
+    let (ann, bob, cat) = (key(1), key(2), key(3));
+    assert_eq!(
+        apply(&mut s, &entry(OWNER, 1, Action::Claim(name("david")))),
+        Ok(())
+    );
+    assert!(s.accounts[0].admin);
+    // not invited
+    assert_eq!(
+        apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))),
+        Err(Refused::NotInvited)
+    );
+    assert_eq!(apply(&mut s, &entry(OWNER, 2, Action::Invite(ann))), Ok(()));
+    assert_eq!(
+        apply(&mut s, &entry(ann, 1, Action::Claim(name("david")))),
+        Err(Refused::NameHeld)
+    );
+    assert_eq!(
+        apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))),
+        Ok(())
+    );
+    assert_eq!(
+        apply(&mut s, &entry(ann, 2, Action::Claim(name("ann-2")))),
+        Err(Refused::HasAccount)
+    );
+    // a member asks, an admin invites; the member cannot invite
+    assert_eq!(
+        apply(&mut s, &entry(ann, 3, Action::Invite(bob))),
+        Err(Refused::NotAdmin)
+    );
+    assert_eq!(
+        apply(&mut s, &entry(ann, 4, Action::RequestInvite(bob))),
+        Ok(())
+    );
+    assert_eq!(
+        apply(&mut s, &entry(ann, 5, Action::RequestInvite(bob))),
+        Err(Refused::AlreadyRequested)
+    );
+    assert_eq!(
+        apply(&mut s, &entry(bob, 1, Action::RequestInvite(cat))),
+        Err(Refused::NoAccount)
+    );
+    assert_eq!(apply(&mut s, &entry(OWNER, 3, Action::Invite(bob))), Ok(()));
+    assert_eq!(
+        apply(&mut s, &entry(bob, 1, Action::Claim(name("bob")))),
+        Ok(())
+    );
+    // rename: the old name stays ann's; bob cannot take it; ann can go back
+    assert_eq!(
+        apply(&mut s, &entry(ann, 6, Action::Rename(name("anna")))),
+        Ok(())
+    );
+    assert_eq!(
+        apply(&mut s, &entry(bob, 2, Action::Rename(name("ann")))),
+        Err(Refused::NameHeld)
+    );
+    assert_eq!(holder(&s.accounts, b"ann"), Some(1));
+    assert_eq!(
+        apply(&mut s, &entry(ann, 7, Action::Rename(name("anna")))),
+        Err(Refused::SameName)
+    );
+    // renamed at time 0: not again within 30 days
+    assert_eq!(
+        apply(
+            &mut s,
+            &entry_at(ann, 8, Action::Rename(name("ann")), RENAME_GAP - 1)
+        ),
+        Err(Refused::TooSoon)
+    );
+    assert_eq!(
+        apply(&mut s, &later(ann, 8, Action::Rename(name("ann")))),
+        Ok(())
+    );
+    // the log's time does not go back
+    assert_eq!(
+        apply(&mut s, &entry(bob, 3, Action::Rename(name("bobby")))),
+        Err(Refused::Stale)
+    );
+    // admins: an admin proposes, only the owner approves
+    assert_eq!(
+        apply(&mut s, &later(bob, 3, Action::ProposeAdmin(ann))),
+        Err(Refused::NotAdmin)
+    );
+    assert_eq!(
+        apply(&mut s, &later(OWNER, 4, Action::ApproveAdmin(ann))),
+        Err(Refused::NotProposed)
+    );
+    assert_eq!(
+        apply(&mut s, &later(OWNER, 5, Action::ProposeAdmin(ann))),
+        Ok(())
+    );
+    assert_eq!(
+        apply(&mut s, &later(ann, 9, Action::ApproveAdmin(ann))),
+        Err(Refused::NotOwner)
+    );
+    assert_eq!(
+        apply(&mut s, &later(OWNER, 6, Action::ApproveAdmin(ann))),
+        Ok(())
+    );
+    assert!(s.accounts[1].admin);
+    assert_eq!(
+        apply(&mut s, &later(OWNER, 7, Action::ApproveAdmin(ann))),
+        Err(Refused::AlreadyAdmin)
+    );
+    // the new admin invites
+    assert_eq!(apply(&mut s, &later(ann, 10, Action::Invite(cat))), Ok(()));
+    // replayed: an old sequence number, even one never used
+    assert_eq!(
+        apply(&mut s, &later(ann, 10, Action::Invite(key(9)))),
+        Err(Refused::Replayed)
+    );
+    assert_eq!(
+        apply(&mut s, &later(ann, 2, Action::Invite(key(9)))),
+        Err(Refused::Replayed)
+    );
+    assert_eq!(last_seq(&s.counters, &ann), 10);
+}
+
+#[test]
+fn limits_on_names_and_requests() {
+    let mut s = new_names(OWNER);
+    let ann = key(1);
+    apply(&mut s, &entry(OWNER, 1, Action::Claim(name("david")))).unwrap();
+    apply(&mut s, &entry(OWNER, 2, Action::Invite(ann))).unwrap();
+    apply(&mut s, &entry(ann, 1, Action::Claim(name("n0")))).unwrap();
+    // five renames, a month apart; the sixth is refused and nothing is freed
+    for i in 1..=MAX_OLD_NAMES as u64 {
+        let e = entry_at(
+            ann,
+            1 + i,
+            Action::Rename(name(&format!("n{i}"))),
+            i * RENAME_GAP,
+        );
+        assert_eq!(apply(&mut s, &e), Ok(()));
+    }
+    let e = entry_at(ann, 10, Action::Rename(name("n9")), 9 * RENAME_GAP);
+    assert_eq!(apply(&mut s, &e), Err(Refused::TooManyNames));
+    assert_eq!(s.accounts[1].old.len(), MAX_OLD_NAMES);
+    for i in 0..=MAX_OLD_NAMES {
+        assert_eq!(holder(&s.accounts, format!("n{i}").as_bytes()), Some(1));
+    }
+    // five open requests per member; an admin declines one, an invite answers one
+    let t = 9 * RENAME_GAP;
+    for i in 0..MAX_OPEN_REQUESTS as u8 {
+        let e = entry_at(ann, 20 + i as u64, Action::RequestInvite(key(10 + i)), t);
+        assert_eq!(apply(&mut s, &e), Ok(()));
+    }
+    let e = entry_at(ann, 30, Action::RequestInvite(key(30)), t);
+    assert_eq!(apply(&mut s, &e), Err(Refused::TooManyRequests));
+    assert_eq!(open_requests(&s.requests, &ann), MAX_OPEN_REQUESTS);
+    let decline = entry_at(ann, 31, Action::DeclineRequest(key(10)), t);
+    assert_eq!(apply(&mut s, &decline), Err(Refused::NotAdmin));
+    let decline = entry_at(OWNER, 10, Action::DeclineRequest(key(10)), t);
+    assert_eq!(apply(&mut s, &decline), Ok(()));
+    let decline = entry_at(OWNER, 11, Action::DeclineRequest(key(10)), t);
+    assert_eq!(apply(&mut s, &decline), Err(Refused::NotRequested));
+    apply(&mut s, &entry_at(OWNER, 12, Action::Invite(key(11)), t)).unwrap();
+    assert_eq!(open_requests(&s.requests, &ann), MAX_OPEN_REQUESTS - 2);
+    let e = entry_at(ann, 32, Action::RequestInvite(key(30)), t);
+    assert_eq!(apply(&mut s, &e), Ok(()));
+}
+
+#[test]
+fn heartbeats_are_daily() {
+    let mut s = new_names(OWNER);
+    apply(
+        &mut s,
+        &entry_at(OWNER, 1, Action::Claim(name("david")), 100),
+    )
+    .unwrap();
+    assert_eq!(s.accounts[0].seen, 100);
+    let hb = |seq, at| entry_at(OWNER, seq, Action::Heartbeat, at);
+    assert_eq!(
+        apply(&mut s, &hb(2, 100 + HEARTBEAT_GAP - 1)),
+        Err(Refused::TooSoon)
+    );
+    assert_eq!(apply(&mut s, &hb(2, 100 + HEARTBEAT_GAP)), Ok(()));
+    assert_eq!(s.accounts[0].seen, 100 + HEARTBEAT_GAP);
+    assert_eq!(
+        apply(
+            &mut s,
+            &entry_at(key(1), 1, Action::Heartbeat, 10 * HEARTBEAT_GAP)
+        ),
+        Err(Refused::NoAccount)
+    );
+}
+
+#[test]
+fn replay_rebuilds_and_rejects_a_bad_log() {
+    let log = vec![
+        entry(OWNER, 1, Action::Claim(name("david"))),
+        entry(OWNER, 2, Action::Invite(key(1))),
+        entry(key(1), 1, Action::Claim(name("ann"))),
+    ];
+    let s = replay(OWNER, &log).unwrap();
+    assert_eq!(s.accounts.len(), 2);
+    let mut forged = log.clone();
+    forged.push(entry(key(2), 1, Action::Claim(name("bob"))));
+    assert_eq!(replay(OWNER, &forged).err(), Some((3, Refused::NotInvited)));
+    let mut replayed = log.clone();
+    replayed.push(log[1].clone());
+    assert_eq!(replay(OWNER, &replayed).err(), Some((3, Refused::Replayed)));
+    // a different owner key does not accept this fleet's log
+    assert!(replay(key(7), &log).is_err());
+}
+
+const POOL: &[&str] = &["ann", "bob", "cat", "dan", "ann-2", "x1", "zz"];
+
+#[derive(Clone, Debug)]
+struct Step {
+    signer: u8,
+    // None: the signer's next number; Some: any number, replays included
+    seq: Option<u64>,
+    kind: u8,
+    name: usize,
+    target: u8,
+    // log time step: forward a little, a month, or back
+    dt: i64,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    (
+        0u8..5,
+        prop::option::weighted(0.2, 0u64..6),
+        0u8..8,
+        0..POOL.len(),
+        0u8..5,
+        prop_oneof![4 => 0i64..1000, 4 => Just(RENAME_GAP as i64), 1 => -1000i64..0],
+    )
+        .prop_map(|(signer, seq, kind, name, target, dt)| Step {
+            signer,
+            seq,
+            kind,
+            name,
+            target,
+            dt,
+        })
+}
+
+fn to_entry(s: &Names, st: &Step) -> Entry {
+    let signer = key(st.signer);
+    let seq = st.seq.unwrap_or(last_seq(&s.counters, &signer) + 1);
+    let n = name(POOL[st.name]);
+    let t = key(st.target);
+    let action = match st.kind {
+        0 => Action::Claim(n),
+        1 => Action::Rename(n),
+        2 => Action::Invite(t),
+        3 => Action::RequestInvite(t),
+        4 => Action::ProposeAdmin(t),
+        5 => Action::ApproveAdmin(t),
+        6 => Action::DeclineRequest(t),
+        _ => Action::Heartbeat,
+    };
+    let at = (s.now as i64 + st.dt).max(0) as u64;
+    entry_at(signer, seq, action, at)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(3000))]
+
+    #[test]
+    fn the_log_keeps_its_promises(steps in prop::collection::vec(step(), 1..60)) {
+        let mut s = new_names(OWNER);
+        let mut accepted = Vec::new();
+        for st in &steps {
+            let e = to_entry(&s, st);
+            let before = view(&s);
+            let before_whole = whole(&s);
+            let last = last_seq(&s.counters, &e.signer);
+            let now = s.now;
+            let seen: Vec<u64> = s.accounts.iter().map(|a| a.seen).collect();
+            let renamed: Vec<(u64, usize)> = s.accounts.iter().map(|a| (a.renamed_at, a.old.len())).collect();
+            let r = apply(&mut s, &e);
+            prop_assert_eq!(r, check(&replay(OWNER, &accepted).unwrap(), &e));
+            match r {
+                Err(why) => {
+                    // a refused entry changes nothing
+                    prop_assert_eq!(whole(&s), before_whole);
+                    if e.seq <= last {
+                        prop_assert_eq!(why, Refused::Replayed);
+                    } else if e.at < now {
+                        prop_assert_eq!(why, Refused::Stale);
+                    }
+                }
+                Ok(()) => {
+                    prop_assert!(e.seq > last && e.at >= now && s.now == e.at);
+                    // seen moves only by the account's own heartbeat, at most once a day
+                    for (i, t) in seen.iter().enumerate() {
+                        if s.accounts[i].seen != *t {
+                            prop_assert!(matches!(e.action, Action::Heartbeat));
+                            prop_assert_eq!(s.accounts[i].key, e.signer);
+                            prop_assert!(e.at >= t + HEARTBEAT_GAP && s.accounts[i].seen == e.at);
+                        }
+                    }
+                    // renames of one account at least RENAME_GAP apart
+                    for (i, (at, old)) in renamed.iter().enumerate() {
+                        if s.accounts[i].old.len() != *old && *old > 0 {
+                            prop_assert!(e.at >= at + RENAME_GAP);
+                        }
+                    }
+                    prop_assert_eq!(last_seq(&s.counters, &e.signer), e.seq);
+                    // replayed at once: refused
+                    let mut again = s.clone();
+                    prop_assert_eq!(apply(&mut again, &e), Err(Refused::Replayed));
+                    accepted.push(e.clone());
+                    let after = view(&s);
+                    prop_assert!(after.len() >= before.len());
+                    for (i, b) in before.iter().enumerate() {
+                        let a = &after[i];
+                        prop_assert_eq!(a.0, b.0);
+                        // only the account's own key changes its names
+                        if a.1 != b.1 {
+                            prop_assert_eq!(e.signer, b.0);
+                        }
+                        // names are never lost: earlier ones stay reserved
+                        for n in &b.1 {
+                            prop_assert!(a.1.contains(n));
+                        }
+                        // only the owner makes admins, and never undoes one
+                        if a.2 != b.2 {
+                            prop_assert!(a.2 && e.signer == OWNER);
+                        }
+                    }
+                    // a new account is the signer's own
+                    for a in &after[before.len()..] {
+                        prop_assert_eq!(a.0, e.signer);
+                        prop_assert_eq!(a.2, e.signer == OWNER);
+                    }
+                }
+            }
+            // bounded: at most 6 names per account, 5 open requests per member
+            for a in &s.accounts {
+                prop_assert!(a.old.len() <= MAX_OLD_NAMES);
+                prop_assert!(open_requests(&s.requests, &a.key) <= MAX_OPEN_REQUESTS);
+            }
+            // no two accounts ever hold one name, and every name held is valid
+            let v = view(&s);
+            for (i, a) in v.iter().enumerate() {
+                for n in &a.1 {
+                    prop_assert!(valid(n));
+                    prop_assert_eq!(holder(&s.accounts, n), Some(i));
+                    for b in &v[i + 1..] {
+                        prop_assert!(!b.1.contains(n));
+                    }
+                }
+                for b in &v[i + 1..] {
+                    prop_assert!(a.0 != b.0);
+                }
+            }
+        }
+        // a client replaying what the Worker accepted reaches the same state
+        prop_assert_eq!(whole(&replay(OWNER, &accepted).unwrap()), whole(&s));
+    }
+
+    // two people racing for one name, in either order: exactly one gets it
+    #[test]
+    fn interleaved_claims(first in 1u8..4, off in 1u8..3, n in 0..POOL.len()) {
+        let second = (first - 1 + off) % 3 + 1;
+        let mut s = new_names(OWNER);
+        apply(&mut s, &entry(OWNER, 1, Action::Invite(key(first)))).unwrap();
+        apply(&mut s, &entry(OWNER, 2, Action::Invite(key(second)))).unwrap();
+        let a = apply(&mut s, &entry(key(first), 1, Action::Claim(name(POOL[n]))));
+        let b = apply(&mut s, &entry(key(second), 1, Action::Claim(name(POOL[n]))));
+        prop_assert_eq!(a, Ok(()));
+        prop_assert_eq!(b, Err(Refused::NameHeld));
+        prop_assert_eq!(holder(&s.accounts, POOL[n].as_bytes()), Some(0));
+    }
+}

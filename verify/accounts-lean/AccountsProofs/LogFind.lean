@@ -1,0 +1,412 @@
+import AccountsProofs.Keys
+open Aeneas Aeneas.Std Result
+
+set_option linter.deprecated false
+
+namespace AccountsCore
+
+/-- An account holds a name: its current one or an earlier one. -/
+def Holds (a : log.Account) (n : List U8) : Prop :=
+  a.name.bytes.val = n ∨ ∃ x ∈ a.old.val, x.bytes.val = n
+
+/-- The first account with this key, as `account_of` finds it. -/
+def FirstKey (l : List log.Account) (k : Key) (i : ℕ) : Prop :=
+  ∃ h : i < l.length, l[i].key = k ∧ ∀ j (hj : j < i), (l[j]'(by omega)).key ≠ k
+
+@[step]
+theorem log.contains_key_loop_spec (v : Slice Key) (k : Key) (i : Usize) (hi : i.val ≤ v.length) :
+    log.contains_key_loop v k i ⦃ b => b = true ↔ k ∈ v.val.drop i.val ⦄ := by
+  unfold log.contains_key_loop
+  simp only []
+  split
+  · step as ⟨ y, hy ⟩
+    have hd : v.val.drop i.val = y :: v.val.drop (i.val + 1) := by
+      rw [hy]; exact List.drop_eq_getElem_cons (by scalar_tac)
+    step as ⟨ b, hb ⟩
+    split
+    · rw [WP.spec_ok, hd]; simp only [true_iff, List.mem_cons]; exact Or.inl (hb.1 ‹_›).symm
+    · step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hd, hi3]
+      simp only [List.mem_cons]
+      constructor
+      · exact Or.inr
+      · rintro (h | h)
+        · exact absurd (hb.2 h.symm) ‹_›
+        · exact h
+  · have : v.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.contains_key_spec (v : Slice Key) (k : Key) :
+    log.contains_key v k ⦃ b => b = true ↔ k ∈ v.val ⦄ := by
+  unfold log.contains_key
+  step*
+  simp_all
+
+@[step]
+theorem log.in_names_loop_spec (v : Slice username.Name) (n : Slice U8) (i : Usize)
+    (hi : i.val ≤ v.length) :
+    log.in_names_loop v n i ⦃ b => b = true ↔ ∃ x ∈ v.val.drop i.val, x.bytes.val = n.val ⦄ := by
+  unfold log.in_names_loop
+  simp only []
+  split
+  · step as ⟨ y, hy ⟩
+    have hd : v.val.drop i.val = y :: v.val.drop (i.val + 1) := by
+      rw [hy]; exact List.drop_eq_getElem_cons (by scalar_tac)
+    step as ⟨ s, hs ⟩
+    step as ⟨ b, hb ⟩
+    rw [hs] at hb
+    split
+    · rw [WP.spec_ok, hd]; simp only [true_iff, List.mem_cons]
+      exact ⟨y, Or.inl rfl, hb.1 ‹_›⟩
+    · step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hd, hi3]
+      simp only [List.mem_cons]
+      constructor
+      · rintro ⟨x, hx, he⟩; exact ⟨x, Or.inr hx, he⟩
+      · rintro ⟨x, hx | hx, he⟩
+        · subst hx; exact absurd (hb.2 he) ‹_›
+        · exact ⟨x, hx, he⟩
+  · have : v.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.in_names_spec (v : Slice username.Name) (n : Slice U8) :
+    log.in_names v n ⦃ b => b = true ↔ ∃ x ∈ v.val, x.bytes.val = n.val ⦄ := by
+  unfold log.in_names
+  step*
+  simp_all
+
+/-- `holds` is `Holds`. -/
+@[step]
+theorem log.holds_spec (a : log.Account) (n : Slice U8) :
+    log.holds a n ⦃ b => b = true ↔ Holds a n.val ⦄ := by
+  unfold log.holds Holds
+  step as ⟨ s, hs ⟩
+  step as ⟨ b, hb ⟩
+  rw [hs] at hb
+  split
+  · rw [WP.spec_ok]; simp only [true_iff]; exact Or.inl (hb.1 ‹_›)
+  · step as ⟨ c, hc ⟩
+    simp only [Vec.deref_val] at hc
+    rw [hc]
+    constructor
+    · exact Or.inr
+    · rintro (h | h)
+      · exact absurd (hb.2 h) ‹_›
+      · exact h
+
+@[step]
+theorem log.holder_loop_spec (l : Slice log.Account) (n : Slice U8) (i : Usize)
+    (hi : i.val ≤ l.length) :
+    log.holder_loop l n i ⦃ r => match r with
+      | none => ∀ j (h : j < l.length), i.val ≤ j → ¬ Holds l.val[j] n.val
+      | some x => i.val ≤ x.val ∧ ∃ h : x.val < l.length, Holds l.val[x.val] n.val ⦄ := by
+  unfold log.holder_loop
+  simp only []
+  split
+  · step as ⟨ a, ha ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · rw [WP.spec_ok]; simp only [le_refl, true_and]
+      exact ⟨by scalar_tac, by rw [← ha]; exact hb.1 ‹_›⟩
+    · step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      rcases r with _ | x
+      · intro j hj hij
+        rcases Nat.lt_or_ge j (i.val + 1) with h | h
+        · have : j = i.val := by omega
+          subst this; rw [← ha]; exact fun h => ‹¬ b = true› (hb.2 h)
+        · exact hr j hj (by omega)
+      · exact ⟨by omega, hr.2⟩
+  · rw [WP.spec_ok]; intro j hj hij; scalar_tac
+termination_by l.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- `holder`: none exactly when no account holds the name; else one that does. -/
+@[step]
+theorem log.holder_spec (l : Slice log.Account) (n : Slice U8) :
+    log.holder l n ⦃ r => match r with
+      | none => ∀ a ∈ l.val, ¬ Holds a n.val
+      | some x => ∃ h : x.val < l.length, Holds l.val[x.val] n.val ⦄ := by
+  unfold log.holder
+  step as ⟨ r, hr ⟩
+  rcases r with _ | x
+  · intro a ha
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
+    exact hr j hj (by simp)
+  · exact hr.2
+
+@[step]
+theorem log.account_of_loop_spec (l : Slice log.Account) (k : Key) (i : Usize)
+    (hi : i.val ≤ l.length) (hpre : ∀ j (h : j < l.length), j < i.val → l.val[j].key ≠ k) :
+    log.account_of_loop l k i ⦃ r => match r with
+      | none => ∀ a ∈ l.val, a.key ≠ k
+      | some x => FirstKey l.val k x.val ⦄ := by
+  unfold log.account_of_loop
+  simp only []
+  split
+  · step as ⟨ a, ha ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · rw [WP.spec_ok]
+      exact ⟨by scalar_tac, by rw [← ha]; exact hb.1 ‹_›, fun j hj => hpre j (by scalar_tac) hj⟩
+    · step as ⟨ i3, hi3 ⟩
+      have hpre' : ∀ j (h : j < l.length), j < i3.val → l.val[j].key ≠ k := by
+        intro j hj hji
+        rcases Nat.lt_or_ge j i.val with h | h
+        · exact hpre j hj h
+        · have : j = i.val := by scalar_tac
+          subst this; rw [← ha]; exact fun h => ‹¬ b = true› (hb.2 h)
+      step
+      all_goals first | scalar_tac | exact hpre'
+  · rw [WP.spec_ok]
+    intro a ha
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
+    exact hpre j hj (by scalar_tac)
+termination_by l.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- `account_of`: none exactly when no account has the key; else the first that has it. -/
+@[step]
+theorem log.account_of_spec (l : Slice log.Account) (k : Key) :
+    log.account_of l k ⦃ r => match r with
+      | none => ∀ a ∈ l.val, a.key ≠ k
+      | some x => FirstKey l.val k x.val ⦄ := by
+  unfold log.account_of
+  exact log.account_of_loop_spec l k 0#usize (by simp) (by intro j _ h; simp at h)
+
+/-- The last sequence number a key used: its first counter's, else 0. -/
+def lastOf (l : List log.Counter) (k : Key) : U64 :=
+  match l.find? (fun c => decide (c.key = k)) with
+  | some c => c.last
+  | none => 0#u64
+
+@[step]
+theorem log.last_seq_loop_spec (l : Slice log.Counter) (k : Key) (i : Usize)
+    (hi : i.val ≤ l.length) (hpre : ∀ j (h : j < l.length), j < i.val → l.val[j].key ≠ k) :
+    log.last_seq_loop l k i ⦃ r => r = lastOf l.val k ⦄ := by
+  unfold log.last_seq_loop
+  simp only []
+  split
+  · step as ⟨ c, hc ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · rw [WP.spec_ok]
+      unfold lastOf
+      have hil : i.val < l.val.length := by scalar_tac
+      rw [List.find?_eq_some_iff_getElem.2 ⟨by simpa using hb.1 ‹_›, i.val, hil, by rw [hc],
+        fun j hj => by simpa using hpre j (by omega) hj⟩]
+    · step as ⟨ i3, hi3 ⟩
+      have hpre' : ∀ j (h : j < l.length), j < i3.val → l.val[j].key ≠ k := by
+        intro j hj hji
+        rcases Nat.lt_or_ge j i.val with h | h
+        · exact hpre j hj h
+        · have : j = i.val := by scalar_tac
+          subst this; rw [← hc]; exact fun h => ‹¬ b = true› (hb.2 h)
+      step
+      all_goals first | scalar_tac | exact hpre'
+  · rw [WP.spec_ok]
+    unfold lastOf
+    rw [List.find?_eq_none.2]
+    intro c hc
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+    simpa using hpre j hj (by scalar_tac)
+termination_by l.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.last_seq_spec (l : Slice log.Counter) (k : Key) :
+    log.last_seq l k ⦃ r => r = lastOf l.val k ⦄ := by
+  unfold log.last_seq
+  exact log.last_seq_loop_spec l k 0#usize (by simp) (by intro j _ h; simp at h)
+
+@[step]
+theorem log.request_by_spec (r : log.Request) (k : Key) :
+    log.request_by r k ⦃ b => b = true ↔ r.by = k ⦄ := by
+  unfold log.request_by; step*
+
+@[step]
+theorem log.request_for_spec (r : log.Request) (k : Key) :
+    log.request_for r k ⦃ b => b = true ↔ r.key = k ⦄ := by
+  unfold log.request_for; step*
+
+/-- Requests made by `k`. -/
+def openBy (l : List log.Request) (k : Key) : ℕ := (l.filter fun r => decide (r.by = k)).length
+
+@[step]
+theorem log.open_requests_loop_spec (v : Slice log.Request) (k : Key) (n i : Usize)
+    (hi : i.val ≤ v.length) (hn : n.val = openBy (v.val.take i.val) k) :
+    log.open_requests_loop v k n i ⦃ r => r.val = openBy v.val k ⦄ := by
+  unfold log.open_requests_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : v.val.take (i.val + 1) = v.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : openBy (v.val.take i.val) k ≤ i.val := by
+      unfold openBy; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then n + 1#usize else ok n) ⦃ n1 =>
+        n1.val = openBy (v.val.take (i.val + 1)) k ⦄ := by
+      rw [ht]; unfold openBy; rw [List.filter_append, List.length_append]
+      split
+      · have hxk : x.by = k := hb.1 ‹_›
+        step as ⟨ n1, hn1 ⟩
+        all_goals first | scalar_tac | (rw [hn1, hn]; unfold openBy; simp [hxk])
+      · have hxk : ¬ x.by = k := fun h => ‹¬ b = true› (hb.2 h)
+        rw [WP.spec_ok, hn]; unfold openBy; simp [hxk]
+    step with hb2 as ⟨ n1, hn1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact hn1)
+  · rw [WP.spec_ok, hn]
+    have : v.val.take i.val = v.val := by simp; scalar_tac
+    rw [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.open_requests_spec (v : Slice log.Request) (k : Key) :
+    log.open_requests v k ⦃ r => r.val = openBy v.val k ⦄ := by
+  unfold log.open_requests
+  exact log.open_requests_loop_spec v k 0#usize 0#usize (by simp) (by simp [openBy])
+
+@[step]
+theorem log.without_requests_loop_spec (v : Slice log.Request) (k : Key)
+    (out : alloc.vec.Vec log.Request) (i : Usize) (hi : i.val ≤ v.length)
+    (hout : out.val = (v.val.take i.val).filter fun r => decide (r.key ≠ k)) :
+    log.without_requests_loop v k out i ⦃ r => r.val = v.val.filter fun r => decide (r.key ≠ k) ⦄ := by
+  unfold log.without_requests_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : v.val.take (i.val + 1) = v.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : out.length ≤ i.val := by
+      simp only [alloc.vec.Vec.length, hout]; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then ok out else alloc.vec.Vec.push out x) ⦃ o1 =>
+        o1.val = (v.val.take (i.val + 1)).filter fun r => decide (r.key ≠ k) ⦄ := by
+      rw [ht, List.filter_append]
+      split
+      · have hxk : x.key = k := hb.1 ‹_›
+        rw [WP.spec_ok, hout]; simp [hxk]
+      · have hxk : ¬ x.key = k := fun h => ‹¬ b = true› (hb.2 h)
+        step as ⟨ o1, ho1 ⟩
+        all_goals first | scalar_tac | (rw [ho1, hout]; simp [hxk])
+    step with hb2 as ⟨ o1, ho1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact ho1)
+  · rw [WP.spec_ok, hout]
+    have : v.val.take i.val = v.val := by simp; scalar_tac
+    rw [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- `without_requests` drops exactly the requests for `k`. -/
+@[step]
+theorem log.without_requests_spec (v : Slice log.Request) (k : Key) :
+    log.without_requests v k ⦃ r => r.val = v.val.filter fun r => decide (r.key ≠ k) ⦄ := by
+  unfold log.without_requests
+  exact log.without_requests_loop_spec v k _ 0#usize (by simp) (by simp)
+
+@[step]
+theorem log.requested_loop_spec (v : Slice log.Request) (k : Key) (i : Usize)
+    (hi : i.val ≤ v.length) :
+    log.requested_loop v k i ⦃ b => b = true ↔ ∃ r ∈ v.val.drop i.val, r.key = k ⦄ := by
+  unfold log.requested_loop
+  simp only []
+  split
+  · step as ⟨ y, hy ⟩
+    have hd : v.val.drop i.val = y :: v.val.drop (i.val + 1) := by
+      rw [hy]; exact List.drop_eq_getElem_cons (by scalar_tac)
+    step as ⟨ b, hb ⟩
+    split
+    · rw [WP.spec_ok, hd]; simp only [true_iff, List.mem_cons]
+      exact ⟨y, Or.inl rfl, hb.1 ‹_›⟩
+    · step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hd, hi3]
+      simp only [List.mem_cons]
+      constructor
+      · rintro ⟨x, hx, he⟩; exact ⟨x, Or.inr hx, he⟩
+      · rintro ⟨x, hx | hx, he⟩
+        · subst hx; exact absurd (hb.2 he) ‹_›
+        · exact ⟨x, hx, he⟩
+  · have : v.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.requested_spec (v : Slice log.Request) (k : Key) :
+    log.requested v k ⦃ b => b = true ↔ ∃ r ∈ v.val, r.key = k ⦄ := by
+  unfold log.requested
+  step*
+  simp_all
+
+/-- Admin: the owner's key, or the first account with the key has the admin flag. -/
+def IsAdmin (s : log.Names) (k : Key) : Prop :=
+  s.owner = k ∨ ∃ i, FirstKey s.accounts.val k i ∧ ∃ h : i < s.accounts.length,
+    s.accounts.val[i].admin = true
+
+theorem firstKey_unique {l : List log.Account} {k : Key} {i j : ℕ}
+    (hi : FirstKey l k i) (hj : FirstKey l k j) : i = j := by
+  obtain ⟨hi1, hik, hib⟩ := hi
+  obtain ⟨hj1, hjk, hjb⟩ := hj
+  rcases Nat.lt_trichotomy i j with h | h | h
+  · exact absurd hik (hjb i h)
+  · exact h
+  · exact absurd hjk (hib j h)
+
+@[step]
+theorem log.is_admin_spec (s : log.Names) (k : Key) :
+    log.is_admin s k ⦃ b => b = true ↔ IsAdmin s k ⦄ := by
+  unfold log.is_admin IsAdmin
+  step as ⟨ b, hb ⟩
+  split
+  · rw [WP.spec_ok]; simp only [true_iff]; exact Or.inl (hb.1 ‹_›)
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_exists, not_and]
+      refine ⟨fun h => ‹¬ b = true› (hb.2 h), fun i hi => ?_⟩
+      obtain ⟨h, hk, -⟩ := hi
+      exact absurd hk (ho _ (List.getElem_mem h))
+    · obtain ⟨hx, hxk, hxb⟩ := ho
+      step as ⟨ a, ha ⟩
+      constructor
+      · intro h; exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, hx, by rw [← h]; simp [ha]⟩
+      · rintro (h | ⟨i, hi, hl, hadm⟩)
+        · exact absurd (hb.2 h) ‹_›
+        · have := firstKey_unique hi ⟨hx, hxk, hxb⟩
+          subst this; rw [ha]; simpa using hadm
+
+@[step]
+theorem log.may_join_spec (s : log.Names) (k : Key) :
+    log.may_join s k ⦃ b => b = true ↔ s.owner = k ∨ k ∈ s.invited.val ⦄ := by
+  unfold log.may_join
+  step as ⟨ b, hb ⟩
+  split
+  · rw [WP.spec_ok]; simp only [true_iff]; exact Or.inl (hb.1 ‹_›)
+  · step as ⟨ c, hc ⟩
+    simp only [Vec.deref_val] at hc
+    rw [hc]
+    exact ⟨Or.inr, fun h => h.elim (fun h => absurd (hb.2 h) ‹_›) id⟩
+
+@[step]
+theorem log.new_names_spec (o : Key) :
+    log.new_names o ⦃ s => s.owner = o ∧ s.accounts.val = [] ∧ s.invited.val = [] ∧
+      s.requests.val = [] ∧ s.proposed.val = [] ∧ s.counters.val = [] ∧ s.now.val = 0 ⦄ := by
+  unfold log.new_names
+  simp
+
+end AccountsCore

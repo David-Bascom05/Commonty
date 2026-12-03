@@ -1,6 +1,8 @@
 # Accounts
 
-Status: design, nothing built yet.
+Status: the rules and the names Worker are built (`accounts/`), and items 1, 2,
+3, 7 and 8 below are proved, in the model and on the Rust; sign-in, passkeys,
+the app (app.md) and the Worker's deployment are not built.
 
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.
@@ -30,6 +32,11 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - Every claim is signed by the claimer's key and every invite by an admin, and
   the list is an append-only log the clients check. A Worker that lies can
   refuse or delay a claim, never give a name to another key.
+- Limits, so nobody squats names or grows the log: an account renames at most
+  once every 30 days and keeps at most 5 old names, then renaming is refused
+  (old names are never freed, so nobody can take one to pass as its owner). A
+  member has at most 5 invite requests open; admins can decline them. Time is
+  the Worker's stamp on each entry, which must never go back.
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using
@@ -39,7 +46,9 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 - Passkeys first. Sign-up registers at least two (a laptop and a phone, or a
   phone and a security key); each unlocks the account on its own, and the
-  account warns while it is down to one. A passkey unlocks the account's keys
+  account warns while it is down to one. The two must be on different devices,
+  or one may be synced (kept by Apple, Google or a password manager, not tied
+  to one device); two copies of one synced passkey count once. A passkey unlocks the account's keys
   itself (WebAuthn PRF), and synced passkeys count.
 - A password, optionally, through OPAQUE: the password never leaves the
   device, and every guess goes through the Worker, which allows a few tries
@@ -49,14 +58,13 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - A recovery key, saved by the person.
 - Signing in happens once a sitting, not once a service. The device's key is
   in its secure hardware and works only after Face ID, a fingerprint, Windows
-  Hello or the device's PIN. One unlock, when the extension or app is opened,
+  Hello or the device's PIN. One unlock, when the app is opened,
   signs in to every service.
-- It locks again when the browser or app closes, when the computer or phone
+- It locks again when the app closes, when the computer or phone
   locks, and after 30 minutes idle (changeable per device).
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
-- Keys are only unlocked by code installed on the device: the extension or
-  the app (git.md, Public and private).
+- Keys are only unlocked by the Commonty app (app.md).
 
 ## Losing things
 
@@ -89,15 +97,30 @@ about them. Git (git.md) and storage (storage.md) build on it.
   shares everything with everyone.
 - Roles:
   - Owner: deletes the organisation and manages members; there may be
-    several. Its storage is theirs where the organisation uses the owner's.
-  - Admin: changes members, roles and settings, owners included, and is never
-    responsible for its storage.
+    several. Owners promote, demote and remove anyone, other owners included,
+    but never the last owner. Its storage is theirs where the organisation
+    uses the owner's.
+  - Admin: changes settings, and promotes, demotes and removes members, guests
+    and other admins (making a member an admin included). Never touches an
+    owner or makes anyone an owner, and is never responsible for its storage.
   - Member: reads and writes everything it owns.
   - Guest: reads what it owns and changes nothing. Guests hold read keys only
     and add nothing to storage.
-- It has its own keys, shared with its members' devices through MLS (RFC
-  9420). When someone leaves or loses a device the keys change, and new data
-  uses keys they never had, as for a stolen device.
+  - Nobody raises their own role.
+- Writing is checked against the organisation's writers list: every write is
+  signed by the member's own key, and a write counts only while that key's
+  role writes. Making someone a guest takes them off the list at once, and no
+  shared key changes for it.
+- It has its own read keys, shared with its members' devices through MLS (RFC
+  9420). They change only when someone leaves or is removed (or loses a
+  device): new data uses keys they never had, as for a stolen device.
+- Ownership passes on by itself when no owner is left: the last owner's
+  account closed (after its 30 days), or no owner signed in for a year. It goes
+  to the active admin who has been one longest, else the active member who has
+  been one longest, never a guest; with nobody active, the organisation closes
+  as an account does (everyone may keep a copy). The new owner can hand it on.
+  Active means signed in within the year: each sign-in leaves a signed record
+  in the names log, at most one a day.
 - Its storage comes one of two ways:
   - The owner's: everything counts against the owner's limit.
   - Shared: usage is split equally across the members' limits. If one member

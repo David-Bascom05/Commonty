@@ -1,0 +1,290 @@
+import AccountsProofs.LogCheck
+open Aeneas Aeneas.Std Result
+
+set_option linter.deprecated false
+
+namespace AccountsCore
+
+@[step]
+theorem username.Name.Insts.CoreCloneClone.clone_spec (n : username.Name) :
+    username.Name.Insts.CoreCloneClone.clone n ⦃ r => r = n ⦄ := by
+  unfold username.Name.Insts.CoreCloneClone.clone
+  have hc : alloc.vec.CloneVec.clone core.clone.CloneU8 n.bytes ⦃ w => w = n.bytes ⦄ := by
+    unfold alloc.vec.CloneVec.clone
+    apply WP.spec_bind (Slice.clone_spec (fun x _ => rfl))
+    intro s hs; simp [← hs]
+  step with hc as ⟨ v, hv ⟩
+  rw [hv]
+
+/-- `set_seq`: the key's first counter set to `seq`, or a new counter at the end. -/
+def setSeq (k : Key) (seq : U64) : List log.Counter → List log.Counter
+  | [] => [⟨k, seq⟩]
+  | c :: l => if c.key = k then { c with last := seq } :: l else c :: setSeq k seq l
+
+theorem setSeq_of_prefix (k : Key) (seq : U64) (l : List log.Counter) (i : ℕ)
+    (hpre : ∀ j (h : j < l.length), j < i → l[j].key ≠ k) (hi : i ≤ l.length) :
+    setSeq k seq l = l.take i ++ setSeq k seq (l.drop i) := by
+  induction l generalizing i with
+  | nil => simp
+  | cons c l ih =>
+    cases i with
+    | zero => simp
+    | succ i =>
+      have hc : c.key ≠ k := hpre 0 (by simp) (by omega)
+      simp only [setSeq, hc, ↓reduceIte, List.take_succ_cons, List.drop_succ_cons, List.cons_append]
+      rw [ih i (fun j hj hji => hpre (j + 1) (by simp; omega) (by omega)) (by simp at hi; omega)]
+
+theorem lastOf_setSeq_self (k : Key) (seq : U64) (l : List log.Counter) :
+    lastOf (setSeq k seq l) k = seq := by
+  induction l with
+  | nil => simp [setSeq, lastOf]
+  | cons c l ih =>
+    unfold setSeq; split
+    · simp [lastOf, *]
+    · rename_i h; unfold lastOf at ih ⊢; simp only [List.find?_cons, h, decide_false]; exact ih
+
+theorem lastOf_setSeq_other {k k' : Key} (hk : k' ≠ k) (seq : U64) (l : List log.Counter) :
+    lastOf (setSeq k seq l) k' = lastOf l k' := by
+  induction l with
+  | nil => simp [setSeq, lastOf, Ne.symm hk]
+  | cons c l ih =>
+    unfold setSeq; split
+    · rename_i h
+      have : c.key ≠ k' := by rw [h]; exact Ne.symm hk
+      simp [lastOf, this, h, Ne.symm hk]
+    · unfold lastOf at ih ⊢
+      by_cases h' : c.key = k' <;> simp [List.find?_cons, h', ih]
+
+theorem setSeq_length (k : Key) (seq : U64) (l : List log.Counter) :
+    (setSeq k seq l).length ≤ l.length + 1 := by
+  induction l with
+  | nil => simp [setSeq]
+  | cons c l ih => unfold setSeq; split <;> simp; omega
+
+@[step]
+theorem log.set_seq_loop_spec (l : alloc.vec.Vec log.Counter) (k : Key) (seq : U64) (i : Usize)
+    (hi : i.val ≤ l.length) (hcap : l.length < Usize.max)
+    (hpre : ∀ j (h : j < l.length), j < i.val → l.val[j].key ≠ k) :
+    log.set_seq_loop l k seq i ⦃ r => r.val = setSeq k seq l.val ⦄ := by
+  unfold log.set_seq_loop
+  simp only []
+  split
+  · step as ⟨ c, hc ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · step as ⟨ c1, back, hc1, hback ⟩
+      rw [hback]
+      have hil : i.val < l.val.length := by scalar_tac
+      rw [setSeq_of_prefix k seq l.val i.val hpre (by omega)]
+      rw [List.drop_eq_getElem_cons hil]
+      have hk : l.val[i.val].key = k := by rw [← hc]; exact hb.1 ‹_›
+      simp only [setSeq, hk, ↓reduceIte]
+      simp only [alloc.vec.Vec.set_val_eq, hc1]
+      rw [List.set_eq_take_append_cons_drop, if_pos hil]
+      simp [hc, hk]
+    · step as ⟨ i3, hi3 ⟩
+      have hpre' : ∀ j (h : j < l.length), j < i3.val → l.val[j].key ≠ k := by
+        intro j hj hji
+        rcases Nat.lt_or_ge j i.val with h | h
+        · exact hpre j hj h
+        · have : j = i.val := by scalar_tac
+          subst this; rw [← hc]; exact fun h => ‹¬ b = true› (hb.2 h)
+      step
+      all_goals first | scalar_tac | exact hpre'
+  · step as ⟨ v, hv ⟩
+    rw [hv]
+    have : i.val = l.val.length := by scalar_tac
+    rw [setSeq_of_prefix k seq l.val i.val hpre (by omega), this]
+    simp [setSeq]
+termination_by l.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.set_seq_spec (l : alloc.vec.Vec log.Counter) (k : Key) (seq : U64)
+    (hcap : l.length < Usize.max) :
+    log.set_seq l k seq ⦃ r => r.val = setSeq k seq l.val ⦄ := by
+  unfold log.set_seq
+  exact log.set_seq_loop_spec l k seq 0#usize (by simp) hcap (by intro j _ h; simp at h)
+
+
+/-- What renaming account `a` leaves: only that account changed, its old name kept. -/
+def RenamedAt (l l' : List log.Account) (a : ℕ) (n : username.Name) (t : U64) : Prop :=
+  ∃ hl : l'.length = l.length, ∃ h : a < l.length,
+    (∀ j (hj : j < l.length), j ≠ a → l'[j]'(by omega) = l[j]) ∧
+    (l'[a]'(by omega)).key = l[a].key ∧ (l'[a]'(by omega)).name = n ∧
+    (l'[a]'(by omega)).old.val = l[a].old.val ++ [l[a].name] ∧
+    (l'[a]'(by omega)).admin = l[a].admin ∧ (l'[a]'(by omega)).renamed_at = t ∧
+    (l'[a]'(by omega)).seen = l[a].seen
+
+@[step]
+theorem log.rename_account_spec (l : alloc.vec.Vec log.Account) (a : Usize) (n : username.Name)
+    (t : U64) (ha : a.val < l.length) (hcap : ∀ x ∈ l.val, x.old.length < Usize.max) :
+    log.rename_account l a n t ⦃ r => RenamedAt l.val r.val a.val n t ⦄ := by
+  unfold log.rename_account
+  simp only [alloc.vec.Vec.len]
+  split
+  · step as ⟨ a1, ha1 ⟩
+    step as ⟨ w, hw ⟩
+    step as ⟨ a2, back, ha2, hback ⟩
+    have hcap' : a2.old.val.length < Usize.max := by
+      rw [ha2]; exact hcap _ (List.getElem_mem (by scalar_tac))
+    step with alloc.vec.Vec.push_spec _ _ hcap' as ⟨ v, hv ⟩
+    clear hcap' hcap
+    step as ⟨ n1, hn1 ⟩
+    subst hback
+    step as ⟨ a3, back1, ha3, hback1 ⟩
+    subst hback1
+    step as ⟨ a4, back2, ha4, hback2 ⟩
+    rw [hback2]
+    have hal : a.val < l.val.length := by scalar_tac
+    refine ⟨by simp, hal, fun j hj hja => ?_, ?_⟩
+    · simp [alloc.vec.Vec.set_val_eq, List.getElem_set, Ne.symm hja]
+    · simp [alloc.vec.Vec.set_val_eq, List.getElem_set, ha4, ha3, hv, ha2, hn1, hw, ha1]
+  · exfalso; scalar_tac
+
+@[step]
+theorem log.make_admin_spec (l : alloc.vec.Vec log.Account) (a : Usize) (ha : a.val < l.length) :
+    log.make_admin l a ⦃ r => r.val = l.val.set a.val { l.val[a.val]'(by scalar_tac) with admin := true } ⦄ := by
+  unfold log.make_admin
+  simp only [alloc.vec.Vec.len]
+  split
+  · step as ⟨ a1, back, ha1, hback ⟩
+    rw [hback]
+    simp [alloc.vec.Vec.set_val_eq, ha1]
+  · exfalso; scalar_tac
+
+
+/-- Room to grow every list (inputs fit in memory). -/
+def Caps (s : log.Names) : Prop :=
+  s.accounts.val.length < Usize.max ∧ s.invited.val.length < Usize.max ∧
+    s.requests.val.length < Usize.max ∧ s.proposed.val.length < Usize.max ∧
+    s.counters.val.length < Usize.max ∧ ∀ a ∈ s.accounts.val, a.old.val.length < Usize.max
+
+def newAccount (s : log.Names) (e : log.Entry) (n : username.Name) : log.Account :=
+  { key := e.signer, «name» := n, old := alloc.vec.Vec.new username.Name,
+    admin := decide (s.owner = e.signer), renamed_at := 0#u64, seen := e.at }
+
+/-- What `effect` does, per action. -/
+def EffectPost (s : log.Names) (e : log.Entry) (s' : log.Names) : Prop :=
+  match e.action with
+  | .Claim n => ∃ v, s' = { s with accounts := v } ∧ v.val = s.accounts.val ++ [newAccount s e n]
+  | .Rename n => (NoAccount s e.signer ∧ s' = s) ∨ ∃ i, FirstKey s.accounts.val e.signer i ∧
+      ∃ v, s' = { s with accounts := v } ∧ RenamedAt s.accounts.val v.val i n e.at
+  | .Invite k => ∃ v w, s' = { s with invited := v, requests := w } ∧ v.val = s.invited.val ++ [k] ∧
+      w.val = s.requests.val.filter fun r => decide (r.key ≠ k)
+  | .RequestInvite k => ∃ w, s' = { s with requests := w } ∧
+      w.val = s.requests.val ++ [{ «by» := e.signer, key := k }]
+  | .ProposeAdmin k => ∃ v, s' = { s with proposed := v } ∧ v.val = s.proposed.val ++ [k]
+  | .ApproveAdmin k => (NoAccount s k ∧ s' = s) ∨ ∃ i, FirstKey s.accounts.val k i ∧
+      ∃ v, s' = { s with accounts := v } ∧ ∃ h : i < s.accounts.val.length,
+        v.val = s.accounts.val.set i { s.accounts.val[i] with admin := true }
+  | .DeclineRequest k => ∃ w, s' = { s with requests := w } ∧
+      w.val = s.requests.val.filter fun r => decide (r.key ≠ k)
+  | .Heartbeat => (NoAccount s e.signer ∧ s' = s) ∨ ∃ i, FirstKey s.accounts.val e.signer i ∧
+      ∃ v, s' = { s with accounts := v } ∧ ∃ h : i < s.accounts.val.length,
+        v.val = s.accounts.val.set i { s.accounts.val[i] with seen := e.at }
+
+@[step]
+theorem log.mark_seen_spec (l : alloc.vec.Vec log.Account) (a : Usize) (t : U64)
+    (ha : a.val < l.length) :
+    log.mark_seen l a t ⦃ r => r.val = l.val.set a.val { l.val[a.val]'(by scalar_tac) with seen := t } ⦄ := by
+  unfold log.mark_seen
+  simp only [alloc.vec.Vec.len]
+  split
+  · step as ⟨ a1, back, ha1, hback ⟩
+    rw [hback]
+    simp [alloc.vec.Vec.set_val_eq, ha1]
+  · exfalso; scalar_tac
+
+@[step]
+theorem log.effect_spec (s : log.Names) (e : log.Entry) (hc : Caps s) :
+    log.effect s e ⦃ s' => EffectPost s e s' ⦄ := by
+  obtain ⟨h1, h2, h3, h4, -, h6⟩ := hc
+  unfold log.effect EffectPost
+  split <;> rename_i heq <;> simp only [heq]
+  · step as ⟨ adm, hadm ⟩
+    step as ⟨ n1, hn1 ⟩
+    step with alloc.vec.Vec.push_spec _ _ h1 as ⟨ v, hv ⟩
+    refine ⟨v, rfl, ?_⟩
+    rw [hv, hn1]; unfold newAccount
+    congr 3
+    cases hb : adm <;> simp_all
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · dsimp only at ho ⊢; rw [WP.spec_ok]; exact Or.inl ⟨ho, rfl⟩
+    · dsimp only at ho
+      obtain ⟨hx, hxk, hxb⟩ := ho
+      step with log.rename_account_spec _ _ _ _ (by simpa using hx) h6 as ⟨ v, hv ⟩
+      exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hv⟩
+  · step with alloc.vec.Vec.push_spec _ _ h2 as ⟨ v, hv ⟩
+    step as ⟨ w, hw ⟩
+    exact ⟨v, w, rfl, hv, by simpa using hw⟩
+  · step with alloc.vec.Vec.push_spec _ _ h3 as ⟨ w, hw ⟩
+    exact ⟨w, rfl, hw⟩
+  · step with alloc.vec.Vec.push_spec _ _ h4 as ⟨ v, hv ⟩
+    exact ⟨v, rfl, hv⟩
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · dsimp only at ho ⊢; rw [WP.spec_ok]; exact Or.inl ⟨ho, rfl⟩
+    · dsimp only at ho
+      obtain ⟨hx, hxk, hxb⟩ := ho
+      step with log.make_admin_spec _ _ (by simpa using hx) as ⟨ v, hv ⟩
+      exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hx, hv⟩
+  · step as ⟨ w, hw ⟩
+    exact ⟨w, rfl, by simpa using hw⟩
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · dsimp only at ho ⊢; rw [WP.spec_ok]; exact Or.inl ⟨ho, rfl⟩
+    · dsimp only at ho
+      obtain ⟨hx, hxk, hxb⟩ := ho
+      step with log.mark_seen_spec _ _ _ (by simpa using hx) as ⟨ v, hv ⟩
+      exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hx, hv⟩
+
+
+theorem effectPost_counters {s s' : log.Names} {e : log.Entry} (h : EffectPost s e s') :
+    s'.counters = s.counters := by
+  unfold EffectPost at h
+  split at h <;> first
+    | (rcases h with ⟨_, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> rfl; done)
+    | (obtain ⟨_, _, rfl, _⟩ := h; rfl; done)
+    | (obtain ⟨_, rfl, _⟩ := h; rfl; done)
+
+/-- `apply`: `Ok` exactly when `check` allows the entry; a refused entry changes nothing; an
+old sequence number is `Replayed`; an applied one does `effect`, records the sequence number
+and moves the log's time. -/
+@[step]
+theorem log.apply_spec (s : log.Names) (e : log.Entry) (hu : UniqueNames s) (hc : Caps s) :
+    log.apply s e ⦃ p => (p.1 = .Ok () ↔ Allowed s e) ∧ (p.1 ≠ .Ok () → p.2 = s) ∧
+      (e.seq.val ≤ (lastOf s.counters.val e.signer).val → p.1 = .Err .Replayed) ∧
+      (p.1 = .Ok () → ∃ s1, EffectPost s e s1 ∧ p.2.now = e.at ∧
+        p.2.counters.val = setSeq e.signer e.seq s.counters.val ∧
+        p.2.accounts = s1.accounts ∧ p.2.invited = s1.invited ∧ p.2.requests = s1.requests ∧
+        p.2.proposed = s1.proposed ∧ p.2.owner = s.owner) ⦄ := by
+  unfold log.apply
+  step as ⟨ r, hr, hrep ⟩
+  rcases r with ⟨⟩ | x
+  · step as ⟨ cf, hcf ⟩
+    rw [hcf]; dsimp only
+    step as ⟨ s1, hs1 ⟩
+    have hcnt := effectPost_counters hs1
+    step with log.set_seq_spec s1.counters e.signer e.seq
+      (by simpa [alloc.vec.Vec.length, hcnt] using hc.2.2.2.2.1) as ⟨ v, hv ⟩
+    refine ⟨⟨fun _ => hr.1 rfl, fun _ => trivial⟩, fun h => absurd rfl h,
+      fun h => absurd (hrep h) (by simp), fun _ => ⟨s1, hs1, by rw [hv, hcnt], rfl, rfl,
+      rfl, rfl, ?_⟩⟩
+    unfold EffectPost at hs1
+    split at hs1 <;> first
+      | (rcases hs1 with ⟨_, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> rfl; done)
+      | (obtain ⟨_, _, rfl, _⟩ := hs1; rfl; done)
+      | (obtain ⟨_, rfl, _⟩ := hs1; rfl; done)
+  · step as ⟨ cf, hcf ⟩
+    rw [hcf]; dsimp only
+    rw [from_residual_err]
+    simp only [bind_ok, WP.spec_ok]
+    exact ⟨⟨fun h => by simp at h, fun h => by simpa using hr.2 h⟩, fun _ => trivial, hrep,
+      fun h => by simp at h⟩
+
+end AccountsCore

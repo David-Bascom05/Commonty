@@ -1,0 +1,69 @@
+# App
+
+Status: design, nothing built yet.
+
+The Commonty app is the only way to open private things. Public things work in
+any browser, with no app and no account.
+
+## Why an app
+
+Whoever serves a web page's code can change it, and a changed page can read
+what it decrypts. Big services either read your data, trust their own servers
+for their web version, or (Signal) offer apps only. Our servers are boxes in
+people's homes, so private things open only in code installed on the device.
+
+## How it works
+
+- Tauri 2, one codebase for Linux, Windows, Mac and Android, all four from the
+  start. iPhone has no private access for now: every way onto an iPhone needs a
+  paid Apple account. Apple waives the fee for nonprofits, and the iPhone app is
+  the same code when there is one.
+- Private pages show in the app's own window. There is no local web server:
+  nothing for a website, a browser extension or another user to reach.
+- The pages are part of the app. Boxes send only encrypted data. The page
+  never holds a key: it asks the app to decrypt what it shows.
+- The device's key is kept where the system allows: the TPM on Windows and
+  Linux, the login keychain on Mac (the Secure Enclave needs a paid Apple
+  account), the Android keystore.
+- The app makes its own encrypted connections to the boxes, directly where it
+  can (in the house now, through routers later) and through the relay where it
+  cannot. No system VPN.
+
+## Using it
+
+- It opens on a home screen of your things. A new device offers sign-in or
+  joining with an invite.
+- It unlocks once a sitting (accounts.md, Signing in).
+- It runs in the background and starts with the computer, quietly in the tray,
+  each with a setting to turn it off. While locked it can still save and
+  upload: new files are encrypted to the account's public key, which needs no
+  secret, and nothing is read until it is unlocked.
+
+## Getting it and updating
+
+- Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
+  releases `app-v0.N`. Boxes read the signed list for OS releases and the app
+  for app releases; neither relies on "latest".
+- A page on commonty.org offers the right download for each system. Each
+  release's fingerprints are in the signed release and on that page, for the
+  first install.
+- The app updates itself. An update is installed only if it is signed with the
+  release key, which is kept offline, and newer than what is running (Tauri's
+  updater, version 2.12 or later, with signed versions required). The page
+  inside the app cannot start or change updates.
+- Mac and Windows warn once at the first install, because the app is not paid
+  for with Apple or Microsoft: "Open Anyway" in System Settings on Mac, "More
+  info" then "Run anyway" on Windows.
+
+## Must hold
+
+- The window runs only the app's own code: a content policy allowing only
+  itself, talking only to the boxes, no outside frames.
+- The window can ask the app for a few narrow things, and nothing else. No
+  remote page gets any.
+- Tested on real Windows and Mac machines (GitHub's runners, free for public
+  repositories), not only under Wine or an emulator.
+
+## Open
+
+- Synced folders, which services come first, photo backup: with the services.
