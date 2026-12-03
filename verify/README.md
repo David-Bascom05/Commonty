@@ -159,7 +159,7 @@ place     choose                  proved  never reuses a disk (all distinct, non
           roomy_disks             proved  = #distinct up disks with room                    place.roomy_disks_spec
           find_place, crowding,
           less_crowded, has_room  spec                                                      place.*_spec
-ratio     effective_ratio         proved  = the model's effectiveProp, every input:         ratio.effective_ratio_spec
+ratio     effective_ratio         proved  = the model's effectiveSafe, every input:         ratio.effective_ratio_spec
                                           none <-> bad ratio or no disks
                                   proved  spare never drops as disks are added              ratio.effective_ratio_spare_mono
           ratio_for               proved  the deepest rule covering the path, else 2+1      ratio.ratio_for_spec
@@ -202,6 +202,11 @@ throttle  take                    proved  per step: granted + left <= before + r
           add_capped, times       spec    checked arithmetic, capped                        throttle.*_spec
 ```
 
+Changes since be41968 (Rust at 25f700c):
+- `effective_ratio` is now the safety-first rule `effectiveSafe` (`min m (D-1)` spare pieces
+  below `n` disks, the rest data), proved equal for every input; spare monotonicity carries
+  over through `effectiveSafe_spare_mono`.
+
 Changes since 081b171 (Rust at 3a7440f):
 - `effective_ratio` now matches the model's proportional rule `effectiveProp`
   (`max 1 ⌈D·k/n⌉` data pieces below `n` disks) for every input, and the model's
@@ -221,8 +226,8 @@ its source and proved equal or refined:
 - merge: `mergeL_toFinset`, `index.merge_union`: as sets the extracted merge is `Finset`
   union, which is `Storage.merge`; their `merge_comm`, `converge`, `keep_both` apply.
 - heads: `index.heads_spec` is `Storage.heads`' `¬ Superseded` on the extracted index.
-- effective ratio: `CoreProofs/ModelEffective.lean` is `Storage.effectiveProp` and its
-  `effectiveProp_spare_mono`, copied from storage-proofs dbcfff3 (`EffectiveRatio.lean`).
+- effective ratio: `CoreProofs/ModelEffective.lean` is `Storage.effectiveSafe` and its
+  `effectiveSafe_spare_mono`, copied from `proofs/storage/Storage/EffectiveRatio.lean`.
 - spot checks: `modelPass` is the right side of `Storage.SpotCheck.pass_probability`,
   which the model proves equal to the exact probability.
 - migration: `OneComplete` is the model's `Inv.oneComplete`; `ratio.apply_safe` keeps it

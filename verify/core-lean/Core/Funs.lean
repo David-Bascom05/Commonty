@@ -3847,7 +3847,7 @@ def ratio.ratio_for
               ok (r.k, r.m)
 
 /-- [commonty_storage_core::ratio::effective_ratio]:
-    Source: 'core/src/ratio.rs', lines 86:0-99:1
+    Source: 'core/src/ratio.rs', lines 86:0-96:1
     Visibility: public -/
 def ratio.effective_ratio
   (k : Std.U64) (m : Std.U64) (disks : Std.U64) :
@@ -3863,22 +3863,16 @@ def ratio.effective_ratio
       if disks >= n
       then ok (some (k, m))
       else
-        let need ← disks * k
-        let i ← need / n
-        let i1 ← need % n
-        let i2 ← if i1 = 0#u64
-                   then ok 0#u64
-                   else ok 1#u64
-        let data ← i + i2
-        let data1 ← if data = 0#u64
-                      then ok 1#u64
-                      else ok data
-        let i3 ← disks - data1
-        ok (some (data1, i3))
+        let i ← disks - 1#u64
+        let spare ← if m < i
+                      then ok m
+                      else ok i
+        let i1 ← disks - spare
+        ok (some (i1, spare))
   else ok none
 
 /-- [commonty_storage_core::ratio::piece_len]:
-    Source: 'core/src/ratio.rs', lines 104:0-118:1
+    Source: 'core/src/ratio.rs', lines 101:0-115:1
     Visibility: public -/
 def ratio.piece_len
   (len : Std.U64) (k : Std.U64) : Result (Option Std.U64) := do
@@ -3912,7 +3906,7 @@ def ratio.piece_len
              ok (some i9)
 
 /-- [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Migration}::clone]:
-    Source: 'core/src/ratio.rs', lines 122:9-122:14
+    Source: 'core/src/ratio.rs', lines 119:9-119:14
     Visibility: public -/
 def ratio.Migration.Insts.CoreCloneClone.clone
   (self : ratio.Migration) : Result ratio.Migration := do
@@ -3933,7 +3927,7 @@ def ratio.Migration.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 122:9-122:14 -/
+    Source: 'core/src/ratio.rs', lines 119:9-119:14 -/
 @[reducible]
 def ratio.Migration.Insts.CoreCloneClone : core.clone.Clone ratio.Migration
   := {
@@ -3941,7 +3935,7 @@ def ratio.Migration.Insts.CoreCloneClone : core.clone.Clone ratio.Migration
 }
 
 /-- [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Migration}::fmt]:
-    Source: 'core/src/ratio.rs', lines 122:16-122:21
+    Source: 'core/src/ratio.rs', lines 119:16-119:21
     Visibility: public -/
 def ratio.Migration.Insts.CoreFmtDebug.fmt
   (self : ratio.Migration) (f : core.fmt.Formatter) :
@@ -3961,14 +3955,14 @@ def ratio.Migration.Insts.CoreFmtDebug.fmt
     "Migration old_k old_m new_k new_m old_have new_have") s
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 122:16-122:21 -/
+    Source: 'core/src/ratio.rs', lines 119:16-119:21 -/
 @[reducible]
 def ratio.Migration.Insts.CoreFmtDebug : core.fmt.Debug ratio.Migration := {
   fmt := ratio.Migration.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Migration> for commonty_storage_core::ratio::Migration}::eq]:
-    Source: 'core/src/ratio.rs', lines 122:23-122:32
+    Source: 'core/src/ratio.rs', lines 119:23-119:32
     Visibility: public -/
 def ratio.Migration.Insts.CoreCmpPartialEqMigration.eq
   (self : ratio.Migration) (other : ratio.Migration) : Result Bool := do
@@ -3994,7 +3988,7 @@ def ratio.Migration.Insts.CoreCmpPartialEqMigration.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Migration> for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 122:23-122:32 -/
+    Source: 'core/src/ratio.rs', lines 119:23-119:32 -/
 @[reducible]
 impl_def ratio.Migration.Insts.CoreCmpPartialEqMigration : core.cmp.PartialEq
   ratio.Migration ratio.Migration := {
@@ -4004,21 +3998,21 @@ impl_def ratio.Migration.Insts.CoreCmpPartialEqMigration : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::marker::StructuralPartialEq for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 122:23-122:32 -/
+    Source: 'core/src/ratio.rs', lines 119:23-119:32 -/
 @[reducible]
 def ratio.Migration.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq ratio.Migration := {
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Migration}::assert_fields_are_eq]:
-    Source: 'core/src/ratio.rs', lines 122:34-122:36
+    Source: 'core/src/ratio.rs', lines 119:34-119:36
     Visibility: public -/
 def ratio.Migration.Insts.CoreCmpEq.assert_fields_are_eq
   (self : ratio.Migration) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 122:34-122:36 -/
+    Source: 'core/src/ratio.rs', lines 119:34-119:36 -/
 @[reducible]
 def ratio.Migration.Insts.CoreCmpEq : core.cmp.Eq ratio.Migration := {
   partialEqInst := ratio.Migration.Insts.CoreCmpPartialEqMigration
@@ -4026,28 +4020,28 @@ def ratio.Migration.Insts.CoreCmpEq : core.cmp.Eq ratio.Migration := {
 }
 
 /-- [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Step}::clone]:
-    Source: 'core/src/ratio.rs', lines 132:9-132:14
+    Source: 'core/src/ratio.rs', lines 129:9-129:14
     Visibility: public -/
 def ratio.Step.Insts.CoreCloneClone.clone
   (self : ratio.Step) : Result ratio.Step := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 132:9-132:14 -/
+    Source: 'core/src/ratio.rs', lines 129:9-129:14 -/
 @[reducible]
 def ratio.Step.Insts.CoreCloneClone : core.clone.Clone ratio.Step := {
   clone := ratio.Step.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::marker::Copy for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 132:16-132:20 -/
+    Source: 'core/src/ratio.rs', lines 129:16-129:20 -/
 @[reducible]
 def ratio.Step.Insts.CoreMarkerCopy : core.marker.Copy ratio.Step := {
   cloneInst := ratio.Step.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Step}::fmt]:
-    Source: 'core/src/ratio.rs', lines 132:22-132:27
+    Source: 'core/src/ratio.rs', lines 129:22-129:27
     Visibility: public -/
 def ratio.Step.Insts.CoreFmtDebug.fmt
   (self : ratio.Step) (f : core.fmt.Formatter) :
@@ -4064,14 +4058,14 @@ def ratio.Step.Insts.CoreFmtDebug.fmt
   | ratio.Step.Done => core.fmt.Formatter.write_str f (toStr "Done")
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 132:22-132:27 -/
+    Source: 'core/src/ratio.rs', lines 129:22-129:27 -/
 @[reducible]
 def ratio.Step.Insts.CoreFmtDebug : core.fmt.Debug ratio.Step := {
   fmt := ratio.Step.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Step> for commonty_storage_core::ratio::Step}::eq]:
-    Source: 'core/src/ratio.rs', lines 132:29-132:38
+    Source: 'core/src/ratio.rs', lines 129:29-129:38
     Visibility: public -/
 def ratio.Step.Insts.CoreCmpPartialEqStep.eq
   (self : ratio.Step) (other : ratio.Step) : Result Bool := do
@@ -4096,7 +4090,7 @@ def ratio.Step.Insts.CoreCmpPartialEqStep.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Step> for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 132:29-132:38 -/
+    Source: 'core/src/ratio.rs', lines 129:29-129:38 -/
 @[reducible]
 impl_def ratio.Step.Insts.CoreCmpPartialEqStep : core.cmp.PartialEq ratio.Step
   ratio.Step := {
@@ -4106,21 +4100,21 @@ impl_def ratio.Step.Insts.CoreCmpPartialEqStep : core.cmp.PartialEq ratio.Step
 }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::marker::StructuralPartialEq for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 132:29-132:38 -/
+    Source: 'core/src/ratio.rs', lines 129:29-129:38 -/
 @[reducible]
 def ratio.Step.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq ratio.Step := {
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Step}::assert_fields_are_eq]:
-    Source: 'core/src/ratio.rs', lines 132:40-132:42
+    Source: 'core/src/ratio.rs', lines 129:40-129:42
     Visibility: public -/
 def ratio.Step.Insts.CoreCmpEq.assert_fields_are_eq
   (self : ratio.Step) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 132:40-132:42 -/
+    Source: 'core/src/ratio.rs', lines 129:40-129:42 -/
 @[reducible]
 def ratio.Step.Insts.CoreCmpEq : core.cmp.Eq ratio.Step := {
   partialEqInst := ratio.Step.Insts.CoreCmpPartialEqStep
@@ -4128,7 +4122,7 @@ def ratio.Step.Insts.CoreCmpEq : core.cmp.Eq ratio.Step := {
 }
 
 /-- [commonty_storage_core::ratio::filled]: loop 0:
-    Source: 'core/src/ratio.rs', lines 142:4-145:5 -/
+    Source: 'core/src/ratio.rs', lines 139:4-142:5 -/
 @[rust_loop]
 def ratio.filled_loop
   (n : Std.U64) (value : Bool) (v : alloc.vec.Vec Bool) (i : Std.U64) :
@@ -4143,14 +4137,14 @@ def ratio.filled_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::ratio::filled]:
-    Source: 'core/src/ratio.rs', lines 139:0-147:1 -/
+    Source: 'core/src/ratio.rs', lines 136:0-144:1 -/
 @[reducible]
 def ratio.filled
   (n : Std.U64) (value : Bool) : Result (alloc.vec.Vec Bool) := do
   ratio.filled_loop n value (alloc.vec.Vec.new Bool) 0#u64
 
 /-- [commonty_storage_core::ratio::count_true]: loop 0:
-    Source: 'core/src/ratio.rs', lines 152:4-157:5 -/
+    Source: 'core/src/ratio.rs', lines 149:4-154:5 -/
 @[rust_loop]
 def ratio.count_true_loop
   (v : Slice Bool) (n : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -4167,13 +4161,13 @@ def ratio.count_true_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::ratio::count_true]:
-    Source: 'core/src/ratio.rs', lines 149:0-159:1 -/
+    Source: 'core/src/ratio.rs', lines 146:0-156:1 -/
 @[reducible]
 def ratio.count_true (v : Slice Bool) : Result Std.U64 := do
   ratio.count_true_loop v 0#u64 0#usize
 
 /-- [commonty_storage_core::ratio::start]:
-    Source: 'core/src/ratio.rs', lines 162:0-174:1
+    Source: 'core/src/ratio.rs', lines 159:0-171:1
     Visibility: public -/
 def ratio.start
   (old_k : Std.U64) (old_m : Std.U64) (new_k : Std.U64) (new_m : Std.U64) :
@@ -4194,7 +4188,7 @@ def ratio.start
   else ok none
 
 /-- [commonty_storage_core::ratio::new_complete]:
-    Source: 'core/src/ratio.rs', lines 176:0-178:1
+    Source: 'core/src/ratio.rs', lines 173:0-175:1
     Visibility: public -/
 def ratio.new_complete (m : ratio.Migration) : Result Bool := do
   let s := alloc.vec.Vec.deref m.new_have
@@ -4204,7 +4198,7 @@ def ratio.new_complete (m : ratio.Migration) : Result Bool := do
   ok (i = i2)
 
 /-- [commonty_storage_core::ratio::first_with]: loop 0:
-    Source: 'core/src/ratio.rs', lines 183:4-190:1 -/
+    Source: 'core/src/ratio.rs', lines 180:4-187:1 -/
 @[rust_loop]
 def ratio.first_with_loop
   (v : Slice Bool) (value : Bool) (i : Std.Usize) : Result Std.Usize := do
@@ -4220,13 +4214,13 @@ def ratio.first_with_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::ratio::first_with]:
-    Source: 'core/src/ratio.rs', lines 181:0-190:1 -/
+    Source: 'core/src/ratio.rs', lines 178:0-187:1 -/
 @[reducible]
 def ratio.first_with (v : Slice Bool) (value : Bool) : Result Std.Usize := do
   ratio.first_with_loop v value 0#usize
 
 /-- [commonty_storage_core::ratio::next_step]:
-    Source: 'core/src/ratio.rs', lines 192:0-202:1
+    Source: 'core/src/ratio.rs', lines 189:0-199:1
     Visibility: public -/
 def ratio.next_step (m : ratio.Migration) : Result ratio.Step := do
   let s := alloc.vec.Vec.deref m.new_have
@@ -4245,7 +4239,7 @@ def ratio.next_step (m : ratio.Migration) : Result ratio.Step := do
     else ok ratio.Step.Done
 
 /-- [commonty_storage_core::ratio::apply]:
-    Source: 'core/src/ratio.rs', lines 206:0-222:1
+    Source: 'core/src/ratio.rs', lines 203:0-219:1
     Visibility: public -/
 def ratio.apply
   (m : ratio.Migration) (step : ratio.Step) : Result ratio.Migration := do
@@ -4282,7 +4276,7 @@ def ratio.apply
   | ratio.Step.Done => ok out
 
 /-- [commonty_storage_core::ratio::lose_new]:
-    Source: 'core/src/ratio.rs', lines 225:0-231:1
+    Source: 'core/src/ratio.rs', lines 222:0-228:1
     Visibility: public -/
 def ratio.lose_new
   (m : ratio.Migration) (i : Std.U64) : Result ratio.Migration := do
@@ -4300,7 +4294,7 @@ def ratio.lose_new
   else ok out
 
 /-- [commonty_storage_core::ratio::readable]:
-    Source: 'core/src/ratio.rs', lines 233:0-235:1
+    Source: 'core/src/ratio.rs', lines 230:0-232:1
     Visibility: public -/
 def ratio.readable (m : ratio.Migration) : Result Bool := do
   let s := alloc.vec.Vec.deref m.old_have
@@ -4313,7 +4307,7 @@ def ratio.readable (m : ratio.Migration) : Result Bool := do
     ok (i1 >= m.new_k)
 
 /-- [commonty_storage_core::ratio::current]:
-    Source: 'core/src/ratio.rs', lines 238:0-244:1
+    Source: 'core/src/ratio.rs', lines 235:0-241:1
     Visibility: public -/
 def ratio.current (m : ratio.Migration) : Result (Std.U64 × Std.U64) := do
   let b ← ratio.new_complete m

@@ -133,4 +133,15 @@ theorem effectiveProp_spare_mono (r : Ratio) (hk : 1 ≤ r.k) {D₁ D₂ : ℕ} 
   | succ d ih => exact (ih (by omega)).trans (effectiveProp_spare_succ r (D₁ + d) (by omega) hk)
 
 
+/-- Copied from `EffectiveRatio.lean`: the safety-first rule the code uses, as many spare
+pieces as fit below `n` disks. -/
+def effectiveSafe (r : Ratio) (D : ℕ) : Ratio :=
+  if r.n ≤ D then r else ⟨D - min r.m (D - 1), min r.m (D - 1)⟩
+
+/-- The safety-first rule never lowers the spare count as disks are added. -/
+theorem effectiveSafe_spare_mono (r : Ratio) {D₁ D₂ : ℕ} (h : D₁ ≤ D₂) :
+    (effectiveSafe r D₁).m ≤ (effectiveSafe r D₂).m := by
+  unfold effectiveSafe
+  split_ifs with h1 h2 h2 <;> (try simp only [Ratio.n] at *) <;> omega
+
 end Storage

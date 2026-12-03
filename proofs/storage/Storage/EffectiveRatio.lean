@@ -256,4 +256,79 @@ theorem effectiveProp_spare_ge (r : Ratio) (D : ℕ) (hD : 1 ≤ D) (hk : 1 ≤ 
     simp only; omega
   · exact le_rfl
 
+/-! ### The safety-first rule (what the code does) -/
+
+/-- Below `n` disks, one piece per disk and as many spare as fit: `min m (D-1)` parity, the
+rest data. `storage/core/src/ratio.rs::effective_ratio` (`verify` proves the code equals it). -/
+def effectiveSafe (r : Ratio) (D : ℕ) : Ratio :=
+  if r.n ≤ D then r else ⟨D - min r.m (D - 1), min r.m (D - 1)⟩
+
+theorem effectiveSafe_n (r : Ratio) (D : ℕ) (hD : 1 ≤ D) :
+    (effectiveSafe r D).n = min r.n D := by
+  unfold effectiveSafe Ratio.n
+  split_ifs with h <;> (try simp only [Ratio.n] at *) <;> omega
+
+/-- At least one data piece, so the stripe is always readable. -/
+theorem effectiveSafe_data_pos (r : Ratio) (D : ℕ) (hD : 1 ≤ D) (hk : 1 ≤ r.k) :
+    1 ≤ (effectiveSafe r D).k := by
+  unfold effectiveSafe
+  split_ifs with h
+  · exact hk
+  · show 1 ≤ D - min r.m (D - 1); omega
+
+/-- Never more data pieces than the target, so never a wider stripe than asked for. -/
+theorem effectiveSafe_data_le (r : Ratio) (D : ℕ) (hk : 1 ≤ r.k) :
+    (effectiveSafe r D).k ≤ r.k := by
+  unfold effectiveSafe
+  split_ifs with h
+  · exact le_rfl
+  · simp only [Ratio.n] at h; show D - min r.m (D - 1) ≤ r.k; omega
+
+/-- The safety-first rule never lowers the spare count as disks are added. -/
+theorem effectiveSafe_spare_mono (r : Ratio) {D₁ D₂ : ℕ} (h : D₁ ≤ D₂) :
+    (effectiveSafe r D₁).m ≤ (effectiveSafe r D₂).m := by
+  unfold effectiveSafe
+  split_ifs with h1 h2 h2 <;> (try simp only [Ratio.n] at *) <;> omega
+
+/-- It has the most spare any one-piece-per-disk rule can have: a stripe of `min n D` pieces
+with at least one data piece and at most `m` spare has at most `min m (D-1)` spare. -/
+theorem effectiveSafe_spare_max (r : Ratio) (D : ℕ) (q : Ratio) (hn : q.n = min r.n D)
+    (hq : 1 ≤ q.k) (hm : q.m ≤ r.m) : q.m ≤ (effectiveSafe r D).m := by
+  unfold effectiveSafe
+  split_ifs with h <;> (try simp only [Ratio.n] at *) <;> omega
+
+/-- In particular never less spare than the proportional rule, or the old one. -/
+theorem effectiveSafe_spare_ge_prop (r : Ratio) (D : ℕ) (hD : 1 ≤ D) (hk : 1 ≤ r.k) :
+    (effectiveProp r D).m ≤ (effectiveSafe r D).m := by
+  have h1 := effectiveProp_n r D hD hk
+  apply effectiveSafe_spare_max r D _ h1
+  · unfold effectiveProp; split_ifs
+    · exact hk
+    · unfold lowData; split_ifs <;> simp only <;> omega
+  · unfold effectiveProp; split_ifs with h
+    · exact le_rfl
+    · show D - lowData r D ≤ r.m
+      rw [lowData_eq r D hD hk]
+      have hn : 0 < r.n := by unfold Ratio.n; omega
+      have hnm : r.n = r.k + r.m := rfl
+      set c := (D * r.k + r.n - 1) / r.n with hc
+      -- spare = D - ⌈Dk/n⌉ ≤ m, as ⌈Dk/n⌉ ≤ k and D < n
+      have hceil : D * r.k ≤ r.n * c := by
+        have := Nat.div_add_mod (D * r.k + r.n - 1) r.n
+        have := Nat.mod_lt (D * r.k + r.n - 1) hn
+        rw [hc]; omega
+      have hck : c ≤ r.k := by
+        rw [hc, Nat.div_le_iff_le_mul_add_pred hn]
+        have : D * r.k ≤ r.n * r.k := Nat.mul_le_mul_right _ (by omega)
+        omega
+      by_contra hcon
+      have h3 : (c + r.m + 1) * r.k ≤ D * r.k := Nat.mul_le_mul_right _ (by omega)
+      have h4 : r.m * c ≤ r.m * r.k := Nat.mul_le_mul_left _ hck
+      rw [hnm] at hceil
+      have h5 : (1 : ℤ) ≤ r.k := by exact_mod_cast hk
+      have h3' : ((c : ℤ) + r.m + 1) * r.k ≤ D * r.k := by exact_mod_cast h3
+      have h4' : (r.m : ℤ) * c ≤ r.m * r.k := by exact_mod_cast h4
+      have hceil' : (D : ℤ) * r.k ≤ (r.k + r.m) * c := by exact_mod_cast hceil
+      nlinarith
+
 end Storage

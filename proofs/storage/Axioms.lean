@@ -92,3 +92,10 @@ import Storage
 #print axioms Storage.PlacementDistinct.growth_safe_below_k
 #print axioms Storage.PlacementDistinct.growth_safe_from_k
 #print axioms Storage.PlacementDistinct.growthProp_safe
+#print axioms Storage.effectiveSafe_n
+#print axioms Storage.effectiveSafe_data_pos
+#print axioms Storage.effectiveSafe_data_le
+#print axioms Storage.effectiveSafe_spare_mono
+#print axioms Storage.effectiveSafe_spare_max
+#print axioms Storage.effectiveSafe_spare_ge_prop
+#print axioms Storage.PlacementDistinct.growthSafe_safe

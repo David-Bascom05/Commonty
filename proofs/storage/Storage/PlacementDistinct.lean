@@ -323,6 +323,18 @@ theorem growthProp_safe (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk 
     (by rw [placeDistinct_length, effectiveProp_n r _ (disks_pos cands h) hk]) s hs failed
     (le_min hf (hf.trans (effectiveProp_spare_mono r hk (disks_pos cands h) hD)))
 
+/-- Under the safety-first rule (`Storage.effectiveSafe`, what the code does) growth is safe at
+every step for any number of added disks. -/
+theorem growthSafe_safe (cands : List Place) (h : cands ≠ []) (r : Ratio)
+    (D₂ : ℕ) (hD : disks cands ≤ D₂) (s : Migration.State)
+    (hs : Migration.Reachable (effectiveSafe r (disks cands)) (effectiveSafe r D₂)
+      (placeDistinct cands r.n) s)
+    (failed : Finset Place) (hf : failed.card ≤ (effectiveSafe r (disks cands)).m) :
+    Migration.Rebuildable (effectiveSafe r (disks cands)) (effectiveSafe r D₂) s failed :=
+  Migration.migration_safe _ _ _ (placeDistinct_nodup cands r.n)
+    (by rw [placeDistinct_length, effectiveSafe_n r _ (disks_pos cands h)]) s hs failed
+    (le_min hf (hf.trans (effectiveSafe_spare_mono r hD)))
+
 /-- The old rule's `a1, b1, b2, a1` cannot happen: the new rule places `a1, b1, b2, b3`. -/
 theorem old_counterexample_impossible :
     placeDistinct [a1, b1, b2, b3] 4 = [a1, b1, b2, b3] ∧

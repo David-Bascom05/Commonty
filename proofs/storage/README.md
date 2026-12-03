@@ -280,6 +280,15 @@ corrected statement.
    never drops as disks are added (`effectiveProp_spare_mono`), it is never below the code's
    (`effectiveProp_spare_ge`), its overhead stays within the target's `n/k`, and growth is safe
    across `D = k` (`growthProp_safe`).
+   **Closed (2026-12-03), differently:** David chose safety over overhead. The code uses
+   `Storage.effectiveSafe`: `min m (D-1)` spare pieces below `n` disks, the rest data, so
+   2+1 on two disks is a 1+1 mirror where the proportional rule gave 2+0. Proved: the stripe
+   is `min n D` pieces (`effectiveSafe_n`) with at least one and at most `k` data pieces
+   (`effectiveSafe_data_pos`, `effectiveSafe_data_le`), spare never drops as disks are added
+   (`effectiveSafe_spare_mono`), no one-piece-per-disk rule has more spare
+   (`effectiveSafe_spare_max`), so never less than the proportional rule
+   (`effectiveSafe_spare_ge_prop`), and growth is safe at every step (`growthSafe_safe`).
+   The cost: below the target the overhead can exceed `n/k` (a mirror is 2x for 2+1's 1.5x).
 
 Smaller notes:
 - The main version of a conflicted path is chosen by device clock; a device with a clock far

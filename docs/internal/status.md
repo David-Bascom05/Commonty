@@ -54,7 +54,7 @@ Proved in Lean, with no gaps and only Lean's three standard axioms
 (`proofs/storage/README.md`, `verify/README.md`):
 
 - The design: all 12 properties of "What is proved", and every rule the proofs
-  corrected: one piece per disk, a proportional ratio below the target that
+  corrected: one piece per disk, a safety-first ratio below the target that
   never loses safety as disks are added, leased repair, re-checking before
   removal, the cleanup write barrier, spot checks that need the bytes, keys
   derived from the master key, deletions that stay deleted.

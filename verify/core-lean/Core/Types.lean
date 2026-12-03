@@ -124,7 +124,7 @@ structure ratio.Rule where
   m : Std.U64
 
 /-- [commonty_storage_core::ratio::Migration]
-    Source: 'core/src/ratio.rs', lines 123:0-130:1
+    Source: 'core/src/ratio.rs', lines 120:0-127:1
     Visibility: public -/
 structure ratio.Migration where
   old_k : Std.U64
@@ -135,7 +135,7 @@ structure ratio.Migration where
   new_have : alloc.vec.Vec Bool
 
 /-- [commonty_storage_core::ratio::Step]
-    Source: 'core/src/ratio.rs', lines 133:0-137:1
+    Source: 'core/src/ratio.rs', lines 130:0-134:1
     Visibility: public -/
 @[discriminant isize]
 inductive ratio.Step where
