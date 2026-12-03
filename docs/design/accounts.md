@@ -96,15 +96,30 @@ about them. Git (git.md) and storage (storage.md) build on it.
   shares everything with everyone.
 - Roles:
   - Owner: deletes the organisation and manages members; there may be
-    several. Its storage is theirs where the organisation uses the owner's.
-  - Admin: changes members, roles and settings, owners included, and is never
-    responsible for its storage.
+    several. Owners promote, demote and remove anyone, other owners included,
+    but never the last owner. Its storage is theirs where the organisation
+    uses the owner's.
+  - Admin: changes settings, and promotes, demotes and removes members, guests
+    and other admins (making a member an admin included). Never touches an
+    owner or makes anyone an owner, and is never responsible for its storage.
   - Member: reads and writes everything it owns.
   - Guest: reads what it owns and changes nothing. Guests hold read keys only
     and add nothing to storage.
-- It has its own keys, shared with its members' devices through MLS (RFC
-  9420). When someone leaves or loses a device the keys change, and new data
-  uses keys they never had, as for a stolen device.
+  - Nobody raises their own role.
+- Writing is checked against the organisation's writers list: every write is
+  signed by the member's own key, and a write counts only while that key's
+  role writes. Making someone a guest takes them off the list at once, and no
+  shared key changes for it.
+- It has its own read keys, shared with its members' devices through MLS (RFC
+  9420). They change only when someone leaves or is removed (or loses a
+  device): new data uses keys they never had, as for a stolen device.
+- Ownership passes on by itself when no owner is left: the last owner's
+  account closed (after its 30 days), or no owner signed in for a year. It goes
+  to the active admin who has been one longest, else the active member who has
+  been one longest, never a guest; with nobody active, the organisation closes
+  as an account does (everyone may keep a copy). The new owner can hand it on.
+  Active means signed in within the year: each sign-in leaves a signed record
+  in the names log, at most one a day.
 - Its storage comes one of two ways:
   - The owner's: everything counts against the owner's limit.
   - Shared: usage is split equally across the members' limits. If one member

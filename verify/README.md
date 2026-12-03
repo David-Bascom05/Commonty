@@ -259,8 +259,10 @@ translates with no patch; `FunsExternal.lean` holds one axiom, `Debug` of field-
 which no proved function reaches. `./check.sh` refuses to run when `accounts-lean` is older
 than `accounts/core/src`, and audits the headline theorems below with the storage ones.
 
-The model's username rule is copied verbatim into `AccountsProofs/Model.lean` from
-`proofs/storage/Accounts/Names.lean`, and `username.valid_spec` proves the Rust decides exactly
+The model's username rule and succession rule are copied verbatim into
+`AccountsProofs/Model.lean` and `AccountsProofs/Succession.lean` from `proofs/storage/Accounts`;
+`org.successor_spec` proves `org::successor` computes the model's `successor`, and
+`username.valid_spec` proves the Rust decides exactly
 `Accounts.ValidName` on the same bytes: the model's item 2 (`Accounts.name_safe`) holds of
 every name the code accepts.
 
@@ -286,6 +288,8 @@ log       apply                   proved  Ok <-> check allows; refused changes n
           replay                  proved  any log that replays builds a NamesInv state;     log.replay_spec
                                           no hypothesis, never panics
           check                   proved  Ok <-> fresh seq, time not back, action's rules   log.check_spec
+          check_heartbeat,
+          heartbeat_allowed       proved  Ok <-> account exists, last seen a day ago        log.check_heartbeat_spec
           check_claim, _rename,
           _invite, _request,
           _propose, _approve,
@@ -304,6 +308,23 @@ log       apply                   proved  Ok <-> check allows; refused changes n
           clone, == (derives)     spec    identity, equality                                log.*.clone_spec, eq_spec
 org       act                     proved  never panics; refused changes nothing; per-op     org.act_spec
                                           result (Remove/Leave: key gone, epoch + 1)
+                                  proved  a non-owner never makes, demotes or removes an    org.act_owners_by_owners
+                                          owner
+                                  proved  the last owner stays an owner                     org.act_last_owner_stays
+                                  proved  nobody raises their own rank                      org.act_no_self_raise
+                                  proved  demoting to guest: only guest entries, same       org.act_demote
+                                          epoch (no read-key change)
+          accepts_write           proved  true <-> the signer's own entry's role writes     org.accepts_write_spec
+          succeed                 proved  refused while an owner is active; NoSuccessor     org.succeed_spec
+                                          iff no active admin or member; else the model's
+                                          successor is the one owner, keys/epoch unchanged
+          successor               proved  = Accounts.Succession.successor of the members    org.successor_spec,
+                                          (unique, never a guest or inactive)               org.successor_correct
+          oldest_active,
+          has_active_owner,
+          retire_owners, active,
+          active_at, rank,
+          may_assign              spec    loops, the year rule, ranks, assign table         org.*_spec
                                   proved  a guest's request other than Leave is refused,    org.act_guest
                                           nothing changes
           may                     proved  exactly the permission table                      org.may_spec

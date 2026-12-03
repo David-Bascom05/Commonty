@@ -363,5 +363,18 @@ every message carrying an honest key was signed by it.
   the members of each moment; after `k` leaves, every epoch `k` was given is below the
   current one, the epoch never goes back, and until `k` is added again `k` gets no keys.
 
+- Roles (`Accounts/Org.lean`): `only_owner_makes_owner` (every owner after a step was one
+  before, or the request was an owner's), `admin_cannot_demote_owner` (a request by a
+  non-owner leaves every owner an owner, so admins never demote or remove one),
+  `no_self_promotion` (nobody raises their own rank). Writes against reads:
+  `demoted_cannot_write` (a guest's signatures stop counting as writes at once),
+  `guest_writes_refused`, `role_change_keeps_epoch` (no read-key change for a demotion;
+  `left_cannot_open` covers leaving).
+- Heartbeats (`Log.heartbeat_signed`): an account's last-seen time moves only by its own
+  signed heartbeat, at most once a day.
+- Succession (`Accounts/Succession.lean`): `successor_spec`, `successor_eq_iff` (the computed
+  successor is exactly the rule's), `successor_unique` (deterministic), `successor_not_guest`,
+  `successor_active`, `successor_prefers_admin`.
+
 Not modelled: the epoch counter's overflow (`org::act` refuses with `Exhausted`), and that
 an organisation always keeps an owner (tested in `accounts/core/tests/org.rs`).

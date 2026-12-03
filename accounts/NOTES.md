@@ -35,16 +35,38 @@
 
 ## Organisations (core/src/org.rs)
 
-- Anyone may leave, guests included; "who can remove" is about removing others.
-  Family: owners remove; work: owners and admins.
-- Admins change roles, owners included (as the design says), so an admin can
-  make itself an owner. Worth a second look.
-- The last owner cannot leave, be removed or lose the owner role.
-- Removing or leaving moves the key epoch on; adding a member or changing a role
-  does not. Open: whether demoting a member to guest should move it too (guests
-  hold read keys only).
+- Roles (David, 2026-12-03): only an owner makes someone an owner, demotes or
+  removes an owner, or hands ownership over; admins add, promote, demote and
+  remove members, guests and other admins and change settings; nobody raises
+  their own role (`may_assign`, ranks owner 3 > admin 2 > member 1 > guest 0).
+  The last owner cannot leave, be removed or lose the role; ownership otherwise
+  moves only by `succeed`.
+- Who may remove others still follows the preset's setting: family lets owners
+  remove (admins may not), work lets owners and admins. Anyone may leave,
+  guests included.
+- Writes and reads are separate (David, 2026-12-03). A write is accepted when
+  its signer's own key is on the writers list, i.e. its member's role writes
+  (`accepts_write`); demoting to guest takes it off at once, with no shared key
+  change. Read keys (`epoch`) move only when someone leaves or is removed;
+  adding a member or changing a role does not move them.
 - The epoch is a u64; at its end `act` refuses with `Exhausted`.
+- Members carry `since`, the log time they got their current role; `act` takes
+  the log time.
 
+## Succession (core/src/org.rs, `succeed`)
+
+- When no owner is active, ownership goes to the active admin who has been one
+  longest, else the active member who has been one longest, ties to the one
+  listed first; never a guest. With nobody, `NoSuccessor`: the organisation
+  closes as an account does (keep-a-copy offers, not built). Refused while any
+  owner is active.
+- Active: a heartbeat within `ACTIVE_FOR` (365 days). The caller passes each
+  member's last heartbeat (`seen`, from the names log; a closed account
+  passes 0 after its 30 days). Inactive owners become members and keep their
+  read keys; the new owner can remove a closed account's membership.
+- Heartbeats: a new names-log action, signed by the account, at most one per
+  `HEARTBEAT_GAP` (a day), so the log grows slowly. A claim counts as seen.
+  `POST /v1/heartbeat` with no name or key.
 ## Storage limits (core/src/usage.rs)
 
 - A limit is in stored bytes, spares included: max(granted, contributed). What
@@ -56,7 +78,7 @@
 ## Worker (worker/)
 
 - Requests: `POST /v1/{claim,rename,invite,request-invite,propose-admin,
-  approve-admin,decline-request}` with JSON `{action, signer, seq, name|key,
+  approve-admin,decline-request,heartbeat}` with JSON `{action, signer, seq, name|key,
   signature}` (hex). `GET /v1/log?from=&limit=` (at most 500) returns records
   with their index, the Worker's time stamp and hash, and the head.
 - Signed bytes: `commonty-accounts/v1\0`, the fleet owner's key (so a signature

@@ -113,7 +113,8 @@ def RenamedAt (l l' : List log.Account) (a : ℕ) (n : username.Name) (t : U64) 
     (∀ j (hj : j < l.length), j ≠ a → l'[j]'(by omega) = l[j]) ∧
     (l'[a]'(by omega)).key = l[a].key ∧ (l'[a]'(by omega)).name = n ∧
     (l'[a]'(by omega)).old.val = l[a].old.val ++ [l[a].name] ∧
-    (l'[a]'(by omega)).admin = l[a].admin ∧ (l'[a]'(by omega)).renamed_at = t
+    (l'[a]'(by omega)).admin = l[a].admin ∧ (l'[a]'(by omega)).renamed_at = t ∧
+    (l'[a]'(by omega)).seen = l[a].seen
 
 @[step]
 theorem log.rename_account_spec (l : alloc.vec.Vec log.Account) (a : Usize) (n : username.Name)
@@ -161,7 +162,7 @@ def Caps (s : log.Names) : Prop :=
 
 def newAccount (s : log.Names) (e : log.Entry) (n : username.Name) : log.Account :=
   { key := e.signer, «name» := n, old := alloc.vec.Vec.new username.Name,
-    admin := decide (s.owner = e.signer), renamed_at := 0#u64 }
+    admin := decide (s.owner = e.signer), renamed_at := 0#u64, seen := e.at }
 
 /-- What `effect` does, per action. -/
 def EffectPost (s : log.Names) (e : log.Entry) (s' : log.Names) : Prop :=
@@ -179,6 +180,21 @@ def EffectPost (s : log.Names) (e : log.Entry) (s' : log.Names) : Prop :=
         v.val = s.accounts.val.set i { s.accounts.val[i] with admin := true }
   | .DeclineRequest k => ∃ w, s' = { s with requests := w } ∧
       w.val = s.requests.val.filter fun r => decide (r.key ≠ k)
+  | .Heartbeat => (NoAccount s e.signer ∧ s' = s) ∨ ∃ i, FirstKey s.accounts.val e.signer i ∧
+      ∃ v, s' = { s with accounts := v } ∧ ∃ h : i < s.accounts.val.length,
+        v.val = s.accounts.val.set i { s.accounts.val[i] with seen := e.at }
+
+@[step]
+theorem log.mark_seen_spec (l : alloc.vec.Vec log.Account) (a : Usize) (t : U64)
+    (ha : a.val < l.length) :
+    log.mark_seen l a t ⦃ r => r.val = l.val.set a.val { l.val[a.val]'(by scalar_tac) with seen := t } ⦄ := by
+  unfold log.mark_seen
+  simp only [alloc.vec.Vec.len]
+  split
+  · step as ⟨ a1, back, ha1, hback ⟩
+    rw [hback]
+    simp [alloc.vec.Vec.set_val_eq, ha1]
+  · exfalso; scalar_tac
 
 @[step]
 theorem log.effect_spec (s : log.Names) (e : log.Entry) (hc : Caps s) :
@@ -218,6 +234,14 @@ theorem log.effect_spec (s : log.Names) (e : log.Entry) (hc : Caps s) :
       exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hx, hv⟩
   · step as ⟨ w, hw ⟩
     exact ⟨w, rfl, by simpa using hw⟩
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · dsimp only at ho ⊢; rw [WP.spec_ok]; exact Or.inl ⟨ho, rfl⟩
+    · dsimp only at ho
+      obtain ⟨hx, hxk, hxb⟩ := ho
+      step with log.mark_seen_spec _ _ _ (by simpa using hx) as ⟨ v, hv ⟩
+      exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hx, hv⟩
 
 
 theorem effectPost_counters {s s' : log.Names} {e : log.Entry} (h : EffectPost s e s') :

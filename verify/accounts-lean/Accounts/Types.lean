@@ -27,7 +27,7 @@ structure username.Name where
   bytes : alloc.vec.Vec Std.U8
 
 /-- [commonty_accounts_core::log::Account]
-    Source: 'core/src/log.rs', lines 23:0-32:1
+    Source: 'core/src/log.rs', lines 25:0-36:1
     Visibility: public -/
 structure log.Account where
   key : Array Std.U8 32#usize
@@ -35,23 +35,24 @@ structure log.Account where
   old : alloc.vec.Vec username.Name
   admin : Bool
   renamed_at : Std.U64
+  seen : Std.U64
 
 /-- [commonty_accounts_core::log::Counter]
-    Source: 'core/src/log.rs', lines 35:0-38:1
+    Source: 'core/src/log.rs', lines 39:0-42:1
     Visibility: public -/
 structure log.Counter where
   key : Array Std.U8 32#usize
   last : Std.U64
 
 /-- [commonty_accounts_core::log::Request]
-    Source: 'core/src/log.rs', lines 42:0-45:1
+    Source: 'core/src/log.rs', lines 46:0-49:1
     Visibility: public -/
 structure log.Request where
   «by» : Array Std.U8 32#usize
   key : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::log::Names]
-    Source: 'core/src/log.rs', lines 48:0-59:1
+    Source: 'core/src/log.rs', lines 52:0-63:1
     Visibility: public -/
 structure log.Names where
   owner : Array Std.U8 32#usize
@@ -63,7 +64,7 @@ structure log.Names where
   now : Std.U64
 
 /-- [commonty_accounts_core::log::Action]
-    Source: 'core/src/log.rs', lines 62:0-77:1
+    Source: 'core/src/log.rs', lines 66:0-83:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Action where
@@ -74,9 +75,10 @@ inductive log.Action where
 | ProposeAdmin : Array Std.U8 32#usize → log.Action
 | ApproveAdmin : Array Std.U8 32#usize → log.Action
 | DeclineRequest : Array Std.U8 32#usize → log.Action
+| Heartbeat : log.Action
 
 /-- [commonty_accounts_core::log::Entry]
-    Source: 'core/src/log.rs', lines 80:0-89:1
+    Source: 'core/src/log.rs', lines 86:0-95:1
     Visibility: public -/
 structure log.Entry where
   signer : Array Std.U8 32#usize
@@ -85,7 +87,7 @@ structure log.Entry where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::log::Refused]
-    Source: 'core/src/log.rs', lines 92:0-116:1
+    Source: 'core/src/log.rs', lines 98:0-122:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Refused where
@@ -151,14 +153,15 @@ structure org.Settings where
   removers : org.Removers
 
 /-- [commonty_accounts_core::org::Member]
-    Source: 'core/src/org.rs', lines 69:0-72:1
+    Source: 'core/src/org.rs', lines 69:0-74:1
     Visibility: public -/
 structure org.Member where
   key : Array Std.U8 32#usize
   role : org.Role
+  since : Std.U64
 
 /-- [commonty_accounts_core::org::Org]
-    Source: 'core/src/org.rs', lines 75:0-79:1
+    Source: 'core/src/org.rs', lines 77:0-81:1
     Visibility: public -/
 structure org.Org where
   members : alloc.vec.Vec org.Member
@@ -166,7 +169,7 @@ structure org.Org where
   settings : org.Settings
 
 /-- [commonty_accounts_core::org::Op]
-    Source: 'core/src/org.rs', lines 82:0-92:1
+    Source: 'core/src/org.rs', lines 84:0-94:1
     Visibility: public -/
 @[discriminant isize]
 inductive org.Op where
@@ -179,7 +182,7 @@ inductive org.Op where
 | Delete : org.Op
 
 /-- [commonty_accounts_core::org::Refused]
-    Source: 'core/src/org.rs', lines 95:0-103:1
+    Source: 'core/src/org.rs', lines 97:0-107:1
     Visibility: public -/
 @[discriminant isize]
 inductive org.Refused where
@@ -188,5 +191,6 @@ inductive org.Refused where
 | AlreadyMember : org.Refused
 | LastOwner : org.Refused
 | Exhausted : org.Refused
+| NoSuccessor : org.Refused
 
 end AccountsCore

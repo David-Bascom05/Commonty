@@ -46,7 +46,9 @@ def Frame (s : log.Names) (e : log.Entry) (l : List log.Account) : Prop :=
     l[j].key = s.accounts.val[j].key ∧
     ((l[j].name ≠ s.accounts.val[j].name ∨ l[j].old ≠ s.accounts.val[j].old) →
       s.accounts.val[j].key = e.signer) ∧
-    (l[j].admin ≠ s.accounts.val[j].admin → e.signer = s.owner)
+    (l[j].admin ≠ s.accounts.val[j].admin → e.signer = s.owner) ∧
+    (l[j].seen ≠ s.accounts.val[j].seen →
+      s.accounts.val[j].key = e.signer ∧ e.action = .Heartbeat)
 
 theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
     (he : EffectPost s e s1) : Frame s e s1.accounts.val := by
@@ -54,22 +56,22 @@ theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
   unfold ActionOK at hok
   unfold EffectPost at he
   have same : ∀ (l : List log.Account), l = s.accounts.val → Frame s e l := by
-    rintro l rfl j hj; exact ⟨hj, by refine ⟨?_, ?_, ?_⟩ <;> simp⟩
+    rintro l rfl j hj; exact ⟨hj, by refine ⟨?_, ?_, ?_, ?_⟩ <;> simp⟩
   split at he <;> rename_i heq <;> rw [heq] at hok <;> dsimp only at hok
   · obtain ⟨v, rfl, hv⟩ := he
     intro j hj
     refine ⟨by simp [hv]; omega, ?_⟩
     simp only [hv, List.getElem_append_left hj]
-    refine ⟨?_, ?_, ?_⟩ <;> simp
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
   · rcases he with ⟨-, rfl⟩ | ⟨i, hf, v, rfl, hr⟩
     · exact same _ rfl
-    · obtain ⟨hl, hil, hsame, hk, -, -, hadm, -⟩ := hr
+    · obtain ⟨hl, hil, hsame, hk, -, -, hadm, -, hseen⟩ := hr
       intro j hj
       refine ⟨by simp; omega, ?_⟩
       by_cases hji : j = i
       · subst hji
-        exact ⟨hk, fun _ => hf.2.1, fun h => absurd hadm h⟩
-      · simp only [hsame j hj hji]; refine ⟨?_, ?_, ?_⟩ <;> simp
+        exact ⟨hk, fun _ => hf.2.1, fun h => absurd hadm h, fun h => absurd hseen h⟩
+      · simp only [hsame j hj hji]; refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
   · obtain ⟨v, w, rfl, -⟩ := he; exact same _ rfl
   · obtain ⟨w, rfl, -⟩ := he; exact same _ rfl
   · obtain ⟨v, rfl, -⟩ := he; exact same _ rfl
@@ -79,9 +81,17 @@ theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
       refine ⟨by simp [hv]; omega, ?_⟩
       simp only [hv, List.getElem_set]
       split
-      · subst_vars; exact ⟨rfl, by simp, fun _ => hok.1.symm⟩
-      · refine ⟨?_, ?_, ?_⟩ <;> simp
+      · subst_vars; exact ⟨rfl, by simp, fun _ => hok.1.symm, by simp⟩
+      · refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
   · obtain ⟨w, rfl, -⟩ := he; exact same _ rfl
+  · rcases he with ⟨-, rfl⟩ | ⟨i, hf, v, rfl, hil, hv⟩
+    · exact same _ rfl
+    · intro j hj
+      refine ⟨by simp [hv]; omega, ?_⟩
+      simp only [hv, List.getElem_set]
+      split
+      · subst_vars; exact ⟨rfl, by simp, by simp, fun _ => ⟨hf.2.1, heq⟩⟩
+      · refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
 
 /-- Item 3 for the code: an applied entry changes the names of no account but its signer's,
 and makes an admin only when the fleet's owner signed it. -/
@@ -94,7 +104,7 @@ theorem log.apply_own_key (s : log.Names) (e : log.Entry) (hi : NamesInv s) (hc 
   · obtain ⟨s1, he, -, -, hacc, -⟩ := heff h
     rw [hacc]; exact effect_frame (hok.1 h) he
   · rw [hno h]
-    intro j hj; exact ⟨hj, by refine ⟨?_, ?_, ?_⟩ <;> simp⟩
+    intro j hj; exact ⟨hj, by refine ⟨?_, ?_, ?_, ?_⟩ <;> simp⟩
 
 /-- Every list of the state no longer than `n`. -/
 def Sizes (s : log.Names) (n : ℕ) : Prop :=
@@ -127,6 +137,9 @@ theorem effect_sizes {s s1 : log.Names} {e : log.Entry} {n : ℕ} (hs : Sizes s 
   · obtain ⟨w, rfl, hw⟩ := he
     refine ⟨by simp; omega, by simp; omega, ?_, by simp; omega, by simp; omega⟩
     show w.val.length ≤ n + 1; rw [hw]; exact (flen _ _).trans (by omega)
+  · rcases he with ⟨-, rfl⟩ | ⟨i, -, v, rfl, hil, hv⟩
+    · exact ⟨by omega, by omega, by omega, by omega, by omega⟩
+    · exact ⟨by simp [hv]; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega⟩
 
 theorem caps_of {s : log.Names} {n : ℕ} (hi : NamesInv s) (hs : Sizes s n) (hn : n < Usize.max) :
     Caps s := by

@@ -8,6 +8,7 @@ namespace AccountsCore
 /-! The rules `log::check` applies, as predicates on the extracted state. -/
 
 def gap : ℕ := 30 * 24 * 60 * 60
+def day : ℕ := 24 * 60 * 60
 
 def nameBytes (n : username.Name) : List ℕ := n.bytes.val.map (·.val)
 
@@ -45,6 +46,11 @@ def ApproveOK (s : log.Names) (signer k : Key) : Prop :=
 def DeclineOK (s : log.Names) (signer k : Key) : Prop :=
   IsAdmin s signer ∧ ∃ r ∈ s.requests.val, r.key = k
 
+/-- A heartbeat: the signer has an account, last seen at least a day ago. -/
+def HeartbeatOK (s : log.Names) (signer : Key) (t : U64) : Prop :=
+  ∃ i, FirstKey s.accounts.val signer i ∧ ∃ h : i < s.accounts.length,
+    s.accounts.val[i].seen.val + day ≤ t.val
+
 def ActionOK (s : log.Names) (e : log.Entry) : Prop :=
   match e.action with
   | .Claim n => ClaimOK s e.signer n
@@ -54,6 +60,7 @@ def ActionOK (s : log.Names) (e : log.Entry) : Prop :=
   | .ProposeAdmin k => ProposeOK s e.signer k
   | .ApproveAdmin k => ApproveOK s e.signer k
   | .DeclineRequest k => DeclineOK s e.signer k
+  | .Heartbeat => HeartbeatOK s e.signer e.at
 
 /-- Fresh: a sequence number above the signer's last, and log time not going back. -/
 def Fresh (s : log.Names) (e : log.Entry) : Prop :=
@@ -383,6 +390,46 @@ theorem log.check_approve_spec (s : log.Names) (signer k : Key) :
   · simp only [WP.spec_ok, reduceCtorEq, false_iff]
     rintro ⟨h, -⟩
     exact absurd (hb.2 h) ‹_›
+
+@[step]
+theorem log.HEARTBEAT_GAP_spec : log.HEARTBEAT_GAP ⦃ r => r.val = day ⦄ := by
+  unfold log.HEARTBEAT_GAP day
+  step*
+
+@[step]
+theorem log.heartbeat_allowed_spec (a : log.Account) (t : U64) :
+    log.heartbeat_allowed a t ⦃ r => r = .Ok () ↔ a.seen.val + day ≤ t.val ⦄ := by
+  unfold log.heartbeat_allowed
+  step as ⟨ g, hg ⟩
+  simp only [lift, bind_ok]
+  have h := U64.checked_add_bv_spec a.seen g
+  split at h <;> rename_i heq <;> rw [heq] <;> simp only [bind_ok]
+  · split
+    · simp only [WP.spec_ok, reduceCtorEq, false_iff]; scalar_tac
+    · simp only [WP.spec_ok, true_iff]; scalar_tac
+  · simp only [WP.spec_ok, reduceCtorEq, false_iff]; have := t.hBounds; scalar_tac
+
+@[step]
+theorem log.check_heartbeat_spec (s : log.Names) (signer : Key) (t : U64) :
+    log.check_heartbeat s signer t ⦃ r => r = .Ok () ↔ HeartbeatOK s signer t ⦄ := by
+  unfold log.check_heartbeat HeartbeatOK
+  step as ⟨ o, ho ⟩
+  simp only [Vec.deref_val] at ho
+  rcases o with _ | x
+  · dsimp only at ho ⊢
+    simp only [WP.spec_ok, reduceCtorEq, false_iff, not_exists, not_and]
+    intro i hi
+    exact absurd hi.2.1 (ho _ (List.getElem_mem hi.1))
+  · dsimp only at ho ⊢
+    obtain ⟨hx, hxk, hxb⟩ := ho
+    step as ⟨ a1, ha1 ⟩
+    step as ⟨ r, hr ⟩
+    rw [hr, ha1]
+    constructor
+    · intro h; exact ⟨x.val, ⟨hx, hxk, hxb⟩, hx, h⟩
+    · rintro ⟨i, hi, hil, h⟩
+      have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
+      exact h
 
 /-- `check`: `Ok` exactly when the entry is fresh and its action's rules hold (given that no
 two accounts hold one name, which `apply` keeps); an old sequence number is `Replayed`. -/

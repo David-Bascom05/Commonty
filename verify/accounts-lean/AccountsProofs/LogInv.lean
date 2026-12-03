@@ -59,7 +59,7 @@ theorem holds_renamed {l l' : List log.Account} {i : ℕ} {n : username.Name} {t
     (h : RenamedAt l l' i n t) (j : ℕ) (hj : j < l.length) (hj' : j < l'.length) (x : List U8)
     (hx : Holds l'[j] x) :
     (j = i ∧ x = n.bytes.val) ∨ Holds l[j] x := by
-  obtain ⟨hl, hi, hsame, hk, hnm, hold, -, -⟩ := h
+  obtain ⟨hl, hi, hsame, hk, hnm, hold, -, -, -⟩ := h
   by_cases hji : j = i
   · subst hji
     rcases hx with hx | ⟨y, hy, hyx⟩
@@ -81,7 +81,7 @@ theorem accInv_rename {s : log.Names} {e : log.Entry} {n : username.Name} {v : L
   rw [accInv_iff] at hi ⊢
   obtain ⟨hp, hv⟩ := hi
   have hr' := hr
-  obtain ⟨hl, hil, hsame, hk, hnm, hold, -, -⟩ := hr
+  obtain ⟨hl, hil, hsame, hk, hnm, hold, -, -, -⟩ := hr
   have hkey : ∀ j (hj : j < v.length), v[j].key = s.accounts.val[j].key := by
     intro j hj
     by_cases hji : j = i
@@ -132,6 +132,32 @@ theorem accInv_approve {l : List log.Account} {i : ℕ} (hi : AccInv l) (hil : i
   · rw [hh] at hx; exact (hv p (by simpa using hp')).1 x hx
   · rw [hold]; exact (hv p (by simpa using hp')).2
 
+theorem accInv_seen {l : List log.Account} {i : ℕ} {t : U64} (hi : AccInv l) (hil : i < l.length) :
+    AccInv (l.set i { l[i] with seen := t }) := by
+  rw [accInv_iff] at hi ⊢
+  obtain ⟨hp, hv⟩ := hi
+  have hh : ∀ j (hj : j < (l.set i { l[i] with seen := t }).length) x,
+      Holds (l.set i { l[i] with seen := t })[j] x ↔ Holds (l[j]'(by simpa using hj)) x := by
+    intro j hj x; rw [List.getElem_set]; split
+    · subst_vars; simp [Holds]
+    · rfl
+  have hkk : ∀ j (hj : j < (l.set i { l[i] with seen := t }).length),
+      (l.set i { l[i] with seen := t })[j].key = (l[j]'(by simpa using hj)).key := by
+    intro j hj; rw [List.getElem_set]; split
+    · subst_vars; rfl
+    · rfl
+  have hold : ∀ j (hj : j < (l.set i { l[i] with seen := t }).length),
+      (l.set i { l[i] with seen := t })[j].old = (l[j]'(by simpa using hj)).old := by
+    intro j hj; rw [List.getElem_set]; split
+    · subst_vars; rfl
+    · rfl
+  refine ⟨fun p q hp' hq' hpq => ⟨?_, fun x hx hy => ?_⟩, fun p hp' => ⟨fun x hx => ?_, ?_⟩⟩
+  · rw [hkk, hkk]; exact (hp p q (by simpa using hp') (by simpa using hq') hpq).1
+  · rw [hh] at hx hy
+    exact (hp p q (by simpa using hp') (by simpa using hq') hpq).2 x hx hy
+  · rw [hh] at hx; exact (hv p (by simpa using hp')).1 x hx
+  · rw [hold]; exact (hv p (by simpa using hp')).2
+
 theorem openBy_filter_le (l : List log.Request) (p : log.Request → Bool) (k : Key) :
     openBy (l.filter p) k ≤ openBy l k := by
   unfold openBy; exact ((List.filter_sublist).filter _).length_le
@@ -172,5 +198,8 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
     · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_approve hacc hil, hreq⟩
   · obtain ⟨w, rfl, hw⟩ := he
     exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_filter hreq _⟩
+  · rcases he with ⟨hno, rfl⟩ | ⟨i, hf, v, rfl, hil, hv⟩
+    · exact ⟨hacc, hreq⟩
+    · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_seen hacc hil, hreq⟩
 
 end AccountsCore
