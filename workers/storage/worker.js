@@ -6,7 +6,8 @@
 //   requests to it, and the box's signed answers come back. Both ends sign
 //   (storage/net/src/wire.rs), so the relay can only drop or delay.
 // - Repair leases: one box at a time may rebuild a piece, and a committed
-//   rebuild is signed as a receipt, which boxes trust over holder lists.
+//   rebuild is signed as a receipt. Receipts delete nothing: only the
+//   owner's signed keep record lets a box drop a copy.
 //   The same rules as LocalArbiter in storage/store/src/repair.rs.
 // - Spot checks: now and then a random box is asked for a random block of a
 //   random piece, which it can answer only with the bytes; failures and

@@ -926,3 +926,208 @@ fn deleting_for_good_survives_merging_with_another_device() {
     assert!(a.history("secret").is_err());
     assert_eq!(b.get("kept").unwrap(), b"stays");
 }
+
+// The owner's choice rests on its own facts. A box copies a whole piece to a
+// higher place, the Worker signs a real receipt naming it, and the lists say
+// it is the newest copy: the owner's record still keeps the copy it kept, so
+// no honest box drops anything for it.
+#[test]
+fn receipts_and_lists_do_not_steer_the_owners_record() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    let f = data(300_000, 80);
+    c.put("f", &f).unwrap();
+    c.sync().unwrap();
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let h = (1..=5u64)
+        .filter(|p| !st.holders.iter().any(|x| x.place == *p))
+        .max()
+        .unwrap();
+    let a = *st
+        .holders
+        .iter()
+        .filter(|x| x.place < h)
+        .max_by_key(|x| x.place)
+        .unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+    honest[h as usize - 1]
+        .put(&pname, &honest[a.place as usize - 1].get(&pname).unwrap())
+        .unwrap();
+    let lease = Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece: a.piece,
+    };
+    assert!(c.arbiter.claim(&lease, 77, h, 0, 1_000_000));
+    let receipt = c.arbiter.commit(&lease, 77, 1_000_000).unwrap();
+    for b in &honest {
+        b.put(
+            &receipt_name(&st.bundle, st.k, st.m, a.piece),
+            &receipt.encode(),
+        )
+        .unwrap();
+    }
+    st.holders.push(Holder {
+        piece: a.piece,
+        place: h,
+        gen: 99,
+    });
+    st.rev += 10;
+    for b in &honest {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode())
+            .unwrap();
+    }
+    c.sync().unwrap();
+    let kp = Keep::decode(
+        &honest[a.place as usize - 1]
+            .get(&keep_name(&st.bundle, st.k, st.m))
+            .unwrap(),
+    )
+    .unwrap();
+    let kept: Vec<u64> = kp
+        .kept
+        .iter()
+        .filter(|x| x.piece == a.piece)
+        .map(|x| x.place)
+        .collect();
+    assert_eq!(kept, vec![a.place]);
+    for step in 0..3 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    assert_eq!(
+        honest[a.place as usize - 1]
+            .piece_deletes
+            .load(Ordering::SeqCst),
+        0
+    );
+    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+}
+
+// An old keep record put back on a box is refused: the box has acted on a
+// newer one, or a sibling holds a newer one.
+#[test]
+fn an_old_keep_record_put_back_deletes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 81)).unwrap();
+    c.sync().unwrap();
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let owner = c.keys().owner();
+    let h = (1..=5u64)
+        .filter(|p| !st.holders.iter().any(|x| x.place == *p))
+        .max()
+        .unwrap();
+    let a = *st
+        .holders
+        .iter()
+        .filter(|x| x.place < h)
+        .max_by_key(|x| x.place)
+        .unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+    let at = |p: u64| &honest[p as usize - 1];
+    at(h)
+        .put(&pname, &at(a.place).get(&pname).unwrap())
+        .unwrap();
+    st.holders.push(Holder {
+        piece: a.piece,
+        place: h,
+        gen: 1,
+    });
+    st.rev += 1;
+    for b in &honest {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode())
+            .unwrap();
+    }
+    let keep = |rev: u64, places: &[u64]| {
+        let mut kp = Keep {
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            rev,
+            kept: st
+                .holders
+                .iter()
+                .filter(|x| x.piece != a.piece)
+                .copied()
+                .chain(places.iter().map(|p| Holder {
+                    piece: a.piece,
+                    place: *p,
+                    gen: 0,
+                }))
+                .map(|x| Holder { gen: 0, ..x })
+                .collect(),
+            owner: [0; 32],
+            signature: [0; 64],
+        };
+        kp.sign(c.keys());
+        kp.encode()
+    };
+    let kname = keep_name(&st.bundle, st.k, st.m);
+    let fleet = c.fleet();
+    let me = fleet.places.iter().position(|x| x.id == a.place).unwrap();
+    let round = || {
+        run_box(
+            &fleet,
+            me,
+            &owner,
+            &|_| 0,
+            &Helpers {
+                arbiter: c.arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now: 2_000_000,
+            },
+        )
+    };
+    // rev 5 dropped A for H; rev 6 kept both, and A has acted on it
+    let (old, new) = (keep(5, &[h]), keep(6, &[a.place, h]));
+    at(a.place).put(&kname, &new).unwrap();
+    assert_eq!(round().removed, 0);
+    at(a.place).put(&kname, &old).unwrap();
+    assert_eq!(
+        round().removed,
+        0,
+        "acted on a record older than one it had seen"
+    );
+    // a box that never saw rev 6 itself, but a sibling holds it
+    at(a.place)
+        .delete(&format!("keepseen/{}", &kname[5..]))
+        .unwrap();
+    at(h).put(&kname, &new).unwrap();
+    assert_eq!(
+        round().removed,
+        0,
+        "acted on a record older than a sibling's"
+    );
+    assert!(at(a.place).exists(&pname).unwrap());
+    // the newest record, once everywhere, is acted on
+    let newest = keep(7, &[h]);
+    for b in &honest {
+        b.put(&kname, &newest).unwrap();
+    }
+    assert_eq!(round().removed, 1);
+    assert!(at(h).exists(&pname).unwrap());
+}

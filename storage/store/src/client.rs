@@ -1726,12 +1726,13 @@ impl Client {
     }
 
     // The owner decides where each piece is kept, and only that lets a box
-    // drop a copy. A piece listed at two or more places is kept at the highest
-    // one whose copy checks out whole and that the last keep record or a
-    // trusted receipt put it at (a box that copied pieces to itself is never
-    // preferred); boxes below it drop theirs, boxes above keep theirs until
-    // a later record, since a copy only gives way upwards
-    // (core::repair::give_way_to). Any other piece keeps every listed place.
+    // drop a copy, only for a higher place (core::repair::give_way_to). The
+    // decision rests on the owner's own facts: its last signed record and
+    // copies it checks whole itself; never a receipt or a box's list. Of the
+    // places the last record keeps a piece at, the highest whole one stays,
+    // with those that do not answer (they may come back whole); a place it
+    // did not keep comes in only when none of them is whole, the highest that
+    // checks out. With no earlier record every listed place is kept.
     // Returns how many stripes got a new record.
     pub fn sign_keeps(&mut self) -> usize {
         let stripes: Vec<Stripe> = self
@@ -1752,49 +1753,54 @@ impl Client {
                     .filter(|h| h.piece == i)
                     .map(|h| h.place)
                     .collect();
-                let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
-                let lease = repair::Lease {
-                    bundle: st.bundle,
-                    k: st.k,
-                    m: st.m,
-                    piece: i,
-                };
-                let receipted: BTreeSet<u64> = listed
-                    .iter()
-                    .filter_map(|p| self.stores.get(p))
-                    .filter_map(|s| s.get(&rname).ok())
-                    .filter_map(|b| repair::Receipt::decode(&b).ok())
-                    .filter(|r| r.lease == lease && self.arbiter.trusts(r))
-                    .map(|r| r.place)
-                    .collect();
-                let put_there = |p: u64| {
-                    receipted.contains(&p)
-                        || last
-                            .as_ref()
-                            .is_none_or(|kp| kp.kept.iter().any(|h| h.piece == i && h.place == p))
-                };
-                let whole = if listed.len() < 2 {
-                    None
-                } else {
-                    listed.iter().rev().copied().find(|p| {
-                        put_there(*p)
-                            && self.stores.get(p).is_some_and(|s| {
-                                repair::good_piece(s.as_ref(), &st, i as u32).is_some()
-                            })
-                    })
-                };
-                match whole {
-                    Some(p) => kept.push(Holder {
-                        piece: i,
-                        place: p,
-                        gen: 0,
-                    }),
-                    None => kept.extend(listed.iter().map(|p| Holder {
+                let Some(last) = last.as_ref() else {
+                    kept.extend(listed.iter().map(|p| Holder {
                         piece: i,
                         place: *p,
                         gen: 0,
-                    })),
-                }
+                    }));
+                    continue;
+                };
+                let before: BTreeSet<u64> = last
+                    .kept
+                    .iter()
+                    .filter(|h| h.piece == i)
+                    .map(|h| h.place)
+                    .collect();
+                let all: BTreeSet<u64> = before.union(&listed).copied().collect();
+                let chosen = if all.len() < 2 {
+                    None
+                } else {
+                    let whole = |p: &u64| {
+                        self.stores.get(p).is_some_and(|s| {
+                            repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                        })
+                    };
+                    let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
+                    before
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|p| whole(p))
+                        .or_else(|| {
+                            listed
+                                .iter()
+                                .rev()
+                                .copied()
+                                .find(|p| !before.contains(p) && whole(p))
+                        })
+                        .map(|c| {
+                            let mut keep: BTreeSet<u64> =
+                                before.iter().copied().filter(|p| away(p)).collect();
+                            keep.insert(c);
+                            keep
+                        })
+                };
+                kept.extend(chosen.unwrap_or(all).into_iter().map(|p| Holder {
+                    piece: i,
+                    place: p,
+                    gen: 0,
+                }));
             }
             let rev = last.map_or(1, |kp| kp.rev.saturating_add(1));
             if self.put_keep(&st, &kept, rev) {
@@ -2256,6 +2262,8 @@ impl Client {
                 break;
             }
         }
+        // rebuilt copies checked while the boxes they replace are still away
+        self.sign_keeps();
         // a rebuild no box asked for this time is done or no longer due
         self.throttle.forget_unasked(now);
         self.refresh_stripes();

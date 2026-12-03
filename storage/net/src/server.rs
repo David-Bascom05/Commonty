@@ -4,7 +4,9 @@ use commonty_storage::codec::Writer;
 use commonty_storage::piece;
 use commonty_storage::repair::{receipt_name, Receipt};
 use commonty_storage::spot;
-use commonty_storage::stripe::{parse_stripe_name, piece_name, stripe_name, unhex, Stripe};
+use commonty_storage::stripe::{
+    keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
+};
 use commonty_storage_core::order::Hash;
 use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
@@ -234,6 +236,9 @@ impl PieceServer {
                 .list(&req.name)
                 .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
             Op::Delete => s.delete(&req.name).map(|_| vec![]),
+            Op::Put if role == Role::Owner && top(&req.name) == "keep" => {
+                return self.put_keep(&req.name, &req.body)
+            }
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(&req.name, &req.body),
             Op::Spot => return self.spot(&req.name, req.a, req.b),
@@ -360,6 +365,26 @@ impl PieceServer {
 
     // a receipt the arbiter signed, filed under its own name, never replaced
     // by an older one
+    // the owner's keep record, never over a newer one: an old record put back
+    // cannot bring back an old decision
+    fn put_keep(&self, name: &str, body: &[u8]) -> Answer {
+        let Ok(kp) = Keep::decode(body) else {
+            return Answer::status(Status::Refused, "not a keep record");
+        };
+        if keep_name(&kp.bundle, kp.k, kp.m) != name || !kp.valid(&self.owner) {
+            return Answer::status(Status::Refused, "not signed by the owner");
+        }
+        if let Ok(old) = self.store.get(name) {
+            if Keep::decode(&old).is_ok_and(|o| o.rev > kp.rev) {
+                return Answer::status(Status::Refused, "an older keep record");
+            }
+        }
+        match self.store.put(name, body) {
+            Ok(()) => Answer::ok(vec![]),
+            Err(e) => io_answer(e),
+        }
+    }
+
     fn put_receipt(&self, name: &str, body: &[u8]) -> Answer {
         let Some(key) = self.arbiter else {
             return Answer::status(Status::Refused, "this box knows no arbiter");
@@ -468,7 +493,9 @@ fn allowed(role: Role, req: &Request) -> bool {
         (Role::Owner, _) => true,
         (_, Op::Free | Op::Binding) => true,
         (_, Op::Spot) => under("stripes"),
-        (Role::Peer, Op::Get | Op::Range | Op::Exists | Op::List | Op::Put) => data,
+        // a box reads its siblings' keep records, to refuse an older one of its own
+        (Role::Peer, Op::Get | Op::Exists) => data || under("keep"),
+        (Role::Peer, Op::Range | Op::List | Op::Put) => data,
         (Role::Checker, Op::Get | Op::List | Op::Exists) => under("stripes"),
         (Role::Stranger, Op::Put | Op::Delete) => join_parts(&req.name).is_some(),
         (Role::Stranger, Op::Get | Op::Range | Op::Exists) => {

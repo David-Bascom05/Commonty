@@ -20,9 +20,19 @@
   stops its siblings sending it newer lists). Signing lists with per-box keys
   (each box has a TPM key) would close that; it needs the relay and box
   identity, which are later work.
-- **"Before removing, check the owner-signed sibling list"** (proof finding 2)
-  is done against the unsigned list, plus the full verification above, for
-  the same reason.
+- **Removing a copy needs the owner's signed keep record** (proof finding 10,
+  2026-12-03). Holder lists stay unsigned hints, and the Worker's receipts no
+  longer delete anything: with check and delete apart, a Worker signing two
+  receipts lost every copy of a piece. The owner's device signs a keep record
+  on sync and around `repair`, from its own facts only: its last record and
+  copies it checks whole itself, never a receipt or a list. A box drops its
+  copy only when the newest record (none older than one it has acted on or a
+  sibling holds; boxes refuse an older one) leaves it out and keeps the piece
+  at a higher place whose copy checks out, and the stripe stands without it.
+  The order is what makes concurrent devices safe; the proof needs nothing
+  else. Costs: which copy stays is decided by place number, and a copy above
+  the kept one, or one the owner has not seen yet, lingers until the next
+  record. A rebuilt copy whose commit failed is no longer deleted.
 - **Leases** (proof finding 1) are behind the `Arbiter` trait. `LocalArbiter`
   is in memory, one per client process. The CLI runs every box's round in one
   process, so this holds there; across processes and boxes it needs the

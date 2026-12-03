@@ -15,3 +15,4 @@ import Storage.Integrity
 import Storage.Recovery
 import Storage.SpotCheck
 import Storage.SpotCheckMerkle
+import Storage.WorkerAdversary

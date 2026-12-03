@@ -408,6 +408,42 @@ fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn
         .unwrap_or(0)
 }
 
+// The owner's keep record in this box's store, if it is the newest this box
+// has acted on and no sibling of the stripe holds a newer one: an old record
+// put back is refused, so it cannot bring back an old decision.
+fn fresh_keep(fleet: &Fleet, st: &Stripe, me: usize, owner: &[u8; 32]) -> Option<Keep> {
+    let mine = fleet.stores[me].as_ref()?;
+    let my_place = fleet.places[me].id;
+    let name = keep_name(&st.bundle, st.k, st.m);
+    let valid = |b: Vec<u8>| {
+        Keep::decode(&b)
+            .ok()
+            .filter(|kp| kp.valid(owner) && (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m))
+    };
+    let kp = mine.get(&name).ok().and_then(valid)?;
+    let seen = format!("keepseen/{}.{}-{}", hex(&st.bundle), st.k, st.m);
+    let mark = mine
+        .get(&seen)
+        .ok()
+        .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
+        .map_or(0, u64::from_le_bytes);
+    let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+    let newer_elsewhere = places
+        .into_iter()
+        .filter(|p| *p != my_place)
+        .filter_map(|p| fleet.store(p))
+        .filter_map(|s| s.get(&name).ok())
+        .filter_map(valid)
+        .any(|o| o.rev > kp.rev);
+    if kp.rev < mark || newer_elsewhere {
+        return None;
+    }
+    if kp.rev > mark && mine.put(&seen, &kp.rev.to_le_bytes()).is_err() {
+        return None;
+    }
+    Some(kp)
+}
+
 // One box's round: for each stripe it holds a piece of, ask the siblings,
 // let the core plan, and do the part the plan gives this box. It reads and
 // writes only encrypted pieces and signed records; it holds no key.
@@ -688,11 +724,7 @@ pub fn run_box(
         // keeps the piece at a higher place, whose copy checks out in full now,
         // and the rest is proven to stand without it. The Worker and the
         // holder lists cannot make a box delete a good copy.
-        let keep = mine
-            .get(&keep_name(&st.bundle, st.k, st.m))
-            .ok()
-            .and_then(|b| Keep::decode(&b).ok())
-            .filter(|kp| kp.valid(owner) && (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m));
+        let keep = fresh_keep(fleet, &st, me, owner);
         for i in 0..st.n() {
             let Some(y) = keep
                 .as_ref()

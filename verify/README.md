@@ -73,7 +73,7 @@ The namespace must not be a Lean keyword (`example` failed).
 - `./check.sh`: builds everything and audits that the headline theorems use
   only Lean's standard axioms (no `sorry`, no axiom from an untranslated body).
 
-## What is proved about storage/core (3a7440f)
+## What is proved about storage/core (815f94b)
 
 Every theorem is about the Lean that Aeneas generated from the Rust (`core-lean/Core`,
 source commit in `core-lean/SOURCE_REV`), extracted with no patch and no hand-written std
@@ -186,6 +186,10 @@ repair    plan                    proved  each missing piece: one task or waitin
           apply_remove            proved  removes exactly that holder; never lowers         repair.apply_remove_{spec,never_worse}
                                           survivors when the piece is kept elsewhere
           tasks_for               proved  = the tasks whose repairer is that place          repair.tasks_for_spec
+          give_way_to             proved  some y only if y > me, the owner's record keeps   repair.give_way_to_spec
+                                          the piece at y and not at me; y the highest
+                                  proved  two boxes never drop for each other, whatever     repair.give_way_to_never_both
+                                          two records they read
           piece_alive, piece_silence,
           max_gen, kept_copy,
           contains_holder, threshold spec total (no panic)                                  repair.*_spec
@@ -201,6 +205,12 @@ throttle  take                    proved  per step: granted + left <= before + r
           refill                  proved  <= burst, + at most rate per second               throttle.refill_spec
           add_capped, times       spec    checked arithmetic, capped                        throttle.*_spec
 ```
+
+Changes since 25f700c (Rust at 815f94b):
+- `repair::give_way_to` is new: the only rule by which a box drops a good copy (the owner's
+  keep record leaves it out and keeps the piece at a higher place). Its spec is what the
+  model's `ownerRule` in `proofs/storage/Storage/WorkerAdversary.lean` assumes;
+  `give_way_to_never_both` is the order that makes `keeps_copy` hold.
 
 Changes since be41968 (Rust at 25f700c):
 - `effective_ratio` is now the safety-first rule `effectiveSafe` (`min m (D-1)` spare pieces

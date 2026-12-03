@@ -47,6 +47,14 @@ distinct boxes. `Storage.RepairCleanup.step_preserves_live`: the same with the c
 physically hold, when removing a stale copy first checks the current sibling list does not
 point at it. No assumptions. Without that check it is false: finding 3.
 
+`Storage.WorkerAdversary.keeps_copy`, `step_keeps_copy`, `step_inv`, `step_spare_mono`: the same
+with a Worker that lies. It may sign any receipt and grant any lease at any time; the owner's
+devices may sign any keep records, at once and from stale views; any record may be given to
+any box again and again (old ones put back); boxes check and delete as separate steps, in any
+interleaving; boxes fail and return. A piece with a copy keeps one unless a box holding it
+fails or loses it, and no step but a failure lowers the spare count. The rule that makes it
+true: a box drops its copy only for a place above its own (finding 10).
+
 ## 3. Repair finishes, by one box (`Storage/Repair.lean`)
 
 `Storage.Repair.at_most_one_committer`: at any moment at most one box may commit the rebuild of
@@ -213,6 +221,10 @@ Every rule that came from a finding, with the theorem proving the corrected mech
    `merge2_assoc`, `merge2_idem` (still a semilattice, devices converge),
    `Index.tombstone_never_reappears` (a tombstoned version is never visible again, after any
    merges in any order), `Index.purged_mono`, and `Index.keep_both_unless_purged`.
+8. **Only the owner's signed keep record lets a box drop a copy, and only for a higher place.**
+   `WorkerAdversary.keeps_copy`, `step_keeps_copy`, `step_inv`, `step_spare_mono`, with the
+   code's check proved in `verify/` (`repair.give_way_to_spec`, `give_way_to_never_both`).
+   The Worker's receipts delete nothing. Without the order: `unordered_keeps_lose_piece`.
 
 ## Model to implementation
 
@@ -289,6 +301,19 @@ corrected statement.
    (`effectiveSafe_spare_max`), so never less than the proportional rule
    (`effectiveSafe_spare_ge_prop`), and growth is safe at every step (`growthSafe_safe`).
    The cost: below the target the overhead can exceed `n/k` (a mirror is 2x for 2+1's 1.5x).
+
+10. **Resolved (spec rule 8).** A lying Worker could get every copy of a piece deleted. A box
+   dropped its copy when the newest Worker-signed receipt named another place whose copy it
+   had checked. The check and the delete are separate steps. Box A checks box C's copy against
+   a receipt naming C; the Worker signs a newer receipt naming A; C checks A's copy against it
+   and deletes; A deletes. No box fails (`receipt_rule_loses_piece`; the Rust test
+   `a_lying_worker_gets_no_piece_deleted_from_every_box` loses two pieces of a 2+1 stripe this
+   way). Moving the decision to records the owner signs is not enough on its own: two devices
+   signing at once can keep the piece on A in one record and on C in the other
+   (`unordered_keeps_lose_piece`). The fix: a copy only gives way to a higher place. Then the
+   highest copy never goes but by a failure, whatever is signed or replayed (`keeps_copy`).
+   The cost: which of two copies stays is decided by place number, not age, and a copy above
+   the one the owner keeps waits for the next record.
 
 Smaller notes:
 - The main version of a conflicted path is chosen by device clock; a device with a clock far
