@@ -17,4 +17,4 @@ CARGO_TARGET_DIR=$here/target/cargo-$name FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/
 cd "$here"
 FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild "$bin/aeneas" -backend lean -loops-to-rec \
   -dest "$here/lean" -subdir "$sub" -namespace "$ns" "$here/target/$name.llbc" 2>&1 \
-  | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -v '^Applied\|^Translated\|^Post-processed' | tee "$here/target/$name.aeneas.log"
+  | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -v '^Applied\|^Translated\|^Post-processed' | tee "$here/target/$name.aeneas.log"
