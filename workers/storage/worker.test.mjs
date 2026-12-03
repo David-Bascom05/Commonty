@@ -352,8 +352,8 @@ test('a box is charged only for pieces it claimed itself or that were committed 
     }
     return honest(op, name, piece, leaf);
   });
-  fakeBox(env, boxB, () => {
-    askedB += 1;
+  fakeBox(env, boxB, (op) => {
+    if (op === OP.spot) askedB += 1;
     return [1, new Uint8Array(0)];
   });
   const [, results] = await call(owner, 'check', { count: 5 });
