@@ -99,8 +99,73 @@ let
       ++ more;
       env.fixture = "${enrolled}";
     };
+  # What the public repository may not hold in a box's files or fleet.json
+  # (docs/design/accounts.md, Privacy): each names a person or a place. Public
+  # keys are base64, bech32 or hex, so none of these can match one.
+  denied = {
+    # a disk's serial number, and the world-unique ids of disks
+    "a disk by serial" = "/dev/disk/by-id/|wwn-0x[0-9a-fA-F]+|nvme-eui\\.";
+    # an email address, or a key comment naming a user on a host
+    "an address or user@host" = "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+";
+    "a network card's MAC" = "[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}";
+    # where a box is on the internet, or in a house
+    "an IP address" = "(^|[^0-9.])[0-9]{1,3}(\\.[0-9]{1,3}){3}($|[^0-9.])";
+    # whose files the boxes keep: it lives in their secrets
+    "the storage owner" = "\"storageOwner\"";
+  };
+  offences =
+    text:
+    builtins.filter (what: builtins.length (builtins.split denied.${what} text) > 1) (
+      builtins.attrNames denied
+    );
+  publicFiles = [
+    "fleet.json"
+  ]
+  ++ map (f: "boxes/${f}") (builtins.attrNames (builtins.readDir ../boxes));
 in
 {
+  # nothing in the public files ties a box to a person or a place; the deny
+  # list itself is shown to catch each kind, and to pass public keys
+  public-facts =
+    let
+      caught = {
+        "/dev/disk/by-id/ata-TOSHIBA_THNSNK256GVN8_Y6RS10QFTNLV" = "a disk by serial";
+        "/dev/disk/by-id/wwn-0x500080d91090938d" = "a disk by serial";
+        "nvme-eui.0025385b71b0d1b2" = "a disk by serial";
+        "someone@example.org" = "an address or user@host";
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb david@laptop" =
+          "an address or user@host";
+        "52:54:00:12:34:56" = "a network card's MAC";
+        "\"addr\": \"192.168.1.21\"" = "an IP address";
+        "203.0.113.7" = "an IP address";
+        "{ \"storageOwner\": \"aa\" }" = "the storage owner";
+      };
+      passed = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare"
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)"
+        "age1tag1qvukmg8yjfl9anffekuj9aa6q8790zrsuellwyl524vmq8cwma2sx9x2kyj"
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHjRts0FB4+CbMeibQS8EuHBrYouqnNnK7NMq41mEDLw8MO2QGq/7hKx6kzkyDPfiAzswNxtfWhfpX+ZYij+LWg=="
+        "/dev/disk/by-partuuid/2b78d28e-f567-4f12-91f3-fef280928460"
+        "2222222222222222222222222222222222222222222222222222222222222222"
+        "SHA256:v5yb2cCo5TTI/FDq91oalH4HyZUu0SoivCp9oKobfj0"
+        "https://github.com/David-Bascom05/Commonty/releases/latest/download"
+        "\"timeZone\": \"America/New_York\""
+        "\"storageUrl\": \"https://storage.example.workers.dev\""
+      ];
+      wrongly = builtins.filter (t: offences t != [ caught.${t} ]) (builtins.attrNames caught);
+      blamed = builtins.filter (t: offences t != [ ]) passed;
+      found = builtins.concatMap (
+        f: map (what: "${f}: ${what}") (offences (builtins.readFile (../. + "/${f}")))
+      ) publicFiles;
+    in
+    assert builtins.elem "boxes/home1.json" publicFiles;
+    if wrongly != [ ] || blamed != [ ] then
+      throw "public-facts: the deny list misses ${toString wrongly} or blames ${toString blamed}"
+    else if found != [ ] then
+      throw "public files name a person or a place: ${builtins.concatStringsSep "; " found}"
+    else
+      pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../nix/disks/unlock/lib.sh} ${../nix/disks/unlock/boot.sh} > unlock-boot.sh
@@ -181,7 +246,9 @@ in
         inherit pkgs;
         inherit (pkgs) lib;
       };
-      stale = rust.stale ../cli/Cargo.nix ../cli/Cargo.lock ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock;
+      stale =
+        rust.stale ../cli/Cargo.nix ../cli/Cargo.lock
+        ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock;
     in
     if stale == [ ] then
       pkgs.runCommand "cargo-nix-current" { } "touch $out"
