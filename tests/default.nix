@@ -242,6 +242,8 @@ in
 
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../cli/package.nix { runTests = true; };
+  # the app's crates' tests on Linux, and its configuration audit
+  app = pkgs.callPackage ../app/package.nix { runTests = true; };
 
   # Cargo.nix matches Cargo.lock in every workspace (else: nix run .#cargo-nix)
   cargo-nix =
@@ -253,7 +255,8 @@ in
       stale =
         rust.stale ../cli/Cargo.nix ../cli/Cargo.lock
         ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock
-        ++ rust.stale ../accounts/Cargo.nix ../accounts/Cargo.lock;
+        ++ rust.stale ../accounts/Cargo.nix ../accounts/Cargo.lock
+        ++ rust.stale ../app/Cargo.nix ../app/Cargo.lock;
     in
     if stale == [ ] then
       pkgs.runCommand "cargo-nix-current" { } "touch $out"

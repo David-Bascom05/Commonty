@@ -56,6 +56,8 @@
         accounts = nixpkgs.legacyPackages.${system}.callPackage ./accounts/package.nix { };
         # the names Worker as Cloudflare runs it: wasm and its JavaScript shim
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./accounts/worker.nix { };
+        # the app for Linux (docs/design/app.md); other systems build on GitHub
+        commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };
         default = commonty;
         # the stick `commonty stick` writes
         installer =
@@ -83,7 +85,7 @@
                 ];
                 text = ''
                   root=$(git rev-parse --show-toplevel)
-                  for ws in cli storage accounts; do (cd "$root/$ws" && crate2nix generate); done
+                  for ws in cli storage accounts app; do (cd "$root/$ws" && crate2nix generate); done
                 '';
               }
             );
