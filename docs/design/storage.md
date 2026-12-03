@@ -199,10 +199,10 @@ Not proofs, and as important:
 
 ## Privacy of the fleet's own files
 
-- The fleet's repository is public, and today it describes each box: its time
-  zone, disk serial numbers and host id, and fleet.json names the owner's
-  storage key. Box facts and owner keys must be encrypted in the repository,
-  as secrets are, or kept out of it (accounts.md, Privacy). To fix soon.
+- The fleet's repository and releases are public. They hold nothing that ties
+  a box to a person or a place: disks by random partition ids, opaque box
+  names, and the owner's storage key only in each storing box's sealed
+  secrets. The `public-facts` check keeps it so (accounts.md, Privacy).
 
 ## Later
 

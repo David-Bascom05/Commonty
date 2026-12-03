@@ -15,8 +15,12 @@ pub struct BoxConfig {
     pub data: PathBuf,
     // the box's own signing key, made on first start
     pub key_file: PathBuf,
-    // the owner whose stripe records this box keeps (hex public key)
+    // the owner whose stripe records this box keeps (hex public key), or the
+    // file it is in: a box's secret, so nothing public says whose files it keeps
+    #[serde(default)]
     pub owner: String,
+    #[serde(default)]
+    pub owner_file: Option<PathBuf>,
     pub region: String,
     pub home: String,
     pub name: String,
@@ -77,7 +81,12 @@ impl BoxConfig {
     }
 
     pub fn owner_key(&self) -> Result<Key, Error> {
-        unhex32(&self.owner).ok_or_else(|| Error::Refused("owner is not a hex key".into()))
+        let owner = match &self.owner_file {
+            Some(file) => fs::read_to_string(file)
+                .map_err(|e| Error::Refused(format!("the owner's key, {}: {e}", file.display())))?,
+            None => self.owner.clone(),
+        };
+        unhex32(owner.trim()).ok_or_else(|| Error::Refused("owner is not a hex key".into()))
     }
 
     pub fn worker_key(&self) -> Result<Option<Key>, Error> {
@@ -173,6 +182,31 @@ mod tests {
             .verifying_key()
             .to_bytes();
         assert_eq!(place_id(&key), 9275540960465460904);
+    }
+
+    #[test]
+    fn the_owner_is_read_from_its_file_where_one_is_named() {
+        let key = "ab".repeat(32);
+        let dir = std::env::temp_dir().join(format!("commonty-owner-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("owner");
+        fs::write(&file, format!("{key}\n")).unwrap();
+        let text = |extra: &str| {
+            format!(
+                r#"{{"listen":"x","data":"d","key_file":"k","region":"r","home":"h","name":"n"{extra}}}"#
+            )
+        };
+        let from_file: BoxConfig =
+            serde_json::from_str(&text(&format!(r#","owner_file":"{}""#, file.display()))).unwrap();
+        assert_eq!(from_file.owner_key().unwrap(), [0xab; 32]);
+        let inline: BoxConfig =
+            serde_json::from_str(&text(&format!(r#","owner":"{key}""#))).unwrap();
+        assert_eq!(inline.owner_key().unwrap(), [0xab; 32]);
+        let missing: BoxConfig =
+            serde_json::from_str(&text(r#","owner_file":"/nonexistent/owner""#)).unwrap();
+        assert!(missing.owner_key().is_err());
+        let none: BoxConfig = serde_json::from_str(&text("")).unwrap();
+        assert!(none.owner_key().is_err());
     }
 
     #[test]

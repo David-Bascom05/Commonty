@@ -14,7 +14,7 @@ laptop.succeed(
 
 with subtest("the command finds the installer by itself, installs and restarts it"):
     laptop.succeed(
-        "(cd /tmp && commonty install box -i /etc/admin-key --repo /tmp/fleet "
+        "(cd /tmp && commonty install --name box -i /etc/admin-key --repo /tmp/fleet "
         f"--url http://192.168.1.250:8000 --system-disk {SYSTEM} --data-disk {DATA} "
         f"--test-machine --yes --store-paths {nix['disko']} {nix['toplevel']} "
         "> /tmp/install.log 2>&1; echo $? > /tmp/install.done) >&2 &"
@@ -34,3 +34,5 @@ with subtest("it then enrols the box, restarts it, proves it and commits"):
     for name in ["box.json", "box.key", "box.recipient", "box.hostkey"]:
         assert f"boxes/{name}" in kept, kept
     assert "recovery/box.age" in kept, kept
+    facts = laptop.succeed("git -C /tmp/fleet show HEAD:boxes/box.json")
+    assert "by-id" not in facts and "/dev/disk/by-partuuid/" in facts, facts

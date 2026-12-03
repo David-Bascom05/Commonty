@@ -3,7 +3,7 @@
   "hostId": "1a2f3c12",
   "disks": {
     "system": [
-      "/dev/disk/by-id/ata-TOSHIBA_THNSNK256GVN8_Y6RS10QFTNLV"
+      "/dev/disk/by-partuuid/2b78d28e-f567-4f12-91f3-fef280928460"
     ],
     "data": []
   },

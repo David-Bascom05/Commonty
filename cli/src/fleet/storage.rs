@@ -1,6 +1,6 @@
 //! The admin's side of the storage service (workers/storage)
 use super::tunnel::Api;
-use super::unlock;
+use super::{secrets, unlock};
 use crate::install::{check_name, hex, random, Scratch};
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::SigningKey;
@@ -10,12 +10,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(clap::Subcommand)]
 pub enum Storage {
     /// Put the service on Cloudflare with the fleet's boxes and the owner's key,
-    /// and write where it is into fleet.json
+    /// write where it is into fleet.json, and give the owner's key to each box
+    /// that stores, in its secrets
     Deploy(Deploy),
 }
 
@@ -33,10 +34,14 @@ pub struct Deploy {
     /// What they come from, on a domain whose email Cloudflare handles
     #[arg(long)]
     from: String,
-    /// The owner's storage key (`commonty-storage fleet owner` on their device),
-    /// kept in fleet.json as storageOwner
+    /// The owner's storage key (`commonty-storage fleet owner` on their device).
+    /// It goes to the service and into the secrets of each box whose facts
+    /// have a storage section, never into a public file
     #[arg(long)]
-    owner: Option<String>,
+    owner: String,
+    /// An age key that opens the boxes' secrets files, where they have them
+    #[arg(long)]
+    secrets_key: Option<PathBuf>,
     #[arg(long, default_value = "commonty-os-storage")]
     name: String,
     /// The checkout of the fleet's repository
@@ -47,8 +52,6 @@ pub struct Deploy {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fleet {
-    #[serde(default)]
-    storage_owner: Option<String>,
     #[serde(default)]
     storage_worker_key: Option<String>,
 }
@@ -148,6 +151,58 @@ fn set_field(text: &str, key: &str, value: &str) -> Result<String> {
     Ok(out)
 }
 
+/// `text` (fleet.json) without `key`, the rest untouched
+fn drop_field(text: &str, key: &str) -> Result<String> {
+    let mut parsed: Value = serde_json::from_str(text).context("fleet.json")?;
+    let object = parsed.as_object_mut().context("fleet.json: an object")?;
+    if object.remove(key).is_none() {
+        return Ok(text.into());
+    }
+    let at = text
+        .find(&format!("\"{key}\":"))
+        .context("fleet.json: the field")?;
+    let start = text[..at].rfind('\n').unwrap_or(0);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let mut before = &text[..start];
+    // the last field gone, the one before it is last now
+    if !text[at..end].trim_end().ends_with(',') {
+        before = before.trim_end().strip_suffix(',').unwrap_or(before);
+    }
+    let out = format!("{before}{}", &text[end..]);
+    let check: Value = serde_json::from_str(&out).context("fleet.json after the change")?;
+    if check != parsed {
+        bail!("fleet.json: could not remove {key} without changing anything else");
+    }
+    Ok(out)
+}
+
+/// The boxes whose facts say where they are for storage
+fn storing(repo: &Path) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let dir = repo.join("boxes");
+    if !dir.exists() {
+        return Ok(out);
+    }
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let facts: Value = serde_json::from_str(&fs::read_to_string(&path)?)
+            .with_context(|| format!("reading {}", path.display()))?;
+        if facts.get("storage").is_some() {
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .context("a box's file name")?;
+            check_name(name)?;
+            out.push(name.to_string());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 fn has(bindings: &Value, pred: impl Fn(&Value) -> bool) -> bool {
     bindings.as_array().is_some_and(|b| b.iter().any(pred))
 }
@@ -160,15 +215,21 @@ fn deploy(args: &Deploy) -> Result<()> {
     let fleet_file = args.repo.join("fleet.json");
     let mut text = fs::read_to_string(&fleet_file).context("reading fleet.json")?;
     let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
-    let owner = match (&args.owner, &fleet.storage_owner) {
-        (Some(o), _) => o.clone(),
-        (None, Some(o)) => o.clone(),
-        (None, None) => bail!(
-            "whose storage is it? Run `commonty-storage fleet owner` on your device and pass it as --owner"
-        ),
-    };
+    let owner = args.owner.clone();
     check_key(&owner, "the owner's key")?;
     let boxes = unlock::boxes(&args.repo)?;
+    // each storing box reads the owner's key from its own secrets, so nothing
+    // public says whose files it keeps
+    let storing = storing(&args.repo)?;
+    for name in &storing {
+        secrets::put(
+            &args.repo,
+            name,
+            "storage-owner",
+            &owner,
+            args.secrets_key.as_deref(),
+        )?;
+    }
 
     let api = Api::new(&args.token_file)?;
     let script = format!("accounts/{}/workers/scripts/{}", args.account, args.name);
@@ -248,17 +309,24 @@ fn deploy(args: &Deploy) -> Result<()> {
     }
 
     for (key, value) in [
-        ("storageOwner", owner.as_str()),
         ("storageWorkerKey", worker_key.as_str()),
         ("storageUrl", url.as_str()),
     ] {
         text = set_field(&text, key, value)?;
     }
+    // where an earlier deploy put the owner's key in public
+    text = drop_field(&text, "storageOwner")?;
     fs::write(&fleet_file, text).context("writing fleet.json")?;
     println!(
-        "{} is deployed at {url}, knowing {} box(es). fleet.json has its key and address: commit it.",
+        "{} is deployed at {url}, knowing {} box(es). fleet.json has its key and address, \
+         and the owner's key is in the secrets of: {}. Commit them.",
         args.name,
-        boxes.len()
+        boxes.len(),
+        if storing.is_empty() {
+            "no box yet (none has a storage section in its facts)".to_string()
+        } else {
+            storing.join(", ")
+        }
     );
     Ok(())
 }
@@ -342,6 +410,38 @@ mod tests {
         let changed = set_field(&added, "sshDomain", "example.org").unwrap();
         assert!(changed.contains("\"sshDomain\": \"example.org\","));
         assert!(changed.contains("\"adminKeys\": [\"k\"]"));
+    }
+
+    #[test]
+    fn the_owner_leaves_fleet_json_and_nothing_else_does() {
+        let last = "{\n  \"adminKeys\": [\"k\"],\n  \"storageOwner\": \"aa\"\n}\n";
+        assert_eq!(
+            drop_field(last, "storageOwner").unwrap(),
+            "{\n  \"adminKeys\": [\"k\"]\n}\n"
+        );
+        let middle = "{\n  \"a\": 1,\n  \"storageOwner\": \"aa\",\n  \"b\": 2\n}\n";
+        assert_eq!(
+            drop_field(middle, "storageOwner").unwrap(),
+            "{\n  \"a\": 1,\n  \"b\": 2\n}\n"
+        );
+        let without = "{\n  \"a\": 1\n}\n";
+        assert_eq!(drop_field(without, "storageOwner").unwrap(), without);
+        // one line: refused rather than guessed at
+        assert!(drop_field("{\"a\": 1, \"storageOwner\": \"aa\"}", "storageOwner").is_err());
+    }
+
+    #[test]
+    fn only_boxes_with_a_place_store() {
+        let repo = std::env::temp_dir().join(format!("commonty-storing-{}", std::process::id()));
+        fs::create_dir_all(repo.join("boxes")).unwrap();
+        fs::write(
+            repo.join("boxes/one.json"),
+            r#"{"storage": {"region": "r", "home": "h"}}"#,
+        )
+        .unwrap();
+        fs::write(repo.join("boxes/two.json"), r#"{"hostId": "x"}"#).unwrap();
+        fs::write(repo.join("boxes/one.key"), "not facts").unwrap();
+        assert_eq!(storing(&repo).unwrap(), vec!["one".to_string()]);
     }
 
     #[test]
