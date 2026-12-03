@@ -1,6 +1,8 @@
 # Accounts
 
-Status: design, nothing built yet.
+Status: the rules and the names Worker are built (`accounts/`), and items 1, 2,
+3, 7 and 8 below are proved, in the model and on the Rust; sign-in, passkeys,
+the extension and the Worker's deployment are not built.
 
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.
@@ -30,6 +32,11 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - Every claim is signed by the claimer's key and every invite by an admin, and
   the list is an append-only log the clients check. A Worker that lies can
   refuse or delay a claim, never give a name to another key.
+- Limits, so nobody squats names or grows the log: an account renames at most
+  once every 30 days and keeps at most 5 old names, then renaming is refused
+  (old names are never freed, so nobody can take one to pass as its owner). A
+  member has at most 5 invite requests open; admins can decline them. Time is
+  the Worker's stamp on each entry, which must never go back.
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using

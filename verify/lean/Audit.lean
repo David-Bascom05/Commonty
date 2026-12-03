@@ -1,4 +1,5 @@
 import CoreProofs
+import AccountsProofs
 -- the headline theorems may use only Lean's three standard axioms: no sorry, no std gaps
 open StorageCore
 #print axioms durable.rebuildable_spec
@@ -60,3 +61,25 @@ open StorageCore
 #print axioms history.DEFAULT_THIN_spec
 #print axioms repair.give_way_to_spec
 #print axioms repair.give_way_to_never_both
+-- accounts/core (verify/accounts-lean)
+#print axioms AccountsCore.username.valid_spec
+#print axioms AccountsCore.username.well_formed_spec
+#print axioms AccountsCore.username.reserved_spec
+#print axioms AccountsCore.username.Name.new_spec
+#print axioms AccountsCore.log.check_spec
+#print axioms AccountsCore.log.apply_spec
+#print axioms AccountsCore.log.apply_inv
+#print axioms AccountsCore.log.apply_replayed
+#print axioms AccountsCore.log.apply_records_seq
+#print axioms AccountsCore.log.apply_own_key
+#print axioms AccountsCore.log.replay_spec
+#print axioms AccountsCore.log.effect_spec
+#print axioms AccountsCore.org.act_spec
+#print axioms AccountsCore.org.act_guest
+#print axioms AccountsCore.org.keys_for_spec
+#print axioms AccountsCore.org.drop_member_spec
+#print axioms AccountsCore.org.may_spec
+#print axioms AccountsCore.usage.charge_spec
+#print axioms AccountsCore.usage.charge_shared_spec
+#print axioms AccountsCore.usage.capacity_spec
+#print axioms AccountsCore.usage.stored_spec

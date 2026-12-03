@@ -1,0 +1,23 @@
+#!/bin/sh
+# usage: verify/extract-accounts.sh [checkout] [git rev]
+# Takes accounts/core at a commit (git archive, so the checkout is only read), runs Charon on it
+# alone, and writes verify/accounts-lean/Accounts/ (namespace AccountsCore).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+repo=${1:-$here/..}
+rev=$(git -C "$repo" rev-parse "${2:-HEAD}")
+[ -x "$here/result-tools/bin/aeneas" ] || FBUILD_MEM=8G ~/.local/bin/fbuild nix build "$here#default" -o "$here/result-tools"
+bin=$here/result-tools/bin
+work=$here/target/src/accounts-$(echo "$rev" | cut -c1-12)
+mkdir -p "$work"
+git -C "$repo" archive "$rev" accounts/Cargo.toml accounts/Cargo.lock accounts/core | tar -x -C "$work"
+# the core alone: the Worker is not needed
+sed -i 's/^members = .*/members = ["core"]/' "$work/accounts/Cargo.toml"
+cd "$work/accounts/core"
+CARGO_TARGET_DIR=$here/target/cargo-accounts FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild \
+  "$bin/charon" cargo --preset=aeneas --dest-file="$here/target/accounts.llbc"
+cd "$here"
+FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild "$bin/aeneas" -backend lean -loops-to-rec -split-files \
+  -dest "$here/accounts-lean" -subdir Accounts -namespace AccountsCore "$here/target/accounts.llbc" 2>&1 \
+  | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -v '^Applied\|^Translated\|^Post-processed' | tee "$here/target/accounts.aeneas.log"
+echo "$rev" > "$here/accounts-lean/SOURCE_REV"

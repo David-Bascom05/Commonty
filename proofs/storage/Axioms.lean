@@ -1,4 +1,5 @@
 import Storage
+import Accounts
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -107,3 +108,26 @@ import Storage
 #print axioms Storage.WorkerAdversary.receipt_rule_loses_piece
 #print axioms Storage.WorkerAdversary.unordered_keeps_lose_piece
 #print axioms Storage.WorkerAdversary.ordered_refuses_the_second
+
+-- accounts (docs/design/accounts.md, What is proved)
+#print axioms Accounts.name_safe
+#print axioms Accounts.validName_bytes
+#print axioms Accounts.Log.names_unique
+#print axioms Accounts.Log.names_valid
+#print axioms Accounts.Log.names_at_most_six
+#print axioms Accounts.Log.requests_at_most_five
+#print axioms Accounts.Log.holds_signed
+#print axioms Accounts.Log.worker_cannot_give_name
+#print axioms Accounts.Log.run_frame
+#print axioms Accounts.Log.admin_needs_owner
+#print axioms Accounts.Log.applied_increasing
+#print axioms Accounts.Log.applied_once
+#print axioms Accounts.Organisation.guest_changes_nothing
+#print axioms Accounts.Organisation.guest_never_writes
+#print axioms Accounts.Organisation.guest_can_read
+#print axioms Accounts.Organisation.left_cannot_open
+#print axioms Accounts.Limits.never_above_limit
+#print axioms Accounts.Limits.capacity_fits
+#print axioms Accounts.Limits.stored_ge
+#print axioms Accounts.Limits.limit_ge_contributed
+#print axioms Accounts.Limits.shared_covers

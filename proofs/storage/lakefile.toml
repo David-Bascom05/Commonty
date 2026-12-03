@@ -1,6 +1,6 @@
 name = "storage"
 version = "0.1.0"
-defaultTargets = ["Storage"]
+defaultTargets = ["Storage", "Accounts"]
 
 [leanOptions]
 autoImplicit = false
@@ -13,3 +13,6 @@ rev = "v4.36.0"
 
 [[lean_lib]]
 name = "Storage"
+
+[[lean_lib]]
+name = "Accounts"

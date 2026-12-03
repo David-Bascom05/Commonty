@@ -52,6 +52,10 @@
         commonty = nixpkgs.legacyPackages.${system}.callPackage ./cli/package.nix { };
         # the storage layer and its demo command (docs/design/storage.md)
         storage = nixpkgs.legacyPackages.${system}.callPackage ./storage/package.nix { };
+        # accounts: the core rules and the names Worker, natively built (docs/design/accounts.md)
+        accounts = nixpkgs.legacyPackages.${system}.callPackage ./accounts/package.nix { };
+        # the names Worker as Cloudflare runs it: wasm and its JavaScript shim
+        accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./accounts/worker.nix { };
         default = commonty;
         # the stick `commonty stick` writes
         installer =
@@ -61,7 +65,7 @@
           }).config.system.build.isoImage;
       });
 
-      # regenerate cli/Cargo.nix and storage/Cargo.nix after changing Cargo.lock
+      # regenerate each workspace's Cargo.nix after changing its Cargo.lock
       apps = forSystems (
         system:
         let
@@ -79,7 +83,7 @@
                 ];
                 text = ''
                   root=$(git rev-parse --show-toplevel)
-                  for ws in cli storage; do (cd "$root/$ws" && crate2nix generate); done
+                  for ws in cli storage accounts; do (cd "$root/$ws" && crate2nix generate); done
                 '';
               }
             );
