@@ -52,3 +52,6 @@ import Storage
 #print axioms Storage.PlacementRule.regions_first_shares_disk
 #print axioms Storage.PlacementRule.regions_first_disk_loss
 #print axioms Storage.PlacementRule.regions_first_region_loss
+#print axioms Storage.RepairCleanup.step_preserves_live
+#print axioms Storage.RepairCleanup.unchecked_cleanup_loses_piece
+#print axioms Storage.RepairCleanup.unchecked_run_reachable
