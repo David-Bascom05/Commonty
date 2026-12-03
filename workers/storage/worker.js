@@ -350,11 +350,12 @@ export function checkSpot(st, piece, leaf, body) {
 // owner's device keeps each piece, signed with the owner's key
 export function decodeKeep(bytes) {
   const r = new Reader(bytes);
-  if (decoder.decode(r.raw(16)) !== 'commonty keep v1') throw new Error('not a keep record');
+  if (decoder.decode(r.raw(16)) !== 'commonty keep v2') throw new Error('not a keep record');
   const bundle = r.raw(32);
   const k = r.u32();
   const m = r.u32();
   const rev = r.big();
+  const at = r.big();
   const n = r.u64();
   if (n * 16 > bytes.length) throw new Error('count beyond the data');
   const kept = Array.from({ length: n }, () => ({ piece: r.u64(), place: String(r.big()) }));
@@ -362,7 +363,7 @@ export function decodeKeep(bytes) {
   const owner = r.raw(32);
   const signature = r.raw(64);
   if (r.at !== bytes.length) throw new Error('keep record');
-  return { bundle, k, m, rev, kept, signedPart, owner, signature };
+  return { bundle, k, m, rev, at, kept, signedPart, owner, signature };
 }
 
 export async function keepValid(kp, owner) {
@@ -672,6 +673,7 @@ export class Storage {
     e.until = 0;
     e.gen = gen;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
+    e.committedAt = t;
     await this.storage.put(`lease:${lease}`, e);
     const message = receiptMessage(l, BigInt(e.target), gen);
     const sig = await (await signer(this.env))(message);
@@ -780,25 +782,36 @@ export class Storage {
     const why = `could not prove it holds piece ${l.piece} of ${name.slice(8, 20)}, rebuilt onto it`;
     // the owner has since kept the piece elsewhere: the box may have dropped it,
     // and its record with it
-    if (await this.movedAway(box, l, e.target)) return null;
+    if (await this.movedAway(box, l, e)) return null;
     const st = await this.record(box, name);
     if (!st) return { box, ok: false, why };
     const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
     return { box, ok, why: ok ? '' : why };
   }
 
-  // the box's keep record is the owner's and no longer keeps the piece there
-  async movedAway(box, l, place) {
-    const a = await this.ask(box, OP.get, `keep/${hex(l.bundle)}.${l.k}-${l.m}`);
+  // The owner kept the piece elsewhere after this rebuild: the box serves an
+  // owner-signed keep record signed after the commit, no older than any this
+  // service has seen for the stripe, that does not keep the piece there. The
+  // challenged box chooses what it serves, so an old record it keeps back
+  // (from before the rebuild, or older than another box's) moves nothing.
+  async movedAway(box, l, e) {
+    if (!Number.isSafeInteger(e.committedAt)) return false;
+    const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
+    const a = await this.ask(box, OP.get, `keep/${stripe}`);
     if (a.status !== 0) return false;
+    let kp;
     try {
-      const kp = decodeKeep(a.body);
-      const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
-      return same && (await keepValid(kp, this.env.OWNER))
-        && !kp.kept.some((x) => x.piece === l.piece && x.place === String(place));
+      kp = decodeKeep(a.body);
     } catch {
       return false;
     }
+    const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
+    if (!same || !(await keepValid(kp, this.env.OWNER))) return false;
+    const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
+    if (kp.rev < seen) return false;
+    if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
+    if (kp.at <= BigInt(e.committedAt)) return false;
+    return !kp.kept.some((x) => x.piece === l.piece && x.place === String(e.target));
   }
 
   async checkServed(known, pick) {

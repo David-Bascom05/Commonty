@@ -174,6 +174,9 @@ pub struct Keep {
     pub k: u32,
     pub m: u32,
     pub rev: u64,
+    // when the owner's device signed it, by its clock: the Worker takes a
+    // record as news only if it was signed after the rebuild it is about
+    pub at: u64,
     // gen is always 0: only piece and place are signed
     pub kept: Vec<Holder>,
     pub owner: [u8; 32],
@@ -187,11 +190,12 @@ pub fn keep_name(bundle: &Hash, k: u32, m: u32) -> String {
 impl Keep {
     fn signed_part(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"commonty keep v1");
+        w.raw(b"commonty keep v2");
         w.raw(&self.bundle);
         w.u32(self.k);
         w.u32(self.m);
         w.u64(self.rev);
+        w.u64(self.at);
         w.u64(self.kept.len() as u64);
         for h in &self.kept {
             w.u64(h.piece);
@@ -218,13 +222,14 @@ impl Keep {
 
     pub fn decode(bytes: &[u8]) -> Result<Keep, Error> {
         let mut r = Reader::new(bytes);
-        if r.raw(16)? != b"commonty keep v1" {
+        if r.raw(16)? != b"commonty keep v2" {
             return Err(Error::Corrupt("not a keep record"));
         }
         let bundle = r.hash()?;
         let k = r.u32()?;
         let m = r.u32()?;
         let rev = r.u64()?;
+        let at = r.u64()?;
         let count = r.count(16)?;
         let mut kept = Vec::with_capacity(count);
         for _ in 0..count {
@@ -247,6 +252,7 @@ impl Keep {
             k,
             m,
             rev,
+            at,
             kept,
             owner,
             signature,

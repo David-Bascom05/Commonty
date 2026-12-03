@@ -1685,6 +1685,7 @@ impl Client {
             k: st.k,
             m: st.m,
             rev,
+            at: self.now(),
             kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
             owner: [0; 32],
             signature: [0; 64],

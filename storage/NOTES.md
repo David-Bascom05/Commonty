@@ -35,9 +35,11 @@
   record. A rebuilt copy whose commit failed is no longer deleted. The box
   server takes an owner's keep record only over an older one; siblings and
   the Worker may read it. The Worker skips its check of a committed rebuild
-  whose box's keep record (owner-signed) keeps the piece elsewhere, so a copy
-  the owner moved is not an alert; a box keeps that record after its pieces
-  of the stripe are gone.
+  only when the box serves an owner-signed keep record that leaves the piece
+  out there, was signed after the commit (keep records carry the device's
+  clock) and is no older than any keep record the Worker has seen for the
+  stripe; an old record the box keeps back excuses nothing. A box keeps that
+  record after its pieces of the stripe are gone.
 - **Leases** (proof finding 1) are behind the `Arbiter` trait. `LocalArbiter`
   is in memory, one per client process. The CLI runs every box's round in one
   process, so this holds there; across processes and boxes it needs the

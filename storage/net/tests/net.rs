@@ -270,6 +270,7 @@ fn an_older_keep_record_is_refused() {
             k: 2,
             m: 1,
             rev,
+            at: 0,
             kept: vec![],
             owner: [0; 32],
             signature: [0; 64],
