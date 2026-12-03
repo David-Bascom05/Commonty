@@ -302,6 +302,16 @@ pub fn act(o: &mut Org, actor: &Key, op: &Op, now: u64) -> Result<(), Refused> {
     }
 }
 
+// Write authority: a write is accepted when its signer's own key is on the writers
+// list, the members whose role writes. Demoting to guest takes a key off the list at
+// once; no shared key changes for that, only `epoch` (read keys) when someone leaves.
+pub fn accepts_write(o: &Org, k: &Key) -> bool {
+    match member_of(&o.members, k) {
+        Some(i) => may_write(o.members[i].role),
+        None => false,
+    }
+}
+
 // the epoch whose keys this key may be given: current members only
 pub fn keys_for(o: &Org, k: &Key) -> Option<u64> {
     match member_of(&o.members, k) {

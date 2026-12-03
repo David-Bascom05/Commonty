@@ -1,8 +1,8 @@
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::{
-    act as act_at, active, family, has_active_owner, keys_for, may, member_of, new_org, owners,
-    rank, succeed, successor, things_leave, work, Member, Op, Org, Refused, Removers, Role,
-    Settings, StorageMode, ACTIVE_FOR,
+    accepts_write, act as act_at, active, family, has_active_owner, keys_for, may, member_of,
+    new_org, owners, rank, succeed, successor, things_leave, work, Member, Op, Org, Refused,
+    Removers, Role, Settings, StorageMode, ACTIVE_FOR,
 };
 use proptest::prelude::*;
 
@@ -85,6 +85,19 @@ fn family_and_work_removal() {
 }
 
 #[test]
+fn demotion_stops_writes_not_keys() {
+    let (owner, m) = (key(1), key(2));
+    let mut o = new_org(owner, work(), 0);
+    act(&mut o, &owner, &Op::Add(m, Role::Member)).unwrap();
+    assert!(accepts_write(&o, &m));
+    act(&mut o, &owner, &Op::SetRole(m, Role::Guest)).unwrap();
+    assert!(!accepts_write(&o, &m));
+    assert_eq!(o.epoch, 0);
+    assert_eq!(keys_for(&o, &m), Some(0));
+    assert!(!accepts_write(&o, &key(9)));
+}
+
+#[test]
 fn leaving_changes_the_keys() {
     let (owner, m) = (key(1), key(2));
     let mut o = new_org(owner, family(), 0);
@@ -144,6 +157,13 @@ proptest! {
                         prop_assert_eq!(role_after(k), Some(Role::Owner));
                     }
                 }
+            }
+            // writes follow the roles at once; read keys move only when someone leaves
+            for m in &o.members {
+                prop_assert_eq!(accepts_write(&o, &m.key), m.role != Role::Guest);
+            }
+            if matches!(op, Op::SetRole(_, _) | Op::Add(_, _) | Op::Write | Op::Configure(_) | Op::Delete) {
+                prop_assert_eq!(o.epoch, epoch);
             }
             // nobody raises their own role
             if let (Some(r0), Some(r1)) = (role, role_after(&actor)) {
