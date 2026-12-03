@@ -149,7 +149,7 @@ with subtest("it comes back: its stale copies go once the new ones are proven"):
     until("stale copies removed", lambda: not (pieces(victim) & lost))
     # each removal had a receipt from the Worker beside the new copy
     for n in rest:
-        receipts = named[n].succeed("ls /data/storage/receipts 2>/dev/null | wc -l").strip()
+        receipts = named[n].succeed("{ ls /data/storage/receipts 2>/dev/null || true; } | wc -l").strip()
         if pieces(n) & lost:
             assert int(receipts) >= 1, n
     total_now = sum(len(pieces(n)) for n in named)
