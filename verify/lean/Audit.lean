@@ -33,3 +33,7 @@ open StorageCore
 #print axioms gc.live_set_union
 #print axioms gc.bundle_fate_delete_iff
 #print axioms place.survivable_spec
+#print axioms index.sort_ids_spec
+#print axioms index.forget_spec
+#print axioms index.heads_spec
+#print axioms index.contains_id_spec
