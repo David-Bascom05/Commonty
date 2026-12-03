@@ -49,9 +49,9 @@ struct Fleet {
 
 /// owner/name, of an address GitHub serves a repository's newest release at
 fn github(source: &str) -> Option<&str> {
-    source
-        .strip_prefix("https://github.com/")?
-        .strip_suffix("/releases/latest/download")
+    let rest = source.strip_prefix("https://github.com/")?;
+    rest.strip_suffix("/releases")
+        .or_else(|| rest.strip_suffix("/releases/latest/download"))
         .filter(|r| r.split('/').count() == 2)
 }
 
@@ -99,20 +99,45 @@ fn previous(fleet: &Fleet, work: &Path) -> Result<Option<PathBuf>> {
     let Some(source) = fleet.release_sources.first() else {
         bail!("fleet.json names nowhere releases are published (releaseSources)");
     };
-    let message = work.join("previous.json");
-    match fetch(&format!("{source}/release.json"), &message)? {
-        404 => return Ok(None),
-        200 => {}
-        other => bail!("{source} answered {other}: cannot tell what the last release was"),
-    }
-    let signature = work.join("previous.json.sig");
-    if fetch(&format!("{source}/release.json.sig"), &signature)? != 200 {
-        bail!("the last release has no signature");
-    }
     let signers = work.join("signers");
     fs::write(&signers, release::allowed_signers(&fleet.release_keys))?;
-    release::verify(&fs::read(&message)?, &signature, &signers)
+    let mut base = source.clone();
+    let mut named = None;
+    if release::indexed(source) {
+        let index = work.join("previous-index.json");
+        let url = release::index_url(source);
+        match fetch(&url, &index)? {
+            // none yet: the release marked latest, as boxes read it before the index
+            404 => base = release::latest(source),
+            200 => {
+                let signature = work.join("previous-index.json.sig");
+                if fetch(&format!("{url}.sig"), &signature)? != 200 {
+                    bail!("the index has no signature");
+                }
+                let newest = release::verify_index(&fs::read(&index)?, &signature, &signers)
+                    .context("the published index is not ours")?;
+                newest.check(source)?;
+                base = newest.base;
+                named = Some(newest.counter);
+            }
+            other => bail!("{url} answered {other}: cannot tell what the last release was"),
+        }
+    }
+    let message = work.join("previous.json");
+    match fetch(&format!("{base}/release.json"), &message)? {
+        404 => return Ok(None),
+        200 => {}
+        other => bail!("{base} answered {other}: cannot tell what the last release was"),
+    }
+    let signature = work.join("previous.json.sig");
+    if fetch(&format!("{base}/release.json.sig"), &signature)? != 200 {
+        bail!("the last release has no signature");
+    }
+    let previous = release::verify(&fs::read(&message)?, &signature, &signers)
         .context("what is published is not a release of ours")?;
+    if named.is_some_and(|n| n != previous.counter) {
+        bail!("the index and the release it names disagree");
+    }
     Ok(Some(message))
 }
 
@@ -414,14 +439,102 @@ pub fn run(args: &Publish) -> Result<()> {
     let signed: Release = serde_json::from_slice(&fs::read(out.join("release.json"))?)?;
     files(&fleet, &signed, &out, &work)?;
 
-    let repo = fleet.release_sources.first().and_then(|s| github(s));
-    match repo {
+    let source = fleet.release_sources.first().context("no releaseSources")?;
+    let index = release::indexed(source)
+        .then(|| sign_index(source, &signed, &args.key, &work))
+        .transpose()?;
+    match github(source) {
         Some(repo) if !args.no_upload => {
             upload(repo, &signed, &out)?;
+            // only once the release is whole: the index is what boxes follow
+            if let Some(index) = &index {
+                upload_index(repo, index)?;
+            }
             println!("release {} is published", signed.version());
         }
-        _ => println!("release {} is in {}", signed.version(), out.display()),
+        _ => {
+            println!("release {} is in {}", signed.version(), out.display());
+            if let Some(index) = &index {
+                println!("its index is {}", index.display());
+            }
+        }
     }
+    Ok(())
+}
+
+/// os.json and its signature, naming this release as the newest
+fn sign_index(source: &str, signed: &Release, key: &Path, work: &Path) -> Result<PathBuf> {
+    let dir = work.join("index");
+    fs::create_dir_all(&dir)?;
+    let file = dir.join(release::OS_INDEX);
+    let newest = release::Newest::os(source, signed.counter);
+    fs::write(&file, serde_json::to_string_pretty(&newest)? + "\n")?;
+    let status = Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-n", release::INDEX_NAMESPACE, "-f"])
+        .arg(key)
+        .arg(&file)
+        .status()
+        .context("running ssh-keygen")?;
+    if !status.success() {
+        bail!("signing the index failed");
+    }
+    Ok(file)
+}
+
+/// Into the release tagged `index`, made the first time and never "latest"
+fn upload_index(repo: &str, index: &Path) -> Result<()> {
+    let tag = release::INDEX_TAG;
+    let there = Command::new("gh")
+        .args(["release", "view", tag, "--repo", repo])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .context("running gh")?;
+    if !there.success() {
+        output(
+            "gh",
+            &[
+                "release",
+                "create",
+                tag,
+                "--repo",
+                repo,
+                "--latest=false",
+                "--title",
+                "Newest releases",
+                "--notes",
+                "Signed files naming the newest release of each kind. Not a release.",
+            ],
+        )?;
+    }
+    let signature = format!("{}.sig", index.display());
+    let index = index.display().to_string();
+    // the signature after the file: a box that reads between the two finds
+    // they do not match, and tries again later
+    output(
+        "gh",
+        &[
+            "release",
+            "upload",
+            tag,
+            "--repo",
+            repo,
+            "--clobber",
+            &index,
+        ],
+    )?;
+    output(
+        "gh",
+        &[
+            "release",
+            "upload",
+            tag,
+            "--repo",
+            repo,
+            "--clobber",
+            &signature,
+        ],
+    )?;
     Ok(())
 }
 
@@ -435,6 +548,7 @@ mod tests {
             github("https://github.com/a/b/releases/latest/download"),
             Some("a/b")
         );
+        assert_eq!(github("https://github.com/a/b/releases"), Some("a/b"));
         for other in [
             "https://github.com/a/releases/latest/download",
             "https://example.com/a/b/releases/latest/download",

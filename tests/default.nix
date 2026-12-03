@@ -149,6 +149,7 @@ in
         "2222222222222222222222222222222222222222222222222222222222222222"
         "SHA256:v5yb2cCo5TTI/FDq91oalH4HyZUu0SoivCp9oKobfj0"
         "https://github.com/David-Bascom05/Commonty/releases/latest/download"
+        "https://github.com/David-Bascom05/Commonty/releases"
         "\"timeZone\": \"America/New_York\""
         "\"storageUrl\": \"https://storage.example.workers.dev\""
       ];

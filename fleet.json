@@ -15,6 +15,6 @@
   "sshDomain": "commonty.org",
   "alertsUrl": "https://commonty-os-alerts.davidsprojects7.workers.dev",
   "unlockUrl": "https://commonty-os-unlock.davidsprojects7.workers.dev",
-  "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases/latest/download"],
-  "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases/latest/download", "https://cache.nixos.org"]
+  "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases"],
+  "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases", "https://cache.nixos.org"]
 }

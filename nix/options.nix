@@ -13,7 +13,7 @@
     releaseSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Where releases are published: the fleet's own git first, then a second place.";
+      description = "Where releases are published. One ending in /releases (GitHub's) is read through the signed index in its release tagged index.";
     };
     releaseCaches = lib.mkOption {
       type = lib.types.listOf lib.types.str;

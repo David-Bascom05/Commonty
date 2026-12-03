@@ -4,6 +4,7 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -11,7 +12,12 @@ use std::process::{Command, Stdio};
 /// What an SSH signature is for: a signature made for anything else is no
 /// signature of a release
 pub const NAMESPACE: &str = "commonty-release";
+/// The signed note of which release is the newest: never taken for a release
+pub const INDEX_NAMESPACE: &str = "commonty-release-index";
 const SIGNER: &str = "admin";
+/// The GitHub release whose files say which release of each kind is newest
+pub const INDEX_TAG: &str = "index";
+pub const OS_INDEX: &str = "os.json";
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Release {
@@ -40,11 +46,81 @@ impl Release {
     }
 }
 
+/// The newest OS release, as `os.json` in the release tagged `index` names
+/// it. Release files are plain downloads, unlike GitHub's API, which limits
+/// how often a house may ask
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Newest {
+    pub kind: String,
+    pub counter: u64,
+    pub tag: String,
+    /// where that release's files are
+    pub base: String,
+}
+
+/// A source published as tagged releases with an index: an address ending
+/// in `/releases`, as `https://github.com/<owner>/<repo>/releases`. Any
+/// other source serves `release.json` itself
+pub fn indexed(source: &str) -> bool {
+    source.ends_with("/releases")
+}
+
+pub fn index_url(source: &str) -> String {
+    format!("{source}/download/{INDEX_TAG}/{OS_INDEX}")
+}
+
+pub fn tag(counter: u64) -> String {
+    format!("v0.{counter}")
+}
+
+pub fn base(source: &str, tag: &str) -> String {
+    format!("{source}/download/{tag}")
+}
+
+/// What boxes on the agent before the index read: the release GitHub marks
+/// "latest". Kept until no box runs that agent (docs/internal/releases.md)
+pub fn latest(source: &str) -> String {
+    format!("{source}/latest/download")
+}
+
+impl Newest {
+    pub fn os(source: &str, counter: u64) -> Newest {
+        let tag = tag(counter);
+        Newest {
+            kind: "os".into(),
+            counter,
+            base: base(source, &tag),
+            tag,
+        }
+    }
+
+    /// Only the note `os` would write for this source: the address is never
+    /// taken from the file
+    pub fn check(&self, source: &str) -> Result<()> {
+        if *self != Newest::os(source, self.counter) {
+            bail!("the index does not name an OS release of {source}");
+        }
+        Ok(())
+    }
+}
+
 /// Check `signature` over exactly `message` against the signers' public keys,
 /// then read it. Nothing in an unchecked file is looked at.
 pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Release> {
+    verified(message, signature, signers, NAMESPACE)?;
+    serde_json::from_slice(message).context("a signed file that is not a release")
+}
+
+/// The same for an index, under its own namespace
+pub fn verify_index(message: &[u8], signature: &Path, signers: &Path) -> Result<Newest> {
+    verified(message, signature, signers, INDEX_NAMESPACE)?;
+    serde_json::from_slice(message).context("a signed file that is not an index")
+}
+
+fn verified(message: &[u8], signature: &Path, signers: &Path, namespace: &str) -> Result<()> {
     let mut child = Command::new("ssh-keygen")
-        .args(["-Y", "verify", "-I", SIGNER, "-n", NAMESPACE])
+        .args(["-Y", "verify", "-I", SIGNER, "-n", namespace])
         .arg("-f")
         .arg(signers)
         .arg("-s")
@@ -59,13 +135,80 @@ pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Releas
     if !child.wait()?.success() {
         bail!("not signed by a release key");
     }
-    serde_json::from_slice(message).context("a signed file that is not a release")
+    Ok(())
+}
+
+/// Where a source's newest release is, and its counter when an index said
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub base: String,
+    pub counter: Option<u64>,
+}
+
+/// Find where `source` keeps its newest release. `get` downloads a URL to a
+/// file; `kept` is the release this box keeps: an index naming an older one
+/// is refused, never followed back
+pub fn locate(
+    source: &str,
+    kept: Option<u64>,
+    get: impl Fn(&str, &Path) -> Result<()>,
+    work: &Path,
+    signers: &Path,
+) -> Result<Place> {
+    if !indexed(source) {
+        return Ok(Place {
+            base: source.into(),
+            counter: None,
+        });
+    }
+    let message = work.join("index.json");
+    let signature = work.join("index.json.sig");
+    let url = index_url(source);
+    let got = get(&url, &message).and_then(|()| get(&format!("{url}.sig"), &signature));
+    if let Err(why) = got {
+        // until every box reads the index (docs/internal/releases.md)
+        println!("{source}: no index ({why:#}); trying the release marked latest");
+        return Ok(Place {
+            base: latest(source),
+            counter: None,
+        });
+    }
+    let newest = verify_index(&fs::read(&message)?, &signature, signers)?;
+    newest.check(source)?;
+    if let Some(kept) = kept.filter(|k| newest.counter < *k) {
+        bail!(
+            "the index names release {}, older than {kept} which this box keeps: refused",
+            newest.counter
+        );
+    }
+    Ok(Place {
+        base: newest.base,
+        counter: Some(newest.counter),
+    })
+}
+
+/// The release at `place`, signed, and the one the index named
+pub fn fetch_at(
+    place: &Place,
+    get: impl Fn(&str, &Path) -> Result<()>,
+    work: &Path,
+    signers: &Path,
+) -> Result<Release> {
+    let message = work.join("fetched.json");
+    let signature = work.join("fetched.json.sig");
+    get(&format!("{}/release.json", place.base), &message)?;
+    get(&format!("{}/release.json.sig", place.base), &signature)?;
+    let release = verify(&fs::read(&message)?, &signature, signers)?;
+    if place.counter.is_some_and(|c| c != release.counter) {
+        bail!("the index and the release it names disagree");
+    }
+    Ok(release)
 }
 
 /// The line `ssh-keygen -Y verify` wants for each public key
 pub fn allowed_signers(keys: &[String]) -> String {
     keys.iter()
-        .map(|k| format!("{SIGNER} namespaces=\"{NAMESPACE}\" {k}\n"))
+        .map(|k| format!("{SIGNER} namespaces=\"{NAMESPACE},{INDEX_NAMESPACE}\" {k}\n"))
         .collect()
 }
 
@@ -153,7 +296,229 @@ mod tests {
         let out = allowed_signers(&["ssh-ed25519 AAAA one".into()]);
         assert_eq!(
             out,
-            "admin namespaces=\"commonty-release\" ssh-ed25519 AAAA one\n"
+            "admin namespaces=\"commonty-release,commonty-release-index\" ssh-ed25519 AAAA one\n"
+        );
+    }
+
+    #[test]
+    fn an_index_names_a_release_where_its_source_keeps_it() {
+        let source = "https://github.com/o/r/releases";
+        assert!(indexed(source));
+        assert!(!indexed("http://192.168.1.250"));
+        assert!(!indexed(&latest(source)));
+        assert_eq!(
+            index_url(source),
+            "https://github.com/o/r/releases/download/index/os.json"
+        );
+        let n = Newest::os(source, 7);
+        assert_eq!(n.tag, "v0.7");
+        assert_eq!(n.base, "https://github.com/o/r/releases/download/v0.7");
+        n.check(source).unwrap();
+        for bad in [
+            Newest {
+                base: "https://evil.example/v0.7".into(),
+                ..n.clone()
+            },
+            Newest {
+                base: "https://github.com/o/other/releases/download/v0.7".into(),
+                ..n.clone()
+            },
+            Newest {
+                tag: "v0.8".into(),
+                ..n.clone()
+            },
+            Newest {
+                tag: "app-v0.7".into(),
+                base: base(source, "app-v0.7"),
+                ..n.clone()
+            },
+            Newest {
+                kind: "app".into(),
+                ..n.clone()
+            },
+        ] {
+            assert!(bad.check(source).is_err(), "{bad:?}");
+        }
+        assert!(n.check("https://github.com/o/other/releases").is_err());
+        // a release is not an index, nor the other way round
+        assert!(serde_json::from_str::<Newest>(
+            r#"{"counter":7,"rev":"x","created":1,"boxes":{}}"#
+        )
+        .is_err());
+        let extra = r#"{"kind":"os","counter":7,"tag":"v0.7","base":"b","more":1}"#;
+        assert!(serde_json::from_str::<Newest>(extra).is_err());
+    }
+
+    /// A key, its signers file, and somewhere to work, in a folder of the test's own
+    struct Keys {
+        dir: std::path::PathBuf,
+    }
+
+    impl Keys {
+        fn new(test: &str) -> Keys {
+            let dir = std::env::temp_dir().join(format!("commonty-{}-{test}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            for name in ["key", "stranger"] {
+                let _ = fs::remove_file(dir.join(name));
+                let _ = fs::remove_file(dir.join(format!("{name}.pub")));
+                let made = Command::new("ssh-keygen")
+                    .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                    .arg(dir.join(name))
+                    .status()
+                    .unwrap();
+                assert!(made.success());
+            }
+            let public = fs::read_to_string(dir.join("key.pub")).unwrap();
+            fs::write(
+                dir.join("signers"),
+                allowed_signers(&[public.trim().into()]),
+            )
+            .unwrap();
+            Keys { dir }
+        }
+
+        fn sign(&self, key: &str, namespace: &str, message: &[u8]) -> Vec<u8> {
+            let file = self.dir.join("to-sign");
+            fs::write(&file, message).unwrap();
+            let _ = fs::remove_file(self.dir.join("to-sign.sig"));
+            let signed = Command::new("ssh-keygen")
+                .args(["-q", "-Y", "sign", "-n", namespace, "-f"])
+                .arg(self.dir.join(key))
+                .arg(&file)
+                .status()
+                .unwrap();
+            assert!(signed.success());
+            fs::read(self.dir.join("to-sign.sig")).unwrap()
+        }
+    }
+
+    impl Drop for Keys {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    type Served = std::collections::HashMap<String, Vec<u8>>;
+
+    fn serve(files: &Served) -> impl Fn(&str, &Path) -> Result<()> + '_ {
+        move |url, to| {
+            let body = files.get(url).with_context(|| format!("404 {url}"))?;
+            fs::write(to, body)?;
+            Ok(())
+        }
+    }
+
+    const SOURCE: &str = "https://github.com/o/r/releases";
+
+    fn release(counter: u64) -> Vec<u8> {
+        serde_json::to_vec(&Release {
+            counter,
+            rev: "r".into(),
+            created: 1,
+            boxes: BTreeMap::new(),
+        })
+        .unwrap()
+    }
+
+    fn published(
+        k: &Keys,
+        index: &Newest,
+        index_key: &str,
+        namespace: &str,
+        counter: u64,
+    ) -> Served {
+        let index_json = serde_json::to_vec(index).unwrap();
+        let mut files = Served::new();
+        files.insert(index_url(SOURCE), index_json.clone());
+        files.insert(
+            format!("{}.sig", index_url(SOURCE)),
+            k.sign(index_key, namespace, &index_json),
+        );
+        let base = base(SOURCE, &tag(counter));
+        files.insert(format!("{base}/release.json"), release(counter));
+        files.insert(
+            format!("{base}/release.json.sig"),
+            k.sign("key", NAMESPACE, &release(counter)),
+        );
+        files
+    }
+
+    #[test]
+    fn the_index_leads_to_its_release_and_nowhere_else() {
+        let k = Keys::new("index");
+        let signers = k.dir.join("signers");
+        let at = |files: &Served, kept| locate(SOURCE, kept, serve(files), &k.dir, &signers);
+
+        let files = published(&k, &Newest::os(SOURCE, 7), "key", INDEX_NAMESPACE, 7);
+        let place = at(&files, Some(6)).unwrap();
+        assert_eq!(
+            place,
+            Place {
+                base: base(SOURCE, "v0.7"),
+                counter: Some(7)
+            }
+        );
+        assert_eq!(
+            fetch_at(&place, serve(&files), &k.dir, &signers)
+                .unwrap()
+                .counter,
+            7
+        );
+        // the same release is no rollback; the box's own plan says it is not new
+        assert!(at(&files, Some(7)).is_ok());
+
+        let older = at(&files, Some(8)).unwrap_err().to_string();
+        assert!(older.contains("older than 8"), "{older}");
+
+        let stranger = published(&k, &Newest::os(SOURCE, 7), "stranger", INDEX_NAMESPACE, 7);
+        assert!(at(&stranger, None).is_err());
+        // a signature made for a release is not one of an index
+        let wrong_kind = published(&k, &Newest::os(SOURCE, 7), "key", NAMESPACE, 7);
+        assert!(at(&wrong_kind, None).is_err());
+
+        let elsewhere = Newest {
+            base: "https://evil.example/v0.7".into(),
+            ..Newest::os(SOURCE, 7)
+        };
+        assert!(at(&published(&k, &elsewhere, "key", INDEX_NAMESPACE, 7), None).is_err());
+
+        // an index that names 9 where release 7 is
+        let mut mixed = published(&k, &Newest::os(SOURCE, 9), "key", INDEX_NAMESPACE, 7);
+        let at9 = base(SOURCE, "v0.9");
+        for name in ["release.json", "release.json.sig"] {
+            let moved = mixed[&format!("{}/{name}", base(SOURCE, "v0.7"))].clone();
+            mixed.insert(format!("{at9}/{name}"), moved);
+        }
+        let place = at(&mixed, None).unwrap();
+        let disagree = fetch_at(&place, serve(&mixed), &k.dir, &signers).unwrap_err();
+        assert!(disagree.to_string().contains("disagree"), "{disagree}");
+    }
+
+    #[test]
+    fn without_an_index_the_release_marked_latest_and_flat_sources_as_before() {
+        let k = Keys::new("no-index");
+        let signers = k.dir.join("signers");
+        let none = Served::new();
+        assert_eq!(
+            locate(SOURCE, Some(3), serve(&none), &k.dir, &signers).unwrap(),
+            Place {
+                base: latest(SOURCE),
+                counter: None
+            }
+        );
+        assert_eq!(
+            locate(
+                "http://192.168.1.250",
+                Some(3),
+                serve(&none),
+                &k.dir,
+                &signers
+            )
+            .unwrap(),
+            Place {
+                base: "http://192.168.1.250".into(),
+                counter: None
+            }
         );
     }
 }
