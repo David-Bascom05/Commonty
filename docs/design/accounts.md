@@ -47,8 +47,14 @@ about them. Git (git.md) and storage (storage.md) build on it.
   of 10^12 guesses (zxcvbn), and not be on a common or leaked password list
   shipped with the app.
 - A recovery key, saved by the person.
-- Signing in happens once per device. The browser extension or the app holds
-  the device's key and signs in to every service; services do not ask again.
+- Signing in happens once a sitting, not once a service. The device's key is
+  in its secure hardware and works only after Face ID, a fingerprint, Windows
+  Hello or the device's PIN. One unlock, when the extension or app is opened,
+  signs in to every service.
+- It locks again when the browser or app closes, when the computer or phone
+  locks, and after 30 minutes idle (changeable per device).
+- Some actions ask again even while unlocked: revoking a device, deleting for
+  good, changing passkeys, and sharing private data with someone new.
 - Keys are only unlocked by code installed on the device: the extension or
   the app (git.md, Public and private).
 
@@ -116,4 +122,4 @@ Nobody should be able to put an account, a box and a place together.
 
 - Joining by bringing a box.
 - Going above the storage limit.
-- How long sign-in lasts on a device, organisations, deleting an account.
+- Organisations, deleting an account.
