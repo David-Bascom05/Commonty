@@ -24,6 +24,9 @@ What a device shows for a path is computed from the set:
 * `concurrent_saves_both_shown`: two devices that save the same path without seeing each other's
   save: after sync both versions are heads, one main and the other a conflict.
 * `main_exists`, `main_unique`: every path with a version has exactly one main version.
+* `save_is_main`: a version just saved is its path's only head.
+* `converge2`, `keep_both_unless_purged`: the same with deletes for good, as a second grow-only
+  set of purged ids.
 -/
 
 open Finset
@@ -381,5 +384,81 @@ theorem save_parentsOK (s : Idx) (dev seq : ℕ) (p : String) (time : ℕ) (dele
     have : x.clock ≤ maxClock s := Finset.le_sup (f := Version.clock) hxs.1
     omega
   · exact hok a ha b hb hpar
+
+/-! ### Deleting for good
+
+A deliberate, confirmed delete cannot be "remove the version from my index": the next merge
+with a device that still has it brings it back (`local_removal_resurrected`). It is a second
+grow-only set, of purged version ids, merged by union like the first; a device shows only
+versions not purged. The pair is still a join-semilattice, devices still converge, and every
+version not deliberately purged is still shown.
+-/
+
+/-- Removing a version from one device's index is undone by the next merge with a device that
+still has it. -/
+theorem local_removal_resurrected (s : Idx) (v : Version) (hv : v ∈ s) :
+    v ∈ merge (s.erase v) s := mem_union_right _ hv
+
+structure Idx2 where
+  versions : Idx
+  purged : Finset VersionId
+
+def merge2 (a b : Idx2) : Idx2 := ⟨a.versions ∪ b.versions, a.purged ∪ b.purged⟩
+
+theorem merge2_comm (a b : Idx2) : merge2 a b = merge2 b a := by
+  simp [merge2, Finset.union_comm]
+
+theorem merge2_assoc (a b c : Idx2) : merge2 (merge2 a b) c = merge2 a (merge2 b c) := by
+  simp [merge2, Finset.union_assoc]
+
+theorem merge2_idem (a : Idx2) : merge2 a a = a := by
+  simp [merge2]
+
+/-- What a device shows: the versions not purged. -/
+def visible (a : Idx2) : Idx := a.versions.filter fun v => v.id ∉ a.purged
+
+def applyAll2 (st : Idx2) (batches : List Idx2) : Idx2 := batches.foldl merge2 st
+
+theorem applyAll2_mem (st : Idx2) (batches : List Idx2) :
+    (∀ v, v ∈ (applyAll2 st batches).versions ↔ v ∈ st.versions ∨ ∃ b ∈ batches, v ∈ b.versions) ∧
+    (∀ i, i ∈ (applyAll2 st batches).purged ↔ i ∈ st.purged ∨ ∃ b ∈ batches, i ∈ b.purged) := by
+  induction batches generalizing st with
+  | nil => simp [applyAll2]
+  | cons b bs ih =>
+      simp only [applyAll2, List.foldl_cons] at ih ⊢
+      obtain ⟨h1, h2⟩ := ih (merge2 st b)
+      refine ⟨fun v => ?_, fun i => ?_⟩
+      · rw [h1]; simp only [merge2, mem_union, List.mem_cons, exists_eq_or_imp]; tauto
+      · rw [h2]; simp only [merge2, mem_union, List.mem_cons, exists_eq_or_imp]; tauto
+
+/-- Devices that received the same batches, in any order and with repeats, agree. -/
+theorem converge2 (st : Idx2) (l₁ l₂ : List Idx2) (hsame : ∀ b, b ∈ l₁ ↔ b ∈ l₂) :
+    applyAll2 st l₁ = applyAll2 st l₂ := by
+  obtain ⟨a1, a2⟩ := applyAll2_mem st l₁
+  obtain ⟨b1, b2⟩ := applyAll2_mem st l₂
+  cases h₁ : applyAll2 st l₁ with
+  | mk v₁ p₁ =>
+  cases h₂ : applyAll2 st l₂ with
+  | mk v₂ p₂ =>
+    rw [h₁] at a1 a2; rw [h₂] at b1 b2
+    simp only [Idx2.mk.injEq]
+    constructor
+    · ext v; rw [a1, b1]; simp only [hsame]
+    · ext i; rw [a2, b2]; simp only [hsame]
+
+/-- Every version received and not deliberately purged is visible, so shown as main, conflict
+or history in the view of the visible set. -/
+theorem keep_both_unless_purged (st : Idx2) (batches : List Idx2) (v : Version)
+    (hv : v ∈ st.versions ∨ ∃ b ∈ batches, v ∈ b.versions)
+    (hp : v.id ∉ st.purged ∧ ∀ b ∈ batches, v.id ∉ b.purged) :
+    v ∈ visible (applyAll2 st batches) ∧ Shown (visible (applyAll2 st batches)) v := by
+  obtain ⟨h1, h2⟩ := applyAll2_mem st batches
+  have hmem : v ∈ visible (applyAll2 st batches) := by
+    simp only [visible, mem_filter]
+    refine ⟨(h1 v).mpr hv, fun hpur => ?_⟩
+    rcases (h2 v.id).mp hpur with h | ⟨b, hb, h⟩
+    · exact hp.1 h
+    · exact hp.2 b hb h
+  exact ⟨hmem, shown_of_mem _ v hmem⟩
 
 end Storage.Index

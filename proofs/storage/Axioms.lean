@@ -55,3 +55,6 @@ import Storage
 #print axioms Storage.RepairCleanup.step_preserves_live
 #print axioms Storage.RepairCleanup.unchecked_cleanup_loses_piece
 #print axioms Storage.RepairCleanup.unchecked_run_reachable
+#print axioms Storage.Index.converge2
+#print axioms Storage.Index.keep_both_unless_purged
+#print axioms Storage.Index.merge2_assoc
