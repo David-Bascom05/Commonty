@@ -52,13 +52,16 @@
 - Device approval: each device has its own key (`device-key`, 0600), also
   sealed in the catalog under a key derived from the master key, so the
   recovery key recovers every device key (`recover_device_key`). A new device
-  posts a request on one box and shows a code, a hash of its public key; a
-  device already set up approves the code, and the master key reaches the new
-  device in a libsodium sealed box (`crypto_box`) to that key. Both show the
-  owner fingerprint: a box that swaps in another owner's answer is caught by
-  comparing them. The code is 48 bits: a box that wanted to answer for a key
-  of its own would need a key whose hash matches it, about 2^48 tries per
-  request. Longer codes cost the user typing.
+  makes a 128-bit one-time secret and shows it as a code (27 characters of
+  Crockford base32 with a check character), which the approver types in full.
+  The box only sees a lookup tag and MACs derived from the secret: the request
+  is MACed (the approver refuses a request whose key a box changed), and the
+  answer, the master key in a libsodium sealed box (`crypto_box`) to the new
+  device's key, is MACed over that key, the device id, the 128-bit owner
+  fingerprint and the sealed bytes. The new device checks the MAC, then that
+  the master key matches the fingerprint, before writing anything; a box that
+  seals a master key of its own is refused (security review, 2026-12-03).
+  Both devices still show the owner fingerprint.
 - `devices retire`: cleanup stops waiting for a retired device and its
   catalog is no longer taken in; whatever it never synced is lost.
 - Repacking: bundles whose live part is under half are repacked during

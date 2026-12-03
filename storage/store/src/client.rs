@@ -425,9 +425,14 @@ impl Client {
         Ok(d)
     }
 
-    // the owner's other devices: approve a new one, the master key sealed to its key
+    // The owner's other devices: approve a new one. The code the new device
+    // shows holds a one-time secret the box never sees. It finds the request
+    // (by a tag), proves the request's key is the new device's (a MAC), and
+    // authenticates the answer: the master key sealed to that key, bound to
+    // the device and the owner fingerprint.
     pub fn approve(&mut self, code: &str) -> Result<(String, String), Error> {
-        let want = clean_code(code);
+        let secret = parse_join_code(code)?;
+        let tag = join_key(&secret, JOIN_TAG);
         for store in self.stores.values() {
             for name in store.list("join/").unwrap_or_default() {
                 if name.ends_with(".answer") {
@@ -439,21 +444,31 @@ impl Client {
                 let Ok(req) = JoinRequest::decode(&bytes) else {
                     continue;
                 };
-                if join_code(&req.public) != want {
+                if req.tag != tag[..16] {
                     continue;
+                }
+                if !req.mac_ok(&secret) {
+                    return Err(Error::Tampered(
+                        "the join request was changed on its way: approve nothing, ask again",
+                    ));
                 }
                 let mut payload = self.keys.master().to_vec();
                 payload.extend_from_slice(&req.device.to_le_bytes());
-                let answer = crypto_box::PublicKey::from_bytes(req.public)
+                let sealed = crypto_box::PublicKey::from_bytes(req.public)
                     .seal(&mut crypto_box::aead::OsRng, &payload)
                     .map_err(|_| Error::Crypto)?;
+                let fp = self.keys.fingerprint_bytes();
+                let mac = answer_mac(&secret, &req, &fp, &sealed);
+                let mut answer = mac.to_vec();
+                answer.extend_from_slice(&fp);
+                answer.extend_from_slice(&sealed);
                 store.put(&format!("join/{:016x}.answer", req.device), &answer)?;
                 self.cat.devices.insert(req.device, req.name.clone());
                 self.save()?;
                 return Ok((req.name, self.keys.fingerprint()));
             }
         }
-        Err(Error::NotFound(format!("a request with code {code}")))
+        Err(Error::NotFound("a join request for that code".into()))
     }
 
     pub fn keys(&self) -> &Keys {
@@ -2292,65 +2307,111 @@ fn device_key_aad(device: u64) -> Vec<u8> {
     a
 }
 
-// the code a new device shows and the approving device types: a hash of the
-// new device's public key, so a box cannot swap in a key of its own
-pub fn join_code(public: &[u8; 32]) -> String {
-    let h = blake3::hash(public);
-    let mut out = String::new();
-    for (i, b) in h.as_bytes()[..6].iter().enumerate() {
-        if i == 3 {
-            out.push('-');
-        }
-        out.push_str(&format!("{b:02X}"));
-    }
-    out
+const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
+const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
+const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
+
+fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
+    blake3::derive_key(context, secret)
 }
 
-fn clean_code(code: &str) -> String {
-    let c: String = code
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .collect::<String>()
-        .to_uppercase();
-    if c.len() == 12 {
-        format!("{}-{}", &c[..6], &c[6..])
-    } else {
-        c
-    }
+// The code a new device shows and the approving device types in full: a
+// 128-bit one-time secret and one check byte, in Crockford base32 groups.
+pub fn join_code(secret: &[u8; 16]) -> String {
+    let mut b = secret.to_vec();
+    b.push(blake3::hash(secret).as_bytes()[0]);
+    crate::keys::grouped(&crate::keys::base32(&b))
 }
 
-// what a new device posts on a box, asking to join
+pub fn parse_join_code(code: &str) -> Result<[u8; 16], Error> {
+    let clean: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let bytes = crate::keys::unbase32(&clean)
+        .ok_or_else(|| Error::Refused("that code has a letter it cannot have".into()))?;
+    if bytes.len() != 17 {
+        return Err(Error::Refused(
+            "that code is the wrong length: type all of it".into(),
+        ));
+    }
+    let mut secret = [0u8; 16];
+    secret.copy_from_slice(&bytes[..16]);
+    if blake3::hash(&secret).as_bytes()[0] != bytes[16] {
+        return Err(Error::Refused("that code has a typo".into()));
+    }
+    Ok(secret)
+}
+
+// What a new device posts on a box, asking to join. The box sees the key, the
+// name and a tag, never the secret, and cannot change them unnoticed.
 pub struct JoinRequest {
     pub device: u64,
     pub name: String,
     pub public: [u8; 32],
+    pub tag: [u8; 16],
+    pub mac: [u8; 32],
 }
 
 impl JoinRequest {
+    fn mac_for(secret: &[u8; 16], device: u64, name: &str, public: &[u8; 32]) -> [u8; 32] {
+        let mut w = Writer::default();
+        w.u64(device);
+        w.str(name);
+        w.raw(public);
+        *blake3::keyed_hash(&join_key(secret, JOIN_REQUEST), &w.buf).as_bytes()
+    }
+
+    fn mac_ok(&self, secret: &[u8; 16]) -> bool {
+        // compared as BLAKE3 outputs: Hash's == is constant-time
+        blake3::Hash::from(JoinRequest::mac_for(
+            secret,
+            self.device,
+            &self.name,
+            &self.public,
+        )) == blake3::Hash::from(self.mac)
+    }
+
     fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"CTYJOIN1");
+        w.raw(b"CTYJOIN2");
         w.u64(self.device);
         w.str(&self.name);
         w.raw(&self.public);
+        w.raw(&self.tag);
+        w.raw(&self.mac);
         w.buf
     }
 
     fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
         let mut r = crate::codec::Reader::new(b);
-        if r.raw(8)? != b"CTYJOIN1" {
+        if r.raw(8)? != b"CTYJOIN2" {
             return Err(Error::Corrupt("join request"));
         }
         Ok(JoinRequest {
             device: r.u64()?,
             name: r.string()?,
             public: r.hash()?,
+            tag: r
+                .raw(16)?
+                .try_into()
+                .map_err(|_| Error::Corrupt("join tag"))?,
+            mac: r.hash()?,
         })
     }
 }
 
+// binds the answer to the new device's key, its id, the owner fingerprint
+// and the sealed master key itself
+fn answer_mac(secret: &[u8; 16], req: &JoinRequest, fp: &[u8; 16], sealed: &[u8]) -> [u8; 32] {
+    let mut w = Writer::default();
+    w.raw(&req.public);
+    w.u64(req.device);
+    w.raw(fp);
+    w.bytes(sealed);
+    *blake3::keyed_hash(&join_key(secret, JOIN_ANSWER), &w.buf).as_bytes()
+}
+
 // The new device's half of joining, before it has the master key: a device
-// key of its own, a request on one box, and later the answer from it.
+// key of its own, a one-time secret, a request on one box. Returns the code to
+// type on a device already set up.
 pub fn request_join(
     dir: &Path,
     name: &str,
@@ -2364,14 +2425,21 @@ pub fn request_join(
         )));
     }
     private_dir(dir)?;
-    let secret: [u8; 32] = random_bytes()?;
-    atomic_write(dir, "device-key", &secret, None)?;
+    let device_secret: [u8; 32] = random_bytes()?;
+    let secret: [u8; 16] = random_bytes()?;
+    atomic_write(dir, "device-key", &device_secret, None)?;
+    let device = u64::from_le_bytes(random_bytes::<8>()?);
+    let public = crypto_box::SecretKey::from_bytes(device_secret)
+        .public_key()
+        .to_bytes();
+    let mut tag = [0u8; 16];
+    tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
     let req = JoinRequest {
-        device: u64::from_le_bytes(random_bytes::<8>()?),
+        device,
         name: name.to_string(),
-        public: crypto_box::SecretKey::from_bytes(secret)
-            .public_key()
-            .to_bytes(),
+        public,
+        tag,
+        mac: JoinRequest::mac_for(&secret, device, name, &public),
     };
     let mut w = Writer::default();
     w.u64(req.device);
@@ -2381,14 +2449,16 @@ pub fn request_join(
     w.str(&boxrec.region);
     w.str(&boxrec.home);
     w.str(&boxrec.name);
+    w.raw(&secret);
     atomic_write(dir, "joining", &w.buf, None)?;
     store.put(&format!("join/{:016x}", req.device), &req.encode())?;
-    Ok(join_code(&req.public))
+    Ok(join_code(&secret))
 }
 
-// Once approved: the master key from the answer, opened with this device's
-// key; the device set up as the owner's, and synced. The fingerprint returned
-// should match the one the approving device showed.
+// Once approved: the answer checked against the one-time secret before
+// anything is written, then the master key opened with this device's key,
+// the device set up as the owner's, and synced. The fingerprint returned
+// matches the one the approving device showed.
 pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
@@ -2401,16 +2471,45 @@ pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, St
         home: r.string()?,
         name: r.string()?,
     };
-    let secret: [u8; 32] = fs::read(dir.join("device-key"))?
+    let secret: [u8; 16] = r
+        .raw(16)?
+        .try_into()
+        .map_err(|_| Error::Corrupt("join secret"))?;
+    let device_secret: [u8; 32] = fs::read(dir.join("device-key"))?
         .try_into()
         .map_err(|_| Error::Corrupt("device key"))?;
+    let public = crypto_box::SecretKey::from_bytes(device_secret)
+        .public_key()
+        .to_bytes();
     let answer = store
         .get(&format!("join/{device:016x}.answer"))
         .map_err(|_| {
             Error::Refused("not approved yet: approve the code on a device that is set up".into())
         })?;
-    let payload = crypto_box::SecretKey::from_bytes(secret)
-        .unseal(&answer)
+    if answer.len() < 48 {
+        return Err(Error::Tampered("the approval is cut short"));
+    }
+    let mac: [u8; 32] = answer[..32]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join answer"))?;
+    let fp: [u8; 16] = answer[32..48]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join answer"))?;
+    let sealed = &answer[48..];
+    let req = JoinRequest {
+        device,
+        name: name.clone(),
+        public,
+        tag: [0; 16],
+        mac: [0; 32],
+    };
+    if blake3::Hash::from(answer_mac(&secret, &req, &fp, sealed)) != blake3::Hash::from(mac) {
+        return Err(Error::Tampered(
+            "the approval did not come from a device that saw this code: refused",
+        ));
+    }
+    let payload = crypto_box::SecretKey::from_bytes(device_secret)
+        .unseal(sealed)
         .map_err(|_| Error::Tampered("the approval does not open with this device's key"))?;
     if payload.len() != 40 || payload[32..] != device.to_le_bytes() {
         return Err(Error::Tampered("the approval names another device"));
@@ -2418,6 +2517,11 @@ pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, St
     let mut master = [0u8; 32];
     master.copy_from_slice(&payload[..32]);
     let keys = Keys::from_master(master);
+    if keys.fingerprint_bytes() != fp {
+        return Err(Error::Tampered(
+            "the master key does not match the approver's fingerprint",
+        ));
+    }
     atomic_write(dir, "key", keys.master(), None)?;
     let mut cat = Catalog {
         device,
@@ -2426,7 +2530,7 @@ pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, St
     };
     cat.devices.insert(device, name);
     let mut c = Client::bare(dir, keys, cat);
-    c.register_device_key(&secret)?;
+    c.register_device_key(&device_secret)?;
     c.register(
         boxrec.place,
         &boxrec.path,

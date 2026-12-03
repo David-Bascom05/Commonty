@@ -129,9 +129,98 @@ fn an_approval_swapped_by_a_box_is_refused() {
         .into_iter()
         .find(|n| n.ends_with(".answer"))
         .unwrap();
-    bs[0].put(&answer, &data(72, 9)).unwrap();
+    bs[0].put(&answer, &data(120, 9)).unwrap();
     assert!(finish_join(&phone_dir, bs[0].clone()).is_err());
     assert!(!phone_dir.join("key").exists());
+}
+
+// The attack the review found: the box reads the new device's public key from
+// the request and seals a master key of its own to it. The answer opens with
+// the device's key, but its MAC needs the code's secret, which the box never saw.
+#[test]
+fn a_box_cannot_answer_with_its_own_master_key() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let phone_dir = dir.path().join("phone");
+    let _code = request_join(&phone_dir, "phone", bs[0].clone(), &rec(0)).unwrap();
+    let req_name = bs[0].list("join/").unwrap().pop().unwrap();
+    let req = bs[0].get(&req_name).unwrap();
+    // the request's layout is public: magic, device id, name, then the key
+    let device = u64::from_le_bytes(req[8..16].try_into().unwrap());
+    let name_len = u64::from_le_bytes(req[16..24].try_into().unwrap()) as usize;
+    let public: [u8; 32] = req[24 + name_len..56 + name_len].try_into().unwrap();
+    let evil = Keys::generate().unwrap();
+    let mut payload = evil.master().to_vec();
+    payload.extend_from_slice(&device.to_le_bytes());
+    let sealed = crypto_box::PublicKey::from_bytes(public)
+        .seal(&mut crypto_box::aead::OsRng, &payload)
+        .unwrap();
+    for mac in [[0u8; 32], *blake3::hash(&sealed).as_bytes()] {
+        let mut answer = mac.to_vec();
+        answer.extend_from_slice(&evil.fingerprint_bytes());
+        answer.extend_from_slice(&sealed);
+        bs[0].put(&format!("{req_name}.answer"), &answer).unwrap();
+        let err = finish_join(&phone_dir, bs[0].clone())
+            .err()
+            .expect("an attacker's master key was taken");
+        assert!(err.to_string().contains("refused"), "{err}");
+        assert!(!phone_dir.join("key").exists());
+    }
+}
+
+// a box that swaps the request's key for its own gets nothing sealed to it
+#[test]
+fn a_request_changed_by_a_box_is_not_approved() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let phone_dir = dir.path().join("phone");
+    let code = request_join(&phone_dir, "phone", bs[0].clone(), &rec(0)).unwrap();
+    let req_name = bs[0].list("join/").unwrap().pop().unwrap();
+    let mut req = bs[0].get(&req_name).unwrap();
+    let name_len = u64::from_le_bytes(req[16..24].try_into().unwrap()) as usize;
+    req[24 + name_len] ^= 1;
+    bs[0].put(&req_name, &req).unwrap();
+    assert!(a.approve(&code).is_err());
+    assert!(!bs[0]
+        .list("join/")
+        .unwrap()
+        .iter()
+        .any(|n| n.ends_with(".answer")));
+}
+
+#[test]
+fn a_mistyped_code_approves_nothing() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let phone_dir = dir.path().join("phone");
+    let code = request_join(&phone_dir, "phone", bs[0].clone(), &rec(0)).unwrap();
+    // at least 128 bits: 17 bytes of base32 with the dashes
+    assert!(
+        code.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 26,
+        "{code}"
+    );
+    let mut typo: Vec<char> = code.chars().collect();
+    let at = typo.iter().position(|c| c.is_ascii_alphanumeric()).unwrap() + 2;
+    typo[at] = if typo[at] == 'A' { 'B' } else { 'A' };
+    let typo: String = typo.into_iter().collect();
+    assert!(a.approve(&typo).is_err());
+    let short: String = code.chars().take(code.len() - 5).collect();
+    assert!(a.approve(&short).is_err());
+    assert!(!bs[0]
+        .list("join/")
+        .unwrap()
+        .iter()
+        .any(|n| n.ends_with(".answer")));
+    // the fingerprint both sides compare is at least 128 bits too
+    let fp = a.keys().fingerprint();
+    assert!(
+        fp.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 26,
+        "{fp}"
+    );
+    a.approve(&code).unwrap();
+    assert!(finish_join(&phone_dir, bs[0].clone()).is_ok());
 }
 
 // 2: retiring a device that is gone lets cleanup go on
