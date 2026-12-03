@@ -121,6 +121,30 @@ pub fn may_remove(actor: Role, s: &Settings) -> bool {
     }
 }
 
+pub fn rank(r: Role) -> u8 {
+    match r {
+        Role::Owner => 3,
+        Role::Admin => 2,
+        Role::Member => 1,
+        Role::Guest => 0,
+    }
+}
+
+// Giving `target` (now `current`) the role `new`: only an owner makes, unmakes or
+// hands over ownership, and nobody raises their own role.
+pub fn may_assign(actor: Role, current: Role, new: Role, itself: bool) -> bool {
+    if is_owner(new) && !is_owner(actor) {
+        return false;
+    }
+    if is_owner(current) && !is_owner(actor) {
+        return false;
+    }
+    if itself && rank(new) > rank(current) {
+        return false;
+    }
+    true
+}
+
 // what a role may do, before looking at the members involved
 pub fn may(actor: Role, op: &Op, s: &Settings) -> bool {
     match op {
@@ -223,6 +247,9 @@ pub fn act(o: &mut Org, actor: &Key, op: &Op) -> Result<(), Refused> {
             if !matches!(member_of(&o.members, k), None) {
                 return Err(Refused::AlreadyMember);
             }
+            if is_owner(*r) && !is_owner(role) {
+                return Err(Refused::NotAllowed);
+            }
             o.members.push(Member { key: *k, role: *r });
             Ok(())
         }
@@ -231,6 +258,9 @@ pub fn act(o: &mut Org, actor: &Key, op: &Op) -> Result<(), Refused> {
                 Some(t) => t,
                 None => return Err(Refused::NotMember),
             };
+            if !may_assign(role, o.members[t].role, *r, same_key(k, actor)) {
+                return Err(Refused::NotAllowed);
+            }
             if !is_owner(*r) && last_owner(&o.members, t) {
                 return Err(Refused::LastOwner);
             }
@@ -242,6 +272,10 @@ pub fn act(o: &mut Org, actor: &Key, op: &Op) -> Result<(), Refused> {
                 Some(t) => t,
                 None => return Err(Refused::NotMember),
             };
+            // only an owner removes an owner
+            if is_owner(o.members[t].role) && !is_owner(role) {
+                return Err(Refused::NotAllowed);
+            }
             if last_owner(&o.members, t) {
                 return Err(Refused::LastOwner);
             }

@@ -1,7 +1,7 @@
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::{
-    act, family, keys_for, may, member_of, new_org, owners, things_leave, work, Op, Org, Refused,
-    Removers, Role, Settings, StorageMode,
+    act, family, keys_for, may, member_of, new_org, owners, rank, things_leave, work, Op, Org,
+    Refused, Removers, Role, Settings, StorageMode,
 };
 use proptest::prelude::*;
 
@@ -42,14 +42,40 @@ fn family_and_work_removal() {
             act(&mut o2, &owner, &Op::SetRole(owner, Role::Member)),
             Err(Refused::LastOwner)
         );
-        // admins change roles, owners included, but never delete
+        // admins change other roles and settings; only owners touch ownership
         let mut o3 = new_org(owner, settings);
         act(&mut o3, &owner, &Op::Add(admin, Role::Admin)).unwrap();
         act(&mut o3, &owner, &Op::Add(member, Role::Owner)).unwrap();
-        act(&mut o3, &admin, &Op::SetRole(member, Role::Guest)).unwrap();
+        let guest = key(4);
+        assert_eq!(
+            act(&mut o3, &admin, &Op::Add(guest, Role::Owner)),
+            Err(Refused::NotAllowed)
+        );
+        act(&mut o3, &admin, &Op::Add(guest, Role::Guest)).unwrap();
+        act(&mut o3, &admin, &Op::SetRole(guest, Role::Member)).unwrap();
+        assert_eq!(
+            act(&mut o3, &admin, &Op::SetRole(member, Role::Guest)),
+            Err(Refused::NotAllowed)
+        );
+        assert_eq!(
+            act(&mut o3, &admin, &Op::SetRole(admin, Role::Owner)),
+            Err(Refused::NotAllowed)
+        );
+        assert_eq!(
+            act(&mut o3, &admin, &Op::SetRole(guest, Role::Owner)),
+            Err(Refused::NotAllowed)
+        );
+        assert_eq!(
+            act(&mut o3, &admin, &Op::Remove(member)),
+            Err(Refused::NotAllowed)
+        );
+        // an owner hands ownership over, then steps down
+        act(&mut o3, &owner, &Op::SetRole(guest, Role::Owner)).unwrap();
+        act(&mut o3, &owner, &Op::SetRole(owner, Role::Member)).unwrap();
         act(&mut o3, &admin, &Op::Configure(work())).unwrap();
         assert_eq!(act(&mut o3, &admin, &Op::Delete), Err(Refused::NotAllowed));
-        assert_eq!(act(&mut o3, &owner, &Op::Delete), Ok(()));
+        assert_eq!(act(&mut o3, &owner, &Op::Delete), Err(Refused::NotAllowed));
+        assert_eq!(act(&mut o3, &guest, &Op::Delete), Ok(()));
     }
 }
 
@@ -98,7 +124,26 @@ proptest! {
             let role = member_of(&o.members, &actor).map(|i| o.members[i].role);
             let epoch = o.epoch;
             let was: Vec<Key> = o.members.iter().map(|m| m.key).collect();
+            let roles_before: Vec<(Key, Role)> = o.members.iter().map(|m| (m.key, m.role)).collect();
             let r = act(&mut o, &actor, op);
+            let role_after = |k: &Key| member_of(&o.members, k).map(|i| o.members[i].role);
+            if role != Some(Role::Owner) {
+                // a non-owner never makes an owner, nor demotes or removes one
+                for m in &o.members {
+                    if m.role == Role::Owner {
+                        prop_assert!(roles_before.contains(&(m.key, Role::Owner)));
+                    }
+                }
+                for (k, r0) in &roles_before {
+                    if *r0 == Role::Owner && *k != actor {
+                        prop_assert_eq!(role_after(k), Some(Role::Owner));
+                    }
+                }
+            }
+            // nobody raises their own role
+            if let (Some(r0), Some(r1)) = (role, role_after(&actor)) {
+                prop_assert!(rank(r1) <= rank(r0));
+            }
             if r.is_err() {
                 prop_assert_eq!(view(&o), before.clone());
             }
