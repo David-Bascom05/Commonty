@@ -1,12 +1,17 @@
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::{
-    act, family, keys_for, may, member_of, new_org, owners, rank, things_leave, work, Op, Org,
-    Refused, Removers, Role, Settings, StorageMode,
+    act as act_at, active, family, has_active_owner, keys_for, may, member_of, new_org, owners,
+    rank, succeed, successor, things_leave, work, Member, Op, Org, Refused, Removers, Role,
+    Settings, StorageMode, ACTIVE_FOR,
 };
 use proptest::prelude::*;
 
 fn key(i: u8) -> Key {
     [i; 32]
+}
+
+fn act(o: &mut Org, actor: &Key, op: &Op) -> Result<(), Refused> {
+    act_at(o, actor, op, 0)
 }
 
 fn view(o: &Org) -> String {
@@ -29,7 +34,7 @@ fn presets() {
 fn family_and_work_removal() {
     let (owner, admin, member) = (key(1), key(2), key(3));
     for (settings, admin_removes) in [(family(), false), (work(), true)] {
-        let mut o = new_org(owner, settings);
+        let mut o = new_org(owner, settings, 0);
         act(&mut o, &owner, &Op::Add(admin, Role::Admin)).unwrap();
         act(&mut o, &owner, &Op::Add(member, Role::Member)).unwrap();
         let r = act(&mut o, &admin, &Op::Remove(member));
@@ -43,7 +48,7 @@ fn family_and_work_removal() {
             Err(Refused::LastOwner)
         );
         // admins change other roles and settings; only owners touch ownership
-        let mut o3 = new_org(owner, settings);
+        let mut o3 = new_org(owner, settings, 0);
         act(&mut o3, &owner, &Op::Add(admin, Role::Admin)).unwrap();
         act(&mut o3, &owner, &Op::Add(member, Role::Owner)).unwrap();
         let guest = key(4);
@@ -82,7 +87,7 @@ fn family_and_work_removal() {
 #[test]
 fn leaving_changes_the_keys() {
     let (owner, m) = (key(1), key(2));
-    let mut o = new_org(owner, family());
+    let mut o = new_org(owner, family(), 0);
     act(&mut o, &owner, &Op::Add(m, Role::Member)).unwrap();
     assert_eq!(keys_for(&o, &m), Some(0));
     act(&mut o, &m, &Op::Leave).unwrap();
@@ -115,7 +120,7 @@ proptest! {
 
     #[test]
     fn roles_hold(start in settings(), steps in prop::collection::vec((0u8..6, op()), 1..50)) {
-        let mut o = new_org(key(0), start);
+        let mut o = new_org(key(0), start, 0);
         // keys that left, and the epoch they left at
         let mut gone: Vec<(Key, u64)> = vec![];
         for (who, op) in &steps {
@@ -181,6 +186,102 @@ proptest! {
                 }
             }
             gone.retain(|(k, _)| member_of(&o.members, k).is_none());
+        }
+    }
+}
+
+fn member(i: u8, role: Role, since: u64) -> Member {
+    Member {
+        key: key(i),
+        role,
+        since,
+    }
+}
+
+const YEAR: u64 = ACTIVE_FOR;
+
+#[test]
+fn succession() {
+    let now = 3 * YEAR;
+    let ms = vec![
+        member(0, Role::Owner, 0),
+        member(1, Role::Member, 5),
+        member(2, Role::Admin, 20),
+        member(3, Role::Admin, 10),
+        member(4, Role::Guest, 1),
+    ];
+    // the owner was last seen two years ago; admin 3 is the oldest active admin
+    let seen = vec![YEAR, now, now, now - 10, now];
+    assert_eq!(successor(&ms, &seen, now), Some(3));
+    // no active admin: the oldest active member; guests never
+    let seen = vec![YEAR, now, 0, 0, now];
+    assert_eq!(successor(&ms, &seen, now), Some(1));
+    let seen = vec![YEAR, 0, 0, 0, now];
+    assert_eq!(successor(&ms, &seen, now), None);
+    let mut o = Org {
+        members: ms.clone(),
+        epoch: 0,
+        settings: family(),
+    };
+    assert_eq!(succeed(&mut o, &seen, now), Err(Refused::NoSuccessor));
+    // an active owner: nothing passes
+    assert_eq!(
+        succeed(&mut o, &[now, now, now, now, now], now),
+        Err(Refused::NotAllowed)
+    );
+    assert_eq!(succeed(&mut o, &[YEAR, now, now, now, now], now), Ok(3));
+    assert_eq!(o.members[3].role, Role::Owner);
+    assert_eq!(o.members[0].role, Role::Member);
+    assert_eq!(owners(&o.members), 1);
+    // the new owner can hand it on
+    act_at(&mut o, &key(3), &Op::SetRole(key(1), Role::Owner), now).unwrap();
+}
+
+fn reference(ms: &[Member], seen: &[u64], now: u64) -> Option<usize> {
+    let pick = |want: Role| {
+        (0..ms.len())
+            .filter(|&i| {
+                ms[i].role == want && i < seen.len() && seen[i] as u128 + YEAR as u128 > now as u128
+            })
+            .min_by_key(|&i| (ms[i].since, i))
+    };
+    pick(Role::Admin).or_else(|| pick(Role::Member))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(3000))]
+
+    #[test]
+    fn successor_is_the_rule(
+        list in prop::collection::vec((role(), 0u64..6, 0u64..4), 0..10),
+        extra in 0usize..2,
+        now in 0u64..4,
+    ) {
+        let now = now * YEAR;
+        let ms: Vec<Member> = list.iter().enumerate().map(|(i, (r, s, _))| member(i as u8, *r, *s)).collect();
+        let mut seen: Vec<u64> = list.iter().map(|(_, _, t)| t * YEAR / 2).collect();
+        seen.truncate(seen.len().saturating_sub(extra));
+        let got = successor(&ms, &seen, now);
+        prop_assert_eq!(got, reference(&ms, &seen, now));
+        if let Some(i) = got {
+            prop_assert!(ms[i].role == Role::Admin || ms[i].role == Role::Member);
+            prop_assert!(active(seen[i], now));
+        }
+        let mut o = Org { members: ms.clone(), epoch: 0, settings: work() };
+        let before_active_owner = has_active_owner(&ms, &seen, now);
+        match succeed(&mut o, &seen, now) {
+            Ok(i) => {
+                prop_assert!(!before_active_owner);
+                prop_assert_eq!(Some(i), got);
+                for (j, m) in o.members.iter().enumerate() {
+                    prop_assert_eq!(m.role == Role::Owner, j == i);
+                }
+            }
+            Err(Refused::NotAllowed) => prop_assert!(before_active_owner),
+            Err(r) => {
+                prop_assert_eq!(r, Refused::NoSuccessor);
+                prop_assert!(got.is_none());
+            }
         }
     }
 }

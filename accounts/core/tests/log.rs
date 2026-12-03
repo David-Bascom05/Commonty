@@ -1,6 +1,6 @@
 use commonty_accounts_core::log::{
     apply, check, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
-    Refused, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
+    Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
 };
 use commonty_accounts_core::username::{valid, Name};
 use proptest::prelude::*;
@@ -213,6 +213,31 @@ fn limits_on_names_and_requests() {
 }
 
 #[test]
+fn heartbeats_are_daily() {
+    let mut s = new_names(OWNER);
+    apply(
+        &mut s,
+        &entry_at(OWNER, 1, Action::Claim(name("david")), 100),
+    )
+    .unwrap();
+    assert_eq!(s.accounts[0].seen, 100);
+    let hb = |seq, at| entry_at(OWNER, seq, Action::Heartbeat, at);
+    assert_eq!(
+        apply(&mut s, &hb(2, 100 + HEARTBEAT_GAP - 1)),
+        Err(Refused::TooSoon)
+    );
+    assert_eq!(apply(&mut s, &hb(2, 100 + HEARTBEAT_GAP)), Ok(()));
+    assert_eq!(s.accounts[0].seen, 100 + HEARTBEAT_GAP);
+    assert_eq!(
+        apply(
+            &mut s,
+            &entry_at(key(1), 1, Action::Heartbeat, 10 * HEARTBEAT_GAP)
+        ),
+        Err(Refused::NoAccount)
+    );
+}
+
+#[test]
 fn replay_rebuilds_and_rejects_a_bad_log() {
     let log = vec![
         entry(OWNER, 1, Action::Claim(name("david"))),
@@ -249,7 +274,7 @@ fn step() -> impl Strategy<Value = Step> {
     (
         0u8..5,
         prop::option::weighted(0.2, 0u64..6),
-        0u8..7,
+        0u8..8,
         0..POOL.len(),
         0u8..5,
         prop_oneof![4 => 0i64..1000, 4 => Just(RENAME_GAP as i64), 1 => -1000i64..0],
@@ -276,7 +301,8 @@ fn to_entry(s: &Names, st: &Step) -> Entry {
         3 => Action::RequestInvite(t),
         4 => Action::ProposeAdmin(t),
         5 => Action::ApproveAdmin(t),
-        _ => Action::DeclineRequest(t),
+        6 => Action::DeclineRequest(t),
+        _ => Action::Heartbeat,
     };
     let at = (s.now as i64 + st.dt).max(0) as u64;
     entry_at(signer, seq, action, at)
@@ -295,6 +321,7 @@ proptest! {
             let before_whole = whole(&s);
             let last = last_seq(&s.counters, &e.signer);
             let now = s.now;
+            let seen: Vec<u64> = s.accounts.iter().map(|a| a.seen).collect();
             let renamed: Vec<(u64, usize)> = s.accounts.iter().map(|a| (a.renamed_at, a.old.len())).collect();
             let r = apply(&mut s, &e);
             prop_assert_eq!(r, check(&replay(OWNER, &accepted).unwrap(), &e));
@@ -310,6 +337,14 @@ proptest! {
                 }
                 Ok(()) => {
                     prop_assert!(e.seq > last && e.at >= now && s.now == e.at);
+                    // seen moves only by the account's own heartbeat, at most once a day
+                    for (i, t) in seen.iter().enumerate() {
+                        if s.accounts[i].seen != *t {
+                            prop_assert!(matches!(e.action, Action::Heartbeat));
+                            prop_assert_eq!(s.accounts[i].key, e.signer);
+                            prop_assert!(e.at >= t + HEARTBEAT_GAP && s.accounts[i].seen == e.at);
+                        }
+                    }
                     // renames of one account at least RENAME_GAP apart
                     for (i, (at, old)) in renamed.iter().enumerate() {
                         if s.accounts[i].old.len() != *old && *old > 0 {

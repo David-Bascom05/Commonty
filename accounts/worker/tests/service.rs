@@ -252,3 +252,20 @@ proptest! {
         prop_assert!(names.accounts.len() <= 3);
     }
 }
+
+#[test]
+fn heartbeats() {
+    let owner = public(OWNER);
+    let mut s = Service::new(owner);
+    let (k, b) = body(&owner, OWNER, 1, Action::Claim(name("david")));
+    s.submit(k, &b, 1000).unwrap();
+    let (k, b) = body(&owner, OWNER, 2, Action::Heartbeat);
+    assert_eq!(
+        s.submit(k, &b, 2000),
+        Err(Failure::Refused(Refused::TooSoon))
+    );
+    s.submit(k, &b, 1000 + 86400).unwrap();
+    assert_eq!(s.names().accounts[0].seen, 1000 + 86400);
+    let records = s.page(0, 10).entries.to_vec();
+    assert!(check_log(owner, &records).is_ok());
+}
