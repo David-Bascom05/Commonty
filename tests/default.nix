@@ -12,7 +12,9 @@ let
     {
       helpers ? [ ],
       # seconds: no test is worth waiting longer for
-      timeout ? 1200,
+      timeout ? 600,
+      # more values for the script's `nix`
+      env ? { },
     }:
     pkgs.testers.runNixOSTest (
       { config, ... }:
@@ -22,7 +24,7 @@ let
         node.specialArgs = { inherit inputs; };
         imports = [ (import ./${name}.nix { inherit inputs self; }) ];
         testScript =
-          "nix = ${builtins.toJSON (config.passthru.scriptEnv or { })}\n"
+          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
           + builtins.readFile ./${name}.py;
         defaults.virtualisation.restrictNetwork = true;
@@ -52,6 +54,26 @@ let
         initrdModules = [ ];
       };
     }).config.system.build.toplevel.drvPath;
+  # installing and enrolling a box takes minutes: done once, and kept
+  enrolled = vm "enrolled" {
+    helpers = [
+      ./lib/installed.py
+      ./lib/restore.py
+    ];
+    timeout = 900;
+  };
+  fromEnrolled =
+    name: more:
+    vm name {
+      # several restarts each
+      timeout = 1200;
+      helpers = [
+        ./lib/installed.py
+        ./lib/restore.py
+      ]
+      ++ more;
+      env.fixture = "${enrolled}";
+    };
 in
 {
   # the scripts no build step already lints
@@ -84,10 +106,8 @@ in
   access = vm "access" { };
   secrets = vm "secrets" { };
   install = vm "install" { helpers = [ ./lib/installed.py ]; };
-  unlock = vm "unlock" { helpers = [ ./lib/installed.py ]; };
-  releases = vm "releases" {
-    helpers = [ ./lib/installed.py ];
-    # a dozen releases, and several restarts for each that goes wrong
-    timeout = 2400;
-  };
+  inherit enrolled;
+  unlock = fromEnrolled "unlock" [ ];
+  releases-switch = fromEnrolled "releases-switch" [ ./lib/releases.py ];
+  releases-restart = fromEnrolled "releases-restart" [ ./lib/releases.py ];
 }

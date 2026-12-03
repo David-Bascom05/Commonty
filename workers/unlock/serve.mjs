@@ -1,19 +1,22 @@
 // The unlock service on an ordinary machine, for tests: the same worker.js,
 // with its storage in memory. The caller's address is what Cloudflare would
-// have seen: the socket's, unless the file PUBLIC_IP names says otherwise.
+// have seen: the socket's, unless the file PUBLIC_IP names says otherwise. Its
+// storage is also kept in STATE_FILE, if named, and taken up again from there.
 //
-// From the environment: ADMIN_KEYS, PORT, PUBLIC_IP.
-import { existsSync, readFileSync } from 'node:fs';
+// From the environment: ADMIN_KEYS, PORT, PUBLIC_IP, STATE_FILE.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import worker from './worker.js';
 
-const kept = new Map();
+const file = process.env.STATE_FILE;
+const kept = new Map(file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []);
+const keep = () => file && writeFileSync(file, JSON.stringify([...kept]));
 const env = {
   ADMIN_KEYS: process.env.ADMIN_KEYS,
   STATE: {
     get: async (key) => (kept.has(key) ? kept.get(key) : null),
-    put: async (key, value) => void kept.set(key, value),
-    delete: async (key) => void kept.delete(key),
+    put: async (key, value) => void (kept.set(key, value), keep()),
+    delete: async (key) => void (kept.delete(key), keep()),
   },
 };
 const override = process.env.PUBLIC_IP;
@@ -29,6 +32,8 @@ createServer(async (incoming, outgoing) => {
     headers,
     body: ['GET', 'HEAD'].includes(incoming.method) ? undefined : Buffer.concat(chunks),
   });
+  // every test house is behind the one provider
+  Object.defineProperty(request, 'cf', { value: { asn: 64500 } });
   const answer = await worker.fetch(request, env);
   console.log(incoming.method, incoming.url, answer.status);
   outgoing.writeHead(answer.status);

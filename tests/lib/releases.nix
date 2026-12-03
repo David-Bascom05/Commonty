@@ -2,33 +2,7 @@
 { pkgs, lib, ... }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
-  installed = import ./lib/installed.nix {
-    inherit inputs self pkgs;
-    unlock = true;
-    fleet = {
-      releaseSources = [
-        # a first place that is down, and the second that is not
-        "http://192.168.1.250:81"
-        "http://192.168.1.250"
-      ];
-      releaseCaches = [ "http://192.168.1.250:5000" ];
-      releaseKeys = [
-        keys.snakeOilEd25519PublicKey
-        keys.snakeOilPublicKey
-      ];
-    };
-    boxModules = [
-      {
-        commonty.update = {
-          window = null;
-          deadline = 60;
-          # the test says when
-          interval = "1d";
-        };
-        commonty.unlock.giveUp = 45;
-      }
-    ];
-  };
+  installed = import ./enrolled.nix { inherit inputs self pkgs; };
 
   # the releases: the installed system with one thing changed
   release =

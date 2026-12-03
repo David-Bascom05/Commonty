@@ -7,9 +7,9 @@
 // the admin's SSH keys, so this code never changes to add a box.
 //
 // Bindings: STATE, a KV namespace; ADMIN_KEYS, SSH public keys, one a line.
-// KV: boxes {at, boxes: {name: key}}; share:<box>; home:<box> {ip, mac, at};
-// pending:<box> {ip, mac, at}; approved:<box> {ip, mac, until}; stolen:<box>;
-// seen:<box> the newest signed time taken from a booting box;
+// KV: boxes {at, boxes: {name: key}}; share:<box>; home:<box> {ip, mac, asn, at};
+// pending:<box> {ip, mac, asn, at}; approved:<box> {ip, mac, asn, asked, until}; stolen:<box>;
+// seen:<box> the signed time of the last request a half was given to;
 // done:<action>:<box> the same for the admin's actions.
 
 const SKEW = 600;
@@ -17,6 +17,9 @@ const APPROVAL = 15 * 60;
 // a box checks in every few minutes and the free plan counts writes: where it
 // is gets written when that changes, and otherwise once in this long
 const REFRESH = 24 * 60 * 60;
+// a waiting box asks every half minute: that it waits is written when where it
+// waits changes, and otherwise once in this long
+const STILL_WAITING = 10 * 60;
 const NAMESPACE = 'commonty-unlock';
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
@@ -215,7 +218,20 @@ const read = async (env, key) => {
 const write = (env, key, value) => env.STATE.put(key, JSON.stringify(value));
 
 // What a box asks, at boot and while running
-async function fromBox(env, path, body, ip) {
+// Where a request came from: the address and the internet provider as
+// Cloudflare saw them, which the box cannot choose, and the router the box says
+// it sees, which it can
+const samePlace = (a, b) => a.ip === b.ip && a.mac === b.mac && a.asn === b.asn;
+
+// Home is the same address; or, for an address the provider has since changed,
+// the same router behind the same provider. The router alone says nothing: any
+// router can be given another's address.
+const isHome = (here, home) =>
+  Boolean(here.ip) && here.ip === home.ip
+    ? true
+    : Boolean(here.mac) && here.mac === home.mac && here.asn !== null && here.asn === home.asn;
+
+async function fromBox(env, path, body, { ip, asn }) {
   const { box, at, sig, mac = '', share } = body;
   const words = {
     '/api/unlock': 'unlock',
@@ -231,20 +247,16 @@ async function fromBox(env, path, body, ip) {
   if (!(await signedByBox(list.boxes[box], message, sig))) return text(403, 'not signed by that box');
   if (!fresh(at)) return text(403, 'stale');
   if (await env.STATE.get(`stolen:${box}`)) return text(403, 'marked stolen');
-  const here = { ip, mac: MAC.test(mac) ? mac : '', at };
+  const here = { ip, asn, mac: MAC.test(mac) ? mac : '', at };
   const home = await read(env, `home:${box}`);
 
   if (path === '/api/unlock/checkin') {
     if (home && at <= home.at) return text(200);
-    if (!home || home.ip !== here.ip || home.mac !== here.mac || at - home.at >= REFRESH) {
+    if (!home || !samePlace(home, here) || at - home.at >= REFRESH) {
       await write(env, `home:${box}`, here);
     }
     return text(200);
   }
-
-  // a recorded request from a booting box is never taken twice
-  if (at < ((await read(env, `seen:${box}`)) ?? 0)) return text(403, 'stale');
-  await write(env, `seen:${box}`, at);
 
   const kept = await env.STATE.get(`share:${box}`);
   if (path === '/api/unlock/share') {
@@ -252,21 +264,30 @@ async function fromBox(env, path, body, ip) {
     if (kept !== null) return text(409, 'already kept');
     await env.STATE.put(`share:${box}`, share);
     // the router is not part of this request: the next check-in adds it
-    await write(env, `home:${box}`, { ip, mac: home?.mac ?? '', at });
+    await write(env, `home:${box}`, { ip, asn, mac: home?.mac ?? '', at });
     return text(200);
   }
 
+  // a request that was once given the half is never given it again, nor is any
+  // older one
+  if (at <= ((await read(env, `seen:${box}`)) ?? 0)) return text(403, 'stale');
   if (kept === null) return text(404, 'nothing kept');
-  const atHome = home && ((here.ip && here.ip === home.ip) || (here.mac && here.mac === home.mac));
+  const atHome = home && isHome(here, home);
   const approval = await read(env, `approved:${box}`);
-  const approved = approval && approval.until >= now() && approval.ip === here.ip && approval.mac === here.mac;
+  // asked after the request the admin saw and approved, from the same place
+  const approved = approval && approval.until >= now() && at > approval.asked &&
+    samePlace(approval, here);
+  const waiting = await read(env, `pending:${box}`);
   if (!atHome && !approved) {
-    await write(env, `pending:${box}`, here);
+    if (!waiting || !samePlace(waiting, here) || at - waiting.at >= STILL_WAITING) {
+      await write(env, `pending:${box}`, here);
+    }
     return text(202, 'waiting for approval');
   }
+  await write(env, `seen:${box}`, at);
   await write(env, `home:${box}`, here);
   if (approval) await env.STATE.delete(`approved:${box}`);
-  if (await env.STATE.get(`pending:${box}`)) await env.STATE.delete(`pending:${box}`);
+  if (waiting) await env.STATE.delete(`pending:${box}`);
   return text(200, kept);
 }
 
@@ -326,7 +347,9 @@ async function admin(env, body) {
   if (action === 'approve') {
     const waiting = await read(env, `pending:${box}`);
     if (!waiting) return text(409, 'that box is not waiting');
-    await write(env, `approved:${box}`, { ip: waiting.ip, mac: waiting.mac, until: now() + APPROVAL });
+    await write(env, `approved:${box}`, {
+      ip: waiting.ip, mac: waiting.mac, asn: waiting.asn, asked: waiting.at, until: now() + APPROVAL,
+    });
   } else if (action === 'stolen') {
     await env.STATE.put(`stolen:${box}`, '1');
     await env.STATE.delete(`approved:${box}`);
@@ -353,7 +376,8 @@ export default {
       if (path === '/api/admin') return await admin(env, body);
       if (['/api/unlock', '/api/unlock/checkin', '/api/unlock/share'].includes(path)) {
         // set by Cloudflare on every request: a caller cannot name its own
-        return await fromBox(env, path, body, request.headers.get('cf-connecting-ip') ?? '');
+        const from = { ip: request.headers.get('cf-connecting-ip') ?? '', asn: request.cf?.asn ?? null };
+        return await fromBox(env, path, body, from);
       }
     } catch (error) {
       console.error(error.stack ?? String(error));

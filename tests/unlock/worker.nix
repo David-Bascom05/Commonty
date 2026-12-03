@@ -36,7 +36,12 @@ in
       ADMIN_KEYS = keys.snakeOilEd25519PublicKey;
       # what Cloudflare would see as the house's address, when a test moves it
       PUBLIC_IP = "/run/public-ip";
+      # kept, so that a test can start from a box another enrolled
+      STATE_FILE = "/var/lib/unlock/state.json";
     };
-    serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/serve.mjs";
+    serviceConfig = {
+      ExecStart = "${pkgs.nodejs}/bin/node ${service}/serve.mjs";
+      StateDirectory = "unlock";
+    };
   };
 }

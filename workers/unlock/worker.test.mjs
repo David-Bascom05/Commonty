@@ -50,13 +50,13 @@ function service() {
     },
   };
   let clock = Math.floor(Date.now() / 1000) - 100;
-  const post = async (path, body, ip = '198.51.100.1') => {
-    const answer = await worker.fetch(
-      new Request(`https://unlock${path}`, {
-        method: 'POST', body: JSON.stringify(body), headers: { 'cf-connecting-ip': ip },
-      }),
-      env,
-    );
+  const post = async (path, body, ip = '198.51.100.1', asn = 64500) => {
+    const request = new Request(`https://unlock${path}`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'cf-connecting-ip': ip },
+    });
+    // as Cloudflare adds it
+    Object.defineProperty(request, 'cf', { value: { asn } });
+    const answer = await worker.fetch(request, env);
     return [answer.status, await answer.text()];
   };
   const tick = () => (clock += 1);
@@ -71,11 +71,11 @@ function service() {
       const message = JSON.stringify({ action, box, at });
       return post('/api/admin', { message, signature: key.sign(message) });
     },
-    ask(name, key, { mac = 'aa:bb:cc:dd:ee:ff', ip, share, path = 'unlock', at = tick() } = {}) {
+    ask(name, key, { mac = 'aa:bb:cc:dd:ee:ff', ip, asn, share, path = 'unlock', at = tick() } = {}) {
       const words = { unlock: 'unlock', checkin: 'unlock checkin', share: 'unlock share' }[path];
       const message = `commonty ${words} v1\0${name}\0${at}\0${path === 'share' ? share : mac}`;
       const body = { box: name, at, sig: key.sign(message), ...(path === 'share' ? { share } : { mac }) };
-      return post(path === 'unlock' ? '/api/unlock' : `/api/unlock/${path}`, body, ip);
+      return post(path === 'unlock' ? '/api/unlock' : `/api/unlock/${path}`, body, ip, asn);
     },
   };
 }
@@ -190,12 +190,43 @@ test('a half goes to its own box, at home, and is given once', async () => {
   }
 });
 
+test('the router counts only behind the same provider', async () => {
+  const [s, key] = await enrolled();
+  assert.equal((await s.ask('one', key))[0], 200);
+  // a thief who gave their own router the house's address
+  assert.equal((await s.ask('one', key, { ip: '203.0.113.9', asn: 64501 }))[0], 202);
+  assert.equal((await s.ask('one', key, { ip: '203.0.113.9', asn: null }))[0], 202);
+  // the house, after its provider changed its address
+  assert.deepEqual(await s.ask('one', key, { ip: '198.51.100.77' }), [200, HALF]);
+  // the address alone is still home, whatever the router
+  assert.equal((await s.ask('one', key, { ip: '198.51.100.77', mac: '00:11:22:33:44:55' }))[0], 200);
+});
+
 test('an old or recorded request gets nothing', async () => {
   const [s, key] = await enrolled();
   const at = Math.floor(Date.now() / 1000);
   assert.equal((await s.ask('one', key, { at }))[0], 200);
+  // the very same request again, as someone who recorded it would send it
+  assert.equal((await s.ask('one', key, { at }))[0], 403);
   assert.equal((await s.ask('one', key, { at: at - 5 }))[0], 403);
   assert.equal((await s.ask('one', key, { at: at - 3600 }))[0], 403);
+});
+
+test('a request recorded while waiting is no use after the approval', async () => {
+  const [s, key] = await enrolled();
+  const at = Math.floor(Date.now() / 1000) - 20;
+  assert.equal((await s.ask('one', key, { ...elsewhere, at }))[0], 202);
+  assert.equal((await s.order('approve', 'one'))[0], 200);
+  assert.equal((await s.ask('one', key, { ...elsewhere, at }))[0], 202);
+  assert.deepEqual(await s.ask('one', key, { ...elsewhere, at: at + 5 }), [200, HALF]);
+});
+
+test('a box left waiting does not use up the day\u2019s writes', async () => {
+  const [s, key] = await enrolled();
+  await s.ask('one', key, elsewhere);
+  const before = s.counts.writes;
+  for (let i = 0; i < 50; i += 1) assert.equal((await s.ask('one', key, elsewhere))[0], 202);
+  assert.equal(s.counts.writes, before);
 });
 
 test('somewhere new waits for an approval, which serves once, there', async () => {

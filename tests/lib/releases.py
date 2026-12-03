@@ -1,0 +1,100 @@
+import hashlib
+
+STATE = "/var/lib/commonty/update/state.json"
+published = {"counter": 0}
+RELEASES = json.loads(str(nix["releases"]))
+
+
+def publish(name, key="/etc/admin-key", change=None):
+    """two builders say what they built; the admin checks and signs it"""
+    for builder in ["a", "b"]:
+        # a stand-in for the commit the release was built from
+        rev = hashlib.sha1(name.encode()).hexdigest()
+        build = json.loads(
+            worker.succeed(f"commonty manifest --rev {rev} box={RELEASES[name]}")
+        )
+        if change:
+            change(build["boxes"]["box"])
+        laptop.succeed(
+            f"echo {shlex.quote(json.dumps(build))} > /tmp/build-{builder}.json"
+        )
+    previous = "--previous /tmp/release/release.json" if published["counter"] else ""
+    laptop.succeed(
+        "commonty approve --build /tmp/build-a.json --build /tmp/build-b.json "
+        f"{previous} --out /tmp/release --key {key} --yes --repo /tmp/fleet"
+    )
+    published["counter"] += 1
+    put()
+    return published["counter"]
+
+
+def put():
+    for name in ["release.json", "release.json.sig"]:
+        data = laptop.succeed(f"base64 -w0 /tmp/release/{name}")
+        worker.succeed(f"echo {data} | base64 -d > /srv/release/{name}")
+
+
+def state():
+    return json.loads(box.succeed(f"cat {STATE}"))
+
+
+def running():
+    return box.succeed("readlink -f /run/current-system").strip()
+
+
+def is_default(name):
+    target = box.succeed("readlink -f /nix/var/nix/profiles/system").strip()
+    assert target == RELEASES[name], target
+
+
+def boot_id():
+    return box.succeed("cat /proc/sys/kernel/random/boot_id")
+
+
+def update():
+    """run the updater to its end: 0 if it ended well. A switch can reload
+    systemd under the command that started it, which then returns early"""
+    box.execute("systemctl start commonty-update.service 2>&1")
+    box.wait_until_succeeds(
+        "systemctl show -p ActiveState --value commonty-update.service "
+        "| grep -qxE 'inactive|failed'",
+        timeout=300,
+    )
+    result = box.succeed("systemctl show -p Result --value commonty-update.service")
+    return 0 if result.strip() == "success" else 1
+
+
+def said(text):
+    box.succeed(
+        "journalctl -u commonty-update -u commonty-boot-check -o cat > /tmp/log "
+        f"&& grep -F {shlex.quote(text)} /tmp/log"
+    )
+
+
+def restart_into_release():
+    box.succeed("systemctl start --no-block commonty-update.service")
+    next_boot()
+
+
+def next_boot():
+    """the next time the box gets as far as a running system"""
+    box.connected = False
+    box.connect()
+
+
+def settled():
+    box.wait_for_unit("commonty-boot-check.service", timeout=300)
+    # its own network can come later than that, where nothing was on trial. Any
+    # answer will do: there may be no release yet
+    box.wait_until_succeeds("curl -s -o /dev/null http://192.168.1.250/", timeout=120)
+
+
+restore(box, worker, laptop)
+worker.wait_for_unit("nginx.service")
+worker.wait_for_open_port(5000)
+worker.succeed("mkdir -p /srv/release")
+box.start(allow_reboot=True)
+box.connect()
+settled()
+installed = running()
+

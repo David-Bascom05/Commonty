@@ -17,17 +17,20 @@
 Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 `nix flake check -L`.
 
-| Name       | Shows                                          |
-|------------|------------------------------------------------|
-| `access`   | Who can log in, and what the firewall lets by  |
-| `install`  | An empty disk becomes a box                    |
-| `unlock`   | Opening the disks, and refusing to             |
-| `secrets`  | A box opens its own secrets and no other       |
-| `worker`   | The unlock service, with real SSH signatures   |
-| `releases` | Signed releases, and going back from bad ones  |
-| `scripts`  | The shell scripts lint                         |
-| `arm`      | An ARM box evaluates                           |
+| Name               | Shows                                         |
+|--------------------|-----------------------------------------------|
+| `access`           | Who can log in, and what the firewall lets by |
+| `install`          | An empty disk becomes a box                   |
+| `enrolled`         | A box installed and enrolled, kept for reuse  |
+| `unlock`           | Opening the disks, and refusing to            |
+| `secrets`          | A box opens its own secrets and no other      |
+| `worker`           | The unlock service, with real SSH signatures  |
+| `releases-switch`  | Signed releases, and undoing bad ones         |
+| `releases-restart` | The same, where a restart is needed           |
+| `scripts`          | The shell scripts lint                        |
+| `arm`              | An ARM box evaluates                          |
 
-The tests that install a box take several minutes and about 8 GB of memory each.
+The tests that need an enrolled box start from the one `enrolled` leaves, so it
+is installed once. Each test takes a few minutes and several gigabytes of memory.
 
 [What is built and proven](status.md)

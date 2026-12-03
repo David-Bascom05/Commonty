@@ -64,6 +64,9 @@ Admin boxes need two halves to make the disk key:
 - one held by a Cloudflare Worker, released to that TPM only when the box
   appears to be at home, or after approval. A box marked stolen gets nothing.
 
+Home is the same internet address, or the same router behind the same internet
+provider. The box reports its router, so the router alone proves nothing.
+
 The Worker changes rarely and is separate from the other Workers. A running box
 checks that it could fetch its half, and raises an alert if not. The recovery
 key can open the disks without the Worker (see Recovery).

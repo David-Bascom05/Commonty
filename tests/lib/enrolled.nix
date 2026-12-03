@@ -1,0 +1,39 @@
+# The box that the unlock and release tests start from: installed with the real
+# unlock and enrolled (tests/enrolled.nix does that once). Every test that
+# starts from it must describe the same box and the same machines
+{
+  inputs,
+  self,
+  pkgs,
+}:
+let
+  keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
+in
+import ./installed.nix {
+  inherit inputs self pkgs;
+  unlock = true;
+  fleet = {
+    releaseSources = [
+      # a first place that is down, and the second that is not
+      "http://192.168.1.250:81"
+      "http://192.168.1.250"
+    ];
+    releaseCaches = [ "http://192.168.1.250:5000" ];
+    releaseKeys = [
+      keys.snakeOilEd25519PublicKey
+      keys.snakeOilPublicKey
+    ];
+  };
+  boxModules = [
+    {
+      commonty.update = {
+        window = null;
+        # long enough for a good release's network to come up, with room
+        deadline = 30;
+        # the test says when
+        interval = "1d";
+      };
+      commonty.unlock.giveUp = 25;
+    }
+  ];
+}
