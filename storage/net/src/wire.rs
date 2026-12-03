@@ -30,6 +30,8 @@ pub enum Op {
     Free = 7,
     // a spot check: name is the stripe record, a the piece, b the block
     Spot = 8,
+    // who this box is: its name and its TPM key's signature over its key
+    Binding = 9,
 }
 
 impl Op {
@@ -43,6 +45,7 @@ impl Op {
             6 => Op::List,
             7 => Op::Free,
             8 => Op::Spot,
+            9 => Op::Binding,
             _ => return None,
         })
     }

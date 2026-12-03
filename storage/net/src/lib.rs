@@ -10,4 +10,5 @@ pub mod noise;
 pub mod remote;
 pub mod server;
 pub mod service;
+pub mod tpm;
 pub mod wire;

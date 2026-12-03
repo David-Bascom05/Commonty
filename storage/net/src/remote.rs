@@ -287,6 +287,17 @@ impl RemoteStore {
         Ok(part)
     }
 
+    // the box's name and its TPM key's signature over its network key
+    pub fn binding(&self) -> io::Result<(String, String)> {
+        let body = self.ok(Op::Binding, "", 0, 0, vec![])?;
+        let text = String::from_utf8(body)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad binding"))?;
+        let (name, sig) = text
+            .split_once('\n')
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad binding"))?;
+        Ok((name.to_string(), sig.to_string()))
+    }
+
     // a spot check of one block of one piece, as the box answers it
     pub fn spot(&self, stripe: &str, piece: u32, leaf: u64) -> io::Result<spot::Answer> {
         let body = self.ok(Op::Spot, stripe, piece as u64, leaf, vec![])?;
@@ -372,11 +383,22 @@ pub fn parse_spec(spec: &str) -> Option<(Key, Vec<Route>)> {
         match k {
             "direct" => routes.extend(urls.map(Route::Direct)),
             "relay" => relays.extend(urls.map(Route::Relay)),
+            // the box's TPM key, checked when the box is added (spec_tpm)
+            "tpm" => {}
             _ => return None,
         }
     }
     routes.extend(relays);
     (!routes.is_empty()).then_some((key, routes))
+}
+
+// the TPM key a spec names, base64url
+pub fn spec_tpm(spec: &str) -> Option<String> {
+    let (_, query) = spec.strip_prefix("net:")?.split_once('?')?;
+    query
+        .split('&')
+        .find_map(|p| p.strip_prefix("tpm="))
+        .map(str::to_string)
 }
 
 pub fn spec(key: &Key, routes: &[Route]) -> String {

@@ -48,6 +48,8 @@ pub struct PieceServer {
     staged_limit: u64,
     // the key repair receipts are signed with (the storage Worker's)
     arbiter: Option<Key>,
+    // the box's name and its TPM key's signature over this key (tpm.rs)
+    binding: Option<(String, String)>,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -101,7 +103,7 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free => req.name.is_empty(),
+        Op::Free | Op::Binding => req.name.is_empty(),
         Op::List => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -150,7 +152,13 @@ impl PieceServer {
             started: now(),
             staged_limit,
             arbiter: None,
+            binding: None,
         }
+    }
+
+    pub fn with_binding(mut self, name: &str, tpm_sig: &str) -> PieceServer {
+        self.binding = Some((name.to_string(), tpm_sig.to_string()));
+        self
     }
 
     pub fn with_arbiter(mut self, key: Key) -> PieceServer {
@@ -192,7 +200,7 @@ impl PieceServer {
         }
         let role = self.roles.get(&req.from).copied().unwrap_or(Role::Stranger);
         // a stranger may only touch join requests: refused before its nonce is kept
-        if role == Role::Stranger && join_parts(&req.name).is_none() {
+        if role == Role::Stranger && req.op != Op::Binding && join_parts(&req.name).is_none() {
             return Answer::status(Status::Refused, "not a key this box knows");
         }
         if !self.fresh(req) {
@@ -206,6 +214,12 @@ impl PieceServer {
         }
         if !allowed(role, req) {
             return Answer::status(Status::Refused, "not allowed");
+        }
+        if req.op == Op::Binding {
+            return match &self.binding {
+                Some((name, sig)) => Answer::ok(format!("{name}\n{sig}").into_bytes()),
+                None => Answer::status(Status::NotFound, "this box has no TPM binding"),
+            };
         }
         if role == Role::Stranger {
             return self.join(req);
@@ -223,6 +237,7 @@ impl PieceServer {
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(&req.name, &req.body),
             Op::Spot => return self.spot(&req.name, req.a, req.b),
+            Op::Binding => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -451,7 +466,7 @@ fn allowed(role: Role, req: &Request) -> bool {
     let data = under("pieces") || under("stripes") || under("receipts");
     match (role, req.op) {
         (Role::Owner, _) => true,
-        (_, Op::Free) => true,
+        (_, Op::Free | Op::Binding) => true,
         (_, Op::Spot) => under("stripes"),
         (Role::Peer, Op::Get | Op::Range | Op::Exists | Op::List | Op::Put) => data,
         (Role::Checker, Op::Get | Op::List | Op::Exists) => under("stripes"),

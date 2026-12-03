@@ -122,6 +122,9 @@ pub struct Repairer {
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Throttle,
     started: u64,
+    // the TPM's signature over this box's key, given to the Worker until taken
+    pub binding: Option<String>,
+    bound: std::sync::atomic::AtomicBool,
     seen: Mutex<HashMap<u64, u64>>,
 }
 
@@ -164,6 +167,8 @@ impl Repairer {
             worker: worker_for(key),
             throttle: Throttle::new(cfg.repair_rate),
             started: now(),
+            binding: None,
+            bound: std::sync::atomic::AtomicBool::new(false),
             seen: Mutex::new(HashMap::new()),
         })
     }
@@ -198,7 +203,23 @@ impl Repairer {
         }
     }
 
+    // tells the Worker which network key is this box's, once it takes it
+    pub fn bind(&self) {
+        use std::sync::atomic::Ordering;
+        let (Some(w), Some(sig)) = (&self.worker, &self.binding) else {
+            return;
+        };
+        if self.bound.load(Ordering::Relaxed) {
+            return;
+        }
+        match w.bind(&self.cfg.name, sig) {
+            Ok(_) => self.bound.store(true, Ordering::Relaxed),
+            Err(e) => eprintln!("bind: not taken: {e}"),
+        }
+    }
+
     pub fn round(&self) -> Report {
+        self.bind();
         let fleet = self.fleet();
         let t = now();
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();

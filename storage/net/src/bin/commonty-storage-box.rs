@@ -41,6 +41,24 @@ fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), E
     Ok((Arc::new(DirStore::create(&cfg.data)?), key))
 }
 
+// the TPM's signature over this box's key, written beside it before the
+// server starts (nix/storage/bind.sh); without one, owners and the Worker
+// do not take this box
+fn tpm_binding(cfg: &BoxConfig) -> Option<String> {
+    let mut path = cfg.key_file.clone().into_os_string();
+    path.push(".tpm");
+    match std::fs::read_to_string(&path) {
+        Ok(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        _ => {
+            eprintln!(
+                "no TPM signature over this box's key at {}",
+                PathBuf::from(path).display()
+            );
+            None
+        }
+    }
+}
+
 fn keys(list: &[String]) -> Result<Vec<[u8; 32]>, Error> {
     list.iter()
         .map(|k| unhex32(k).ok_or_else(|| Error::Refused(format!("not a key: {k}"))))
@@ -75,16 +93,20 @@ fn run(cli: Cli) -> Result<(), Error> {
                     &keys(&cfg.checkers)?,
                     cfg.staged_limit,
                 );
-                Arc::new(match cfg.worker_key()? {
+                let s = match cfg.worker_key()? {
                     Some(k) => s.with_arbiter(k),
+                    None => s,
+                };
+                Arc::new(match tpm_binding(&cfg) {
+                    Some(sig) => s.with_binding(&cfg.name, &sig),
                     None => s,
                 })
             };
-            let repairer = Arc::new(Repairer::new(
-                &cfg,
-                &key,
-                store.clone() as Arc<dyn PieceStore>,
-            )?);
+            let mut repairer = Repairer::new(&cfg, &key, store.clone() as Arc<dyn PieceStore>)?;
+            repairer.binding = tpm_binding(&cfg);
+            let repairer = Arc::new(repairer);
+            let first = repairer.clone();
+            std::thread::spawn(move || first.bind());
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;

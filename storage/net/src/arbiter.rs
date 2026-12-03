@@ -69,6 +69,11 @@ impl Worker {
         serde_json::from_str(&text).map_err(|e| e.to_string())
     }
 
+    // this box's network key, vouched for by its TPM key (tpm.rs)
+    pub fn bind(&self, name: &str, tpm_sig: &str) -> Result<Value, String> {
+        self.call("bind", json!({ "name": name, "tpm_sig": tpm_sig }))
+    }
+
     pub fn report(&self, r: &Report) -> Result<Value, String> {
         self.call(
             "report",

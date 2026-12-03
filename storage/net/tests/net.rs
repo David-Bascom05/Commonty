@@ -893,3 +893,50 @@ fn a_request_is_taken_once_even_across_a_restart() {
     let again = Answer::open(&restarted.handle(&frame), &restarted.key(), &id).unwrap();
     assert_eq!(again.status, Status::Stale);
 }
+
+#[test]
+fn a_box_says_who_it_is_with_its_tpm_key() {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use commonty_storage_net::tpm;
+    use p256::ecdsa::signature::Signer;
+    use p256::pkcs8::EncodePublicKey;
+    let mut w = World::new(2);
+    let tpm_key = p256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap();
+    let spki = STANDARD.encode(
+        tpm_key
+            .verifying_key()
+            .to_public_key_der()
+            .unwrap()
+            .as_bytes(),
+    );
+    let pk = w.boxes[0].key.verifying_key().to_bytes();
+    let sig: p256::ecdsa::Signature = tpm_key.sign(&tpm::message("box0", &pk));
+    let sig = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+    // box 0 restarts with its binding; box 1 has none
+    w.stop(0);
+    let b = &mut w.boxes[0];
+    b.server = Arc::new(
+        PieceServer::new(
+            b.store.clone(),
+            b.key.clone(),
+            w.keys.owner(),
+            &[],
+            &[],
+            1 << 20,
+        )
+        .with_binding("box0", &sig),
+    );
+    w.start(0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let owner = owner_signer(&w.keys);
+    let (name, got) = w.remote(0, &owner).binding().unwrap();
+    assert_eq!(name, "box0");
+    assert!(tpm::verify(&spki, &name, &pk, &got));
+    // the same signature does not vouch for another box's key
+    let other = w.boxes[1].key.verifying_key().to_bytes();
+    assert!(!tpm::verify(&spki, &name, &other, &got));
+    assert!(w.remote(1, &owner).binding().is_err());
+    // anyone may ask, as a new device does before it has the owner's key
+    assert_eq!(w.remote(0, &key(77)).binding().unwrap().1, got);
+}
