@@ -85,6 +85,10 @@ no reverse DNS, residential blocklists). The options, for when it is decided:
 3. Sealed pieces cannot be dropped, reordered or swapped between messages
    unnoticed.
 
-## Open
+## Later
 
-- Organisation addresses.
+- Organisation addresses (`family@commonty.org`), once organisations' shared
+  keys exist. Their names already share the username space, so they cannot
+  collide.
+- Forwarding to an outside inbox.
+- Sending to outside addresses (above).
