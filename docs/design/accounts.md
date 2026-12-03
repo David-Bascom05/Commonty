@@ -75,6 +75,22 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - So each device gets its own keys, not the owner's master key (storage
   changes this).
 
+## Closing an account
+
+- The account's files and repositories are kept 30 days, then deleted for
+  good. Until then it can be cancelled from any of its devices, everything can
+  be downloaded at once, and any file, folder or repository can be handed to
+  someone.
+- Everyone it shared with is told what will go and when, and can keep a copy:
+  it becomes theirs and counts against their own limit. A copy gives nobody a
+  key they did not have.
+- Each service sets what happens to what was shared by default: copied to the
+  people it was shared with, handed to someone, offered, or deleted. The person
+  closing the account can change it for anything.
+- Contributions to other people's things (commits, comments) stay with those
+  things, under the old username.
+- The username stays reserved for good.
+
 ## Privacy
 
 Nobody should be able to put an account, a box and a place together.
@@ -122,4 +138,4 @@ Nobody should be able to put an account, a box and a place together.
 
 - Joining by bringing a box.
 - Going above the storage limit.
-- Organisations, deleting an account.
+- Organisations.
