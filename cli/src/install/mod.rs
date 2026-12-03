@@ -8,5 +8,5 @@ pub mod ssh;
 pub mod stick;
 mod ticket;
 
-pub(crate) use command::Scratch;
 pub use command::{check_name, run, Install};
+pub(crate) use command::{hex, random, Scratch};

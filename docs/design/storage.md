@@ -113,20 +113,28 @@ OS (os.md): each box gives it room on its ZFS data pool.
   A fixed rule picks one surviving holder to rebuild a missing piece, and the
   rebuilt piece is only kept under a lease for that piece, so two boxes that see
   different silences never both rebuild it.
-- A box removes a piece it no longer should hold only after checking the
-  current signed list, never from memory or another box's word.
+- Only the owner decides that a copy goes. On sync, the owner's device checks
+  the copies itself and signs a record of where each piece is kept. A box
+  removes its copy only when the newest such record leaves it out and keeps
+  the piece on a box with a higher number, whose copy the box checks first.
+  Never for the Worker's word, another box's list, or an older record.
+- Copies only give way to higher numbers, so two boxes never remove their
+  copies for each other, even when two devices sign different records at
+  once. The highest copy of a piece stays until its box fails.
 - Rebuilding is arithmetic on encrypted pieces: the box doing it reads nothing.
   It learns where an owner's pieces are and how large, not what is in them.
 - Boxes send each other encrypted pieces, through a relay, to signed requests
   only.
 - A box that falls silent: files left with no spare piece are repaired after
-  10 minutes, others after about a day. Pieces a returning box still holds that
-  were rebuilt elsewhere are removed.
+  10 minutes, others after about a day. When it returns, one of the two copies
+  of each rebuilt piece is removed, after the owner's next sync. Which one
+  stays is decided by box number, not age.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises
   an alert when a box fails its checks or repair falls behind. It can read
-  nothing. A check is answered with a random part of the piece and its path to
+  nothing, and it cannot get anything deleted: a Worker that lies can only
+  delay repair, waste work or raise false alerts. A check is answered with a random part of the piece and its path to
   the piece's Merkle root, so a box that kept only fingerprints fails.
 
 ## Speed
@@ -157,7 +165,7 @@ Nothing is lost:
 1. Durability: with pieces placed by the rules, losing any m places leaves
    every file rebuildable.
 2. Repair never makes things worse: no step lowers a file's spare count, even
-   interrupted.
+   interrupted, even with a Worker that lies.
 3. Repair finishes: with enough healthy boxes, every missing piece is rebuilt,
    by exactly one box, while boxes come and go.
 4. Changing the ratio is safe: old pieces stay until the new set is complete,

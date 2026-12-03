@@ -3,7 +3,7 @@ mod install;
 mod releases;
 
 use clap::{Parser, Subcommand};
-use fleet::{alerts, secrets, tunnel, unlock};
+use fleet::{alerts, secrets, storage, tunnel, unlock};
 use install::{enrol, finish, machine, ssh, stick};
 use releases::{approve, publish};
 
@@ -47,6 +47,9 @@ enum Command {
     /// The service that emails when a box is unwell or silent
     #[command(subcommand)]
     Alerts(alerts::Alerts),
+    /// The storage service: relay, repair leases and spot checks
+    #[command(subcommand)]
+    Storage(storage::Storage),
     /// Build every box from this commit, sign the release and publish it
     Release(publish::Publish),
     /// Say what was built, for the admin to compare and sign
@@ -58,6 +61,7 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Alerts(command) => alerts::run(&command),
+        Command::Storage(command) => storage::run(&command),
         Command::Tunnel(command) => tunnel::run(&command),
         Command::Ssh(args) => tunnel::ssh(&args),
         Command::Release(args) => publish::run(&args),

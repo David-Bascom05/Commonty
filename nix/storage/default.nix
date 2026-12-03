@@ -9,6 +9,7 @@
 }:
 let
   cfg = config.commonty.storage;
+  fleet = config.commonty.fleet or { };
   peer = lib.types.submodule {
     options = {
       key = lib.mkOption {
@@ -72,6 +73,8 @@ in
     };
     owner = lib.mkOption {
       type = lib.types.strMatching "[0-9a-f]{64}";
+      default = fleet.storageOwner or null;
+      defaultText = "commonty.fleet.storageOwner";
       description = "The owner's storage key: whose signed records this box keeps.";
     };
     region = lib.mkOption { type = lib.types.str; };
@@ -118,12 +121,12 @@ in
     };
     worker = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = null;
+      default = fleet.storageUrl or null;
       description = "The storage Worker: repair leases and reports.";
     };
     workerKey = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
-      default = null;
+      default = fleet.storageWorkerKey or null;
       description = "The Worker's public key, which signs repair receipts.";
     };
     repairEvery = lib.mkOption {

@@ -97,13 +97,13 @@ pub fn run(command: &Tunnel) -> Result<()> {
 }
 
 /// Cloudflare's API, the token handed to curl in a file only this user reads
-struct Api {
+pub(super) struct Api {
     config: PathBuf,
     _work: Scratch,
 }
 
 impl Api {
-    fn new(token_file: &Path) -> Result<Self> {
+    pub(super) fn new(token_file: &Path) -> Result<Self> {
         let work = Scratch::new()?;
         let token = fs::read_to_string(token_file).context("reading the token")?;
         let config = work.0.join("curl");
@@ -121,7 +121,44 @@ impl Api {
         })
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
+    pub(super) fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
+        let answer = self.answer(method, path, body)?;
+        if answer["success"] != json!(true) {
+            bail!("Cloudflare refused {method} {path}: {}", answer["errors"]);
+        }
+        Ok(answer["result"].clone())
+    }
+
+    /// A multipart upload (a Worker's code): `forms` as curl's --form takes them
+    pub(super) fn upload(&self, path: &str, forms: &[String]) -> Result<Value> {
+        let mut curl = Command::new("curl");
+        curl.args([
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "120",
+            "--request",
+            "PUT",
+        ])
+        .arg("--config")
+        .arg(&self.config);
+        for form in forms {
+            curl.arg("--form").arg(form);
+        }
+        let out = curl
+            .arg(format!("https://api.cloudflare.com/client/v4/{path}"))
+            .stdin(Stdio::null())
+            .output()
+            .context("running curl")?;
+        let answer: Value = serde_json::from_slice(&out.stdout).context("Cloudflare's answer")?;
+        if answer["success"] != json!(true) {
+            bail!("Cloudflare refused the upload: {}", answer["errors"]);
+        }
+        Ok(answer["result"].clone())
+    }
+
+    /// Cloudflare's whole answer, refused or not
+    pub(super) fn answer(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
         let mut curl = Command::new("curl");
         curl.args([
             "--silent",
@@ -149,11 +186,7 @@ impl Api {
             input.write_all(body.to_string().as_bytes())?;
         }
         let out = child.wait_with_output()?;
-        let answer: Value = serde_json::from_slice(&out.stdout).context("Cloudflare's answer")?;
-        if answer["success"] != json!(true) {
-            bail!("Cloudflare refused {method} {path}: {}", answer["errors"]);
-        }
-        Ok(answer["result"].clone())
+        serde_json::from_slice(&out.stdout).context("Cloudflare's answer")
     }
 }
 

@@ -243,6 +243,31 @@ fn contains_holder(list: &[Holder], h: &Holder) -> bool {
     false
 }
 
+// The place a box at `me` may drop its copy of `piece` for: the highest place
+// the owner's signed record keeps the piece at, if the record does not keep
+// it at `me` and that place is higher. Copies only give way to higher places,
+// so two boxes never drop for each other, whatever records each has read.
+pub fn give_way_to(kept: &[Holder], piece: u64, me: u64) -> Option<u64> {
+    let mut best = me;
+    let mut i = 0;
+    while i < kept.len() {
+        if kept[i].piece == piece {
+            if kept[i].place == me {
+                return None;
+            }
+            if kept[i].place > best {
+                best = kept[i].place;
+            }
+        }
+        i += 1;
+    }
+    if best > me {
+        Some(best)
+    } else {
+        None
+    }
+}
+
 pub fn tasks_for(plan: &Plan, place: u64) -> Vec<Task> {
     let mut out: Vec<Task> = Vec::new();
     let mut i = 0;

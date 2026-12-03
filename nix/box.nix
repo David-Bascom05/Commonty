@@ -49,6 +49,11 @@
               ) (inputs.nixpkgs.lib.splitString "\n" (builtins.readFile secrets));
           commonty.unlock.pcrBank = facts.pcrBank or "sha256";
           commonty.update.timeZone = facts.timeZone or "UTC";
+          # a box keeps the owner's files once its facts say where it is
+          # ("storage": {"region": ..., "home": ...}) and the fleet has an owner
+          commonty.storage = inputs.nixpkgs.lib.mkIf (facts ? storage && fleet ? storageOwner) (
+            { enable = true; } // (facts.storage or { })
+          );
         }
       ]
       ++ modules;

@@ -58,3 +58,5 @@ open StorageCore
 #print axioms order.sort_u64_descending_spec
 #print axioms order.distinct_u64_spec
 #print axioms history.DEFAULT_THIN_spec
+#print axioms repair.give_way_to_spec
+#print axioms repair.give_way_to_never_both

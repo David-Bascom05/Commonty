@@ -5,10 +5,10 @@ use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::piece;
 use commonty_storage::repair::{
-    receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Throttle,
+    receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Receipt, Throttle,
 };
 use commonty_storage::spot;
-use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
+use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::repair::LOST;
 use std::io;
@@ -363,6 +363,281 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
     reads_back(&dir, &c.keys().clone(), &stores, &named);
 }
 
+// A Worker that signs whatever it likes, with the key the boxes trust
+struct Forger {
+    key: ed25519_dalek::SigningKey,
+}
+
+impl Forger {
+    fn receipt(&self, lease: &Lease, place: u64, gen: u64) -> Receipt {
+        use ed25519_dalek::Signer;
+        Receipt {
+            lease: *lease,
+            place,
+            gen,
+            by: self.key.verifying_key().to_bytes(),
+            sig: self
+                .key
+                .sign(&Receipt::message(lease, place, gen))
+                .to_bytes(),
+        }
+    }
+}
+
+impl Arbiter for Forger {
+    fn claim(&self, _: &Lease, _: u64, _: u64, _: u64, _: u64) -> bool {
+        true
+    }
+    fn commit(&self, _: &Lease, _: u64, _: u64) -> Option<Receipt> {
+        None
+    }
+    fn trusts(&self, r: &Receipt) -> bool {
+        r.signed_by(&self.key.verifying_key().to_bytes())
+    }
+}
+
+type Hook = Box<dyn FnOnce() + Send>;
+
+// A box whose delete of one name first lets the rest of the fleet run: the
+// gap between a box's check and its delete
+struct Hooked {
+    inner: Arc<MemStore>,
+    hook: std::sync::Mutex<Option<(String, Hook)>>,
+}
+
+impl PieceStore for Hooked {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        let due = {
+            let mut h = self.hook.lock().unwrap();
+            match h.take() {
+                Some((n, f)) if n == name => Some(f),
+                other => {
+                    *h = other;
+                    None
+                }
+            }
+        };
+        if let Some(f) = due {
+            f();
+        }
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+// A lying Worker, pieces 0 and 1 of a 2+1 stripe. Each piece i is at its
+// first box Ai and at a second box Ci, with a receipt naming Ci. A0 and A1
+// each check Ci's copy and the receipt and are about to delete their own;
+// meanwhile the Worker signs a newer receipt naming Ai, which a box files
+// beside Ai's copy, with the list, as a rebuild back onto Ai. Ci checks Ai's
+// copy and that receipt and deletes; then A1 and A0 delete. No box failed,
+// every box was honest, and two of the three pieces were gone. Now receipts
+// delete nothing: only the owner's signed record does, and only towards a
+// higher place, so the same run with two devices signing opposite records
+// keeps one copy of each piece, at the higher of its two places.
+#[test]
+fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
+    let dir = TempDir::new().unwrap();
+    let (honest, _) = mem(5);
+    let hooked: Vec<Arc<Hooked>> = honest
+        .iter()
+        .map(|m| {
+            Arc::new(Hooked {
+                inner: m.clone(),
+                hook: std::sync::Mutex::new(None),
+            })
+        })
+        .collect();
+    let stores: Vec<Arc<dyn PieceStore>> = hooked
+        .iter()
+        .map(|h| h.clone() as Arc<dyn PieceStore>)
+        .collect();
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    let f = data(400_000, 70);
+    c.put("f", &f).unwrap();
+    c.sync().unwrap();
+    let owner = c.keys().owner();
+    let forger = Arc::new(Forger {
+        key: ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
+    });
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    let at = |p: u64| &honest[p as usize - 1];
+    let first: Vec<u64> = (0..2u64)
+        .map(|i| st.holders.iter().find(|h| h.piece == i).unwrap().place)
+        .collect();
+    let free: Vec<u64> = (1..=5u64)
+        .filter(|p| !st.holders.iter().any(|h| h.place == *p))
+        .collect();
+    let lease = |piece: u64| Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece,
+    };
+    for i in 0..2u64 {
+        let (a, second) = (first[i as usize], free[i as usize]);
+        let pname = piece_name(&st.bundle, st.k, st.m, i as u32);
+        at(second).put(&pname, &at(a).get(&pname).unwrap()).unwrap();
+        st.holders.push(Holder {
+            piece: i,
+            place: second,
+            gen: 1,
+        });
+        let r = forger.receipt(&lease(i), second, 1).encode();
+        let rname = receipt_name(&st.bundle, st.k, st.m, i);
+        at(a).put(&rname, &r).unwrap();
+        at(second).put(&rname, &r).unwrap();
+    }
+    st.rev += 1;
+    for b in &honest {
+        b.put(&name, &st.encode()).unwrap();
+    }
+    // and two of the owner's devices, each having checked both copies, sign
+    // opposite records at once: one keeps piece i at Ci, which Ai reads, the
+    // other at Ai, which Ci reads
+    for i in 0..2u64 {
+        let (a, second) = (first[i as usize], free[i as usize]);
+        for (keep_at, reader) in [(second, a), (a, second)] {
+            let mut kp = Keep {
+                bundle: st.bundle,
+                k: st.k,
+                m: st.m,
+                rev: 2,
+                seen: vec![],
+                kept: (0..st.n() as u64)
+                    .map(|p| Holder {
+                        piece: p,
+                        place: if p == i {
+                            keep_at
+                        } else {
+                            st.holders.iter().find(|h| h.piece == p).unwrap().place
+                        },
+                        gen: 0,
+                    })
+                    .collect(),
+                owner: [0; 32],
+                signature: [0; 64],
+            };
+            kp.sign(c.keys());
+            at(reader)
+                .put(&keep_name(&st.bundle, st.k, st.m), &kp.encode())
+                .unwrap();
+        }
+    }
+    let before = good_pieces(&honest, &owner);
+    let fleet = Arc::new(c.fleet());
+    let round = {
+        let (fleet, forger) = (fleet.clone(), forger.clone());
+        Arc::new(move |place: u64| {
+            let me = fleet.places.iter().position(|x| x.id == place).unwrap();
+            run_box(
+                &fleet,
+                me,
+                &owner,
+                &|_| 0,
+                &Helpers {
+                    arbiter: forger.as_ref(),
+                    throttle: &Throttle::new(0),
+                    now: 2_000_000,
+                },
+            );
+        })
+    };
+    // A0 has checked and is about to delete: A1 runs, checks, is about to delete
+    let r = round.clone();
+    let a1 = first[1];
+    hooked[first[0] as usize - 1].hook.lock().unwrap().replace((
+        piece_name(&st.bundle, st.k, st.m, 0),
+        Box::new(move || r(a1)),
+    ));
+    // then the Worker signs a receipt naming A0, a box files it with the list
+    // as a rebuild back onto A0, and C0 runs; the same for A1 and C1
+    let (r, fo, (first2, free2), stores2) = (
+        round.clone(),
+        forger.clone(),
+        (first.clone(), free.clone()),
+        honest.clone(),
+    );
+    let (name2, leases) = (name.clone(), [lease(0), lease(1)]);
+    hooked[first[1] as usize - 1].hook.lock().unwrap().replace((
+        piece_name(&st.bundle, st.k, st.m, 1),
+        Box::new(move || {
+            for i in 0..2usize {
+                let (a, second) = (first2[i], free2[i]);
+                let l = leases[i];
+                let rname = receipt_name(&l.bundle, l.k, l.m, l.piece);
+                let receipt = fo.receipt(&l, a, 2).encode();
+                stores2[a as usize - 1].put(&rname, &receipt).unwrap();
+                let cs = &stores2[second as usize - 1];
+                cs.put(&rname, &receipt).unwrap();
+                let mut theirs = Stripe::decode(&cs.get(&name2).unwrap()).unwrap();
+                theirs.holders.push(Holder {
+                    piece: i as u64,
+                    place: a,
+                    gen: 2,
+                });
+                theirs.rev += 1;
+                cs.put(&name2, &theirs.encode()).unwrap();
+                r(second);
+            }
+        }),
+    ));
+    round(first[0]);
+    // and every box once more, in turn
+    for p in first.iter().chain(&free) {
+        round(*p);
+    }
+    assert!(honest.iter().all(|b| !b.offline.load(Ordering::SeqCst)));
+    let after = good_pieces(&honest, &owner);
+    let gone: Vec<u32> = (0..st.n())
+        .filter(|i| {
+            let pname = piece_name(&st.bundle, st.k, st.m, *i);
+            before.iter().any(|(_, n)| *n == pname) && !after.iter().any(|(_, n)| *n == pname)
+        })
+        .collect();
+    assert!(gone.is_empty(), "pieces {gone:?} gone from every box");
+    // the lower of each pair gave way to the higher; the higher kept its copy
+    for i in 0..2u32 {
+        let pname = piece_name(&st.bundle, st.k, st.m, i);
+        let at: Vec<usize> = after
+            .iter()
+            .filter(|(_, n)| *n == pname)
+            .map(|x| x.0 + 1)
+            .collect();
+        let pair = [first[i as usize], free[i as usize]];
+        assert_eq!(at, vec![*pair.iter().max().unwrap() as usize], "piece {i}");
+    }
+    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+}
+
 // Security 3: a record filed under another stripe's name is ignored
 #[test]
 fn a_record_under_the_wrong_name_is_ignored() {
@@ -651,4 +926,282 @@ fn deleting_for_good_survives_merging_with_another_device() {
     assert!(b.get("secret").is_err());
     assert!(a.history("secret").is_err());
     assert_eq!(b.get("kept").unwrap(), b"stays");
+}
+
+// The owner's choice rests on its own facts. A box copies a whole piece to a
+// higher place, the Worker signs a real receipt naming it, and the lists say
+// it is the newest copy: the owner's record still keeps the copy it kept, so
+// no honest box drops anything for it.
+#[test]
+fn receipts_and_lists_do_not_steer_the_owners_record() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    let f = data(300_000, 80);
+    c.put("f", &f).unwrap();
+    c.sync().unwrap();
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let h = (1..=5u64)
+        .filter(|p| !st.holders.iter().any(|x| x.place == *p))
+        .max()
+        .unwrap();
+    let a = *st
+        .holders
+        .iter()
+        .filter(|x| x.place < h)
+        .max_by_key(|x| x.place)
+        .unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+    honest[h as usize - 1]
+        .put(&pname, &honest[a.place as usize - 1].get(&pname).unwrap())
+        .unwrap();
+    let lease = Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece: a.piece,
+    };
+    assert!(c.arbiter.claim(&lease, 77, h, 0, 1_000_000));
+    let receipt = c.arbiter.commit(&lease, 77, 1_000_000).unwrap();
+    for b in &honest {
+        b.put(
+            &receipt_name(&st.bundle, st.k, st.m, a.piece),
+            &receipt.encode(),
+        )
+        .unwrap();
+    }
+    st.holders.push(Holder {
+        piece: a.piece,
+        place: h,
+        gen: 99,
+    });
+    st.rev += 10;
+    for b in &honest {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode())
+            .unwrap();
+    }
+    c.sync().unwrap();
+    let kp = Keep::decode(
+        &honest[a.place as usize - 1]
+            .get(&keep_name(&st.bundle, st.k, st.m))
+            .unwrap(),
+    )
+    .unwrap();
+    let kept: Vec<u64> = kp
+        .kept
+        .iter()
+        .filter(|x| x.piece == a.piece)
+        .map(|x| x.place)
+        .collect();
+    assert_eq!(kept, vec![a.place]);
+    for step in 0..3 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    assert_eq!(
+        honest[a.place as usize - 1]
+            .piece_deletes
+            .load(Ordering::SeqCst),
+        0
+    );
+    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+}
+
+// An old keep record put back on a box is refused: the box has acted on a
+// newer one, or a sibling holds a newer one.
+#[test]
+fn an_old_keep_record_put_back_deletes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 81)).unwrap();
+    c.sync().unwrap();
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let owner = c.keys().owner();
+    let h = (1..=5u64)
+        .filter(|p| !st.holders.iter().any(|x| x.place == *p))
+        .max()
+        .unwrap();
+    let a = *st
+        .holders
+        .iter()
+        .filter(|x| x.place < h)
+        .max_by_key(|x| x.place)
+        .unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+    let at = |p: u64| &honest[p as usize - 1];
+    at(h)
+        .put(&pname, &at(a.place).get(&pname).unwrap())
+        .unwrap();
+    st.holders.push(Holder {
+        piece: a.piece,
+        place: h,
+        gen: 1,
+    });
+    st.rev += 1;
+    for b in &honest {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode())
+            .unwrap();
+    }
+    let keep = |rev: u64, places: &[u64]| {
+        let mut kp = Keep {
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            rev,
+            seen: vec![],
+            kept: st
+                .holders
+                .iter()
+                .filter(|x| x.piece != a.piece)
+                .copied()
+                .chain(places.iter().map(|p| Holder {
+                    piece: a.piece,
+                    place: *p,
+                    gen: 0,
+                }))
+                .map(|x| Holder { gen: 0, ..x })
+                .collect(),
+            owner: [0; 32],
+            signature: [0; 64],
+        };
+        kp.sign(c.keys());
+        kp.encode()
+    };
+    let kname = keep_name(&st.bundle, st.k, st.m);
+    let fleet = c.fleet();
+    let me = fleet.places.iter().position(|x| x.id == a.place).unwrap();
+    let round = || {
+        run_box(
+            &fleet,
+            me,
+            &owner,
+            &|_| 0,
+            &Helpers {
+                arbiter: c.arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now: 2_000_000,
+            },
+        )
+    };
+    // rev 5 dropped A for H; rev 6 kept both, and A has acted on it
+    let (old, new) = (keep(5, &[h]), keep(6, &[a.place, h]));
+    at(a.place).put(&kname, &new).unwrap();
+    assert_eq!(round().removed, 0);
+    at(a.place).put(&kname, &old).unwrap();
+    assert_eq!(
+        round().removed,
+        0,
+        "acted on a record older than one it had seen"
+    );
+    // a box that never saw rev 6 itself, but a sibling holds it
+    at(a.place)
+        .delete(&format!("keepseen/{}", &kname[5..]))
+        .unwrap();
+    at(h).put(&kname, &new).unwrap();
+    assert_eq!(
+        round().removed,
+        0,
+        "acted on a record older than a sibling's"
+    );
+    assert!(at(a.place).exists(&pname).unwrap());
+    // the newest record, once everywhere, is acted on
+    let newest = keep(7, &[h]);
+    for b in &honest {
+        b.put(&kname, &newest).unwrap();
+    }
+    assert_eq!(round().removed, 1);
+    assert!(at(h).exists(&pname).unwrap());
+}
+
+// A box plants receipts guessing the next generation of a piece, before any
+// rebuild of it: one with the Worker's key named but not its signature, one
+// signed by a key of its own. The owner's device knows the Worker's key and
+// counts neither, so its keep record says it has seen no rebuild of the piece
+// and the Worker keeps checking any box the piece is later rebuilt onto. A
+// receipt the Worker did sign counts.
+#[test]
+fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(4);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let worker = Forger {
+        key: ed25519_dalek::SigningKey::from_bytes(&[9; 32]),
+    };
+    c.set_worker_key(worker.key.verifying_key().to_bytes())
+        .unwrap();
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 82)).unwrap();
+    c.sync().unwrap();
+    let st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let (piece, x) = (
+        0u64,
+        st.holders.iter().find(|h| h.piece == 1).unwrap().place,
+    );
+    let lease = Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece,
+    };
+    let rname = receipt_name(&st.bundle, st.k, st.m, piece);
+    let seen = |c: &mut Client| {
+        c.sync().unwrap();
+        let kp = Keep::decode(
+            &honest[x as usize - 1]
+                .get(&keep_name(&st.bundle, st.k, st.m))
+                .unwrap(),
+        )
+        .unwrap();
+        kp.seen[piece as usize]
+    };
+    let mut unsigned = worker.receipt(&lease, x, 1);
+    unsigned.sig = [0; 64];
+    honest[x as usize - 1]
+        .put(&rname, &unsigned.encode())
+        .unwrap();
+    assert_eq!(seen(&mut c), 0, "an unsigned receipt counted");
+    let own = Forger {
+        key: ed25519_dalek::SigningKey::from_bytes(&[10; 32]),
+    };
+    honest[x as usize - 1]
+        .put(&rname, &own.receipt(&lease, x, 1).encode())
+        .unwrap();
+    assert_eq!(seen(&mut c), 0, "a receipt the box signed itself counted");
+    // the key is kept beside the catalog
+    let reopened = Client::open(&dir.path().join("laptop")).unwrap();
+    assert_eq!(reopened.worker_key, c.worker_key);
+    honest[x as usize - 1]
+        .put(&rname, &worker.receipt(&lease, x, 1).encode())
+        .unwrap();
+    assert_eq!(seen(&mut c), 1, "the Worker's receipt did not count");
 }

@@ -4974,8 +4974,48 @@ def repair.plan
       { tasks, waiting, remove, stuck := (surviving < k), no_room, spare })
   else ok none
 
+/-- [commonty_storage_core::repair::give_way_to]: loop 0:
+    Source: 'core/src/repair.rs', lines 253:4-269:1
+    Visibility: public -/
+@[rust_loop]
+def repair.give_way_to_loop
+  (kept : Slice durable.Holder) (piece : Std.U64) (me : Std.U64)
+  (best : Std.U64) (i : Std.Usize) :
+  Result (Option Std.U64)
+  := do
+  let i1 := Slice.len kept
+  if i < i1
+  then
+    let h ← Slice.index_usize kept i
+    if h.piece = piece
+    then
+      if h.place = me
+      then ok none
+      else
+        let best1 ← if h.place > best
+                      then ok h.place
+                      else ok best
+        let i2 ← i + 1#usize
+        repair.give_way_to_loop kept piece me best1 i2
+    else let i2 ← i + 1#usize
+         repair.give_way_to_loop kept piece me best i2
+  else if best > me
+       then ok (some best)
+       else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::repair::give_way_to]:
+    Source: 'core/src/repair.rs', lines 250:0-269:1
+    Visibility: public -/
+@[reducible]
+def repair.give_way_to
+  (kept : Slice durable.Holder) (piece : Std.U64) (me : Std.U64) :
+  Result (Option Std.U64)
+  := do
+  repair.give_way_to_loop kept piece me me 0#usize
+
 /-- [commonty_storage_core::repair::tasks_for]: loop 0:
-    Source: 'core/src/repair.rs', lines 249:4-254:5
+    Source: 'core/src/repair.rs', lines 274:4-279:5
     Visibility: public -/
 @[rust_loop]
 def repair.tasks_for_loop
@@ -4999,7 +5039,7 @@ def repair.tasks_for_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::tasks_for]:
-    Source: 'core/src/repair.rs', lines 246:0-256:1
+    Source: 'core/src/repair.rs', lines 271:0-281:1
     Visibility: public -/
 @[reducible]
 def repair.tasks_for
@@ -5009,7 +5049,7 @@ def repair.tasks_for
   repair.tasks_for_loop plan place (alloc.vec.Vec.new repair.Task) 0#usize
 
 /-- [commonty_storage_core::repair::apply_task]: loop 0:
-    Source: 'core/src/repair.rs', lines 262:4-265:5
+    Source: 'core/src/repair.rs', lines 287:4-290:5
     Visibility: public -/
 @[rust_loop]
 def repair.apply_task_loop
@@ -5028,7 +5068,7 @@ def repair.apply_task_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::apply_task]:
-    Source: 'core/src/repair.rs', lines 259:0-272:1
+    Source: 'core/src/repair.rs', lines 284:0-297:1
     Visibility: public -/
 def repair.apply_task
   (holders : Slice durable.Holder) (task : repair.Task) :
@@ -5041,7 +5081,7 @@ def repair.apply_task
     durable.Holder)
 
 /-- [commonty_storage_core::repair::apply_remove]: loop 0:
-    Source: 'core/src/repair.rs', lines 278:4-283:5
+    Source: 'core/src/repair.rs', lines 303:4-308:5
     Visibility: public -/
 @[rust_loop]
 def repair.apply_remove_loop
@@ -5065,7 +5105,7 @@ def repair.apply_remove_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::apply_remove]:
-    Source: 'core/src/repair.rs', lines 275:0-285:1
+    Source: 'core/src/repair.rs', lines 300:0-310:1
     Visibility: public -/
 @[reducible]
 def repair.apply_remove

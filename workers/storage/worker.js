@@ -6,7 +6,8 @@
 //   requests to it, and the box's signed answers come back. Both ends sign
 //   (storage/net/src/wire.rs), so the relay can only drop or delay.
 // - Repair leases: one box at a time may rebuild a piece, and a committed
-//   rebuild is signed as a receipt, which boxes trust over holder lists.
+//   rebuild is signed as a receipt. Receipts delete nothing: only the
+//   owner's signed keep record lets a box drop a copy.
 //   The same rules as LocalArbiter in storage/store/src/repair.rs.
 // - Spot checks: now and then a random box is asked for a random block of a
 //   random piece, which it can answer only with the bytes; failures and
@@ -343,6 +344,32 @@ export function checkSpot(st, piece, leaf, body) {
   } catch {
     return false;
   }
+}
+
+// The owner's keep record (storage/store/src/stripe.rs, Keep): where the
+// owner's device keeps each piece, signed with the owner's key
+export function decodeKeep(bytes) {
+  const r = new Reader(bytes);
+  if (decoder.decode(r.raw(16)) !== 'commonty keep v2') throw new Error('not a keep record');
+  const bundle = r.raw(32);
+  const k = r.u32();
+  const m = r.u32();
+  const rev = r.big();
+  const g = r.u64();
+  if (g * 8 > bytes.length) throw new Error('count beyond the data');
+  const seen = Array.from({ length: g }, () => r.u64());
+  const n = r.u64();
+  if (n * 16 > bytes.length) throw new Error('count beyond the data');
+  const kept = Array.from({ length: n }, () => ({ piece: r.u64(), place: String(r.big()) }));
+  const signedPart = bytes.subarray(0, r.at);
+  const owner = r.raw(32);
+  const signature = r.raw(64);
+  if (r.at !== bytes.length) throw new Error('keep record');
+  return { bundle, k, m, rev, seen, kept, signedPart, owner, signature };
+}
+
+export async function keepValid(kp, owner) {
+  return hex(kp.owner) === owner && (await verify(kp.owner, kp.signedPart, kp.signature));
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
@@ -754,10 +781,40 @@ export class Storage {
     const box = places.get(e.target);
     const name = `stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
     const why = `could not prove it holds piece ${l.piece} of ${name.slice(8, 20)}, rebuilt onto it`;
+    // the owner has since kept the piece elsewhere: the box may have dropped it,
+    // and its record with it
+    if (await this.movedAway(box, l, e)) return null;
     const st = await this.record(box, name);
     if (!st) return { box, ok: false, why };
     const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
     return { box, ok, why: ok ? '' : why };
+  }
+
+  // The owner kept the piece elsewhere after this rebuild: the box serves an
+  // owner-signed keep record whose device had seen this very rebuild (the
+  // receipt's generation, which this service gave out last), no older than
+  // any keep record seen for the stripe, that does not keep the piece there.
+  // The challenged box chooses what it serves, so a record signed before the
+  // rebuild, whatever the device's clock said, moves nothing; nor does one
+  // claiming a generation this service never gave.
+  async movedAway(box, l, e) {
+    if (!Number.isSafeInteger(e.gen)) return false;
+    const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
+    const a = await this.ask(box, OP.get, `keep/${stripe}`);
+    if (a.status !== 0) return false;
+    let kp;
+    try {
+      kp = decodeKeep(a.body);
+    } catch {
+      return false;
+    }
+    const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
+    if (!same || !(await keepValid(kp, this.env.OWNER))) return false;
+    const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
+    if (kp.rev < seen) return false;
+    if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
+    if (kp.seen[l.piece] !== e.gen) return false;
+    return !kp.kept.some((x) => x.piece === l.piece && x.place === String(e.target));
   }
 
   async checkServed(known, pick) {

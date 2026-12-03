@@ -1,5 +1,6 @@
 //! Looking after the fleet's services and secrets
 pub mod alerts;
 pub mod secrets;
+pub mod storage;
 pub mod tunnel;
 pub mod unlock;

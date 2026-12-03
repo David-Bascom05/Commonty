@@ -1,5 +1,6 @@
 # Files from a laptop over four boxes in two homes, at 2+1: read back, a box
-# lost and repaired around, its stale copies removed when it returns, and a
+# lost and repaired around, one copy of each rebuilt piece removed when it
+# returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
 import json
 import time
@@ -24,6 +25,8 @@ def spec(name, tpm_of=None):
 def device(d):
     env = f"COMMONTY_STORAGE_DIR={d}"
     laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']}")
+    # the Worker's key, as fleet.json's storageWorkerKey gives it
+    laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
     for name, b in boxes.items():
         laptop.succeed(
             f"{env} commonty-storage boxes add {spec(name)} "
@@ -143,17 +146,20 @@ with subtest("a box goes away: files still read, and its pieces are rebuilt once
         assert len(lease["grants"]) == 1, (name, lease)
         assert lease["gen"] == 1, (name, lease)
 
-with subtest("it comes back: its stale copies go once the new ones are proven"):
+with subtest("it comes back: one copy of each goes once the laptop has checked both"):
+    # the laptop checks the rebuilt copies while the box is away, and signs
+    # where each piece is kept; only that lets a box drop a copy
+    laptop.succeed("commonty-storage sync")
     named[victim].succeed("systemctl start commonty-storage")
     named[victim].wait_for_open_port(7480)
-    until("stale copies removed", lambda: not (pieces(victim) & lost))
-    # each removal had a receipt from the Worker beside the new copy
-    for n in rest:
-        receipts = named[n].succeed("{ ls /data/storage/receipts 2>/dev/null || true; } | wc -l").strip()
-        if pieces(n) & lost:
-            assert int(receipts) >= 1, n
-    total_now = sum(len(pieces(n)) for n in named)
-    assert total_now == total, (total_now, total)
+
+    def one_copy_each():
+        laptop.succeed("commonty-storage sync")
+        return sum(len(pieces(n)) for n in named) == total
+
+    until("one copy of each rebuilt piece removed", one_copy_each)
+    for p in lost:
+        assert sum(1 for n in named if p in pieces(n)) == 1, p
     fresh_read()
 
 with subtest("a box with changed and missing data fails its checks and loses nothing"):

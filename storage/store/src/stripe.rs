@@ -163,3 +163,107 @@ impl Stripe {
         })
     }
 }
+
+// Where the owner's device found each piece whole, signed with the owner's
+// key. The only thing that lets a box delete a good copy of its own: when the
+// record leaves its copy out and keeps the piece at a higher place
+// (core::repair::give_way_to). Neither the Worker nor a box can make one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keep {
+    pub bundle: Hash,
+    pub k: u32,
+    pub m: u32,
+    pub rev: u64,
+    // per piece, the newest receipt generation the device had seen when it
+    // signed: information only, never a reason to keep a place. The Worker
+    // takes the record as news about a rebuild only if it saw that rebuild.
+    pub seen: Vec<u64>,
+    // gen is always 0: only piece and place are signed
+    pub kept: Vec<Holder>,
+    pub owner: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+pub fn keep_name(bundle: &Hash, k: u32, m: u32) -> String {
+    format!("keep/{}.{}-{}", hex(bundle), k, m)
+}
+
+impl Keep {
+    fn signed_part(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(b"commonty keep v2");
+        w.raw(&self.bundle);
+        w.u32(self.k);
+        w.u32(self.m);
+        w.u64(self.rev);
+        w.u64(self.seen.len() as u64);
+        for g in &self.seen {
+            w.u64(*g);
+        }
+        w.u64(self.kept.len() as u64);
+        for h in &self.kept {
+            w.u64(h.piece);
+            w.u64(h.place);
+        }
+        w.buf
+    }
+
+    pub fn sign(&mut self, keys: &Keys) {
+        self.owner = keys.owner();
+        self.signature = keys.sign(&self.signed_part());
+    }
+
+    pub fn valid(&self, owner: &[u8; 32]) -> bool {
+        &self.owner == owner && verify(owner, &self.signed_part(), &self.signature)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut b = self.signed_part();
+        b.extend_from_slice(&self.owner);
+        b.extend_from_slice(&self.signature);
+        b
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Keep, Error> {
+        let mut r = Reader::new(bytes);
+        if r.raw(16)? != b"commonty keep v2" {
+            return Err(Error::Corrupt("not a keep record"));
+        }
+        let bundle = r.hash()?;
+        let k = r.u32()?;
+        let m = r.u32()?;
+        let rev = r.u64()?;
+        let n = r.count(8)?;
+        let mut seen = Vec::with_capacity(n);
+        for _ in 0..n {
+            seen.push(r.u64()?);
+        }
+        let count = r.count(16)?;
+        let mut kept = Vec::with_capacity(count);
+        for _ in 0..count {
+            kept.push(Holder {
+                piece: r.u64()?,
+                place: r.u64()?,
+                gen: 0,
+            });
+        }
+        let owner = r.hash()?;
+        let signature: [u8; 64] = r
+            .raw(64)?
+            .try_into()
+            .map_err(|_| Error::Corrupt("signature"))?;
+        if !r.done() {
+            return Err(Error::Corrupt("keep record"));
+        }
+        Ok(Keep {
+            bundle,
+            k,
+            m,
+            rev,
+            seen,
+            kept,
+            owner,
+            signature,
+        })
+    }
+}

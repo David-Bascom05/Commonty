@@ -5,7 +5,7 @@ use commonty_storage::repair::{
     receipt_name, run_box, Arbiter, Fleet, Helpers, Lease, LocalArbiter, Throttle,
 };
 use commonty_storage::spot;
-use commonty_storage::stripe::{parse_stripe_name, piece_name, Stripe};
+use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, Keep, Stripe};
 use commonty_storage_net::config::{owner_signer, place_for, place_id};
 use commonty_storage_net::noise;
 use commonty_storage_net::remote::{RemoteStore, Route};
@@ -256,6 +256,50 @@ fn ask(server: &PieceServer, signer: &SigningKey, mut req: Request, at: u64) -> 
     (Answer::open(&bytes, &server.key(), &id).unwrap(), frame)
 }
 
+// A keep record never goes over a newer one, and only the owner's goes in
+#[test]
+fn an_older_keep_record_is_refused() {
+    let w = World::new(2);
+    let s = &w.boxes[0].server;
+    let me = s.key();
+    let owner = owner_signer(&w.keys);
+    let name = keep_name(&[3; 32], 2, 1);
+    let keep = |rev: u64| {
+        let mut kp = Keep {
+            bundle: [3; 32],
+            k: 2,
+            m: 1,
+            rev,
+            seen: vec![],
+            kept: vec![],
+            owner: [0; 32],
+            signature: [0; 64],
+        };
+        kp.sign(&w.keys);
+        kp.encode()
+    };
+    let put = |body: Vec<u8>, at: u64| {
+        ask(s, &owner, Request::new(Op::Put, &name, 0, 0, me, body), at)
+            .0
+            .status
+    };
+    assert_eq!(put(keep(2), now() + 1), Status::Ok);
+    assert_eq!(put(keep(1), now() + 2), Status::Refused);
+    assert_eq!(put(keep(3), now() + 3), Status::Ok);
+    let mut forged = keep(9);
+    let last = forged.len() - 1;
+    forged[last] ^= 1;
+    assert_eq!(put(forged, now() + 4), Status::Refused);
+    let stored = Keep::decode(&w.boxes[0].store.get(&name).unwrap()).unwrap();
+    assert_eq!(stored.rev, 3);
+    // a sibling may read it, never write it
+    let peer = w.boxes[1].key.clone();
+    let get = Request::new(Op::Get, &name, 0, 0, me, vec![]);
+    assert_eq!(ask(s, &peer, get, now() + 5).0.status, Status::Ok);
+    let put_peer = Request::new(Op::Put, &name, 0, 0, me, keep(4));
+    assert_eq!(ask(s, &peer, put_peer, now() + 6).0.status, Status::Refused);
+}
+
 #[test]
 fn requests_must_be_signed_fresh_once_and_for_this_box() {
     let w = World::new(1);
@@ -354,12 +398,23 @@ fn files_survive_a_box_going_away_and_coming_back() {
         );
     }
     read_all(&w, "reader3");
+    // the owner's device checks the rebuilt copies while the box is away
+    c.sync().unwrap();
 
-    // it comes back with its old copies: they go, and nothing else does
+    // it comes back with its old copies: the owner's device checks both of
+    // each pair and keeps one, at the higher place; the other goes, and
+    // nothing else does
     w.start(gone);
+    let copies = |w: &World| {
+        (0..4)
+            .map(|i| w.boxes[i].store.list("pieces/").unwrap().len())
+            .sum::<usize>()
+    };
+    let before = copies(&w);
+    c.sync().unwrap();
     let (_, removed) = w.repair(&(0..4).collect::<Vec<_>>(), false);
     assert!(removed >= 1, "stale copies kept");
-    assert!(w.boxes[gone].store.list("pieces/").unwrap().len() < held_by_gone.len());
+    assert_eq!(copies(&w), before - removed);
     all_pieces_somewhere(&w);
     read_all(&w, "reader4");
 }

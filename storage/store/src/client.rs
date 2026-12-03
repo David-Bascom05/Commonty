@@ -10,7 +10,7 @@ use crate::keys::Keys;
 use crate::piece::{self, Header};
 use crate::pipeline::{self, BUNDLE_TARGET};
 use crate::repair::{self, Fleet};
-use crate::stripe::{hex, parse_stripe_name, piece_name, stripe_name, Stripe};
+use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::gc::{bundle_fate, BundleFate};
@@ -145,6 +145,9 @@ pub struct Client {
     pub faults: Option<Arc<Faults>>,
     // who may rebuild which piece (the Worker's job in the fleet)
     pub arbiter: Arc<dyn repair::Arbiter>,
+    // the Worker's public key, kept beside the catalog: only receipts it
+    // signed count as rebuilds this device has seen
+    pub worker_key: Option<[u8; 32]>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -249,6 +252,7 @@ impl Client {
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
+            worker_key: None,
         };
         let mut c = c;
         c.make_device_key()?;
@@ -271,6 +275,7 @@ impl Client {
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
+            worker_key: None,
         }
     }
 
@@ -304,7 +309,11 @@ impl Client {
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
+            worker_key: None,
         };
+        c.worker_key = fs::read(dir.join("worker-key"))
+            .ok()
+            .and_then(|b| b.try_into().ok());
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
         let (records, valid) = read_log(&log, c.cat.snapshot);
@@ -1394,6 +1403,13 @@ impl Client {
     // Ratios and uploading
 
     // bytes per second repair may move from this device's boxes; 0 for no limit
+    // the Worker's public key (fleet.json's storageWorkerKey)
+    pub fn set_worker_key(&mut self, key: [u8; 32]) -> Result<(), Error> {
+        atomic_write(&self.dir, "worker-key", &key, None)?;
+        self.worker_key = Some(key);
+        Ok(())
+    }
+
     pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error> {
         self.cat.repair_rate = rate;
         self.throttle = Arc::new(repair::Throttle::new(rate));
@@ -1615,6 +1631,7 @@ impl Client {
                 Ok(())
             })?;
         self.put_stripe_records(&st)?;
+        self.put_keep(&st, &st.holders, 1, vec![0; st.n() as usize]);
         // the pieces of this attempt are where they belong now
         self.cat.strays.retain(|x| {
             !(x.bundle == rec.id
@@ -1676,6 +1693,165 @@ impl Client {
         Ok(())
     }
 
+    // The owner's record of where each piece is kept, signed, on every listed
+    // box that does not have this list already; whether any took it
+    fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64, seen: Vec<u64>) -> bool {
+        let mut keep = Keep {
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            rev,
+            seen,
+            kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
+            owner: [0; 32],
+            signature: [0; 64],
+        };
+        keep.sign(&self.keys);
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let bytes = keep.encode();
+        let places: BTreeSet<u64> = st.holders.iter().chain(kept).map(|h| h.place).collect();
+        let mut wrote = false;
+        for p in places {
+            let Some(s) = self.stores.get(&p) else {
+                continue;
+            };
+            let same = s
+                .get(&name)
+                .ok()
+                .and_then(|b| Keep::decode(&b).ok())
+                .is_some_and(|old| {
+                    old.valid(&self.keys.owner()) && old.kept == keep.kept && old.seen == keep.seen
+                });
+            if !same && s.put(&name, &bytes).is_ok() {
+                wrote = true;
+            }
+        }
+        wrote
+    }
+
+    // The newest keep record for a stripe on the boxes that list it
+    fn last_keep(&self, st: &Stripe) -> Option<Keep> {
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        places
+            .iter()
+            .filter_map(|p| self.stores.get(p))
+            .filter_map(|s| s.get(&name).ok())
+            .filter_map(|b| Keep::decode(&b).ok())
+            .filter(|kp| {
+                kp.valid(&self.keys.owner()) && (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m)
+            })
+            .max_by_key(|kp| kp.rev)
+    }
+
+    // The owner decides where each piece is kept, and only that lets a box
+    // drop a copy, only for a higher place (core::repair::give_way_to). The
+    // decision rests on the owner's own facts: its last signed record and
+    // copies it checks whole itself; never a receipt or a box's list. Of the
+    // places the last record keeps a piece at, the highest whole one stays,
+    // with those that do not answer (they may come back whole); a place it
+    // did not keep comes in only when none of them is whole, the highest that
+    // checks out. With no earlier record every listed place is kept.
+    // Returns how many stripes got a new record.
+    pub fn sign_keeps(&mut self) -> usize {
+        let stripes: Vec<Stripe> = self
+            .cat
+            .bundles
+            .values()
+            .filter_map(|b| b.stripe.clone())
+            .collect();
+        let mut signed = 0;
+        for known in stripes {
+            let st = self.freshest_stripe(&known);
+            let last = self.last_keep(&st);
+            let mut kept: Vec<Holder> = Vec::new();
+            let mut seen: Vec<u64> = Vec::new();
+            let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+            for i in 0..st.n() as u64 {
+                // the newest rebuild of the piece this device has seen, for the
+                // Worker: only receipts the Worker signed (or, with no Worker,
+                // this device's own arbiter), so a box cannot plant one; with
+                // no key known, 0. It does not enter the choice below
+                let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
+                seen.push(
+                    places
+                        .iter()
+                        .filter_map(|p| self.stores.get(p))
+                        .filter_map(|s| s.get(&rname).ok())
+                        .filter_map(|b| repair::Receipt::decode(&b).ok())
+                        .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
+                        .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                        .filter(|r| match &self.worker_key {
+                            Some(k) => r.signed_by(k),
+                            None => self.arbiter.trusts(r),
+                        })
+                        .map(|r| r.gen)
+                        .max()
+                        .unwrap_or(0),
+                );
+                let listed: BTreeSet<u64> = st
+                    .holders
+                    .iter()
+                    .filter(|h| h.piece == i)
+                    .map(|h| h.place)
+                    .collect();
+                let Some(last) = last.as_ref() else {
+                    kept.extend(listed.iter().map(|p| Holder {
+                        piece: i,
+                        place: *p,
+                        gen: 0,
+                    }));
+                    continue;
+                };
+                let before: BTreeSet<u64> = last
+                    .kept
+                    .iter()
+                    .filter(|h| h.piece == i)
+                    .map(|h| h.place)
+                    .collect();
+                let all: BTreeSet<u64> = before.union(&listed).copied().collect();
+                let chosen = if all.len() < 2 {
+                    None
+                } else {
+                    let whole = |p: &u64| {
+                        self.stores.get(p).is_some_and(|s| {
+                            repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                        })
+                    };
+                    let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
+                    before
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|p| whole(p))
+                        .or_else(|| {
+                            listed
+                                .iter()
+                                .rev()
+                                .copied()
+                                .find(|p| !before.contains(p) && whole(p))
+                        })
+                        .map(|c| {
+                            let mut keep: BTreeSet<u64> =
+                                before.iter().copied().filter(|p| away(p)).collect();
+                            keep.insert(c);
+                            keep
+                        })
+                };
+                kept.extend(chosen.unwrap_or(all).into_iter().map(|p| Holder {
+                    piece: i,
+                    place: p,
+                    gen: 0,
+                }));
+            }
+            let rev = last.map_or(1, |kp| kp.rev.saturating_add(1));
+            if self.put_keep(&st, &kept, rev, seen) {
+                signed += 1;
+            }
+        }
+        signed
+    }
+
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
         let rec = self
             .cat
@@ -1696,6 +1872,7 @@ impl Client {
             if let Some(s) = self.stores.get(&h.place) {
                 let _ = s.delete(&piece_name(&st.bundle, st.k, st.m, h.piece as u32));
                 let _ = s.delete(&stripe_name(&st.bundle, st.k, st.m));
+                let _ = s.delete(&keep_name(&st.bundle, st.k, st.m));
             }
         }
     }
@@ -1813,6 +1990,7 @@ impl Client {
             }
         }
         self.rebuild_parents();
+        self.sign_keeps();
         self.save()?;
         report.published = self.publish()?;
         Ok(report)
@@ -2085,6 +2263,8 @@ impl Client {
                 None => commonty_storage_core::repair::LOST,
             }
         };
+        // the owner's word on where pieces are kept, before boxes act on it
+        self.sign_keeps();
         let owner = self.keys.owner();
         let mut total = repair::Report::default();
         // rounds until quiet: a returning box learns in one round what it missed,
@@ -2124,6 +2304,8 @@ impl Client {
                 break;
             }
         }
+        // rebuilt copies checked while the boxes they replace are still away
+        self.sign_keeps();
         // a rebuild no box asked for this time is done or no longer due
         self.throttle.forget_unasked(now);
         self.refresh_stripes();

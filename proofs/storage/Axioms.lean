@@ -99,3 +99,11 @@ import Storage
 #print axioms Storage.effectiveSafe_spare_max
 #print axioms Storage.effectiveSafe_spare_ge_prop
 #print axioms Storage.PlacementDistinct.growthSafe_safe
+#print axioms Storage.WorkerAdversary.step_inv
+#print axioms Storage.WorkerAdversary.step_keeps_copy
+#print axioms Storage.WorkerAdversary.keeps_copy
+#print axioms Storage.WorkerAdversary.step_spare_mono
+#print axioms Storage.WorkerAdversary.step_inv_all
+#print axioms Storage.WorkerAdversary.receipt_rule_loses_piece
+#print axioms Storage.WorkerAdversary.unordered_keeps_lose_piece
+#print axioms Storage.WorkerAdversary.ordered_refuses_the_second
