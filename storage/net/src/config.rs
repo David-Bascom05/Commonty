@@ -169,7 +169,9 @@ mod tests {
     // the storage Worker and the VM test (tests/storage) count places the same way
     #[test]
     fn places_are_what_the_worker_computes() {
-        let key = SigningKey::from_bytes(&[0x11; 32]).verifying_key().to_bytes();
+        let key = SigningKey::from_bytes(&[0x11; 32])
+            .verifying_key()
+            .to_bytes();
         assert_eq!(place_id(&key), 9275540960465460904);
     }
 
