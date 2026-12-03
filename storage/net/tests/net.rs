@@ -941,3 +941,43 @@ fn a_box_says_who_it_is_with_its_tpm_key() {
     // anyone may ask, as a new device does before it has the owner's key
     assert_eq!(w.remote(0, &key(77)).binding().unwrap().2, got);
 }
+
+// A rebuild larger than the repair budget's burst is paid in parts over the
+// rounds, and goes ahead once paid: a home connection is never swamped, and a
+// big piece is not refused for ever.
+#[test]
+fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
+    let mut w = World::new(4);
+    let mut c = w.device("laptop");
+    c.put("big", &data(1_500_000, 21)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let gone = (0..4)
+        .find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty())
+        .unwrap();
+    w.stop(gone);
+    let live: Vec<usize> = (0..4).filter(|&i| i != gone).collect();
+    // 10 kB/s: a burst of 600 kB, less than one rebuild's reads and write
+    let throttle = Throttle::new(10_000);
+    assert!(throttle.burst < 1_500_000);
+    let start = now();
+    let (mut rebuilt, mut throttled, mut rounds) = (0, 0, 0);
+    while rebuilt == 0 && rounds < 200 {
+        rounds += 1;
+        let t = start + rounds * 30;
+        for &i in &live {
+            let helpers = Helpers {
+                arbiter: &w.arbiter,
+                throttle: &throttle,
+                now: t,
+            };
+            let r = run_box(&w.fleet(i), i, &w.keys.owner(), &|_| u64::MAX, &helpers);
+            rebuilt += r.rebuilt;
+            throttled += r.throttled;
+        }
+    }
+    assert!(rebuilt >= 1, "never rebuilt");
+    assert!(throttled >= 1, "the budget never held a rebuild back");
+    // paid at 10 kB/s after the first burst: it took at least that long
+    assert!(rounds * 30 >= 60, "{rounds} rounds");
+}
