@@ -40,6 +40,8 @@ outside addresses later.
   on decrypted mail: a learning spam filter that each member trains by marking
   mail, whose state syncs between their devices sealed like any other file.
   Search runs on the device.
+- On mail from outside, Reply is greyed out, with the tooltip "Commonty does
+  not currently support replying to this address".
 
 ## Between members
 
@@ -84,6 +86,5 @@ no reverse DNS, residential blocklists). The options, for when it is decided:
 
 ## Open
 
-- What the app offers on mail from outside, while it cannot reply.
 - Which notices are emailed, and whether each can be turned off.
 - Organisation addresses.
