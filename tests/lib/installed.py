@@ -4,11 +4,19 @@ import shlex
 import shutil
 
 INSTALL = (
-    "commonty install box root@installer -i /etc/admin-key --repo /tmp/fleet "
+    "commonty install --name box root@installer -i /etc/admin-key --repo /tmp/fleet "
     "--only-install"
 )
 SYSTEM = "/dev/disk/by-id/virtio-system"
 DATA = "/dev/disk/by-id/virtio-data"
+
+
+def zfs_partition(installer, disk, label):
+    """the random id the install gave the disk's zfs partition, as the machine has it"""
+    found = installer.succeed(f"lsblk -nro PARTLABEL,PARTUUID {disk}").split("\n")
+    ids = [line.split()[1] for line in found if line.split()[:1] == [label]]
+    assert len(ids) == 1, found
+    return f"/dev/disk/by-partuuid/{ids[0]}"
 
 
 def fingerprint(installer):

@@ -93,7 +93,7 @@ in
   options.commonty.disks = {
     system = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
-      description = "Disks of the system pool, by /dev/disk/by-id. One, or matching ones.";
+      description = "Disks of the system pool, one or matching ones: by /dev/disk/by-id while the installer formats them, then by the random /dev/disk/by-partuuid of their zfs partitions. The built system mounts by pool and partition label, never by these.";
     };
     data = lib.mkOption {
       type = lib.types.listOf lib.types.str;

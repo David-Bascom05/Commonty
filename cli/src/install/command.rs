@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 #[derive(clap::Args)]
 pub struct Install {
-    /// The box's name, which is also its host name
-    pub name: String,
+    /// The box's name, which is also its host name. Left out, a new one that
+    /// says nothing of whose it is or where: box-7f3a
+    #[arg(long)]
+    pub name: Option<String>,
     /// user@address of a machine booted from the installer. Left out, the
     /// network is searched for one booted from a stick written here
     #[arg(requires = "fingerprint")]
@@ -162,7 +164,11 @@ pub struct Disks {
 }
 
 pub fn run(args: &Install) -> Result<()> {
-    check_name(&args.name)?;
+    let name = match &args.name {
+        Some(name) => name.clone(),
+        None => opaque_name(&args.repo, random::<2>)?,
+    };
+    check_name(&name)?;
     let identity = match (&args.identity, args.only_install) {
         (Some(identity), _) => identity.clone(),
         (None, true) => String::new(),
@@ -184,12 +190,13 @@ pub fn run(args: &Install) -> Result<()> {
     if machine.pcr_bank() == Some("sha1") {
         println!("note: {}", machine::OLD_BANK);
     }
-    confirm(args, &target, &system, &machine)?;
+    confirm(args, &name, &target, &system, &machine)?;
 
-    let facts = write_facts(args, &system, &machine)?;
+    let facts_file = args.repo.join("boxes").join(format!("{name}.json"));
+    let mut facts = write_facts(args, &facts_file, &system, &machine)?;
     let (disko, system) = match &args.store_paths {
         Some(paths) => (paths[0].clone(), paths[1].clone()),
-        None => build(&args.repo, &args.name)?,
+        None => build(&args.repo, &name)?,
     };
 
     let mut command = Command::new("nixos-anywhere");
@@ -221,14 +228,21 @@ pub fn run(args: &Install) -> Result<()> {
     if !status.success() {
         bail!("the install failed ({status}); it is safe to run again");
     }
+    // a disk's serial number says whose it is: the facts name the new
+    // partitions' random ids instead, which the built system never uses
+    facts.disks = partitions(
+        &target.script(&list_partitions(&facts.disks)?)?,
+        &facts.disks,
+    )?;
+    save_facts(&facts_file, &facts)?;
     // the pools leave the installer's throwaway keys for the box's own
     target.script("set -e\nnixos-enter --root /mnt -c commonty-install-key >&2\n")?;
-    keep_recovery_copy(args, &target)?;
-    keep_host_key(args, &target)?;
+    keep_recovery_copy(args, &name, &target)?;
+    keep_host_key(args, &name, &target)?;
     let boots = target.script(BOOT_FROM_DISK);
     // an exported pool imports at the next boot without being forced
     target.script("set -e\nsync\numount -R /mnt\nzpool export -a\n")?;
-    println!("{} is installed", args.name);
+    println!("{name} is installed");
     if args.only_install {
         return Ok(());
     }
@@ -238,7 +252,7 @@ pub fn run(args: &Install) -> Result<()> {
     }
     target.script("nohup sh -c 'sleep 3; systemctl reboot' >/dev/null 2>&1 </dev/null &\n")?;
     finish::run(&finish::Finish {
-        name: args.name.clone(),
+        name,
         identity,
         repo: args.repo.clone(),
         url: args.url.clone(),
@@ -260,16 +274,13 @@ efibootmgr -q --bootnext "$(ours | head -n1)"
 
 /// The box's own SSH key, made on it now rather than at its first boot, so its
 /// public half comes back over the connection already trusted
-fn keep_host_key(args: &Install, target: &Target) -> Result<()> {
+fn keep_host_key(args: &Install, name: &str, target: &Target) -> Result<()> {
     let public = target.script(
         "set -e\nk=/mnt/etc/ssh/ssh_host_ed25519_key\nmkdir -p /mnt/etc/ssh\n\
          [ -e $k ] || ssh-keygen -q -t ed25519 -N '' -C '' -f $k\ncat $k.pub\n",
     )?;
     let key = lan::key_of(&public).context("the box made no host key")?;
-    let path = args
-        .repo
-        .join("boxes")
-        .join(format!("{}.hostkey", args.name));
+    let path = args.repo.join("boxes").join(format!("{name}.hostkey"));
     fs::write(&path, key + "\n")?;
     println!("wrote {}", path.display());
     Ok(())
@@ -277,12 +288,12 @@ fn keep_host_key(args: &Install, target: &Target) -> Result<()> {
 
 /// The box's disk key, encrypted to the recovery key, kept in the repository
 /// too: a damaged boot partition then loses nothing
-fn keep_recovery_copy(args: &Install, target: &Target) -> Result<()> {
+fn keep_recovery_copy(args: &Install, name: &str, target: &Target) -> Result<()> {
     let copy = target.script(
         "set -e\nf=/mnt/boot/commonty/unlock/recovery.age\nif [ -e $f ]; then base64 -w0 $f; fi\n",
     )?;
     if !copy.is_empty() {
-        crate::install::enrol::write_recovery(&args.repo, &args.name, &copy)?;
+        crate::install::enrol::write_recovery(&args.repo, name, &copy)?;
     }
     Ok(())
 }
@@ -301,7 +312,13 @@ pub fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn confirm(args: &Install, target: &Target, system: &[String], machine: &Machine) -> Result<()> {
+fn confirm(
+    args: &Install,
+    name: &str,
+    target: &Target,
+    system: &[String],
+    machine: &Machine,
+) -> Result<()> {
     println!(
         "Everything on these disks of {} will be erased:",
         target.address()
@@ -326,19 +343,18 @@ fn confirm(args: &Install, target: &Target, system: &[String], machine: &Machine
     if args.yes {
         return Ok(());
     }
-    print!("Type the box's name to go on: ");
+    print!("It will be called {name}. Type that to go on: ");
     std::io::stdout().flush()?;
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line)?;
-    if line.trim() != args.name {
+    if line.trim() != name {
         bail!("nothing was erased");
     }
     Ok(())
 }
 
-fn write_facts(args: &Install, system: &[String], machine: &Machine) -> Result<Facts> {
-    let path = args.repo.join("boxes").join(format!("{}.json", args.name));
-    let old: Option<Facts> = match fs::read_to_string(&path) {
+fn write_facts(args: &Install, path: &Path, system: &[String], machine: &Machine) -> Result<Facts> {
+    let old: Option<Facts> = match fs::read_to_string(path) {
         Ok(old) => Some(serde_json::from_str(&old)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
@@ -365,10 +381,112 @@ fn write_facts(args: &Install, system: &[String], machine: &Machine) -> Result<F
         pcr_bank: machine.pcr_bank().context("no boot measurements")?.into(),
         time_zone,
     };
-    fs::create_dir_all(path.parent().context("no parent")?)?;
-    fs::write(&path, serde_json::to_string_pretty(&facts)? + "\n")?;
-    println!("wrote {}", path.display());
+    save_facts(path, &facts)?;
     Ok(facts)
+}
+
+fn save_facts(path: &Path, facts: &Facts) -> Result<()> {
+    fs::create_dir_all(path.parent().context("no parent")?)?;
+    fs::write(path, serde_json::to_string_pretty(facts)? + "\n")?;
+    println!("wrote {}", path.display());
+    Ok(())
+}
+
+/// The name of the partition each disk was given (nix/disks), as disko labels it
+fn labels(disks: &Disks) -> Vec<(&String, String)> {
+    disks
+        .system
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d, format!("disk-tank{i}-zfs")))
+        .chain(
+            disks
+                .data
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (d, format!("disk-data{i}-zfs"))),
+        )
+        .collect()
+}
+
+/// A script printing each disk, then its partitions' labels and random ids
+fn list_partitions(disks: &Disks) -> Result<String> {
+    let mut out = String::from("set -eu\nudevadm settle\n");
+    for (disk, _) in labels(disks) {
+        if !disk.starts_with("/dev/") || disk.contains(['\'', '\n']) {
+            bail!("{disk:?} is not a disk's path");
+        }
+        out.push_str(&format!(
+            "echo 'disk {disk}'\nlsblk -nro PARTLABEL,PARTUUID '{disk}'\n"
+        ));
+    }
+    Ok(out)
+}
+
+/// The disks as /dev/disk/by-partuuid paths of their zfs partitions, from
+/// what `list_partitions` printed
+fn partitions(listed: &str, disks: &Disks) -> Result<Disks> {
+    let mut found: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for line in listed.lines() {
+        if let Some(disk) = line.strip_prefix("disk ") {
+            found.push((disk.into(), Vec::new()));
+        } else if let (Some((_, parts)), Some((label, id))) =
+            (found.last_mut(), line.trim().split_once(' '))
+        {
+            parts.push((label.into(), id.trim().into()));
+        }
+    }
+    let uuid = |id: &str| {
+        id.len() == 36
+            && id.chars().enumerate().all(|(i, c)| match i {
+                8 | 13 | 18 | 23 => c == '-',
+                _ => c.is_ascii_hexdigit() && !c.is_ascii_uppercase(),
+            })
+    };
+    let mut paths = Vec::new();
+    for (disk, label) in labels(disks) {
+        let parts = found
+            .iter()
+            .find(|(d, _)| d == disk)
+            .map(|(_, p)| p)
+            .with_context(|| format!("{disk} was not listed"))?;
+        let ids: Vec<&String> = parts
+            .iter()
+            .filter(|(l, _)| *l == label)
+            .map(|(_, id)| id)
+            .collect();
+        match ids.as_slice() {
+            [id] if uuid(id) => paths.push(format!("/dev/disk/by-partuuid/{id}")),
+            _ => bail!("{disk} has no one partition {label} with a random id"),
+        }
+    }
+    let data = paths.split_off(disks.system.len());
+    Ok(Disks {
+        system: paths,
+        data,
+    })
+}
+
+/// A name for a new box that says nothing of whose it is or where, unlike any
+/// in the repository. The owner's own label for it comes with accounts, kept
+/// where only they see it
+fn opaque_name(repo: &Path, mut draw: impl FnMut() -> Result<[u8; 2]>) -> Result<String> {
+    for _ in 0..1000 {
+        let name = format!("box-{}", hex(&draw()?));
+        let taken = ["json", "key", "recipient", "hostkey"]
+            .iter()
+            .map(|kind| repo.join("boxes").join(format!("{name}.{kind}")))
+            .chain([
+                repo.join("secrets").join(format!("{name}.yaml")),
+                repo.join("recovery").join(format!("{name}.age")),
+            ])
+            .any(|f| f.exists());
+        if !taken {
+            println!("the new box is called {name}");
+            return Ok(name);
+        }
+    }
+    bail!("no free name for a new box: give one with --name")
 }
 
 /// Build what to install. The flake sees only files git knows.
@@ -461,6 +579,77 @@ mod tests {
         for bad in ["", "/etc/passwd", "../../etc/passwd", "America/New York"] {
             assert!(check_zone(bad).is_err(), "{bad}");
         }
+    }
+
+    fn two(system: &[&str], data: &[&str]) -> Disks {
+        Disks {
+            system: system.iter().map(|d| d.to_string()).collect(),
+            data: data.iter().map(|d| d.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn facts_name_each_disk_by_its_zfs_partitions_random_id() {
+        let disks = two(
+            &["/dev/disk/by-id/ata-A_SERIAL1"],
+            &["/dev/disk/by-id/ata-B_SERIAL2"],
+        );
+        let script = list_partitions(&disks).unwrap();
+        assert!(script.contains("lsblk -nro PARTLABEL,PARTUUID '/dev/disk/by-id/ata-A_SERIAL1'"));
+        let listed = "disk /dev/disk/by-id/ata-A_SERIAL1\n \n\
+disk-tank0-boot b83f9242-8f21-4689-a9d2-f42aac60a9cc\n\
+disk-tank0-zfs 2b78d28e-f567-4f12-91f3-fef280928460\n\
+disk /dev/disk/by-id/ata-B_SERIAL2\n \n\
+disk-data0-zfs 0c9e6a5e-1f6b-4d1e-9d7e-2a1b3c4d5e6f\n";
+        let found = partitions(listed, &disks).unwrap();
+        assert_eq!(
+            found,
+            two(
+                &["/dev/disk/by-partuuid/2b78d28e-f567-4f12-91f3-fef280928460"],
+                &["/dev/disk/by-partuuid/0c9e6a5e-1f6b-4d1e-9d7e-2a1b3c4d5e6f"]
+            )
+        );
+        let text = serde_json::to_string(&found).unwrap();
+        assert!(
+            !text.contains("by-id") && !text.contains("SERIAL"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_disk_without_its_one_partition_is_an_error() {
+        let disks = two(&["/dev/disk/by-id/a", "/dev/disk/by-id/b"], &[]);
+        let one = "disk /dev/disk/by-id/a\ndisk-tank0-zfs 2b78d28e-f567-4f12-91f3-fef280928460\n";
+        // b not listed; then listed with the other disk's label; then a bad id
+        assert!(partitions(one, &disks).is_err());
+        let wrong = format!(
+            "{one}disk /dev/disk/by-id/b\ndisk-tank0-zfs 3b78d28e-f567-4f12-91f3-fef280928460\n"
+        );
+        assert!(partitions(&wrong, &disks).is_err());
+        let bad = format!("{one}disk /dev/disk/by-id/b\ndisk-tank1-zfs not-a-uuid\n");
+        assert!(partitions(&bad, &disks).is_err());
+        let good = format!(
+            "{one}disk /dev/disk/by-id/b\ndisk-tank1-zfs 3b78d28e-f567-4f12-91f3-fef280928460\n"
+        );
+        assert_eq!(partitions(&good, &disks).unwrap().system.len(), 2);
+        assert!(list_partitions(&two(&["/dev/x'; reboot; '"], &[])).is_err());
+        assert!(list_partitions(&two(&["sda"], &[])).is_err());
+    }
+
+    #[test]
+    fn a_new_box_gets_a_name_no_other_has() {
+        let repo = std::env::temp_dir().join(format!("commonty-names-{}", std::process::id()));
+        fs::create_dir_all(repo.join("boxes")).unwrap();
+        fs::create_dir_all(repo.join("secrets")).unwrap();
+        fs::write(repo.join("boxes/box-7f3a.json"), "{}").unwrap();
+        fs::write(repo.join("secrets/box-0001.yaml"), "").unwrap();
+        let mut draws = [[0x7f, 0x3a], [0x00, 0x01], [0xbe, 0xef]].into_iter();
+        let name = opaque_name(&repo, || Ok(draws.next().unwrap())).unwrap();
+        assert_eq!(name, "box-beef");
+        assert!(check_name(&name).is_ok());
+        assert!(opaque_name(&repo, || Ok([0x7f, 0x3a])).is_err());
+        let fresh = opaque_name(&repo, random::<2>).unwrap();
+        assert!(fresh.len() == 8 && fresh.starts_with("box-"), "{fresh}");
     }
 
     #[test]

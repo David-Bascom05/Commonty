@@ -32,9 +32,15 @@ with subtest("probe says what the machine is"):
 
 with subtest("an empty disk becomes a box"):
     install(laptop, installer)
-    written = json.loads(laptop.succeed("cat /tmp/fleet/boxes/box.json"))
+    text = laptop.succeed("cat /tmp/fleet/boxes/box.json")
+    written = json.loads(text)
     wanted = nix["facts"]
-    assert written["disks"] == wanted["disks"], written
+    # no disk's serial is kept: only the random ids of the partitions made
+    assert "by-id" not in text and "virtio-" not in text, text
+    assert written["disks"] == {
+        "system": [zfs_partition(installer, SYSTEM, "disk-tank0-zfs")],
+        "data": [zfs_partition(installer, DATA, "disk-data0-zfs")],
+    }, written
     assert written["hostId"] == wanted["hostId"], written
     assert set(wanted["initrdModules"]) <= set(written["initrdModules"]), written
 
