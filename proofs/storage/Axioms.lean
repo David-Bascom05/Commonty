@@ -129,6 +129,7 @@ import Accounts
 #print axioms Accounts.Organisation.only_owner_makes_owner
 #print axioms Accounts.Organisation.admin_cannot_demote_owner
 #print axioms Accounts.Organisation.no_self_promotion
+#print axioms Accounts.Organisation.last_owner_stays
 #print axioms Accounts.Organisation.demoted_cannot_write
 #print axioms Accounts.Organisation.role_change_keeps_epoch
 #print axioms Accounts.Organisation.guest_writes_refused

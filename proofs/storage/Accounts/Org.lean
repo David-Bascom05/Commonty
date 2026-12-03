@@ -464,4 +464,40 @@ theorem guest_writes_refused {o : Org Key} (hi : Inv o) {k : Key} (hg : (k, .gue
   rintro ⟨r, hr, hng⟩
   exact hng (role_unique hi hr hg)
 
+
+/-- The last owner is never removed, demoted or let go: it keeps the owner role through any
+request (ownership moves otherwise only by succession, `Accounts.Succession`). -/
+theorem last_owner_stays {o : Org Key} (hi : Inv o) {k : Key} (hk : (k, .owner) ∈ o.members)
+    (hlast : ownerCount o ≤ 1) (x : Key × Op Key) : (k, .owner) ∈ (step o x).members := by
+  obtain ⟨a, op⟩ := x
+  have hLO : LastOwner o k := ⟨hk, hlast⟩
+  unfold step
+  split
+  · rename_i hal
+    obtain ⟨ra, hra, -, hside⟩ := hal
+    change (k, Role.owner) ∈ membersAfter o a op
+    cases op with
+    | add j r => exact List.mem_append_left _ hk
+    | setRole j r =>
+      simp only [membersAfter, List.mem_map]
+      by_cases hkj : k = j
+      · subst hkj
+        have hro : r = .owner := by
+          by_contra hne; exact hside.2.1 hne hLO
+        subst hro
+        exact ⟨(k, .owner), hk, by simp⟩
+      · exact ⟨(k, .owner), hk, by simp [hkj]⟩
+    | remove j =>
+      refine List.mem_filter.2 ⟨hk, ?_⟩
+      simp only [decide_eq_true_eq]
+      rintro rfl; exact hside.2.1 hLO
+    | leave =>
+      refine List.mem_filter.2 ⟨hk, ?_⟩
+      simp only [decide_eq_true_eq]
+      rintro rfl; exact hside hLO
+    | write => exact hk
+    | configure st => exact hk
+    | delete => exact hk
+  · exact hk
+
 end Accounts.Organisation

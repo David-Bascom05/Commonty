@@ -366,7 +366,8 @@ every message carrying an honest key was signed by it.
 - Roles (`Accounts/Org.lean`): `only_owner_makes_owner` (every owner after a step was one
   before, or the request was an owner's), `admin_cannot_demote_owner` (a request by a
   non-owner leaves every owner an owner, so admins never demote or remove one),
-  `no_self_promotion` (nobody raises their own rank). Writes against reads:
+  `no_self_promotion` (nobody raises their own rank), `last_owner_stays` (the last owner is never
+  removed, demoted or let go; ownership moves otherwise only by succession). Writes against reads:
   `demoted_cannot_write` (a guest's signatures stop counting as writes at once),
   `guest_writes_refused`, `role_change_keeps_epoch` (no read-key change for a demotion;
   `left_cannot_open` covers leaving).
