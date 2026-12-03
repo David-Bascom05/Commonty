@@ -145,6 +145,9 @@ pub struct Client {
     pub faults: Option<Arc<Faults>>,
     // who may rebuild which piece (the Worker's job in the fleet)
     pub arbiter: Arc<dyn repair::Arbiter>,
+    // the Worker's public key, kept beside the catalog: only receipts it
+    // signed count as rebuilds this device has seen
+    pub worker_key: Option<[u8; 32]>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -249,6 +252,7 @@ impl Client {
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
+            worker_key: None,
         };
         let mut c = c;
         c.make_device_key()?;
@@ -271,6 +275,7 @@ impl Client {
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
+            worker_key: None,
         }
     }
 
@@ -304,7 +309,11 @@ impl Client {
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
+            worker_key: None,
         };
+        c.worker_key = fs::read(dir.join("worker-key"))
+            .ok()
+            .and_then(|b| b.try_into().ok());
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
         let (records, valid) = read_log(&log, c.cat.snapshot);
@@ -1394,6 +1403,13 @@ impl Client {
     // Ratios and uploading
 
     // bytes per second repair may move from this device's boxes; 0 for no limit
+    // the Worker's public key (fleet.json's storageWorkerKey)
+    pub fn set_worker_key(&mut self, key: [u8; 32]) -> Result<(), Error> {
+        atomic_write(&self.dir, "worker-key", &key, None)?;
+        self.worker_key = Some(key);
+        Ok(())
+    }
+
     pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error> {
         self.cat.repair_rate = rate;
         self.throttle = Arc::new(repair::Throttle::new(rate));
@@ -1703,7 +1719,9 @@ impl Client {
                 .get(&name)
                 .ok()
                 .and_then(|b| Keep::decode(&b).ok())
-                .is_some_and(|old| old.valid(&self.keys.owner()) && old.kept == keep.kept);
+                .is_some_and(|old| {
+                    old.valid(&self.keys.owner()) && old.kept == keep.kept && old.seen == keep.seen
+                });
             if !same && s.put(&name, &bytes).is_ok() {
                 wrote = true;
             }
@@ -1750,8 +1768,10 @@ impl Client {
             let mut seen: Vec<u64> = Vec::new();
             let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
             for i in 0..st.n() as u64 {
-                // the newest rebuild of the piece this device has heard of, for
-                // the Worker; it does not enter the choice below
+                // the newest rebuild of the piece this device has seen, for the
+                // Worker: only receipts the Worker signed (or, with no Worker,
+                // this device's own arbiter), so a box cannot plant one; with
+                // no key known, 0. It does not enter the choice below
                 let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
                 seen.push(
                     places
@@ -1761,6 +1781,10 @@ impl Client {
                         .filter_map(|b| repair::Receipt::decode(&b).ok())
                         .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
                         .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                        .filter(|r| match &self.worker_key {
+                            Some(k) => r.signed_by(k),
+                            None => self.arbiter.trusts(r),
+                        })
                         .map(|r| r.gen)
                         .max()
                         .unwrap_or(0),

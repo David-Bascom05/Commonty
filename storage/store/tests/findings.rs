@@ -1133,3 +1133,75 @@ fn an_old_keep_record_put_back_deletes_nothing() {
     assert_eq!(round().removed, 1);
     assert!(at(h).exists(&pname).unwrap());
 }
+
+// A box plants receipts guessing the next generation of a piece, before any
+// rebuild of it: one with the Worker's key named but not its signature, one
+// signed by a key of its own. The owner's device knows the Worker's key and
+// counts neither, so its keep record says it has seen no rebuild of the piece
+// and the Worker keeps checking any box the piece is later rebuilt onto. A
+// receipt the Worker did sign counts.
+#[test]
+fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(4);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let worker = Forger {
+        key: ed25519_dalek::SigningKey::from_bytes(&[9; 32]),
+    };
+    c.set_worker_key(worker.key.verifying_key().to_bytes())
+        .unwrap();
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 82)).unwrap();
+    c.sync().unwrap();
+    let st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let (piece, x) = (
+        0u64,
+        st.holders.iter().find(|h| h.piece == 1).unwrap().place,
+    );
+    let lease = Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece,
+    };
+    let rname = receipt_name(&st.bundle, st.k, st.m, piece);
+    let seen = |c: &mut Client| {
+        c.sync().unwrap();
+        let kp = Keep::decode(
+            &honest[x as usize - 1]
+                .get(&keep_name(&st.bundle, st.k, st.m))
+                .unwrap(),
+        )
+        .unwrap();
+        kp.seen[piece as usize]
+    };
+    let mut unsigned = worker.receipt(&lease, x, 1);
+    unsigned.sig = [0; 64];
+    honest[x as usize - 1]
+        .put(&rname, &unsigned.encode())
+        .unwrap();
+    assert_eq!(seen(&mut c), 0, "an unsigned receipt counted");
+    let own = Forger {
+        key: ed25519_dalek::SigningKey::from_bytes(&[10; 32]),
+    };
+    honest[x as usize - 1]
+        .put(&rname, &own.receipt(&lease, x, 1).encode())
+        .unwrap();
+    assert_eq!(seen(&mut c), 0, "a receipt the box signed itself counted");
+    // the key is kept beside the catalog
+    let reopened = Client::open(&dir.path().join("laptop")).unwrap();
+    assert_eq!(reopened.worker_key, c.worker_key);
+    honest[x as usize - 1]
+        .put(&rname, &worker.receipt(&lease, x, 1).encode())
+        .unwrap();
+    assert_eq!(seen(&mut c), 1, "the Worker's receipt did not count");
+}

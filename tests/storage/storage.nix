@@ -229,5 +229,6 @@ in
       homeName = homeName b.home;
     }) boxes;
     relay = worker 1;
+    workerKey = fixture.receipt.key;
   };
 }

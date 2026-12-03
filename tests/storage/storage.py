@@ -25,6 +25,8 @@ def spec(name, tpm_of=None):
 def device(d):
     env = f"COMMONTY_STORAGE_DIR={d}"
     laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']}")
+    # the Worker's key, as fleet.json's storageWorkerKey gives it
+    laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
     for name, b in boxes.items():
         laptop.succeed(
             f"{env} commonty-storage boxes add {spec(name)} "

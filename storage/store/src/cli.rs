@@ -79,6 +79,11 @@ enum Command {
         #[command(subcommand)]
         command: Option<DeviceCommand>,
     },
+    /// The storage Worker's public key, hex (fleet.json's storageWorkerKey):
+    /// only rebuilds it signed count as seen in this device's keep records
+    Worker {
+        key: String,
+    },
     /// Bytes per second repair may move (0: no limit)
     RepairRate {
         bytes_per_second: u64,
@@ -430,6 +435,15 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
                 }
             }
         },
+        Command::Worker { key } => {
+            let k = crate::stripe::unhex(&key.to_ascii_lowercase())
+                .ok_or_else(|| Error::Refused("the Worker's key is 64 hex digits".into()))?;
+            c.set_worker_key(k)?;
+            w(
+                &mut out,
+                "rebuilds count when the Worker signed them".to_string(),
+            )?;
+        }
         Command::RepairRate { bytes_per_second } => {
             c.set_repair_rate(bytes_per_second)?;
             w(

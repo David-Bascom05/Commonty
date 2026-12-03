@@ -42,10 +42,13 @@
   keep record the Worker has seen for the stripe. No clocks: a record signed
   before the rebuild excuses nothing, whatever the device's clock said. The
   generations are information only and never decide which place is kept.
-  Left open: the owner's device does not know the Worker's key, so it reads
-  generations from receipts unverified; a box could plant an unsigned receipt
-  predicting the next generation before a rebuild that later targets it. A
-  box keeps its keep record after its pieces of the stripe are gone.
+  The device counts a generation only from a receipt that verifies against
+  the Worker's key (`commonty-storage worker <key>`, fleet.json's
+  storageWorkerKey, kept beside the catalog; with no Worker, its own local
+  arbiter's), so a receipt a box planted counts for nothing; with no key
+  known it records 0 and the Worker keeps checking. Every device that syncs
+  needs the key, or its newer records say 0 and excuse nothing. A box keeps
+  its keep record after its pieces of the stripe are gone.
 - **Leases** (proof finding 1) are behind the `Arbiter` trait. `LocalArbiter`
   is in memory, one per client process. The CLI runs every box's round in one
   process, so this holds there; across processes and boxes it needs the
