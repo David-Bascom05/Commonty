@@ -250,4 +250,15 @@ theorem history.thin_keeps (times : Slice U64) (must_keep : Slice Bool) (now : U
   | some b =>
     exact ⟨b.val, htop, hkeep b.val htop.1 (Or.inr (Or.inl rfl))⟩
 
+/-- `MONTH` is 30 days and `DEFAULT_THIN` keeps every version for 30 days, then thins out to
+365 days; neither overflows. -/
+theorem history.MONTH_spec : history.MONTH ⦃ m => m.val = 30 * 86400 ⦄ := by
+  unfold history.MONTH history.DAY
+  step*
+
+theorem history.DEFAULT_THIN_spec : history.DEFAULT_THIN ⦃ p => ∃ a b : U64,
+    p = history.Policy.Thin a b ∧ a.val = 30 * 86400 ∧ b.val = 365 * 86400 ⦄ := by
+  unfold history.DEFAULT_THIN history.DAY
+  step*
+
 end StorageCore

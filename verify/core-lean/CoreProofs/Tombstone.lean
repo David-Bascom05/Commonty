@@ -216,4 +216,9 @@ theorem index.forget_spec (idx : index.Index) (ids : Slice VId)
   · rw [hm]; exact mergeL_sorted idkey_inj _ _ hf hs1
   · rw [hm, mem_mergeL idkey_inj, hs2]
 
+theorem index.copy_parent_spec (p : Option index.VersionId) :
+    index.copy_parent p ⦃ q => q = p ⦄ := by
+  unfold index.copy_parent
+  cases p <;> simp
+
 end StorageCore
