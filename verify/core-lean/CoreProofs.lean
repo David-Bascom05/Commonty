@@ -10,3 +10,4 @@ import CoreProofs.Place
 import CoreProofs.Repair
 import CoreProofs.Ratio
 import CoreProofs.Migration
+import CoreProofs.Spot
