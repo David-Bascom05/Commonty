@@ -30,9 +30,11 @@
   seen, so a stale view is refused even after the lease ends.
 - **Placement never puts two pieces of a stripe on one disk** (David's
   decision, 2026-12-03). With fewer disks than pieces a stripe is stored at an
-  effective ratio: k data pieces and the parity that fits, or with fewer disks
-  than k, the fewest data pieces that keep the space within the target's
-  overhead (one disk: 1+0, one whole sealed copy). `upload`/`flush` re-encodes
+  effective ratio: one piece per disk, data pieces
+  k' = max(1, ceil(D*k/n)) and the rest parity, which keeps the target's
+  overhead and, as proved in the model (effectiveProp), never loses a spare
+  piece as disks are added (one disk: 1+0, one whole sealed copy; 4+4 on 3
+  disks is 2+1, on 4 disks 2+2). `upload`/`flush` re-encodes
   up to the target as disks arrive. A box that is away does not shrink a
   stripe; only a changed target or more disks re-encode. Within the distinct
   disks, regions are spread first, then homes, then boxes.

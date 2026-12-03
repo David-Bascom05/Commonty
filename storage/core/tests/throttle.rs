@@ -9,31 +9,45 @@ fn any_u64() -> impl Strategy<Value = u64> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(500))]
 
-    // repair never moves more than the burst plus the rate times the time
+    // exact budget: over every window of the run, at most the burst plus the
+    // rate times the window's seconds goes through, whatever is asked
     #[test]
-    fn repair_stays_within_its_budget(rate in 1u64..1000, burst in 1u64..5000, steps in prop::collection::vec((0u64..20, 1u64..5000), 1..60)) {
+    fn granted_bytes_in_any_window_stay_within_the_budget(rate in 1u64..1000, burst in 1u64..5000, steps in prop::collection::vec((0u64..20, 1u64..12000), 1..50)) {
         let mut b = Bucket { tokens: burst, last: 0 };
         let mut now = 0;
-        let mut granted: u64 = 0;
+        let mut grants: Vec<(u64, u64)> = vec![];
         for (dt, want) in steps {
             now += dt;
-            let want = want.min(burst);
             let (ok, nb) = take(b, now, rate, burst, want);
             if ok {
-                granted += want;
+                prop_assert!(want <= burst);
+                grants.push((now, want));
             }
             prop_assert!(nb.tokens <= burst);
             b = nb;
         }
-        prop_assert!(granted <= burst + rate * now);
+        for a in 0..grants.len() {
+            let mut sum = 0;
+            for g in &grants[a..] {
+                sum += g.1;
+                prop_assert!(sum <= burst + rate * (g.0 - grants[a].0));
+            }
+        }
     }
 
-    // and it is never stuck: waiting long enough lets any request through
+    // and never stuck: any request up to the burst goes through after waiting
     #[test]
-    fn a_request_goes_through_after_waiting(rate in 1u64..1000, burst in 1u64..5000, want in 1u64..20000, tokens in 0u64..5000) {
+    fn a_request_goes_through_after_waiting(rate in 1u64..1000, burst in 1u64..5000, want in 1u64..5000, tokens in 0u64..5000) {
+        let want = want.min(burst);
         let b = Bucket { tokens: tokens.min(burst), last: 10 };
-        let wait = want.min(burst) / rate + 1;
+        let wait = want / rate + 1;
         prop_assert!(take(b, 10 + wait, rate, burst, want).0);
+    }
+
+    #[test]
+    fn more_than_the_burst_is_refused(rate in 1u64..1000, burst in 1u64..5000, extra in 1u64..5000, wait in 0u64..100_000) {
+        let b = Bucket { tokens: burst, last: 0 };
+        prop_assert!(!take(b, wait, rate, burst, burst + extra).0);
     }
 
     #[test]

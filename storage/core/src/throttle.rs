@@ -8,7 +8,10 @@ pub struct Bucket {
 }
 
 fn add_capped(a: u64, b: u64, cap: u64) -> u64 {
-    let s = a.saturating_add(b);
+    let s = match a.checked_add(b) {
+        Some(x) => x,
+        None => u64::MAX,
+    };
     if s > cap {
         cap
     } else {
@@ -17,7 +20,10 @@ fn add_capped(a: u64, b: u64, cap: u64) -> u64 {
 }
 
 fn times(a: u64, b: u64) -> u64 {
-    a.saturating_mul(b)
+    match a.checked_mul(b) {
+        Some(x) => x,
+        None => u64::MAX,
+    }
 }
 
 // the bucket at time `now`: tokens for the seconds since `last`, at most `burst`
@@ -34,9 +40,11 @@ pub fn refill(b: Bucket, now: u64, rate: u64, burst: u64) -> Bucket {
     }
 }
 
-// Takes `want` bytes if the bucket holds them. A rate of 0 means no limit. A
-// request larger than the burst is let through when the bucket is full, so a
-// big piece is slowed, never stuck.
+// Takes `want` bytes if the bucket holds them; a rate of 0 means no limit.
+// The budget is exact: over any stretch of time at most `burst` plus `rate`
+// per second goes through, so a request larger than `burst` is refused and
+// callers send big transfers in parts no larger than `burst`. Any request up
+// to `burst` goes through once enough time has passed.
 pub fn take(b: Bucket, now: u64, rate: u64, burst: u64, want: u64) -> (bool, Bucket) {
     if rate == 0 {
         return (true, b);
@@ -47,15 +55,6 @@ pub fn take(b: Bucket, now: u64, rate: u64, burst: u64, want: u64) -> (bool, Buc
             true,
             Bucket {
                 tokens: r.tokens - want,
-                last: r.last,
-            },
-        );
-    }
-    if want > burst && r.tokens == burst {
-        return (
-            true,
-            Bucket {
-                tokens: 0,
                 last: r.last,
             },
         );

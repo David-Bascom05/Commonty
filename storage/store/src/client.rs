@@ -2124,6 +2124,8 @@ impl Client {
                 break;
             }
         }
+        // a rebuild no box asked for this time is done or no longer due
+        self.throttle.forget_unasked(now);
         self.refresh_stripes();
         self.save()?;
         Ok(total)
