@@ -35,6 +35,8 @@ inductive Purpose where
   | chunkNames
   | index
   | deviceApproval (deviceId : ℕ)
+  /-- The key that wraps keys made at random (e.g. by a device approved later). -/
+  | keyWrap
 deriving DecidableEq
 
 def hi (b : Byte) : Nibble := ⟨b.val / 16, by omega⟩
@@ -133,5 +135,40 @@ def recoverKeys {Key : Type*} (kdf : KDF Key) (r : List Nibble) : Option (Purpos
 theorem recover_all {Key : Type*} (kdf : KDF Key) (master : MasterKey) :
     recoverKeys kdf (encode master) = some (ownerKeys kdf master) := by
   simp [recoverKeys, decode_encode]
+
+/-- Authenticated encryption, assumed correct: decrypting with the key it was encrypted under
+gives the plaintext back. -/
+structure AEAD (Key K Blob : Type*) where
+  enc : Key → K → Blob
+  dec : Key → Blob → Option K
+  correct : ∀ k x, dec k (enc k x) = some x
+
+/-- A key not derived from the master key (made at random, e.g. by a device approved later) is
+stored in the index wrapped under the master-derived wrapping key. -/
+def wrapKey {Key K Blob : Type*} (A : AEAD Key K Blob) (kdf : KDF Key) (master : MasterKey)
+    (x : K) : Blob :=
+  A.enc (kdf master .keyWrap) x
+
+def recoverWrapped {Key K Blob : Type*} (A : AEAD Key K Blob) (kdf : KDF Key) (r : List Nibble)
+    (blob : Blob) : Option K :=
+  (decode r).bind fun m => A.dec (kdf m .keyWrap) blob
+
+/-- The recovery key alone recovers every wrapped key, given the stored blobs. -/
+theorem recover_wrapped_key {Key K Blob : Type*} (A : AEAD Key K Blob) (kdf : KDF Key)
+    (master : MasterKey) (x : K) :
+    recoverWrapped A kdf (encode master) (wrapKey A kdf master x) = some x := by
+  simp [recoverWrapped, wrapKey, decode_encode, A.correct]
+
+/-- Devices approved at any time: their derived keys and any random keys they made (stored
+wrapped) are all recovered from the recovery key. -/
+theorem recover_device_keys {Key K Blob : Type*} (A : AEAD Key K Blob) (kdf : KDF Key)
+    (master : MasterKey) (devices : List ℕ) (randomKeys : ℕ → K) :
+    ∀ d ∈ devices,
+      (recoverKeys kdf (encode master)).map (fun ks => ks (.deviceApproval d)) =
+          some (kdf master (.deviceApproval d)) ∧
+        recoverWrapped A kdf (encode master) (wrapKey A kdf master (randomKeys d)) =
+          some (randomKeys d) := by
+  intro d _
+  exact ⟨by simp [recover_all, ownerKeys], recover_wrapped_key A kdf master _⟩
 
 end Storage.Recovery

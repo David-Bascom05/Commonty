@@ -229,6 +229,60 @@ theorem no_duplicate_rebuild {k : ℕ} (σ : ℕ → State n) (ℓ : ℕ → Lab
   have s2 := hrun t₂; rw [h₂] at s2
   exact ⟨commit_makes_live s1, commit_needs_missing s2, hlt⟩
 
+/-! ### One committed rebuild per lease, whatever the boxes' views -/
+
+/-- Only a grant of piece `i` sets its lease: every other step keeps "no lease" for `i`. -/
+theorem claim_none_preserved {k : ℕ} {s s' : State n} {l : Label n} (hs : Step k s l s')
+    (i : Fin n) (hl : ∀ b, l ≠ .grant i b) (h : s.claim i = none) : s'.claim i = none := by
+  cases hs with
+  | grant i' b _ _ _ _ =>
+      simp only
+      by_cases hi : i = i'
+      · subst hi; exact absurd rfl (hl b)
+      · rw [Function.update_of_ne hi]; exact h
+  | expire i' =>
+      simp only
+      by_cases hi : i = i'
+      · subst hi; simp
+      · rw [Function.update_of_ne hi]; exact h
+  | commit i' b t _ _ _ _ _ =>
+      simp only
+      by_cases hi : i = i'
+      · subst hi; simp
+      · rw [Function.update_of_ne hi]; exact h
+  | _ => exact h
+
+/-- A commit clears the piece's lease. -/
+theorem commit_clears_claim {k : ℕ} {s s' : State n} {i : Fin n} {b t : BoxId}
+    (hs : Step k s (.commit i b t) s') : s'.claim i = none := by
+  cases hs with
+  | commit => simp
+
+/-- Between two commits of piece `i` the arbiter granted a new lease for `i`. Boxes may hold
+any views at all: the grant and commit steps read only the arbiter's lease, so each lease yields
+at most one committed rebuild. -/
+theorem grant_between_commits {k : ℕ} (σ : ℕ → State n) (ℓ : ℕ → Label n)
+    (hrun : ∀ t, Step k (σ t) (ℓ t) (σ (t + 1))) (i : Fin n) (t₁ t₂ : ℕ) (b₁ b₂ x₁ x₂ : BoxId)
+    (h₁ : ℓ t₁ = .commit i b₁ x₁) (h₂ : ℓ t₂ = .commit i b₂ x₂) (hlt : t₁ < t₂) :
+    ∃ t, t₁ < t ∧ t < t₂ ∧ ∃ b, ℓ t = .grant i b := by
+  by_contra hno
+  push Not at hno
+  have s1 := hrun t₁; rw [h₁] at s1
+  have hnone : ∀ d, t₁ + 1 + d ≤ t₂ → (σ (t₁ + 1 + d)).claim i = none := by
+    intro d; induction d with
+    | zero => intro _; exact commit_clears_claim s1
+    | succ d ih =>
+        intro hd
+        have := hrun (t₁ + 1 + d)
+        exact claim_none_preserved this i
+          (fun b hb => hno (t₁ + 1 + d) (by omega) (by omega) b hb) (ih (by omega))
+  have s2 := hrun t₂; rw [h₂] at s2
+  have hc := commit_by_lease_holder s2
+  unfold mayCommit at hc
+  have := hnone (t₂ - (t₁ + 1)) (by omega)
+  rw [show t₁ + 1 + (t₂ - (t₁ + 1)) = t₂ by omega] at this
+  rw [this] at hc; cases hc
+
 /-! The fixed rule a box uses to decide whether it should ask for the lease: the holder of the
 next live sibling after the missing piece, in sibling-list order. -/
 

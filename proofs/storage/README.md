@@ -18,7 +18,7 @@ hypotheses of the theorems that need them (structures `Hiding`, `SigSound`, the 
 `NoCollisionFound`), never global axioms. Findings that contradict or sharpen the design are at
 the end.
 
-## 1. Durability (`Storage/Durability.lean`, `Storage/ReedSolomon.lean`, `Storage/PlacementRule.lean`)
+## 1. Durability (`Storage/Durability.lean`, `Storage/ReedSolomon.lean`, `Storage/PlacementDistinct.lean`)
 
 `Storage.durability_distinct`: a `k + m` stripe whose sibling list names distinct places, after
 losing any set of at most `m` places, keeps at least `k` pieces. `Storage.rebuild_after_failures`:
@@ -28,14 +28,12 @@ and decoding those survivors gives the data back. `Storage.lost_le_of_perDomain`
 (`SurvivesLevelLosses`) whenever `f * a ≤ m`; `Storage.spread_region_to_home` and its siblings
 carry a spread down the levels. The rebuild rests on `Storage.RS.decode_encode`, Reed-Solomon's
 "any `k` of `n` pieces at distinct evaluation points rebuild the stripe", proved over any field
-by Lagrange interpolation (no assumption). The placement rule itself is the algorithm
-`Storage.PlacementRule.placeAll`: `placeAll_perRegion_le` (no region holds more than `⌈n/R⌉`
-pieces, `R` the regions with room), `placeAll_survives_regions` (so `f` region losses are
-survived when `f * ⌈n/R⌉ ≤ m`) and `placeAll_survives_all_levels` (with at least `n` regions,
-losing any `m` regions, homes, boxes or disks is survived). Assumptions: evaluation points
-distinct (`n ≤` field size, e.g. 256 for GF(256)); pieces modelled as one field symbol (a real
-piece is many symbols, each position independently). The design's "losing any m places" is
-false for disks when regions are fewer than pieces: finding 1.
+by Lagrange interpolation (no assumption). The placement rule David decided (never two pieces
+of a stripe on one disk) is the algorithm `Storage.PlacementDistinct.placeDistinct`; see "Spec
+rules and their theorems" below. Assumptions: evaluation points distinct (`n ≤` field size, e.g.
+256 for GF(256)); pieces modelled as one field symbol (a real piece is many symbols, each
+position independently). The earlier regions-first rule, which could share a disk, is kept in
+`Storage/PlacementRule.lean` as the record of finding 1.
 
 ## 2. Repair never makes things worse (`Storage/Repair.lean`, `Storage/RepairCleanup.lean`)
 
@@ -159,6 +157,56 @@ by finite counting, no probability axioms. Assumption: a box passes a check only
 what was asked for, which requires a check that needs the piece's bytes (finding 5;
 `digest_only_box_passes`).
 
+## Spec rules and their theorems
+
+Every rule that came from a finding, with the theorem proving the corrected mechanism safe.
+
+1. **Never two pieces of a stripe on one disk; target vs effective ratio; growth**
+   (`Storage/PlacementDistinct.lean`). With `D` distinct disks, `min n D` pieces are stored at
+   the effective ratio `effective r D` (`k' = min k s`, `m' = s - k'`; one disk is one whole
+   copy, `effective_one_disk`; enough disks is the target, `effective_of_enough`).
+   - at most one piece per disk, always: `placeDistinct_nodup`; the old `a1, b1, b2, a1` is
+     impossible: `old_counterexample_impossible`;
+   - the number stored is `min n D`: `placeDistinct_length`, `placeDistinct_length_eff`;
+   - rebuildable whenever `k'` pieces survive, and any `m'` disk losses leave `k'`:
+     `placeDistinct_rebuild`, `placeDistinct_durable`;
+   - the regions bound for the stored pieces: `placeDistinct_perRegion_le` (if every region has
+     at least `c` disks and `min n D ≤ R * c`, no region holds more than `c`),
+     `placeDistinct_survives_regions`, and with at least `n` regions
+     `placeDistinct_one_per_region` and `placeDistinct_survives_all_levels` (any `m` losses at
+     any level, at the target ratio). Without the per-region disk count the bound can fail: a
+     region with one disk fills, and the others take more;
+   - growth: `effective_spare_mono` (more disks never lower `m'`) and `growth_safe` (the
+     re-encoding to the larger effective ratio, by the migration steps of property 4 and
+     stopped at any step, survives every loss of `m'` disks the stripe survived before; reuses
+     `Migration.migration_safe`).
+2. **Repair commits gated on a lease per (stripe, piece) from an arbiter.** Boxes' views do not
+   enter the grant or commit steps, so any divergence is allowed: `Repair.at_most_one_committer`,
+   `Repair.commit_by_lease_holder`, `Repair.grant_between_commits` (between two committed
+   rebuilds of a piece, the arbiter granted a new lease: one commit per lease),
+   `Repair.no_duplicate_rebuild`; repair still finishes under fairness: `Repair.repair_finishes`.
+3. **Re-check the current owner-signed sibling list before removing a stale local piece.**
+   `RepairCleanup.step_preserves_live` and `RepairCleanup.checked_step_liveCount_mono`: no step
+   but a box failing lowers the live count, the rebuilt-back case included (the model allows
+   rebuilding onto a box that holds a stale record; `unchecked_run_reachable` is a run of it).
+4. **Cleanup with a write barrier; uploads pin before the dedup check.** `GC.sweep_safe`,
+   `GC.sweep_step_safe`, `GC.kept_refs_stored`, `GC.pinned_seen_stored`, under any interleaving.
+5. **Spot checks over a per-piece Merkle root, answered with a leaf and its path**
+   (`Storage/SpotCheckMerkle.lean`, hash assumption `Binding`). `pass_real_leaf`: passing needs
+   the real leaf. A fingerprint-only box: `fingerprint_box_pass_count` (it gets the leaf right
+   for at most `|Digest| * |Leaf|^(L-1)` of the `|Leaf|^L` pieces, so with probability at most
+   `|Digest| / |Leaf|` for ciphertext pieces) and `fingerprint_box_pass_le` (passes at most
+   that often). A box missing a fraction `p` of a piece's leaves: `passes_iff_held` and
+   `merkle_pass_probability` (exactly `(1 - p)^N`), with `SpotCheck.pass_probability_le_exp`.
+6. **All keys derived from the master key, or stored encrypted under a master-derived key.**
+   `Recovery.recover_all` (derived keys, including `deviceApproval d` for any device, however
+   late), `Recovery.recover_wrapped_key` and `Recovery.recover_device_keys` (random keys of
+   devices approved later, stored wrapped; assumption: the `AEAD` decrypts what it encrypted).
+7. **Permanent deletion as a grow-only tombstone set.** `Index.converge2`, `Index.merge2_comm`,
+   `merge2_assoc`, `merge2_idem` (still a semilattice, devices converge),
+   `Index.tombstone_never_reappears` (a tombstoned version is never visible again, after any
+   merges in any order), `Index.purged_mono`, and `Index.keep_both_unless_purged`.
+
 ## Model to implementation
 
 The names are meant to match the Rust core: `Place` (region, home, box, disk), `Placement`
@@ -175,7 +223,7 @@ does not matter; the Aeneas step will need refinement lemmas from the Rust colle
 What the proofs turned up against the design. Each has a Lean counterexample or a proof of the
 corrected statement.
 
-1. **Regions first can put two pieces on one disk while other disks are free.** Two regions, one
+1. **Resolved by "never two pieces on one disk" (spec rule 1).** Regions first could put two pieces on one disk while other disks were free. Two regions, one
    disk `a1` in the first, three disks of one box in the second, a 2+2 stripe: the rule places
    `a1, b1, b2, a1` (`regions_first_shares_disk`), and losing disks `a1` and `b1` (`m = 2`
    places) leaves one piece of two needed (`regions_first_disk_loss`). So "losing any m places
@@ -184,22 +232,22 @@ corrected statement.
    survives losing either region, the one-per-disk placement does not
    (`regions_first_region_loss`). Proved instead: `placeAll_survives_all_levels` (at least `n`
    regions: any `m` losses at any level), `placeAll_survives_regions` (`f * ⌈n/R⌉ ≤ m`), and
-   `survives_of_perDomain` at any level. Decision for David: say "fewer regions than pieces" in
-   the alert and design, or reuse a disk only when no free disk is left (losing the region bound).
-2. **The fixed repair rule alone does not make a rebuild happen once.** Two boxes with different
+   `survives_of_perDomain` at any level. David decided: never two pieces on one disk, fewer
+   pieces at an effective ratio when disks are short, re-encode up as disks are added.
+2. **Resolved (spec rule 2).** The fixed repair rule alone does not make a rebuild happen once. Two boxes with different
    views both decide to rebuild (`divergent_views_two_repairers`). One rebuild comes from the
    Worker's lease (`at_most_one_committer`, `commit_by_lease_holder`); the rule is the right
    default claimant (`exactly_one_repairer` when views agree). The commit must be gated on the
    lease.
-3. **Removing a returning box's stale copies must check the current sibling list.** A piece
+3. **Resolved (spec rule 3).** Removing a returning box's stale copies must check the current sibling list. A piece
    rebuilt away from box 1 and later rebuilt back onto box 1: removing the remembered stale copy
    deletes the live one, lowering the live count with no failure
    (`unchecked_cleanup_loses_piece`, `unchecked_run_reachable`). With the check, property 2
    holds (`RepairCleanup.step_preserves_live`).
-4. **Cleanup needs a write barrier, and uploads must pin before the dedup check.** Without the
+4. **Resolved (spec rule 4).** Cleanup needs a write barrier, and uploads must pin before the dedup check. Without the
    barrier, an upload reuses a leftover chunk that cleanup then sweeps, and commits a version
    referencing it (`naive_gc_loses_chunk`). With it, `sweep_safe`.
-5. **A spot check must need the piece's bytes.** Answered with a fingerprint compared to the
+5. **Resolved (spec rule 5).** A spot check must need the piece's bytes. Answered with a fingerprint compared to the
    signed sibling list, a check is passed by a box that kept only fingerprints
    (`digest_only_box_passes`). Workable: a Merkle root per piece in the sibling list, random
    leaf challenges answered with leaf and path; then `p` is the fraction of leaves lost and the
@@ -209,10 +257,10 @@ corrected statement.
    which pieces are read together, how often, when data is deleted, and that a save uploaded
    nothing (dedup). The design text should say "stored state", or reads and writes need padding
    and batching.
-7. **Recovery holds only if every key comes from the master key.** If device approval creates an
+7. **Resolved (spec rule 6).** Recovery holds only if every key comes from the master key. If device approval creates an
    independent key that wraps file keys and that wrapping is not also kept under a
    master-derived key, the recovery key alone does not recover those files.
-8. **Deleting for good cannot be a removal from the index.** The next merge with a device that
+8. **Resolved (spec rule 7).** Deleting for good cannot be a removal from the index. The next merge with a device that
    still has the version brings it back (`local_removal_resurrected`). It is a second grow-only
    set of purged ids; proved convergent (`converge2`), nothing else lost
    (`keep_both_unless_purged`).

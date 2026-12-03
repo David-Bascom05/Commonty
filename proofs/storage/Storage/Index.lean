@@ -461,4 +461,16 @@ theorem keep_both_unless_purged (st : Idx2) (batches : List Idx2) (v : Version)
     · exact hp.2 b hb h
   exact ⟨hmem, shown_of_mem _ v hmem⟩
 
+/-- A tombstoned (purged) version never reappears: once its id is in a device's purged set, no
+merge, in any order, with any device, makes it visible again. -/
+theorem tombstone_never_reappears (st : Idx2) (batches : List Idx2) (v : Version)
+    (h : v.id ∈ st.purged ∨ ∃ b ∈ batches, v.id ∈ b.purged) :
+    v ∉ visible (applyAll2 st batches) := by
+  intro hv
+  simp only [visible, mem_filter] at hv
+  exact hv.2 (((applyAll2_mem st batches).2 v.id).mpr h)
+
+/-- Purged sets only grow under merge. -/
+theorem purged_mono (a b : Idx2) : a.purged ⊆ (merge2 a b).purged := subset_union_left
+
 end Storage.Index

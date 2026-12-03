@@ -2,6 +2,7 @@ import Storage.Basic
 import Storage.ReedSolomon
 import Storage.Durability
 import Storage.PlacementRule
+import Storage.PlacementDistinct
 import Storage.Repair
 import Storage.RepairCleanup
 import Storage.Migration
@@ -12,3 +13,4 @@ import Storage.BoxView
 import Storage.Integrity
 import Storage.Recovery
 import Storage.SpotCheck
+import Storage.SpotCheckMerkle

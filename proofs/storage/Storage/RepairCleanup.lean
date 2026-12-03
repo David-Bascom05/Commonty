@@ -86,6 +86,13 @@ theorem step_preserves_live {k : ℕ} {s s' : State n} (hs : Step k true s s')
         · simp only [Function.update_of_ne hij]; exact Finset.mem_insert_of_mem hi.2
   | cleanup x _ hchk => exact checked_cleanup_keeps_live s x (hchk rfl) i hi
 
+/-- With checked removal, the live count never drops except by a box failing, including after a
+piece was rebuilt back onto a box that holds a stale record for it. -/
+theorem checked_step_liveCount_mono {k : ℕ} {s s' : State n} (hs : Step k true s s')
+    (hnf : ∀ b, s' ≠ { s with up := Function.update s.up b false }) :
+    liveCount s ≤ liveCount s' :=
+  liveCount_mono s s' (step_preserves_live hs hnf)
+
 /-! ### Without the check -/
 
 def s0 : State 2 :=
