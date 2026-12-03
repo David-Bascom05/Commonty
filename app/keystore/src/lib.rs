@@ -128,7 +128,7 @@ fn by_id(id: &str, keys: &Path) -> Option<Box<dyn KeyStore>> {
         #[cfg(target_os = "linux")]
         "tpm" => Some(Box::new(TpmStore::open(keys.to_path_buf())?)),
         #[cfg(target_os = "linux")]
-        "secret-service" => Some(Box::new(SecretStore::open()?)),
+        "secret-service" => Some(Box::new(SecretStore::open(keys.to_path_buf())?)),
         #[cfg(windows)]
         "platform" => Some(Box::new(PlatformStore::open(keys.to_path_buf())?)),
         #[cfg(windows)]

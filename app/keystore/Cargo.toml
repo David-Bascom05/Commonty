@@ -20,6 +20,8 @@ tempfile = "3"
 tss-esapi = "7.7"
 # the desktop's keyring over D-Bus, in Rust
 secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
+# object paths, to read back exactly the keyring item the app made
+zvariant = "5"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
