@@ -299,3 +299,44 @@ Smaller notes:
   which version represents a month, not in whether one does.
 - Repair is proved to finish with any free up box as target; that targets keep the placement
   rule's region spread is not proved (place rebuilt pieces with `PlacementRule.choose`).
+
+## Accounts (`Accounts/`, docs/design/accounts.md "What is proved")
+
+Same project, library `Accounts`; `Axioms.lean` lists its theorems too (all on `propext`,
+`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 7 and 8 are modelled here; 4 to 6 wait
+on sign-in and storage keys. The model follows `accounts/core` rule for rule; the Aeneas
+proofs in `verify/accounts-lean` are about the Rust itself.
+
+Adversary, in every theorem below: any party submits any message, replays any old one, and
+the Worker reorders, drops, delays and time-stamps as it likes (a run is any list of
+messages). It cannot forge a signature: `Log.Unforged` (a hypothesis, never an axiom) says
+every message carrying an honest key was signed by it.
+
+- Item 1, `Accounts.Log.names_unique`: in every reachable state no two accounts hold one
+  name, current or earlier (renames included); `names_valid`: every name held is valid.
+  Limits: `names_at_most_six` (a name and at most 5 earlier ones; renames 30 days apart),
+  `requests_at_most_five` (open invite requests per member).
+- Item 2, `Accounts.name_safe`: a `Name` (a byte list with a proof of `ValidName`) holds only
+  `a-z`, `0-9`, `-`: no `/`, `\`, `.`, NUL or any other byte special to a path, a page, a URL
+  or a shell, never empty, `.` or `..`, never starting with `-`. `ValidName` is the predicate
+  the extracted Rust `name::valid` is proved to decide. Passwords are not modelled yet (no
+  sign-in).
+- Item 3, `Accounts.Log.worker_cannot_give_name`: an honest key's account holds a name only
+  if that key signed a claim or rename of exactly it (`holds_signed` without the signature
+  hypothesis). `run_frame`: an account none of whose messages was applied keeps its names;
+  its admin flag changes only by an applied approval the owner signed
+  (`admin_needs_owner`). `applied_increasing`, `applied_once`: per key the applied sequence
+  numbers strictly increase, so a replayed message never takes effect twice.
+- Item 7, `Accounts.Limits.never_above_limit`: with anonymous one-unit upload tokens issued
+  only within the limit and taken once each by boxes, what boxes hold for an account plus
+  its unspent tokens never exceeds its limit, whatever is replayed. `stored_ge` (usage counts
+  spares), `capacity_fits` (the files shown as fitting do fit), `limit_ge_contributed`,
+  `shared_covers` (equal rounded-up shares cover a shared organisation's storage).
+- Item 8, `Accounts.Organisation.guest_changes_nothing`, `guest_never_writes`,
+  `guest_can_read`: a guest's requests other than leaving change nothing. `left_cannot_open`:
+  keys are modelled as epochs, moved on whenever someone leaves or is removed, and handed to
+  the members of each moment; after `k` leaves, every epoch `k` was given is below the
+  current one, the epoch never goes back, and until `k` is added again `k` gets no keys.
+
+Not modelled: the epoch counter's overflow (`org::act` refuses with `Exhausted`), and that
+an organisation always keeps an owner (tested in `accounts/core/tests/org.rs`).
