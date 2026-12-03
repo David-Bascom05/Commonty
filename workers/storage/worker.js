@@ -14,7 +14,8 @@
 //   repair falling behind are mailed to the owner.
 //
 // Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
-// alerts service), OWNER (the owner's storage key, hex), BOXES (JSON: box name
+// alerts service), OWNER (the owner's root storage key, hex: its account,
+// brought by a device or read from a box, says which devices sign), BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts and spot checks), FROM and TO (mail), CHECK_EVERY
 // and BEHIND (seconds, for tests).
@@ -312,9 +313,10 @@ export function decodeStripe(bytes) {
   return { bundle, k, m, pieceLen, len, fingerprints, roots, signedPart, owner, signature, rev, holders };
 }
 
-export async function stripeValid(st, owner) {
+// signed by the owner's root or a device its account lists now (`signers`, a Set)
+export async function stripeValid(st, signers) {
   const n = st.k + st.m;
-  return hex(st.owner) === owner && st.k >= 1 && st.fingerprints.length === n && st.roots.length === n
+  return signers.has(hex(st.owner)) && st.k >= 1 && st.fingerprints.length === n && st.roots.length === n
     && (await verify(st.owner, st.signedPart, st.signature));
 }
 
@@ -347,7 +349,7 @@ export function checkSpot(st, piece, leaf, body) {
 }
 
 // The owner's keep record (storage/store/src/stripe.rs, Keep): where the
-// owner's device keeps each piece, signed with the owner's key
+// owner's device keeps each piece, signed by that device
 export function decodeKeep(bytes) {
   const r = new Reader(bytes);
   if (decoder.decode(r.raw(16)) !== 'commonty keep v2') throw new Error('not a keep record');
@@ -368,8 +370,82 @@ export function decodeKeep(bytes) {
   return { bundle, k, m, rev, seen, kept, signedPart, owner, signature };
 }
 
-export async function keepValid(kp, owner) {
-  return hex(kp.owner) === owner && (await verify(kp.owner, kp.signedPart, kp.signature));
+export async function keepValid(kp, signers) {
+  return signers.has(hex(kp.owner)) && (await verify(kp.owner, kp.signedPart, kp.signature));
+}
+
+// The owner's account (storage/store/src/account.rs): a chain of links, each
+// naming the devices after it and their key generation. The first is signed
+// by the owner's root key, each later one by the root or a device of the link
+// before (storage/core/src/account.rs, chain_ok); a device leaving moves the
+// generation on. Its devices sign the owner's records and requests.
+export function decodeAccount(bytes) {
+  const r = new Reader(bytes);
+  if (decoder.decode(r.raw(8)) !== 'CTYACCT1') throw new Error('not an account');
+  const owner = r.raw(32);
+  const n = r.u64();
+  if (n * 8 > bytes.length) throw new Error('count beyond the data');
+  const links = [];
+  for (let i = 0; i < n; i += 1) {
+    const raw = r.bytes();
+    const l = new Reader(raw);
+    const gen = l.big();
+    const recovery = hex(l.raw(32));
+    const nd = l.u64();
+    if (nd * 80 > raw.length) throw new Error('count beyond the data');
+    const devices = [];
+    for (let j = 0; j < nd; j += 1) {
+      l.big();
+      l.bytes();
+      devices.push(hex(l.raw(32)));
+      l.raw(32);
+    }
+    const ns = l.u64();
+    if (ns * 40 > raw.length) throw new Error('count beyond the data');
+    for (let j = 0; j < ns; j += 1) {
+      l.raw(32);
+      l.bytes();
+    }
+    l.bytes();
+    const signer = l.raw(32);
+    const body = raw.subarray(0, l.at);
+    const signature = l.raw(64);
+    if (l.at !== raw.length) throw new Error('account link');
+    links.push({ raw, body, gen, recovery, devices, signer, signature });
+  }
+  if (r.at !== bytes.length) throw new Error('account');
+  return { owner, links };
+}
+
+// the devices after the last link, if every link is signed as the rules say
+export async function accountDevices(acc, owner) {
+  if (hex(acc.owner) !== owner || !acc.links.length) return null;
+  let prev = null;
+  for (let i = 0; i < acc.links.length; i += 1) {
+    const l = acc.links[i];
+    const signer = hex(l.signer);
+    if (l.recovery !== acc.links[0].recovery) return null;
+    if (prev === null) {
+      if (signer !== owner) return null;
+    } else {
+      if (signer !== owner && !prev.devices.includes(signer)) return null;
+      const removed = prev.devices.some((d) => !l.devices.includes(d));
+      const up = l.gen === prev.gen + 1n;
+      if (!(up || (!removed && l.gen === prev.gen))) return null;
+    }
+    const before = prev ? blake3(prev.raw) : new Uint8Array(32);
+    const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(i)
+      .raw(before).raw(l.body).done();
+    if (!(await verify(l.signer, message, l.signature))) return null;
+    prev = l;
+  }
+  return prev.devices;
+}
+
+// `next` is `old` with links added (or the same)
+export function extendsAccount(next, old) {
+  return hex(next.owner) === hex(old.owner) && next.links.length >= old.links.length
+    && old.links.every((l, i) => hex(l.raw) === hex(next.links[i].raw));
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
@@ -421,6 +497,19 @@ async function fleetBoxes(env, key) {
   const fresh = { at: t, boxes: await answer.json() };
   caches.set(env, fresh);
   return fresh.boxes;
+}
+
+// the owner's root and its account's devices, for the relay
+const signerCaches = new WeakMap();
+async function fleetSigners(env, key) {
+  const t = Date.now();
+  const cached = signerCaches.get(env) ?? { at: 0, keys: new Set() };
+  const stale = t - cached.at > 30_000 || (key && !cached.keys.has(key) && t - cached.at > 2_000);
+  if (!stale) return cached.keys;
+  const answer = await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/signers', { method: 'POST' });
+  const fresh = { at: t, keys: new Set(await answer.json()) };
+  signerCaches.set(env, fresh);
+  return fresh.keys;
 }
 
 async function mail(env, subject, lines) {
@@ -537,6 +626,7 @@ export class Storage {
     }
     const url = new URL(request.url);
     if (url.pathname === '/internal/bound') return json(await this.boxes());
+    if (url.pathname === '/internal/signers') return json([...(await this.signers())]);
     const path = url.pathname.replace(/^\/storage\//, '');
     let body;
     try {
@@ -545,6 +635,8 @@ export class Storage {
       return text(400, 'not json');
     }
     if (path === 'bind') return this.bind(body);
+    // the owner's account proves itself: anyone may bring a newer one
+    if (path === 'account') return this.takeAccount(body.account);
     const [msg, key, refused] = await this.signed(body);
     if (refused) return refused;
     if (msg.op !== path) return text(400, 'signed for another action');
@@ -555,7 +647,7 @@ export class Storage {
       if (path === 'commit') return this.commit(key, msg);
       return this.report(key, msg);
     }
-    if (key !== this.env.OWNER) return text(403, 'only the owner may ask that');
+    if (!(await this.signers()).has(key)) return text(403, 'only the owner may ask that');
     if (path === 'status') return json(await this.status());
     if (path === 'check') {
       const count = msg.count ?? CHECKS;
@@ -566,7 +658,7 @@ export class Storage {
   }
 
   // `allowed`: whether this key, for this message, may write a replay row
-  async signed({ key, message, sig }, allowed = async (k) => k === this.env.OWNER || (await this.knows(k))) {
+  async signed({ key, message, sig }, allowed = async (k) => (await this.signers()).has(k) || (await this.knows(k))) {
     if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
       return [null, null, text(400, 'not a signed message')];
     }
@@ -591,6 +683,35 @@ export class Storage {
     const next = msg.at === hw.at ? { at: hw.at, nonces: [...hw.nonces, msg.nonce] } : { at: msg.at, nonces: [msg.nonce] };
     await this.storage.put(`hw:${key}`, next);
     return [msg, key, null];
+  }
+
+  // who signs for the owner: its root, and the devices of the newest account
+  // this service has taken; a revoked device is refused once it takes the link
+  async signers() {
+    const out = new Set([this.env.OWNER]);
+    const stored = await this.storage.get('account');
+    if (stored) for (const d of stored.devices) out.add(d);
+    return out;
+  }
+
+  // a newer account, kept only when it is the owner's and extends the one here
+  async takeAccount(h) {
+    let acc;
+    try {
+      acc = decodeAccount(unhex(String(h ?? '')));
+    } catch {
+      return text(400, 'not an account');
+    }
+    const devices = await accountDevices(acc, this.env.OWNER);
+    if (!devices) return text(403, 'not the owner\'s account');
+    const stored = await this.storage.get('account');
+    if (stored) {
+      const old = decodeAccount(unhex(stored.bytes));
+      if (!extendsAccount(acc, old)) return text(409, 'does not extend the account here');
+      if (acc.links.length === old.links.length) return json({ ok: true });
+    }
+    await this.storage.put('account', { bytes: hex(unhex(String(h))), devices });
+    return json({ ok: true });
   }
 
   async knows(key) {
@@ -759,7 +880,12 @@ export class Storage {
     if (rec.status !== 0) return null;
     try {
       const st = decodeStripe(rec.body);
-      return (await stripeValid(st, this.env.OWNER)) ? st : null;
+      if (await stripeValid(st, await this.signers())) return st;
+      // signed by a device this service has not heard of yet: the box's
+      // account may be newer
+      const a = await this.ask(box, OP.get, 'account');
+      if (a.status === 0) await this.takeAccount(hex(a.body));
+      return (await stripeValid(st, await this.signers())) ? st : null;
     } catch {
       return null;
     }
@@ -809,7 +935,7 @@ export class Storage {
       return false;
     }
     const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
-    if (!same || !(await keepValid(kp, this.env.OWNER))) return false;
+    if (!same || !(await keepValid(kp, await this.signers()))) return false;
     const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
     if (kp.rev < seen) return false;
     if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
@@ -902,14 +1028,15 @@ export async function connecting(url, env) {
   }
 }
 
-// whoever sends through the relay signs for a box of the fleet: the owner,
-// another box, or this service
+// whoever sends through the relay signs for a box of the fleet: the owner or
+// one of its devices, another box, or this service
 export async function sending(box, frame, env) {
   if (!HEX64.test(box) || frame.length > MOST_FRAME) return false;
   try {
     if (!Object.hasOwn(await fleetBoxes(env, box), box)) return false;
     const { to, from, time } = await peekRequest(frame);
-    const allowed = from === env.OWNER || from === env.WORKER_KEY || Object.hasOwn(await fleetBoxes(env, from), from);
+    const allowed = from === env.WORKER_KEY || (await fleetSigners(env, from)).has(from)
+      || Object.hasOwn(await fleetBoxes(env, from), from);
     return to === box && allowed && Math.abs(now() - time) <= SKEW;
   } catch {
     return false;

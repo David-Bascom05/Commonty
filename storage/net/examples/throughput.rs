@@ -48,7 +48,7 @@ fn main() {
         ("direct", Route::Direct(format!("http://{addr}"))),
         ("relay", Route::Relay(relay_url.clone())),
     ] {
-        let r = RemoteStore::new(pk, owner.clone(), vec![route]);
+        let r = RemoteStore::new(pk, Arc::new(owner.clone()), vec![route]);
         for size in [1usize << 20, 8 << 20] {
             let data: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
             let rounds = (64 << 20) / size;

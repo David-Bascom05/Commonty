@@ -1,9 +1,9 @@
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::cli::main_with;
-use commonty_storage::keys::Keys;
+use commonty_storage::client::{Access, Client};
 use commonty_storage::Error;
 use commonty_storage_net::arbiter::Worker;
-use commonty_storage_net::config::{owner_signer, place_id};
+use commonty_storage_net::config::place_id;
 use commonty_storage_net::remote::{parse_spec, spec_tpm, Nearest, RemoteStore};
 use commonty_storage_net::tpm;
 use std::path::{Path, PathBuf};
@@ -32,23 +32,16 @@ fn fleet(args: &[String]) -> Result<(), String> {
         PathBuf::from(std::env::var("HOME").unwrap_or_default())
             .join(".local/share/commonty-storage")
     });
-    let master: [u8; 32] = std::fs::read(dir.join("key"))
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .try_into()
-        .map_err(|_| "bad key file".to_string())?;
-    let signer = owner_signer(&Keys::from_master(master));
-    // the public half, for `commonty storage deploy --owner`
+    // the device's own key asks; the Worker takes it while the account lists it
+    let c = Client::open(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // the owner's root key, for `commonty storage deploy --owner`
     if what == "owner" {
-        let key: String = signer
-            .verifying_key()
-            .to_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let key: String = c.owner().iter().map(|b| format!("{b:02x}")).collect();
         println!("{key}");
         return Ok(());
     }
-    let w = Worker::new(&worker.ok_or("--worker <url>")?, signer);
+    let w = Worker::new(&worker.ok_or("--worker <url>")?, c.device_key());
+    w.account(&c.account().encode())?;
     let out = match what.as_str() {
         "status" => w.call("status", serde_json::json!({}))?,
         "check" => w.call("check", serde_json::json!({ "count": count }))?,
@@ -102,10 +95,10 @@ fn main() -> ExitCode {
     let nearest = Arc::new(Nearest::default());
     let ranker = nearest.clone();
     main_with(
-        &move |spec: &str, keys: &Keys, adding: Option<&Path>| {
+        &move |spec: &str, access: Access, adding: Option<&Path>| {
             let (key, routes) = parse_spec(spec)?;
             let place = place_id(&key);
-            let remote = RemoteStore::new(key, owner_signer(keys), routes);
+            let remote = RemoteStore::new(key, access.signer, routes);
             if let Some(dir) = adding {
                 if let Err(e) = bound(dir, spec, &key, &remote) {
                     return Some(Err(Error::Refused(e)));

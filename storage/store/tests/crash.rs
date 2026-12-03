@@ -10,6 +10,28 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+// the recovery keys of the owners these tests made, by owner key
+static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn init_client(dir: &std::path::Path, name: &str) -> (Client, String) {
+    let (c, rk) = Client::init(dir, name).unwrap();
+    let keys = commonty_storage::keys::Keys::from_recovery(&rk).unwrap();
+    ROOTS.lock().unwrap().push((c.owner(), keys));
+    (c, rk)
+}
+
+// the owner's recovery key, as its first device was given it
+fn root(c: &Client) -> commonty_storage::keys::Keys {
+    let roots = ROOTS.lock().unwrap();
+    roots
+        .iter()
+        .find(|(o, _)| *o == c.owner())
+        .unwrap()
+        .1
+        .clone()
+}
+
 fn data(len: usize, seed: u8) -> Vec<u8> {
     (0..len).map(|i| ((i * 7919) % 251) as u8 ^ seed).collect()
 }
@@ -40,7 +62,7 @@ fn attach(c: &mut Client, bs: &[Arc<DirStore>]) {
 
 // every stripe record parses and is signed; every piece a record names, if
 // present, matches its fingerprint
-fn check_boxes(bs: &[Arc<DirStore>], owner: &[u8; 32]) {
+fn check_boxes(bs: &[Arc<DirStore>], owner: &commonty_storage::keys::Signers) {
     for b in bs {
         for name in b.list("stripes/").unwrap() {
             assert!(parse_stripe_name(&name).is_some());
@@ -76,13 +98,14 @@ fn crash_run(steps: u64) -> bool {
     let faults = Arc::new(Faults::default());
     let bs = boxes(tmp.path(), Some(&faults));
     let dev = tmp.path().join("dev");
-    let (mut c, _) = Client::init(&dev, "laptop").unwrap();
+    let (mut c, _) = init_client(&dev, "laptop");
     attach(&mut c, &bs);
     c.faults = Some(faults.clone());
     let old = data(300_000, 1);
     c.put("old", &old).unwrap();
     c.sync().unwrap();
-    let keys = c.keys().clone();
+    let keys = root(&c);
+    let signers = c.signers();
 
     let new = data(700_000, 2);
     faults.crash_after(steps);
@@ -107,7 +130,7 @@ fn crash_run(steps: u64) -> bool {
     // the machine comes back: boxes and the device reopened from disk
     faults.disarm();
     let bs = boxes(tmp.path(), None);
-    check_boxes(&bs, &keys.owner());
+    check_boxes(&bs, &signers);
     let mut c = Client::open(&dev).unwrap();
     attach(&mut c, &bs);
     assert_eq!(c.get("old").unwrap(), old);
@@ -116,7 +139,7 @@ fn crash_run(steps: u64) -> bool {
     }
     c.sync().unwrap();
     assert_eq!(c.get("new").unwrap(), new);
-    check_boxes(&bs, &keys.owner());
+    check_boxes(&bs, &signers);
     assert_eq!(read_back(tmp.path(), &keys, &bs, "new"), new);
     assert_eq!(read_back(tmp.path(), &keys, &bs, "old"), old);
     crashed
@@ -161,7 +184,7 @@ fn a_crash_mid_append_loses_nothing_saved_before() {
         let tmp = TempDir::new().unwrap();
         let dev = tmp.path().join("dev");
         let faults = Arc::new(Faults::default());
-        let (mut c, _) = Client::init(&dev, "laptop").unwrap();
+        let (mut c, _) = init_client(&dev, "laptop");
         c.faults = Some(faults.clone());
         for i in 0..5 {
             c.put(&format!("before{i}"), format!("saved {i}").as_bytes())
@@ -193,7 +216,7 @@ fn a_crash_mid_append_loses_nothing_saved_before() {
 fn a_torn_log_record_is_dropped_whole() {
     let tmp = TempDir::new().unwrap();
     let dev = tmp.path().join("dev");
-    let (mut c, _) = Client::init(&dev, "laptop").unwrap();
+    let (mut c, _) = init_client(&dev, "laptop");
     c.put("first", b"one").unwrap();
     let before = std::fs::metadata(dev.join("log")).unwrap().len();
     c.put("second", b"two").unwrap();

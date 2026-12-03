@@ -20,6 +20,7 @@
     clippy::question_mark
 )]
 
+pub mod account;
 pub mod durable;
 pub mod gc;
 pub mod history;

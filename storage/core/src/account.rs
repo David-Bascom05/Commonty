@@ -1,0 +1,104 @@
+// The owner's account as a chain of links (Keybase-style): each link names the
+// devices after it and the owner key generation they share. The first link is
+// signed by the owner's root key (the recovery key's); each later one by the
+// root or by a device of the link before. A revoke is a link without the
+// device, at a new generation, so what is written next uses keys it never had.
+use crate::order::{compare_hash, Hash};
+use core::cmp::Ordering;
+
+pub fn same_hash(a: &Hash, b: &Hash) -> bool {
+    matches!(compare_hash(a, b), Ordering::Equal)
+}
+
+pub fn contains_key(keys: &[Hash], k: &Hash) -> bool {
+    let mut i = 0;
+    while i < keys.len() {
+        if same_hash(&keys[i], k) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// every key of `a` is in `b`
+pub fn subset(a: &[Hash], b: &[Hash]) -> bool {
+    let mut i = 0;
+    while i < a.len() {
+        if !contains_key(b, &a[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// who may sign for an owner whose devices are `devices`: its root, or one of them
+pub fn may_sign(root: &Hash, devices: &[Hash], signer: &Hash) -> bool {
+    same_hash(signer, root) || contains_key(devices, signer)
+}
+
+// A link may follow another: a device leaving moves to the next generation;
+// otherwise the generation stays or moves to the next one.
+pub fn step_ok(prev_gen: u64, prev: &[Hash], next_gen: u64, next: &[Hash]) -> bool {
+    let up = prev_gen < u64::MAX && next_gen == prev_gen + 1;
+    if subset(prev, next) {
+        next_gen == prev_gen || up
+    } else {
+        up
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub signer: Hash,
+    pub gen: u64,
+    pub devices: Vec<Hash>,
+}
+
+fn links_ok(root: &Hash, links: &[Link], i: usize) -> bool {
+    if i >= links.len() {
+        return true;
+    }
+    let prev = &links[i - 1];
+    let next = &links[i];
+    if !may_sign(root, &prev.devices, &next.signer)
+        || !step_ok(prev.gen, &prev.devices, next.gen, &next.devices)
+    {
+        return false;
+    }
+    links_ok(root, links, i + 1)
+}
+
+// the chain is the owner's: the first link signed by the root, every later
+// one by someone the link before allows, each step a valid one
+pub fn chain_ok(root: &Hash, links: &[Link]) -> bool {
+    if links.is_empty() || !same_hash(&links[0].signer, root) {
+        return false;
+    }
+    links_ok(root, links, 1)
+}
+
+// A bundle sealed under generation `bundle_gen` opens with the keys of any
+// generation at or above it (each generation seals the one before).
+pub fn opens(held: u64, bundle_gen: u64) -> bool {
+    bundle_gen <= held
+}
+
+// after a revoke, a bundle older than the current generation is rewritten
+pub fn needs_rewrite(bundle_gen: u64, current: u64) -> bool {
+    bundle_gen < current
+}
+
+// The re-encryption after a revoke, one bundle at a time: the next bundle to
+// rewrite (the first older than the current generation), or none when done.
+pub fn next_rewrite(gens: &[u64], current: u64) -> Option<usize> {
+    let mut i = 0;
+    while i < gens.len() {
+        if needs_rewrite(gens[i], current) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

@@ -1,6 +1,6 @@
 use crate::crypto::{chunk_id, seal_chunk};
 use crate::erasure;
-use crate::keys::Keys;
+use crate::keys::Key;
 use crate::piece;
 use crate::Error;
 use commonty_storage_core::order::Hash;
@@ -42,15 +42,15 @@ pub struct Prepared {
     pub sealed: Option<Vec<u8>>,
 }
 
-pub fn name_chunks(keys: &Keys, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Hash> {
+pub fn name_chunks(naming: &Key, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Hash> {
     cuts.par_iter()
-        .map(|&(o, l)| chunk_id(&keys.chunk_id, &data[o..o + l]))
+        .map(|&(o, l)| chunk_id(naming, &data[o..o + l]))
         .collect()
 }
 
 // compresses (where that helps) and seals the chunks `known` does not have, in parallel
 pub fn prepare(
-    keys: &Keys,
+    key: &Key,
     data: &[u8],
     cuts: &[(usize, usize)],
     ids: &[Hash],
@@ -67,7 +67,7 @@ pub fn prepare(
         .zip(fresh.par_iter())
         .map(|((&(o, l), id), &fresh)| {
             let sealed = if fresh {
-                Some(seal_chunk(&keys.data, id, &data[o..o + l])?)
+                Some(seal_chunk(key, id, &data[o..o + l])?)
             } else {
                 None
             };

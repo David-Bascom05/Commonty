@@ -3,7 +3,9 @@ use crate::config::{place_for, place_id, BoxConfig};
 use crate::remote::{RemoteStore, Route};
 use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
+use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::keys::Signers;
 use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -143,13 +145,17 @@ impl Repairer {
             if let Some(r) = &cfg.relay {
                 routes.push(Route::Relay(r.clone()));
             }
-            stores.push(Arc::new(RemoteStore::new(pk, key.clone(), routes)));
+            stores.push(Arc::new(RemoteStore::new(
+                pk,
+                Arc::new(key.clone()),
+                routes,
+            )));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
         let receipts = cfg.worker_key()?;
         let worker_for = |k: &SigningKey| {
             cfg.worker.as_ref().map(|w| {
-                let mut w = Worker::new(w, k.clone());
+                let mut w = Worker::new(w, Arc::new(k.clone()));
                 w.receipts = receipts;
                 w
             })
@@ -234,7 +240,8 @@ impl Repairer {
             throttle: &self.throttle,
             now: t,
         };
-        let r = run_box(&fleet, 0, &self.owner, &silence, &helpers);
+        let signers = signers_in(self.stores[0].as_ref(), &self.owner);
+        let r = run_box(&fleet, 0, &signers, &silence, &helpers);
         if let Some(w) = &self.worker {
             if let Err(e) = w.report(&r) {
                 eprintln!("repair: report not taken: {e}");
@@ -242,6 +249,17 @@ impl Repairer {
         }
         r
     }
+}
+
+// who signs for `owner`, by the account in `store`: its root alone when the
+// store holds no account of that owner
+pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
+    store
+        .get(ACCOUNT)
+        .ok()
+        .and_then(|b| Account::decode(&b).ok())
+        .filter(|a| a.owner == *owner && a.valid())
+        .map_or_else(|| Signers::root(*owner), |a| a.signers())
 }
 
 pub fn describe(r: &Report) -> String {

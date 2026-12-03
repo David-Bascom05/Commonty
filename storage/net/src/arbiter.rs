@@ -1,8 +1,9 @@
 use crate::wire::Key;
 use crate::wire::{hex, now};
+use commonty_storage::keys::KeySigner;
 use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
-use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const WORKER_CONTEXT: &str = "commonty storage worker v1\n";
@@ -11,7 +12,7 @@ pub const WORKER_CONTEXT: &str = "commonty storage worker v1\n";
 // the owner's for status. Each message is signed JSON with a time and a nonce.
 pub struct Worker {
     base: String,
-    key: SigningKey,
+    key: Arc<dyn KeySigner>,
     // the Worker's own key, which signs repair receipts
     pub receipts: Option<Key>,
     agent: ureq::Agent,
@@ -22,7 +23,7 @@ pub fn lease_name(l: &Lease) -> String {
 }
 
 impl Worker {
-    pub fn new(base: &str, key: SigningKey) -> Worker {
+    pub fn new(base: &str, key: Arc<dyn KeySigner>) -> Worker {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(60)))
@@ -47,9 +48,9 @@ impl Worker {
             .key
             .sign(format!("{WORKER_CONTEXT}{message}").as_bytes());
         let body = json!({
-            "key": hex(&self.key.verifying_key().to_bytes()),
+            "key": hex(&self.key.public()),
             "message": message,
-            "sig": hex(&sig.to_bytes()),
+            "sig": hex(&sig),
         })
         .to_string();
         let mut resp = self
@@ -67,6 +68,28 @@ impl Worker {
             return Err(format!("{op}: HTTP {status}: {text}"));
         }
         serde_json::from_str(&text).map_err(|e| e.to_string())
+    }
+
+    // The owner's account (store/src/account.rs), so the Worker knows which
+    // devices sign: it proves itself and needs no signature of its own. A
+    // conflict (409) means the Worker already has a newer one.
+    pub fn account(&self, account: &[u8]) -> Result<(), String> {
+        let body = json!({ "account": hex(account) }).to_string();
+        let mut resp = self
+            .agent
+            .post(&format!("{}/storage/account", self.base))
+            .header("content-type", "application/json")
+            .send(body.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?;
+        match status {
+            200 | 409 => Ok(()),
+            _ => Err(format!("account: HTTP {status}: {text}")),
+        }
     }
 
     // this box's network key, vouched for by its TPM key (tpm.rs)

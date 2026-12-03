@@ -2,7 +2,7 @@
 // a few runs: `cargo bench -p commonty-storage`. Results go in BENCHMARKS.md.
 use commonty_storage::boxes::DirStore;
 use commonty_storage::client::Client;
-use commonty_storage::keys::Keys;
+use commonty_storage::keys::{GenKeys, Keys};
 use commonty_storage::{crypto, erasure, pipeline};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
@@ -48,12 +48,12 @@ fn text(len: usize, seed: u64) -> Vec<u8> {
     out
 }
 
-fn whole_save(keys: &Keys, input: &[u8]) -> (u64, u64) {
+fn whole_save(keys: &GenKeys, input: &[u8]) -> (u64, u64) {
     use rayon::prelude::*;
     let none = |_: &[u8; 32]| false;
     let cuts = pipeline::cut(input);
-    let ids = pipeline::name_chunks(keys, input, &cuts);
-    let prepared = pipeline::prepare(keys, input, &cuts, &ids, &none).unwrap();
+    let ids = pipeline::name_chunks(&keys.naming, input, &cuts);
+    let prepared = pipeline::prepare(&keys.data, input, &cuts, &ids, &none).unwrap();
     let mut packed: Vec<Vec<u8>> = vec![Vec::new()];
     for p in prepared {
         if packed
@@ -103,19 +103,20 @@ fn main() {
         * 1_000_000;
     let threads = rayon::current_num_threads();
     println!("data {} MB, {threads} threads", size / 1_000_000);
-    let keys = Keys::generate().unwrap();
+    let root = Keys::generate().unwrap();
+    let keys = root.gen0();
     let input = data(size, 7);
 
     // the save path in memory: chunk, name, seal, pack, split 2+1, hash pieces
     let cuts = pipeline::cut(&input);
     let t_cut = best(3, || pipeline::cut(&input));
-    let t_name = best(3, || pipeline::name_chunks(&keys, &input, &cuts));
-    let ids = pipeline::name_chunks(&keys, &input, &cuts);
+    let t_name = best(3, || pipeline::name_chunks(&keys.naming, &input, &cuts));
+    let ids = pipeline::name_chunks(&keys.naming, &input, &cuts);
     let none = |_: &[u8; 32]| false;
     let t_seal = best(3, || {
-        pipeline::prepare(&keys, &input, &cuts, &ids, &none).unwrap()
+        pipeline::prepare(&keys.data, &input, &cuts, &ids, &none).unwrap()
     });
-    let sealed: Vec<u8> = pipeline::prepare(&keys, &input, &cuts, &ids, &none)
+    let sealed: Vec<u8> = pipeline::prepare(&keys.data, &input, &cuts, &ids, &none)
         .unwrap()
         .into_iter()
         .flat_map(|p| p.sealed.unwrap_or_default())
@@ -157,7 +158,7 @@ fn main() {
 
     // the device and three boxes on this disk
     let dir = scratch();
-    let (mut c, _) = Client::init(&dir.path().join("dev"), "bench").unwrap();
+    let (mut c, recovery) = Client::init(&dir.path().join("dev"), "bench").unwrap();
     let mut stores = vec![];
     for i in 0..3 {
         let s = Arc::new(DirStore::create(&dir.path().join(format!("box{i}"))).unwrap());
@@ -195,12 +196,7 @@ fn main() {
     );
 
     // a device that has never seen the file: everything from the boxes
-    let mut r = Client::create(
-        &dir.path().join("reader"),
-        "reader",
-        Keys::from_master(*c.keys().master()),
-    )
-    .unwrap();
+    let mut r = Client::recover(&dir.path().join("reader"), "reader", &recovery).unwrap();
     for (i, s) in stores.iter().enumerate() {
         r.attach(
             i as u64 + 1,

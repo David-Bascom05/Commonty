@@ -2,8 +2,8 @@ use crate::server::spot_answer;
 use crate::wire::{hex, names_of, now, request_id, Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::client::Ranker;
+use commonty_storage::keys::KeySigner;
 use commonty_storage::{piece, spot};
-use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -111,7 +111,7 @@ impl Ranker for Nearest {
 // every answer checked to be that box's, to that request.
 pub struct RemoteStore {
     pub key: Key,
-    signer: SigningKey,
+    signer: Arc<dyn KeySigner>,
     routes: Vec<Route>,
     preferred: AtomicUsize,
     agent: ureq::Agent,
@@ -125,7 +125,7 @@ fn other(e: impl std::fmt::Display) -> io::Error {
 }
 
 impl RemoteStore {
-    pub fn new(key: Key, signer: SigningKey, routes: Vec<Route>) -> RemoteStore {
+    pub fn new(key: Key, signer: Arc<dyn KeySigner>, routes: Vec<Route>) -> RemoteStore {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(180)))
@@ -236,7 +236,7 @@ impl RemoteStore {
         let mut req = Request::new(op, name, a, b, self.key, body);
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
-            let frame = req.seal(&self.signer, now()).map_err(other)?;
+            let frame = req.seal(self.signer.as_ref(), now()).map_err(other)?;
             let id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
             match self.send(at, &frame) {

@@ -1,7 +1,8 @@
 use crate::boxes::{DirStore, PieceStore};
 use crate::catalog::BoxRec;
-use crate::client::{finish_join_with, parse_version, request_join, show_version, Client, Ranker};
-use crate::keys::Keys;
+use crate::client::{
+    finish_join_with, parse_version, request_join, show_version, Access, Client, Ranker,
+};
 use crate::Error;
 use clap::{Parser, Subcommand};
 use std::fs::File;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 // owner names the box: then the caller checks it is the box it says it is,
 // and may keep what it took there.
 pub type Opener =
-    dyn Fn(&str, &Keys, Option<&Path>) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
+    dyn Fn(&str, Access, Option<&Path>) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
 
 #[derive(Parser)]
 #[command(
@@ -74,7 +75,7 @@ enum Command {
         #[command(subcommand)]
         command: Option<BoxCommand>,
     },
-    /// The owner's devices: list, join a new one, approve it, retire one
+    /// The owner's devices: list, join a new one, approve it, retire or revoke one
     Devices {
         #[command(subcommand)]
         command: Option<DeviceCommand>,
@@ -127,6 +128,9 @@ enum DeviceCommand {
     Finish,
     /// A device gone for good: cleanup stops waiting for it
     Retire { name: String },
+    /// A lost or stolen device, cut off: boxes refuse it, new writes use keys
+    /// it never had, and everything stored is rewritten under them
+    Revoke { name: String },
 }
 
 #[derive(Subcommand)]
@@ -178,7 +182,11 @@ fn join_box(
             seed
         }
     };
-    if let Some(found) = open(spec, &Keys::from_master(seed), Some(dir)) {
+    let access = Access {
+        signer: Arc::new(ed25519_dalek::SigningKey::from_bytes(&seed)),
+        owner: None,
+    };
+    if let Some(found) = open(spec, access, Some(dir)) {
         let (place, store) = found?;
         return Ok((place, store, spec.to_string()));
     }
@@ -239,8 +247,8 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
         r.u64()?;
         let box_dir = r.string()?;
         let (_, store, _) = join_box(&dir, &box_dir, open)?;
-        let reopen = |keys: &Keys| {
-            open(&box_dir, keys, None)
+        let reopen = |access: Access| {
+            open(&box_dir, access, None)
                 .and_then(Result::ok)
                 .map(|(_, s)| s)
         };
@@ -278,7 +286,7 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
         e => e,
     })?;
     for b in c.cat.boxes.clone() {
-        if let Some(Ok((place, store))) = open(&b.path, c.keys(), None) {
+        if let Some(Ok((place, store))) = open(&b.path, c.access(), None) {
             if place == b.place {
                 c.attach(place, &b.region, &b.home, &b.name, store);
             }
@@ -374,7 +382,7 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
             }) => {
                 let name = name.unwrap_or_else(|| bdir.to_string_lossy().into_owned());
                 let spec = bdir.to_string_lossy().into_owned();
-                match open(&spec, c.keys(), Some(&dir)) {
+                match open(&spec, c.access(), Some(&dir)) {
                     Some(found) => {
                         let (place, store) = found?;
                         c.attach(place, &region, &home, &name, store);
@@ -420,6 +428,10 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
             Some(DeviceCommand::Retire { name }) => {
                 let d = c.retire(&name)?;
                 w(&mut out, format!("Retired {name} ({d:x}): cleanup no longer waits for it; anything it never synced is lost."))?;
+            }
+            Some(DeviceCommand::Revoke { name }) => {
+                let r = c.revoke(&name)?;
+                w(&mut out, format!("Revoked {name} ({:x}): boxes refuse it; new writes use key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.device, r.gen, r.resigned, r.rewritten))?;
             }
             Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}
             None => {

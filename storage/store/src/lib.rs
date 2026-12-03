@@ -2,6 +2,7 @@
 //! bundles, split into pieces and spread over boxes that cannot read them
 //! (docs/design/storage.md). The rules come from `commonty-storage-core`.
 
+pub mod account;
 pub mod boxes;
 pub mod catalog;
 pub mod cli;

@@ -1,6 +1,6 @@
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::client::Client;
-use commonty_storage::keys::Keys;
+use commonty_storage::keys::{KeySigner, Keys};
 use commonty_storage::repair::{
     receipt_name, run_box, Arbiter, Fleet, Helpers, Lease, LocalArbiter, Throttle,
 };
@@ -136,10 +136,14 @@ impl World {
     }
 
     fn remote(&self, i: usize, signer: &SigningKey) -> RemoteStore {
+        self.remote_as(i, Arc::new(signer.clone()))
+    }
+
+    fn remote_as(&self, i: usize, signer: Arc<dyn KeySigner>) -> RemoteStore {
         let b = &self.boxes[i];
         RemoteStore::new(
             b.key.verifying_key().to_bytes(),
-            signer.clone(),
+            signer,
             vec![Route::Direct(format!("http://{}", b.addr))],
         )
     }
@@ -147,17 +151,22 @@ impl World {
     fn device(&self, name: &str) -> Client {
         let dir = self.dir.path().join(name);
         let mut c = Client::create(&dir, name, Keys::from_master(*self.keys.master())).unwrap();
-        let owner = owner_signer(&self.keys);
+        self.attach(&mut c);
+        c
+    }
+
+    // the boxes as this device reaches them, with its own key (the recovery
+    // key's while it is not in the account)
+    fn attach(&self, c: &mut Client) {
         for (i, b) in self.boxes.iter().enumerate() {
             c.attach(
                 place_id(&b.key.verifying_key().to_bytes()),
                 &b.region,
                 &b.home,
                 &format!("box{i}"),
-                Arc::new(self.remote(i, &owner)),
+                Arc::new(self.remote_as(i, c.access().signer)),
             );
         }
-        c
     }
 
     // box i's own view: itself on disk, the others over the network, signed by its key
@@ -203,7 +212,11 @@ impl World {
                     throttle: &throttle,
                     now: now(),
                 };
-                let r = run_box(&self.fleet(i), i, &self.keys.owner(), &silence, &helpers);
+                let signers = commonty_storage_net::service::signers_in(
+                    self.boxes[i].store.as_ref(),
+                    &self.keys.owner(),
+                );
+                let r = run_box(&self.fleet(i), i, &signers, &silence, &helpers);
                 rebuilt += r.rebuilt;
                 removed += r.removed;
                 changed |= r.changed();
@@ -218,7 +231,7 @@ impl World {
 
 // every piece of every stripe the owner signed is somewhere, whole
 fn all_pieces_somewhere(w: &World) -> usize {
-    let owner = w.keys.owner();
+    let owner = w.boxes[0].server.signers();
     let mut stripes = std::collections::BTreeMap::new();
     for b in &w.boxes {
         for name in b.store.list("stripes/").unwrap() {
@@ -249,7 +262,12 @@ fn all_pieces_somewhere(w: &World) -> usize {
     stripes.len()
 }
 
-fn ask(server: &PieceServer, signer: &SigningKey, mut req: Request, at: u64) -> (Answer, Vec<u8>) {
+fn ask(
+    server: &PieceServer,
+    signer: &dyn KeySigner,
+    mut req: Request,
+    at: u64,
+) -> (Answer, Vec<u8>) {
     let frame = req.seal(signer, at).unwrap();
     let id = commonty_storage_net::wire::request_id(&frame).unwrap();
     let bytes = server.handle(&frame);
@@ -272,10 +290,10 @@ fn an_older_keep_record_is_refused() {
             rev,
             seen: vec![],
             kept: vec![],
-            owner: [0; 32],
+            signer: [0; 32],
             signature: [0; 64],
         };
-        kp.sign(&w.keys);
+        kp.sign(w.keys.signer());
         kp.encode()
     };
     let put = |body: Vec<u8>, at: u64| {
@@ -484,6 +502,13 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
     };
     assert_eq!(send(&mine, piece_file.clone()).status, Status::Ok);
     assert!(!fresh.exists(&mine).unwrap());
+    // the record's signer is a device: the box needs the owner's account first
+    assert_eq!(send(&stripe, st.encode()).status, Status::Refused);
+    let account = b0.store.get(commonty_storage::account::ACCOUNT).unwrap();
+    assert_eq!(
+        send(commonty_storage::account::ACCOUNT, account).status,
+        Status::Ok
+    );
     assert_eq!(send(&stripe, st.encode()).status, Status::Ok);
     assert!(fresh.exists(&mine).unwrap());
     assert_eq!(fresh.get(&mine).unwrap(), piece_file);
@@ -585,19 +610,19 @@ fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
     let owner = owner_signer(&w.keys);
     let only_liar = RemoteStore::new(
         b.key.verifying_key().to_bytes(),
-        owner.clone(),
+        Arc::new(owner.clone()),
         vec![Route::Direct(format!("http://{liar_addr}"))],
     );
     assert!(only_liar.put("index/x", b"hello").is_err());
     let straight = RemoteStore::new(
         b.key.verifying_key().to_bytes(),
-        owner.clone(),
+        Arc::new(owner.clone()),
         vec![Route::Direct(format!("http://{target}"))],
     );
     straight.put("index/x", b"hello").unwrap();
     let both = RemoteStore::new(
         b.key.verifying_key().to_bytes(),
-        owner,
+        Arc::new(owner),
         vec![
             Route::Direct(format!("http://{liar_addr}")),
             Route::Direct(format!("http://{target}")),
@@ -782,7 +807,7 @@ fn the_house_network_sees_neither_names_nor_bytes_and_only_the_box_answers() {
     let pk = w.boxes[0].key.verifying_key().to_bytes();
     let r = RemoteStore::new(
         pk,
-        owner.clone(),
+        Arc::new(owner.clone()),
         vec![Route::Direct(format!("http://{middle}"))],
     );
     let secret = b"a recognisable secret payload, sent many times over".repeat(200);
@@ -800,7 +825,7 @@ fn the_house_network_sees_neither_names_nor_bytes_and_only_the_box_answers() {
     // another box at the expected address cannot answer for this one
     let other = RemoteStore::new(
         pk,
-        owner,
+        Arc::new(owner),
         vec![Route::Direct(format!("http://{}", w.boxes[1].addr))],
     );
     let e = other.exists("index/a-recognisable-name").unwrap_err();
@@ -814,7 +839,7 @@ fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
     let remote = |addr: SocketAddr| {
         RemoteStore::new(
             w.boxes[0].key.verifying_key().to_bytes(),
-            owner.clone(),
+            Arc::new(owner.clone()),
             vec![Route::Direct(format!("http://{addr}"))],
         )
     };
@@ -840,7 +865,7 @@ fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
 #[test]
 fn a_new_device_joins_through_a_box_on_the_network() {
     use commonty_storage::catalog::BoxRec;
-    use commonty_storage::client::{finish_join_with, request_join};
+    use commonty_storage::client::{finish_join_with, request_join, Access};
     let w = World::new(3);
     let mut laptop = w.device("laptop");
     let d = data(300_000, 8);
@@ -874,21 +899,14 @@ fn a_new_device_joins_through_a_box_on_the_network() {
     let (name, fp_a) = laptop.approve(&code).unwrap();
     assert_eq!(name, "phone");
     let owner_box: Arc<dyn PieceStore> = Arc::new(w.remote(0, &owner_signer(&w.keys)));
-    let reopen = |keys: &Keys| {
-        assert_eq!(keys.owner(), w.keys.owner());
-        Some(Arc::new(w.remote(0, &owner_signer(keys))) as Arc<dyn PieceStore>)
+    // the phone reaches the box with its own key, which the account lists now
+    let reopen = |access: Access| {
+        assert_eq!(access.owner, Some(w.keys.owner()));
+        Some(Arc::new(w.remote_as(0, access.signer)) as Arc<dyn PieceStore>)
     };
     let (mut phone, fp_b) = finish_join_with(&phone_dir, as_stranger, &reopen).unwrap();
     assert_eq!(fp_a, fp_b);
-    for (i, bx) in w.boxes.iter().enumerate().skip(1) {
-        phone.attach(
-            place_id(&bx.key.verifying_key().to_bytes()),
-            &bx.region,
-            &bx.home,
-            &format!("box{i}"),
-            Arc::new(w.remote(i, &owner_signer(&w.keys))),
-        );
-    }
+    w.attach(&mut phone);
     phone.sync().unwrap();
     assert_eq!(phone.get("doc").unwrap(), d);
     assert!(owner_box.list("join/").unwrap().is_empty());
@@ -908,7 +926,7 @@ fn reads_rank_boxes_by_measured_round_trips() {
         2,
         RemoteStore::new(
             pk(1),
-            owner.clone(),
+            Arc::new(owner.clone()),
             vec![Route::Relay("http://127.0.0.1:9".into())],
         ),
     );
@@ -1026,7 +1044,13 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
                 throttle: &throttle,
                 now: t,
             };
-            let r = run_box(&w.fleet(i), i, &w.keys.owner(), &|_| u64::MAX, &helpers);
+            let r = run_box(
+                &w.fleet(i),
+                i,
+                &w.boxes[i].server.signers(),
+                &|_| u64::MAX,
+                &helpers,
+            );
             rebuilt += r.rebuilt;
             throttled += r.throttled;
         }
@@ -1035,4 +1059,90 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
     assert!(throttled >= 1, "the budget never held a rebuild back");
     // paid at 10 kB/s after the first burst: it took at least that long
     assert!(rounds * 30 >= 60, "{rounds} rounds");
+}
+
+// A revoked device, on real boxes: refused from the moment a box takes the
+// link, its old account cannot be put back, and records it signs are refused.
+#[test]
+fn boxes_refuse_a_revoked_device() {
+    use commonty_storage::account::ACCOUNT;
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(200_000, 9)).unwrap();
+    laptop.sync().unwrap();
+    // the laptop reaches the boxes with its own key from now on
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let phone_dir = w.dir.path().join("phone");
+    let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    let code = request_join(&phone_dir, "phone", stranger.clone(), &rec).unwrap();
+    laptop.approve(&code).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.remote_as(0, a.signer)) as Arc<dyn PieceStore>);
+    let (mut phone, _) = finish_join_with(&phone_dir, stranger, &reopen).unwrap();
+    w.attach(&mut phone);
+    phone.sync().unwrap();
+    let old_account = w.boxes[0].store.get(ACCOUNT).unwrap();
+    let phone_box = w.remote_as(1, phone.device_key());
+    assert!(phone_box.list("stripes/").is_ok());
+    let r = laptop.revoke("phone").unwrap();
+    assert_eq!(r.gen, 1);
+    for b in &w.boxes {
+        assert!(!b.server.signers().accepts(&phone.device_key().public()));
+    }
+    // the phone is a stranger now
+    assert!(phone_box.list("stripes/").is_err());
+    assert!(phone_box.get(ACCOUNT).is_err());
+    assert!(phone_box.put("pieces/ab/x", b"x").is_err());
+    let r = phone.sync();
+    assert!(r.is_err() || r.unwrap().published == 0);
+    assert!(
+        phone.flush().is_err()
+            || phone
+                .cat
+                .bundles
+                .values()
+                .all(|b| b.stripe.is_none()
+                    || b.state != commonty_storage::catalog::BundleState::Sealed)
+    );
+    // the account from before the revoke is refused, from anyone
+    assert!(w.remote(1, &key(64)).put(ACCOUNT, &old_account).is_err());
+    let lb = w.remote_as(1, laptop.device_key());
+    assert!(lb.put(ACCOUNT, &old_account).is_err());
+    // a keep record the phone signs is refused even when a box forwards it
+    let st = laptop
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let mut kp = Keep {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        rev: 1000,
+        seen: vec![0; st.n() as usize],
+        kept: vec![],
+        signer: [0; 32],
+        signature: [0; 64],
+    };
+    kp.sign(phone.device_key().as_ref());
+    let name = keep_name(&st.bundle, st.k, st.m);
+    assert!(lb.put(&name, &kp.encode()).is_err());
+    // the laptop's records are the ones the boxes hold, and everything reads
+    assert!(all_pieces_somewhere(&w) >= 1);
+    let mut rescued = w.device("rescued");
+    rescued.sync().unwrap();
+    assert_eq!(rescued.get("doc").unwrap(), data(200_000, 9));
 }

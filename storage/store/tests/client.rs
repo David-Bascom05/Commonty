@@ -7,6 +7,28 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+// the recovery keys of the owners these tests made, by owner key
+static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn init_client(dir: &std::path::Path, name: &str) -> (Client, String) {
+    let (c, rk) = Client::init(dir, name).unwrap();
+    let keys = commonty_storage::keys::Keys::from_recovery(&rk).unwrap();
+    ROOTS.lock().unwrap().push((c.owner(), keys));
+    (c, rk)
+}
+
+// the owner's recovery key, as its first device was given it
+fn root(c: &Client) -> commonty_storage::keys::Keys {
+    let roots = ROOTS.lock().unwrap();
+    roots
+        .iter()
+        .find(|(o, _)| *o == c.owner())
+        .unwrap()
+        .1
+        .clone()
+}
+
 struct World {
     _dir: TempDir,
     c: Client,
@@ -41,7 +63,7 @@ fn attach(c: &mut Client, boxes: &[Arc<MemStore>]) {
 
 fn world(n: usize) -> World {
     let dir = TempDir::new().unwrap();
-    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    let (mut c, _) = init_client(&dir.path().join("dev"), "laptop");
     c.clock = Some(1_000_000);
     let boxes: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
     attach(&mut c, &boxes);
@@ -57,7 +79,7 @@ fn other_device(w: &World, name: &str) -> (TempDir, Client) {
     let mut c = Client::create(
         &dir.path().join("dev"),
         name,
-        Keys::from_master(*w.c.keys().master()),
+        Keys::from_master(*root(&w.c).master()),
     )
     .unwrap();
     c.clock = w.c.clock;
@@ -217,7 +239,7 @@ fn a_silent_box_is_repaired_by_the_rules_and_its_copies_dropped_when_back() {
 #[test]
 fn the_recovery_key_alone_recovers_everything() {
     let dir = TempDir::new().unwrap();
-    let (mut c, key) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    let (mut c, key) = init_client(&dir.path().join("dev"), "laptop");
     let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
     attach(&mut c, &boxes);
     let files: Vec<Vec<u8>> = (0..5)
@@ -236,7 +258,7 @@ fn the_recovery_key_alone_recovers_everything() {
         assert_eq!(&r.get(&format!("dir/f{i}")).unwrap(), f);
     }
     // any other key gets nothing
-    let (mut stranger, _) = Client::init(&dir.path().join("stranger"), "x").unwrap();
+    let (mut stranger, _) = init_client(&dir.path().join("stranger"), "x");
     attach(&mut stranger, &boxes);
     stranger.sync().unwrap();
     assert!(stranger.list().is_empty());
@@ -496,7 +518,7 @@ fn chunks_sealed_before_codecs_still_read() {
     w.c.put("old.bin", &body).unwrap();
     let id = w.c.manifest(w.c.resolve("old.bin").unwrap()).unwrap()[0].id;
     let mut loc = w.c.cat.chunks[&id];
-    let old = commonty_storage::crypto::seal(&w.c.keys().data, &id, &body).unwrap();
+    let old = commonty_storage::crypto::seal(&w.c.ring().current().1.data, &id, &body).unwrap();
     let cache = w
         ._dir
         .path()

@@ -10,6 +10,28 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+// the recovery keys of the owners these tests made, by owner key
+static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn init_client(dir: &std::path::Path, name: &str) -> (Client, String) {
+    let (c, rk) = Client::init(dir, name).unwrap();
+    let keys = commonty_storage::keys::Keys::from_recovery(&rk).unwrap();
+    ROOTS.lock().unwrap().push((c.owner(), keys));
+    (c, rk)
+}
+
+// the owner's recovery key, as its first device was given it
+fn root(c: &Client) -> commonty_storage::keys::Keys {
+    let roots = ROOTS.lock().unwrap();
+    roots
+        .iter()
+        .find(|(o, _)| *o == c.owner())
+        .unwrap()
+        .1
+        .clone()
+}
+
 fn data(len: usize, seed: u64) -> Vec<u8> {
     let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut out = Vec::with_capacity(len + 8);
@@ -45,7 +67,7 @@ fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
 }
 
 fn laptop(dir: &TempDir, bs: &[Arc<MemStore>]) -> Client {
-    let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    let (mut c, _) = init_client(&dir.path().join("laptop"), "laptop");
     c.clock = Some(1_000_000);
     attach(&mut c, bs);
     c
@@ -85,34 +107,32 @@ fn a_new_device_is_approved_by_one_already_set_up() {
     attach(&mut phone, &bs);
     phone.sync().unwrap();
     assert_eq!(phone.get("doc").unwrap(), f);
-    assert_eq!(phone.keys().owner(), a.keys().owner());
+    assert_eq!(phone.owner(), a.owner());
     // the join files are gone from the box
     assert!(bs[0].list("join/").unwrap().is_empty());
-    // each device has a key of its own, and the recovery key recovers both
+    // each device has a key of its own, the account lists both, and no
+    // device keeps the master key
     let phone_key = std::fs::read(phone_dir.join("device-key")).unwrap();
     let laptop_key = std::fs::read(dir.path().join("laptop/device-key")).unwrap();
     assert_ne!(phone_key, laptop_key);
+    assert_eq!(a.account().devices().len(), 2);
+    for d in [&phone_dir, &dir.path().join("laptop")] {
+        assert!(!d.join("key").exists() && !d.join("recovery-pending").exists());
+    }
     a.sync().unwrap();
     let rescued = Client::recover(
         &dir.path().join("rescue"),
         "rescue",
-        &a.keys().recovery_key(),
+        &root(&a).recovery_key(),
     )
     .unwrap();
     let mut rescued = rescued;
     attach(&mut rescued, &bs);
     rescued.sync().unwrap();
-    assert_eq!(
-        rescued
-            .recover_device_key(phone.cat.device)
-            .unwrap()
-            .to_vec(),
-        phone_key
-    );
-    assert_eq!(
-        rescued.recover_device_key(a.cat.device).unwrap().to_vec(),
-        laptop_key
-    );
+    // the recovery key added its device to the account and reads everything
+    assert_eq!(rescued.get("doc").unwrap(), f);
+    assert_eq!(rescued.account().devices().len(), 3);
+    assert!(!dir.path().join("rescue/recovery-pending").exists());
 }
 
 #[test]
@@ -214,7 +234,7 @@ fn a_mistyped_code_approves_nothing() {
         .iter()
         .any(|n| n.ends_with(".answer")));
     // the fingerprint both sides compare is at least 128 bits too
-    let fp = a.keys().fingerprint();
+    let fp = a.fingerprint();
     assert!(
         fp.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 26,
         "{fp}"
@@ -231,7 +251,7 @@ fn retiring_a_device_lets_cleanup_finish() {
     let mut a = laptop(&dir, &bs);
     a.put("a", &data(300_000, 2)).unwrap();
     a.sync().unwrap();
-    let phone = reader(&dir, a.keys(), &bs, "phone");
+    let phone = reader(&dir, &root(&a), &bs, "phone");
     let phone_id = phone.cat.device;
     drop(phone);
     a.purge("a", "a").unwrap();
@@ -255,7 +275,7 @@ fn mostly_unused_bundles_are_repacked() {
         a.put(&format!("f{i}"), f).unwrap();
     }
     a.sync().unwrap();
-    let phone = reader(&dir, a.keys(), &bs, "phone");
+    let phone = reader(&dir, &root(&a), &bs, "phone");
     drop(phone);
     for i in 2..10 {
         a.purge(&format!("f{i}"), &format!("f{i}")).unwrap();
@@ -281,7 +301,7 @@ fn mostly_unused_bundles_are_repacked() {
     assert!(!a.cat.bundles.contains_key(&old[0]));
     // two small files in a new 2+1 bundle: three pieces, nothing of the old one
     assert_eq!(pieces(&bs), 3);
-    let r = reader(&dir, a.keys(), &bs, "after");
+    let r = reader(&dir, &root(&a), &bs, "after");
     assert_eq!(r.get("f0").unwrap(), files[0]);
     assert_eq!(r.get("f1").unwrap(), files[1]);
     phone.sync().unwrap();
@@ -329,7 +349,7 @@ fn a_retried_upload_leaves_no_stray_pieces() {
         }
     }
     a.sync().unwrap();
-    assert_eq!(reader(&dir, a.keys(), &bs, "r").get("f").unwrap(), f);
+    assert_eq!(reader(&dir, &root(&a), &bs, "r").get("f").unwrap(), f);
 }
 
 // 6: history that takes much of the room is reported
@@ -403,7 +423,7 @@ fn whole_bundles_are_read_from_the_nearest_pieces() {
     let mut a = laptop(&dir, &bs);
     a.put("f", &data(900_000, 30)).unwrap();
     a.sync().unwrap();
-    let mut r = reader(&dir, a.keys(), &bs, "r");
+    let mut r = reader(&dir, &root(&a), &bs, "r");
     let st = r
         .cat
         .bundles
@@ -430,4 +450,128 @@ fn whole_bundles_are_read_from_the_nearest_pieces() {
     r.fetch_bundle(&st).unwrap();
     let parity = st.holders.iter().find(|h| h.piece == 2).unwrap().place;
     assert_eq!(bs[(parity - 1) as usize].reads.load(Ordering::SeqCst), 0);
+}
+
+fn join(dir: &TempDir, a: &mut Client, bs: &[Arc<MemStore>], name: &str) -> Client {
+    let d = dir.path().join(name);
+    let code = request_join(&d, name, bs[0].clone(), &rec(0)).unwrap();
+    a.approve(&code).unwrap();
+    let (mut c, _) = finish_join(&d, bs[0].clone()).unwrap();
+    c.clock = a.clock;
+    attach(&mut c, bs);
+    c.sync().unwrap();
+    c
+}
+
+// A stolen phone, revoked from the laptop: a new generation it never had,
+// every bundle rewritten under it, so nothing the phone holds opens a current
+// file; the phone is refused; the laptop and the recovery key read everything.
+#[test]
+fn a_revoked_device_opens_no_current_file() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let files: Vec<Vec<u8>> = (0..4).map(|i| data(300_000, 40 + i)).collect();
+    for (i, f) in files.iter().enumerate() {
+        a.put(&format!("f{i}"), f).unwrap();
+        a.flush().unwrap();
+    }
+    a.sync().unwrap();
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    assert_eq!(phone.get("f2").unwrap(), files[2]);
+    phone.put("from-phone", b"written on the phone").unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    // everything the phone holds: its device key and every generation it opens
+    let stolen = phone.ring().clone();
+    assert_eq!(stolen.gens.keys().copied().collect::<Vec<_>>(), vec![0]);
+    let r = a.revoke("phone").unwrap();
+    assert_eq!(r.gen, 1);
+    assert!(r.rewritten >= 4, "{r:?}");
+    assert_eq!(a.account().devices().len(), 1);
+    assert_eq!(a.account().gen(), 1);
+    // every current chunk lives in a bundle of generation 1, and no key the
+    // phone holds opens it
+    let mut checked = 0;
+    for l in a.list() {
+        let v = a.resolve(&l.name).unwrap().clone();
+        for r in a.manifest(&v).unwrap().to_vec() {
+            let loc = a.cat.chunks[&r.id];
+            assert_eq!(a.cat.bundles[&loc.bundle].gen, 1);
+            let bundle = a.fetch_bundle(a.cat.bundles[&loc.bundle].stripe.as_ref().unwrap());
+            let sealed = bundle.unwrap()
+                [loc.offset as usize..(loc.offset + loc.sealed as u64) as usize]
+                .to_vec();
+            for k in stolen.gens.values() {
+                let mut out = vec![0u8; r.len as usize];
+                assert!(commonty_storage::crypto::open_chunk(
+                    &k.data,
+                    &r.id,
+                    &mut sealed.clone(),
+                    &mut out
+                )
+                .is_err());
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 5);
+    // the stripe and keep records are the laptop's now
+    for b in a.cat.bundles.values() {
+        let st = a.freshest_stripe(b.stripe.as_ref().unwrap());
+        assert!(st.valid(&a.signers()));
+        assert_ne!(st.signer, phone.device_key().public());
+    }
+    // the phone is refused, and cannot put itself back
+    assert!(phone.sync().is_err());
+    assert!(phone.put("more", b"x").is_ok(), "local saves still work");
+    assert!(phone.flush().is_err());
+    // the laptop reads everything; the old bundles go once cleanup runs
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(a.get(&format!("f{i}")).unwrap(), *f);
+    }
+    assert_eq!(a.get("from-phone").unwrap(), b"written on the phone");
+    let g = a.gc().unwrap();
+    assert!(g.deleted >= 4, "{g:?}");
+    assert!(a.cat.bundles.values().all(|b| b.gen == 1));
+    // a device from the recovery key reaches the newest generation and reads all
+    let rescued = reader(&dir, &root(&a), &bs, "rescue");
+    assert_eq!(rescued.ring().current().0, 1);
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(rescued.get(&format!("f{i}")).unwrap(), *f);
+    }
+    // new writes use generation 1
+    a.put("after", &data(50_000, 50)).unwrap();
+    a.flush().unwrap();
+    let id = a.manifest(&a.resolve("after").unwrap().clone()).unwrap()[0].id;
+    assert_eq!(a.cat.bundles[&a.cat.chunks[&id].bundle].gen, 1);
+    assert!(a.revoke("laptop").is_err(), "a device cannot revoke itself");
+}
+
+// A device that wrote under the old generation before it heard of a revoke:
+// its bundles are rewritten at the next sync.
+#[test]
+fn bundles_written_before_a_revoke_arrived_are_rewritten() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(100_000, 60)).unwrap();
+    a.sync().unwrap();
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    tablet.put("t", &data(120_000, 61)).unwrap();
+    // the laptop revokes the phone while the tablet is away
+    a.sync().unwrap();
+    a.revoke("phone").unwrap();
+    tablet.sync().unwrap();
+    assert_eq!(tablet.ring().current().0, 1);
+    a.sync().unwrap();
+    assert!(a
+        .cat
+        .bundles
+        .values()
+        .filter(|b| !a.cat.condemned.contains_key(&b.id))
+        .all(|b| b.gen == 1));
+    assert_eq!(a.get("t").unwrap(), data(120_000, 61));
+    assert!(phone.sync().is_err());
 }

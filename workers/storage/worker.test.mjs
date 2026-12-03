@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  bindingMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
+  accountDevices, decodeAccount, bindingMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
   peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
@@ -98,11 +98,11 @@ test('BLAKE3 hashes as the boxes do', () => {
 test('a stripe record is read, and only the owner signed it', async () => {
   const bytes = unhex(fixture.stripe.record);
   const st = decodeStripe(bytes);
-  assert.equal(await stripeValid(st, fixture.owner), true);
-  assert.equal(await stripeValid(st, boxB.pub), false);
+  assert.equal(await stripeValid(st, new Set([fixture.owner])), true);
+  assert.equal(await stripeValid(st, new Set([boxB.pub])), false);
   const bad = bytes.slice();
   bad[40] ^= 1;
-  assert.equal(await stripeValid(decodeStripe(bad), fixture.owner), false);
+  assert.equal(await stripeValid(decodeStripe(bad), new Set([fixture.owner])), false);
   assert.throws(() => decodeStripe(bytes.subarray(0, 100)));
 });
 
@@ -505,11 +505,11 @@ test('a keep record is the owner\'s, and a changed byte is not', async () => {
   assert.equal(kp.rev, 5n);
   assert.deepEqual(kp.seen, [1, 0, 4]);
   assert.deepEqual(kp.kept, [{ piece: 0, place: String(placeA) }, { piece: 1, place: String(placeB) }]);
-  assert.equal(await keepValid(kp, owner.pub), true);
-  assert.equal(await keepValid(kp, boxB.pub), false);
+  assert.equal(await keepValid(kp, new Set([owner.pub])), true);
+  assert.equal(await keepValid(kp, new Set([boxB.pub])), false);
   const bad = bytes.slice();
   bad[60] ^= 1;
-  assert.equal(await keepValid(decodeKeep(bad), owner.pub), false);
+  assert.equal(await keepValid(decodeKeep(bad), new Set([owner.pub])), false);
   assert.throws(() => decodeKeep(bytes.subarray(0, 110)));
 });
 
@@ -565,4 +565,30 @@ test('a box that dropped a rebuilt piece is excused only by a keep record that s
   // a newer record seen first, then an older one: refused
   r = await run([await keepFor(l, 6, 1, [[0, placeB]]), await keepFor(l, 5, 1, [[0, placeB]])]);
   assert.ok(r.onA.some((x) => !x.ok), JSON.stringify(r.onA));
+});
+
+// The owner's devices sign its requests while its account lists them; a
+// device revoked is refused once this service takes the link, and an older
+// account cannot be put back.
+test('devices count while the account lists them', async () => {
+  const { env, call } = await service();
+  const laptop = key(fixture.account.laptop_seed);
+  const phone = key(fixture.account.phone_seed);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  const two = decodeAccount(unhex(fixture.account.two));
+  assert.deepEqual(new Set(await accountDevices(two, owner.pub)), new Set([laptop.pub, phone.pub]));
+  assert.equal(await accountDevices(two, boxB.pub), null, 'another owner\'s');
+  const forged = unhex(fixture.account.two);
+  forged[forged.length - 1] ^= 1;
+  assert.equal(await take(hex(forged)), 403);
+  assert.equal((await call(phone, 'status'))[0], 403, 'before the account');
+  assert.equal(await take(fixture.account.two), 200);
+  assert.equal((await call(phone, 'status'))[0], 200);
+  assert.equal((await call(laptop, 'status'))[0], 200);
+  assert.equal(await take(fixture.account.revoked), 200);
+  assert.equal((await call(phone, 'status'))[0], 403, 'revoked');
+  assert.equal((await call(laptop, 'status'))[0], 200);
+  assert.equal(await take(fixture.account.two), 409, 'the account before the revoke');
+  assert.equal((await call(phone, 'status'))[0], 403);
 });

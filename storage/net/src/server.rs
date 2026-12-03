@@ -1,6 +1,8 @@
 use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
+use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::codec::Writer;
+use commonty_storage::keys::Signers;
 use commonty_storage::piece;
 use commonty_storage::repair::{receipt_name, Receipt};
 use commonty_storage::spot;
@@ -42,6 +44,8 @@ pub struct PieceServer {
     key: SigningKey,
     me: Key,
     owner: Key,
+    // who signs for the owner: its root, and the devices its account lists now
+    signers: Mutex<Signers>,
     roles: HashMap<Key, Role>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     // the nonces seen before this server started are gone: nothing signed
@@ -144,11 +148,13 @@ impl PieceServer {
             roles.insert(*c, Role::Checker);
         }
         roles.insert(owner, Role::Owner);
+        let signers = Mutex::new(crate::service::signers_in(store.as_ref(), &owner));
         PieceServer {
             store,
             me: key.verifying_key().to_bytes(),
             key,
             owner,
+            signers,
             roles,
             nonces: Mutex::new(HashMap::new()),
             started: now(),
@@ -196,13 +202,35 @@ impl PieceServer {
         seen.insert((req.from, req.nonce), req.time).is_none()
     }
 
+    pub fn signers(&self) -> Signers {
+        self.signers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    // the owner's root and the devices its account lists are the owner; a
+    // revoked device is a stranger from the moment the box takes the link
+    fn role(&self, from: &Key) -> Role {
+        if self.signers().accepts(from) {
+            return Role::Owner;
+        }
+        self.roles.get(from).copied().unwrap_or(Role::Stranger)
+    }
+
     fn answer(&self, req: &Request) -> Answer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
-        let role = self.roles.get(&req.from).copied().unwrap_or(Role::Stranger);
-        // a stranger may only touch join requests: refused before its nonce is kept
-        if role == Role::Stranger && req.op != Op::Binding && join_parts(&req.name).is_none() {
+        let role = self.role(&req.from);
+        let account_put = req.op == Op::Put && req.name == ACCOUNT;
+        // a stranger may only touch join requests, and offer the owner's
+        // account (it proves itself): refused before its nonce is kept
+        if role == Role::Stranger
+            && req.op != Op::Binding
+            && join_parts(&req.name).is_none()
+            && !account_put
+        {
             return Answer::status(Status::Refused, "not a key this box knows");
         }
         if !self.fresh(req) {
@@ -213,6 +241,9 @@ impl PieceServer {
         }
         if reserved(&req.name) {
             return Answer::status(Status::Bad, "reserved name");
+        }
+        if account_put {
+            return self.put_account(&req.body);
         }
         if !allowed(role, req) {
             return Answer::status(Status::Refused, "not allowed");
@@ -303,9 +334,36 @@ impl PieceServer {
         }
     }
 
+    // The owner's account, from anyone: it must be the owner's (every link
+    // signed as core::account::chain_ok says) and extend the one kept here,
+    // so an old one put back cannot bring back a revoked device.
+    fn put_account(&self, body: &[u8]) -> Answer {
+        let Ok(new) = Account::decode(body) else {
+            return Answer::status(Status::Refused, "not an account");
+        };
+        if new.owner != self.owner || !new.valid() {
+            return Answer::status(Status::Refused, "not the owner's account");
+        }
+        let mut signers = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(old) = self.store.get(ACCOUNT) {
+            match Account::decode(&old) {
+                Ok(old) if old.owner == self.owner && old.valid() && !new.extends(&old) => {
+                    return Answer::status(Status::Refused, "does not extend the account here")
+                }
+                _ => {}
+            }
+        }
+        if let Err(e) = self.store.put(ACCOUNT, body) {
+            return io_answer(e);
+        }
+        *signers = new.signers();
+        Answer::ok(vec![])
+    }
+
     fn record(&self, bundle: &Hash, k: u32, m: u32) -> Option<Stripe> {
         let bytes = self.store.get(&stripe_name(bundle, k, m)).ok()?;
-        Stripe::decode(&bytes).ok().filter(|s| s.valid(&self.owner))
+        let signers = self.signers();
+        Stripe::decode(&bytes).ok().filter(|s| s.valid(&signers))
     }
 
     // Another box sends what the owner signed, or nothing. A rebuilt piece
@@ -340,7 +398,7 @@ impl PieceServer {
             let Ok(st) = Stripe::decode(body) else {
                 return Answer::status(Status::Refused, "not a stripe record");
             };
-            if !st.valid(&self.owner) || (st.bundle, st.k, st.m) != named {
+            if !st.valid(&self.signers()) || (st.bundle, st.k, st.m) != named {
                 return Answer::status(Status::Refused, "not signed by the owner");
             }
             if let Ok(old) = self.store.get(name) {
@@ -371,7 +429,7 @@ impl PieceServer {
         let Ok(kp) = Keep::decode(body) else {
             return Answer::status(Status::Refused, "not a keep record");
         };
-        if keep_name(&kp.bundle, kp.k, kp.m) != name || !kp.valid(&self.owner) {
+        if keep_name(&kp.bundle, kp.k, kp.m) != name || !kp.valid(&self.signers()) {
             return Answer::status(Status::Refused, "not signed by the owner");
         }
         if let Ok(old) = self.store.get(name) {
@@ -494,10 +552,11 @@ fn allowed(role: Role, req: &Request) -> bool {
         (_, Op::Free | Op::Binding) => true,
         (_, Op::Spot) => under("stripes"),
         // a box reads its siblings' keep records, to refuse an older one of its own
-        (Role::Peer, Op::Get | Op::Exists) => data || under("keep"),
+        (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || req.name == ACCOUNT,
         (Role::Peer, Op::Range | Op::List | Op::Put) => data,
         // the Worker reads keep records too: a piece moved away is not a failure
-        (Role::Checker, Op::Get) => under("stripes") || under("keep"),
+        // and the account, to know whose signatures count
+        (Role::Checker, Op::Get) => under("stripes") || under("keep") || req.name == ACCOUNT,
         (Role::Checker, Op::List | Op::Exists) => under("stripes"),
         (Role::Stranger, Op::Put | Op::Delete) => join_parts(&req.name).is_some(),
         (Role::Stranger, Op::Get | Op::Range | Op::Exists) => {
