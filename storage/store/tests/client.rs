@@ -465,3 +465,51 @@ fn catalog_survives_reopening() {
     assert_eq!(again.cat.rules(), w.c.cat.rules());
     let _ = piece_name;
 }
+
+// Text compresses before it is sealed: the bundle is smaller than the file,
+// and it reads back whole, from the device and from the boxes.
+#[test]
+fn compressible_files_are_stored_smaller() {
+    let mut w = world(3);
+    let text: Vec<u8> = (0..200_000)
+        .flat_map(|i: u32| format!("line {} of a log file\n", i % 977).into_bytes())
+        .collect();
+    w.c.put("log.txt", &text).unwrap();
+    let stored: u64 = w.c.cat.bundles.values().map(|b| b.len).sum();
+    assert!(stored * 4 < text.len() as u64, "{stored} of {}", text.len());
+    assert_eq!(w.c.get("log.txt").unwrap(), text);
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("log.txt").unwrap(), text);
+    let mut f = r.reader("log.txt").unwrap();
+    f.seek(SeekFrom::Start(1_000_000)).unwrap();
+    let mut part = vec![0u8; 5000];
+    f.read_exact(&mut part).unwrap();
+    assert_eq!(part, text[1_000_000..1_005_000]);
+}
+
+// A chunk sealed by the format before codecs (no codec byte) still reads,
+// from the cache and from the boxes.
+#[test]
+fn chunks_sealed_before_codecs_still_read() {
+    let mut w = world(3);
+    let body = data(300_000, 9);
+    w.c.put("old.bin", &body).unwrap();
+    let id = w.c.manifest(w.c.resolve("old.bin").unwrap()).unwrap()[0].id;
+    let mut loc = w.c.cat.chunks[&id];
+    let old = commonty_storage::crypto::seal(&w.c.keys().data, &id, &body).unwrap();
+    let cache = w
+        ._dir
+        .path()
+        .join("dev/cache")
+        .join(commonty_storage::stripe::hex(&loc.bundle));
+    std::fs::write(&cache, &old).unwrap();
+    loc.sealed = old.len() as u32;
+    w.c.cat.chunks.insert(id, loc);
+    let b = w.c.cat.bundles.get_mut(&loc.bundle).unwrap();
+    b.len = old.len() as u64;
+    b.chunks[0].len = old.len() as u64;
+    w.c.save().unwrap();
+    assert_eq!(w.c.get("old.bin").unwrap(), body);
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("old.bin").unwrap(), body);
+}

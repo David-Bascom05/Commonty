@@ -8,6 +8,18 @@ pub const NONCE: usize = 24;
 pub const TAG: usize = 16;
 pub const OVERHEAD: usize = NONCE + TAG;
 
+// A chunk's codec, the first byte of its sealed payload: lossless only, so a
+// chunk always reads back bit for bit. New codecs take new numbers.
+pub const CODEC_NONE: u8 = 0;
+pub const CODEC_ZSTD: u8 = 1;
+const ZSTD_LEVEL: i32 = 1;
+// compression is tried on this much of a chunk first; data that does not
+// shrink there (photos, video, music) is stored raw without more work
+const SAMPLE: usize = 64 * 1024;
+// chunks sealed since the codec byte bind this tag with their name, so an old
+// chunk can never be taken for a new one or the other way round
+const CHUNK_V2: &[u8; 17] = b"commonty chunk v2";
+
 // a chunk's name: BLAKE3 keyed to the owner, so equal chunks share a name and
 // a box learns nothing from it
 pub fn chunk_id(key: &Key, data: &[u8]) -> Hash {
@@ -32,6 +44,92 @@ pub fn seal(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error> {
         .map_err(|_| Error::Crypto)?;
     out.extend_from_slice(&tag);
     Ok(out)
+}
+
+fn chunk_aad(id: &Hash) -> [u8; 49] {
+    let mut a = [0u8; 49];
+    a[..17].copy_from_slice(CHUNK_V2);
+    a[17..].copy_from_slice(id);
+    a
+}
+
+fn zstd_shrinks(plain: &[u8]) -> Option<Vec<u8>> {
+    if plain.len() > SAMPLE {
+        let sample = zstd::bulk::compress(&plain[..SAMPLE], ZSTD_LEVEL).ok()?;
+        if sample.len() >= SAMPLE - SAMPLE / 32 {
+            return None;
+        }
+    }
+    let packed = zstd::bulk::compress(plain, ZSTD_LEVEL).ok()?;
+    (packed.len() < plain.len()).then_some(packed)
+}
+
+// a chunk compressed where that shrinks it, then sealed with its codec byte:
+// nonce, ciphertext of (codec, body), tag
+pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error> {
+    let packed = zstd_shrinks(plain);
+    let (codec, body) = match &packed {
+        Some(p) => (CODEC_ZSTD, p.as_slice()),
+        None => (CODEC_NONE, plain),
+    };
+    let nonce: [u8; NONCE] = random_bytes()?;
+    let mut out = Vec::with_capacity(body.len() + 1 + OVERHEAD);
+    out.extend_from_slice(&nonce);
+    out.push(codec);
+    out.extend_from_slice(body);
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let tag = cipher
+        .encrypt_in_place_detached(
+            XNonce::from_slice(&nonce),
+            &chunk_aad(id),
+            &mut out[NONCE..],
+        )
+        .map_err(|_| Error::Crypto)?;
+    out.extend_from_slice(&tag);
+    Ok(out)
+}
+
+// A sealed chunk opened into `out`, which is exactly as long as the chunk's
+// recorded plain size: decompression never writes more, so a chunk that
+// claims to grow past it (a decompression bomb) is refused. Chunks sealed
+// before codecs existed (no codec byte, the bare name as associated data)
+// still open. `sealed` is decrypted in place.
+pub fn open_chunk(key: &Key, id: &Hash, sealed: &mut [u8], out: &mut [u8]) -> Result<(), Error> {
+    if sealed.len() < OVERHEAD || sealed.len() > out.len() + 1 + OVERHEAD {
+        return Err(Error::Tampered("chunk length"));
+    }
+    let (nonce, rest) = sealed.split_at_mut(NONCE);
+    let at = rest.len() - TAG;
+    let (body, tag) = rest.split_at_mut(at);
+    let nonce: &[u8; NONCE] = (&*nonce).try_into().map_err(|_| Error::Crypto)?;
+    let tag: &[u8; TAG] = (&*tag).try_into().map_err(|_| Error::Crypto)?;
+    // the old format is exactly the plain size; a new chunk is that long only
+    // when compression saved one byte, so the old format is tried first there
+    if body.len() == out.len() {
+        out.copy_from_slice(body);
+        if open_in_place(key, id, nonce, out, tag).is_ok() {
+            return Ok(());
+        }
+    }
+    open_in_place(key, &chunk_aad(id), nonce, body, tag)?;
+    let (codec, data) = body.split_first().ok_or(Error::Tampered("chunk length"))?;
+    match *codec {
+        CODEC_NONE if data.len() == out.len() => {
+            out.copy_from_slice(data);
+            Ok(())
+        }
+        CODEC_ZSTD => {
+            let n = zstd::bulk::Decompressor::new()
+                .and_then(|mut d| d.decompress_to_buffer(data, out))
+                .map_err(|_| Error::Tampered("chunk does not decompress to its size"))?;
+            if n != out.len() {
+                return Err(Error::Tampered("chunk does not decompress to its size"));
+            }
+            Ok(())
+        }
+        CODEC_NONE => Err(Error::Tampered("chunk length")),
+        _ => Err(Error::Corrupt("a chunk codec this version does not know")),
+    }
 }
 
 pub fn open(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
@@ -70,6 +168,76 @@ pub fn open_in_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noise(len: usize) -> Vec<u8> {
+        let mut s = 0x9e3779b97f4a7c15u64;
+        (0..len)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                s as u8
+            })
+            .collect()
+    }
+
+    fn open_to(key: &Key, id: &Hash, sealed: &[u8], len: usize) -> Result<Vec<u8>, Error> {
+        let mut out = vec![0u8; len];
+        open_chunk(key, id, &mut sealed.to_vec(), &mut out).map(|_| out)
+    }
+
+    #[test]
+    fn chunks_round_trip_compressed_or_raw() {
+        let key = [3u8; 32];
+        let id = [5u8; 32];
+        let text: Vec<u8> = b"the same line again and again\n".repeat(40_000);
+        let sealed = seal_chunk(&key, &id, &text).unwrap();
+        assert!(sealed.len() < text.len() / 10, "text compresses");
+        assert_eq!(open_to(&key, &id, &sealed, text.len()).unwrap(), text);
+        for len in [0, 1, 100, 70_000, 1 << 20] {
+            let raw = noise(len);
+            let sealed = seal_chunk(&key, &id, &raw).unwrap();
+            // incompressible data is stored as it is: one codec byte more
+            assert_eq!(sealed.len(), raw.len() + 1 + OVERHEAD);
+            assert_eq!(open_to(&key, &id, &sealed, len).unwrap(), raw);
+            assert!(open_to(&key, &[6u8; 32], &sealed, len).is_err());
+            assert!(open_to(&[4u8; 32], &id, &sealed, len).is_err());
+        }
+    }
+
+    #[test]
+    fn chunks_sealed_before_codecs_still_open() {
+        let key = [3u8; 32];
+        let id = [5u8; 32];
+        for data in [noise(5000), vec![0u8; 5000]] {
+            let old = seal(&key, &id, &data).unwrap();
+            assert_eq!(open_to(&key, &id, &old, data.len()).unwrap(), data);
+            assert!(open_to(&key, &id, &old, data.len() + 1).is_err());
+        }
+    }
+
+    // a chunk recorded as 1000 bytes that decompresses to a megabyte, sealed
+    // with the right key (as a device that turned would): refused, and never
+    // more than 1000 bytes written
+    #[test]
+    fn a_decompression_bomb_is_refused() {
+        let key = [3u8; 32];
+        let id = [5u8; 32];
+        let bomb = zstd::bulk::compress(&vec![0u8; 1 << 20], 19).unwrap();
+        let mut payload = vec![CODEC_ZSTD];
+        payload.extend_from_slice(&bomb);
+        let sealed = seal(&key, &chunk_aad(&id), &payload).unwrap();
+        assert!(sealed.len() < 1000);
+        assert!(open_to(&key, &id, &sealed, 1000).is_err());
+        assert!(open_to(&key, &id, &sealed, (1 << 20) - 1).is_err());
+        assert_eq!(
+            open_to(&key, &id, &sealed, 1 << 20).unwrap(),
+            vec![0u8; 1 << 20]
+        );
+        // and an unknown codec is refused, not guessed at
+        let sealed = seal(&key, &chunk_aad(&id), &[7, 1, 2, 3]).unwrap();
+        assert!(open_to(&key, &id, &sealed, 3).is_err());
+    }
 
     #[test]
     fn sealed_chunks_open_only_unchanged() {

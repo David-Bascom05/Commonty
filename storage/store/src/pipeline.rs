@@ -1,4 +1,4 @@
-use crate::crypto::{chunk_id, seal};
+use crate::crypto::{chunk_id, seal_chunk};
 use crate::erasure;
 use crate::keys::Keys;
 use crate::piece;
@@ -48,7 +48,7 @@ pub fn name_chunks(keys: &Keys, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Has
         .collect()
 }
 
-// seals the chunks `known` does not have, in parallel
+// compresses (where that helps) and seals the chunks `known` does not have, in parallel
 pub fn prepare(
     keys: &Keys,
     data: &[u8],
@@ -67,7 +67,7 @@ pub fn prepare(
         .zip(fresh.par_iter())
         .map(|((&(o, l), id), &fresh)| {
             let sealed = if fresh {
-                Some(seal(&keys.data, id, &data[o..o + l])?)
+                Some(seal_chunk(&keys.data, id, &data[o..o + l])?)
             } else {
                 None
             };

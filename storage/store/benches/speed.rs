@@ -24,6 +24,56 @@ fn data(len: usize, seed: u64) -> Vec<u8> {
     out
 }
 
+// log-like text: compresses about fivefold
+fn text(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed | 1;
+    let mut out = Vec::with_capacity(len + 80);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(
+            format!(
+                "2026-12-03 12:{:02}:{:02} box{} served piece {:x} in {} ms\n",
+                s % 60,
+                (s >> 8) % 60,
+                (s >> 16) % 9,
+                s >> 40,
+                (s >> 24) % 300
+            )
+            .as_bytes(),
+        );
+    }
+    out.truncate(len);
+    out
+}
+
+fn whole_save(keys: &Keys, input: &[u8]) -> (u64, u64) {
+    use rayon::prelude::*;
+    let none = |_: &[u8; 32]| false;
+    let cuts = pipeline::cut(input);
+    let ids = pipeline::name_chunks(keys, input, &cuts);
+    let prepared = pipeline::prepare(keys, input, &cuts, &ids, &none).unwrap();
+    let mut packed: Vec<Vec<u8>> = vec![Vec::new()];
+    for p in prepared {
+        if packed
+            .last()
+            .is_some_and(|b| b.len() as u64 >= pipeline::BUNDLE_TARGET)
+        {
+            packed.push(Vec::new());
+        }
+        if let (Some(b), Some(s)) = (packed.last_mut(), p.sealed) {
+            b.extend_from_slice(&s);
+        }
+    }
+    let stored = packed.iter().map(|b| b.len() as u64).sum();
+    let pieces = packed
+        .par_iter()
+        .map(|b| pipeline::pieces(&[1u8; 32], b, 2, 1).unwrap().0)
+        .sum::<u64>();
+    (stored, pieces)
+}
+
 fn best<T>(runs: usize, mut f: impl FnMut() -> T) -> Duration {
     (0..runs)
         .map(|_| {
@@ -78,28 +128,10 @@ fn main() {
             .map(|b| pipeline::pieces(&[1u8; 32], b, 2, 1).unwrap().0)
             .sum::<u64>()
     });
-    let t_whole = best(3, || {
-        use rayon::prelude::*;
-        let cuts = pipeline::cut(&input);
-        let ids = pipeline::name_chunks(&keys, &input, &cuts);
-        let prepared = pipeline::prepare(&keys, &input, &cuts, &ids, &none).unwrap();
-        let mut packed: Vec<Vec<u8>> = vec![Vec::new()];
-        for p in prepared {
-            if packed
-                .last()
-                .is_some_and(|b| b.len() as u64 >= pipeline::BUNDLE_TARGET)
-            {
-                packed.push(Vec::new());
-            }
-            if let (Some(b), Some(s)) = (packed.last_mut(), p.sealed) {
-                b.extend_from_slice(&s);
-            }
-        }
-        packed
-            .par_iter()
-            .map(|b| pipeline::pieces(&[1u8; 32], b, 2, 1).unwrap().0)
-            .sum::<u64>()
-    });
+    let t_whole = best(3, || whole_save(&keys, &input));
+    let logs = text(size, 11);
+    let t_text = best(3, || whole_save(&keys, &logs));
+    let (text_stored, _) = whole_save(&keys, &logs);
     let one_rs = best(3, || erasure::split(&sealed[..16_000_000], 2, 1).unwrap().0);
     let one_seal = best(3, || {
         crypto::seal(&keys.data, b"x", &input[..16_000_000])
@@ -112,6 +144,11 @@ fn main() {
     println!("  sealing (XChaCha20-Poly1305){}", rate(size, t_seal));
     println!("  splitting 2+1 + piece hashes{}", rate(size, t_split));
     println!("  all of it                   {}", rate(size, t_whole));
+    println!(
+        "  all of it, log text         {}  (stored {:.0}% of its size)",
+        rate(size, t_text),
+        text_stored as f64 * 100.0 / size as f64
+    );
     println!(
         "  one thread: seal            {}",
         rate(16_000_000, one_seal)

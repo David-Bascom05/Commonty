@@ -1006,31 +1006,28 @@ impl Client {
         Ok(out)
     }
 
-    // a chunk into `out` (its exact length): from the device's cache with no
-    // copy, else through read_chunk
+    // a chunk into `out` (its exact length): from the device's cache, else
+    // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
         let loc = self
             .cat
             .chunks
             .get(&r.id)
             .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
-        if out.len() as u64 != r.len || loc.sealed as u64 != r.len + crypto::OVERHEAD as u64 {
+        if out.len() as u64 != r.len || loc.sealed as u64 > r.len + 1 + crypto::OVERHEAD as u64 {
             return Err(Error::Tampered("chunk length"));
         }
         #[cfg(unix)]
         if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
             use std::os::unix::fs::FileExt;
             if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
-                let mut nonce = [0u8; crypto::NONCE];
-                let mut tag = [0u8; crypto::TAG];
-                f.read_exact_at(&mut nonce, loc.offset)?;
-                f.read_exact_at(out, loc.offset + crypto::NONCE as u64)?;
-                f.read_exact_at(&mut tag, loc.offset + crypto::NONCE as u64 + r.len)?;
-                return crypto::open_in_place(&self.keys.data, &r.id, &nonce, out, &tag);
+                let mut sealed = vec![0u8; loc.sealed as usize];
+                f.read_exact_at(&mut sealed, loc.offset)?;
+                return crypto::open_chunk(&self.keys.data, &r.id, &mut sealed, out);
             }
         }
-        out.copy_from_slice(&self.read_chunk(r)?);
-        Ok(())
+        let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+        crypto::open_chunk(&self.keys.data, &r.id, &mut sealed, out)
     }
 
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
@@ -1042,17 +1039,9 @@ impl Client {
     }
 
     pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error> {
-        let loc = self
-            .cat
-            .chunks
-            .get(&r.id)
-            .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
-        let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-        let plain = open(&self.keys.data, &r.id, &sealed)?;
-        if plain.len() as u64 != r.len {
-            return Err(Error::Tampered("chunk length"));
-        }
-        Ok(plain)
+        let mut out = vec![0u8; r.len as usize];
+        self.read_chunk_into(r, &mut out)?;
+        Ok(out)
     }
 
     fn read_sealed(&self, bundle: &Hash, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
