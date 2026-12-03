@@ -1,0 +1,159 @@
+use crate::wire::{hex, unhex32, Key};
+use commonty_storage::Error;
+use commonty_storage_core::place::Place;
+use ed25519_dalek::SigningKey;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+// What a box needs to know to serve and repair: written by its NixOS module.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BoxConfig {
+    pub listen: String,
+    // the piece store: a directory on the box's encrypted data dataset
+    pub data: PathBuf,
+    // the box's own signing key, made on first start
+    pub key_file: PathBuf,
+    // the owner whose stripe records this box keeps (hex public key)
+    pub owner: String,
+    pub region: String,
+    pub home: String,
+    pub name: String,
+    #[serde(default)]
+    pub peers: Vec<Peer>,
+    // keys allowed to spot-check (the storage Worker's)
+    #[serde(default)]
+    pub checkers: Vec<String>,
+    // the relay this box dials out to, so boxes elsewhere can reach it
+    #[serde(default)]
+    pub relay: Option<String>,
+    // the storage Worker: repair leases and reports
+    #[serde(default)]
+    pub worker: Option<String>,
+    #[serde(default = "default_repair_every")]
+    pub repair_every: u64,
+    // repair's share of the home connection, bytes a second (0: no limit)
+    #[serde(default)]
+    pub repair_rate: u64,
+    // pieces other boxes send before their stripe record, at most this many bytes
+    #[serde(default = "default_staged_limit")]
+    pub staged_limit: u64,
+    // tests only: silence counts this many times faster
+    #[serde(default = "one")]
+    pub time_scale: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Peer {
+    pub key: String,
+    pub region: String,
+    pub home: String,
+    pub name: String,
+    // addresses on a shared network, tried before the relay
+    #[serde(default)]
+    pub addrs: Vec<String>,
+}
+
+fn default_repair_every() -> u64 {
+    300
+}
+
+fn default_staged_limit() -> u64 {
+    4 << 30
+}
+
+fn one() -> u64 {
+    1
+}
+
+impl BoxConfig {
+    pub fn load(path: &Path) -> Result<BoxConfig, Error> {
+        let text = fs::read_to_string(path)?;
+        serde_json::from_str(&text).map_err(|e| Error::Refused(format!("{}: {e}", path.display())))
+    }
+
+    pub fn owner_key(&self) -> Result<Key, Error> {
+        unhex32(&self.owner).ok_or_else(|| Error::Refused("owner is not a hex key".into()))
+    }
+
+    pub fn place(&self, key: &Key) -> Place {
+        place_for(key, &self.region, &self.home, &self.name)
+    }
+}
+
+impl Peer {
+    pub fn key(&self) -> Result<Key, Error> {
+        unhex32(&self.key)
+            .ok_or_else(|| Error::Refused(format!("peer {} has no usable key", self.name)))
+    }
+}
+
+// the same numbers the owner's devices give a box (client.rs, places)
+pub fn hash64(s: &str) -> u64 {
+    let h = blake3::hash(s.as_bytes());
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&h.as_bytes()[..8]);
+    u64::from_le_bytes(b)
+}
+
+// a box on the network is one place, named by its key
+pub fn place_id(key: &Key) -> u64 {
+    hash64(&format!("commonty box {}", hex(key)))
+}
+
+pub fn place_for(key: &Key, region: &str, home: &str, name: &str) -> Place {
+    Place {
+        id: place_id(key),
+        region: hash64(region),
+        home: hash64(&format!("{region}\n{home}")),
+        box_id: hash64(&format!("{region}\n{home}\n{name}")),
+        free: 0,
+        up: false,
+    }
+}
+
+// the key in a file, or a new one written there (readable by the box alone)
+pub fn load_or_make_key(path: &Path) -> Result<SigningKey, Error> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let seed: [u8; 32] = bytes
+                .get(..32)
+                .and_then(|b| b.try_into().ok())
+                .ok_or(Error::Corrupt("key file"))?;
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut seed = [0u8; 32];
+            getrandom::getrandom(&mut seed).map_err(|_| Error::Crypto)?;
+            let dir = path.parent().unwrap_or(Path::new("."));
+            fs::create_dir_all(dir)?;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .ok_or(Error::Corrupt("key path"))?;
+            commonty_storage::boxes::atomic_write(dir, &name, &seed, None)?;
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+// the owner's signing key, as the store derives it from the master key
+pub fn owner_signer(keys: &commonty_storage::keys::Keys) -> SigningKey {
+    SigningKey::from_bytes(&blake3::derive_key(
+        "commonty storage 2026-12 stripe signing",
+        keys.master(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_signer_is_the_stores_own_key() {
+        let keys = commonty_storage::keys::Keys::generate().unwrap();
+        assert_eq!(owner_signer(&keys).verifying_key().to_bytes(), keys.owner());
+    }
+}

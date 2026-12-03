@@ -22,6 +22,3 @@ clap = { version = "4", features = ["derive", "env"] }
 proptest = "1"
 tempfile = "3"
 
-[[bin]]
-name = "commonty-storage"
-path = "src/bin/commonty-storage.rs"

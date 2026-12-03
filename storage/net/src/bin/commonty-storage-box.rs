@@ -1,0 +1,121 @@
+use clap::{Parser, Subcommand};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::Error;
+use commonty_storage_net::config::{load_or_make_key, BoxConfig};
+use commonty_storage_net::server::PieceServer;
+use commonty_storage_net::service::{describe, http, relay, Repairer};
+use commonty_storage_net::wire::{hex, unhex32};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Parser)]
+#[command(
+    name = "commonty-storage-box",
+    about = "A box's piece server and its repair"
+)]
+struct Cli {
+    #[arg(
+        long,
+        env = "COMMONTY_STORAGE_BOX_CONFIG",
+        default_value = "/etc/commonty-storage/box.json"
+    )]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print this box's public key, making the key on first use
+    Key,
+    /// Serve the piece store, keep the relay open and repair on a timer
+    Serve,
+    /// One repair round now
+    Repair,
+}
+
+fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
+    let key = load_or_make_key(&cfg.key_file)?;
+    Ok((Arc::new(DirStore::create(&cfg.data)?), key))
+}
+
+fn keys(list: &[String]) -> Result<Vec<[u8; 32]>, Error> {
+    list.iter()
+        .map(|k| unhex32(k).ok_or_else(|| Error::Refused(format!("not a key: {k}"))))
+        .collect()
+}
+
+fn run(cli: Cli) -> Result<(), Error> {
+    let cfg = BoxConfig::load(&cli.config)?;
+    match cli.command {
+        Command::Key => {
+            let key = load_or_make_key(&cfg.key_file)?;
+            println!("{}", hex(&key.verifying_key().to_bytes()));
+        }
+        Command::Repair => {
+            let (store, key) = open(&cfg)?;
+            let r = Repairer::new(&cfg, &key, store)?;
+            println!("{}", describe(&r.round()));
+        }
+        Command::Serve => {
+            let (store, key) = open(&cfg)?;
+            let peers: Vec<[u8; 32]> = cfg
+                .peers
+                .iter()
+                .map(|p| p.key())
+                .collect::<Result<_, _>>()?;
+            let server = Arc::new(PieceServer::new(
+                store.clone(),
+                key.clone(),
+                cfg.owner_key()?,
+                &peers,
+                &keys(&cfg.checkers)?,
+                cfg.staged_limit,
+            ));
+            let repairer = Arc::new(Repairer::new(
+                &cfg,
+                &key,
+                store.clone() as Arc<dyn PieceStore>,
+            )?);
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
+                eprintln!("serving {} as {}", cfg.data.display(), hex(&server.key()));
+                if let Some(base) = cfg.relay.clone() {
+                    tokio::spawn(relay(server.clone(), key.clone(), base));
+                }
+                let every = Duration::from_secs(cfg.repair_every.max(1));
+                let s = server.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(every).await;
+                        let (r, s) = (repairer.clone(), s.clone());
+                        let done = tokio::task::spawn_blocking(move || {
+                            s.expire_staged();
+                            r.round()
+                        })
+                        .await;
+                        if let Ok(report) = done {
+                            eprintln!("repair: {}", describe(&report));
+                        }
+                    }
+                });
+                axum::serve(listener, http(server)).await
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("commonty-storage-box: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

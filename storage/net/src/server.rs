@@ -1,0 +1,335 @@
+use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::codec::Writer;
+use commonty_storage::piece;
+use commonty_storage::spot;
+use commonty_storage::stripe::{parse_stripe_name, piece_name, stripe_name, unhex, Stripe};
+use commonty_storage_core::order::Hash;
+use ed25519_dalek::SigningKey;
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+// how far a request's clock may be from the box's, and how long its nonce is kept
+pub const SKEW: u64 = 120;
+const MOST_NONCES: usize = 1 << 20;
+// pieces sent ahead of their stripe record wait this long for it
+pub const STAGED_FOR: u64 = 86_400;
+const STAGED: &str = "incoming/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    // the owner's devices: everything
+    Owner,
+    // other boxes: read pieces and records, send rebuilt pieces and newer
+    // records the owner signed; never delete
+    Peer,
+    // the Worker: read records, answer spot checks
+    Checker,
+}
+
+pub struct PieceServer {
+    pub store: Arc<DirStore>,
+    key: SigningKey,
+    me: Key,
+    owner: Key,
+    roles: HashMap<Key, Role>,
+    nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
+    staged_limit: u64,
+}
+
+// a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
+pub fn parse_piece_name(name: &str) -> Option<(Hash, u32, u32, u32)> {
+    let rest = name.strip_prefix("pieces/")?;
+    let (_, file) = rest.split_once('/')?;
+    let (h, tail) = file.split_once('.')?;
+    let (ratio, index) = tail.split_once('.')?;
+    let (k, m) = ratio.split_once('-')?;
+    let (bundle, k, m, index) = (
+        unhex(h)?,
+        k.parse().ok()?,
+        m.parse().ok()?,
+        index.parse().ok()?,
+    );
+    (piece_name(&bundle, k, m, index) == name).then_some((bundle, k, m, index))
+}
+
+// the fingerprint a whole piece file carries, if its blocks match its header
+pub fn own_fingerprint(file: &[u8]) -> Option<(Hash, piece::Header)> {
+    let len = piece::announced_len(file.get(..piece::fixed_size())?).ok()?;
+    let head = file.get(..piece::header_size_for(len))?;
+    let fp = *blake3::hash(head).as_bytes();
+    let (h, _) = piece::verify(file, &fp).ok()?;
+    Some((fp, h))
+}
+
+fn staged_name(name: &str) -> String {
+    format!("{STAGED}{}", name.replace('/', "_"))
+}
+
+fn reserved(name: &str) -> bool {
+    name.starts_with("tmp/") || name.starts_with(STAGED) || name == "commonty-box"
+}
+
+fn io_answer(e: io::Error) -> Answer {
+    match e.kind() {
+        io::ErrorKind::NotFound => Answer::status(Status::NotFound, "no such blob"),
+        io::ErrorKind::InvalidInput => Answer::status(Status::Bad, &e.to_string()),
+        _ => Answer::status(Status::Failed, &e.to_string()),
+    }
+}
+
+impl PieceServer {
+    pub fn new(
+        store: Arc<DirStore>,
+        key: SigningKey,
+        owner: Key,
+        peers: &[Key],
+        checkers: &[Key],
+        staged_limit: u64,
+    ) -> PieceServer {
+        let mut roles = HashMap::new();
+        for p in peers {
+            roles.insert(*p, Role::Peer);
+        }
+        for c in checkers {
+            roles.insert(*c, Role::Checker);
+        }
+        roles.insert(owner, Role::Owner);
+        PieceServer {
+            store,
+            me: key.verifying_key().to_bytes(),
+            key,
+            owner,
+            roles,
+            nonces: Mutex::new(HashMap::new()),
+            staged_limit,
+        }
+    }
+
+    pub fn key(&self) -> Key {
+        self.me
+    }
+
+    // one frame in, one signed answer out, whatever arrives
+    pub fn handle(&self, frame: &[u8]) -> Vec<u8> {
+        if frame.len() > MOST_FRAME {
+            return Answer::status(Status::Bad, "too large").seal(&self.key, &[0; 32]);
+        }
+        let (req, id) = match Request::open(frame) {
+            Ok(r) => r,
+            Err(e) => return Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]),
+        };
+        self.answer(&req).seal(&self.key, &id)
+    }
+
+    fn fresh(&self, req: &Request) -> bool {
+        let t = now();
+        if req.time.abs_diff(t) > SKEW {
+            return false;
+        }
+        let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.len() >= MOST_NONCES {
+            seen.retain(|_, at| at.abs_diff(t) <= SKEW);
+        }
+        seen.insert((req.from, req.nonce), req.time).is_none()
+    }
+
+    fn answer(&self, req: &Request) -> Answer {
+        if req.to != self.me {
+            return Answer::status(Status::Refused, "meant for another box");
+        }
+        let Some(role) = self.roles.get(&req.from).copied() else {
+            return Answer::status(Status::Refused, "not a key this box knows");
+        };
+        // checked after the signature and the key, so strangers cannot fill the table
+        if !self.fresh(req) {
+            return Answer::status(Status::Stale, "stale or repeated request");
+        }
+        if reserved(&req.name) {
+            return Answer::status(Status::Bad, "reserved name");
+        }
+        if !allowed(role, req) {
+            return Answer::status(Status::Refused, "not allowed");
+        }
+        let s = &self.store;
+        let r = match req.op {
+            Op::Get => s.get(&req.name),
+            Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),
+            Op::Exists => s.exists(&req.name).map(|b| vec![b as u8]),
+            Op::Free => s.free().map(|f| f.to_le_bytes().to_vec()),
+            Op::List => s
+                .list(&req.name)
+                .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
+            Op::Delete => s.delete(&req.name).map(|_| vec![]),
+            Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
+            Op::Put => return self.put_from_box(&req.name, &req.body),
+            Op::Spot => return self.spot(&req.name, req.a, req.b),
+        };
+        match r {
+            Ok(body) => Answer::ok(body),
+            Err(e) => io_answer(e),
+        }
+    }
+
+    fn record(&self, bundle: &Hash, k: u32, m: u32) -> Option<Stripe> {
+        let bytes = self.store.get(&stripe_name(bundle, k, m)).ok()?;
+        Stripe::decode(&bytes).ok().filter(|s| s.valid(&self.owner))
+    }
+
+    // Another box sends what the owner signed, or nothing. A rebuilt piece
+    // arrives before the record naming its new home: it waits aside until a
+    // record whose fingerprint it matches comes, and is then filed.
+    fn put_from_box(&self, name: &str, body: &[u8]) -> Answer {
+        if let Some((bundle, k, m, index)) = parse_piece_name(name) {
+            let Some((fp, h)) = own_fingerprint(body) else {
+                return Answer::status(Status::Refused, "not a whole piece");
+            };
+            if (h.bundle, h.k, h.m, h.index) != (bundle, k, m, index) {
+                return Answer::status(Status::Refused, "piece filed under another name");
+            }
+            let r = match self.record(&bundle, k, m) {
+                Some(st) if st.fingerprints.get(index as usize) == Some(&fp) => {
+                    self.store.put(name, body)
+                }
+                Some(_) => return Answer::status(Status::Refused, "not the owner's piece"),
+                None => {
+                    if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
+                        return Answer::status(Status::Refused, "too much waiting for records");
+                    }
+                    self.store.put(&staged_name(name), body)
+                }
+            };
+            return match r {
+                Ok(()) => Answer::ok(vec![]),
+                Err(e) => io_answer(e),
+            };
+        }
+        if let Some(named) = parse_stripe_name(name) {
+            let Ok(st) = Stripe::decode(body) else {
+                return Answer::status(Status::Refused, "not a stripe record");
+            };
+            if !st.valid(&self.owner) || (st.bundle, st.k, st.m) != named {
+                return Answer::status(Status::Refused, "not signed by the owner");
+            }
+            if let Ok(old) = self.store.get(name) {
+                if Stripe::decode(&old).is_ok_and(|o| o.rev > st.rev) {
+                    return Answer::status(Status::Refused, "an older record");
+                }
+            }
+            if let Err(e) = self.store.put(name, body) {
+                return io_answer(e);
+            }
+            self.file_staged(&st);
+            return Answer::ok(vec![]);
+        }
+        Answer::status(Status::Refused, "boxes send pieces and records only")
+    }
+
+    fn file_staged(&self, st: &Stripe) {
+        for i in 0..st.n() {
+            let name = piece_name(&st.bundle, st.k, st.m, i);
+            let staged = staged_name(&name);
+            let Ok(bytes) = self.store.get(&staged) else {
+                continue;
+            };
+            if own_fingerprint(&bytes)
+                .is_some_and(|(fp, _)| st.fingerprints.get(i as usize) == Some(&fp))
+                && self.store.put(&name, &bytes).is_err()
+            {
+                continue;
+            }
+            let _ = self.store.delete(&staged);
+        }
+    }
+
+    fn staged_bytes(&self) -> u64 {
+        let dir = self.store.root().join(STAGED);
+        fs::read_dir(dir)
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| e.metadata().ok())
+                    .map(|m| m.len())
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    // pieces that waited a day for a record that never came
+    pub fn expire_staged(&self) -> usize {
+        let dir = self.store.root().join(STAGED);
+        let mut gone = 0;
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > STAGED_FOR);
+            if old && fs::remove_file(e.path()).is_ok() {
+                gone += 1;
+            }
+        }
+        gone
+    }
+
+    fn spot(&self, name: &str, index: u64, leaf: u64) -> Answer {
+        let Some((bundle, k, m)) = parse_stripe_name(name) else {
+            return Answer::status(Status::Bad, "not a stripe record name");
+        };
+        let Some(st) = self.record(&bundle, k, m) else {
+            return Answer::status(Status::NotFound, "no such record");
+        };
+        let Ok(index) = u32::try_from(index) else {
+            return Answer::status(Status::Bad, "no such piece");
+        };
+        match spot::answer(self.store.as_ref(), &st, index, leaf) {
+            Some(a) => Answer::ok(spot_body(&a)),
+            None => Answer::status(Status::NotFound, "no such piece or block"),
+        }
+    }
+}
+
+fn allowed(role: Role, req: &Request) -> bool {
+    let data = req.name.starts_with("pieces/") || req.name.starts_with("stripes/");
+    match (role, req.op) {
+        (Role::Owner, _) => true,
+        (_, Op::Free | Op::Spot) => true,
+        (Role::Peer, Op::Get | Op::Range | Op::Exists | Op::List | Op::Put) => data,
+        (Role::Checker, Op::Get | Op::List | Op::Exists) => req.name.starts_with("stripes/"),
+        _ => false,
+    }
+}
+
+// a spot check's answer on the wire: the block, then the path, each step a
+// flag and, when set, a hash
+pub fn spot_body(a: &spot::Answer) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.bytes(&a.block);
+    w.u64(a.path.len() as u64);
+    for p in &a.path {
+        match p {
+            Some(h) => {
+                w.u8(1);
+                w.raw(h);
+            }
+            None => w.u8(0),
+        }
+    }
+    w.buf
+}
+
+pub fn spot_answer(body: &[u8]) -> Option<spot::Answer> {
+    let mut r = commonty_storage::codec::Reader::new(body);
+    let block = r.bytes().ok()?.to_vec();
+    let n = r.count(1).ok()?;
+    let mut path = Vec::with_capacity(n);
+    for _ in 0..n {
+        path.push(match r.u8().ok()? {
+            1 => Some(r.hash().ok()?),
+            _ => None,
+        });
+    }
+    r.done().then_some(spot::Answer { block, path })
+}

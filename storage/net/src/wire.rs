@@ -1,0 +1,341 @@
+use commonty_storage::codec::{Reader, Writer};
+use commonty_storage::Error;
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+
+// One request to a box and its answer, the same bytes whether they go straight
+// over the house network or through the relay. Both ends sign: the caller its
+// request (the box it is for included, so it cannot be sent to another box),
+// the box its answer (bound to the request), so whatever carries them can
+// read only names and sizes, and change nothing unseen.
+pub const REQUEST_MAGIC: &[u8; 4] = b"CSQ1";
+pub const ANSWER_MAGIC: &[u8; 4] = b"CSA1";
+const REQUEST_CONTEXT: &[u8] = b"commonty storage request v1\0";
+const ANSWER_CONTEXT: &[u8] = b"commonty storage answer v1\0";
+// the relay carries a frame as one WebSocket message; Cloudflare takes up to
+// 32 MiB in one, and a piece of a 16 MiB bundle fits
+pub const MOST_FRAME: usize = 30 << 20;
+pub const MOST_NAME: usize = 512;
+
+pub type Key = [u8; 32];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Op {
+    Get = 1,
+    Range = 2,
+    Exists = 3,
+    Put = 4,
+    Delete = 5,
+    List = 6,
+    Free = 7,
+    // a spot check: name is the stripe record, a the piece, b the block
+    Spot = 8,
+}
+
+impl Op {
+    fn from(v: u8) -> Option<Op> {
+        Some(match v {
+            1 => Op::Get,
+            2 => Op::Range,
+            3 => Op::Exists,
+            4 => Op::Put,
+            5 => Op::Delete,
+            6 => Op::List,
+            7 => Op::Free,
+            8 => Op::Spot,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Status {
+    Ok = 0,
+    NotFound = 1,
+    Refused = 2,
+    Bad = 3,
+    Failed = 4,
+    Stale = 5,
+}
+
+impl Status {
+    fn from(v: u8) -> Option<Status> {
+        Some(match v {
+            0 => Status::Ok,
+            1 => Status::NotFound,
+            2 => Status::Refused,
+            3 => Status::Bad,
+            4 => Status::Failed,
+            5 => Status::Stale,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub op: Op,
+    pub name: String,
+    pub a: u64,
+    pub b: u64,
+    pub to: Key,
+    pub from: Key,
+    pub time: u64,
+    pub nonce: [u8; 16],
+    pub body: Vec<u8>,
+}
+
+// the signed head of a request: everything but the body, which it names by hash
+fn request_head(r: &Request, body_hash: &[u8; 32]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.raw(REQUEST_MAGIC);
+    w.u8(r.op as u8);
+    w.str(&r.name);
+    w.u64(r.a);
+    w.u64(r.b);
+    w.raw(&r.to);
+    w.raw(&r.from);
+    w.u64(r.time);
+    w.raw(&r.nonce);
+    w.raw(body_hash);
+    w.buf
+}
+
+fn signed(context: &[u8], head: &[u8]) -> Vec<u8> {
+    let mut m = context.to_vec();
+    m.extend_from_slice(head);
+    m
+}
+
+pub fn hash(bytes: &[u8]) -> [u8; 32] {
+    *blake3::hash(bytes).as_bytes()
+}
+
+impl Request {
+    pub fn new(op: Op, name: &str, a: u64, b: u64, to: Key, body: Vec<u8>) -> Request {
+        Request {
+            op,
+            name: name.to_string(),
+            a,
+            b,
+            to,
+            from: [0; 32],
+            time: 0,
+            nonce: [0; 16],
+            body,
+        }
+    }
+
+    pub fn seal(&mut self, key: &SigningKey, time: u64) -> Result<Vec<u8>, Error> {
+        self.from = key.verifying_key().to_bytes();
+        self.time = time;
+        getrandom::getrandom(&mut self.nonce).map_err(|_| Error::Crypto)?;
+        let head = request_head(self, &hash(&self.body));
+        let sig = key.sign(&signed(REQUEST_CONTEXT, &head));
+        let mut w = Writer::default();
+        w.bytes(&head);
+        w.raw(&sig.to_bytes());
+        w.raw(&self.body);
+        Ok(w.buf)
+    }
+
+    // the request and the hash of its signed head, if the signature holds
+    pub fn open(frame: &[u8]) -> Result<(Request, [u8; 32]), Error> {
+        let mut r = Reader::new(frame);
+        let head = r.bytes()?;
+        let sig: [u8; 64] = r.raw(64)?.try_into().map_err(|_| Error::Corrupt("sig"))?;
+        let body = &frame[8 + head.len() + 64..];
+        let mut h = Reader::new(head);
+        if h.raw(4)? != REQUEST_MAGIC {
+            return Err(Error::Corrupt("not a request"));
+        }
+        let op = Op::from(h.u8()?).ok_or(Error::Corrupt("op"))?;
+        let name = h.string()?;
+        if name.len() > MOST_NAME {
+            return Err(Error::Corrupt("name too long"));
+        }
+        let a = h.u64()?;
+        let b = h.u64()?;
+        let to = h.hash()?;
+        let from = h.hash()?;
+        let time = h.u64()?;
+        let nonce: [u8; 16] = h.raw(16)?.try_into().map_err(|_| Error::Corrupt("nonce"))?;
+        let body_hash = h.hash()?;
+        if !h.done() || hash(body) != body_hash {
+            return Err(Error::Tampered("request body"));
+        }
+        let key = VerifyingKey::from_bytes(&from).map_err(|_| Error::Tampered("key"))?;
+        key.verify(&signed(REQUEST_CONTEXT, head), &Signature::from_bytes(&sig))
+            .map_err(|_| Error::Tampered("request signature"))?;
+        Ok((
+            Request {
+                op,
+                name,
+                a,
+                b,
+                to,
+                from,
+                time,
+                nonce,
+                body: body.to_vec(),
+            },
+            hash(head),
+        ))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: Status,
+    pub body: Vec<u8>,
+}
+
+fn answer_head(status: Status, request: &[u8; 32], body_hash: &[u8; 32], from: &Key) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.raw(ANSWER_MAGIC);
+    w.u8(status as u8);
+    w.raw(request);
+    w.raw(body_hash);
+    w.raw(from);
+    w.buf
+}
+
+impl Answer {
+    pub fn ok(body: Vec<u8>) -> Answer {
+        Answer {
+            status: Status::Ok,
+            body,
+        }
+    }
+
+    pub fn status(status: Status, why: &str) -> Answer {
+        Answer {
+            status,
+            body: why.as_bytes().to_vec(),
+        }
+    }
+
+    // `request` is the hash of the request's signed head, or zeros for a
+    // frame that could not be read
+    pub fn seal(&self, key: &SigningKey, request: &[u8; 32]) -> Vec<u8> {
+        let from = key.verifying_key().to_bytes();
+        let head = answer_head(self.status, request, &hash(&self.body), &from);
+        let sig = key.sign(&signed(ANSWER_CONTEXT, &head));
+        let mut w = Writer::default();
+        w.raw(&head);
+        w.raw(&sig.to_bytes());
+        w.raw(&self.body);
+        w.buf
+    }
+
+    // an answer from `box_key` to the request whose head hashed to `request`
+    pub fn open(frame: &[u8], box_key: &Key, request: &[u8; 32]) -> Result<Answer, Error> {
+        let mut r = Reader::new(frame);
+        let head_len = 4 + 1 + 32 + 32 + 32;
+        let head = r.raw(head_len)?;
+        let sig: [u8; 64] = r.raw(64)?.try_into().map_err(|_| Error::Corrupt("sig"))?;
+        let body = &frame[head_len + 64..];
+        let mut h = Reader::new(head);
+        if h.raw(4)? != ANSWER_MAGIC {
+            return Err(Error::Corrupt("not an answer"));
+        }
+        let status = Status::from(h.u8()?).ok_or(Error::Corrupt("status"))?;
+        let req = h.hash()?;
+        let body_hash = h.hash()?;
+        let from = h.hash()?;
+        if &from != box_key {
+            return Err(Error::Tampered("answer from another box"));
+        }
+        if &req != request {
+            return Err(Error::Tampered("answer to another request"));
+        }
+        if hash(body) != body_hash {
+            return Err(Error::Tampered("answer body"));
+        }
+        let key = VerifyingKey::from_bytes(box_key).map_err(|_| Error::Tampered("key"))?;
+        key.verify(&signed(ANSWER_CONTEXT, head), &Signature::from_bytes(&sig))
+            .map_err(|_| Error::Tampered("answer signature"))?;
+        Ok(Answer {
+            status,
+            body: body.to_vec(),
+        })
+    }
+}
+
+// the hash of a sealed request's signed head, kept by the caller to check the answer
+pub fn request_id(frame: &[u8]) -> Result<[u8; 32], Error> {
+    let mut r = Reader::new(frame);
+    Ok(hash(r.bytes()?))
+}
+
+pub fn hex(b: &[u8]) -> String {
+    commonty_storage::stripe::hex(b)
+}
+
+pub fn unhex32(s: &str) -> Option<Key> {
+    commonty_storage::stripe::unhex(s.trim())
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// a list of names, one per line, as LIST answers
+pub fn names_body(names: &[String]) -> Vec<u8> {
+    names.join("\n").into_bytes()
+}
+
+pub fn names_of(body: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(body)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(n: u8) -> SigningKey {
+        SigningKey::from_bytes(&[n; 32])
+    }
+
+    #[test]
+    fn a_sealed_request_opens_and_a_changed_one_does_not() {
+        let to = key(2).verifying_key().to_bytes();
+        let mut r = Request::new(Op::Put, "pieces/ab/x", 1, 2, to, vec![7; 1000]);
+        let frame = r.seal(&key(1), 100).unwrap();
+        let (back, id) = Request::open(&frame).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(id, request_id(&frame).unwrap());
+        for at in [5, 20, frame.len() - 1] {
+            let mut bad = frame.clone();
+            bad[at] ^= 1;
+            assert!(Request::open(&bad).is_err(), "byte {at}");
+        }
+        assert!(Request::open(&frame[..frame.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn an_answer_is_bound_to_its_box_and_request() {
+        let b = key(3);
+        let bk = b.verifying_key().to_bytes();
+        let a = Answer::ok(vec![1, 2, 3]);
+        let frame = a.seal(&b, &[9; 32]);
+        assert_eq!(Answer::open(&frame, &bk, &[9; 32]).unwrap(), a);
+        assert!(Answer::open(&frame, &bk, &[8; 32]).is_err());
+        assert!(Answer::open(&frame, &key(4).verifying_key().to_bytes(), &[9; 32]).is_err());
+        let mut bad = frame.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(Answer::open(&bad, &bk, &[9; 32]).is_err());
+        // another box's signature over the same words
+        let forged = Answer::ok(vec![1, 2, 3]).seal(&key(4), &[9; 32]);
+        assert!(Answer::open(&forged, &bk, &[9; 32]).is_err());
+    }
+}

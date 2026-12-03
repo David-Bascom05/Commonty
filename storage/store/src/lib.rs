@@ -4,6 +4,7 @@
 
 pub mod boxes;
 pub mod catalog;
+pub mod cli;
 pub mod client;
 pub mod codec;
 pub mod crypto;

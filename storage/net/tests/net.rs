@@ -1,0 +1,532 @@
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::client::Client;
+use commonty_storage::keys::Keys;
+use commonty_storage::repair::{run_box, Fleet, LocalArbiter};
+use commonty_storage::spot;
+use commonty_storage::stripe::{parse_stripe_name, piece_name, Stripe};
+use commonty_storage_net::config::{owner_signer, place_for, place_id};
+use commonty_storage_net::remote::{RemoteStore, Route};
+use commonty_storage_net::server::PieceServer;
+use commonty_storage_net::service::http;
+use commonty_storage_net::wire::{now, Answer, Op, Request, Status};
+use ed25519_dalek::SigningKey;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+fn data(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn key(n: u8) -> SigningKey {
+    SigningKey::from_bytes(&[n; 32])
+}
+
+struct Served {
+    key: SigningKey,
+    region: String,
+    home: String,
+    store: Arc<DirStore>,
+    server: Arc<PieceServer>,
+    addr: SocketAddr,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    done: Option<tokio::task::JoinHandle<()>>,
+}
+
+struct World {
+    rt: tokio::runtime::Runtime,
+    dir: TempDir,
+    keys: Keys,
+    boxes: Vec<Served>,
+}
+
+impl World {
+    // n boxes, alternating between two homes in two regions
+    fn new(n: usize) -> World {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = TempDir::new().unwrap();
+        let keys = Keys::generate().unwrap();
+        let box_keys: Vec<SigningKey> = (0..n).map(|i| key(10 + i as u8)).collect();
+        let pubs: Vec<[u8; 32]> = box_keys
+            .iter()
+            .map(|k| k.verifying_key().to_bytes())
+            .collect();
+        let mut w = World {
+            rt,
+            dir,
+            keys,
+            boxes: Vec::new(),
+        };
+        for (i, k) in box_keys.into_iter().enumerate() {
+            let store = Arc::new(DirStore::create(&w.dir.path().join(format!("box{i}"))).unwrap());
+            let peers: Vec<[u8; 32]> = pubs.iter().copied().filter(|p| *p != pubs[i]).collect();
+            let server = Arc::new(PieceServer::new(
+                store.clone(),
+                k.clone(),
+                w.keys.owner(),
+                &peers,
+                &[key(99).verifying_key().to_bytes()],
+                1 << 30,
+            ));
+            w.boxes.push(Served {
+                key: k,
+                region: format!("region{}", i % 2),
+                home: format!("home{}", i % 2),
+                store,
+                server,
+                addr: "127.0.0.1:0".parse().unwrap(),
+                stop: None,
+                done: None,
+            });
+            w.start(i);
+        }
+        w
+    }
+
+    fn start(&mut self, i: usize) {
+        let b = &mut self.boxes[i];
+        let addr = b.addr;
+        let listener = self
+            .rt
+            .block_on(tokio::net::TcpListener::bind(addr))
+            .unwrap();
+        b.addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let app = http(b.server.clone());
+        b.done = Some(self.rt.spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await;
+        }));
+        b.stop = Some(tx);
+    }
+
+    fn stop(&mut self, i: usize) {
+        let b = &mut self.boxes[i];
+        if let Some(tx) = b.stop.take() {
+            let _ = tx.send(());
+        }
+        if let Some(d) = b.done.take() {
+            let _ = self.rt.block_on(d);
+        }
+    }
+
+    fn remote(&self, i: usize, signer: &SigningKey) -> RemoteStore {
+        let b = &self.boxes[i];
+        RemoteStore::new(
+            b.key.verifying_key().to_bytes(),
+            signer.clone(),
+            vec![Route::Direct(format!("http://{}", b.addr))],
+        )
+    }
+
+    fn device(&self, name: &str) -> Client {
+        let dir = self.dir.path().join(name);
+        let mut c = Client::create(&dir, name, Keys::from_master(*self.keys.master())).unwrap();
+        let owner = owner_signer(&self.keys);
+        for (i, b) in self.boxes.iter().enumerate() {
+            c.attach(
+                place_id(&b.key.verifying_key().to_bytes()),
+                &b.region,
+                &b.home,
+                &format!("box{i}"),
+                Arc::new(self.remote(i, &owner)),
+            );
+        }
+        c
+    }
+
+    // box i's own view: itself on disk, the others over the network, signed by its key
+    fn fleet(&self, i: usize) -> Fleet {
+        let mut places = Vec::new();
+        let mut stores: Vec<Option<Arc<dyn PieceStore>>> = Vec::new();
+        for (j, b) in self.boxes.iter().enumerate() {
+            let mut p = place_for(
+                &b.key.verifying_key().to_bytes(),
+                &b.region,
+                &b.home,
+                &format!("box{j}"),
+            );
+            let store: Arc<dyn PieceStore> = if i == j {
+                b.store.clone()
+            } else {
+                Arc::new(self.remote(j, &self.boxes[i].key))
+            };
+            match store.free() {
+                Ok(f) => {
+                    p.up = true;
+                    p.free = f;
+                }
+                Err(_) => p.up = false,
+            }
+            places.push(p);
+            stores.push(Some(store));
+        }
+        Fleet { places, stores }
+    }
+
+    // every live box's repair round, as each box's daemon runs it
+    fn repair(&self, live: &[usize], arbiter: &LocalArbiter, lost: bool) -> (usize, usize) {
+        let mut rebuilt = 0;
+        let mut removed = 0;
+        for _ in 0..4 {
+            let mut changed = false;
+            for &i in live {
+                let silence = |_: u64| if lost { u64::MAX } else { 0 };
+                let r = run_box(
+                    &self.fleet(i),
+                    i,
+                    &self.keys.owner(),
+                    &silence,
+                    arbiter,
+                    now(),
+                );
+                rebuilt += r.rebuilt;
+                removed += r.removed;
+                changed |= r.changed();
+            }
+            if !changed {
+                break;
+            }
+        }
+        (rebuilt, removed)
+    }
+}
+
+// every piece of every stripe the owner signed is somewhere, whole
+fn all_pieces_somewhere(w: &World) -> usize {
+    let owner = w.keys.owner();
+    let mut stripes = std::collections::BTreeMap::new();
+    for b in &w.boxes {
+        for name in b.store.list("stripes/").unwrap() {
+            if let Ok(st) = Stripe::decode(&b.store.get(&name).unwrap()) {
+                if st.valid(&owner) {
+                    stripes.insert(name, st);
+                }
+            }
+        }
+    }
+    for st in stripes.values() {
+        for i in 0..st.n() {
+            let pname = piece_name(&st.bundle, st.k, st.m, i);
+            let whole = w.boxes.iter().any(|b| {
+                b.store
+                    .get(&pname)
+                    .ok()
+                    .and_then(|f| {
+                        commonty_storage::piece::verify(&f, &st.fingerprints[i as usize])
+                            .ok()
+                            .map(|_| ())
+                    })
+                    .is_some()
+            });
+            assert!(whole, "piece {i} of a stripe is nowhere");
+        }
+    }
+    stripes.len()
+}
+
+fn ask(server: &PieceServer, signer: &SigningKey, mut req: Request, at: u64) -> (Answer, Vec<u8>) {
+    let frame = req.seal(signer, at).unwrap();
+    let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+    let bytes = server.handle(&frame);
+    (Answer::open(&bytes, &server.key(), &id).unwrap(), frame)
+}
+
+#[test]
+fn requests_must_be_signed_fresh_once_and_for_this_box() {
+    let w = World::new(1);
+    let s = &w.boxes[0].server;
+    let me = s.key();
+    let owner = owner_signer(&w.keys);
+    let put = |name: &str| Request::new(Op::Put, name, 0, 0, me, b"x".to_vec());
+    let (a, frame) = ask(s, &owner, put("index/1"), now());
+    assert_eq!(a.status, Status::Ok);
+    // the same frame again
+    let again = s.handle(&frame);
+    let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+    assert_eq!(
+        Answer::open(&again, &me, &id).unwrap().status,
+        Status::Stale
+    );
+    assert_eq!(
+        ask(s, &owner, put("index/2"), now() - 600).0.status,
+        Status::Stale
+    );
+    assert_eq!(
+        ask(s, &key(50), put("index/3"), now()).0.status,
+        Status::Refused
+    );
+    let mut elsewhere = put("index/4");
+    elsewhere.to = [1; 32];
+    assert_eq!(ask(s, &owner, elsewhere, now()).0.status, Status::Refused);
+    assert_eq!(ask(s, &owner, put("tmp/x"), now()).0.status, Status::Bad);
+    assert_eq!(ask(s, &owner, put("../x"), now()).0.status, Status::Bad);
+    // a changed byte: the box answers, unsigned to any request
+    let mut req = put("index/5");
+    let mut bad = req.seal(&owner, now()).unwrap();
+    let last = bad.len() - 1;
+    bad[last] ^= 1;
+    let ans = Answer::open(&s.handle(&bad), &me, &[0; 32]).unwrap();
+    assert_eq!(ans.status, Status::Bad);
+    assert!(!w.boxes[0].store.exists("index/5").unwrap());
+}
+
+#[test]
+fn files_survive_a_box_going_away_and_coming_back() {
+    let mut w = World::new(4);
+    let mut c = w.device("laptop");
+    let files: Vec<(String, Vec<u8>)> = vec![
+        ("small.txt".into(), b"hello over the network".to_vec()),
+        ("photo.jpg".into(), data(3_000_000, 1)),
+        ("movie.mkv".into(), data(20_000_000, 2)),
+    ];
+    for (p, d) in &files {
+        c.put(p, d).unwrap();
+    }
+    let r = c.flush().unwrap();
+    assert!(r.uploaded >= 2, "{r:?}");
+    c.sync().unwrap();
+    let stripes = all_pieces_somewhere(&w);
+    assert!(stripes >= 2);
+
+    let read_all = |w: &World, name: &str| {
+        let mut other = w.device(name);
+        other.sync().unwrap();
+        for (p, d) in &files {
+            assert_eq!(&other.get(p).unwrap(), d, "{p}");
+        }
+        // a range in the middle of the movie, as a player asks for it
+        let mut r = other.reader("movie.mkv").unwrap();
+        use std::io::{Read, Seek, SeekFrom};
+        r.seek(SeekFrom::Start(12_345_678)).unwrap();
+        let mut buf = vec![0u8; 100_000];
+        r.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf[..], &files[2].1[12_345_678..12_445_678]);
+    };
+    read_all(&w, "reader1");
+
+    // a box holding pieces of every stripe goes away; files still read
+    let gone = (0..4)
+        .find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty())
+        .unwrap();
+    w.stop(gone);
+    read_all(&w, "reader2");
+
+    let arbiter = LocalArbiter::default();
+    let live: Vec<usize> = (0..4).filter(|&i| i != gone).collect();
+    let (rebuilt, _) = w.repair(&live, &arbiter, true);
+    assert!(rebuilt >= 1, "nothing rebuilt");
+    // the rebuilt pieces carry the whole files without the box that left
+    let held_by_gone = w.boxes[gone].store.list("pieces/").unwrap();
+    for name in &held_by_gone {
+        assert!(
+            live.iter().any(|&i| w.boxes[i].store.exists(name).unwrap()),
+            "{name} not rebuilt"
+        );
+    }
+    read_all(&w, "reader3");
+
+    // it comes back with its old copies: they go, and nothing else does
+    w.start(gone);
+    let (_, removed) = w.repair(&(0..4).collect::<Vec<_>>(), &arbiter, false);
+    assert!(removed >= 1, "stale copies kept");
+    assert!(w.boxes[gone].store.list("pieces/").unwrap().len() < held_by_gone.len());
+    all_pieces_somewhere(&w);
+    read_all(&w, "reader4");
+}
+
+#[test]
+fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
+    let w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("a", &data(500_000, 3)).unwrap();
+    c.flush().unwrap();
+    let (b0, b1) = (&w.boxes[0], &w.boxes[1]);
+    let peer = w.remote(1, &b0.key);
+    let checker = w.remote(1, &key(99));
+    let stripe = b1.store.list("stripes/").unwrap()[0].clone();
+    let st = Stripe::decode(&b1.store.get(&stripe).unwrap()).unwrap();
+    let mine = b1.store.list("pieces/").unwrap()[0].clone();
+
+    // another box reads, but never deletes
+    assert!(peer.exists(&mine).unwrap());
+    assert!(peer.delete(&mine).is_err());
+    assert!(b1.store.exists(&mine).unwrap());
+    assert!(peer.put("index/evil", b"x").is_err());
+    assert!(peer.get("index/").is_err() || peer.list("index/").is_err());
+    // a piece that is not the owner's, under a real name
+    assert!(peer.put(&mine, b"junk").is_err());
+    let (bundle, k, m) = parse_stripe_name(&stripe).unwrap();
+    let other = (0..st.n())
+        .find(|i| !b1.store.exists(&piece_name(&bundle, k, m, *i)).unwrap())
+        .unwrap();
+    let (fake, _) =
+        commonty_storage::piece::make(&bundle, other, k, m, &data(st.piece_len as usize, 9));
+    assert!(peer.put(&piece_name(&bundle, k, m, other), &fake).is_err());
+    // a record not signed by the owner
+    let mut forged = st.clone();
+    forged.len += 1;
+    assert!(peer.put(&stripe, &forged.encode()).is_err());
+
+    // the checker reads records and asks for blocks, nothing else
+    assert!(checker.get(&mine).is_err());
+    assert!(checker.list("stripes/").unwrap().contains(&stripe));
+    let index = mine.rsplit('.').next().unwrap().parse::<u32>().unwrap();
+    for leaf in 0..spot::blocks_in(&st) {
+        let a = checker.spot(&stripe, index, leaf).unwrap();
+        assert!(spot::check(&st, index, leaf, &a));
+    }
+
+    // a real rebuilt piece sent to a box with no record waits aside
+    let fresh = Arc::new(DirStore::create(&w.dir.path().join("newbox")).unwrap());
+    let newkey = key(77);
+    let server = PieceServer::new(
+        fresh.clone(),
+        newkey.clone(),
+        w.keys.owner(),
+        &[b0.key.verifying_key().to_bytes()],
+        &[],
+        1 << 30,
+    );
+    let piece_file = b1.store.get(&mine).unwrap();
+    let send = |name: &str, body: Vec<u8>| {
+        ask(
+            &server,
+            &b0.key,
+            Request::new(Op::Put, name, 0, 0, newkey.verifying_key().to_bytes(), body),
+            now(),
+        )
+        .0
+    };
+    assert_eq!(send(&mine, piece_file.clone()).status, Status::Ok);
+    assert!(!fresh.exists(&mine).unwrap());
+    assert_eq!(send(&stripe, st.encode()).status, Status::Ok);
+    assert!(fresh.exists(&mine).unwrap());
+    assert_eq!(fresh.get(&mine).unwrap(), piece_file);
+    // an older record does not replace a newer one
+    let mut newer = st.clone();
+    newer.rev += 5;
+    assert_eq!(send(&stripe, newer.encode()).status, Status::Ok);
+    assert_eq!(send(&stripe, st.encode()).status, Status::Refused);
+}
+
+#[test]
+fn a_box_with_damaged_pieces_fails_its_checks_and_loses_nothing() {
+    let w = World::new(4);
+    let mut c = w.device("laptop");
+    let d = data(4_000_000, 5);
+    c.put("doc", &d).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let liar = (0..4)
+        .find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty())
+        .unwrap();
+    let store = &w.boxes[liar].store;
+    let stripe = store.list("stripes/").unwrap()[0].clone();
+    let st = Stripe::decode(&store.get(&stripe).unwrap()).unwrap();
+    let pname = store.list("pieces/").unwrap()[0].clone();
+    let index = pname.rsplit('.').next().unwrap().parse::<u32>().unwrap();
+    // it keeps the header (so it still looks like it holds the piece) and
+    // changes or drops the data behind it
+    let mut file = store.get(&pname).unwrap();
+    let hsize = commonty_storage::piece::header_size_for(st.piece_len);
+    for b in &mut file[hsize..] {
+        *b ^= 0x55;
+    }
+    std::fs::write(store.root().join(&pname), &file).unwrap();
+    let checker = w.remote(liar, &key(99));
+    let failed = (0..spot::blocks_in(&st))
+        .filter(|&leaf| {
+            !checker
+                .spot(&stripe, index, leaf)
+                .is_ok_and(|a| spot::check(&st, index, leaf, &a))
+        })
+        .count() as u64;
+    assert_eq!(failed, spot::blocks_in(&st), "a damaged block passed");
+    file.truncate(hsize);
+    std::fs::write(store.root().join(&pname), &file).unwrap();
+    assert!(!checker
+        .spot(&stripe, index, 0)
+        .is_ok_and(|a| spot::check(&st, index, 0, &a)));
+
+    // the owner still reads, and repair puts the piece back without trusting the liar
+    let mut other = w.device("reader");
+    other.sync().unwrap();
+    assert_eq!(other.get("doc").unwrap(), d);
+    let arbiter = LocalArbiter::default();
+    w.repair(&(0..4).collect::<Vec<_>>(), &arbiter, false);
+    all_pieces_somewhere(&w);
+    let mut again = w.device("reader2");
+    again.sync().unwrap();
+    assert_eq!(again.get("doc").unwrap(), d);
+}
+
+#[test]
+fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
+    let w = World::new(1);
+    let rt = &w.rt;
+    // a route that flips one byte of every answer
+    let target = w.boxes[0].addr;
+    let liar = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let liar_addr = liar.local_addr().unwrap();
+    let app = axum::Router::new().route(
+        "/v1",
+        axum::routing::post(move |body: axum::body::Bytes| async move {
+            let r = tokio::task::spawn_blocking(move || {
+                let mut resp = ureq::post(format!("http://{target}/v1"))
+                    .send(&body[..])
+                    .unwrap();
+                resp.body_mut().read_to_vec().unwrap()
+            })
+            .await
+            .unwrap();
+            let mut r = r;
+            let at = r.len() / 2;
+            r[at] ^= 1;
+            r
+        }),
+    );
+    rt.spawn(async move {
+        let _ = axum::serve(liar, app).await;
+    });
+    let b = &w.boxes[0];
+    let owner = owner_signer(&w.keys);
+    let only_liar = RemoteStore::new(
+        b.key.verifying_key().to_bytes(),
+        owner.clone(),
+        vec![Route::Direct(format!("http://{liar_addr}"))],
+    );
+    let e = only_liar.put("index/x", b"hello").unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+    let both = RemoteStore::new(
+        b.key.verifying_key().to_bytes(),
+        owner,
+        vec![
+            Route::Direct(format!("http://{liar_addr}")),
+            Route::Direct(format!("http://{target}")),
+        ],
+    );
+    assert_eq!(both.get("index/x").unwrap(), b"hello");
+    assert_eq!(
+        both.route_used(),
+        Some(&Route::Direct(format!("http://{target}")))
+    );
+}

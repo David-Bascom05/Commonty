@@ -1,17 +1,25 @@
+use crate::boxes::PieceStore;
+use crate::client::{parse_version, show_version, Client};
+use crate::keys::Keys;
+use crate::Error;
 use clap::{Parser, Subcommand};
-use commonty_storage::client::{parse_version, show_version, Client};
-use commonty_storage::Error;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+
+// A box that is not a directory, named by text the caller understands (a box
+// on the network, say): its place and a way to reach it, or None when the
+// text is not one of its names.
+pub type Opener = dyn Fn(&str, &Keys) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
 
 #[derive(Parser)]
 #[command(
     name = "commonty-storage",
     about = "Commonty storage, for trying it out"
 )]
-struct Cli {
+pub struct Cli {
     // where this device keeps its key, catalog and cache
     #[arg(long, env = "COMMONTY_STORAGE_DIR")]
     dir: Option<PathBuf>,
@@ -114,7 +122,7 @@ fn size(n: u64) -> String {
     format!("{v} {}", UNITS[u])
 }
 
-fn run(cli: Cli) -> Result<(), Error> {
+pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
     let dir = cli.dir.unwrap_or_else(default_dir);
     let out = io::stdout();
     let mut out = out.lock();
@@ -150,6 +158,13 @@ fn run(cli: Cli) -> Result<(), Error> {
         )),
         e => e,
     })?;
+    for b in c.cat.boxes.clone() {
+        if let Some(Ok((place, store))) = open(&b.path, c.keys()) {
+            if place == b.place {
+                c.attach(place, &b.region, &b.home, &b.name, store);
+            }
+        }
+    }
     match cli.command {
         Command::Init { .. } => {}
         Command::Put {
@@ -236,7 +251,20 @@ fn run(cli: Cli) -> Result<(), Error> {
                 name,
             }) => {
                 let name = name.unwrap_or_else(|| bdir.to_string_lossy().into_owned());
-                c.add_box(&bdir, &region, &home, &name)?;
+                let spec = bdir.to_string_lossy().into_owned();
+                match open(&spec, c.keys()) {
+                    Some(found) => {
+                        let (place, store) = found?;
+                        c.attach(place, &region, &home, &name, store);
+                        if let Some(rec) = c.cat.boxes.iter_mut().find(|b| b.place == place) {
+                            rec.path = spec;
+                        }
+                        c.save()?;
+                    }
+                    None => {
+                        c.add_box(&bdir, &region, &home, &name)?;
+                    }
+                }
                 w(
                     &mut out,
                     format!("added {} ({region} / {home} / {name})", bdir.display()),
@@ -380,8 +408,9 @@ fn run(cli: Cli) -> Result<(), Error> {
     Ok(())
 }
 
-fn main() -> ExitCode {
-    match run(Cli::parse()) {
+// the whole program, for a binary that knows which other boxes there are
+pub fn main_with(open: &Opener) -> ExitCode {
+    match run(Cli::parse(), open) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty-storage: {e}");
