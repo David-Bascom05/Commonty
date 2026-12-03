@@ -331,7 +331,7 @@ fn files(fleet: &Fleet, release: &Release, out: &Path, work: &Path) -> Result<()
 }
 
 fn upload(repo: &str, release: &Release, out: &Path) -> Result<()> {
-    let tag = format!("v{}", release.counter);
+    let tag = format!("v{}", release.version());
     let mut args: Vec<String> = [
         "release",
         "create",
@@ -345,7 +345,7 @@ fn upload(repo: &str, release: &Release, out: &Path) -> Result<()> {
     ]
     .map(String::from)
     .to_vec();
-    args.push(format!("Release {}", release.counter));
+    args.push(format!("Release {}", release.version()));
     args.extend(["--notes".into(), format!("Built from {}", release.rev)]);
     for entry in fs::read_dir(out)? {
         args.push(entry?.path().display().to_string());
@@ -418,9 +418,9 @@ pub fn run(args: &Publish) -> Result<()> {
     match repo {
         Some(repo) if !args.no_upload => {
             upload(repo, &signed, &out)?;
-            println!("release {} is published", signed.counter);
+            println!("release {} is published", signed.version());
         }
-        _ => println!("release {} is in {}", signed.counter, out.display()),
+        _ => println!("release {} is in {}", signed.version(), out.display()),
     }
     Ok(())
 }

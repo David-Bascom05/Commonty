@@ -140,7 +140,7 @@ pub fn approve(args: &Approve) -> Result<()> {
         boxes: build.boxes.clone(),
     };
 
-    println!("release {} of commit {}", release.counter, release.rev);
+    println!("release {} of commit {}", release.version(), release.rev);
     if args.one_builder && builds.len() < 2 {
         println!("WARNING: one builder alone. Nothing has checked it.");
     } else {
@@ -151,11 +151,11 @@ pub fn approve(args: &Approve) -> Result<()> {
         println!("  {name}: {}", system.system);
     }
     if !args.yes {
-        print!("Type the release number to sign it: ");
+        print!("Type the release's version to sign it: ");
         std::io::stdout().flush()?;
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
-        if line.trim() != release.counter.to_string() {
+        if line.trim() != release.version() {
             bail!("nothing is signed");
         }
     }

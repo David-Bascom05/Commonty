@@ -33,6 +33,13 @@ pub struct System {
     pub bytes: u64,
 }
 
+impl Release {
+    /// How people are told which release it is; boxes compare the counter
+    pub fn version(&self) -> String {
+        format!("0.{}", self.counter)
+    }
+}
+
 /// Check `signature` over exactly `message` against the signers' public keys,
 /// then read it. Nothing in an unchecked file is looked at.
 pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Release> {
