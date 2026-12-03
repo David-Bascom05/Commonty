@@ -9,7 +9,7 @@ the size.
 
 | Measure (docs/design/storage.md) | Target | Measured | |
 | --- | --- | --- | --- |
-| Encrypting and splitting (chunk, name, compress, seal, pack, 2+1 split, piece hashes) | > 1 GB/s | 1382–1414 MB/s on random data (2026-12-03, with compression) | met, with little margin under load |
+| Encrypting and splitting (chunk, name, compress, seal, pack, 2+1 split, piece hashes) | > 1 GB/s | 1341–1414 MB/s on random data (2026-12-03, with compression and Padmé padding) | met, with little margin under load |
 | The same on log text (compresses to 20%) | | 2528–2675 MB/s | |
 | Listing 10,000 files from the local index | < 100 ms | 0.71–0.78 ms (3.0–6.1 ms including opening the index and replaying its log) | met |
 | A movie starting: first 64 KB from the middle of a 512 MB file, on a device that never saw it | < 1 s | 0.65–0.76 ms | met (local boxes; no network in this test) |
@@ -35,7 +35,9 @@ Notes on the numbers:
 - Compression (zstd level 1) is tried on the first 64 KB of a chunk; a chunk
   that does not shrink there by about 3% is stored raw with no more work, so
   random data, photos and video cost only that sample. Compressible data is
-  faster to save than random data: less to seal, pack and split.
+  faster to save than random data: less to seal, pack and split. Every
+  sealed chunk is padded to its Padmé length (at most 12% more), which cost
+  random data about 3%.
 - Reading now decrypts each chunk in its own buffer and copies (or
   decompresses) it into place: one copy more than before codecs, for the
   codec byte at the front of the sealed payload.

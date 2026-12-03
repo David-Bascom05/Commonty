@@ -133,7 +133,10 @@ hypothesis structure `Hiding`, a symbolic (Dolev-Yao style) idealisation of the 
 library and of keyed naming: what can be observed of a piece's bytes depends on the plaintext
 only through its length, and what can be observed of a keyed name only on the bundle's
 position, not on the key or content. It is a statement about a snapshot of stored state: see
-finding 6 for what a box learns over time.
+finding 6 for what a box learns over time. Sizes include compression: each chunk is compressed,
+then padded to its Padmé length before sealing, so a box learns the top O(log log L) bits of a
+chunk's compressed length, which bounds a CRIME-style probe (chosen data mixed with secret data
+in one chunk) to those bits.
 
 ## 10. A changed piece is found before it is used (`Storage/Integrity.lean`)
 

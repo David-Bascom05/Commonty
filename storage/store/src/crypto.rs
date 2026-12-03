@@ -3,6 +3,7 @@ use crate::Error;
 use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{KeyInit, Tag, XChaCha20Poly1305, XNonce};
 use commonty_storage_core::order::Hash;
+use commonty_storage_core::pad::padme;
 
 pub const NONCE: usize = 24;
 pub const TAG: usize = 16;
@@ -64,19 +65,32 @@ fn zstd_shrinks(plain: &[u8]) -> Option<Vec<u8>> {
     (packed.len() < plain.len()).then_some(packed)
 }
 
-// a chunk compressed where that shrinks it, then sealed with its codec byte:
-// nonce, ciphertext of (codec, body), tag
+// codec byte, then the body's length, then the body, then zeros
+const HEAD: usize = 5;
+
+// how long a chunk's sealed payload is for a body of `body` bytes: padded to
+// its Padmé length, so a box learns only the top bits of a compressed size
+pub fn padded_len(body: usize) -> usize {
+    padme((body + HEAD) as u64) as usize
+}
+
+// a chunk compressed where that shrinks it, then padded and sealed with its
+// codec byte: nonce, ciphertext of (codec, length, body, zeros), tag
 pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error> {
     let packed = zstd_shrinks(plain);
     let (codec, body) = match &packed {
         Some(p) => (CODEC_ZSTD, p.as_slice()),
         None => (CODEC_NONE, plain),
     };
+    let len = u32::try_from(body.len()).map_err(|_| Error::Refused("chunk too large".into()))?;
     let nonce: [u8; NONCE] = random_bytes()?;
-    let mut out = Vec::with_capacity(body.len() + 1 + OVERHEAD);
+    let padded = padded_len(body.len());
+    let mut out = Vec::with_capacity(padded + OVERHEAD);
     out.extend_from_slice(&nonce);
     out.push(codec);
+    out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(body);
+    out.resize(NONCE + padded, 0);
     let cipher = XChaCha20Poly1305::new(key.into());
     let tag = cipher
         .encrypt_in_place_detached(
@@ -89,13 +103,31 @@ pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error> 
     Ok(out)
 }
 
+// the body of an opened payload: its length must fit, the payload must be
+// exactly that length's padding, and the padding zeros
+fn unpad(payload: &[u8]) -> Result<(u8, &[u8]), Error> {
+    let bad = Error::Tampered("chunk padding");
+    let head = payload
+        .get(..HEAD)
+        .ok_or(Error::Tampered("chunk padding"))?;
+    let n = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
+    if n > payload.len() - HEAD || padded_len(n) != payload.len() {
+        return Err(bad);
+    }
+    let (body, pad) = payload[HEAD..].split_at(n);
+    if pad.iter().any(|&b| b != 0) {
+        return Err(bad);
+    }
+    Ok((head[0], body))
+}
+
 // A sealed chunk opened into `out`, which is exactly as long as the chunk's
 // recorded plain size: decompression never writes more, so a chunk that
 // claims to grow past it (a decompression bomb) is refused. Chunks sealed
 // before codecs existed (no codec byte, the bare name as associated data)
 // still open. `sealed` is decrypted in place.
 pub fn open_chunk(key: &Key, id: &Hash, sealed: &mut [u8], out: &mut [u8]) -> Result<(), Error> {
-    if sealed.len() < OVERHEAD || sealed.len() > out.len() + 1 + OVERHEAD {
+    if sealed.len() < OVERHEAD || sealed.len() > padded_len(out.len()) + OVERHEAD {
         return Err(Error::Tampered("chunk length"));
     }
     let (nonce, rest) = sealed.split_at_mut(NONCE);
@@ -104,7 +136,7 @@ pub fn open_chunk(key: &Key, id: &Hash, sealed: &mut [u8], out: &mut [u8]) -> Re
     let nonce: &[u8; NONCE] = (&*nonce).try_into().map_err(|_| Error::Crypto)?;
     let tag: &[u8; TAG] = (&*tag).try_into().map_err(|_| Error::Crypto)?;
     // the old format is exactly the plain size; a new chunk is that long only
-    // when compression saved one byte, so the old format is tried first there
+    // by chance, so the old format is tried first there
     if body.len() == out.len() {
         out.copy_from_slice(body);
         if open_in_place(key, id, nonce, out, tag).is_ok() {
@@ -112,8 +144,8 @@ pub fn open_chunk(key: &Key, id: &Hash, sealed: &mut [u8], out: &mut [u8]) -> Re
         }
     }
     open_in_place(key, &chunk_aad(id), nonce, body, tag)?;
-    let (codec, data) = body.split_first().ok_or(Error::Tampered("chunk length"))?;
-    match *codec {
+    let (codec, data) = unpad(body)?;
+    match codec {
         CODEC_NONE if data.len() == out.len() => {
             out.copy_from_slice(data);
             Ok(())
@@ -197,8 +229,12 @@ mod tests {
         for len in [0, 1, 100, 70_000, 1 << 20] {
             let raw = noise(len);
             let sealed = seal_chunk(&key, &id, &raw).unwrap();
-            // incompressible data is stored as it is: one codec byte more
-            assert_eq!(sealed.len(), raw.len() + 1 + OVERHEAD);
+            // incompressible data is stored as it is, padded
+            assert_eq!(sealed.len(), padded_len(raw.len()) + OVERHEAD);
+            assert_eq!(
+                padme((sealed.len() - OVERHEAD) as u64),
+                (sealed.len() - OVERHEAD) as u64
+            );
             assert_eq!(open_to(&key, &id, &sealed, len).unwrap(), raw);
             assert!(open_to(&key, &[6u8; 32], &sealed, len).is_err());
             assert!(open_to(&[4u8; 32], &id, &sealed, len).is_err());
@@ -224,9 +260,7 @@ mod tests {
         let key = [3u8; 32];
         let id = [5u8; 32];
         let bomb = zstd::bulk::compress(&vec![0u8; 1 << 20], 19).unwrap();
-        let mut payload = vec![CODEC_ZSTD];
-        payload.extend_from_slice(&bomb);
-        let sealed = seal(&key, &chunk_aad(&id), &payload).unwrap();
+        let sealed = seal(&key, &chunk_aad(&id), &payload(CODEC_ZSTD, &bomb)).unwrap();
         assert!(sealed.len() < 1000);
         assert!(open_to(&key, &id, &sealed, 1000).is_err());
         assert!(open_to(&key, &id, &sealed, (1 << 20) - 1).is_err());
@@ -235,8 +269,57 @@ mod tests {
             vec![0u8; 1 << 20]
         );
         // and an unknown codec is refused, not guessed at
-        let sealed = seal(&key, &chunk_aad(&id), &[7, 1, 2, 3]).unwrap();
+        let sealed = seal(&key, &chunk_aad(&id), &payload(7, &[1, 2, 3])).unwrap();
         assert!(open_to(&key, &id, &sealed, 3).is_err());
+    }
+
+    fn payload(codec: u8, body: &[u8]) -> Vec<u8> {
+        let mut p = vec![codec];
+        p.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        p.extend_from_slice(body);
+        p.resize(padded_len(body.len()), 0);
+        p
+    }
+
+    #[test]
+    fn sealed_sizes_fall_on_padme_lengths() {
+        let key = [3u8; 32];
+        let id = [5u8; 32];
+        for len in [10usize, 999, 4096, 77_777, 1_000_000] {
+            for data in [noise(len), b"abcabcabd".repeat(len / 9 + 1)[..len].to_vec()] {
+                let sealed = seal_chunk(&key, &id, &data).unwrap();
+                let p = (sealed.len() - OVERHEAD) as u64;
+                assert_eq!(padme(p), p);
+                assert!(p as usize <= (len + HEAD) + (len + HEAD) / 8 + 1);
+                assert_eq!(open_to(&key, &id, &sealed, len).unwrap(), data);
+            }
+        }
+    }
+
+    // payloads sealed with the right key but a length that lies: refused
+    #[test]
+    fn a_tampered_length_or_padding_is_refused() {
+        let key = [3u8; 32];
+        let id = [5u8; 32];
+        let good = payload(CODEC_NONE, &[9u8; 100]);
+        assert_eq!(
+            open_to(&key, &id, &seal(&key, &chunk_aad(&id), &good).unwrap(), 100).unwrap(),
+            vec![9u8; 100]
+        );
+        for n in [99u32, 101, 1000, u32::MAX] {
+            let mut p = good.clone();
+            p[1..5].copy_from_slice(&n.to_le_bytes());
+            let sealed = seal(&key, &chunk_aad(&id), &p).unwrap();
+            assert!(open_to(&key, &id, &sealed, 100).is_err(), "{n}");
+        }
+        let mut p = good.clone();
+        p.push(0);
+        assert!(open_to(&key, &id, &seal(&key, &chunk_aad(&id), &p).unwrap(), 100).is_err());
+        let mut p = good;
+        if let Some(last) = p.last_mut() {
+            *last = 1;
+        }
+        assert!(open_to(&key, &id, &seal(&key, &chunk_aad(&id), &p).unwrap(), 100).is_err());
     }
 
     #[test]

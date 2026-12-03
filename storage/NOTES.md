@@ -67,6 +67,17 @@
   stripe; only a changed target or more disks re-encode. Within the distinct
   disks, regions are spread first, then homes, then boxes.
 
+- **Compression leaks a little through sizes** (security review, 2026-12-03).
+  Chunks are compressed before they are sealed, so a stored size says
+  something about how compressible a chunk was. Someone who can mix chosen
+  data into a chunk with secret data (a shared document, a shared git
+  repository) and watch sizes could probe the secret (as CRIME did). Each
+  sealed payload (codec byte, body length, body) is padded with zeros to its
+  Padmé length (Nikitin et al., PURBs, PETS 2019; `core::pad::padme`), for
+  both codecs: at most 12% more, and a box learns only the top O(log log L)
+  bits of a compressed size. That residual leak stays. Old chunks (no codec
+  byte) are not padded until they are rewritten.
+
 ## Measured targets that are not met, or not measurable yet
 
 - Encrypting and splitting: 1.2-1.4 GB/s, above the 1 GB/s target but with

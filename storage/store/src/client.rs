@@ -1014,7 +1014,9 @@ impl Client {
             .chunks
             .get(&r.id)
             .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
-        if out.len() as u64 != r.len || loc.sealed as u64 > r.len + 1 + crypto::OVERHEAD as u64 {
+        if out.len() as u64 != r.len
+            || loc.sealed as usize > crypto::padded_len(out.len()) + crypto::OVERHEAD
+        {
             return Err(Error::Tampered("chunk length"));
         }
         #[cfg(unix)]

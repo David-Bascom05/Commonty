@@ -26,6 +26,7 @@ pub mod history;
 pub mod index;
 pub mod nearest;
 pub mod order;
+pub mod pad;
 pub mod place;
 pub mod ratio;
 pub mod repair;
