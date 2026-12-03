@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  bindingMessage, blake3, checkSpot, placeId, decodeStripe, hex, join, openAnswer, OP, peekRequest, sealRequest, stripeValid, unhex,
+  bindingMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
@@ -489,4 +489,24 @@ test('a box counts only with its network key signed by its TPM key', async () =>
 test('places are counted as the boxes count them', () => {
   // storage/net/src/config.rs, places_are_what_the_worker_computes
   assert.equal(placeId('d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737'), '9275540960465460904');
+});
+
+// the owner's keep record, as storage/store/src/stripe.rs writes it
+test('a keep record is the owner\'s, and a changed byte is not', async () => {
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
+  const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+  const signed = Buffer.concat([
+    Buffer.from('commonty keep v1'), Buffer.alloc(32, 7), u32(2), u32(1), u64(5), u64(2),
+    u64(0), u64(placeA), u64(1), u64(placeB),
+  ]);
+  const bytes = new Uint8Array(Buffer.concat([signed, unhex(owner.pub), await owner.sign(signed)]));
+  const kp = decodeKeep(bytes);
+  assert.equal(kp.rev, 5n);
+  assert.deepEqual(kp.kept, [{ piece: 0, place: String(placeA) }, { piece: 1, place: String(placeB) }]);
+  assert.equal(await keepValid(kp, owner.pub), true);
+  assert.equal(await keepValid(kp, boxB.pub), false);
+  const bad = bytes.slice();
+  bad[60] ^= 1;
+  assert.equal(await keepValid(decodeKeep(bad), owner.pub), false);
+  assert.throws(() => decodeKeep(bytes.subarray(0, 90)));
 });

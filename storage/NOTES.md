@@ -32,7 +32,12 @@
   The order is what makes concurrent devices safe; the proof needs nothing
   else. Costs: which copy stays is decided by place number, and a copy above
   the kept one, or one the owner has not seen yet, lingers until the next
-  record. A rebuilt copy whose commit failed is no longer deleted.
+  record. A rebuilt copy whose commit failed is no longer deleted. The box
+  server takes an owner's keep record only over an older one; siblings and
+  the Worker may read it. The Worker skips its check of a committed rebuild
+  whose box's keep record (owner-signed) keeps the piece elsewhere, so a copy
+  the owner moved is not an alert; a box keeps that record after its pieces
+  of the stripe are gone.
 - **Leases** (proof finding 1) are behind the `Arbiter` trait. `LocalArbiter`
   is in memory, one per client process. The CLI runs every box's round in one
   process, so this holds there; across processes and boxes it needs the

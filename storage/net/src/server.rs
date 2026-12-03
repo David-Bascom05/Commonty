@@ -496,7 +496,9 @@ fn allowed(role: Role, req: &Request) -> bool {
         // a box reads its siblings' keep records, to refuse an older one of its own
         (Role::Peer, Op::Get | Op::Exists) => data || under("keep"),
         (Role::Peer, Op::Range | Op::List | Op::Put) => data,
-        (Role::Checker, Op::Get | Op::List | Op::Exists) => under("stripes"),
+        // the Worker reads keep records too: a piece moved away is not a failure
+        (Role::Checker, Op::Get) => under("stripes") || under("keep"),
+        (Role::Checker, Op::List | Op::Exists) => under("stripes"),
         (Role::Stranger, Op::Put | Op::Delete) => join_parts(&req.name).is_some(),
         (Role::Stranger, Op::Get | Op::Range | Op::Exists) => {
             join_parts(&req.name).is_some_and(|(_, answer)| answer)

@@ -346,6 +346,29 @@ export function checkSpot(st, piece, leaf, body) {
   }
 }
 
+// The owner's keep record (storage/store/src/stripe.rs, Keep): where the
+// owner's device keeps each piece, signed with the owner's key
+export function decodeKeep(bytes) {
+  const r = new Reader(bytes);
+  if (decoder.decode(r.raw(16)) !== 'commonty keep v1') throw new Error('not a keep record');
+  const bundle = r.raw(32);
+  const k = r.u32();
+  const m = r.u32();
+  const rev = r.big();
+  const n = r.u64();
+  if (n * 16 > bytes.length) throw new Error('count beyond the data');
+  const kept = Array.from({ length: n }, () => ({ piece: r.u64(), place: String(r.big()) }));
+  const signedPart = bytes.subarray(0, r.at);
+  const owner = r.raw(32);
+  const signature = r.raw(64);
+  if (r.at !== bytes.length) throw new Error('keep record');
+  return { bundle, k, m, rev, kept, signedPart, owner, signature };
+}
+
+export async function keepValid(kp, owner) {
+  return hex(kp.owner) === owner && (await verify(kp.owner, kp.signedPart, kp.signature));
+}
+
 // A repair receipt (storage/store/src/repair.rs, Receipt)
 export function receiptMessage({ bundle, k, m, piece }, place, gen) {
   return new Writer().raw(encoder.encode('commonty storage receipt v1\0')).raw(bundle).u32(k).u32(m)
@@ -755,10 +778,27 @@ export class Storage {
     const box = places.get(e.target);
     const name = `stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
     const why = `could not prove it holds piece ${l.piece} of ${name.slice(8, 20)}, rebuilt onto it`;
+    // the owner has since kept the piece elsewhere: the box may have dropped it,
+    // and its record with it
+    if (await this.movedAway(box, l, e.target)) return null;
     const st = await this.record(box, name);
     if (!st) return { box, ok: false, why };
     const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
     return { box, ok, why: ok ? '' : why };
+  }
+
+  // the box's keep record is the owner's and no longer keeps the piece there
+  async movedAway(box, l, place) {
+    const a = await this.ask(box, OP.get, `keep/${hex(l.bundle)}.${l.k}-${l.m}`);
+    if (a.status !== 0) return false;
+    try {
+      const kp = decodeKeep(a.body);
+      const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
+      return same && (await keepValid(kp, this.env.OWNER))
+        && !kp.kept.some((x) => x.piece === l.piece && x.place === String(place));
+    } catch {
+      return false;
+    }
   }
 
   async checkServed(known, pick) {

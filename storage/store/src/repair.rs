@@ -630,8 +630,8 @@ pub fn run_box(
                 .unwrap_or(false)
         });
         if !holds_any {
+            // the keep record stays: it shows the Worker the piece moved away
             let _ = mine.delete(&name);
-            let _ = mine.delete(&keep_name(&st.bundle, st.k, st.m));
             report.stripes -= 1;
             continue;
         }
