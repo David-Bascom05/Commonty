@@ -98,13 +98,17 @@ in
         ];
       }
       ''
-        mkdir unlock alerts
+        mkdir unlock alerts storage
+        cp ${../workers/storage/worker.js} storage/worker.js
+        cp ${../workers/storage/local.mjs} storage/local.mjs
+        cp ${../workers/storage/fixture.json} storage/fixture.json
+        cp ${../workers/storage/worker.test.mjs} storage/worker.test.mjs
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs
         touch $out
       '';
 

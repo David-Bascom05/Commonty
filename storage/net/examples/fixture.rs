@@ -75,8 +75,10 @@ fn main() {
     let out = json!({
         "blake3": vectors,
         "owner": hex(&keys.owner()),
+        "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
-                    "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st) },
+                    "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st),
+                    "spots": (0..spot::blocks_in(&st)).map(|l| hex(&spot_body(&spot::answer(store.as_ref(), &st, piece, l).unwrap()))).collect::<Vec<_>>() },
         "request": { "frame": hex(&frame), "id": hex(&id), "caller": hex(&caller.verifying_key().to_bytes()),
                      "box": hex(&boxkey.verifying_key().to_bytes()), "answer": hex(&answer) },
         "receipt": { "seed": hex(&[42; 32]), "key": hex(&arb.key()), "lease": format!("{}.{}-{}.1", hex(&st.bundle), st.k, st.m),

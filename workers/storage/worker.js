@@ -1,0 +1,743 @@
+// The storage service (docs/design/storage.md, Repair). Three jobs, none of
+// which needs to read anything a box holds:
+//
+// - The relay: a box behind a home router dials out to its own object here
+//   and keeps the socket open; the owner's devices and other boxes post signed
+//   requests to it, and the box's signed answers come back. Both ends sign
+//   (storage/net/src/wire.rs), so the relay can only drop or delay.
+// - Repair leases: one box at a time may rebuild a piece, and a committed
+//   rebuild is signed as a receipt, which boxes trust over holder lists.
+//   The same rules as LocalArbiter in storage/store/src/repair.rs.
+// - Spot checks: now and then a random box is asked for a random block of a
+//   random piece, which it can answer only with the bytes; failures and
+//   repair falling behind are mailed to the owner.
+//
+// Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
+// alerts service), OWNER (the owner's storage key, hex), BOXES (JSON: box key
+// to {name, place}), WORKER_SEED and WORKER_KEY (this service's own Ed25519
+// key, hex: it signs receipts and spot checks), FROM and TO (mail), CHECK_EVERY
+// and BEHIND (seconds, for tests).
+
+const SKEW = 120;
+const LEASE_FOR = 600;
+const CHECK_EVERY = 4 * 60 * 60;
+const CHECKS = 3;
+const BEHIND = 2 * 24 * 60 * 60;
+// a box's state is written when it changes, otherwise at most this often
+const REFRESH = 24 * 60 * 60;
+const WAIT = 60_000;
+const BLOCK = 64 * 1024;
+const MOST_FRAME = 30 * 1024 * 1024;
+const HEX64 = /^[0-9a-f]{64}$/;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const now = () => Math.floor(Date.now() / 1000);
+const text = (status, body = '') => new Response(body, { status });
+const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
+const fresh = (at) => Number.isInteger(at) && Math.abs(now() - at) <= SKEW;
+
+export const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+export function unhex(s) {
+  if (typeof s !== 'string' || s.length % 2 || /[^0-9a-f]/i.test(s)) throw new Error('not hex');
+  return Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16));
+}
+
+export function join(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+// BLAKE3, as the boxes hash (the reference algorithm, unkeyed, 32 bytes)
+const IV = Uint32Array.of(0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19);
+const PERMUTE = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+const [CHUNK_START, CHUNK_END, PARENT, ROOT] = [1, 2, 4, 8];
+
+function compress(cv, m, counter, len, flags) {
+  const s = new Uint32Array(16);
+  s.set(cv);
+  s.set(IV.subarray(0, 4), 8);
+  s[12] = counter % 0x100000000;
+  s[13] = Math.floor(counter / 0x100000000);
+  s[14] = len;
+  s[15] = flags;
+  const g = (a, b, c, d, x, y) => {
+    s[a] = s[a] + s[b] + x;
+    s[d] = ((s[d] ^ s[a]) >>> 16) | ((s[d] ^ s[a]) << 16);
+    s[c] = s[c] + s[d];
+    s[b] = ((s[b] ^ s[c]) >>> 12) | ((s[b] ^ s[c]) << 20);
+    s[a] = s[a] + s[b] + y;
+    s[d] = ((s[d] ^ s[a]) >>> 8) | ((s[d] ^ s[a]) << 24);
+    s[c] = s[c] + s[d];
+    s[b] = ((s[b] ^ s[c]) >>> 7) | ((s[b] ^ s[c]) << 25);
+  };
+  let w = Uint32Array.from(m);
+  for (let r = 0; r < 7; r += 1) {
+    g(0, 4, 8, 12, w[0], w[1]);
+    g(1, 5, 9, 13, w[2], w[3]);
+    g(2, 6, 10, 14, w[4], w[5]);
+    g(3, 7, 11, 15, w[6], w[7]);
+    g(0, 5, 10, 15, w[8], w[9]);
+    g(1, 6, 11, 12, w[10], w[11]);
+    g(2, 7, 8, 13, w[12], w[13]);
+    g(3, 4, 9, 14, w[14], w[15]);
+    w = Uint32Array.from(PERMUTE, (i) => w[i]);
+  }
+  for (let i = 0; i < 8; i += 1) {
+    s[i] ^= s[i + 8];
+    s[i + 8] ^= cv[i];
+  }
+  return s;
+}
+
+function words(bytes) {
+  const block = new Uint8Array(64);
+  block.set(bytes);
+  const v = new DataView(block.buffer);
+  return Uint32Array.from({ length: 16 }, (_, i) => v.getUint32(i * 4, true));
+}
+
+// what a chunk or parent leaves for the last compression: inputs, not yet run
+function chunkOutput(bytes, counter) {
+  let cv = IV;
+  const blocks = Math.max(1, Math.ceil(bytes.length / 64));
+  for (let b = 0; b < blocks - 1; b += 1) {
+    cv = compress(cv, words(bytes.subarray(b * 64, b * 64 + 64)), counter, 64, b === 0 ? CHUNK_START : 0).subarray(0, 8);
+  }
+  const last = bytes.subarray((blocks - 1) * 64);
+  return { cv, m: words(last), counter, len: last.length, flags: (blocks === 1 ? CHUNK_START : 0) | CHUNK_END };
+}
+
+const chain = (o) => compress(o.cv, o.m, o.counter, o.len, o.flags).subarray(0, 8);
+const parent = (left, right) => {
+  const m = new Uint32Array(16);
+  m.set(left);
+  m.set(right, 8);
+  return { cv: IV, m, counter: 0, len: 64, flags: PARENT };
+};
+
+export function blake3(bytes) {
+  const chunks = Math.max(1, Math.ceil(bytes.length / 1024));
+  const stack = [];
+  for (let i = 0; i < chunks - 1; i += 1) {
+    let cv = chain(chunkOutput(bytes.subarray(i * 1024, i * 1024 + 1024), i));
+    let total = i + 1;
+    while ((total & 1) === 0) {
+      cv = chain(parent(stack.pop(), cv));
+      total >>= 1;
+    }
+    stack.push(cv);
+  }
+  let out = chunkOutput(bytes.subarray((chunks - 1) * 1024), chunks - 1);
+  while (stack.length) out = parent(stack.pop(), chain(out));
+  const root = compress(out.cv, out.m, out.counter, out.len, out.flags | ROOT);
+  const result = new Uint8Array(32);
+  const v = new DataView(result.buffer);
+  for (let i = 0; i < 8; i += 1) v.setUint32(i * 4, root[i], true);
+  return result;
+}
+
+// the boxes' byte layout (storage/store/src/codec.rs): little-endian
+// integers, and u64-length-prefixed strings
+class Writer {
+  constructor() {
+    this.parts = [];
+  }
+  raw(b) {
+    this.parts.push(b);
+    return this;
+  }
+  u8(v) {
+    return this.raw(Uint8Array.of(v));
+  }
+  u32(v) {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v, true);
+    return this.raw(b);
+  }
+  u64(v) {
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setBigUint64(0, BigInt(v), true);
+    return this.raw(b);
+  }
+  bytes(b) {
+    return this.u64(b.length).raw(b);
+  }
+  done() {
+    return join(...this.parts);
+  }
+}
+
+class Reader {
+  constructor(b) {
+    this.b = b;
+    this.at = 0;
+  }
+  raw(n) {
+    if (n < 0 || this.at + n > this.b.length) throw new Error('truncated');
+    const out = this.b.subarray(this.at, this.at + n);
+    this.at += n;
+    return out;
+  }
+  u8() {
+    return this.raw(1)[0];
+  }
+  u32() {
+    return new DataView(this.raw(4).slice().buffer).getUint32(0, true);
+  }
+  big() {
+    return new DataView(this.raw(8).slice().buffer).getBigUint64(0, true);
+  }
+  u64() {
+    const v = this.big();
+    if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('too large');
+    return Number(v);
+  }
+  bytes() {
+    return this.raw(this.u64());
+  }
+  rest() {
+    return this.raw(this.b.length - this.at);
+  }
+}
+
+// Ed25519 through WebCrypto, which Workers and Node both have
+async function verify(key, message, sig) {
+  try {
+    const k = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.verify({ name: 'Ed25519' }, k, sig, message);
+  } catch {
+    return false;
+  }
+}
+
+const b64url = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function signer(env) {
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    { kty: 'OKP', crv: 'Ed25519', d: b64url(unhex(env.WORKER_SEED)), x: b64url(unhex(env.WORKER_KEY)) },
+    { name: 'Ed25519' },
+    false,
+    ['sign'],
+  );
+  return async (message) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, key, message));
+}
+
+// Requests and answers (storage/net/src/wire.rs)
+export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8 };
+const REQUEST = encoder.encode('commonty storage request v1\0');
+const ANSWER = encoder.encode('commonty storage answer v1\0');
+
+function requestHead({ op, name, a = 0, b = 0, to, from, time, nonce }, bodyHash) {
+  return new Writer().raw(encoder.encode('CSQ1')).u8(op).bytes(encoder.encode(name)).u64(a).u64(b)
+    .raw(to).raw(from).u64(time).raw(nonce).raw(bodyHash).done();
+}
+
+export async function sealRequest(req, sign, from) {
+  const nonce = crypto.getRandomValues(new Uint8Array(16));
+  const body = req.body ?? new Uint8Array(0);
+  const head = requestHead({ ...req, from, time: now(), nonce }, blake3(body));
+  const sig = await sign(join(REQUEST, head));
+  return { frame: new Writer().bytes(head).raw(sig).raw(body).done(), id: blake3(head) };
+}
+
+// the parts of a request the relay looks at, signature checked; the body is
+// left to the box (hashing megabytes is not the relay's to pay for)
+export async function peekRequest(frame) {
+  const r = new Reader(frame);
+  const head = r.bytes();
+  const sig = r.raw(64);
+  const h = new Reader(head);
+  if (decoder.decode(h.raw(4)) !== 'CSQ1') throw new Error('not a request');
+  h.u8();
+  h.bytes();
+  h.raw(16);
+  const to = h.raw(32);
+  const from = h.raw(32);
+  const time = h.u64();
+  if (!(await verify(from, join(REQUEST, head), sig))) throw new Error('not signed');
+  return { to: hex(to), from: hex(from), time };
+}
+
+export async function openAnswer(frame, boxKey, id) {
+  const r = new Reader(frame);
+  const head = r.raw(4 + 1 + 32 + 32 + 32);
+  const sig = r.raw(64);
+  const body = r.rest();
+  const h = new Reader(head);
+  if (decoder.decode(h.raw(4)) !== 'CSA1') throw new Error('not an answer');
+  const status = h.u8();
+  const req = h.raw(32);
+  const bodyHash = h.raw(32);
+  const from = h.raw(32);
+  if (hex(from) !== hex(boxKey) || hex(req) !== hex(id) || hex(blake3(body)) !== hex(bodyHash)) {
+    throw new Error('an answer from another box, to another request, or changed');
+  }
+  if (!(await verify(boxKey, join(ANSWER, head), sig))) throw new Error('answer not signed');
+  return { status, body };
+}
+
+// A stripe record (storage/store/src/stripe.rs): the owner-signed facts and
+// the unsigned list of holders
+export function decodeStripe(bytes) {
+  const r = new Reader(bytes);
+  if (decoder.decode(r.raw(18)) !== 'commonty stripe v2') throw new Error('not a stripe record');
+  const bundle = r.raw(32);
+  const k = r.u32();
+  const m = r.u32();
+  const pieceLen = r.u64();
+  const len = r.u64();
+  const count = (size) => {
+    const n = r.u64();
+    if (n * size > bytes.length) throw new Error('count beyond the data');
+    return n;
+  };
+  const fingerprints = Array.from({ length: count(32) }, () => r.raw(32));
+  const roots = Array.from({ length: count(32) }, () => r.raw(32));
+  const signedPart = bytes.subarray(0, r.at);
+  const owner = r.raw(32);
+  const signature = r.raw(64);
+  const rev = r.big();
+  const holders = Array.from({ length: count(24) }, () => ({ piece: r.u64(), place: String(r.big()), gen: r.big() }));
+  return { bundle, k, m, pieceLen, len, fingerprints, roots, signedPart, owner, signature, rev, holders };
+}
+
+export async function stripeValid(st, owner) {
+  const n = st.k + st.m;
+  return hex(st.owner) === owner && st.k >= 1 && st.fingerprints.length === n && st.roots.length === n
+    && (await verify(st.owner, st.signedPart, st.signature));
+}
+
+export const blocksIn = (st) => Math.max(1, Math.ceil(st.pieceLen / BLOCK));
+
+// a spot check's answer (storage/net/src/server.rs, spot_body) against the
+// root the owner signed (storage/store/src/piece.rs, merkle_check)
+export function checkSpot(st, piece, leaf, body) {
+  try {
+    const r = new Reader(body);
+    const block = r.bytes();
+    const steps = r.u64();
+    if (steps > 64) return false;
+    const path = Array.from({ length: steps }, () => (r.u8() === 1 ? r.raw(32) : null));
+    if (r.at !== body.length) return false;
+    const root = st.roots[piece];
+    const want = Math.min(BLOCK, Math.max(0, st.pieceLen - leaf * BLOCK));
+    if (!root || block.length !== want) return false;
+    let h = blake3(block);
+    let i = leaf;
+    for (const sib of path) {
+      if (sib) h = i % 2 === 0 ? blake3(join(Uint8Array.of(1), h, sib)) : blake3(join(Uint8Array.of(1), sib, h));
+      else if (i % 2 === 1) return false;
+      i = Math.floor(i / 2);
+    }
+    return i === 0 && hex(h) === hex(root);
+  } catch {
+    return false;
+  }
+}
+
+// A repair receipt (storage/store/src/repair.rs, Receipt)
+export function receiptMessage({ bundle, k, m, piece }, place, gen) {
+  return new Writer().raw(encoder.encode('commonty storage receipt v1\0')).raw(bundle).u32(k).u32(m)
+    .u64(piece).u64(place).u64(gen).done();
+}
+
+// "<bundle hex>.<k>-<m>.<piece>"
+const LEASE = /^([0-9a-f]{64})\.(\d{1,3})-(\d{1,3})\.(\d{1,3})$/;
+function parseLease(name) {
+  const p = LEASE.exec(String(name));
+  if (!p) return null;
+  const [k, m, piece] = [Number(p[2]), Number(p[3]), Number(p[4])];
+  if (k < 1 || k + m > 255 || piece >= k + m) return null;
+  return { bundle: unhex(p[1]), k, m, piece };
+}
+
+const boxes = (env) => JSON.parse(env.BOXES ?? '{}');
+
+async function mail(env, subject, lines) {
+  await env.MAIL.send({ from: env.FROM, to: env.TO, subject: `Commonty: ${subject}`, text: `${lines.join('\n')}\n` });
+}
+
+// One box's end of the relay: its socket, and the requests waiting for answers.
+export class Mailbox {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.waiting = new Map();
+    this.next = 1;
+  }
+
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/connect') {
+      const pair = new WebSocketPair();
+      this.accept(pair[1]);
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+    if (path === '/send') return this.send(new Uint8Array(await request.arrayBuffer()));
+    return text(404);
+  }
+
+  // a box has one socket: a new one replaces the old
+  accept(socket) {
+    for (const old of this.ctx.getWebSockets()) {
+      try {
+        old.close(1000, 'replaced');
+      } catch {
+        // already gone
+      }
+    }
+    this.ctx.acceptWebSocket(socket);
+  }
+
+  async send(frame) {
+    const [socket] = this.ctx.getWebSockets();
+    if (!socket) return text(502, 'that box is not connected');
+    const id = this.next;
+    this.next = (this.next % 0xffffffff) + 1;
+    const head = new Uint8Array(4);
+    new DataView(head.buffer).setUint32(0, id, true);
+    const answer = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        resolve(null);
+      }, WAIT);
+      this.waiting.set(id, (bytes) => {
+        clearTimeout(timer);
+        resolve(bytes);
+      });
+    });
+    try {
+      socket.send(join(head, frame));
+    } catch {
+      this.waiting.delete(id);
+      return text(502, 'that box went away');
+    }
+    const bytes = await answer;
+    return bytes ? new Response(bytes) : text(504, 'that box did not answer');
+  }
+
+  webSocketMessage(socket, message) {
+    if (typeof message === 'string') return;
+    const bytes = new Uint8Array(message);
+    if (bytes.length < 4) return;
+    const id = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
+    const done = this.waiting.get(id);
+    if (!done) return;
+    this.waiting.delete(id);
+    done(bytes.slice(4));
+  }
+
+  webSocketClose(socket, code) {
+    try {
+      socket.close(code, 'closing');
+    } catch {
+      // already closed
+    }
+  }
+}
+
+// Leases, receipts, spot checks and what boxes report: one object for the fleet.
+// Storage: lease:<name> {holder, until, gen, grants}; box:<key> {pass, fail,
+// failing, report, behindSince, alerted, at}.
+export class Storage {
+  constructor(ctx, env) {
+    this.storage = ctx.storage;
+    this.env = env;
+    this.nonces = new Map();
+  }
+
+  async fetch(request) {
+    // the first request starts the spot checks
+    if ((await this.storage.getAlarm()) === null) {
+      await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
+    }
+    const path = new URL(request.url).pathname.replace(/^\/storage\//, '');
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return text(400, 'not json');
+    }
+    const [msg, key, refused] = await this.signed(body);
+    if (refused) return refused;
+    if (msg.op !== path) return text(400, 'signed for another action');
+    const known = boxes(this.env);
+    if (['claim', 'commit', 'report'].includes(path)) {
+      if (!Object.hasOwn(known, key)) return text(403, 'not a box this service knows');
+      if (path === 'claim') return this.claim(key, msg);
+      if (path === 'commit') return this.commit(key, msg);
+      return this.report(key, msg);
+    }
+    if (key !== this.env.OWNER) return text(403, 'only the owner may ask that');
+    if (path === 'status') return json(await this.status());
+    if (path === 'check') return json(await this.checkRound(Number(msg.count ?? CHECKS)));
+    return text(404, 'no such action');
+  }
+
+  async signed({ key, message, sig }) {
+    if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
+      return [null, null, text(400, 'not a signed message')];
+    }
+    let good = false;
+    try {
+      good = await verify(unhex(key), encoder.encode(`commonty storage worker v1\n${message}`), unhex(sig));
+    } catch {
+      good = false;
+    }
+    if (!good) return [null, null, text(403, 'not signed by that key')];
+    const msg = JSON.parse(message);
+    if (!fresh(msg.at) || typeof msg.nonce !== 'string') return [null, null, text(403, 'stale')];
+    // a nonce is remembered as long as its message is fresh
+    const seen = `${key}:${msg.nonce}`;
+    for (const [n, at] of this.nonces) if (Math.abs(now() - at) > SKEW) this.nonces.delete(n);
+    if (this.nonces.has(seen)) return [null, null, text(403, 'repeated')];
+    this.nonces.set(seen, msg.at);
+    return [msg, key, null];
+  }
+
+  // LocalArbiter::claim: refused if a newer rebuild was committed than the
+  // claimant has seen, or another box holds an unexpired lease
+  // LocalArbiter::claim: refused if a newer rebuild was committed than the
+  // claimant has seen, or another box holds an unexpired lease. The target is
+  // bound here, and is never the claimant's own place.
+  async claim(key, { lease, target, seen_gen: seenGen }) {
+    const place = /^\d{1,20}$/.test(String(target)) ? String(target) : null;
+    if (!parseLease(lease) || !place || !Number.isSafeInteger(seenGen) || seenGen < 0) {
+      return text(400, 'not a lease');
+    }
+    if (place === String(boxes(this.env)[key].place)) return json({ granted: false });
+    const t = now();
+    const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [] };
+    if (e.gen !== null && e.gen > seenGen) return json({ granted: false });
+    if (e.holder !== key && t < e.until) return json({ granted: false });
+    e.holder = key;
+    e.until = t + LEASE_FOR;
+    e.target = place;
+    await this.storage.put(`lease:${lease}`, e);
+    return json({ granted: true });
+  }
+
+  // LocalArbiter::commit: the lease holder, in time. The receipt names the
+  // target bound at the claim and the next generation: nothing the box says.
+  async commit(key, { lease }) {
+    const l = parseLease(lease);
+    if (!l) return text(400, 'not a commit');
+    const t = now();
+    const e = await this.storage.get(`lease:${lease}`);
+    if (!e || e.holder !== key || t >= e.until) return json({ committed: false });
+    const gen = (e.gen ?? 0) + 1;
+    e.until = 0;
+    e.gen = gen;
+    e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
+    await this.storage.put(`lease:${lease}`, e);
+    const message = receiptMessage(l, BigInt(e.target), gen);
+    const sig = await (await signer(this.env))(message);
+    return json({ committed: true, receipt: hex(join(message, unhex(this.env.WORKER_KEY), sig)) });
+  }
+
+  async boxState(key) {
+    return (await this.storage.get(`box:${key}`)) ?? { pass: 0, fail: 0, failing: false, alerted: {}, at: 0 };
+  }
+
+  // A box's repair round: written only when what it says changes, or once a
+  // day. Stuck stripes, missing room, and waiting for longer than BEHIND are
+  // mailed once each, and their mending once.
+  async report(key, { report }) {
+    const fields = ['stripes', 'rebuilt', 'removed', 'bad_pieces', 'waiting', 'stuck', 'no_room', 'lease_refused'];
+    if (!report || !fields.every((f) => Number.isSafeInteger(report[f]) && report[f] >= 0)) {
+      return text(400, 'not a report');
+    }
+    const t = now();
+    const name = boxes(this.env)[key].name;
+    const s = await this.boxState(key);
+    const before = JSON.stringify(s);
+    const behindFor = Number(this.env.BEHIND ?? BEHIND);
+    s.behindSince = report.waiting > 0 ? (s.behindSince ?? t) : null;
+    const wrong = {
+      stuck: report.stuck > 0 ? `${report.stuck} stripe(s) have too few pieces left to rebuild` : null,
+      room: report.no_room > 0 ? `${report.no_room} piece(s) have nowhere to go: add room` : null,
+      behind: s.behindSince !== null && t - s.behindSince >= behindFor
+        ? `${report.waiting} piece(s) waiting for repair since ${new Date(s.behindSince * 1000).toISOString()}` : null,
+      damaged: report.bad_pieces > 0 ? `${report.bad_pieces} damaged piece(s) found and thrown away` : null,
+    };
+    const lines = [];
+    for (const [what, line] of Object.entries(wrong)) {
+      if (line && !s.alerted[what]) lines.push(`wrong: ${line}`);
+      if (!line && s.alerted[what] && what !== 'damaged') lines.push(`well again: ${what}`);
+    }
+    if (lines.length) {
+      try {
+        await mail(this.env, `storage on ${name}`, lines);
+        for (const [what, line] of Object.entries(wrong)) {
+          if (what === 'damaged') s.alerted.damaged = false;
+          else s.alerted[what] = Boolean(line);
+        }
+      } catch (error) {
+        console.error(`not mailed: ${error.message}`);
+      }
+    }
+    s.summary = { waiting: report.waiting > 0, stuck: report.stuck, no_room: report.no_room };
+    s.report = { ...report, at: t };
+    const kept = (x) => JSON.stringify([x.alerted, x.behindSince ?? null, x.summary ?? null]);
+    if (kept(s) !== kept(JSON.parse(before)) || t - s.at >= REFRESH) {
+      s.at = t;
+      await this.storage.put(`box:${key}`, s);
+    }
+    return json({ ok: true });
+  }
+
+  // a request to a box through its relay object, signed by this service
+  async ask(boxKey, op, name, a = 0, b = 0) {
+    const sign = await signer(this.env);
+    const { frame, id } = await sealRequest({ op, name, a, b, to: unhex(boxKey) }, sign, unhex(this.env.WORKER_KEY));
+    const mailbox = this.env.MAILBOX.get(this.env.MAILBOX.idFromName(boxKey));
+    const answer = await mailbox.fetch('https://mailbox/send', { method: 'POST', body: frame });
+    if (answer.status !== 200) throw new Error(`box unreachable: ${answer.status}`);
+    return openAnswer(new Uint8Array(await answer.arrayBuffer()), unhex(boxKey), id);
+  }
+
+  // Ask a random box for a random stripe record it holds, then a random holder
+  // of a random piece of it for a random block. The holder does not choose:
+  // only a box holding the bytes passes. A box that cannot be reached is not
+  // counted (the alerts service reports silence).
+  async checkOne(known, places, pick) {
+    const keys = Object.keys(known);
+    const from = keys[pick(keys.length)];
+    const list = await this.ask(from, OP.list, 'stripes/');
+    if (list.status !== 0) return null;
+    const names = decoder.decode(list.body).split('\n').filter(Boolean);
+    if (!names.length) return null;
+    const name = names[pick(names.length)];
+    const rec = await this.ask(from, OP.get, name);
+    let st;
+    try {
+      st = decodeStripe(rec.body);
+    } catch {
+      return { box: from, ok: false, why: 'served a record that is not one' };
+    }
+    if (!(await stripeValid(st, this.env.OWNER))) return { box: from, ok: false, why: 'served a record the owner did not sign' };
+    const holders = st.holders.filter((h) => places.has(h.place) && h.piece < st.k + st.m);
+    if (!holders.length) return null;
+    const h = holders[pick(holders.length)];
+    const target = places.get(h.place);
+    const leaf = pick(blocksIn(st));
+    const spot = await this.ask(target, OP.spot, name, h.piece, leaf);
+    const ok = spot.status === 0 && checkSpot(st, h.piece, leaf, spot.body);
+    return { box: target, ok, why: ok ? '' : `could not prove it holds piece ${h.piece} of ${name.slice(8, 20)}` };
+  }
+
+  async checkRound(count) {
+    const known = boxes(this.env);
+    const places = new Map(Object.entries(known).map(([key, b]) => [String(b.place), key]));
+    const pick = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+    const results = [];
+    for (let i = 0; i < count; i += 1) {
+      try {
+        const r = await this.checkOne(known, places, pick);
+        if (r) results.push(r);
+      } catch (error) {
+        results.push({ skipped: error.message });
+      }
+    }
+    // one write per box checked, however many checks it had
+    const byBox = new Map();
+    for (const r of results.filter((x) => x.box)) byBox.set(r.box, [...(byBox.get(r.box) ?? []), r]);
+    for (const [key, rs] of byBox) {
+      const s = await this.boxState(key);
+      const failed = rs.filter((r) => !r.ok);
+      s.pass += rs.length - failed.length;
+      s.fail += failed.length;
+      const was = s.failing;
+      s.failing = failed.length > 0;
+      if (s.failing !== was) {
+        const name = known[key].name;
+        try {
+          await mail(this.env, s.failing ? `${name} failed a storage check` : `${name} passes its storage checks again`,
+            s.failing ? failed.map((f) => `wrong: ${f.why}`) : [`${name} proved it holds what it should.`]);
+        } catch (error) {
+          console.error(`not mailed: ${error.message}`);
+        }
+      }
+      await this.storage.put(`box:${key}`, s);
+    }
+    return results;
+  }
+
+  async status() {
+    const out = { boxes: {}, leases: {} };
+    for (const key of Object.keys(boxes(this.env))) out.boxes[key] = await this.boxState(key);
+    for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) out.leases[name.slice(6)] = e;
+    return out;
+  }
+
+  async alarm() {
+    await this.checkRound(CHECKS);
+    await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
+  }
+}
+
+// a box proves its key to open its own end of the relay
+export async function connecting(url, env) {
+  const box = url.searchParams.get('box') ?? '';
+  const at = Number(url.searchParams.get('at'));
+  if (!HEX64.test(box) || !Object.hasOwn(boxes(env), box) || !fresh(at)) return null;
+  try {
+    const sig = unhex(url.searchParams.get('sig') ?? '');
+    return (await verify(unhex(box), encoder.encode(`commonty relay connect v1\n${box}\n${at}`), sig)) ? box : null;
+  } catch {
+    return null;
+  }
+}
+
+// whoever sends through the relay signs for a box of the fleet: the owner,
+// another box, or this service
+export async function sending(box, frame, env) {
+  if (!HEX64.test(box) || !Object.hasOwn(boxes(env), box) || frame.length > MOST_FRAME) return false;
+  try {
+    const { to, from, time } = await peekRequest(frame);
+    const allowed = from === env.OWNER || from === env.WORKER_KEY || Object.hasOwn(boxes(env), from);
+    return to === box && allowed && Math.abs(now() - time) <= SKEW;
+  } catch {
+    return false;
+  }
+}
+
+const object = (space, name) => space.get(space.idFromName(name));
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    try {
+      if (path === '/relay/connect') {
+        if (request.headers.get('upgrade') !== 'websocket') return text(426, 'a WebSocket');
+        const box = await connecting(url, env);
+        if (!box) return text(403, 'not a box this service knows');
+        return object(env.MAILBOX, box).fetch('https://mailbox/connect', request);
+      }
+      if (request.method !== 'POST') return text(404, 'not here');
+      if (path.startsWith('/relay/send/')) {
+        const box = path.slice('/relay/send/'.length);
+        if (Number(request.headers.get('content-length') ?? 0) > MOST_FRAME) return text(413, 'too long');
+        const frame = new Uint8Array(await request.arrayBuffer());
+        if (!(await sending(box, frame, env))) return text(403, 'not a signed request for a box of the fleet');
+        return object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', body: frame });
+      }
+      if (path.startsWith('/storage/')) {
+        if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
+        const store = object(env.STORAGE, 'fleet');
+        return store.fetch(`https://storage${path}`, { method: 'POST', body: await request.text() });
+      }
+    } catch (error) {
+      console.error(error.stack ?? String(error));
+      return text(500, 'failed');
+    }
+    return text(404, 'not here');
+  },
+};
