@@ -4,3 +4,7 @@ useDefault = true
 [[allowlists]]
 description = "the tests' own recovery key, which protects nothing"
 paths = ['''^tests/disks/recovery-key\.txt$''']
+
+[[allowlists]]
+description = "public keys made from fixed test seeds, and lockfile checksums"
+paths = ['''^tests/storage/storage\.nix$''', '''^workers/storage/fixture\.json$''', '''Cargo\.lock$''']
