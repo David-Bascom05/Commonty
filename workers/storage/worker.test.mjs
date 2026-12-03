@@ -668,3 +668,29 @@ test('the relay takes the devices of every owner it serves', async () => {
   assert.ok(asked.some((n) => n === `o/${fixture.account.other_owner}/stripes/`), 'the other owner is checked');
   assert.ok(asked.some((n) => n === `o/${owner.pub}/stripes/`), 'and the first');
 });
+
+// A claim is granted only for the stripe the lease names, as the claiming
+// box serves it: another owner-signed record under that name, or a piece
+// beyond the stripe, gets nothing.
+test('a lease needs the very stripe it names', async () => {
+  const { env, call } = await service({ OWNERS: fixture.account.other_owner });
+  // box a serves the other owner's (validly signed) record under this name
+  fakeBox(env, boxA, (op, name) => {
+    if (op === OP.get && name === fixture.stripe.name) return [0, unhex(fixture.account.other_stripe.record)];
+    return [1, new Uint8Array(0)];
+  });
+  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: false }]);
+  // and box b serves this owner's record under the other owner's stripe name
+  fakeBox(env, boxB, (op, name) => {
+    if (op === OP.get && name === fixture.account.other_stripe.name) return [0, unhex(fixture.stripe.record)];
+    return [1, new Uint8Array(0)];
+  });
+  const OTHER_LEASE = fixture.account.other_stripe.lease;
+  assert.deepEqual(await call(boxB, 'claim', { lease: OTHER_LEASE, target: PLACE, seen_gen: 0, owner: fixture.account.other_owner }), [200, { granted: false }]);
+  // the right record, but a piece the stripe does not have
+  serving(env);
+  const st = decodeStripe(unhex(fixture.stripe.record));
+  const beyond = LEASE.replace(/\.\d+$/, `.${st.k + st.m}`);
+  assert.notDeepEqual(await call(boxA, 'claim', { lease: beyond, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+});

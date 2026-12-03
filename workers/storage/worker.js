@@ -817,7 +817,8 @@ export class Storage {
     // the owner is the one whose space the stripe is in: the claiming box
     // serves that owner's signed record of it, or no lease
     const named = `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    if (!(await this.record(key, named, o).catch(() => null))) return json({ granted: false });
+    const st = await this.record(key, named, o).catch(() => null);
+    if (!st || l.piece >= st.k + st.m) return json({ granted: false });
     const place = String(to);
     lease = `${o}:${l.key}`;
     const t = now();
@@ -924,11 +925,16 @@ export class Storage {
     return this.checkServed(known, pick);
   }
 
+  // The record a box serves under `name`, if it is that stripe's (its bundle
+  // and ratio are the name's, in that owner's space) and signed for the owner
   async record(box, name, owner) {
+    const m = name.match(/^o\/([0-9a-f]{64})\/stripes\/([0-9a-f]{64})\.(\d+)-(\d+)$/);
+    if (!m || m[1] !== owner) return null;
     const rec = await this.ask(box, OP.get, name);
     if (rec.status !== 0) return null;
     try {
       const st = decodeStripe(rec.body);
+      if (hex(st.bundle) !== m[2] || String(st.k) !== m[3] || String(st.m) !== m[4]) return null;
       if (await stripeValid(st, await this.signers(owner))) return st;
       // signed by a device this service has not heard of yet: the box's
       // account may be newer
