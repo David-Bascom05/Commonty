@@ -57,7 +57,9 @@ Proved in Lean, with no gaps and only Lean's three standard axioms
   corrected: one piece per disk, a safety-first ratio below the target that
   never loses safety as disks are added, leased repair, re-checking before
   removal, the cleanup write barrier, spot checks that need the bytes, keys
-  derived from the master key, deletions that stay deleted.
+  the recovery key always reaches, deletions that stay deleted; and that a
+  revoked device opens no current file and never gets back onto a box by
+  itself, and that owners sharing a box cannot touch each other's records.
 - The code: every function of `storage/core` (Rust), translated by Aeneas and
   proved; re-translating the code on this branch gives the same Lean.
   `verify/check.sh` rebuilds and audits it.
