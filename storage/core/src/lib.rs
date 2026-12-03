@@ -11,6 +11,8 @@
 #![allow(
     clippy::derivable_impls,
     clippy::manual_map,
+    clippy::manual_unwrap_or,
+    clippy::manual_saturating_arithmetic,
     clippy::redundant_pattern_matching,
     clippy::implicit_saturating_sub,
     clippy::manual_range_contains,

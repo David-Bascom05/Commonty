@@ -24,16 +24,25 @@ pub enum BundleFate {
     Delete,
 }
 
+fn add_u128(a: u128, b: u128) -> u128 {
+    match a.checked_add(b) {
+        Some(x) => x,
+        None => u128::MAX,
+    }
+}
+
 // `chunks` and `sizes` describe one bundle; `live` is sorted
 pub fn bundle_fate(chunks: &[Hash], sizes: &[u64], live: &[Hash]) -> BundleFate {
+    // sums saturate, so any number of chunks of any size is fine; live_bytes
+    // adds a subset of what total adds, so live_bytes <= total throughout
     let mut live_bytes: u128 = 0;
     let mut total: u128 = 0;
     let mut i = 0;
     while i < chunks.len() {
         let size = if i < sizes.len() { sizes[i] as u128 } else { 0 };
-        total += size;
+        total = add_u128(total, size);
         if contains_hash(live, &chunks[i]) {
-            live_bytes += size;
+            live_bytes = add_u128(live_bytes, size);
         }
         i += 1;
     }
@@ -47,7 +56,7 @@ pub fn bundle_fate(chunks: &[Hash], sizes: &[u64], live: &[Hash]) -> BundleFate 
     }
     if !any_live {
         BundleFate::Delete
-    } else if live_bytes * 2 < total {
+    } else if live_bytes < total - live_bytes {
         BundleFate::Repack
     } else {
         BundleFate::Keep

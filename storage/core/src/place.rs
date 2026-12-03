@@ -104,6 +104,14 @@ fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
     c
 }
 
+// the disk already holds a piece of the stripe, from before or from this choice
+fn disk_used(existing: &[u64], taken: u64, id: u64) -> bool {
+    if contains_u64(existing, id) {
+        return true;
+    }
+    taken > 0
+}
+
 pub fn has_room(free: u64, taken: u64, size: u64) -> bool {
     if size == 0 {
         return true;
@@ -142,8 +150,7 @@ pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Opti
         while j < places.len() {
             let p = &places[j];
             let taken = count_u64(&chosen, p.id);
-            let used_here = contains_u64(existing, p.id) || taken > 0;
-            if p.up && !used_here && has_room(p.free, taken, size) {
+            if p.up && !disk_used(existing, taken, p.id) && has_room(p.free, taken, size) {
                 let c = crowding(&used, p, taken, size);
                 let first = match best {
                     None => true,

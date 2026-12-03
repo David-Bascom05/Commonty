@@ -234,11 +234,15 @@ pub struct Helpers<'a> {
 }
 
 // Repair's bytes-per-second budget: a token bucket from the core, a minute of
-// traffic saved up at most. A rebuild costs the k pieces read and the one written.
+// traffic saved up at most. A rebuild costs the k pieces read and the one
+// written, paid in parts no larger than the bucket; what was paid towards a
+// rebuild that has to wait is kept for its next try, so a big piece is slowed
+// and never stuck, and the core's bound holds for every byte.
 pub struct Throttle {
     pub rate: u64,
     pub burst: u64,
-    bucket: Mutex<Option<Bucket>>,
+    // the bucket, and bytes already paid towards a rebuild still waiting
+    state: Mutex<(Option<Bucket>, u64)>,
 }
 
 impl Throttle {
@@ -247,19 +251,32 @@ impl Throttle {
         Throttle {
             rate,
             burst,
-            bucket: Mutex::new(None),
+            state: Mutex::new((None, 0)),
         }
     }
 
     pub fn take(&self, bytes: u64, now: u64) -> bool {
-        let mut b = self.bucket.lock().unwrap_or_else(|e| e.into_inner());
-        let cur = b.unwrap_or(Bucket {
+        if self.rate == 0 {
+            return true;
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut b = st.0.unwrap_or(Bucket {
             tokens: self.burst,
             last: now,
         });
-        let (ok, next) = take(cur, now, self.rate, self.burst, bytes);
-        *b = Some(next);
-        ok
+        let mut paid = st.1;
+        while paid < bytes {
+            let part = (bytes - paid).min(self.burst);
+            let (ok, next) = take(b, now, self.rate, self.burst, part);
+            b = next;
+            if !ok {
+                *st = (Some(b), paid);
+                return false;
+            }
+            paid += part;
+        }
+        *st = (Some(b), 0);
+        true
     }
 }
 
@@ -502,7 +519,26 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::distinct_places;
+    use super::{distinct_places, Throttle};
+
+    // a rebuild bigger than the bucket is paid in parts and goes through
+    // once enough time has passed, never sooner
+    #[test]
+    fn a_big_rebuild_is_paid_in_parts() {
+        let t = Throttle::new(100);
+        assert_eq!(t.burst, 6000);
+        let mut done_at = None;
+        for now in 0..400u64 {
+            if t.take(20_000, now) {
+                done_at = Some(now);
+                break;
+            }
+        }
+        let at = done_at.expect("never went through");
+        // 6000 saved up, the other 14000 at 100 a second
+        assert!((140..=141).contains(&at), "{at}");
+        assert!(!t.take(7000, at), "the bucket is empty");
+    }
 
     #[test]
     fn distinct_places_needs_a_place_per_piece() {
