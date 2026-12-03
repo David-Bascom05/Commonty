@@ -1,0 +1,270 @@
+use crate::order::{contains_u64, count_u64, sort_u64_descending};
+
+// One disk of one box. Ids are unique at each level: two places share a region
+// exactly when their `region` numbers are equal, and likewise for homes and
+// boxes. A place is one disk, so `id` is the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub id: u64,
+    pub region: u64,
+    pub home: u64,
+    pub box_id: u64,
+    pub free: u64,
+    pub up: bool,
+}
+
+pub fn find_place(places: &[Place], id: u64) -> Option<usize> {
+    let mut i = 0;
+    while i < places.len() {
+        if places[i].id == id {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+// How crowded a candidate already is, compared lexicographically: a disk
+// already holding a piece is avoided whenever another has room, then regions,
+// homes and boxes are spread in that order, then the emptiest disk wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Crowding {
+    disk: u64,
+    region: u64,
+    home: u64,
+    box_id: u64,
+    free_left: u64,
+    id: u64,
+}
+
+fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
+    if a.disk != b.disk {
+        return a.disk < b.disk;
+    }
+    if a.region != b.region {
+        return a.region < b.region;
+    }
+    if a.home != b.home {
+        return a.home < b.home;
+    }
+    if a.box_id != b.box_id {
+        return a.box_id < b.box_id;
+    }
+    if a.free_left != b.free_left {
+        return a.free_left > b.free_left;
+    }
+    a.id < b.id
+}
+
+fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
+    let mut c = Crowding {
+        disk: 0,
+        region: 0,
+        home: 0,
+        box_id: 0,
+        free_left: p.free - taken * size,
+        id: p.id,
+    };
+    let mut i = 0;
+    while i < used.len() {
+        let u = &used[i];
+        if u.id == p.id {
+            c.disk += 1;
+        }
+        if u.region == p.region {
+            c.region += 1;
+        }
+        if u.home == p.home {
+            c.home += 1;
+        }
+        if u.box_id == p.box_id {
+            c.box_id += 1;
+        }
+        i += 1;
+    }
+    c
+}
+
+pub fn has_room(free: u64, taken: u64, size: u64) -> bool {
+    if size == 0 {
+        return true;
+    }
+    taken < free / size
+}
+
+// Where `count` new pieces of `size` bytes go, given the places already
+// holding pieces of the same stripe. None when there is not room for them all.
+pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Option<Vec<u64>> {
+    let mut used: Vec<Place> = Vec::new();
+    let mut i = 0;
+    while i < existing.len() {
+        if let Some(j) = find_place(places, existing[i]) {
+            used.push(places[j]);
+        }
+        i += 1;
+    }
+    let mut chosen: Vec<u64> = Vec::new();
+    while (chosen.len() as u64) < count {
+        let mut best: Option<usize> = None;
+        let mut best_crowding = Crowding {
+            disk: 0,
+            region: 0,
+            home: 0,
+            box_id: 0,
+            free_left: 0,
+            id: 0,
+        };
+        let mut j = 0;
+        while j < places.len() {
+            let p = &places[j];
+            let taken = count_u64(&chosen, p.id);
+            if p.up && has_room(p.free, taken, size) {
+                let c = crowding(&used, p, taken, size);
+                if best.is_none() || less_crowded(&c, &best_crowding) {
+                    best = Some(j);
+                    best_crowding = c;
+                }
+            }
+            j += 1;
+        }
+        match best {
+            None => return None,
+            Some(j) => {
+                chosen.push(places[j].id);
+                used.push(places[j]);
+            }
+        }
+    }
+    Some(chosen)
+}
+
+// How far apart a stripe's pieces are, and how many whole regions, homes,
+// boxes or disks can be lost at once without losing more than `m` pieces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spread {
+    pub pieces: u64,
+    pub regions: u64,
+    pub homes: u64,
+    pub boxes: u64,
+    pub disks: u64,
+    pub region_failures: u64,
+    pub home_failures: u64,
+    pub box_failures: u64,
+    pub disk_failures: u64,
+}
+
+const LEVEL_REGION: u8 = 0;
+const LEVEL_HOME: u8 = 1;
+const LEVEL_BOX: u8 = 2;
+const LEVEL_DISK: u8 = 3;
+
+fn level_key(p: &Place, level: u8) -> u64 {
+    if level == LEVEL_REGION {
+        p.region
+    } else if level == LEVEL_HOME {
+        p.home
+    } else if level == LEVEL_BOX {
+        p.box_id
+    } else {
+        p.id
+    }
+}
+
+// pieces per group at one level, largest first
+fn group_sizes(used: &[Place], level: u8) -> Vec<u64> {
+    let mut keys: Vec<u64> = Vec::new();
+    let mut sizes: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < used.len() {
+        let key = level_key(&used[i], level);
+        let mut j = 0;
+        let mut found = false;
+        while j < keys.len() {
+            if keys[j] == key {
+                sizes[j] += 1;
+                found = true;
+            }
+            j += 1;
+        }
+        if !found {
+            keys.push(key);
+            sizes.push(1);
+        }
+        i += 1;
+    }
+    sort_u64_descending(&mut sizes);
+    sizes
+}
+
+// the most groups that can fail together, worst case, losing at most m pieces
+pub fn survivable(sizes_descending: &[u64], m: u64) -> u64 {
+    let mut lost = 0;
+    let mut t = 0;
+    while t < sizes_descending.len() && lost + sizes_descending[t] <= m {
+        lost += sizes_descending[t];
+        t += 1;
+    }
+    t as u64
+}
+
+// `chosen` lists a place per piece; places missing from `places` count as a
+// region, home, box and disk of their own
+pub fn spread(places: &[Place], chosen: &[u64], m: u64) -> Spread {
+    let mut used: Vec<Place> = Vec::new();
+    let mut i = 0;
+    while i < chosen.len() {
+        match find_place(places, chosen[i]) {
+            Some(j) => used.push(places[j]),
+            None => used.push(Place {
+                id: chosen[i],
+                region: u64::MAX - chosen[i],
+                home: u64::MAX - chosen[i],
+                box_id: u64::MAX - chosen[i],
+                free: 0,
+                up: false,
+            }),
+        }
+        i += 1;
+    }
+    let regions = group_sizes(&used, LEVEL_REGION);
+    let homes = group_sizes(&used, LEVEL_HOME);
+    let boxes = group_sizes(&used, LEVEL_BOX);
+    let disks = group_sizes(&used, LEVEL_DISK);
+    Spread {
+        pieces: chosen.len() as u64,
+        regions: regions.len() as u64,
+        homes: homes.len() as u64,
+        boxes: boxes.len() as u64,
+        disks: disks.len() as u64,
+        region_failures: survivable(&regions, m),
+        home_failures: survivable(&homes, m),
+        box_failures: survivable(&boxes, m),
+        disk_failures: survivable(&disks, m),
+    }
+}
+
+// Distinct up places, and how many of them there are at each level: with
+// fewer disks than pieces, pieces must share and the owner is told.
+pub fn up_disks(places: &[Place]) -> u64 {
+    let mut ids: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        if places[i].up && !contains_u64(&ids, places[i].id) {
+            ids.push(places[i].id);
+        }
+        i += 1;
+    }
+    ids.len() as u64
+}
+
+pub fn up_boxes(places: &[Place]) -> u64 {
+    let mut ids: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        if places[i].up && !contains_u64(&ids, places[i].box_id) {
+            ids.push(places[i].box_id);
+        }
+        i += 1;
+    }
+    ids.len() as u64
+}

@@ -1,0 +1,190 @@
+use crate::order::compare_bytes;
+use core::cmp::Ordering;
+
+pub const DEFAULT_K: u64 = 2;
+pub const DEFAULT_M: u64 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub folder: Vec<u8>,
+    pub k: u64,
+    pub m: u64,
+}
+
+// `folder` is a prefix of `path` ending at a `/`, or the whole path
+pub fn in_folder(folder: &[u8], path: &[u8]) -> bool {
+    if folder.is_empty() {
+        return true;
+    }
+    if folder.len() > path.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < folder.len() {
+        if folder[i] != path[i] {
+            return false;
+        }
+        i += 1;
+    }
+    folder.len() == path.len() || folder[folder.len() - 1] == b'/' || path[folder.len()] == b'/'
+}
+
+// the ratio of the deepest folder rule covering `path`, else the default
+pub fn ratio_for(rules: &[Rule], path: &[u8]) -> (u64, u64) {
+    let mut best: Option<usize> = None;
+    let mut i = 0;
+    while i < rules.len() {
+        if in_folder(&rules[i].folder, path) {
+            best = match best {
+                None => Some(i),
+                Some(b) => {
+                    let longer = rules[i].folder.len() > rules[b].folder.len();
+                    let tie_lower = rules[i].folder.len() == rules[b].folder.len()
+                        && compare_bytes(&rules[i].folder, &rules[b].folder) == Ordering::Less;
+                    if longer || tie_lower {
+                        Some(i)
+                    } else {
+                        Some(b)
+                    }
+                }
+            };
+        }
+        i += 1;
+    }
+    match best {
+        None => (DEFAULT_K, DEFAULT_M),
+        Some(b) => (rules[b].k, rules[b].m),
+    }
+}
+
+pub fn valid_ratio(k: u64, m: u64) -> bool {
+    k >= 1 && k + m <= 255
+}
+
+// bytes per piece for a bundle of `len` bytes: the bundle padded so each of
+// the k data pieces is a multiple of 64 bytes and none is empty
+pub fn piece_len(len: u64, k: u64) -> u64 {
+    let per = len / k + if len % k == 0 { 0 } else { 1 };
+    let rounded = (per / 64 + if per % 64 == 0 { 0 } else { 1 }) * 64;
+    if rounded == 0 {
+        64
+    } else {
+        rounded
+    }
+}
+
+// Moving one stripe from an old ratio to a new one. New pieces are written
+// first; old ones are dropped only once every new piece is in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Migration {
+    pub old_k: u64,
+    pub old_m: u64,
+    pub new_k: u64,
+    pub new_m: u64,
+    pub old_have: Vec<bool>,
+    pub new_have: Vec<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    WriteNew(u64),
+    DropOld(u64),
+    Done,
+}
+
+fn filled(n: u64, value: bool) -> Vec<bool> {
+    let mut v: Vec<bool> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        v.push(value);
+        i += 1;
+    }
+    v
+}
+
+fn count_true(v: &[bool]) -> u64 {
+    let mut n = 0;
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+pub fn start(old_k: u64, old_m: u64, new_k: u64, new_m: u64) -> Migration {
+    Migration {
+        old_k,
+        old_m,
+        new_k,
+        new_m,
+        old_have: filled(old_k + old_m, true),
+        new_have: filled(new_k + new_m, false),
+    }
+}
+
+pub fn new_complete(m: &Migration) -> bool {
+    count_true(&m.new_have) == m.new_have.len() as u64
+}
+
+pub fn next_step(m: &Migration) -> Step {
+    let mut i = 0;
+    while i < m.new_have.len() {
+        if !m.new_have[i] {
+            return Step::WriteNew(i as u64);
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < m.old_have.len() {
+        if m.old_have[j] {
+            return Step::DropOld(j as u64);
+        }
+        j += 1;
+    }
+    Step::Done
+}
+
+// Applying a step the caller chose. Dropping an old piece before the new set
+// is complete is refused, so even a wrong caller cannot lose the stripe.
+pub fn apply(m: &Migration, step: Step) -> Migration {
+    let mut out = m.clone();
+    match step {
+        Step::WriteNew(i) => {
+            if (i as usize) < out.new_have.len() {
+                out.new_have[i as usize] = true;
+            }
+        }
+        Step::DropOld(i) => {
+            if new_complete(m) && (i as usize) < out.old_have.len() {
+                out.old_have[i as usize] = false;
+            }
+        }
+        Step::Done => {}
+    }
+    out
+}
+
+// a written new piece was lost before the switch (a crash, a failed box)
+pub fn lose_new(m: &Migration, i: u64) -> Migration {
+    let mut out = m.clone();
+    if (i as usize) < out.new_have.len() {
+        out.new_have[i as usize] = false;
+    }
+    out
+}
+
+pub fn readable(m: &Migration) -> bool {
+    count_true(&m.old_have) >= m.old_k || count_true(&m.new_have) >= m.new_k
+}
+
+// the ratio readers should use: the new one once its set is complete
+pub fn current(m: &Migration) -> (u64, u64) {
+    if new_complete(m) {
+        (m.new_k, m.new_m)
+    } else {
+        (m.old_k, m.old_m)
+    }
+}
