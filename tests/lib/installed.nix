@@ -6,6 +6,8 @@
   self,
   pkgs,
   boxModules ? [ ],
+  # as the install would find it
+  pcrBank ? "sha256",
   # the real two-half unlock, against a stand-in service on a "worker"
   # machine; otherwise the box is handed its keys (test-key.nix)
   unlock ? false,
@@ -16,7 +18,7 @@ let
   system = pkgs.stdenv.hostPlatform.system;
 
   facts = {
-    inherit system;
+    inherit system pcrBank;
     hostId = "8425e349";
     disks = {
       system = [ "/dev/disk/by-id/virtio-system" ];

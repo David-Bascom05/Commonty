@@ -8,11 +8,17 @@ echo "arch $(uname -m)"
 [ -d /sys/firmware/efi ] && echo "uefi 1"
 echo "setup-mode $(efi SetupMode)"
 echo "tpm $(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null || true)"
+# the kinds of boot measurement the TPM is keeping
+for bank in sha256 sha1; do
+  if [ -e "/sys/class/tpm/tpm0/pcr-$bank/7" ]; then echo "pcr $bank"; fi
+done
 echo "threads $(nproc)"
 awk '/^MemTotal:/ {print "memory " $2 * 1024}' /proc/meminfo
 
+# the module a device's driver is in; a driver built into the kernel has none
 driver() {
-  d=$(readlink -f "$1/driver/module" 2>/dev/null) && basename "$d" || true
+  [ -e "$1/driver/module" ] || return 0
+  basename "$(readlink -f "$1/driver/module")"
 }
 for n in /sys/class/net/*; do
   [ -e "$n/device" ] || continue

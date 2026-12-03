@@ -25,6 +25,7 @@ let
     URL = config.commonty.fleet.unlockUrl;
     RECOVERY = config.commonty.fleet.recoveryRecipient;
     POOLS = toString pools;
+    PCR_BANK = cfg.pcrBank;
   };
   program =
     name: script:
@@ -56,6 +57,14 @@ in
       type = lib.types.bool;
       default = true;
       description = "Two-half unlock. Off only in tests of other things, which bring their own keys.";
+    };
+    pcrBank = lib.mkOption {
+      type = lib.types.enum [
+        "sha256"
+        "sha1"
+      ];
+      default = "sha256";
+      description = "The TPM's boot measurements the disk key is tied to. SHA-1 only for a machine without SHA-256; the install finds out.";
     };
     giveUp = lib.mkOption {
       type = lib.types.ints.positive;

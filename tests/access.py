@@ -32,6 +32,17 @@ with subtest("only declared ports answer"):
     box.succeed("curl -sf http://127.0.0.1:8080 >/dev/null")
     laptop.fail("curl -sf --max-time 5 http://box:8080")
 
+with subtest("the screen shows the key to compare"):
+    box.wait_for_unit("multi-user.target")
+    shown = box.succeed("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub").split()[1]
+    box.wait_until_succeeds("test -s /run/commonty-screen.issue", timeout=60)
+    screen = box.succeed("agetty --show-issue")
+    assert shown in screen, screen
+    # one of its addresses, whichever the screen picks
+    lines = box.succeed("ip -4 -o addr show scope global").splitlines()
+    addresses = [line.split()[3].split("/")[0] for line in lines]
+    assert any(f"address {a}\n" in screen for a in addresses), screen
+
 with subtest("swap is in memory only"):
     swaps = box.succeed("swapon --show=NAME --noheadings").split()
     assert swaps == ["/dev/zram0"], swaps

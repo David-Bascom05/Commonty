@@ -5,12 +5,18 @@
   inputs,
   self,
   pkgs,
+  pcrBank ? "sha256",
 }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
 in
 import ./installed.nix {
-  inherit inputs self pkgs;
+  inherit
+    inputs
+    self
+    pkgs
+    pcrBank
+    ;
   unlock = true;
   fleet = {
     releaseSources = [

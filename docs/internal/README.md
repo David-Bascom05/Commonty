@@ -27,6 +27,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `worker`           | The unlock service, with real SSH signatures  |
 | `releases-switch`  | Signed releases, and undoing bad ones         |
 | `releases-restart` | The same, where a restart is needed           |
+| `sha1`             | A box on a TPM with only SHA-1                |
 | `scripts`          | The shell scripts lint                        |
 | `arm`              | An ARM box evaluates                          |
 

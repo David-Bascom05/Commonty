@@ -1,0 +1,18 @@
+{
+  "system": "x86_64-linux",
+  "hostId": "1a2f3c12",
+  "disks": {
+    "system": [
+      "/dev/disk/by-id/ata-TOSHIBA_THNSNK256GVN8_Y6RS10QFTNLV"
+    ],
+    "data": []
+  },
+  "initrdModules": [
+    "ahci",
+    "r8152",
+    "sd_mod",
+    "usb_storage",
+    "xhci_pci"
+  ],
+  "pcrBank": "sha1"
+}

@@ -64,6 +64,11 @@ Admin boxes need two halves to make the disk key:
 - one held by a Cloudflare Worker, released to that TPM only when the box
   appears to be at home, or after approval. A box marked stolen gets nothing.
 
+The signed boot is read from the TPM's SHA-256 measurements. Some older firmware
+keeps only SHA-1 ones and cannot switch; such a machine uses those, the install
+says so, and its file records it. Forging them would need a second preimage of
+SHA-1, which no known attack gives, and the other half is still needed.
+
 Home is the same internet address, or the same router behind the same internet
 provider. The box reports its router, so the router alone proves nothing.
 
@@ -212,7 +217,9 @@ The command-line flow: the admin sets the firmware by hand, boots
 the stock NixOS installer carrying the admin's SSH key, and runs one command from
 the laptop on the same network. After the key fingerprint on the box's screen is
 compared, nixos-anywhere and disko install it. The first boot sets up the Secure
-Boot keys and both unlock halves, then reboots to prove it unlocks alone.
+Boot keys and both unlock halves, then reboots to prove it unlocks alone. The
+installed box shows its address and its own key fingerprint at its screen, to
+compare before enrolling it.
 
 Before the self-hosted git and two admin builders exist, boxes pull from the
 second source and the laptop stands in as a builder. Signing shows when this

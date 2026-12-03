@@ -23,6 +23,7 @@
             inherit (facts) disks initrdModules;
           };
           commonty.secretsFile = secrets;
+          commonty.unlock.pcrBank = facts.pcrBank or "sha256";
         }
       ]
       ++ modules;

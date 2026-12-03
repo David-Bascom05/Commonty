@@ -107,6 +107,11 @@ in
   secrets = vm "secrets" { };
   install = vm "install" { helpers = [ ./lib/installed.py ]; };
   inherit enrolled;
+  # enrolled and restarted on a TPM with only the older measurements
+  sha1 = vm "sha1" {
+    helpers = [ ./lib/installed.py ];
+    timeout = 900;
+  };
   unlock = fromEnrolled "unlock" [ ];
   releases-switch = fromEnrolled "releases-switch" [ ./lib/releases.py ];
   releases-restart = fromEnrolled "releases-restart" [ ./lib/releases.py ];

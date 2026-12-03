@@ -23,6 +23,7 @@ pub struct Machine {
     pub uefi: bool,
     pub setup_mode: bool,
     pub tpm2: bool,
+    pub pcr_banks: BTreeSet<String>,
     pub threads: u64,
     pub memory: u64,
     pub wired: Vec<String>,
@@ -44,6 +45,9 @@ pub fn parse(text: &str) -> Result<Machine> {
             "uefi" => m.uefi = value == "1",
             "setup-mode" => m.setup_mode = value == "1",
             "tpm" => m.tpm2 = value == "2",
+            "pcr" => {
+                m.pcr_banks.insert(value.into());
+            }
             "threads" => m.threads = value.parse().context("threads")?,
             "memory" => m.memory = value.parse().context("memory")?,
             "wired" => m.wired.push(value.into()),
@@ -66,7 +70,18 @@ pub fn parse(text: &str) -> Result<Machine> {
     Ok(m)
 }
 
+pub const OLD_BANK: &str = "its TPM keeps no SHA-256 boot measurements, and the firmware \
+did not turn them on: this box would use the older SHA-1 ones";
+
 impl Machine {
+    /// The boot measurements its disk key gets tied to: SHA-256, and SHA-1
+    /// only for a machine that has nothing better
+    pub fn pcr_bank(&self) -> Option<&'static str> {
+        ["sha256", "sha1"]
+            .into_iter()
+            .find(|b| self.pcr_banks.contains(*b))
+    }
+
     /// Why this machine cannot be a box, one reason each. `small` lets a test
     /// machine be under the sizes; nothing lets it be without the security.
     pub fn problems(&self, small: bool) -> Vec<String> {
@@ -82,6 +97,9 @@ impl Machine {
         }
         if !self.tpm2 {
             out.push("there is no TPM 2.0 (turn it on in the firmware settings)".into());
+        }
+        if self.tpm2 && self.pcr_bank().is_none() {
+            out.push("the TPM keeps no boot measurements".into());
         }
         if !self.setup_mode {
             out.push(
@@ -153,6 +171,9 @@ impl Machine {
                 d.model
             );
         }
+        if self.pcr_bank() == Some("sha1") {
+            let _ = writeln!(out, "note: {OLD_BANK}");
+        }
         let problems = self.problems(false);
         if problems.is_empty() {
             out.push_str("it can be a box\n");
@@ -168,10 +189,50 @@ impl Machine {
 mod tests {
     use super::*;
 
-    const GOOD: &str = "arch x86_64\nuefi 1\nsetup-mode 1\ntpm 2\nthreads 8\nmemory 16000000000\n\
+    const GOOD: &str = "arch x86_64\nuefi 1\nsetup-mode 1\ntpm 2\npcr sha256\npcr sha1\nthreads 8\nmemory 16000000000\n\
 wired enp1s0\nmodule nvme\nmodule nvme\nmodule r8169\n\
 disk /dev/disk/by-id/nvme-A 512000000000 0 Fast Disk\n\
 disk /dev/disk/by-id/usb-B 32000000000 1 Stick\n";
+
+    #[test]
+    fn a_driver_built_into_the_kernel_names_no_module() {
+        let script = include_str!("probe.sh");
+        let start = script.find("driver() {").unwrap();
+        let end = start + script[start..].find("\n}\n").unwrap() + 3;
+        let dir = std::env::temp_dir().join(format!("commonty-probe-{}", std::process::id()));
+        // one device with a built-in driver, one whose driver is a module
+        std::fs::create_dir_all(dir.join("built-in/driver")).unwrap();
+        std::fs::create_dir_all(dir.join("loaded/driver")).unwrap();
+        std::fs::create_dir_all(dir.join("r8152")).unwrap();
+        let link = dir.join("loaded/driver/module");
+        if !link.exists() {
+            std::os::unix::fs::symlink(dir.join("r8152"), link).unwrap();
+        }
+        let ask = format!(
+            "set -eu\n{}driver \"$1/built-in\"\ndriver \"$1/loaded\"",
+            &script[start..end]
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &ask, "sh"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "r8152\n");
+    }
+
+    #[test]
+    fn sha1_is_used_only_where_there_is_nothing_better_and_is_said() {
+        let good = parse(GOOD).unwrap();
+        assert_eq!(good.pcr_bank(), Some("sha256"));
+        assert!(!good.report().contains("note:"));
+        let old = parse(&GOOD.replace("pcr sha256\n", "")).unwrap();
+        assert_eq!(old.pcr_bank(), Some("sha1"));
+        assert!(old.problems(false).is_empty());
+        assert!(old.report().contains("SHA-1"));
+        let none = parse(&GOOD.replace("pcr sha256\npcr sha1\n", "")).unwrap();
+        assert_eq!(none.problems(false).len(), 1);
+    }
 
     #[test]
     fn a_good_machine_has_no_problems() {

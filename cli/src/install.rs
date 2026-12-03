@@ -42,6 +42,13 @@ pub struct Facts {
     pub host_id: String,
     pub disks: Disks,
     pub initrd_modules: Vec<String>,
+    /// which of the TPM's boot measurements the disk key is tied to
+    #[serde(default = "sha256")]
+    pub pcr_bank: String,
+}
+
+fn sha256() -> String {
+    "sha256".into()
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -57,6 +64,9 @@ pub fn run(args: &Install) -> Result<()> {
     problems.extend(machine.disk_problems(&args.system, &args.data, args.test_machine));
     if !problems.is_empty() {
         bail!("nothing was erased:\n  {}", problems.join("\n  "));
+    }
+    if machine.pcr_bank() == Some("sha1") {
+        println!("note: {}", machine::OLD_BANK);
     }
     confirm(args, &machine)?;
 
@@ -175,6 +185,7 @@ fn write_facts(args: &Install, machine: &Machine) -> Result<Facts> {
             data: args.data.clone(),
         },
         initrd_modules: machine.modules.iter().cloned().collect(),
+        pcr_bank: machine.pcr_bank().context("no boot measurements")?.into(),
     };
     fs::create_dir_all(path.parent().context("no parent")?)?;
     fs::write(&path, serde_json::to_string_pretty(&facts)? + "\n")?;

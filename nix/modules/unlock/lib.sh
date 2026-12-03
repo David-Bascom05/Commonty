@@ -69,13 +69,13 @@ primary() { tpm2_createprimary -Q -C o -G ecc256 -c "$work/primary.ctx"; }
 # a TPM policy: only under the Secure Boot state of this boot (PCR 7)
 signed_boot_policy() {
   tpm2_startauthsession -Q -S "$work/trial.ctx"
-  tpm2_policypcr -Q -S "$work/trial.ctx" -l sha256:7 -L "$work/policy"
+  tpm2_policypcr -Q -S "$work/trial.ctx" -l "$PCR_BANK:7" -L "$work/policy"
   tpm2_flushcontext "$work/trial.ctx"
 }
 
 signed_boot_session() {
   tpm2_startauthsession -Q --policy-session -S "$work/session.ctx"
-  tpm2_policypcr -Q -S "$work/session.ctx" -l sha256:7
+  tpm2_policypcr -Q -S "$work/session.ctx" -l "$PCR_BANK:7"
 }
 
 end_session() { tpm2_flushcontext "$work/session.ctx" >/dev/null 2>&1 || true; }
