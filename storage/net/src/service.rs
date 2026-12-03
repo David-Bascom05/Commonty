@@ -153,7 +153,14 @@ impl Repairer {
             ));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
-        let worker_for = |k: &SigningKey| cfg.worker.as_ref().map(|w| Worker::new(w, k.clone()));
+        let receipts = cfg.worker_key()?;
+        let worker_for = |k: &SigningKey| {
+            cfg.worker.as_ref().map(|w| {
+                let mut w = Worker::new(w, k.clone());
+                w.receipts = receipts;
+                w
+            })
+        };
         let arbiter: Arc<dyn Arbiter> = match worker_for(key) {
             Some(w) => Arc::new(w),
             None => Arc::new(LocalArbiter::default()),

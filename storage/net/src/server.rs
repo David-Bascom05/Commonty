@@ -2,6 +2,7 @@ use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME}
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::codec::Writer;
 use commonty_storage::piece;
+use commonty_storage::repair::{receipt_name, Receipt};
 use commonty_storage::spot;
 use commonty_storage::stripe::{parse_stripe_name, piece_name, stripe_name, unhex, Stripe};
 use commonty_storage_core::order::Hash;
@@ -37,6 +38,8 @@ pub struct PieceServer {
     roles: HashMap<Key, Role>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     staged_limit: u64,
+    // the key repair receipts are signed with (the storage Worker's)
+    arbiter: Option<Key>,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -137,7 +140,13 @@ impl PieceServer {
             roles,
             nonces: Mutex::new(HashMap::new()),
             staged_limit,
+            arbiter: None,
         }
+    }
+
+    pub fn with_arbiter(mut self, key: Key) -> PieceServer {
+        self.arbiter = Some(key);
+        self
     }
 
     pub fn key(&self) -> Key {
@@ -259,7 +268,37 @@ impl PieceServer {
             self.file_staged(&st);
             return Answer::ok(vec![]);
         }
-        Answer::status(Status::Refused, "boxes send pieces and records only")
+        if name.starts_with("receipts/") {
+            return self.put_receipt(name, body);
+        }
+        Answer::status(
+            Status::Refused,
+            "boxes send pieces, records and receipts only",
+        )
+    }
+
+    // a receipt the arbiter signed, filed under its own name, never replaced
+    // by an older one
+    fn put_receipt(&self, name: &str, body: &[u8]) -> Answer {
+        let Some(key) = self.arbiter else {
+            return Answer::status(Status::Refused, "this box knows no arbiter");
+        };
+        let Ok(r) = Receipt::decode(body) else {
+            return Answer::status(Status::Refused, "not a receipt");
+        };
+        let l = &r.lease;
+        if receipt_name(&l.bundle, l.k, l.m, l.piece) != name || !r.signed_by(&key) {
+            return Answer::status(Status::Refused, "not signed by the arbiter");
+        }
+        if let Ok(old) = self.store.get(name) {
+            if Receipt::decode(&old).is_ok_and(|o| o.gen > r.gen) {
+                return Answer::status(Status::Refused, "an older receipt");
+            }
+        }
+        match self.store.put(name, body) {
+            Ok(()) => Answer::ok(vec![]),
+            Err(e) => io_answer(e),
+        }
     }
 
     fn file_staged(&self, st: &Stripe) {
@@ -329,7 +368,7 @@ impl PieceServer {
 fn allowed(role: Role, req: &Request) -> bool {
     // names here have passed shape_ok: the first segment is the whole story
     let under = |dir: &str| top(&req.name) == dir && req.name.len() > dir.len();
-    let data = under("pieces") || under("stripes");
+    let data = under("pieces") || under("stripes") || under("receipts");
     match (role, req.op) {
         (Role::Owner, _) => true,
         (_, Op::Free) => true,

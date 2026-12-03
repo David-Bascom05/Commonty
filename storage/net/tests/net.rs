@@ -1,7 +1,7 @@
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use commonty_storage::repair::{run_box, Fleet, LocalArbiter};
+use commonty_storage::repair::{receipt_name, run_box, Arbiter, Fleet, Lease, LocalArbiter};
 use commonty_storage::spot;
 use commonty_storage::stripe::{parse_stripe_name, piece_name, Stripe};
 use commonty_storage_net::config::{owner_signer, place_for, place_id};
@@ -47,6 +47,7 @@ struct World {
     dir: TempDir,
     keys: Keys,
     boxes: Vec<Served>,
+    arbiter: LocalArbiter,
 }
 
 impl World {
@@ -69,18 +70,22 @@ impl World {
             dir,
             keys,
             boxes: Vec::new(),
+            arbiter: LocalArbiter::from_seed([42; 32]),
         };
         for (i, k) in box_keys.into_iter().enumerate() {
             let store = Arc::new(DirStore::create(&w.dir.path().join(format!("box{i}"))).unwrap());
             let peers: Vec<[u8; 32]> = pubs.iter().copied().filter(|p| *p != pubs[i]).collect();
-            let server = Arc::new(PieceServer::new(
-                store.clone(),
-                k.clone(),
-                w.keys.owner(),
-                &peers,
-                &[key(99).verifying_key().to_bytes()],
-                1 << 30,
-            ));
+            let server = Arc::new(
+                PieceServer::new(
+                    store.clone(),
+                    k.clone(),
+                    w.keys.owner(),
+                    &peers,
+                    &[key(99).verifying_key().to_bytes()],
+                    1 << 30,
+                )
+                .with_arbiter(w.arbiter.key()),
+            );
             w.boxes.push(Served {
                 key: k,
                 region: format!("region{}", i % 2),
@@ -181,7 +186,7 @@ impl World {
     }
 
     // every live box's repair round, as each box's daemon runs it
-    fn repair(&self, live: &[usize], arbiter: &LocalArbiter, lost: bool) -> (usize, usize) {
+    fn repair(&self, live: &[usize], lost: bool) -> (usize, usize) {
         let mut rebuilt = 0;
         let mut removed = 0;
         for _ in 0..4 {
@@ -193,7 +198,7 @@ impl World {
                     i,
                     &self.keys.owner(),
                     &silence,
-                    arbiter,
+                    &self.arbiter,
                     now(),
                 );
                 rebuilt += r.rebuilt;
@@ -328,9 +333,8 @@ fn files_survive_a_box_going_away_and_coming_back() {
     w.stop(gone);
     read_all(&w, "reader2");
 
-    let arbiter = LocalArbiter::default();
     let live: Vec<usize> = (0..4).filter(|&i| i != gone).collect();
-    let (rebuilt, _) = w.repair(&live, &arbiter, true);
+    let (rebuilt, _) = w.repair(&live, true);
     assert!(rebuilt >= 1, "nothing rebuilt");
     // the rebuilt pieces carry the whole files without the box that left
     let held_by_gone = w.boxes[gone].store.list("pieces/").unwrap();
@@ -344,7 +348,7 @@ fn files_survive_a_box_going_away_and_coming_back() {
 
     // it comes back with its old copies: they go, and nothing else does
     w.start(gone);
-    let (_, removed) = w.repair(&(0..4).collect::<Vec<_>>(), &arbiter, false);
+    let (_, removed) = w.repair(&(0..4).collect::<Vec<_>>(), false);
     assert!(removed >= 1, "stale copies kept");
     assert!(w.boxes[gone].store.list("pieces/").unwrap().len() < held_by_gone.len());
     all_pieces_somewhere(&w);
@@ -424,6 +428,28 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
     newer.rev += 5;
     assert_eq!(send(&stripe, newer.encode()).status, Status::Ok);
     assert_eq!(send(&stripe, st.encode()).status, Status::Refused);
+
+    // a receipt only the arbiter signed is taken, and never an older one
+    let lease = Lease {
+        bundle,
+        k,
+        m,
+        piece: 0,
+    };
+    let rname = receipt_name(&bundle, k, m, 0);
+    // a fresh table each time, so any generation can be signed
+    let real = |seed: u8, gen: u64| {
+        let a = LocalArbiter::from_seed([seed; 32]);
+        assert!(a.claim(&lease, 1, gen, now()));
+        a.commit(&lease, 1, 77, gen, now()).unwrap()
+    };
+    assert!(peer.put(&rname, &real(5, 3).encode()).is_err());
+    assert!(peer.put(&rname, &real(42, 3).encode()).is_ok());
+    assert!(peer.put(&rname, &real(42, 2).encode()).is_err());
+    // filed under another piece's name
+    assert!(peer
+        .put(&receipt_name(&bundle, k, m, 1), &real(42, 4).encode())
+        .is_err());
 }
 
 #[test]
@@ -469,8 +495,7 @@ fn a_box_with_damaged_pieces_fails_its_checks_and_loses_nothing() {
     let mut other = w.device("reader");
     other.sync().unwrap();
     assert_eq!(other.get("doc").unwrap(), d);
-    let arbiter = LocalArbiter::default();
-    w.repair(&(0..4).collect::<Vec<_>>(), &arbiter, false);
+    w.repair(&(0..4).collect::<Vec<_>>(), false);
     all_pieces_somewhere(&w);
     let mut again = w.device("reader2");
     again.sync().unwrap();

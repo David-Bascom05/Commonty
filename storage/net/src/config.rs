@@ -31,6 +31,9 @@ pub struct BoxConfig {
     // the storage Worker: repair leases and reports
     #[serde(default)]
     pub worker: Option<String>,
+    // the Worker's public key: the receipts it signs are what repair trusts
+    #[serde(default)]
+    pub worker_key: Option<String>,
     #[serde(default = "default_repair_every")]
     pub repair_every: u64,
     // repair's share of the home connection, bytes a second (0: no limit)
@@ -75,6 +78,18 @@ impl BoxConfig {
 
     pub fn owner_key(&self) -> Result<Key, Error> {
         unhex32(&self.owner).ok_or_else(|| Error::Refused("owner is not a hex key".into()))
+    }
+
+    pub fn worker_key(&self) -> Result<Option<Key>, Error> {
+        match (&self.worker, &self.worker_key) {
+            (_, Some(k)) => unhex32(k)
+                .map(Some)
+                .ok_or_else(|| Error::Refused("worker_key is not a hex key".into())),
+            (Some(_), None) => Err(Error::Refused(
+                "a box with a Worker needs worker_key, to trust its receipts".into(),
+            )),
+            (None, None) => Ok(None),
+        }
     }
 
     pub fn place(&self, key: &Key) -> Place {

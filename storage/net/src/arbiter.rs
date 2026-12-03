@@ -1,5 +1,6 @@
+use crate::wire::Key;
 use crate::wire::{hex, now};
-use commonty_storage::repair::{Arbiter, Lease, Report};
+use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -11,6 +12,8 @@ pub const WORKER_CONTEXT: &str = "commonty storage worker v1\n";
 pub struct Worker {
     base: String,
     key: SigningKey,
+    // the Worker's own key, which signs repair receipts
+    pub receipts: Option<Key>,
     agent: ureq::Agent,
 }
 
@@ -28,6 +31,7 @@ impl Worker {
         Worker {
             base: base.trim_end_matches('/').to_string(),
             key,
+            receipts: None,
             agent,
         }
     }
@@ -90,9 +94,29 @@ impl Arbiter for Worker {
         .unwrap_or(false)
     }
 
-    fn commit(&self, lease: &Lease, _by: u64, gen: u64, _now: u64) -> bool {
-        self.call("commit", json!({ "lease": lease_name(lease), "gen": gen }))
-            .map(|v| v["committed"] == json!(true))
-            .unwrap_or(false)
+    fn commit(&self, lease: &Lease, _by: u64, place: u64, gen: u64, _now: u64) -> Option<Receipt> {
+        let v = self
+            .call(
+                "commit",
+                json!({ "lease": lease_name(lease), "place": place.to_string(), "gen": gen }),
+            )
+            .ok()?;
+        let bytes = unhex(v["receipt"].as_str()?)?;
+        let r = Receipt::decode(&bytes).ok()?;
+        (r.lease == *lease && r.place == place && r.gen == gen && self.trusts(&r)).then_some(r)
     }
+
+    fn trusts(&self, r: &Receipt) -> bool {
+        self.receipts.is_some_and(|k| r.signed_by(&k))
+    }
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }

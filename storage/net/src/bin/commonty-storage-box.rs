@@ -66,14 +66,20 @@ fn run(cli: Cli) -> Result<(), Error> {
                 .iter()
                 .map(|p| p.key())
                 .collect::<Result<_, _>>()?;
-            let server = Arc::new(PieceServer::new(
-                store.clone(),
-                key.clone(),
-                cfg.owner_key()?,
-                &peers,
-                &keys(&cfg.checkers)?,
-                cfg.staged_limit,
-            ));
+            let server = {
+                let s = PieceServer::new(
+                    store.clone(),
+                    key.clone(),
+                    cfg.owner_key()?,
+                    &peers,
+                    &keys(&cfg.checkers)?,
+                    cfg.staged_limit,
+                );
+                Arc::new(match cfg.worker_key()? {
+                    Some(k) => s.with_arbiter(k),
+                    None => s,
+                })
+            };
             let repairer = Arc::new(Repairer::new(
                 &cfg,
                 &key,

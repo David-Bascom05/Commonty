@@ -177,6 +177,78 @@ fn a_lying_box_makes_no_honest_box_delete_anything() {
     reads_back(&dir, &c.keys().clone(), &stores, &named);
 }
 
+// Lean finding 3 (RepairCleanup): holder lists and revisions are unsigned, so
+// a box that really holds a copy can forge a list saying its copy is the newer
+// one. Copies are dropped only for a receipt the arbiter signed: a forged list
+// and a forged revision, with a whole copy behind them, delete nothing.
+#[test]
+fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
+    let dir = TempDir::new().unwrap();
+    let (honest, mut stores) = mem(4);
+    let liar = Arc::new(MemStore::new(1 << 40));
+    let liar_place = 5u64;
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let files: Vec<(String, Vec<u8>)> = (0..4)
+        .map(|i| (format!("f{i}"), data(300_000 + i * 100_000, 40 + i as u64)))
+        .collect();
+    for (n, d) in &files {
+        c.put(n, d).unwrap();
+    }
+    c.sync().unwrap();
+    c.attach(liar_place, "r9", "h9", "b9", liar.clone());
+    stores.push(liar.clone());
+    // the liar copies every piece (boxes may read each other's) and writes a
+    // record saying its copies are the newest generation
+    for b in &honest {
+        for name in b.list("stripes/").unwrap() {
+            let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
+            let mut holders = st.holders.clone();
+            for h in &mut holders {
+                h.gen = 0;
+            }
+            for piece in 0..st.n() {
+                let pname = piece_name(&st.bundle, st.k, st.m, piece);
+                if let Some(file) = honest.iter().find_map(|h| h.get(&pname).ok()) {
+                    liar.put(&pname, &file).unwrap();
+                    holders.push(Holder {
+                        piece: piece as u64,
+                        place: liar_place,
+                        gen: 7,
+                    });
+                }
+            }
+            st.holders = holders;
+            st.rev = 999;
+            for target in honest
+                .iter()
+                .map(|h| h.as_ref() as &dyn PieceStore)
+                .chain([liar.as_ref() as &dyn PieceStore])
+            {
+                target.put(&name, &st.encode()).unwrap();
+            }
+        }
+    }
+    for step in 0..6 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    for b in &honest {
+        assert_eq!(
+            b.piece_deletes.load(Ordering::SeqCst),
+            0,
+            "an honest box deleted a piece on a forged list"
+        );
+    }
+    // the liar then throws its copies away: nothing is lost
+    liar.wipe();
+    let named: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    reads_back(&dir, &c.keys().clone(), &stores, &named);
+}
+
 // Security 3: a record filed under another stripe's name is ignored
 #[test]
 fn a_record_under_the_wrong_name_is_ignored() {

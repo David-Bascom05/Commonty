@@ -136,6 +136,15 @@ fn private_dir(dir: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+// the stand-in for the Worker when a device repairs on its own: its receipts
+// must still be trusted after the device restarts
+fn local_arbiter(keys: &Keys) -> repair::LocalArbiter {
+    repair::LocalArbiter::from_seed(blake3::derive_key(
+        "commonty storage 2026-12 local arbiter",
+        keys.master(),
+    ))
+}
+
 fn hash64(s: &str) -> u64 {
     let h = blake3::hash(s.as_bytes());
     u64::from_le_bytes(h.as_bytes()[..8].try_into().unwrap_or_default())
@@ -193,6 +202,7 @@ impl Client {
         cat.devices.insert(cat.device, device_name.to_string());
         let c = Client {
             dir: dir.to_path_buf(),
+            arbiter: Arc::new(local_arbiter(&keys)),
             keys,
             cat,
             stores: HashMap::new(),
@@ -200,7 +210,6 @@ impl Client {
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
-            arbiter: Arc::new(repair::LocalArbiter::default()),
         };
         c.save()?;
         Ok(c)
@@ -213,6 +222,7 @@ impl Client {
         let cat = Catalog::decode(&fs::read(dir.join("catalog"))?)?;
         let mut c = Client {
             dir: dir.to_path_buf(),
+            arbiter: Arc::new(local_arbiter(&Keys::from_master(master))),
             keys: Keys::from_master(master),
             cat,
             stores: HashMap::new(),
@@ -220,7 +230,6 @@ impl Client {
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
-            arbiter: Arc::new(repair::LocalArbiter::default()),
         };
         for b in c.cat.boxes.clone() {
             if let Ok(s) = DirStore::open(Path::new(&b.path)) {
