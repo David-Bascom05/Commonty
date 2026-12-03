@@ -102,6 +102,8 @@ impl Device {
             return Err("this device is not set up".into());
         }
         let pin = pin.filter(|p| !p.is_empty());
+        // a lock that comes during the slow work below wins over this unlock
+        let ticket = self.inner().lock.begin_unlock();
         let key = match self.store.get(DEVICE_KEY, pin).map_err(|e| e.to_string())? {
             Some(k) => k,
             None => {
@@ -122,8 +124,11 @@ impl Device {
         drop(key);
         let client = Client::open(&self.storage_dir()).map_err(|e| e.to_string())?;
         let mut inner = self.inner();
+        if !inner.lock.finish_unlock(ticket, now()) {
+            // the client and its keys are dropped here
+            return Err("locked again while unlocking".into());
+        }
         inner.client = Some(client);
-        inner.lock.unlocked(now());
         Ok(())
     }
 
