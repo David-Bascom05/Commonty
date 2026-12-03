@@ -10,6 +10,7 @@ let
   boxes = {
     a1 = {
       seed = "11";
+      hostId = "5a7e0011";
       key = "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737";
       place = "9275540960465460904";
       home = 1;
@@ -17,6 +18,7 @@ let
     };
     a2 = {
       seed = "12";
+      hostId = "5a7e0012";
       key = "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21";
       place = "6840503509970869016";
       home = 1;
@@ -24,6 +26,7 @@ let
     };
     b1 = {
       seed = "13";
+      hostId = "5a7e0013";
       key = "66cd608b928b88e50e0efeaa33faf1c43cefe07294b0b87e9fe0aba6a3cf7633";
       place = "16677092947899575199";
       home = 2;
@@ -31,6 +34,7 @@ let
     };
     b2 = {
       seed = "14";
+      hostId = "5a7e0014";
       key = "20828bf5c5bdcacb684863336c202fb5599da48be5596615742170705beca9f7";
       place = "16222187508648577208";
       home = 2;
@@ -42,10 +46,46 @@ let
   region = home: "region${toString home}";
   homeName = home: "home${toString home}";
   service = pkgs.runCommand "storage-service" { } ''
-    mkdir -p $out
-    cp ${../../workers/storage/worker.js} $out/worker.js
-    cp ${../../workers/storage/local.mjs} $out/local.mjs
-    cp ${../../workers/storage/serve.mjs} $out/serve.mjs
+    mkdir -p $out/storage $out/unlock
+    cp ${../../workers/storage/worker.js} $out/storage/worker.js
+    cp ${../../workers/storage/local.mjs} $out/storage/local.mjs
+    cp ${../../workers/storage/serve.mjs} $out/storage/serve.mjs
+    cp ${../../workers/unlock/worker.js} $out/unlock/worker.js
+  '';
+  # what enrolment makes on a real box (nix/disks/unlock/enrol.sh): the TPM's
+  # signing key under this boot's Secure Boot state, and its public half
+  tpmKey = pkgs.writeShellApplication {
+    name = "test-tpm-key";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.openssl
+      pkgs.tpm2-tools
+    ];
+    runtimeEnv.PCR_BANK = "sha256";
+    text = builtins.readFile ../../nix/disks/unlock/lib.sh + ''
+      dir=/boot/commonty/unlock
+      mkdir -p "$dir" /var/lib/commonty
+      primary
+      signed_boot_policy
+      tpm2_create -Q -C "$work/primary.ctx" -G ecc256:ecdsa-sha256 -L "$work/policy" \
+        -a 'fixedtpm|fixedparent|sensitivedataorigin|sign|noda' -u "$dir/sig.pub" -r "$dir/sig.priv"
+      flush
+      primary
+      tpm2_load -Q -C "$work/primary.ctx" -u "$dir/sig.pub" -r "$dir/sig.priv" -c "$work/sign.ctx"
+      tpm2_readpublic -Q -c "$work/sign.ctx" -f der -o "$work/spki"
+      flush
+      (umask 022 && base64 -w0 <"$work/spki" >/var/lib/commonty/box-key.spki)
+    '';
+  };
+  # the data pool as a box has it: an encrypted dataset mounted at /data
+  pool = pkgs.writeShellScript "test-pool" ''
+    set -eu
+    zpool create -f -o ashift=12 -O mountpoint=none data /dev/vdb
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/data.key
+    zfs create -o encryption=on -o keyformat=hex -o keylocation=file:///run/data.key \
+      -o mountpoint=none data/enc
+    zfs create -o mountpoint=/data data/enc/data
+    systemd-tmpfiles --create --prefix=/data
   '';
   package = self.packages.${pkgs.stdenv.hostPlatform.system}.storage;
   address = ip: vlan: {
@@ -60,14 +100,44 @@ let
   };
   box =
     name: b:
-    { pkgs, ... }:
+    { pkgs, config, ... }:
     {
       imports = [
         ../../nix/storage
         (address b.ip b.home)
       ];
-      virtualisation.memorySize = 512;
-      environment.systemPackages = [ pkgs.python3 ];
+      virtualisation.memorySize = 768;
+      virtualisation.tpm.enable = true;
+      virtualisation.emptyDiskImages = [ 1024 ];
+      boot.supportedFilesystems = [ "zfs" ];
+      boot.kernelParams = [ "zfs.zfs_arc_max=67108864" ];
+      networking.hostId = b.hostId;
+      environment.systemPackages = [
+        pkgs.python3
+        pkgs.tpm2-tools
+      ];
+      environment.variables.TPM2TOOLS_TCTI = "device:/dev/tpmrm0";
+      systemd.services.test-pool = {
+        wantedBy = [ "multi-user.target" ];
+        path = [
+          pkgs.coreutils
+          config.boot.zfs.package
+          config.systemd.package
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = pool;
+        };
+      };
+      systemd.services.test-tpm-key = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = lib.getExe tpmKey;
+        };
+      };
       commonty.storage = {
         enable = true;
         inherit package;
@@ -89,14 +159,23 @@ let
           addrs = lib.optional (p.home == b.home) "http://${p.ip}:7480";
         }) (lib.filterAttrs (n: _: n != name) boxes);
       };
-      # the test's own key, put in place before the server starts
-      systemd.services.commonty-storage.serviceConfig.ExecStartPre =
-        "+${pkgs.writeShellScript "box-key" ''
-          ${pkgs.coreutils}/bin/install -d -o commonty-storage -m 700 /var/lib/storage-key
-          printf '${lib.concatStrings (lib.replicate 32 "\\x${b.seed}")}' > /var/lib/storage-key/box.key
-          ${pkgs.coreutils}/bin/chown commonty-storage /var/lib/storage-key/box.key
-          ${pkgs.coreutils}/bin/chmod 600 /var/lib/storage-key/box.key
-        ''}";
+      # started by the test, once the Worker knows the boxes' TPM keys
+      systemd.services.commonty-storage = {
+        wantedBy = lib.mkForce [ ];
+        after = [
+          "test-pool.service"
+          "test-tpm-key.service"
+        ];
+        # the test's own key, put in place before the server starts
+        serviceConfig.ExecStartPre = lib.mkBefore [
+          "+${pkgs.writeShellScript "box-key" ''
+            ${pkgs.coreutils}/bin/install -d -o commonty-storage -m 700 /var/lib/storage-key
+            printf '${lib.concatStrings (lib.replicate 32 "\\x${b.seed}")}' > /var/lib/storage-key/box.key
+            ${pkgs.coreutils}/bin/chown commonty-storage /var/lib/storage-key/box.key
+            ${pkgs.coreutils}/bin/chmod 600 /var/lib/storage-key/box.key
+          ''}"
+        ];
+      };
     };
 in
 {
@@ -120,19 +199,11 @@ in
         }
       ];
       networking.firewall.allowedTCPPorts = [ 8787 ];
+      # started by the test with the boxes' TPM keys in /run/storage-worker.env
       systemd.services.storage-worker = {
-        wantedBy = [ "multi-user.target" ];
+        serviceConfig.EnvironmentFile = "/run/storage-worker.env";
         environment = {
           OWNER = fixture.owner;
-          BOXES = builtins.toJSON (
-            lib.mapAttrs' (
-              n: b:
-              lib.nameValuePair b.key {
-                name = n;
-                inherit (b) place;
-              }
-            ) boxes
-          );
           WORKER_SEED = fixture.receipt.seed;
           WORKER_KEY = fixture.receipt.key;
           FROM = "storage@example.org";
@@ -141,7 +212,7 @@ in
           CHECK_EVERY = "100000";
           PORT = "8787";
         };
-        serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/serve.mjs";
+        serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/storage/serve.mjs";
       };
     };
     laptop = {

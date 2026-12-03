@@ -11,10 +11,14 @@ boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
 relay = str(nix["relay"])
 
 
-def spec(name):
+tpm: dict[str, str] = {}
+
+
+def spec(name, tpm_of=None):
     b = boxes[name]
     direct = f"direct=http://{b['ip']}:7480&" if b["home"] == 1 else ""
-    return f"'net:{b['key']}?{direct}relay={relay}'"
+    vouch = tpm[tpm_of or name].replace("+", "-").replace("/", "_").rstrip("=")
+    return f"'net:{b['key']}?{direct}relay={relay}&tpm={vouch}'"
 
 
 def device(d):
@@ -64,12 +68,30 @@ def until(what, check, timeout=240):
 
 
 start_all()
-cloud.wait_for_unit("storage-worker.service")
+# each box has its TPM key, as enrolment leaves it, and its data pool
+for name, m in named.items():
+    m.wait_for_unit("test-tpm-key.service")
+    m.wait_for_unit("test-pool.service")
+    m.succeed("zfs get -H -o value encryption,mounted data/enc/data | grep -c 'aes-256-gcm\\|yes' | grep -q 2")
+    tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+# the admin gives the Worker the boxes' TPM keys (boxes/<name>.key)
+worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
 cloud.wait_for_open_port(8787)
 for m in named.values():
-    m.wait_for_unit("commonty-storage.service")
+    m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)
+    m.succeed("test -s /var/lib/storage-key/box.key.tpm")
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+
+with subtest("a box is taken only with its network key signed by its own TPM key"):
+    probe = "COMMONTY_STORAGE_DIR=/tmp/probe"
+    laptop.succeed(f"{probe} commonty-storage init --recover {nix['recovery']} --name probe")
+    unvouched = f"'net:{boxes['a1']['key']}?direct=http://{boxes['a1']['ip']}:7480'"
+    laptop.fail(f"{probe} commonty-storage boxes add {unvouched} --region r --home h --name a1")
+    laptop.fail(f"{probe} commonty-storage boxes add {spec('a1', tpm_of='a2')} --region r --home h --name a1")
+    laptop.fail(f"{probe} commonty-storage boxes add {spec('b1', tpm_of='a1')} --region r --home h --name b1")
+    laptop.succeed(f"{probe} commonty-storage boxes add {spec('b1')} --region r --home h --name b1")
 
 with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     files = ["movie", "photo", "note"]

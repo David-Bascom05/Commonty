@@ -45,6 +45,23 @@ let
     time_scale = cfg.timeScale;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
+  bind = pkgs.writeShellApplication {
+    name = "commonty-storage-bind";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.openssl
+      pkgs.tpm2-tools
+      cfg.package
+    ];
+    runtimeEnv = {
+      BOX = cfg.name;
+      KEY_FILE = cfg.keyFile;
+      TPM_KEY = cfg.tpmKey;
+      PCR_BANK = cfg.pcrBank;
+      CONFIG = "${file}";
+    };
+    text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./bind.sh;
+  };
 in
 {
   options.commonty.storage = {
@@ -118,6 +135,15 @@ in
       default = 0;
       description = "Bytes a second repair may use; 0 for no limit.";
     };
+    tpmKey = lib.mkOption {
+      type = lib.types.str;
+      default = "/boot/commonty/unlock/sig";
+      description = "The TPM key files (.pub, .priv) the box signs with for unlock and alerts.";
+    };
+    pcrBank = lib.mkOption {
+      type = lib.types.str;
+      default = lib.attrByPath [ "commonty" "unlock" "pcrBank" ] "sha256" config;
+    };
     # tests only: silence counts this many times faster
     timeScale = lib.mkOption {
       type = lib.types.ints.positive;
@@ -166,6 +192,11 @@ in
       ];
       environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
       serviceConfig = {
+        ExecStartPre = [
+          # the key is made by the server's own user, then vouched for by the TPM
+          "${cfg.package}/bin/commonty-storage-box key"
+          "+${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe bind}"
+        ];
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
         User = "commonty-storage";
         Group = "commonty-storage";
