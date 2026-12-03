@@ -46,7 +46,9 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 - Passkeys first. Sign-up registers at least two (a laptop and a phone, or a
   phone and a security key); each unlocks the account on its own, and the
-  account warns while it is down to one. A passkey unlocks the account's keys
+  account warns while it is down to one. The two must be on different devices,
+  or one may be synced (kept by Apple, Google or a password manager, not tied
+  to one device); two copies of one synced passkey count once. A passkey unlocks the account's keys
   itself (WebAuthn PRF), and synced passkeys count.
 - A password, optionally, through OPAQUE: the password never leaves the
   device, and every guess goes through the Worker, which allows a few tries
