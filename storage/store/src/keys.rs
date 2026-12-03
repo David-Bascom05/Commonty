@@ -11,6 +11,8 @@ pub struct Keys {
     pub chunk_id: Key,
     pub data: Key,
     pub index: Key,
+    // seals each device's own key, so the recovery key recovers those too
+    pub device_wrap: Key,
     signing: SigningKey,
 }
 
@@ -18,6 +20,7 @@ const CONTEXT_CHUNK_ID: &str = "commonty storage 2026-12 chunk id";
 const CONTEXT_DATA: &str = "commonty storage 2026-12 chunk encryption";
 const CONTEXT_INDEX: &str = "commonty storage 2026-12 index encryption";
 const CONTEXT_SIGNING: &str = "commonty storage 2026-12 stripe signing";
+const CONTEXT_DEVICE_WRAP: &str = "commonty storage 2026-12 device key wrapping";
 const RECOVERY_PREFIX: &str = "CRK1";
 // Crockford's base32: no I, L, O or U to misread
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -29,6 +32,7 @@ impl Keys {
             chunk_id: blake3::derive_key(CONTEXT_CHUNK_ID, &master),
             data: blake3::derive_key(CONTEXT_DATA, &master),
             index: blake3::derive_key(CONTEXT_INDEX, &master),
+            device_wrap: blake3::derive_key(CONTEXT_DEVICE_WRAP, &master),
             signing: SigningKey::from_bytes(&blake3::derive_key(CONTEXT_SIGNING, &master)),
         }
     }
@@ -46,6 +50,13 @@ impl Keys {
 
     pub fn owner(&self) -> [u8; 32] {
         self.signing.verifying_key().to_bytes()
+    }
+
+    // a short form of the owner key, shown on both devices when one approves
+    // the other, so a box swapping in another owner's answer is noticed
+    pub fn fingerprint(&self) -> String {
+        let h = blake3::hash(&self.owner());
+        base32(&h.as_bytes()[..5])
     }
 
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {

@@ -3,7 +3,7 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use commonty_storage::repair::{run_box, Arbiter, LocalArbiter, NoArbiter};
+use commonty_storage::repair::{run_box, Arbiter, Helpers, LocalArbiter, NoArbiter, Throttle};
 use commonty_storage::spot;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage_core::durable::Holder;
@@ -259,8 +259,11 @@ fn diverging_views_never_commit_two_rebuilds() {
             idx(&full, a),
             &owner,
             &lost,
-            arbiter.as_ref(),
-            2_000_000,
+            &Helpers {
+                arbiter: arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now: 2_000_000,
+            },
         );
         b_store.put(&rec_name, &b_record).unwrap();
         let rb = run_box(
@@ -268,8 +271,11 @@ fn diverging_views_never_commit_two_rebuilds() {
             idx(&view_b, b),
             &owner,
             &lost,
-            arbiter.as_ref(),
-            2_000_000,
+            &Helpers {
+                arbiter: arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now: 2_000_000,
+            },
         );
         assert_eq!(ra.rebuilt + rb.rebuilt, expect, "{ra:?} {rb:?}");
         let copies = boxes

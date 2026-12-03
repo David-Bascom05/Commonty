@@ -264,6 +264,8 @@ pub struct MemStore {
     pub reads: AtomicU64,
     pub read_bytes: AtomicU64,
     pub piece_deletes: AtomicU64,
+    // answers everything but refuses to store (a full or failing disk)
+    pub fail_puts: AtomicBool,
 }
 
 impl MemStore {
@@ -305,6 +307,9 @@ impl PieceStore for MemStore {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         check_name(name)?;
         self.up()?;
+        if self.fail_puts.load(Ordering::SeqCst) {
+            return Err(io::Error::other("write failed"));
+        }
         self.blobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())

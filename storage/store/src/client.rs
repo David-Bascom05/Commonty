@@ -1,7 +1,7 @@
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
     log_header, log_record, read_log, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
-    Entry, Setting,
+    DeviceKey, Entry, Setting, Stray,
 };
 use crate::codec::Writer;
 use crate::crypto::{self, chunk_id, open, random_bytes, seal};
@@ -18,6 +18,7 @@ use commonty_storage_core::history::{thin, Policy, DEFAULT_THIN};
 use commonty_storage_core::index::{
     compare_version, conflict_name, contains_id, forget, listing, Version, VersionId,
 };
+use commonty_storage_core::nearest::{by_distance, nearest};
 use commonty_storage_core::order::{compare_bytes, Hash};
 use commonty_storage_core::place::{
     choose, roomy_disks, spread, up_boxes, up_disks, up_regions, Place, Spread,
@@ -64,6 +65,8 @@ pub struct HistoryEntry {
 pub struct FlushReport {
     pub uploaded: usize,
     pub migrated: usize,
+    // pieces earlier attempts left behind, now deleted
+    pub strays: usize,
     pub warnings: Vec<String>,
 }
 
@@ -76,6 +79,10 @@ pub struct SyncReport {
 
 #[derive(Clone, Debug, Default)]
 pub struct GcReport {
+    // mostly-unused bundles whose live chunks moved to a new bundle
+    pub repacked: usize,
+    // pieces earlier upload attempts left behind, now deleted
+    pub strays: usize,
     pub condemned: usize,
     pub deleted: usize,
     pub waiting_for_devices: usize,
@@ -98,8 +105,23 @@ pub struct Status {
     // the weakest stripe's spread: what the owner can count on
     pub worst: Option<Spread>,
     pub ratios: Vec<RatioLine>,
+    pub history: HistoryUse,
     pub warnings: Vec<String>,
 }
+
+// What history costs: bytes only old versions (and deleted files) still use,
+// beside what the current files use. Shared chunks count as current.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryUse {
+    pub current_bytes: u64,
+    pub history_bytes: u64,
+    pub old_versions: u64,
+}
+
+// the history alert: old versions using at least this much, and at least this
+// share of everything stored
+pub const HISTORY_ALERT_BYTES: u64 = 1_000_000_000;
+pub const HISTORY_ALERT_PERCENT: u64 = 50;
 
 // a target ratio, the folders that ask for it, and how many bundles are
 // stored at which effective ratio
@@ -123,6 +145,10 @@ pub struct Client {
     pub faults: Option<Arc<Faults>>,
     // who may rebuild which piece (the Worker's job in the fleet)
     pub arbiter: Arc<dyn repair::Arbiter>,
+    // how near each box is, nearest read first (the network layer feeds it)
+    pub ranker: Arc<dyn Ranker>,
+    // repair's bytes-per-second budget, from the catalog's repair_rate
+    pub throttle: Arc<repair::Throttle>,
     // changes since the last save, waiting for the next log record
     pending: Vec<Entry>,
     // bytes in the log file
@@ -212,10 +238,42 @@ impl Client {
             arbiter: Arc::new(repair::LocalArbiter::default()),
             pending: Vec::new(),
             log_len: 0,
+            ranker: Arc::new(Flat),
+            throttle: Arc::new(repair::Throttle::new(0)),
         };
         let mut c = c;
+        c.make_device_key()?;
         c.save()?;
         Ok(c)
+    }
+
+    fn bare(dir: &Path, keys: Keys, cat: Catalog) -> Client {
+        Client {
+            dir: dir.to_path_buf(),
+            keys,
+            cat,
+            stores: HashMap::new(),
+            parents: BTreeSet::new(),
+            headers: Mutex::new(HashMap::new()),
+            clock: None,
+            faults: None,
+            arbiter: Arc::new(repair::LocalArbiter::default()),
+            pending: Vec::new(),
+            log_len: 0,
+            ranker: Arc::new(Flat),
+            throttle: Arc::new(repair::Throttle::new(0)),
+        }
+    }
+
+    // boxes another device added, reachable as directories here
+    fn attach_known_boxes(&mut self) {
+        for b in self.cat.boxes.clone() {
+            if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
+                if let Ok(s) = DirStore::open(Path::new(&b.path)) {
+                    self.stores.insert(b.place, Arc::new(s));
+                }
+            }
+        }
     }
 
     pub fn open(dir: &Path) -> Result<Client, Error> {
@@ -235,6 +293,8 @@ impl Client {
             arbiter: Arc::new(repair::LocalArbiter::default()),
             pending: Vec::new(),
             log_len: 0,
+            ranker: Arc::new(Flat),
+            throttle: Arc::new(repair::Throttle::new(0)),
         };
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
@@ -270,8 +330,130 @@ impl Client {
                 }
             }
         }
+        c.throttle = Arc::new(repair::Throttle::new(c.cat.repair_rate));
         c.rebuild_parents();
+        if !c.dir.join("device-key").exists() {
+            c.make_device_key()?;
+            c.save()?;
+        }
         Ok(c)
+    }
+
+    // Devices
+
+    // this device's own key: kept on the device, and sealed under a key from
+    // the master key in the catalog, so the recovery key recovers it too
+    fn make_device_key(&mut self) -> Result<(), Error> {
+        let secret: [u8; 32] = random_bytes()?;
+        atomic_write(&self.dir, "device-key", &secret, None)?;
+        self.register_device_key(&secret)
+    }
+
+    fn register_device_key(&mut self, secret: &[u8; 32]) -> Result<(), Error> {
+        let public = crypto_box::SecretKey::from_bytes(*secret)
+            .public_key()
+            .to_bytes();
+        let aad = device_key_aad(self.cat.device);
+        let sealed = seal(&self.keys.device_wrap, &aad, secret)?;
+        self.cat
+            .device_keys
+            .insert(self.cat.device, DeviceKey { public, sealed });
+        Ok(())
+    }
+
+    // any device's key, from the master key alone (what recovery relies on)
+    pub fn recover_device_key(&self, device: u64) -> Result<[u8; 32], Error> {
+        let k = self
+            .cat
+            .device_keys
+            .get(&device)
+            .ok_or_else(|| Error::NotFound(format!("device {device:x}")))?;
+        let plain = open(&self.keys.device_wrap, &device_key_aad(device), &k.sealed)?;
+        let secret: [u8; 32] = plain.try_into().map_err(|_| Error::Corrupt("device key"))?;
+        if crypto_box::SecretKey::from_bytes(secret)
+            .public_key()
+            .to_bytes()
+            != k.public
+        {
+            return Err(Error::Tampered("device key does not match its public half"));
+        }
+        Ok(secret)
+    }
+
+    // (id, name, retired, this device)
+    pub fn devices(&self) -> Vec<(u64, String, bool, bool)> {
+        self.cat
+            .devices
+            .iter()
+            .map(|(d, n)| {
+                (
+                    *d,
+                    n.clone(),
+                    self.cat.retired.contains(d),
+                    *d == self.cat.device,
+                )
+            })
+            .collect()
+    }
+
+    fn find_device(&self, name: &str) -> Result<u64, Error> {
+        let hits: Vec<u64> = self
+            .cat
+            .devices
+            .iter()
+            .filter(|(d, n)| n.as_str() == name || format!("{d:x}") == name)
+            .map(|(d, _)| *d)
+            .collect();
+        match hits.as_slice() {
+            [d] => Ok(*d),
+            [] => Err(Error::NotFound(format!("device {name}"))),
+            _ => Err(Error::Refused(format!(
+                "{name} names several devices: use its id"
+            ))),
+        }
+    }
+
+    // A device that is gone for good: cleanup stops waiting for it to sync,
+    // and its catalog is no longer taken in. What it saved and never synced is lost.
+    pub fn retire(&mut self, name: &str) -> Result<u64, Error> {
+        let d = self.find_device(name)?;
+        if d == self.cat.device {
+            return Err(Error::Refused("a device cannot retire itself".into()));
+        }
+        self.cat.retired.insert(d);
+        self.save()?;
+        Ok(d)
+    }
+
+    // the owner's other devices: approve a new one, the master key sealed to its key
+    pub fn approve(&mut self, code: &str) -> Result<(String, String), Error> {
+        let want = clean_code(code);
+        for store in self.stores.values() {
+            for name in store.list("join/").unwrap_or_default() {
+                if name.ends_with(".answer") {
+                    continue;
+                }
+                let Ok(bytes) = store.get(&name) else {
+                    continue;
+                };
+                let Ok(req) = JoinRequest::decode(&bytes) else {
+                    continue;
+                };
+                if join_code(&req.public) != want {
+                    continue;
+                }
+                let mut payload = self.keys.master().to_vec();
+                payload.extend_from_slice(&req.device.to_le_bytes());
+                let answer = crypto_box::PublicKey::from_bytes(req.public)
+                    .seal(&mut crypto_box::aead::OsRng, &payload)
+                    .map_err(|_| Error::Crypto)?;
+                store.put(&format!("join/{:016x}.answer", req.device), &answer)?;
+                self.cat.devices.insert(req.device, req.name.clone());
+                self.save()?;
+                return Ok((req.name, self.keys.fingerprint()));
+            }
+        }
+        Err(Error::NotFound(format!("a request with code {code}")))
     }
 
     pub fn keys(&self) -> &Keys {
@@ -908,7 +1090,7 @@ impl Client {
             .filter(|h| h.piece == piece as u64)
             .copied()
             .collect();
-        hs.sort_by_key(|h| std::cmp::Reverse(h.gen));
+        hs.sort_by_key(|h| (self.ranker.distance(h.place), std::cmp::Reverse(h.gen)));
         hs
     }
 
@@ -1018,20 +1200,41 @@ impl Client {
     }
 
     // the whole bundle from any k good pieces, data pieces tried first
+    // how far the nearest holder of each piece is, for the core's pick
+    fn piece_distances(&self, stripe: &Stripe) -> Vec<u64> {
+        (0..stripe.n())
+            .map(|i| {
+                stripe
+                    .holders
+                    .iter()
+                    .filter(|h| h.piece == i as u64 && self.stores.contains_key(&h.place))
+                    .map(|h| self.ranker.distance(h.place))
+                    .min()
+                    .unwrap_or(u64::MAX)
+            })
+            .collect()
+    }
+
+    // the whole bundle from any k good pieces, the nearest first
     pub fn fetch_bundle(&self, stripe: &Stripe) -> Result<Vec<u8>, Error> {
         let (k, m) = (stripe.k as usize, stripe.m as usize);
-        let mut pieces: Vec<Option<Vec<u8>>> = (0..k as u32)
-            .into_par_iter()
-            .map(|i| self.fetch_piece(stripe, i))
+        let distance = self.piece_distances(stripe);
+        let first = nearest(&distance, k as u64);
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; k + m];
+        let got: Vec<(u64, Option<Vec<u8>>)> = first
+            .par_iter()
+            .map(|&i| (i, self.fetch_piece(stripe, i as u32)))
             .collect();
-        pieces.resize(k + m, None);
-        if pieces.iter().flatten().count() < k {
-            let parity: Vec<Option<Vec<u8>>> = (k as u32..(k + m) as u32)
-                .into_par_iter()
-                .map(|i| self.fetch_piece(stripe, i))
-                .collect();
-            for (i, p) in parity.into_iter().enumerate() {
-                pieces[k + i] = p;
+        for (i, p) in got {
+            pieces[i as usize] = p;
+        }
+        // any that failed: the rest, nearest first
+        for i in by_distance(&distance) {
+            if pieces.iter().flatten().count() >= k {
+                break;
+            }
+            if pieces[i as usize].is_none() && !first.contains(&i) {
+                pieces[i as usize] = self.fetch_piece(stripe, i as u32);
             }
         }
         let all = erasure::restore(&pieces, k, m, stripe.piece_len as usize)?;
@@ -1165,6 +1368,13 @@ impl Client {
     }
 
     // Ratios and uploading
+
+    // bytes per second repair may move from this device's boxes; 0 for no limit
+    pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error> {
+        self.cat.repair_rate = rate;
+        self.throttle = Arc::new(repair::Throttle::new(rate));
+        self.save()
+    }
 
     pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
         if !valid_ratio(k, m) {
@@ -1300,6 +1510,10 @@ impl Client {
                 report.migrated += 1;
             }
         }
+        if !self.cat.strays.is_empty() {
+            report.strays = self.clean_strays();
+            self.save()?;
+        }
         Ok(report)
     }
 
@@ -1317,7 +1531,7 @@ impl Client {
 
     // pieces made, signed, placed and written; the stripe record beside them
     fn write_stripe(
-        &self,
+        &mut self,
         rec: &BundleRec,
         k: u64,
         m: u64,
@@ -1351,6 +1565,18 @@ impl Client {
                 gen: 0,
             })
             .collect();
+        // where this attempt writes, on disk before it writes: a retry that
+        // picks other places leaves these behind, and clean_strays finds them
+        for (i, &place) in chosen.iter().enumerate() {
+            self.cat.strays.push(Stray {
+                bundle: rec.id,
+                k: k as u32,
+                m: m as u32,
+                piece: i as u32,
+                place,
+            });
+        }
+        self.save()?;
         files
             .par_iter()
             .zip(chosen.par_iter())
@@ -1365,7 +1591,54 @@ impl Client {
                 Ok(())
             })?;
         self.put_stripe_records(&st)?;
+        // the pieces of this attempt are where they belong now
+        self.cat.strays.retain(|x| {
+            !(x.bundle == rec.id
+                && x.k == k as u32
+                && x.m == m as u32
+                && chosen.get(x.piece as usize) == Some(&x.place))
+        });
         Ok((st.clone(), self.spread_warnings(&places, &chosen, m)))
+    }
+
+    // Deletes pieces earlier upload attempts left where no stripe record puts
+    // them; those on unreachable boxes wait for the next try. Returns how many went.
+    pub fn clean_strays(&mut self) -> usize {
+        let mut left = Vec::new();
+        let mut gone = 0;
+        for x in std::mem::take(&mut self.cat.strays) {
+            let Some(store) = self.stores.get(&x.place).cloned() else {
+                left.push(x);
+                continue;
+            };
+            if store.free().is_err() {
+                left.push(x);
+                continue;
+            }
+            // still listed (repair may have put a piece back there): it stays
+            let listed = self.cat.bundles.get(&x.bundle).is_some_and(|b| {
+                [&b.stripe, &b.old].into_iter().flatten().any(|st| {
+                    st.k == x.k
+                        && st.m == x.m
+                        && self
+                            .freshest_stripe(st)
+                            .holders
+                            .iter()
+                            .any(|h| h.piece == x.piece as u64 && h.place == x.place)
+                })
+            });
+            if !listed
+                && store
+                    .delete(&piece_name(&x.bundle, x.k, x.m, x.piece))
+                    .is_ok()
+            {
+                gone += 1;
+            } else if !listed {
+                left.push(x);
+            }
+        }
+        self.cat.strays = left;
+        gone
     }
 
     fn put_stripe_records(&self, st: &Stripe) -> Result<(), Error> {
@@ -1497,9 +1770,13 @@ impl Client {
                 }
             }
         }
+        // a retired device's catalog is not taken in any more
         for c in theirs.values() {
-            self.cat.absorb(c);
+            if !self.cat.retired.contains(&c.device) {
+                self.cat.absorb(c);
+            }
         }
+        self.attach_known_boxes();
         report.devices = theirs.len();
         let me = self.cat.device;
         self.cat.devices.insert(me, self.cat.device_name.clone());
@@ -1513,13 +1790,19 @@ impl Client {
         }
         self.rebuild_parents();
         self.save()?;
-        let sealed = seal(&self.keys.index, mine.as_bytes(), &self.cat.encode(true))?;
-        for s in self.stores.values() {
-            if s.put(&mine, &sealed).is_ok() {
-                report.published += 1;
-            }
-        }
+        report.published = self.publish()?;
         Ok(report)
+    }
+
+    // this device's catalog, sealed, on every reachable box; how many took it
+    pub fn publish(&self) -> Result<usize, Error> {
+        let name = format!("index/{:016x}", self.cat.device);
+        let sealed = seal(&self.keys.index, name.as_bytes(), &self.cat.encode(true))?;
+        Ok(self
+            .stores
+            .values()
+            .filter(|s| s.put(&name, &sealed).is_ok())
+            .count())
     }
 
     // Cleanup
@@ -1527,10 +1810,8 @@ impl Client {
     // Two rounds: a bundle nothing uses is first marked, and deleted only once
     // every device has published a catalog that saw the mark, because a device
     // stops reusing a marked bundle's chunks once it has seen the mark.
-    pub fn gc(&mut self) -> Result<GcReport, Error> {
-        // the newest catalog of every device that could still be using a bundle
-        self.sync()?;
-        let mut report = GcReport::default();
+    // chunks any kept version uses, and chunks pinned by saves in progress
+    fn live_chunks(&self) -> Vec<Hash> {
         let mut live: Vec<Hash> = Vec::new();
         for v in &self.cat.index.versions {
             if contains_id(&self.cat.index.forgotten, &v.id) {
@@ -1550,12 +1831,110 @@ impl Client {
         );
         live.sort_unstable();
         live.dedup();
+        live
+    }
+
+    // A bundle's fate by the core's rule, counting only the live chunks that
+    // still live in it (a repacked chunk lives in its new bundle). Also the
+    // live chunks it holds.
+    fn fate_of(&self, b: &BundleRec, live: &[Hash]) -> (BundleFate, Vec<Hash>) {
+        let ids: Vec<Hash> = b.chunks.iter().map(|c| c.id).collect();
+        let sizes: Vec<u64> = b.chunks.iter().map(|c| c.len).collect();
+        let mut here: Vec<Hash> = ids
+            .iter()
+            .filter(|id| {
+                live.binary_search(id).is_ok()
+                    && self.cat.chunks.get(*id).is_some_and(|l| l.bundle == b.id)
+            })
+            .copied()
+            .collect();
+        here.sort_unstable();
+        here.dedup();
+        (bundle_fate(&ids, &sizes, &here), here)
+    }
+
+    // a sealed chunk copied as it is into the open bundle: its new home
+    fn move_chunk(&mut self, id: &Hash, sealed: &[u8], plain: u32) -> Result<(), Error> {
+        let bundle = self.open_bundle()?;
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.cache_path(&bundle))?;
+        f.write_all(sealed)?;
+        f.sync_all()?;
+        let rec = self
+            .cat
+            .bundles
+            .get_mut(&bundle)
+            .ok_or(Error::Corrupt("open bundle"))?;
+        self.cat.chunks.insert(
+            *id,
+            ChunkLoc {
+                bundle,
+                offset: rec.len,
+                sealed: sealed.len() as u32,
+                plain,
+            },
+        );
+        rec.len += sealed.len() as u64;
+        rec.chunks.push(ChunkRef {
+            id: *id,
+            len: sealed.len() as u64,
+        });
+        if rec.len >= BUNDLE_TARGET {
+            rec.state = BundleState::Sealed;
+        }
+        Ok(())
+    }
+
+    // Two rounds: a bundle nothing uses is first marked, and deleted only once
+    // every device that is not retired has published a catalog that saw the
+    // mark, because a device stops reusing a marked bundle's chunks once it has
+    // seen the mark. A bundle mostly unused is repacked first: its live chunks,
+    // pinned like a save's, are copied into a new bundle and uploaded, and then
+    // the old one is unused.
+    pub fn gc(&mut self) -> Result<GcReport, Error> {
+        // the newest catalog of every device that could still be using a bundle
+        self.sync()?;
+        let mut report = GcReport::default();
+        let live = self.live_chunks();
+        let repack: Vec<(BundleRec, Vec<Hash>)> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
+            .filter_map(|b| match self.fate_of(b, &live) {
+                (BundleFate::Repack, here) => Some((b.clone(), here)),
+                _ => None,
+            })
+            .collect();
+        if !repack.is_empty() {
+            let mut moved = Vec::new();
+            for (b, here) in &repack {
+                self.pin(here);
+                for id in here {
+                    let Some(loc) = self.cat.chunks.get(id).copied() else {
+                        continue;
+                    };
+                    let sealed = self.read_sealed(&b.id, loc.offset, loc.sealed as u64)?;
+                    self.move_chunk(id, &sealed, loc.plain)?;
+                    moved.push(*id);
+                }
+                report.repacked += 1;
+            }
+            // on the boxes before the old bundles can go; a failure stops here
+            self.flush()?;
+            self.unpin(&moved);
+        }
+        let live = self.live_chunks();
+        // every device that could still reuse a chunk, retired ones aside
         let devices: BTreeSet<u64> = self
             .cat
             .devices
             .keys()
             .copied()
             .chain([self.cat.device])
+            .filter(|d| !self.cat.retired.contains(d))
             .collect();
         let me = self.cat.device;
         let stored: Vec<BundleRec> = self
@@ -1566,9 +1945,7 @@ impl Client {
             .cloned()
             .collect();
         for b in stored {
-            let ids: Vec<Hash> = b.chunks.iter().map(|c| c.id).collect();
-            let sizes: Vec<u64> = b.chunks.iter().map(|c| c.len).collect();
-            match bundle_fate(&ids, &sizes, &live) {
+            match self.fate_of(&b, &live).0 {
                 BundleFate::Delete => {
                     let seen = self.cat.condemned.entry(b.id).or_default();
                     if seen.is_empty() {
@@ -1593,11 +1970,67 @@ impl Client {
                 BundleFate::Keep => {}
             }
         }
+        report.strays = self.clean_strays();
         self.save()?;
+        // the marks made here reach the other devices at their next sync
+        self.publish()?;
         Ok(report)
     }
 
     // Repair and status
+
+    pub fn history_use(&self) -> HistoryUse {
+        let idx = &self.cat.index;
+        let listed: BTreeSet<VersionId> = listing(idx)
+            .iter()
+            .map(|e| idx.versions[e.at as usize].id)
+            .collect();
+        let mut current: HashMap<Hash, u64> = HashMap::new();
+        let mut old: HashMap<Hash, u64> = HashMap::new();
+        let mut old_versions = 0;
+        for v in &idx.versions {
+            if contains_id(&idx.forgotten, &v.id) {
+                continue;
+            }
+            let into = if listed.contains(&v.id) {
+                &mut current
+            } else {
+                old_versions += 1;
+                &mut old
+            };
+            if let Some(refs) = self.cat.manifests.get(&v.content) {
+                for r in refs {
+                    into.insert(r.id, r.len);
+                }
+            }
+        }
+        HistoryUse {
+            current_bytes: current.values().sum(),
+            history_bytes: old
+                .iter()
+                .filter(|(id, _)| !current.contains_key(*id))
+                .map(|(_, l)| l)
+                .sum(),
+            old_versions,
+        }
+    }
+
+    pub fn history_alert(h: &HistoryUse, min_bytes: u64, percent: u64) -> Option<String> {
+        let total = h.current_bytes.saturating_add(h.history_bytes);
+        let share = if total == 0 {
+            0
+        } else {
+            (h.history_bytes as u128 * 100 / total as u128) as u64
+        };
+        if h.history_bytes >= min_bytes && share >= percent {
+            Some(format!(
+                "HISTORY TAKES A LOT OF ROOM: {} old version(s) use {} bytes, {share}% of everything; thin history or purge what is not needed",
+                h.old_versions, h.history_bytes
+            ))
+        } else {
+            None
+        }
+    }
 
     pub fn fleet(&self) -> Fleet {
         let places = self.places();
@@ -1641,8 +2074,11 @@ impl Client {
                         i,
                         &owner,
                         &silence,
-                        self.arbiter.as_ref(),
-                        now,
+                        &repair::Helpers {
+                            arbiter: self.arbiter.as_ref(),
+                            throttle: self.throttle.as_ref(),
+                            now,
+                        },
                     ));
                 }
             }
@@ -1654,6 +2090,8 @@ impl Client {
                 total.removed += round.removed;
                 total.bad_pieces += round.bad_pieces;
                 total.records_sent += round.records_sent;
+                total.lease_refused += round.lease_refused;
+                total.throttled = round.throttled;
                 total.waiting = round.waiting;
                 total.stuck = round.stuck;
                 total.no_room = round.no_room;
@@ -1816,7 +2254,13 @@ impl Client {
             }
         }
         ratios.sort_by_key(|r| r.target);
+        let history = self.history_use();
+        if let Some(w) = Client::history_alert(&history, HISTORY_ALERT_BYTES, HISTORY_ALERT_PERCENT)
+        {
+            warnings.push(w);
+        }
         Status {
+            history,
             ratios,
             boxes,
             files: listing(&self.cat.index).len(),
@@ -1826,6 +2270,178 @@ impl Client {
             warnings,
         }
     }
+}
+
+// How far a box is: lower is nearer. The network layer will feed this with
+// measured latency; until then every box is as near as any other.
+pub trait Ranker: Send + Sync {
+    fn distance(&self, place: u64) -> u64;
+}
+
+pub struct Flat;
+
+impl Ranker for Flat {
+    fn distance(&self, _: u64) -> u64 {
+        0
+    }
+}
+
+fn device_key_aad(device: u64) -> Vec<u8> {
+    let mut a = b"commonty device key ".to_vec();
+    a.extend_from_slice(&device.to_le_bytes());
+    a
+}
+
+// the code a new device shows and the approving device types: a hash of the
+// new device's public key, so a box cannot swap in a key of its own
+pub fn join_code(public: &[u8; 32]) -> String {
+    let h = blake3::hash(public);
+    let mut out = String::new();
+    for (i, b) in h.as_bytes()[..6].iter().enumerate() {
+        if i == 3 {
+            out.push('-');
+        }
+        out.push_str(&format!("{b:02X}"));
+    }
+    out
+}
+
+fn clean_code(code: &str) -> String {
+    let c: String = code
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect::<String>()
+        .to_uppercase();
+    if c.len() == 12 {
+        format!("{}-{}", &c[..6], &c[6..])
+    } else {
+        c
+    }
+}
+
+// what a new device posts on a box, asking to join
+pub struct JoinRequest {
+    pub device: u64,
+    pub name: String,
+    pub public: [u8; 32],
+}
+
+impl JoinRequest {
+    fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(b"CTYJOIN1");
+        w.u64(self.device);
+        w.str(&self.name);
+        w.raw(&self.public);
+        w.buf
+    }
+
+    fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
+        let mut r = crate::codec::Reader::new(b);
+        if r.raw(8)? != b"CTYJOIN1" {
+            return Err(Error::Corrupt("join request"));
+        }
+        Ok(JoinRequest {
+            device: r.u64()?,
+            name: r.string()?,
+            public: r.hash()?,
+        })
+    }
+}
+
+// The new device's half of joining, before it has the master key: a device
+// key of its own, a request on one box, and later the answer from it.
+pub fn request_join(
+    dir: &Path,
+    name: &str,
+    store: Arc<dyn PieceStore>,
+    boxrec: &BoxRec,
+) -> Result<String, Error> {
+    if dir.join("key").exists() {
+        return Err(Error::Refused(format!(
+            "{} is already set up",
+            dir.display()
+        )));
+    }
+    private_dir(dir)?;
+    let secret: [u8; 32] = random_bytes()?;
+    atomic_write(dir, "device-key", &secret, None)?;
+    let req = JoinRequest {
+        device: u64::from_le_bytes(random_bytes::<8>()?),
+        name: name.to_string(),
+        public: crypto_box::SecretKey::from_bytes(secret)
+            .public_key()
+            .to_bytes(),
+    };
+    let mut w = Writer::default();
+    w.u64(req.device);
+    w.str(name);
+    w.u64(boxrec.place);
+    w.str(&boxrec.path);
+    w.str(&boxrec.region);
+    w.str(&boxrec.home);
+    w.str(&boxrec.name);
+    atomic_write(dir, "joining", &w.buf, None)?;
+    store.put(&format!("join/{:016x}", req.device), &req.encode())?;
+    Ok(join_code(&req.public))
+}
+
+// Once approved: the master key from the answer, opened with this device's
+// key; the device set up as the owner's, and synced. The fingerprint returned
+// should match the one the approving device showed.
+pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error> {
+    let state = fs::read(dir.join("joining"))?;
+    let mut r = crate::codec::Reader::new(&state);
+    let device = r.u64()?;
+    let name = r.string()?;
+    let boxrec = BoxRec {
+        place: r.u64()?,
+        path: r.string()?,
+        region: r.string()?,
+        home: r.string()?,
+        name: r.string()?,
+    };
+    let secret: [u8; 32] = fs::read(dir.join("device-key"))?
+        .try_into()
+        .map_err(|_| Error::Corrupt("device key"))?;
+    let answer = store
+        .get(&format!("join/{device:016x}.answer"))
+        .map_err(|_| {
+            Error::Refused("not approved yet: approve the code on a device that is set up".into())
+        })?;
+    let payload = crypto_box::SecretKey::from_bytes(secret)
+        .unseal(&answer)
+        .map_err(|_| Error::Tampered("the approval does not open with this device's key"))?;
+    if payload.len() != 40 || payload[32..] != device.to_le_bytes() {
+        return Err(Error::Tampered("the approval names another device"));
+    }
+    let mut master = [0u8; 32];
+    master.copy_from_slice(&payload[..32]);
+    let keys = Keys::from_master(master);
+    atomic_write(dir, "key", keys.master(), None)?;
+    let mut cat = Catalog {
+        device,
+        device_name: name.clone(),
+        ..Catalog::default()
+    };
+    cat.devices.insert(device, name);
+    let mut c = Client::bare(dir, keys, cat);
+    c.register_device_key(&secret)?;
+    c.register(
+        boxrec.place,
+        &boxrec.path,
+        &boxrec.region,
+        &boxrec.home,
+        &boxrec.name,
+        store.clone(),
+    );
+    c.save()?;
+    let _ = store.delete(&format!("join/{device:016x}"));
+    let _ = store.delete(&format!("join/{device:016x}.answer"));
+    let _ = fs::remove_file(dir.join("joining"));
+    c.sync()?;
+    let fp = c.keys.fingerprint();
+    Ok((c, fp))
 }
 
 pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String {
