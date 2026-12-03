@@ -1,0 +1,189 @@
+# Accounts
+
+Status: design, nothing built yet.
+
+This page covers who has an account, how they sign in, and what is kept
+about them. Git (git.md) and storage (storage.md) build on it.
+
+## Who joins
+
+- Invites only, for now. Joining by bringing a qualifying box comes later.
+- Admins invite. Members can ask for someone to be invited; an admin approves.
+- Admins can propose that someone becomes an admin. Only the fleet's owner
+  (David) approves that.
+
+## What an account has
+
+- A username: the person picks it at sign-up and may change it. Lowercase
+  letters, numbers and hyphens, 2 to 39 characters. Names like `admin`, `git`,
+  `api` and `www` are reserved. A changed name stays reserved for its account
+  and redirects, so links do not break and nobody can take it.
+- A display name, and a profile photo if they want one.
+- An email address, private unless they choose to show it.
+- The boxes they own.
+- A storage limit, never below what their own boxes give.
+
+## Names
+
+- One Cloudflare Worker keeps the list of names, as a Durable Object: it takes
+  one request at a time, so two people cannot claim one name.
+- Every claim is signed by the claimer's key and every invite by an admin, and
+  the list is an append-only log the clients check. A Worker that lies can
+  refuse or delay a claim, never give a name to another key.
+- Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
+  the log, who may sign what, invites and approvals), and `accounts`, sign-in
+  and talking to the Worker. The Worker is Rust too (workers-rs), using
+  `accounts-core`, so the rules exist once.
+
+## Signing in
+
+- Passkeys first. Sign-up registers at least two (a laptop and a phone, or a
+  phone and a security key); each unlocks the account on its own, and the
+  account warns while it is down to one. A passkey unlocks the account's keys
+  itself (WebAuthn PRF), and synced passkeys count.
+- A password, optionally, through OPAQUE: the password never leaves the
+  device, and every guess goes through the Worker, which allows a few tries
+  and then locks. It must be at least 12 characters, pass a strength estimate
+  of 10^12 guesses (zxcvbn), and not be on a common or leaked password list
+  shipped with the app.
+- A recovery key, saved by the person.
+- Signing in happens once a sitting, not once a service. The device's key is
+  in its secure hardware and works only after Face ID, a fingerprint, Windows
+  Hello or the device's PIN. One unlock, when the extension or app is opened,
+  signs in to every service.
+- It locks again when the browser or app closes, when the computer or phone
+  locks, and after 30 minutes idle (changeable per device).
+- Some actions ask again even while unlocked: revoking a device, deleting for
+  good, changing passkeys, and sharing private data with someone new.
+- Keys are only unlocked by code installed on the device: the extension or
+  the app (git.md, Public and private).
+
+## Losing things
+
+- A lost device or passkey: any other one adds a replacement.
+- Passkeys all lost: a device already signed in can register new ones.
+- Everything lost but the recovery key: it restores the account and every
+  file.
+- Everything lost, recovery key included: the account and its files are gone
+  for good. There is no admin reset and no recovery contacts: nobody else can
+  ever take an account over or open its files.
+- A stolen device is revoked from any other device or passkey. It is cut off at
+  once: its key is removed, and boxes and the Worker refuse it. What is written
+  next uses keys it never had, and older data is re-encrypted in the
+  background. What it had already cached cannot be taken back, so device keys
+  live in the device's secure hardware and the cache is encrypted at rest.
+- So each device gets its own keys, not the owner's master key (storage
+  changes this).
+
+## Organisations
+
+- Anyone with an account can create an organisation. An organisation is an
+  account made of accounts: a name in the same space as
+  usernames, a profile, and members with roles. It owns things from every
+  service (folders, repositories, albums, what comes later), not whoever made
+  them.
+- Everything it owns is shared with all its members, unless it uses teams.
+- Teams are optional: smaller groups inside an organisation, each with its own
+  keys, for things not every member should see (a family's tax papers for the
+  parents only, a work team's own folders). An organisation without teams
+  shares everything with everyone.
+- Roles:
+  - Owner: deletes the organisation and manages members; there may be
+    several. Its storage is theirs where the organisation uses the owner's.
+  - Admin: changes members, roles and settings, owners included, and is never
+    responsible for its storage.
+  - Member: reads and writes everything it owns.
+  - Guest: reads what it owns and changes nothing. Guests hold read keys only
+    and add nothing to storage.
+- It has its own keys, shared with its members' devices through MLS (RFC
+  9420). When someone leaves or loses a device the keys change, and new data
+  uses keys they never had, as for a stolen device.
+- Its storage comes one of two ways:
+  - The owner's: everything counts against the owner's limit.
+  - Shared: usage is split equally across the members' limits. If one member
+    is full, the organisation takes no more until there is room, and everyone
+    is told.
+- There is one kind of organisation. Family and work are starting settings,
+  each changeable later:
+
+  | Setting | Family | Work |
+  | --- | --- | --- |
+  | Storage | Shared | The owner's |
+  | A leaving member's things | Go with them | Stay |
+  | Who can remove a member | Owners, or themselves | Owners and admins |
+  | Sharing | Everything with everyone | Everything with everyone |
+
+- No caps on size, for now.
+
+## Closing an account
+
+- The account's files and repositories are kept 30 days, then deleted for
+  good. Until then it can be cancelled from any of its devices, everything can
+  be downloaded at once, and any file, folder or repository can be handed to
+  someone.
+- Everyone it shared with is told what will go and when, and can keep a copy:
+  it becomes theirs and counts against their own limit. A copy gives nobody a
+  key they did not have.
+- Each service sets what happens to what was shared by default: copied to the
+  people it was shared with, handed to someone, offered, or deleted. The person
+  closing the account can change it for anything.
+- Contributions to other people's things (commits, comments) stay with those
+  things, under the old username.
+- The username stays reserved for good.
+
+## Privacy
+
+Nobody should be able to put an account, a box and a place together.
+
+- No box's internet address is shown to anyone. Boxes are reached through
+  Cloudflare tunnels and the relay; boxes only connect directly inside one
+  house.
+- A box's region is coarse ("US East"), never a city. A home's name is an
+  opaque label.
+- Public pages never say which box served them or whose it is.
+- "This box is mine" is a record the owner signs, encrypted to the owner's own
+  devices. A member sees their boxes and no one else's. Admins see boxes, how
+  they are and what is wrong, never whose they are.
+- Email and photo are private by default and never tied to a box.
+- Later, a box will vouch that its owner may join with a ring signature: one
+  of the fleet's qualifying boxes vouches, without saying which.
+- The public repository and releases hold, per box: an opaque name
+  (`box-7f3a`; `home1` is older), its architecture, drivers, time zone, TPM
+  bank and disks by their partitions' random ids, its public keys and its
+  sealed secrets. For the fleet: public keys and service addresses. No disk
+  serial, network address, email or owner key: the `public-facts` check fails
+  on them. The storage owner's key is in each storing box's sealed secrets. The
+  owner's own name for a box comes with accounts, seen only by them.
+
+## Storage limits
+
+- Usage counts every piece stored, spares included: at 2+1 a 1 GB file uses
+  1.5 GB. A member who gives 4 TB can keep about 2.7 TB of files. The account
+  page says both.
+- Compression counts: what is stored is what is used.
+- Boxes do not know whose pieces they hold, so limits are enforced with
+  anonymous upload tokens matching each account's limit (as Privacy Pass).
+- Going above the limit is for later.
+
+## What is proved
+
+1. No two accounts hold one name at once, renames included.
+2. A name is only a name: the checking function is proved, and nothing
+   unchecked reaches a path, a page or a command. A password is only bytes into
+   OPAQUE.
+3. Only an account's own key changes that account, old messages replayed
+   included.
+4. Nobody can reach an account's files without one of its passkeys, devices
+   or its recovery key: not admins, boxes, the Worker or Cloudflare.
+5. After a revoke finishes, nothing a revoked device holds opens a current
+   file.
+6. What anyone but a box's owner sees is the same whichever account owns
+   which box.
+7. No account stores more than its limit.
+8. A guest can read and never change anything; someone who left an
+   organisation cannot open what it writes after they left.
+
+## Later
+
+- Joining by bringing a box.
+- Going above the storage limit.

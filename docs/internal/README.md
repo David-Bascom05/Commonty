@@ -49,7 +49,8 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
-| `storage-config`   | A box stores only when fleet and facts say so |
+| `storage-config`   | A box stores only when fleet, facts and secrets say so |
+| `public-facts`     | No public file names a person or a place      |
 | `arm`              | An ARM box evaluates                          |
 
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
