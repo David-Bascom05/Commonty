@@ -49,7 +49,7 @@ pub fn step_ok(prev_gen: u64, prev: &[Hash], next_gen: u64, next: &[Hash]) -> bo
     }
 }
 
-#[derive(Clone, Debug)]
+// one link as the rules see it (no derives: nothing here copies or prints one)
 pub struct Link {
     pub signer: Hash,
     pub gen: u64,

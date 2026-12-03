@@ -13,34 +13,37 @@ fn link(signer: u8, gen: u64, devices: &[u8]) -> Link {
     }
 }
 
+fn chain(links: &[(u8, u64, &[u8])]) -> Vec<Link> {
+    links.iter().map(|(s, g, d)| link(*s, *g, d)).collect()
+}
+
 #[test]
 fn the_root_starts_and_devices_continue() {
     let root = k(0);
-    assert!(chain_ok(&root, &[link(0, 0, &[1])]));
+    assert!(chain_ok(&root, &chain(&[(0, 0, &[1])])));
     assert!(
-        !chain_ok(&root, &[link(1, 0, &[1])]),
+        !chain_ok(&root, &chain(&[(1, 0, &[1])])),
         "a device cannot start a chain"
     );
     assert!(!chain_ok(&root, &[]));
     // device 1 adds 2, keeping the generation
-    let added = [link(0, 0, &[1]), link(1, 0, &[1, 2])];
-    assert!(chain_ok(&root, &added));
+    let added: &[(u8, u64, &[u8])] = &[(0, 0, &[1]), (1, 0, &[1, 2])];
+    assert!(chain_ok(&root, &chain(added)));
     // device 2 revokes 1: the generation must move on
-    let mut revoked = added.to_vec();
-    revoked.push(link(2, 1, &[2]));
-    assert!(chain_ok(&root, &revoked));
-    let mut same_gen = added.to_vec();
-    same_gen.push(link(2, 0, &[2]));
-    assert!(!chain_ok(&root, &same_gen));
+    let revoked = [added, &[(2, 1, &[2])]].concat();
+    assert!(chain_ok(&root, &chain(&revoked)));
+    assert!(!chain_ok(&root, &chain(&[added, &[(2, 0, &[2])]].concat())));
     // the revoked device signs nothing more; the root always may
-    let mut after = revoked.clone();
-    after.push(link(1, 1, &[1, 2]));
-    assert!(!chain_ok(&root, &after));
-    let mut rooted = revoked;
-    rooted.push(link(0, 2, &[3]));
-    assert!(chain_ok(&root, &rooted));
+    assert!(!chain_ok(
+        &root,
+        &chain(&[&revoked[..], &[(1, 1, &[1, 2])]].concat())
+    ));
+    assert!(chain_ok(
+        &root,
+        &chain(&[&revoked[..], &[(0, 2, &[3])]].concat())
+    ));
     // a stranger signs nothing
-    assert!(!chain_ok(&root, &[link(0, 0, &[1]), link(9, 0, &[1, 9])]));
+    assert!(!chain_ok(&root, &chain(&[(0, 0, &[1]), (9, 0, &[1, 9])])));
 }
 
 #[test]
