@@ -7,7 +7,7 @@ from typing import Any, cast
 
 # `machines` is the driver's own list: these are the boxes by name
 named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
-boxes = cast(dict[str, dict[str, Any]], boxes)
+boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
 relay = str(nix["relay"])
 
 
