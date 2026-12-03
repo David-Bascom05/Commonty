@@ -28,3 +28,4 @@ import CoreProofs.SpotDistinct
 import CoreProofs.SortVersions
 import CoreProofs.Listing
 import CoreProofs.ConflictName
+import CoreProofs.GroupSizes

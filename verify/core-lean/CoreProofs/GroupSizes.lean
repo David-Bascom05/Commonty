@@ -212,4 +212,113 @@ theorem place.group_sizes_spec (used : Slice place.Place) (level : U8) :
   rw [← groupInv_map hg]
   exact List.Perm.map _ h2
 
+/-- A chosen id's place: the first with that id, or (unknown id) a disk of its own in a region,
+home and box of its own. -/
+def placeOf (places : List place.Place) (c : U64) : place.Place :=
+  (lookup places c).getD
+    { id := c, region := ⟨BitVec.ofNat _ (U64.max - c.val)⟩, home := ⟨BitVec.ofNat _ (U64.max - c.val)⟩,
+      box_id := ⟨BitVec.ofNat _ (U64.max - c.val)⟩, free := 0#u64, up := false }
+
+@[step]
+theorem place.spread_loop_spec (places : Slice place.Place) (chosen : Slice U64)
+    (used : alloc.vec.Vec place.Place) (i : Usize) (hi : i.val ≤ chosen.length)
+    (hcap : used.length + (chosen.length - i.val) ≤ Usize.max) :
+    place.spread_loop places chosen used i ⦃ r =>
+      r.val = used.val ++ (chosen.val.drop i.val).map (placeOf places.val) ⦄ := by
+  unfold place.spread_loop
+  simp only []
+  split
+  · step as ⟨ c, hc ⟩
+    have hd : chosen.val.drop i.val = c :: chosen.val.drop (i.val + 1) := by
+      rw [hc]; exact List.drop_eq_getElem_cons (by scalar_tac)
+    step as ⟨ o, ho ⟩
+    simp only [List.drop_zero] at ho
+    have hpush : used.length < Usize.max := by scalar_tac
+    have hmx : (core.num.U64.MAX).val = U64.max := by
+      simp [core.num.U64.MAX]; simp [U64.rMax, U64.max, U64.numBits]
+    cases o with
+    | none =>
+      simp only [] at ho
+      step as ⟨ a, ha ⟩
+      step as ⟨ b, hb ⟩
+      step as ⟨ d, hd' ⟩
+      step as ⟨ u1, hu1 ⟩
+      step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      · simp [alloc.vec.Vec.length, hu1] at *; scalar_tac
+      rw [hr, hu1, hi3, hd]
+      simp only [List.map_cons, List.append_assoc, List.singleton_append]
+      congr 2
+      unfold placeOf; rw [ho]; simp only [Option.getD_none]
+      have hcv : c.val ≤ U64.max := by scalar_tac
+      have hrm : U64.rMax = U64.max := by simp [U64.rMax, U64.max, U64.numBits]
+      congr 1 <;> apply UScalar.eq_of_val_eq <;>
+        simp only [ha, hb, hd', hrm, UScalar.val, BitVec.toNat_ofNat, UScalarTy.U64_numBits_eq] <;>
+        (rw [Nat.mod_eq_of_lt] <;> first
+          | exact ha.trans (by rw [hrm]; rfl) | exact hb.trans (by rw [hrm]; rfl) | exact hd'.trans (by rw [hrm]; rfl)
+          | (have : U64.max < 2 ^ 64 := by simp [U64.max, U64.numBits]
+             omega))
+    | some j =>
+      simp only [] at ho
+      obtain ⟨hj, hlk⟩ := ho
+      step as ⟨ p, hp ⟩
+      step as ⟨ u1, hu1 ⟩
+      step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      · simp [alloc.vec.Vec.length, hu1] at *; scalar_tac
+      rw [hr, hu1, hi3, hd]
+      simp [placeOf, hlk, hp]
+  · rw [WP.spec_ok]
+    have : chosen.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by chosen.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- `sz` is the group sizes of `U` at `level`: one count per distinct domain, largest first. -/
+def Groups (U : List place.Place) (level : ℕ) (sz : List U64) : Prop :=
+  sz.Pairwise (fun a b => b.val ≤ a.val) ∧
+  ∃ ks : List U64, ks.Nodup ∧ (∀ k, k ∈ ks ↔ k ∈ U.map (lkey level)) ∧
+    (sz.map (·.val)).Perm (ks.map (fun k => (U.map (lkey level)).count k))
+
+/-- `f` is the survivable count for sizes `sz` and `m` parity pieces. -/
+def Surv (sz : List U64) (m : U64) (f : ℕ) : Prop :=
+  f ≤ sz.length ∧ sumV (sz.take f) ≤ m.val ∧ (∀ h : f < sz.length, m.val < sumV (sz.take f) + sz[f].val)
+
+theorem cast_len_u64 (n : Usize) : (UScalar.cast .U64 n).val = n.val := by
+  have := Usize.bounds_eq
+  rw [UScalar.cast_val_mod_pow_of_inBounds_eq] <;> scalar_tac
+
+/-- `spread`: with `U` the chosen ids' places (unknown ids as lone disks), each level's count is
+the number of distinct domains holding a piece and each level's failures is how many of them can
+be lost (largest first) while losing at most `m` pieces. -/
+theorem place.spread_spec (places : Slice place.Place) (chosen : Slice U64) (m : U64) :
+    place.spread places chosen m ⦃ r => r.pieces.val = chosen.length ∧
+      let U := chosen.val.map (placeOf places.val)
+      (∃ sz, Groups U 0 sz ∧ r.regions.val = sz.length ∧ Surv sz m r.region_failures.val) ∧
+      (∃ sz, Groups U 1 sz ∧ r.homes.val = sz.length ∧ Surv sz m r.home_failures.val) ∧
+      (∃ sz, Groups U 2 sz ∧ r.boxes.val = sz.length ∧ Surv sz m r.box_failures.val) ∧
+      (∃ sz, Groups U 3 sz ∧ r.disks.val = sz.length ∧ Surv sz m r.disk_failures.val) ⦄ := by
+  unfold place.spread
+  step as ⟨ used, hu ⟩
+  simp only [List.drop_zero] at hu
+  have hU : used.val = chosen.val.map (placeOf places.val) := by rw [hu]; simp
+  step with place.group_sizes_spec as ⟨ g0, a0, k0, n0, m0, p0 ⟩
+  step with place.group_sizes_spec as ⟨ g1, a1, k1, n1, m1, p1 ⟩
+  step with place.group_sizes_spec as ⟨ g2, a2, k2, n2, m2, p2 ⟩
+  step with place.group_sizes_spec as ⟨ g3, a3, k3, n3, m3, p3 ⟩
+  simp only [lift, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
+  step with place.survivable_spec as ⟨ f0, c0, d0, h0 ⟩
+  step with place.survivable_spec as ⟨ f1, c1, d1, h1 ⟩
+  step with place.survivable_spec as ⟨ f2, c2, d2, h2 ⟩
+  step with place.survivable_spec as ⟨ f3, c3, d3, h3 ⟩
+  try rw [WP.spec_ok]
+  have e0 : place.LEVEL_REGION.val = 0 := by unfold place.LEVEL_REGION; rfl
+  have e1 : place.LEVEL_HOME.val = 1 := by unfold place.LEVEL_HOME; rfl
+  have e2 : place.LEVEL_BOX.val = 2 := by unfold place.LEVEL_BOX; rfl
+  have e3 : place.LEVEL_DISK.val = 3 := by unfold place.LEVEL_DISK; rfl
+  simp only [e0, e1, e2, e3, alloc.vec.Vec.deref, Slice.length, Slice.from_val, hU, cast_len_u64] at *
+  refine ⟨by simp [Slice.len, Slice.length], ⟨g0.val, ⟨a0, k0, n0, m0, p0⟩, by simp, c0, d0, h0⟩,
+    ⟨g1.val, ⟨a1, k1, n1, m1, p1⟩, by simp, c1, d1, h1⟩, ⟨g2.val, ⟨a2, k2, n2, m2, p2⟩, by simp, c2, d2, h2⟩,
+    ⟨g3.val, ⟨a3, k3, n3, m3, p3⟩, by simp, c3, d3, h3⟩⟩
+
 end StorageCore
