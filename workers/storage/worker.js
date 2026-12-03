@@ -642,47 +642,69 @@ export class Storage {
     return openAnswer(new Uint8Array(await answer.arrayBuffer()), unhex(boxKey), id);
   }
 
-  // Ask a random box for a random stripe record it holds, then a random holder
-  // of a random piece of it for a random block. The holder does not choose:
-  // only a box holding the bytes passes. A box that cannot be reached is not
-  // counted (the alerts service reports silence).
+  // A check never trusts a holder list: half the time it picks a rebuild this
+  // service committed (the receipt names the box), otherwise a record a box
+  // serves, which it keeps only while it holds pieces of that stripe. The box
+  // must then prove every piece it says it has, and have at least one.
   async checkOne(known, places, pick) {
+    if (pick(2) === 0) {
+      const r = await this.checkCommitted(places, pick);
+      if (r) return r;
+    }
+    return this.checkServed(known, pick);
+  }
+
+  async record(box, name) {
+    const rec = await this.ask(box, OP.get, name);
+    if (rec.status !== 0) return null;
+    try {
+      const st = decodeStripe(rec.body);
+      return (await stripeValid(st, this.env.OWNER)) ? st : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async spot(box, name, st, piece, pick) {
+    const leaf = pick(blocksIn(st));
+    const a = await this.ask(box, OP.spot, name, piece, leaf);
+    if (a.status === 1) return null;
+    return a.status === 0 && checkSpot(st, piece, leaf, a.body);
+  }
+
+  async checkCommitted(places, pick) {
+    const committed = [...(await this.storage.list({ prefix: 'lease:' }))]
+      .filter(([, e]) => e.gen !== null && places.has(e.target));
+    if (!committed.length) return null;
+    const [key, e] = committed[pick(committed.length)];
+    const l = parseLease(key.slice(6));
+    const box = places.get(e.target);
+    const name = `stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
+    const why = `could not prove it holds piece ${l.piece} of ${name.slice(8, 20)}, rebuilt onto it`;
+    const st = await this.record(box, name);
+    if (!st) return { box, ok: false, why };
+    const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
+    return { box, ok, why: ok ? '' : why };
+  }
+
+  async checkServed(known, pick) {
     const keys = Object.keys(known);
-    const from = keys[pick(keys.length)];
-    const list = await this.ask(from, OP.list, 'stripes/');
+    const box = keys[pick(keys.length)];
+    const list = await this.ask(box, OP.list, 'stripes/');
     if (list.status !== 0) return null;
     const names = decoder.decode(list.body).split('\n').filter(Boolean);
     if (!names.length) return null;
     const name = names[pick(names.length)];
-    const rec = await this.ask(from, OP.get, name);
-    let st;
-    try {
-      st = decodeStripe(rec.body);
-    } catch {
-      return { box: from, ok: false, why: 'served a record that is not one' };
+    const st = await this.record(box, name);
+    if (!st) return { box, ok: false, why: 'served a record the owner did not sign' };
+    let held = 0;
+    for (let piece = 0; piece < st.k + st.m; piece += 1) {
+      const ok = await this.spot(box, name, st, piece, pick);
+      if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${name.slice(8, 20)}` };
+      if (ok) held += 1;
     }
-    if (!(await stripeValid(st, this.env.OWNER))) return { box: from, ok: false, why: 'served a record the owner did not sign' };
-    // Holder lists are unsigned: a box is charged only for what it said
-    // itself (its own record naming its own place) or what this service
-    // committed (a rebuild it signed a receipt for). Otherwise a box could
-    // name an innocent one and get it blamed.
-    const own = String(placeOf(this.env, from));
-    const backed = async (h) => {
-      if (h.place === own) return true;
-      const e = await this.storage.get(`lease:${hex(st.bundle)}.${st.k}-${st.m}.${h.piece}`);
-      return Boolean(e && e.gen !== null && e.target === h.place);
-    };
-    const holders = [];
-    for (const h of st.holders) {
-      if (places.has(h.place) && h.piece < st.k + st.m && (await backed(h))) holders.push(h);
-    }
-    if (!holders.length) return null;
-    const h = holders[pick(holders.length)];
-    const target = places.get(h.place);
-    const leaf = pick(blocksIn(st));
-    const spot = await this.ask(target, OP.spot, name, h.piece, leaf);
-    const ok = spot.status === 0 && checkSpot(st, h.piece, leaf, spot.body);
-    return { box: target, ok, why: ok ? '' : `could not prove it holds piece ${h.piece} of ${name.slice(8, 20)}` };
+    if (!held) return { box, ok: false, why: `keeps the record of ${name.slice(8, 20)} but none of its pieces` };
+    return { box, ok: true, why: '' };
   }
 
   async checkRound(count) {

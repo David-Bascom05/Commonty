@@ -373,3 +373,41 @@ test('a signed message is taken once, even after the object restarts', async () 
   later(1);
   assert.equal((await call(owner, 'status'))[0], 200);
 });
+
+test('a box is checked on rebuilds committed to it, whatever records it serves', async () => {
+  const { env, mail, call } = service({ BOXES: JSON.stringify({ [boxA.pub]: { name: 'a', place: '100' }, [boxB.pub]: { name: 'b', place: '101' } }) });
+  // b rebuilt piece 0 of the fixture's stripe onto a (place 100)
+  const lease = LEASE.replace(/\.1$/, '.0');
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: '100', seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
+  // a lists no records at all, and its block for piece 0 is wrong
+  fakeBox(env, boxA, (op, name, piece, leaf) => {
+    if (op === OP.list) return [0, new Uint8Array(0)];
+    if (op === OP.spot) {
+      const body = unhex(fixture.stripe.spots[leaf]);
+      body[12] ^= 0xff;
+      return [0, body];
+    }
+    return honest(op, name, piece, leaf);
+  });
+  fakeBox(env, boxB, () => [0, new Uint8Array(0)]);
+  // half the checks look at committed rebuilds: ask until one has
+  let onA = [];
+  let results = [];
+  for (let i = 0; i < 50 && !onA.length; i += 1) {
+    later(1);
+    [, results] = await call(owner, 'check', { count: 4 });
+    onA = results.filter((r) => r.box === boxA.pub);
+  }
+  assert.ok(onA.length > 0 && onA.every((r) => !r.ok), JSON.stringify(results));
+  assert.ok(onA[0].why.includes('rebuilt onto it'));
+  assert.equal(mail.filter((m) => m.subject.includes('a failed a storage check')).length, 1);
+});
+
+test('a box serving a record must prove each piece it answers for, and at least one', async () => {
+  const { env, call } = service({ BOXES: JSON.stringify({ [boxA.pub]: { name: 'a', place: '100' } }) });
+  // it keeps the record but says it has none of the pieces
+  fakeBox(env, boxA, (op, name, piece, leaf) => (op === OP.spot ? [1, new Uint8Array(0)] : honest(op, name, piece, leaf)));
+  const [, results] = await call(owner, 'check', { count: 3 });
+  assert.ok(results.length && results.every((r) => !r.ok && r.why.includes('none of its pieces')), JSON.stringify(results));
+});
