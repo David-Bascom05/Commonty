@@ -51,10 +51,12 @@ function service() {
     return [answer.status, await answer.text()];
   };
   let orders = 0;
+  let last;
   const signed = (path, order, key = admin, namespace) => {
     orders += 1;
     const message = JSON.stringify({ at: now() - 100 + orders, ...order });
-    return post(path, { message, signature: key.sign(message, namespace) });
+    last = { message, signature: key.sign(message, namespace) };
+    return post(path, last);
   };
   return {
     env,
@@ -62,6 +64,7 @@ function service() {
     post,
     publish: (boxes, key, namespace) => signed('/api/boxes', { boxes }, key, namespace),
     order: (action) => signed('/api/admin', { action }),
+    again: () => post('/api/admin', last),
     report(name, key, checks, at = (later(1), now())) {
       const report = JSON.stringify(checks);
       const hex = createHash('sha256').update(report).digest('hex');
@@ -162,6 +165,10 @@ test('the weekly mail says how every box is', async () => {
   await s.report('home', key, sick);
   assert.equal((await s.order('weekly'))[0], 200);
   assert.match(s.mail.at(-1).subject, /1 to look at/);
+  // the same signed order, recorded and sent again, mails nothing
+  const sent = s.mail.length;
+  assert.equal((await s.again())[0], 409);
+  assert.equal(s.mail.length, sent);
   const [status, body] = await s.order('status');
   assert.equal(status, 200);
   assert.deepEqual(JSON.parse(body)[0].open, { disks: 'a pool is not healthy' });

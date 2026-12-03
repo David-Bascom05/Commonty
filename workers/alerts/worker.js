@@ -244,6 +244,9 @@ export class Fleet {
   async admin(body) {
     const [order, refused] = await this.signed(body);
     if (refused) return refused;
+    // a recorded order is never carried out twice, nor an older one
+    if (order.at <= ((await this.storage.get('order')) ?? 0)) return text(409, 'that order was already carried out');
+    await this.storage.put('order', order.at);
     if (order.action === 'status') return text(200, JSON.stringify(await this.statuses()));
     if (order.action !== 'weekly') return text(400, 'no such action');
     await this.weekly();
