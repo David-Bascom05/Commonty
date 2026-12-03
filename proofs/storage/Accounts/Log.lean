@@ -34,6 +34,7 @@ namespace Accounts.Log
 def maxOld : ℕ := 5
 def maxOpen : ℕ := 5
 def gap : ℕ := 30 * 24 * 60 * 60
+def day : ℕ := 24 * 60 * 60
 
 inductive Action (Key : Type) where
   | claim (n : List ℕ)
@@ -43,6 +44,8 @@ inductive Action (Key : Type) where
   | propose (k : Key)
   | approve (k : Key)
   | decline (k : Key)
+  /-- the signer's account signed in: what organisations count as active -/
+  | heartbeat
   deriving DecidableEq
 
 structure Msg (Key : Type) where
@@ -61,6 +64,8 @@ structure Account (Key : Type) where
   old : List (List ℕ)
   admin : Bool
   renamedAt : ℕ
+  /-- log time of the claim or the latest heartbeat -/
+  seen : ℕ
 
 def Account.Holds {Key : Type} (a : Account Key) (n : List ℕ) : Prop := n = a.name ∨ n ∈ a.old
 
@@ -102,6 +107,7 @@ def ActionOK (s : State Key) (m : Msg Key) : Action Key → Prop
   | .approve k => m.signer = s.owner ∧ (∃ a ∈ s.accounts, a.key = k ∧ a.admin = false) ∧
       k ∈ s.proposed
   | .decline k => IsAdmin s m.signer ∧ ∃ r ∈ s.requests, r.2 = k
+  | .heartbeat => ∃ a ∈ s.accounts, a.key = m.signer ∧ a.seen + day ≤ m.time
 
 /-- `log::check`: fresh sequence number, time not going back, then the action's rules. -/
 def Allowed (s : State Key) (m : Msg Key) : Prop :=
@@ -113,9 +119,13 @@ def renameAcc (k : Key) (n : List ℕ) (t : ℕ) (a : Account Key) : Account Key
 def approveAcc (k : Key) (a : Account Key) : Account Key :=
   if a.key = k then { a with admin := true } else a
 
+def seeAcc (k : Key) (t : ℕ) (a : Account Key) : Account Key :=
+  if a.key = k then { a with seen := t } else a
+
 def accountsAfter (s : State Key) (m : Msg Key) : List (Account Key) :=
   match m.action with
-  | .claim n => s.accounts ++ [⟨m.signer, n, [], decide (m.signer = s.owner), 0⟩]
+  | .claim n => s.accounts ++ [⟨m.signer, n, [], decide (m.signer = s.owner), 0, m.time⟩]
+  | .heartbeat => s.accounts.map (seeAcc m.signer m.time)
   | .rename n => s.accounts.map (renameAcc m.signer n m.time)
   | .approve k => s.accounts.map (approveAcc k)
   | _ => s.accounts
@@ -206,6 +216,13 @@ theorem renameAcc_holds {k : Key} {n x : List ℕ} {t : ℕ} {a : Account Key}
 theorem approveAcc_holds {k : Key} {x : List ℕ} {a : Account Key} :
     (approveAcc k a).Holds x ↔ a.Holds x := by
   unfold approveAcc; split <;> rfl
+
+theorem seeAcc_key (k : Key) (t : ℕ) (a : Account Key) : (seeAcc k t a).key = a.key := by
+  unfold seeAcc; split <;> rfl
+
+theorem seeAcc_holds {k : Key} {t : ℕ} {x : List ℕ} {a : Account Key} :
+    (seeAcc k t a).Holds x ↔ a.Holds x := by
+  unfold seeAcc; split <;> rfl
 
 /-- Distinct keys make an account the only one with its key. -/
 theorem key_unique {l : List (Account Key)} {R : Account Key → Account Key → Prop}
@@ -307,6 +324,18 @@ theorem accountsAfter_inv {s : State Key} {m : Msg Key} (hi : Inv s) (h : Allowe
   | request k => (try dsimp only at *); exact ⟨hp, hv⟩
   | propose k => (try dsimp only at *); exact ⟨hp, hv⟩
   | decline k => (try dsimp only at *); exact ⟨hp, hv⟩
+  | heartbeat =>
+    try dsimp only at *
+    refine ⟨?_, ?_⟩
+    · rw [List.pairwise_map]
+      refine hp.imp fun {a b} ⟨hk, hab⟩ => ⟨by rwa [seeAcc_key, seeAcc_key],
+        fun x hx hy => hab x (seeAcc_holds.1 hx) (seeAcc_holds.1 hy)⟩
+    · intro a' ha'
+      obtain ⟨a, hA, rfl⟩ := List.mem_map.1 ha'
+      refine ⟨fun x hx => (hv a hA).1 x (seeAcc_holds.1 hx), ?_⟩
+      unfold seeAcc; split
+      · exact (hv a hA).2
+      · exact (hv a hA).2
 
 theorem requestsAfter_inv {s : State Key} {m : Msg Key} (hi : Inv s) (h : Allowed s m) (k : Key) :
     ((requestsAfter s m).filter fun r => r.1 = k).length ≤ maxOpen := by
@@ -328,6 +357,7 @@ theorem requestsAfter_inv {s : State Key} {m : Msg Key} (hi : Inv s) (h : Allowe
     · simp [hk]; exact hr
   | claim n => (try dsimp only at *); exact hr
   | rename n => (try dsimp only at *); exact hr
+  | heartbeat => (try dsimp only at *); exact hr
   | propose j => (try dsimp only at *); exact hr
   | approve j => (try dsimp only at *); exact hr
 
@@ -410,6 +440,11 @@ theorem step_holds {s : State Key} {m : Msg Key} {a' : Account Key}
     | request k => (try dsimp only at *); rw [hm] at ha; exact Or.inl ⟨a', ha, rfl, hn⟩
     | propose k => (try dsimp only at *); rw [hm] at ha; exact Or.inl ⟨a', ha, rfl, hn⟩
     | decline k => (try dsimp only at *); rw [hm] at ha; exact Or.inl ⟨a', ha, rfl, hn⟩
+    | heartbeat =>
+      try dsimp only at *
+      rw [hm] at ha
+      obtain ⟨a, hA, rfl⟩ := List.mem_map.1 ha
+      exact Or.inl ⟨a, hA, (seeAcc_key _ _ _).symm, seeAcc_holds.1 hn⟩
   · exact Or.inl ⟨a', ha, rfl, hn⟩
 
 theorem mem_applied_cons {s : State Key} {m m' : Msg Key} {ms : List (Msg Key)}
@@ -490,6 +525,10 @@ theorem step_frame {s : State Key} {m : Msg Key} {a : Account Key}
     | request k => (try dsimp only at *); exact ⟨a, ha, rfl, rfl, rfl, Or.inl rfl⟩
     | propose k => (try dsimp only at *); exact ⟨a, ha, rfl, rfl, rfl, Or.inl rfl⟩
     | decline k => (try dsimp only at *); exact ⟨a, ha, rfl, rfl, rfl, Or.inl rfl⟩
+    | heartbeat =>
+      try dsimp only at *
+      refine ⟨seeAcc m.signer m.time a, List.mem_map_of_mem ha, seeAcc_key _ _ _, ?_⟩
+      unfold seeAcc; split <;> exact ⟨rfl, rfl, Or.inl rfl⟩
   · exact ⟨a, ha, rfl, rfl, rfl, Or.inl rfl⟩
 
 /-- Item 3 over a whole run: an account none of whose signed messages was applied ends with
@@ -557,6 +596,12 @@ theorem step_admin {s : State Key} {m : Msg Key} {a' : Account Key}
     | request k => (try dsimp only at *); rw [hm] at ha; exact Or.inl ⟨a', ha, rfl, hadm⟩
     | propose k => (try dsimp only at *); rw [hm] at ha; exact Or.inl ⟨a', ha, rfl, hadm⟩
     | decline k => (try dsimp only at *); rw [hm] at ha; exact Or.inl ⟨a', ha, rfl, hadm⟩
+    | heartbeat =>
+      try dsimp only at *
+      rw [hm] at ha
+      obtain ⟨a, hA, rfl⟩ := List.mem_map.1 ha
+      refine Or.inl ⟨a, hA, (seeAcc_key _ _ _).symm, ?_⟩
+      unfold seeAcc at hadm; split at hadm <;> exact hadm
   · exact Or.inl ⟨a', ha, rfl, hadm⟩
 
 /-- Only the fleet's owner makes admins: from the empty log, an admin account is the owner's
@@ -624,5 +669,43 @@ theorem applied_once (s : State Key) (ms : List (Msg Key)) :
   refine (applied_increasing s ms).imp fun {m m'} h heq => ?_
   simp only [Msg.signed, Prod.mk.injEq] at heq
   exact lt_irrefl _ (heq.2.1 ▸ h heq.1)
+
+
+/-! ## Heartbeats: what "active" rests on -/
+
+/-- An account's last-seen time moves only by a heartbeat its own key signed, to that
+message's time, at least a day after the one before; so the log holds at most one heartbeat
+a day per account, and nobody else can make an account look active. -/
+theorem heartbeat_signed {s : State Key} (hi : Inv s) {m : Msg Key} {a : Account Key}
+    (ha : a ∈ s.accounts) :
+    ∃ a' ∈ (step s m).accounts, a'.key = a.key ∧
+      (a'.seen = a.seen ∨ (Allowed s m ∧ m.action = .heartbeat ∧ m.signer = a.key ∧
+        a'.seen = m.time ∧ a.seen + day ≤ m.time)) := by
+  rw [step_accounts]
+  split
+  · rename_i h
+    unfold accountsAfter
+    cases hm : m.action with
+    | claim x => exact ⟨a, List.mem_append_left _ ha, rfl, Or.inl rfl⟩
+    | rename x =>
+      refine ⟨renameAcc m.signer x m.time a, List.mem_map_of_mem ha, renameAcc_key _ _ _ _, ?_⟩
+      unfold renameAcc; split <;> exact Or.inl rfl
+    | approve k =>
+      refine ⟨approveAcc k a, List.mem_map_of_mem ha, approveAcc_key _ _, ?_⟩
+      unfold approveAcc; split <;> exact Or.inl rfl
+    | heartbeat =>
+      refine ⟨seeAcc m.signer m.time a, List.mem_map_of_mem ha, seeAcc_key _ _ _, ?_⟩
+      unfold seeAcc; split
+      · rename_i hak
+        have h3 := h.2.2; rw [hm] at h3
+        obtain ⟨b, hb, hbk, hday⟩ := h3
+        have := key_unique hi.1 hb ha (hbk.trans hak.symm); subst this
+        exact Or.inr ⟨h, rfl, hak.symm, rfl, hday⟩
+      · exact Or.inl rfl
+    | invite k => exact ⟨a, ha, rfl, Or.inl rfl⟩
+    | request k => exact ⟨a, ha, rfl, Or.inl rfl⟩
+    | propose k => exact ⟨a, ha, rfl, Or.inl rfl⟩
+    | decline k => exact ⟨a, ha, rfl, Or.inl rfl⟩
+  · exact ⟨a, ha, rfl, Or.inl rfl⟩
 
 end Accounts.Log

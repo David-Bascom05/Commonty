@@ -173,8 +173,9 @@ theorem org.work_spec :
     org.work ⦃ s => s = ⟨.Owners, .Stay, .OwnersAndAdmins⟩ ⦄ := by
   unfold org.work; simp
 
-theorem org.new_org_spec (k : Key) (st : org.Settings) :
-    org.new_org k st ⦃ o => o.members.val = [⟨k, .Owner⟩] ∧ o.epoch.val = 0 ∧ o.settings = st ⦄ := by
+theorem org.new_org_spec (k : Key) (st : org.Settings) (now : U64) :
+    org.new_org k st now ⦃ o => o.members.val = [⟨k, .Owner, now⟩] ∧ o.epoch.val = 0 ∧
+      o.settings = st ⦄ := by
   unfold org.new_org
   step as ⟨ v, hv ⟩
   simp_all
@@ -388,61 +389,81 @@ theorem org.keys_for_spec (o : org.Org) (k : Key) :
     obtain ⟨m, hm, hk⟩ := hn
     exact ⟨⟨m, hm, hk⟩, fun h => h m hm hk⟩
 
-/-- What an accepted request does, per request. -/
-def OkClause (o : org.Org) (actor : Key) (op : org.Op) (o' : org.Org) : Prop :=
+/-! ## Ranks and who may assign a role -/
+
+def rankN : org.Role → ℕ
+  | .Owner => 3
+  | .Admin => 2
+  | .Member => 1
+  | .Guest => 0
+
+@[step]
+theorem org.rank_spec (r : org.Role) : org.rank r ⦃ x => x.val = rankN r ⦄ := by
+  unfold org.rank; cases r <;> simp [rankN]
+
+/-- `may_assign`: only an owner gives or takes the owner role; nobody raises their own. -/
+def mayAssignB (actor current new : org.Role) (itself : Bool) : Bool :=
+  !(roleOwner new && !roleOwner actor) && !(roleOwner current && !roleOwner actor) &&
+    !(itself && decide (rankN current < rankN new))
+
+@[step]
+theorem org.may_assign_spec (actor current new : org.Role) (itself : Bool) :
+    org.may_assign actor current new itself ⦃ b => b = mayAssignB actor current new itself ⦄ := by
+  unfold org.may_assign mayAssignB
+  cases actor <;> cases current <;> cases new <;> cases itself <;>
+    simp [org.is_owner, org.rank, roleOwner, rankN]
+
+/-! ## `act` -/
+
+/-- `a` is the actor's own entry: the first with its key. -/
+def ActorAt (o : org.Org) (actor : Key) (a : ℕ) : Prop :=
+  ∃ h : a < o.members.val.length, o.members.val[a].key = actor ∧
+    ∀ j (hj : j < a), (o.members.val[j]'(by omega)).key ≠ actor
+
+/-- What an accepted request does, per request; `ar` is the actor's role. -/
+def OkClause (o : org.Org) (actor : Key) (ar : org.Role) (op : org.Op) (now : U64)
+    (o' : org.Org) : Prop :=
   match op with
   | .Write => o' = o
   | .Delete => o' = o
-  | .Add k r => (∀ m ∈ o.members.val, m.key ≠ k) ∧
-      o'.members.val = o.members.val ++ [(⟨k, r⟩ : org.Member)] ∧ o'.epoch = o.epoch ∧
+  | .Add k r => (∀ m ∈ o.members.val, m.key ≠ k) ∧ (r = .Owner → ar = .Owner) ∧
+      o'.members.val = o.members.val ++ [(⟨k, r, now⟩ : org.Member)] ∧ o'.epoch = o.epoch ∧
       o'.settings = o.settings
-  | .SetRole _ _ => o'.members.val.map (fun m : org.Member => m.key) =
-      o.members.val.map (fun m : org.Member => m.key) ∧ o'.epoch = o.epoch ∧ o'.settings = o.settings
-  | .Remove k => o'.members.val = o.members.val.filter (keep k) ∧
-      o'.epoch.val = o.epoch.val + 1 ∧ o'.settings = o.settings
-  | .Leave => o'.members.val = o.members.val.filter (keep actor) ∧
+  | .SetRole k r => ∃ t, FirstMember o.members.val k (some t) ∧
+      ∃ ht : t.val < o.members.val.length,
+        mayAssignB ar o.members.val[t.val].role r (decide (k = actor)) = true ∧
+        (r ≠ .Owner → ¬ (roleOwner o.members.val[t.val].role = true ∧
+          ownerCount o.members.val ≤ 1)) ∧
+        ((o'.members.val = o.members.val ∧ rankN o.members.val[t.val].role = rankN r) ∨
+          (o'.members.val = o.members.val.set t.val ⟨o.members.val[t.val].key, r, now⟩)) ∧
+        o'.epoch = o.epoch ∧ o'.settings = o.settings
+  | .Remove k => ∃ t, FirstMember o.members.val k (some t) ∧
+      ∃ ht : t.val < o.members.val.length,
+        (o.members.val[t.val].role = .Owner → ar = .Owner) ∧
+        ¬ (roleOwner o.members.val[t.val].role = true ∧ ownerCount o.members.val ≤ 1) ∧
+        o'.members.val = o.members.val.filter (keep k) ∧
+        o'.epoch.val = o.epoch.val + 1 ∧ o'.settings = o.settings
+  | .Leave => (∀ a (h : ActorAt o actor a), ¬ (roleOwner (o.members.val[a]'h.1).role = true ∧
+        ownerCount o.members.val ≤ 1)) ∧
+      o'.members.val = o.members.val.filter (keep actor) ∧
       o'.epoch.val = o.epoch.val + 1 ∧ o'.settings = o.settings
   | .Configure st => o'.members = o.members ∧ o'.epoch = o.epoch ∧ o'.settings = st
 
 /-- What `act` did. -/
-def ActPost (o : org.Org) (actor : Key) (op : org.Op)
+def ActPost (o : org.Org) (actor : Key) (op : org.Op) (now : U64)
     (p : core.result.Result Unit org.Refused × org.Org) : Prop :=
   -- a refused request changes nothing
   (p.1 ≠ .Ok () → p.2 = o) ∧
   -- only members act
   ((∀ m ∈ o.members.val, m.key ≠ actor) → p.1 = .Err .NotMember) ∧
   -- and only as their role allows
-  (∀ a (h : a < o.members.val.length), o.members.val[a].key = actor →
-    (∀ j (hj : j < a), (o.members.val[j]'(by omega)).key ≠ actor) →
-    mayB o.members.val[a].role op o.settings = false → p.1 = .Err .NotAllowed) ∧
+  (∀ a (h : ActorAt o actor a), mayB (o.members.val[a]'h.1).role op o.settings = false →
+    p.1 = .Err .NotAllowed) ∧
   -- what an accepted request does
-  (p.1 = .Ok () → OkClause o actor op p.2) ∧
+  (p.1 = .Ok () → ∃ a, ∃ h : ActorAt o actor a,
+    OkClause o actor (o.members.val[a]'h.1).role op now p.2) ∧
   -- the epoch counter runs out only at `u64::MAX`
   (p.1 = .Err .Exhausted → U64.max ≤ o.epoch.val)
-
-theorem refuse_post {o : org.Org} {actor : Key} {op : org.Op} (e : org.Refused)
-    (hmem : ¬ ∀ m ∈ o.members.val, m.key ≠ actor)
-    (h3 : ∀ a' (h : a' < o.members.val.length), o.members.val[a'].key = actor →
-      (∀ j (hj : j < a'), (o.members.val[j]'(by omega)).key ≠ actor) →
-      mayB o.members.val[a'].role op o.settings = false → False)
-    (he : e ≠ .Exhausted) : ActPost o actor op (.Err e, o) := by
-  unfold ActPost
-  refine ⟨fun _ => rfl, fun h => absurd h hmem, fun a' h hk hf hf2 => (h3 a' h hk hf hf2).elim,
-    ?_, ?_⟩
-  · simp
-  · simp only [core.result.Result.Err.injEq]; exact fun h => absurd h he
-
-theorem ok_post {o o' : org.Org} {actor : Key} {op : org.Op}
-    (hmem : ¬ ∀ m ∈ o.members.val, m.key ≠ actor)
-    (h3 : ∀ a' (h : a' < o.members.val.length), o.members.val[a'].key = actor →
-      (∀ j (hj : j < a'), (o.members.val[j]'(by omega)).key ≠ actor) →
-      mayB o.members.val[a'].role op o.settings = false → False)
-    (hc : OkClause o actor op o') :
-    ActPost o actor op (.Ok (), o') := by
-  unfold ActPost
-  refine ⟨fun h => absurd rfl h, fun h => absurd h hmem,
-    fun a' h hk hf hf2 => (h3 a' h hk hf hf2).elim, fun _ => hc, ?_⟩
-  simp
 
 theorem first_unique {l : List org.Member} {k : Key} {a b : ℕ} (ha : a < l.length)
     (hb : b < l.length) (hka : l[a].key = k) (hkb : l[b].key = k)
@@ -453,150 +474,505 @@ theorem first_unique {l : List org.Member} {k : Key} {a b : ℕ} (ha : a < l.len
   · exact h
   · exact absurd hkb (hfa b h)
 
+theorem actorAt_unique {o : org.Org} {actor : Key} {a b : ℕ} (ha : ActorAt o actor a)
+    (hb : ActorAt o actor b) : a = b :=
+  first_unique ha.1 hb.1 ha.2.1 hb.2.1 ha.2.2 hb.2.2
+
+theorem exhausted_post {o : org.Org} {actor : Key} {op : org.Op} {now : U64}
+    {a : ℕ} (ha : ActorAt o actor a)
+    (hmay : mayB (o.members.val[a]'ha.1).role op o.settings = true)
+    (he : U64.max ≤ o.epoch.val) : ActPost o actor op now (.Err .Exhausted, o) := by
+  refine ⟨fun _ => rfl, fun h => absurd ha.2.1 (h _ (List.getElem_mem ha.1)), fun b hb hf => ?_,
+    by simp, fun _ => he⟩
+  have := actorAt_unique ha hb; subst this; rw [hmay] at hf; cases hf
+
+theorem refuse_post {o : org.Org} {actor : Key} {op : org.Op} {now : U64} (e : org.Refused)
+    {a : ℕ} (ha : ActorAt o actor a)
+    (hmay : mayB (o.members.val[a]'ha.1).role op o.settings = true)
+    (he : e ≠ .Exhausted) : ActPost o actor op now (.Err e, o) := by
+  refine ⟨fun _ => rfl, fun h => absurd ha.2.1 (h _ (List.getElem_mem ha.1)), fun b hb hf => ?_,
+    by simp, ?_⟩
+  · have := actorAt_unique ha hb; subst this; rw [hmay] at hf; cases hf
+  · simp only [core.result.Result.Err.injEq]; exact fun h => absurd h he
+
+theorem ok_post {o o' : org.Org} {actor : Key} {op : org.Op} {now : U64}
+    {a : ℕ} (ha : ActorAt o actor a)
+    (hmay : mayB (o.members.val[a]'ha.1).role op o.settings = true)
+    (hc : OkClause o actor (o.members.val[a]'ha.1).role op now o') :
+    ActPost o actor op now (.Ok (), o') := by
+  refine ⟨fun h => absurd rfl h, fun h => absurd ha.2.1 (h _ (List.getElem_mem ha.1)),
+    fun b hb hf => ?_, fun _ => ⟨a, ha, hc⟩, by simp⟩
+  have := actorAt_unique ha hb; subst this; rw [hmay] at hf; cases hf
+
 /-- `act` never panics, and does what `ActPost` says. -/
 @[step]
-theorem org.act_spec (o : org.Org) (actor : Key) (op : org.Op)
+theorem org.act_spec (o : org.Org) (actor : Key) (op : org.Op) (now : U64)
     (hlen : o.members.length < Usize.max) :
-    org.act o actor op ⦃ p => ActPost o actor op p ⦄ := by
+    org.act o actor op now ⦃ p => ActPost o actor op now p ⦄ := by
   unfold org.act
   step as ⟨ r, hr ⟩
   simp only [Vec.deref_val] at hr
   split
   · rw [WP.spec_ok]
     have hn : ∀ m ∈ o.members.val, m.key ≠ actor := hr
-    unfold ActPost
-    refine ⟨fun _ => rfl, fun _ => rfl, fun a h hk _ _ => absurd hk (hn _ (List.getElem_mem h)), ?_,
-      ?_⟩ <;> simp
+    refine ⟨fun _ => rfl, fun _ => rfl, fun a h _ => absurd h.2.1 (hn _ (List.getElem_mem h.1)),
+      by simp, by simp⟩
   · rename_i a
     obtain ⟨ha, hka, hfa⟩ := hr
+    have hact : ActorAt o actor a.val := ⟨ha, hka, hfa⟩
     step as ⟨ m, hm ⟩
     step as ⟨ b, hb ⟩
-    have hmem : ¬ ∀ m ∈ o.members.val, m.key ≠ actor :=
-      fun h => h _ (List.getElem_mem ha) hka
-    have hmay : ∀ a' (h : a' < o.members.val.length), o.members.val[a'].key = actor →
-        (∀ j (hj : j < a'), (o.members.val[j]'(by omega)).key ≠ actor) →
-        mayB o.members.val[a'].role op o.settings = b := by
-      intro a' h hk hf
-      have := first_unique h ha hk hka hf hfa
-      subst this; rw [hb, hm]
+    have hmr : (o.members.val[a.val]'ha).role = m.role := by rw [hm]
     split
     · rename_i hbt
-      have h3 : ∀ a' (h : a' < o.members.val.length), o.members.val[a'].key = actor →
-          (∀ j (hj : j < a'), (o.members.val[j]'(by omega)).key ≠ actor) →
-          mayB o.members.val[a'].role op o.settings = false → False := by
-        intro a' h hk hf hf2; rw [hmay a' h hk hf, hbt] at hf2; cases hf2
-      have hsetrole : ∀ (t : Usize) (ht : t.val < o.members.val.length) (r : org.Role),
-          ((o.members.set t { key := o.members.val[t.val].key, role := r }).val.map
-            (fun m : org.Member => m.key)) = o.members.val.map (fun m : org.Member => m.key) := by
-        intro t ht r
-        rw [alloc.vec.Vec.set_val_eq]
-        apply List.ext_getElem (by simp)
-        intro n h1 h2
-        simp only [List.getElem_map, List.getElem_set]
-        split <;> simp_all
+      have hmay : mayB (o.members.val[a.val]'hact.1).role op o.settings = true := by
+        rw [hmr, ← hb]; exact hbt
       split
-      · rw [WP.spec_ok]; exact ok_post hmem h3 (hc := rfl)
+      · rw [WP.spec_ok]; exact ok_post hact hmay rfl
       · rename_i k r
         step as ⟨ r2, hr2 ⟩
         simp only [Vec.deref_val] at hr2
         split
         · simp only [Aeneas.Std.bind_ok, ↓reduceIte]
-          step as ⟨ v, hv ⟩
-          exact ok_post hmem h3 (hc := ⟨hr2, hv, rfl, rfl⟩)
+          step as ⟨ b2, hb2 ⟩
+          split
+          · step as ⟨ b3, hb3 ⟩
+            split
+            · step as ⟨ v, hv ⟩
+              refine ok_post hact hmay ⟨hr2, fun _ => ?_, hv, rfl, rfl⟩
+              have h3 : roleOwner m.role = true := hb3 ▸ ‹b3 = true›
+              rw [hmr]; revert h3; cases m.role <;> simp [roleOwner]
+            · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
+          · step as ⟨ v, hv ⟩
+            refine ok_post hact hmay ⟨hr2, fun hro => ?_, hv, rfl, rfl⟩
+            subst hro; simp_all [roleOwner]
         · simp only [Aeneas.Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-          rw [WP.spec_ok]; exact refuse_post _ hmem h3 (by simp)
+          rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
       · rename_i k r
         step as ⟨ r2, hr2 ⟩
         simp only [Vec.deref_val] at hr2
         split
-        · rw [WP.spec_ok]; exact refuse_post _ hmem h3 (by simp)
+        · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
         · rename_i t
-          obtain ⟨ht, -, -⟩ := hr2
+          have hfm := hr2
+          obtain ⟨ht, hkt, -⟩ := hr2
+          step as ⟨ m1, hm1 ⟩
           step as ⟨ b1, hb1 ⟩
+          step as ⟨ b2, hb2 ⟩
+          have hassign : mayAssignB (o.members.val[a.val]'hact.1).role o.members.val[t.val].role r
+              (decide (k = actor)) = b2 := by
+            rw [hb2, hmr, hm1]; congr 1; cases b1 <;> simp_all
+          have hsame : (o.members.val.set t.val ⟨o.members.val[t.val].key, r, now⟩) =
+              (o.members.set t ⟨m1.key, r, now⟩).val := by
+            rw [alloc.vec.Vec.set_val_eq, hm1]
           split
-          · step as ⟨ m1, back, hm1, hback ⟩
-            refine ok_post hmem h3 (hc := ⟨?_, rfl, rfl⟩)
-            rw [hback, hm1]; exact hsetrole t ht r
-          · step as ⟨ b2, hb2 ⟩
+          · step as ⟨ b3, hb3 ⟩
             split
-            · rw [WP.spec_ok]; exact refuse_post _ hmem h3 (by simp)
-            · step as ⟨ m1, back, hm1, hback ⟩
-              refine ok_post hmem h3 (hc := ⟨?_, rfl, rfl⟩)
-              rw [hback, hm1]; exact hsetrole t ht r
+            · have hlo : r ≠ .Owner → ¬ (roleOwner o.members.val[t.val].role = true ∧
+                  ownerCount o.members.val ≤ 1) := by
+                intro hro; exfalso; apply hro
+                have : roleOwner r = true := hb3 ▸ ‹b3 = true›
+                revert this; cases r <;> simp [roleOwner]
+              step as ⟨ i, hi ⟩
+              step as ⟨ i1, hi1 ⟩
+              split
+              · rename_i hne
+                step as ⟨ m2, back, hm2, hback ⟩
+                subst hback
+                step as ⟨ m3, back1, hm3, hback1 ⟩
+                subst hback1
+                refine ok_post hact hmay ⟨t, hfm, ht, by rw [hassign]; assumption, hlo, Or.inr ?_,
+                  rfl, rfl⟩
+                simp [alloc.vec.Vec.set_val_eq, hm3, hm2]
+              · rename_i heq
+                rw [WP.spec_ok]
+                have e1 : rankN m1.role = rankN r := by rw [← hi, ← hi1]; simpa using heq
+                rw [hm1] at e1
+                exact ok_post hact hmay ⟨t, hfm, ht, by rw [hassign]; assumption, hlo,
+                  Or.inl ⟨rfl, e1⟩, rfl, rfl⟩
+            · step as ⟨ b4, hb4 ⟩
+              simp only [Vec.deref_val] at hb4
+              split
+              · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
+              · have hlo : r ≠ .Owner → ¬ (roleOwner o.members.val[t.val].role = true ∧
+                    ownerCount o.members.val ≤ 1) := by
+                  intro _ h; exact ‹¬ b4 = true› (hb4.2 ⟨by simpa using ht, by simpa using h⟩)
+                step as ⟨ i, hi ⟩
+                step as ⟨ i1, hi1 ⟩
+                split
+                · rename_i hne
+                  step as ⟨ m2, back, hm2, hback ⟩
+                  subst hback
+                  step as ⟨ m3, back1, hm3, hback1 ⟩
+                  subst hback1
+                  refine ok_post hact hmay ⟨t, hfm, ht, by rw [hassign]; assumption, hlo,
+                    Or.inr ?_, rfl, rfl⟩
+                  simp [alloc.vec.Vec.set_val_eq, hm3, hm2]
+                · rename_i heq
+                  rw [WP.spec_ok]
+                  have e1 : rankN m1.role = rankN r := by rw [← hi, ← hi1]; simpa using heq
+                  rw [hm1] at e1
+                  exact ok_post hact hmay ⟨t, hfm, ht, by rw [hassign]; assumption, hlo,
+                    Or.inl ⟨rfl, e1⟩, rfl, rfl⟩
+          · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
       · rename_i k
         step as ⟨ r2, hr2 ⟩
         simp only [Vec.deref_val] at hr2
         split
-        · rw [WP.spec_ok]; exact refuse_post _ hmem h3 (by simp)
-        · step as ⟨ b2, hb2 ⟩
+        · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
+        · rename_i t
+          have hfm := hr2
+          obtain ⟨ht, hkt, -⟩ := hr2
+          step as ⟨ m1, hm1 ⟩
+          step as ⟨ b1, hb1 ⟩
+          have finish : ∀ (cond : (o.members.val[t.val]'ht).role = .Owner →
+              (o.members.val[a.val]'hact.1).role = .Owner),
+              (do let s2 := alloc.vec.Vec.deref o.members
+                  let b3 ← org.last_owner s2 t
+                  if b3 = true then ok (core.result.Result.Err org.Refused.LastOwner, o)
+                  else org.drop_member o k) ⦃ p => ActPost o actor (.Remove k) now p ⦄ := by
+            intro cond
+            step as ⟨ b3, hb3 ⟩
+            simp only [Vec.deref_val] at hb3
+            split
+            · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
+            · step with org.drop_member_spec as ⟨ q, hq1, hq2 ⟩
+              rcases Nat.lt_or_ge o.epoch.val U64.max with he | he
+              · obtain ⟨hok, h1, h2, h3'⟩ := hq1 he
+                obtain ⟨q1, q2⟩ := q
+                simp only at hok h1 h2 h3'; subst hok
+                exact ok_post hact hmay ⟨t, hfm, ht, cond,
+                  fun h => ‹¬ b3 = true› (hb3.2 ⟨by simpa using ht, by simpa using h⟩), h1, h2, h3'⟩
+              · rw [hq2 he]; exact exhausted_post hact hmay he
           split
-          · rw [WP.spec_ok]; exact refuse_post _ hmem h3 (by simp)
-          · step with org.drop_member_spec as ⟨ q, hq1, hq2 ⟩
-            rcases Nat.lt_or_ge o.epoch.val U64.max with he | he
-            · obtain ⟨hok, h1, h2, h3'⟩ := hq1 he
-              obtain ⟨q1, q2⟩ := q
-              simp only at hok h1 h2 h3'; subst hok
-              exact ok_post hmem h3 (hc := ⟨h1, h2, h3'⟩)
-            · rw [hq2 he]
-              unfold ActPost
-              refine ⟨fun _ => rfl, fun h => absurd h hmem,
-                fun a' h hk hf hf2 => (h3 a' h hk hf hf2).elim, ?_, fun _ => he⟩
-              simp
+          · step as ⟨ b2, hb2 ⟩
+            split
+            · exact finish (fun _ => by
+                rw [hmr]; cases hmo : m.role <;> simp_all [roleOwner])
+            · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
+          · exact finish (fun h => by
+              rw [← hm1] at h; simp [h, roleOwner] at hb1; exact absurd hb1 ‹_›)
       · step as ⟨ b2, hb2 ⟩
+        simp only [Vec.deref_val] at hb2
         split
-        · rw [WP.spec_ok]; exact refuse_post _ hmem h3 (by simp)
+        · rw [WP.spec_ok]; exact refuse_post _ hact hmay (by simp)
         · step with org.drop_member_spec as ⟨ q, hq1, hq2 ⟩
           rcases Nat.lt_or_ge o.epoch.val U64.max with he | he
           · obtain ⟨hok, h1, h2, h3'⟩ := hq1 he
             obtain ⟨q1, q2⟩ := q
             simp only at hok h1 h2 h3'; subst hok
-            exact ok_post hmem h3 (hc := ⟨h1, h2, h3'⟩)
-          · rw [hq2 he]
-            unfold ActPost
-            refine ⟨fun _ => rfl, fun h => absurd h hmem,
-              fun a' h hk hf hf2 => (h3 a' h hk hf hf2).elim, ?_, fun _ => he⟩
-            simp
+            exact ok_post hact hmay ⟨fun b hb h => by
+              have := actorAt_unique hact hb; subst this
+              exact ‹¬ b2 = true› (hb2.2 ⟨by simpa using hact.1, by simpa using h⟩), h1, h2, h3'⟩
+          · rw [hq2 he]; exact exhausted_post hact hmay he
       · rename_i st
-        rw [WP.spec_ok]; exact ok_post hmem h3 (hc := ⟨rfl, rfl, rfl⟩)
-      · rw [WP.spec_ok]; exact ok_post hmem h3 (hc := rfl)
+        rw [WP.spec_ok]; exact ok_post hact hmay ⟨rfl, rfl, rfl⟩
+      · rw [WP.spec_ok]; exact ok_post hact hmay rfl
     · rename_i hbf
       rw [WP.spec_ok]
-      unfold ActPost
-      refine ⟨fun _ => rfl, fun h => absurd h hmem, fun _ _ _ _ _ => rfl, ?_, ?_⟩ <;> simp
+      refine ⟨fun _ => rfl, fun h => absurd hka (h _ (List.getElem_mem ha)), fun _ _ _ => rfl,
+        by simp, by simp⟩
+
+theorem actorAt_of_mem {o : org.Org} {actor : Key} (h : ∃ m ∈ o.members.val, m.key = actor) :
+    ∃ a, ActorAt o actor a := by
+  classical
+  obtain ⟨m, hmem, hk⟩ := h
+  obtain ⟨a, ha, rfl⟩ := List.getElem_of_mem hmem
+  let n := Nat.find (p := fun i => ∃ h : i < o.members.val.length, o.members.val[i].key = actor)
+    ⟨a, ha, hk⟩
+  obtain ⟨hn, hkn⟩ := Nat.find_spec (p := fun i => ∃ h : i < o.members.val.length,
+    o.members.val[i].key = actor) ⟨a, ha, hk⟩
+  refine ⟨_, hn, hkn, fun j hj hkj => ?_⟩
+  exact Nat.find_min (p := fun i => ∃ h : i < o.members.val.length,
+    o.members.val[i].key = actor) ⟨a, ha, hk⟩ hj ⟨by omega, hkj⟩
 
 /-- Item 8: a request from a guest, other than leaving, is refused and changes nothing
 (as from anyone who is not a member). -/
-theorem org.act_guest (o : org.Org) (actor : Key) (op : org.Op)
+theorem org.act_guest (o : org.Org) (actor : Key) (op : org.Op) (now : U64)
     (hlen : o.members.length < Usize.max)
     (hg : ∀ m ∈ o.members.val, m.key = actor → m.role = .Guest) (hop : op ≠ .Leave) :
-    org.act o actor op ⦃ p => p.1 ≠ .Ok () ∧ p.2 = o ⦄ := by
-  apply WP.spec_mono (org.act_spec o actor op hlen)
+    org.act o actor op now ⦃ p => p.1 ≠ .Ok () ∧ p.2 = o ⦄ := by
+  apply WP.spec_mono (org.act_spec o actor op now hlen)
   rintro ⟨r, o'⟩ ⟨h1, h2, h3, -, -⟩
   by_cases hm : ∀ m ∈ o.members.val, m.key ≠ actor
   · have := h2 hm; simp only at this; subst this
     exact ⟨by simp, h1 (by simp)⟩
-  · -- the first entry with the actor's key is a guest's
-    simp only [not_forall, not_not] at hm
-    obtain ⟨m, hmem, hk⟩ := hm
-    obtain ⟨a, ha, rfl⟩ := List.getElem_of_mem hmem
-    have : ∃ a, ∃ h : a < o.members.val.length, o.members.val[a].key = actor ∧
-        ∀ j (hj : j < a), (o.members.val[j]'(by omega)).key ≠ actor := by
-      classical
-      let n := Nat.find (p := fun i => ∃ h : i < o.members.val.length, o.members.val[i].key = actor)
-        ⟨a, ha, hk⟩
-      obtain ⟨hn, hkn⟩ := Nat.find_spec (p := fun i => ∃ h : i < o.members.val.length,
-        o.members.val[i].key = actor) ⟨a, ha, hk⟩
-      refine ⟨_, hn, hkn, fun j hj hkj => ?_⟩
-      exact Nat.find_min (p := fun i => ∃ h : i < o.members.val.length,
-        o.members.val[i].key = actor) ⟨a, ha, hk⟩ hj ⟨by omega, hkj⟩
-    obtain ⟨b, hb, hkb, hfb⟩ := this
-    have hrole := hg _ (List.getElem_mem hb) hkb
-    have hmay : mayB o.members.val[b].role op o.settings = false := by
+  · simp only [not_forall, not_not] at hm
+    obtain ⟨b, hb⟩ := actorAt_of_mem (by obtain ⟨m, h, k⟩ := hm; exact ⟨m, h, k⟩)
+    have hrole := hg _ (List.getElem_mem hb.1) hb.2.1
+    have hmay : mayB (o.members.val[b]'hb.1).role op o.settings = false := by
       rw [hrole]
       cases h : mayB .Guest op o.settings
       · rfl
       · exact absurd (mayB_guest op o.settings h) hop
-    have := h3 b hb hkb hfb hmay; simp only at this; subst this
+    have := h3 b hb hmay; simp only at this; subst this
     exact ⟨by simp, h1 (by simp)⟩
+
+/-- Only an owner makes an owner, and only an owner demotes or removes one: a request from a
+member whose entries are not owners leaves exactly the same owner entries. Assumes each key is
+listed once (`act` never adds a listed key). -/
+theorem org.act_owners_by_owners (o : org.Org) (actor : Key) (op : org.Op) (now : U64)
+    (hlen : o.members.length < Usize.max) (hnd : (o.members.val.map (·.key)).Nodup)
+    (hno : ∀ m ∈ o.members.val, m.key = actor → m.role ≠ .Owner) :
+    org.act o actor op now ⦃ p => (∀ m ∈ p.2.members.val, m.role = .Owner → m ∈ o.members.val) ∧
+      (∀ m ∈ o.members.val, m.role = .Owner → m ∈ p.2.members.val) ⦄ := by
+  apply WP.spec_mono (org.act_spec o actor op now hlen)
+  rintro ⟨r, o'⟩ ⟨h1, -, -, h4, -⟩
+  dsimp only at h1 h4 ⊢
+  by_cases hok : r = .Ok ()
+  · obtain ⟨a, ha, hc⟩ := h4 hok
+    have har : (o.members.val[a]'ha.1).role ≠ .Owner :=
+      hno _ (List.getElem_mem ha.1) ha.2.1
+    unfold OkClause at hc
+    split at hc
+    · rw [hc]; exact ⟨fun m h _ => h, fun m h _ => h⟩
+    · rw [hc]; exact ⟨fun m h _ => h, fun m h _ => h⟩
+    · obtain ⟨-, hown, hv, -, -⟩ := hc
+      rw [hv]
+      refine ⟨fun m hm hmo => ?_, fun m hm _ => List.mem_append_left _ hm⟩
+      simp only [List.mem_append, List.mem_singleton] at hm
+      rcases hm with hm | rfl
+      · exact hm
+      · exact absurd (hown hmo) har
+    · obtain ⟨t, -, ht, hassign, -, hv, -, -⟩ := hc
+      have hnew : ∀ r' (it : Bool), mayAssignB (o.members.val[a]'ha.1).role
+          o.members.val[t.val].role r' it = true → r' ≠ .Owner ∧ o.members.val[t.val].role ≠ .Owner := by
+        intro r' it h
+        unfold mayAssignB at h
+        constructor <;> intro heq <;> subst_vars <;>
+          cases hrr : (o.members.val[a]'ha.1).role <;> simp_all [roleOwner]
+      obtain ⟨hr1, hr2⟩ := hnew _ _ hassign
+      rcases hv with ⟨hv, -⟩ | hv
+      · rw [hv]; exact ⟨fun m h _ => h, fun m h _ => h⟩
+      · rw [hv]
+        refine ⟨fun m hm hmo => ?_, fun m hm hmo => ?_⟩
+        · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+          simp only [List.getElem_set] at hmo ⊢
+          split at hmo
+          · exact absurd hmo hr1
+          · rename_i hne
+            simp only [List.length_set] at hj
+            rw [if_neg hne]; exact List.getElem_mem hj
+        · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+          have hjt : j ≠ t.val := by rintro rfl; exact hr2 hmo
+          exact List.mem_iff_getElem.2 ⟨j, by simpa using hj, by simp [List.getElem_set, Ne.symm hjt]⟩
+    · obtain ⟨t, hfm, ht, hown, -, hv, -, -⟩ := hc
+      rw [hv]
+      refine ⟨fun m hm _ => List.mem_of_mem_filter hm, fun m hm hmo => ?_⟩
+      refine List.mem_filter.2 ⟨hm, ?_⟩
+      simp only [keep, Bool.not_eq_true', decide_eq_false_iff_not]
+      intro hmk
+      dsimp only [FirstMember] at hfm
+      obtain ⟨_, hkt, -⟩ := hfm
+      have : m = o.members.val[t.val] := by
+        obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+        have := List.inj_on_of_nodup_map hnd (List.getElem_mem hj) (List.getElem_mem ht)
+          (by simp [hmk, hkt])
+        rw [this]
+      subst this
+      exact absurd (hown hmo) har
+    · obtain ⟨-, hv, -, -⟩ := hc
+      rw [hv]
+      refine ⟨fun m hm _ => List.mem_of_mem_filter hm, fun m hm hmo => ?_⟩
+      refine List.mem_filter.2 ⟨hm, ?_⟩
+      simp only [keep, Bool.not_eq_true', decide_eq_false_iff_not]
+      exact fun hmk => hno m hm hmk hmo
+    · obtain ⟨hv, -, -⟩ := hc
+      rw [hv]; exact ⟨fun m h _ => h, fun m h _ => h⟩
+  · rw [h1 hok]; exact ⟨fun m h _ => h, fun m h _ => h⟩
+
+/-- Demoting to guest: from then on the key's entries are a guest's (its writes are refused,
+`org.accepts_write_spec`), and the read-key epoch does not move. -/
+theorem org.act_demote (o : org.Org) (actor k : Key) (now : U64)
+    (hlen : o.members.length < Usize.max) (hnd : (o.members.val.map (·.key)).Nodup) :
+    org.act o actor (.SetRole k .Guest) now ⦃ p => p.1 = .Ok () →
+      (∀ m ∈ p.2.members.val, m.key = k → m.role = .Guest) ∧ p.2.epoch = o.epoch ⦄ := by
+  apply WP.spec_mono (org.act_spec o actor _ now hlen)
+  rintro ⟨r, o'⟩ ⟨-, -, -, h4, -⟩ hok
+  obtain ⟨a, ha, t, hfm, ht, -, -, hv, hep, -⟩ := h4 hok
+  dsimp only [FirstMember] at hfm
+  obtain ⟨_, hkt, -⟩ := hfm
+  dsimp only at hv hep ⊢
+  refine ⟨fun m hm hmk => ?_, hep⟩
+  have key_t : ∀ j (hj : j < o.members.val.length), o.members.val[j].key = k → j = t.val := by
+    intro j hj hk
+    have hj' : j < (o.members.val.map (·.key)).length := by simpa using hj
+    have ht' : t.val < (o.members.val.map (·.key)).length := by simpa using ht
+    exact (List.Nodup.getElem_inj_iff hnd (i := j) (j := t.val) (hi := hj') (hj := ht')).1
+      (by simp [hk, hkt])
+  rcases hv with ⟨hv, h⟩ | hv
+  · rw [hv] at hm
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+    have := key_t j hj hmk; subst this
+    revert h; cases (o.members.val[t.val]'ht).role <;> simp [rankN]
+  · rw [hv] at hm
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+    simp only [List.length_set] at hj
+    by_cases hjt : j = t.val
+    · subst hjt; simp
+    · have : (o.members.val.set t.val ⟨o.members.val[t.val].key, .Guest, now⟩)[j]'(by simpa using hj)
+          = o.members.val[j] := by simp [Ne.symm hjt]
+      rw [this] at hmk
+      exact absurd (key_t j hj hmk) hjt
+
+theorem key_inj {l : List org.Member} (hnd : (l.map (·.key)).Nodup) {m m' : org.Member}
+    (hm : m ∈ l) (hm' : m' ∈ l) (hk : m.key = m'.key) : m = m' :=
+  List.inj_on_of_nodup_map hnd hm hm' hk
+
+theorem mem_set_cases {l : List org.Member} {t : ℕ} {x m : org.Member} (hm : m ∈ l.set t x) :
+    m = x ∨ ∃ j, ∃ hj : j < l.length, j ≠ t ∧ m = l[j] := by
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+  simp only [List.length_set] at hj
+  by_cases hjt : j = t
+  · subst hjt; left; simp
+  · right; exact ⟨j, hj, hjt, by simp [Ne.symm hjt]⟩
+
+theorem mem_set_of_ne {l : List org.Member} {t j : ℕ} (x : org.Member) (hj : j < l.length)
+    (hjt : j ≠ t) : l[j] ∈ l.set t x :=
+  List.mem_iff_getElem.2 ⟨j, by simpa using hj, by simp [Ne.symm hjt]⟩
+
+/-- The last owner stays an owner: no request removes, demotes or makes leave the only owner
+(ownership passes otherwise only by `succeed`). Assumes each key is listed once. -/
+theorem org.act_last_owner_stays (o : org.Org) (actor : Key) (op : org.Op) (now : U64)
+    (hlen : o.members.length < Usize.max) (hnd : (o.members.val.map (·.key)).Nodup)
+    (x : ℕ) (hx : x < o.members.val.length) (hown : o.members.val[x].role = .Owner)
+    (hcount : ownerCount o.members.val ≤ 1) :
+    org.act o actor op now ⦃ p => ∃ m ∈ p.2.members.val, m.key = o.members.val[x].key ∧
+      m.role = .Owner ⦄ := by
+  apply WP.spec_mono (org.act_spec o actor op now hlen)
+  rintro ⟨r, o'⟩ ⟨h1, -, -, h4, -⟩
+  dsimp only at h1 h4 ⊢
+  have last : roleOwner o.members.val[x].role = true ∧ ownerCount o.members.val ≤ 1 :=
+    ⟨by simp [hown, roleOwner], hcount⟩
+  have stay : (∀ m ∈ o.members.val, m ∈ o'.members.val) → ∃ m ∈ o'.members.val,
+      m.key = o.members.val[x].key ∧ m.role = .Owner :=
+    fun h => ⟨_, h _ (List.getElem_mem hx), rfl, hown⟩
+  by_cases hok : r = .Ok ()
+  · obtain ⟨a, ha, hc⟩ := h4 hok
+    unfold OkClause at hc
+    split at hc
+    · exact stay fun m h => by rw [hc]; exact h
+    · exact stay fun m h => by rw [hc]; exact h
+    · obtain ⟨-, -, hv, -, -⟩ := hc
+      exact stay fun m h => by rw [hv]; exact List.mem_append_left _ h
+    · rename_i k r'
+      obtain ⟨t, hfm, ht, -, hlo, hv, -, -⟩ := hc
+      rcases hv with ⟨hv, -⟩ | hv
+      · exact stay fun m h => by rw [hv]; exact h
+      · rw [hv]
+        by_cases hxt : x = t.val
+        · subst hxt
+          have hro : r' = .Owner := by
+            by_contra hne; exact hlo hne last
+          subst hro
+          exact ⟨⟨o.members.val[t.val].key, .Owner, now⟩,
+            List.mem_iff_getElem.2 ⟨t.val, by simpa using ht, by simp⟩, rfl, rfl⟩
+        · exact ⟨_, mem_set_of_ne _ hx hxt, rfl, hown⟩
+    · rename_i k
+      obtain ⟨t, hfm, ht, -, hlo, hv, -, -⟩ := hc
+      dsimp only [FirstMember] at hfm
+      obtain ⟨_, hkt, -⟩ := hfm
+      rw [hv]
+      refine ⟨_, List.mem_filter.2 ⟨List.getElem_mem hx, ?_⟩, rfl, hown⟩
+      simp only [keep, Bool.not_eq_true', decide_eq_false_iff_not]
+      intro hxk
+      have := key_inj hnd (List.getElem_mem hx) (List.getElem_mem ht) (by rw [hxk, hkt])
+      exact hlo (by rw [← this]; exact last)
+    · obtain ⟨hlo, hv, -, -⟩ := hc
+      rw [hv]
+      refine ⟨_, List.mem_filter.2 ⟨List.getElem_mem hx, ?_⟩, rfl, hown⟩
+      simp only [keep, Bool.not_eq_true', decide_eq_false_iff_not]
+      intro hxa
+      have hndl : o.members.val.Nodup := List.Nodup.of_map _ hnd
+      have hact : ActorAt o actor x := ⟨hx, hxa, fun j hj hjk => by
+        have heq : o.members.val[j] = o.members.val[x] :=
+          key_inj hnd (List.getElem_mem _) (List.getElem_mem hx) (by rw [hjk, hxa])
+        have := (List.Nodup.getElem_inj_iff hndl).1 heq
+        omega⟩
+      exact hlo x hact last
+    · obtain ⟨hv, -, -⟩ := hc
+      exact stay fun m h => by rw [hv]; exact h
+  · rw [h1 hok]; exact ⟨_, List.getElem_mem hx, rfl, hown⟩
+
+/-- Nobody raises their own rank: after any request, the actor's entry ranks no higher than
+before. Assumes each key is listed once. -/
+theorem org.act_no_self_raise (o : org.Org) (actor : Key) (op : org.Op) (now : U64)
+    (hlen : o.members.length < Usize.max) (hnd : (o.members.val.map (·.key)).Nodup) :
+    org.act o actor op now ⦃ p => ∀ m' ∈ p.2.members.val, m'.key = actor →
+      ∀ m ∈ o.members.val, m.key = actor → rankN m'.role ≤ rankN m.role ⦄ := by
+  apply WP.spec_mono (org.act_spec o actor op now hlen)
+  rintro ⟨r, o'⟩ ⟨h1, -, -, h4, -⟩
+  dsimp only at h1 h4 ⊢
+  have old : ∀ m' ∈ o.members.val, m'.key = actor → ∀ m ∈ o.members.val, m.key = actor →
+      rankN m'.role ≤ rankN m.role := fun m' hm' hk m hm hk2 => by
+    rw [key_inj hnd hm' hm (hk.trans hk2.symm)]
+  have sub : (∀ m ∈ o'.members.val, m ∈ o.members.val) → ∀ m' ∈ o'.members.val, m'.key = actor →
+      ∀ m ∈ o.members.val, m.key = actor → rankN m'.role ≤ rankN m.role :=
+    fun h m' hm' => old m' (h m' hm')
+  by_cases hok : r = .Ok ()
+  · obtain ⟨a, ha, hc⟩ := h4 hok
+    unfold OkClause at hc
+    split at hc
+    · rw [hc]; exact old
+    · rw [hc]; exact old
+    · obtain ⟨hno, -, hv, -, -⟩ := hc
+      rw [hv]
+      intro m' hm' hk m hm hk2
+      simp only [List.mem_append, List.mem_singleton] at hm'
+      rcases hm' with hm' | rfl
+      · exact old m' hm' hk m hm hk2
+      · exact absurd hk (hno _ (List.getElem_mem ha.1) |> fun h => by
+          intro hk'; apply h; rw [ha.2.1, ← hk'])
+    · rename_i k r'
+      obtain ⟨t, hfm, ht, hassign, -, hv, -, -⟩ := hc
+      dsimp only [FirstMember] at hfm
+      obtain ⟨_, hkt, -⟩ := hfm
+      rcases hv with ⟨hv, -⟩ | hv
+      · rw [hv]; exact old
+      · rw [hv]
+        intro m' hm' hk m hm hk2
+        rcases mem_set_cases hm' with rfl | ⟨j, hj, hjt, rfl⟩
+        · simp only at hk
+          have hka : k = actor := hkt ▸ hk
+          have hmt : m = o.members.val[t.val] :=
+            key_inj hnd hm (List.getElem_mem ht) (by rw [hk2, ← hka, hkt])
+          subst hmt
+          unfold mayAssignB at hassign
+          simp only [hka, decide_true, Bool.true_and, Bool.and_eq_true, Bool.not_eq_true',
+            decide_eq_false_iff_not, not_lt] at hassign
+          simp only
+          exact hassign.2
+        · exact old _ (List.getElem_mem hj) hk m hm hk2
+    · obtain ⟨t, -, ht, -, -, hv, -, -⟩ := hc
+      exact sub fun m h => by rw [hv] at h; exact List.mem_of_mem_filter h
+    · obtain ⟨-, hv, -, -⟩ := hc
+      exact sub fun m h => by rw [hv] at h; exact List.mem_of_mem_filter h
+    · obtain ⟨hv, -, -⟩ := hc
+      rw [hv]; exact old
+  · rw [h1 hok]; exact old
+
+/-- A write is accepted exactly when the signer's own entry is on the writers list (a role
+that writes). -/
+@[step]
+theorem org.accepts_write_spec (o : org.Org) (k : Key) :
+    org.accepts_write o k ⦃ b => b = true ↔ ∃ a, ∃ h : ActorAt o k a,
+      roleWrites (o.members.val[a]'h.1).role = true ⦄ := by
+  unfold org.accepts_write
+  step as ⟨ r, hr ⟩
+  simp only [Vec.deref_val] at hr
+  split
+  · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists]
+    intro a h _
+    exact hr _ (List.getElem_mem h.1) h.2.1
+  · rename_i i
+    obtain ⟨hi, hki, hfi⟩ := hr
+    step as ⟨ m, hm ⟩
+    step as ⟨ b, hb ⟩
+    rw [hb, hm]
+    constructor
+    · intro h; exact ⟨i.val, ⟨hi, hki, hfi⟩, h⟩
+    · rintro ⟨a, ha, hw⟩
+      have := actorAt_unique ha ⟨hi, hki, hfi⟩; subst this
+      exact hw
 
 end AccountsCore

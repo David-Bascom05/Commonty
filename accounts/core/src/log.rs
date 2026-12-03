@@ -18,6 +18,8 @@ pub const MAX_OLD_NAMES: usize = 5;
 pub const MAX_OPEN_REQUESTS: usize = 5;
 // seconds of log time between two renames of one account
 pub const RENAME_GAP: u64 = 30 * 24 * 60 * 60;
+// seconds between two heartbeats of one account: the log grows by at most one a day each
+pub const HEARTBEAT_GAP: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Debug)]
 pub struct Account {
@@ -29,6 +31,8 @@ pub struct Account {
     pub admin: bool,
     // log time of the last rename (meaningful once `old` is not empty)
     pub renamed_at: u64,
+    // log time the account was last seen: its claim or its latest heartbeat
+    pub seen: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +78,8 @@ pub enum Action {
     ApproveAdmin(Key),
     // an admin declines the open requests to invite this key
     DeclineRequest(Key),
+    // the signer's account signed in: what organisations count as active
+    Heartbeat,
 }
 
 #[derive(Clone, Debug)]
@@ -350,6 +356,26 @@ fn check_request(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     Ok(())
 }
 
+fn heartbeat_allowed(a: &Account, at: u64) -> Result<(), Refused> {
+    match a.seen.checked_add(HEARTBEAT_GAP) {
+        Some(t) => {
+            if at < t {
+                return Err(Refused::TooSoon);
+            }
+        }
+        None => return Err(Refused::TooSoon),
+    }
+    Ok(())
+}
+
+fn check_heartbeat(s: &Names, signer: &Key, at: u64) -> Result<(), Refused> {
+    let a = match account_of(&s.accounts, signer) {
+        Some(a) => a,
+        None => return Err(Refused::NoAccount),
+    };
+    heartbeat_allowed(&s.accounts[a], at)
+}
+
 fn check_decline(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     if !is_admin(s, signer) {
         return Err(Refused::NotAdmin);
@@ -410,6 +436,7 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         Action::ProposeAdmin(k) => check_propose(s, &e.signer, k),
         Action::ApproveAdmin(k) => check_approve(s, &e.signer, k),
         Action::DeclineRequest(k) => check_decline(s, &e.signer, k),
+        Action::Heartbeat => check_heartbeat(s, &e.signer, e.at),
     }
 }
 
@@ -434,6 +461,12 @@ fn rename_account(accounts: &mut Vec<Account>, a: usize, n: &Name, at: u64) {
     }
 }
 
+fn mark_seen(accounts: &mut Vec<Account>, a: usize, at: u64) {
+    if a < accounts.len() {
+        accounts[a].seen = at;
+    }
+}
+
 fn make_admin(accounts: &mut Vec<Account>, a: usize) {
     if a < accounts.len() {
         accounts[a].admin = true;
@@ -451,6 +484,7 @@ fn effect(s: &mut Names, e: &Entry) {
                 old: Vec::new(),
                 admin,
                 renamed_at: 0,
+                seen: e.at,
             });
         }
         Action::Rename(n) => match account_of(&s.accounts, &e.signer) {
@@ -472,6 +506,10 @@ fn effect(s: &mut Names, e: &Entry) {
             None => {}
         },
         Action::DeclineRequest(k) => s.requests = without_requests(&s.requests, k),
+        Action::Heartbeat => match account_of(&s.accounts, &e.signer) {
+            Some(a) => mark_seen(&mut s.accounts, a, e.at),
+            None => {}
+        },
     }
 }
 

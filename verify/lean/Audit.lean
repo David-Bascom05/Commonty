@@ -83,3 +83,11 @@ open StorageCore
 #print axioms AccountsCore.usage.charge_shared_spec
 #print axioms AccountsCore.usage.capacity_spec
 #print axioms AccountsCore.usage.stored_spec
+#print axioms AccountsCore.log.check_heartbeat_spec
+#print axioms AccountsCore.org.act_owners_by_owners
+#print axioms AccountsCore.org.act_last_owner_stays
+#print axioms AccountsCore.org.act_no_self_raise
+#print axioms AccountsCore.org.act_demote
+#print axioms AccountsCore.org.accepts_write_spec
+#print axioms AccountsCore.org.successor_correct
+#print axioms AccountsCore.org.succeed_spec

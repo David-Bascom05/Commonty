@@ -22,6 +22,7 @@ pub enum Kind {
     ProposeAdmin,
     ApproveAdmin,
     DeclineRequest,
+    Heartbeat,
 }
 
 impl Kind {
@@ -34,6 +35,7 @@ impl Kind {
             "propose-admin" => Kind::ProposeAdmin,
             "approve-admin" => Kind::ApproveAdmin,
             "decline-request" => Kind::DeclineRequest,
+            "heartbeat" => Kind::Heartbeat,
             _ => return None,
         })
     }
@@ -47,6 +49,7 @@ impl Kind {
             Kind::ProposeAdmin => "propose-admin",
             Kind::ApproveAdmin => "approve-admin",
             Kind::DeclineRequest => "decline-request",
+            Kind::Heartbeat => "heartbeat",
         }
     }
 
@@ -59,6 +62,7 @@ impl Kind {
             Kind::ProposeAdmin => 5,
             Kind::ApproveAdmin => 6,
             Kind::DeclineRequest => 7,
+            Kind::Heartbeat => 8,
         }
     }
 
@@ -71,6 +75,7 @@ impl Kind {
             Action::ProposeAdmin(_) => Kind::ProposeAdmin,
             Action::ApproveAdmin(_) => Kind::ApproveAdmin,
             Action::DeclineRequest(_) => Kind::DeclineRequest,
+            Action::Heartbeat => Kind::Heartbeat,
         }
     }
 
@@ -126,7 +131,12 @@ pub fn to_entry(kind: Kind, s: &Signed, at: u64) -> Result<Parsed, Malformed> {
     let signer = hex32(&s.signer)?;
     let mut signature = [0u8; 64];
     hex::decode_to_slice(&s.signature, &mut signature).map_err(|_| Malformed::Signature)?;
-    let action = if kind.takes_name() {
+    let action = if kind == Kind::Heartbeat {
+        if s.name.is_some() || s.key.is_some() {
+            return Err(Malformed::Action);
+        }
+        Action::Heartbeat
+    } else if kind.takes_name() {
         if s.key.is_some() {
             return Err(Malformed::Action);
         }
@@ -180,6 +190,7 @@ pub fn signed_bytes(owner: &Key, e: &Entry) -> Vec<u8> {
         | Action::ProposeAdmin(k)
         | Action::ApproveAdmin(k)
         | Action::DeclineRequest(k) => b.extend_from_slice(k),
+        Action::Heartbeat => {}
     }
     b
 }
@@ -208,6 +219,7 @@ pub fn request(e: &Entry, signature: &Signature) -> Signed {
         | Action::ProposeAdmin(k)
         | Action::ApproveAdmin(k)
         | Action::DeclineRequest(k) => (None, Some(hex::encode(k))),
+        Action::Heartbeat => (None, None),
     };
     Signed {
         action: Kind::of(&e.action).path().to_string(),

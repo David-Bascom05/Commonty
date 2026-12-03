@@ -82,12 +82,21 @@ def ownerCount (o : Org Key) : ℕ := (o.members.filter fun p => p.2 = .owner).l
 
 def LastOwner (o : Org Key) (k : Key) : Prop := (k, .owner) ∈ o.members ∧ ownerCount o ≤ 1
 
+def rank : Role → ℕ
+  | .owner => 3
+  | .admin => 2
+  | .member => 1
+  | .guest => 0
+
+/-- `org::act`'s checks. Only an owner makes, demotes or removes an owner (and so hands
+ownership over); nobody raises their own role. -/
 def Allowed (o : Org Key) (actor : Key) (op : Op Key) : Prop :=
   ∃ r, (actor, r) ∈ o.members ∧ May r op o.settings ∧
     match op with
-    | .add k _ => ¬ Mem o k
-    | .setRole k r' => Mem o k ∧ (r' ≠ .owner → ¬ LastOwner o k)
-    | .remove k => Mem o k ∧ ¬ LastOwner o k
+    | .add k r' => ¬ Mem o k ∧ (r' = .owner → r = .owner)
+    | .setRole k r' => Mem o k ∧ (r' ≠ .owner → ¬ LastOwner o k) ∧ (r' = .owner → r = .owner) ∧
+        ((k, .owner) ∈ o.members → r = .owner) ∧ (k = actor → rank r' ≤ rank r)
+    | .remove k => Mem o k ∧ ¬ LastOwner o k ∧ ((k, .owner) ∈ o.members → r = .owner)
     | .leave => ¬ LastOwner o actor
     | _ => True
 
@@ -154,7 +163,7 @@ theorem step_inv {o : Org Key} (hi : Inv o) (x : Key × Op Key) : Inv (step o x)
   unfold step
   split
   · rename_i h
-    obtain ⟨-, -, -, hside⟩ := h
+    obtain ⟨_, -, -, hside⟩ := h
     refine ⟨?_, ?_⟩
     · show ((membersAfter o x.1 x.2).map Prod.fst).Nodup
       cases hop : x.2 with
@@ -165,7 +174,7 @@ theorem step_inv {o : Org Key} (hi : Inv o) (x : Key × Op Key) : Inv (step o x)
         simp only [List.disjoint_singleton]
         intro hk
         obtain ⟨p, hp, hpk⟩ := List.mem_map.1 hk
-        exact hside ⟨p.2, by rw [← hpk]; exact hp⟩
+        exact hside.1 ⟨p.2, by rw [← hpk]; exact hp⟩
       | setRole k r =>
         simp only [membersAfter, List.map_map]
         convert hi.1 using 1
@@ -319,5 +328,176 @@ theorem left_cannot_open {o : Org Key} (hi : Inv o) {k : Key} (x : Key × Op Key
   · exact Nat.lt_succ_of_le (hi.2 _ he1)
   · simp only [Prod.mk.injEq] at hqe
     exact absurd ⟨q.2, hqe.1 ▸ hq⟩ (hsx ▸ hk')
+
+
+/-- Only an owner makes an owner: after any step, every owner was one before, or the request
+was signed by an owner. -/
+theorem only_owner_makes_owner {o : Org Key} {a k : Key} {op : Op Key}
+    (h : (k, .owner) ∈ (step o (a, op)).members) :
+    (k, .owner) ∈ o.members ∨ (a, .owner) ∈ o.members := by
+  unfold step at h
+  split at h
+  · rename_i hal
+    obtain ⟨ra, hra, -, hside⟩ := hal
+    change (k, Role.owner) ∈ membersAfter o a op at h
+    cases op with
+    | add j r =>
+      simp only [membersAfter, List.mem_append, List.mem_singleton, Prod.mk.injEq] at h
+      rcases h with h | ⟨-, rfl⟩
+      · exact Or.inl h
+      · exact Or.inr (hside.2 rfl ▸ hra)
+    | setRole j r =>
+      simp only [membersAfter, List.mem_map] at h
+      obtain ⟨q, hq, hqe⟩ := h
+      split at hqe
+      · simp only [Prod.mk.injEq] at hqe
+        obtain ⟨-, rfl⟩ := hqe
+        exact Or.inr (hside.2.2.1 rfl ▸ hra)
+      · exact Or.inl (hqe ▸ hq)
+    | remove j => exact Or.inl (List.mem_of_mem_filter h)
+    | leave => exact Or.inl (List.mem_of_mem_filter h)
+    | write => exact Or.inl h
+    | configure st => exact Or.inl h
+    | delete => exact Or.inl h
+  · exact Or.inl h
+
+/-- A request not signed by an owner leaves every owner an owner: admins (and everyone
+else but owners) can neither demote nor remove one. -/
+theorem admin_cannot_demote_owner {o : Org Key} (hi : Inv o) {a k : Key} {op : Op Key}
+    (hk : (k, .owner) ∈ o.members) (ha : (a, .owner) ∉ o.members) :
+    (k, .owner) ∈ (step o (a, op)).members := by
+  unfold step
+  split
+  · rename_i hal
+    obtain ⟨ra, hra, -, hside⟩ := hal
+    have hra' : ra ≠ .owner := fun h => ha (h ▸ hra)
+    have hka : k ≠ a := by
+      rintro rfl; exact hra' (role_unique hi hra hk)
+    change (k, Role.owner) ∈ membersAfter o a op
+    cases op with
+    | add j r => exact List.mem_append_left _ hk
+    | setRole j r =>
+      simp only [membersAfter, List.mem_map]
+      refine ⟨(k, .owner), hk, ?_⟩
+      split
+      · rename_i hkj
+        subst hkj
+        exact absurd (hside.2.2.2.1 hk) hra'
+      · rfl
+    | remove j =>
+      refine List.mem_filter.2 ⟨hk, ?_⟩
+      simp only [decide_eq_true_eq]
+      rintro rfl
+      exact hra' (hside.2.2 hk)
+    | leave =>
+      exact List.mem_filter.2 ⟨hk, by simpa using hka⟩
+    | write => exact hk
+    | configure st => exact hk
+    | delete => exact hk
+  · exact hk
+
+/-- Nobody raises their own role. -/
+theorem no_self_promotion {o : Org Key} (hi : Inv o) {a : Key} {op : Op Key} {r0 r1 : Role}
+    (h0 : (a, r0) ∈ o.members) (h1 : (a, r1) ∈ (step o (a, op)).members) : rank r1 ≤ rank r0 := by
+  unfold step at h1
+  split at h1
+  · rename_i hal
+    obtain ⟨ra, hra, -, hside⟩ := hal
+    have := role_unique hi hra h0; subst this
+    change (a, r1) ∈ membersAfter o a op at h1
+    cases op with
+    | add j r =>
+      simp only [membersAfter, List.mem_append, List.mem_singleton, Prod.mk.injEq] at h1
+      rcases h1 with h1 | ⟨rfl, rfl⟩
+      · exact le_of_eq (congrArg rank (role_unique hi h1 hra))
+      · exact absurd ⟨ra, hra⟩ hside.1
+    | setRole j r =>
+      simp only [membersAfter, List.mem_map] at h1
+      obtain ⟨q, hq, hqe⟩ := h1
+      split at hqe
+      · simp only [Prod.mk.injEq] at hqe
+        obtain ⟨rfl, rfl⟩ := hqe
+        exact hside.2.2.2.2 rfl
+      · exact le_of_eq (congrArg rank (role_unique hi (hqe ▸ hq) hra))
+    | remove j => exact le_of_eq (congrArg rank (role_unique hi (List.mem_of_mem_filter h1) hra))
+    | leave => exact le_of_eq (congrArg rank (role_unique hi (List.mem_of_mem_filter h1) hra))
+    | write => exact le_of_eq (congrArg rank (role_unique hi h1 hra))
+    | configure st => exact le_of_eq (congrArg rank (role_unique hi h1 hra))
+    | delete => exact le_of_eq (congrArg rank (role_unique hi h1 hra))
+  · exact le_of_eq (congrArg rank (role_unique hi h1 h0))
+
+
+/-! ## Writes and reads: two different things -/
+
+/-- The writers list: members whose role writes. A write signed by a key is accepted exactly
+when the key is on it (`org::accepts_write`); no shared key is involved. -/
+def AcceptsWrite (o : Org Key) (k : Key) : Prop := ∃ r, (k, r) ∈ o.members ∧ r ≠ .guest
+
+/-- Demoting someone to guest takes them off the writers list at once: from the next state on
+their signatures are not accepted as writes. -/
+theorem demoted_cannot_write {o : Org Key} (hi : Inv o) {a k : Key}
+    (h : Allowed o a (.setRole k .guest)) : ¬ AcceptsWrite (step o (a, .setRole k .guest)) k := by
+  rintro ⟨r, hr, hng⟩
+  have hs : step o (a, .setRole k .guest) = effect o a (.setRole k .guest) := by
+    unfold step; rw [if_pos h]
+  rw [hs] at hr
+  change (k, r) ∈ membersAfter o a (.setRole k .guest) at hr
+  simp only [membersAfter, List.mem_map] at hr
+  obtain ⟨q, hq, hqe⟩ := hr
+  split at hqe
+  · simp only [Prod.mk.injEq] at hqe; exact hng hqe.2.symm
+  · rename_i hne; exact hne (by rw [hqe])
+
+/-- Changing a role never moves the read-key epoch: only leaving or being removed does. -/
+theorem role_change_keeps_epoch (o : Org Key) (a k : Key) (r : Role) :
+    (step o (a, .setRole k r)).epoch = o.epoch := by
+  unfold step; split
+  · show epochAfter o (.setRole k r) = o.epoch
+    simp [epochAfter, bumps]
+  · rfl
+
+/-- While nobody makes `k` a writer again, its writes stay refused: a guest's role changes
+only by someone else's request, which `only_owner_makes_owner` and the permission table
+govern. -/
+theorem guest_writes_refused {o : Org Key} (hi : Inv o) {k : Key} (hg : (k, .guest) ∈ o.members) :
+    ¬ AcceptsWrite o k := by
+  rintro ⟨r, hr, hng⟩
+  exact hng (role_unique hi hr hg)
+
+
+/-- The last owner is never removed, demoted or let go: it keeps the owner role through any
+request (ownership moves otherwise only by succession, `Accounts.Succession`). -/
+theorem last_owner_stays {o : Org Key} (hi : Inv o) {k : Key} (hk : (k, .owner) ∈ o.members)
+    (hlast : ownerCount o ≤ 1) (x : Key × Op Key) : (k, .owner) ∈ (step o x).members := by
+  obtain ⟨a, op⟩ := x
+  have hLO : LastOwner o k := ⟨hk, hlast⟩
+  unfold step
+  split
+  · rename_i hal
+    obtain ⟨ra, hra, -, hside⟩ := hal
+    change (k, Role.owner) ∈ membersAfter o a op
+    cases op with
+    | add j r => exact List.mem_append_left _ hk
+    | setRole j r =>
+      simp only [membersAfter, List.mem_map]
+      by_cases hkj : k = j
+      · subst hkj
+        have hro : r = .owner := by
+          by_contra hne; exact hside.2.1 hne hLO
+        subst hro
+        exact ⟨(k, .owner), hk, by simp⟩
+      · exact ⟨(k, .owner), hk, by simp [hkj]⟩
+    | remove j =>
+      refine List.mem_filter.2 ⟨hk, ?_⟩
+      simp only [decide_eq_true_eq]
+      rintro rfl; exact hside.2.1 hLO
+    | leave =>
+      refine List.mem_filter.2 ⟨hk, ?_⟩
+      simp only [decide_eq_true_eq]
+      rintro rfl; exact hside hLO
+    | write => exact hk
+    | configure st => exact hk
+    | delete => exact hk
+  · exact hk
 
 end Accounts.Organisation
