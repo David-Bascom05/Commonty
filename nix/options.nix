@@ -29,6 +29,11 @@
       type = lib.types.str;
       description = "Where the service keeping each box's second half of its disk key answers.";
     };
+    alertsUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Where boxes report how they are. null: nowhere.";
+    };
     secretsEditors = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

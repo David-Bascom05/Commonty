@@ -157,7 +157,8 @@ in
       restartIfChanged = false;
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = lib.getExe enrol;
+        # one user of the TPM at a time (nix/alerts)
+        ExecStart = "${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe enrol}";
       };
     };
     systemd.timers.commonty-enrol = {

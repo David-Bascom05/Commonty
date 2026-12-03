@@ -1,6 +1,7 @@
 //! After the install: wait for the box to come up with Secure Boot on, enrol it,
 //! restart it to see that it opens by itself, and commit its files. Safe to run
 //! again
+use crate::fleet::alerts;
 use crate::fleet::unlock::{self, Signed};
 use crate::install::enrol::{self, Enrol};
 use crate::install::lan;
@@ -89,7 +90,10 @@ pub fn run(args: &Finish) -> Result<()> {
             target: target.clone(),
             repo: args.repo.clone(),
         },
-        || unlock::publish(&signed),
+        || {
+            unlock::publish(&signed)?;
+            alerts::publish(&signed).map(|_| ())
+        },
     )?;
 
     println!("restarting it, to see that it opens by itself");

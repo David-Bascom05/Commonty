@@ -10,6 +10,8 @@ Code, tests and OS use the same areas.
   `install`, `finish`, `enrol`, `recover`), `releases/` (`release`, `manifest`,
   `approve`) and `fleet/` (`unlock`, `secrets`). `bin/commonty-agent.rs` takes
   releases on a box; `shared/` is what both use.
+- `workers/alerts/`: the alerts service; it uses the unlock service's signature
+  checks.
 - `workers/unlock/`: the unlock service, one file on Cloudflare with no
   libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
 - `fleet.json`: the fleet's public keys and where its services are.
@@ -27,6 +29,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `access`           | Who can log in, and what the firewall lets by |
 | `install`          | An empty disk becomes a box                   |
 | `enrolled`         | A box installed and enrolled, kept for reuse  |
+| `alerts`           | What a box reports, and the mails sent        |
 | `unlock`           | Opening the disks, and refusing to            |
 | `secrets`          | A box opens its own secrets and no other      |
 | `worker`           | The unlock service, with real SSH signatures  |

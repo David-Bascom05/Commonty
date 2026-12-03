@@ -23,6 +23,7 @@
         ./disks/unlock
         ./access/secrets.nix
         ./updates
+        ./alerts
         {
           networking.hostName = name;
           networking.hostId = facts.hostId;

@@ -113,7 +113,7 @@ fn order(args: &OneBox, action: &str) -> Result<()> {
     Ok(())
 }
 
-fn boxes(repo: &Path) -> Result<BTreeMap<String, String>> {
+pub(super) fn boxes(repo: &Path) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     for entry in fs::read_dir(repo.join("boxes")).context("reading boxes/")? {
         let path = entry?.path();
@@ -134,15 +134,27 @@ fn now() -> Result<u64> {
 }
 
 /// Sign `order`, stamped with the time, and give it to the service
-fn send(args: &Signed, path: &str, mut order: Value) -> Result<String> {
+fn send(args: &Signed, path: &str, order: Value) -> Result<String> {
     let url = match &args.url {
         Some(url) => url.clone(),
         None => fleet(&args.repo)?.unlock_url,
     };
+    post(args, &url, NAMESPACE, path, order)
+}
+
+/// Sign `order`, stamped with the time, for `namespace`, and give it to the
+/// service at `url`
+pub(super) fn post(
+    args: &Signed,
+    url: &str,
+    namespace: &str,
+    path: &str,
+    mut order: Value,
+) -> Result<String> {
     order["at"] = json!(now()?);
     let message = order.to_string();
     let mut sign = Command::new("ssh-keygen");
-    sign.args(["-Y", "sign", "-q", "-n", NAMESPACE, "-f"])
+    sign.args(["-Y", "sign", "-q", "-n", namespace, "-f"])
         .arg(&args.key);
     let signature = piped(sign, message.as_bytes()).context("signing")?;
     let body = json!({ "message": message, "signature": signature }).to_string();
@@ -154,12 +166,12 @@ fn send(args: &Signed, path: &str, mut order: Value) -> Result<String> {
     let answer = piped(curl, body.as_bytes()).context("reaching the unlock service")?;
     let (text, status) = answer.rsplit_once('\n').context("no status")?;
     if status != "200" {
-        bail!("the unlock service said {status}: {text}");
+        bail!("the service said {status}: {text}");
     }
     Ok(text.to_string())
 }
 
-fn piped(mut command: Command, input: &[u8]) -> Result<String> {
+pub(super) fn piped(mut command: Command, input: &[u8]) -> Result<String> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -267,7 +279,7 @@ fn deploy(args: &Deploy) -> Result<()> {
     Ok(())
 }
 
-fn check_hex(value: &str, what: &str) -> Result<()> {
+pub(super) fn check_hex(value: &str, what: &str) -> Result<()> {
     if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("that is not the id of a {what}");
     }

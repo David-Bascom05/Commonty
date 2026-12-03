@@ -110,6 +110,14 @@ recovery copy changes too, and erases the one-time key from the TPM.
 - The repository is public, so old ciphertext stays public. If a key that opens
   it leaks, every secret it covered is replaced, not just the key.
 
+## Alerts
+
+Every five minutes a box says how it is: a list of named checks, signed with its
+TPM key, to a Cloudflare Worker of its own. The Worker emails when a check starts
+failing, when it passes again, when a box has been silent for fifteen minutes or
+comes back, and once a week. Each box in the admin's signed list has an owner;
+addresses are the Worker's secret, never in the repository.
+
 ## Releases
 
 - Boxes pull releases from a self-hosted git, with a second source for the same

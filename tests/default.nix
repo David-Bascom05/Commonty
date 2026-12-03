@@ -98,9 +98,13 @@ in
         ];
       }
       ''
-        cp ${../workers/unlock/worker.js} worker.js
-        cp ${../workers/unlock/worker.test.mjs} worker.test.mjs
-        HOME=$TMPDIR node --test worker.test.mjs
+        mkdir unlock alerts
+        cp ${../workers/unlock/worker.js} unlock/worker.js
+        cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
+        cp ${../workers/alerts/worker.js} alerts/worker.js
+        cp ${../workers/alerts/local.mjs} alerts/local.mjs
+        cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs
         touch $out
       '';
 
@@ -118,6 +122,7 @@ in
     helpers = [ ./lib/installed.py ];
     timeout = 900;
   };
+  alerts = fromEnrolled "alerts" "alerts" [ ];
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
   releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];

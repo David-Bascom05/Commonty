@@ -19,6 +19,8 @@ import ./installed.nix {
     ;
   unlock = true;
   fleet = {
+    # the stand-in alerts service, on the same machine as the unlock one
+    alertsUrl = "http://192.168.1.250:8001";
     releaseSources = [
       # a first place that is down, and the second that is not
       "http://192.168.1.250:81"

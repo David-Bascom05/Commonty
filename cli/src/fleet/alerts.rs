@@ -1,0 +1,251 @@
+//! The admin's side of the alerts service (workers/alerts)
+use super::unlock::{self, Signed};
+use crate::install::check_name;
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const NAMESPACE: &str = "commonty-alerts";
+/// Who a box belongs to, until there is anyone but the admin
+const OWNER: &str = "admin";
+
+#[derive(clap::Subcommand)]
+pub enum Alerts {
+    /// Give the service the list of boxes, their keys and owner
+    Publish(Signed),
+    /// Every box the service watches: last report, and what is wrong
+    Status(Signed),
+    /// Send the weekly summary now
+    Weekly(Signed),
+    /// Put the service's code on Cloudflare
+    Deploy(Deploy),
+}
+
+#[derive(clap::Args)]
+pub struct Deploy {
+    /// The Cloudflare account's id
+    #[arg(long)]
+    account: String,
+    /// A file holding an API token that may edit this one Worker
+    #[arg(long)]
+    token_file: PathBuf,
+    /// Where the admin's alerts go: kept by the service, not in the repository
+    #[arg(long)]
+    to: String,
+    /// What they come from, on a domain whose email Cloudflare handles
+    #[arg(long)]
+    from: String,
+    #[arg(long, default_value = "commonty-os-alerts")]
+    name: String,
+    /// The checkout of the fleet's repository
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fleet {
+    admin_keys: Vec<String>,
+    #[serde(default)]
+    alerts_url: Option<String>,
+}
+
+fn fleet(repo: &Path) -> Result<Fleet> {
+    let text = fs::read_to_string(repo.join("fleet.json")).context("reading fleet.json")?;
+    serde_json::from_str(&text).context("fleet.json")
+}
+
+pub fn run(command: &Alerts) -> Result<()> {
+    match command {
+        Alerts::Publish(args) => {
+            if !publish(args)? {
+                bail!("fleet.json names no alerts service (alertsUrl)");
+            }
+            Ok(())
+        }
+        Alerts::Status(args) => {
+            let answer = send(args, "admin", json!({ "action": "status" }))?
+                .context("fleet.json names no alerts service (alertsUrl)")?;
+            print!("{}", table(&answer)?);
+            Ok(())
+        }
+        Alerts::Weekly(args) => {
+            send(args, "admin", json!({ "action": "weekly" }))?
+                .context("fleet.json names no alerts service (alertsUrl)")?;
+            println!("sent");
+            Ok(())
+        }
+        Alerts::Deploy(args) => deploy(args),
+    }
+}
+
+/// None where the fleet has no alerts service
+fn send(args: &Signed, path: &str, order: Value) -> Result<Option<String>> {
+    // a repository without fleet.json has no service either. --url is the
+    // unlock service's, where both are published in one go
+    if !args.repo.join("fleet.json").exists() {
+        return Ok(None);
+    }
+    let Some(url) = fleet(&args.repo)?.alerts_url else {
+        return Ok(None);
+    };
+    unlock::post(args, &url, NAMESPACE, path, order).map(Some)
+}
+
+/// Whether there was a service to tell
+pub fn publish(args: &Signed) -> Result<bool> {
+    let boxes: BTreeMap<String, Value> = unlock::boxes(&args.repo)?
+        .into_iter()
+        .map(|(name, key)| (name, json!({ "key": key, "owner": OWNER })))
+        .collect();
+    let answer = send(args, "boxes", json!({ "boxes": boxes }))?;
+    if let Some(answer) = &answer {
+        println!("the alerts service watches {answer}");
+    }
+    Ok(answer.is_some())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    #[serde(rename = "box")]
+    name: String,
+    last_report: Option<u64>,
+    silent: bool,
+    open: BTreeMap<String, String>,
+}
+
+fn table(answer: &str) -> Result<String> {
+    let boxes: Vec<Status> = serde_json::from_str(answer).context("the service's answer")?;
+    let plain = |s: &str| -> String { s.chars().filter(|c| !c.is_control()).collect() };
+    let mut out = String::new();
+    for b in boxes {
+        check_name(&b.name)?;
+        let how = match (b.silent, b.last_report, b.open.is_empty()) {
+            (true, ..) => "SILENT".to_string(),
+            (_, None, _) => "has not reported".to_string(),
+            (_, _, true) => "well".to_string(),
+            _ => b
+                .open
+                .iter()
+                .map(|(n, d)| format!("{}: {}", plain(n), plain(d)))
+                .collect::<Vec<_>>()
+                .join("; "),
+        };
+        out.push_str(&format!("{}  {how}\n", b.name));
+    }
+    Ok(out)
+}
+
+fn deploy(args: &Deploy) -> Result<()> {
+    unlock::check_hex(&args.account, "account")?;
+    check_name(&args.name)?;
+    for address in [&args.to, &args.from] {
+        if !address.contains('@') || address.chars().any(|c| c.is_whitespace() || c == '"') {
+            bail!("{address} is not an email address");
+        }
+    }
+    let keys = fleet(&args.repo)?.admin_keys;
+    let token = fs::read_to_string(&args.token_file).context("reading the token")?;
+    // the token goes to curl on its input, never on a command line
+    let config = format!("header = \"Authorization: Bearer {}\"\n", token.trim());
+    let api = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{}/workers/scripts/{}",
+        args.account, args.name
+    );
+    let ask = |extra: &[String], url: &str| -> Result<Value> {
+        let mut curl = Command::new("curl");
+        curl.args([
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "60",
+            "--config",
+            "-",
+        ])
+        .args(extra)
+        .arg(url);
+        let answer = unlock::piped(curl, config.as_bytes()).context("reaching Cloudflare")?;
+        serde_json::from_str(&answer).context("Cloudflare's answer")
+    };
+    // the objects' storage is made once, by the first deploy that has them
+    let made = ask(&[], &format!("{api}/settings"))?["result"]["bindings"]
+        .as_array()
+        .is_some_and(|b| b.iter().any(|b| b["type"] == "durable_object_namespace"));
+    let owners = json!({ "admin": args.to }).to_string();
+    let mut metadata = json!({
+        "main_module": "alerts/worker.js",
+        "compatibility_date": "2026-11-01",
+        "bindings": [
+            { "type": "durable_object_namespace", "name": "BOX", "class_name": "Box" },
+            { "type": "durable_object_namespace", "name": "FLEET", "class_name": "Fleet" },
+            { "type": "send_email", "name": "MAIL", "destination_address": args.to },
+            { "type": "secret_text", "name": "OWNERS", "text": owners },
+            { "type": "plain_text", "name": "FROM", "text": args.from },
+            { "type": "plain_text", "name": "ADMIN_KEYS", "text": keys.join("\n") },
+        ],
+    });
+    if !made {
+        metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] });
+    }
+    // the address is in it: handed to curl by a file only this user can read
+    let work = crate::install::Scratch::new()?;
+    let file = work.0.join("metadata.json");
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file)?
+            .write_all(metadata.to_string().as_bytes())?;
+    }
+    let mut extra = vec![
+        "--request".to_string(),
+        "PUT".to_string(),
+        "--form".to_string(),
+        format!("metadata=<{}", file.display()),
+    ];
+    for module in ["alerts/worker.js", "unlock/worker.js"] {
+        let path = args.repo.join("workers").join(module);
+        if !path.is_file() {
+            bail!("there is no {}", path.display());
+        }
+        extra.push("--form".into());
+        extra.push(format!(
+            "{module}=@{};filename={module};type=application/javascript+module",
+            path.display()
+        ));
+    }
+    let answer = ask(&extra, &api)?;
+    if answer["success"] != json!(true) {
+        bail!("Cloudflare refused: {}", answer["errors"]);
+    }
+    println!(
+        "{} is deployed, trusting {} admin keys",
+        args.name,
+        keys.len()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_says_what_matters() {
+        let answer = r#"[{"box":"one","lastReport":5,"silent":false,"open":{"disks":"bad\u001b[2J"}},
+            {"box":"two","lastReport":null,"silent":false,"open":{}},
+            {"box":"three","lastReport":5,"silent":true,"open":{}}]"#;
+        assert_eq!(
+            table(answer).unwrap(),
+            "one  disks: bad[2J\ntwo  has not reported\nthree  SILENT\n"
+        );
+    }
+}

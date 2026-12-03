@@ -72,7 +72,7 @@ function rawSignature(signature) {
   return join(r, part());
 }
 
-async function signedByBox(publicKey, message, signature) {
+export async function signedByBox(publicKey, message, signature) {
   try {
     const key = await crypto.subtle.importKey(
       'spki', bytes(publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'],
@@ -164,8 +164,8 @@ const KINDS = {
 const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n([A-Za-z0-9+/=\n]+)\n-----END SSH SIGNATURE-----\n?$/;
 const HASHES = { sha256: 'SHA-256', sha512: 'SHA-512' };
 
-// Was `message` signed for this service by one of these public keys
-export async function signedByAdmin(keys, message, armored) {
+// Was `message` signed for `purpose` by one of these public keys
+export async function signedByAdmin(keys, message, armored, purpose = NAMESPACE) {
   try {
     const body = ARMOR.exec(armored)[1];
     const file = reader(bytes(body.replace(/\n/g, '')));
@@ -177,7 +177,7 @@ export async function signedByAdmin(keys, message, armored) {
     const signature = reader(file.string());
     file.end();
     // made for this service, and nothing else the same key signs
-    if (!same(namespace, NAMESPACE) || reserved.length !== 0) return false;
+    if (!same(namespace, purpose) || reserved.length !== 0) return false;
     const hash = Object.keys(HASHES).find((name) => same(hashName, name));
     if (!hash) return false;
 
