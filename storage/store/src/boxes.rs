@@ -62,12 +62,23 @@ impl Faults {
         if self.crashed.load(Ordering::SeqCst) {
             return Err(io::Error::other("crashed"));
         }
+        // one atomic step: writers run in parallel, and a separate check and
+        // decrement let two of them slip past zero together
         if self.armed.load(Ordering::SeqCst) {
-            if self.countdown.load(Ordering::SeqCst) == 0 {
-                self.crashed.store(true, Ordering::SeqCst);
-                return Err(io::Error::other("crashed"));
+            let mut c = self.countdown.load(Ordering::SeqCst);
+            loop {
+                if c == 0 {
+                    self.crashed.store(true, Ordering::SeqCst);
+                    return Err(io::Error::other("crashed"));
+                }
+                match self
+                    .countdown
+                    .compare_exchange(c, c - 1, Ordering::SeqCst, Ordering::SeqCst)
+                {
+                    Ok(_) => break,
+                    Err(now) => c = now,
+                }
             }
-            self.countdown.fetch_sub(1, Ordering::SeqCst);
         }
         Ok(())
     }
@@ -86,13 +97,22 @@ pub fn atomic_write(
     let dir = dest.parent().unwrap_or(root).to_path_buf();
     fs::create_dir_all(&dir)?;
     let tmp_dir = root.join("tmp");
-    fs::create_dir_all(&tmp_dir)?;
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(&tmp_dir)?;
     let nonce: u64 = crate::crypto::random_bytes::<8>()
         .map(u64::from_le_bytes)
         .map_err(|_| io::Error::other("no randomness"))?;
     let tmp = tmp_dir.join(format!("{nonce:016x}"));
     step(faults)?;
-    let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    // readable by this user alone from the first moment: keys go through here
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&tmp)?;
     let half = bytes.len() / 2;
     step(faults)?;
     f.write_all(&bytes[..half])?;
@@ -243,6 +263,7 @@ pub struct MemStore {
     pub capacity: AtomicU64,
     pub reads: AtomicU64,
     pub read_bytes: AtomicU64,
+    pub piece_deletes: AtomicU64,
 }
 
 impl MemStore {
@@ -326,6 +347,9 @@ impl PieceStore for MemStore {
     }
     fn delete(&self, name: &str) -> io::Result<()> {
         self.up()?;
+        if name.starts_with("pieces/") {
+            self.piece_deletes.fetch_add(1, Ordering::SeqCst);
+        }
         self.blobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())

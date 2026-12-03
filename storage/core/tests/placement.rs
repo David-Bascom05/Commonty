@@ -1,5 +1,6 @@
 use commonty_storage_core::durable::{rebuildable, surviving, Holder};
-use commonty_storage_core::place::{choose, spread, Place};
+use commonty_storage_core::place::{choose, roomy_disks, spread, Place};
+use commonty_storage_core::ratio::effective_ratio;
 use proptest::prelude::*;
 
 fn places_strategy(max: usize) -> impl Strategy<Value = Vec<Place>> {
@@ -65,20 +66,45 @@ proptest! {
                 }
             }
         } else {
-            // refusing means the room really is not there
-            let room: u64 = places.iter().filter(|p| p.up).map(|p| p.free / size).sum();
-            prop_assert!(room < k + m);
+            // refusing means there are not that many disks with room
+            prop_assert!(roomy_disks(&places, size) < k + m);
         }
     }
 
+    // never two pieces of a stripe on one disk, whatever the places
     #[test]
-    fn never_two_pieces_on_a_disk_when_another_has_room(places in places_strategy(12), n in 1u64..6, size in 1u64..200) {
-        if let Some(chosen) = choose(&places, &[], n, size) {
-            let roomy = places.iter().filter(|p| p.up && p.free >= size).count() as u64;
-            let mut distinct = chosen.clone();
-            distinct.sort();
-            distinct.dedup();
-            prop_assert_eq!(distinct.len() as u64, n.min(roomy));
+    fn never_two_pieces_on_one_disk(places in places_strategy(12), existing in prop::collection::vec(0u64..12, 0..3), n in 1u64..8, size in 1u64..200) {
+        match choose(&places, &existing, n, size) {
+            Some(chosen) => {
+                let mut all = chosen.clone();
+                all.sort();
+                all.dedup();
+                prop_assert_eq!(all.len() as u64, n);
+                for c in &chosen {
+                    prop_assert!(!existing.contains(c));
+                }
+            }
+            None => {
+                let usable = places.iter().filter(|p| p.up && p.free >= size && !existing.contains(&p.id)).count() as u64;
+                prop_assert!(usable < n);
+            }
+        }
+    }
+
+    // what fits on fewer disks: one piece per disk, never more space than the target costs
+    #[test]
+    fn effective_ratio_fits_the_disks(k in 1u64..10, m in 0u64..6, disks in 0u64..20) {
+        match effective_ratio(k, m, disks) {
+            None => prop_assert_eq!(disks, 0),
+            Some((ek, em)) => {
+                prop_assert!(ek >= 1 && ek <= k);
+                prop_assert_eq!(ek + em, disks.min(k + m));
+                if disks >= k {
+                    prop_assert_eq!(ek, k);
+                } else {
+                    prop_assert!(disks * k <= (k + m) * ek);
+                }
+            }
         }
     }
 
@@ -97,11 +123,11 @@ proptest! {
     #[test]
     fn durability_any_m_places(places in places_strategy(10), k in 1u64..4, m in 0u64..3) {
         let n = k + m;
-        let roomy = places.iter().filter(|p| p.up && p.free >= 1).count() as u64;
         if let Some(chosen) = choose(&places, &[], n, 1) {
             let hs = holders(&chosen);
             let ids: Vec<u64> = places.iter().map(|p| p.id).collect();
-            if roomy >= n {
+            // one piece per disk: always, once placed
+            {
                 for failed in subsets(&ids, m as usize) {
                     prop_assert!(rebuildable(&hs, k, m, &failed));
                 }
@@ -138,7 +164,7 @@ proptest! {
 }
 
 #[test]
-fn one_box_says_how_little_it_survives() {
+fn one_disk_holds_one_whole_copy() {
     let places = vec![Place {
         id: 1,
         region: 1,
@@ -147,12 +173,13 @@ fn one_box_says_how_little_it_survives() {
         free: 1000,
         up: true,
     }];
-    let chosen = choose(&places, &[], 3, 10).unwrap();
-    assert_eq!(chosen, vec![1, 1, 1]);
-    let s = spread(&places, &chosen, 1);
-    assert_eq!(s.disks, 1);
-    assert_eq!(s.box_failures, 0);
-    assert_eq!(s.disk_failures, 0);
+    assert_eq!(choose(&places, &[], 3, 10), None);
+    assert_eq!(effective_ratio(2, 1, 1), Some((1, 0)));
+    assert_eq!(choose(&places, &[], 1, 10), Some(vec![1]));
+    assert_eq!(effective_ratio(4, 2, 3), Some((2, 1)));
+    assert_eq!(effective_ratio(4, 2, 2), Some((2, 0)));
+    assert_eq!(effective_ratio(2, 1, 2), Some((2, 0)));
+    assert_eq!(effective_ratio(2, 1, 9), Some((2, 1)));
 }
 
 #[test]
@@ -203,4 +230,24 @@ fn more_free_space_wins_a_tie() {
     };
     let places = vec![p(1, 100), p(2, 900), p(3, 500)];
     assert_eq!(choose(&places, &[], 2, 10).unwrap(), vec![2, 3]);
+}
+
+// The proofs' counterexample for regions first: one region with one disk,
+// another with three. Pieces never share the lone disk: four distinct disks.
+#[test]
+fn a_lone_disk_in_a_region_gets_one_piece() {
+    let p = |id, region, box_id| Place {
+        id,
+        region,
+        home: region,
+        box_id,
+        free: 1000,
+        up: true,
+    };
+    let places = vec![p(1, 1, 1), p(2, 2, 2), p(3, 2, 2), p(4, 2, 2)];
+    let chosen = choose(&places, &[], 4, 10).unwrap();
+    let s = spread(&places, &chosen, 2);
+    assert_eq!((s.regions, s.disks), (2, 4));
+    assert_eq!(s.disk_failures, 2);
+    assert_eq!(s.region_failures, 0);
 }

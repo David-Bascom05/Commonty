@@ -131,8 +131,17 @@ fn kept_copy(reports: &[Report], piece: u64) -> Option<Holder> {
     best
 }
 
-// None for an invalid ratio (k = 0, or more than MAX_PIECES pieces)
-pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u64) -> Option<Plan> {
+// None for an invalid ratio (k = 0, or more than MAX_PIECES pieces).
+// `reserved` lists places already receiving a rebuilt piece of this stripe,
+// so a new rebuild does not land on top of one still in flight.
+pub fn plan(
+    k: u64,
+    m: u64,
+    reports: &[Report],
+    places: &[Place],
+    piece_size: u64,
+    reserved: &[u64],
+) -> Option<Plan> {
     if !valid_ratio(k, m) {
         return None;
     }
@@ -158,6 +167,11 @@ pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u6
     let mut waiting: Vec<u64> = Vec::new();
     let mut no_room = 0;
     let mut existing = alive.clone();
+    let mut r = 0;
+    while r < reserved.len() {
+        existing.push(reserved[r]);
+        r += 1;
+    }
     let mut i = 0;
     while i < missing.len() {
         let piece = missing[i];

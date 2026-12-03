@@ -1,0 +1,579 @@
+// Deterministic simulation: many boxes failing, falling silent, coming back
+// empty or whole, crashing in the middle of repairs over slow links, all on
+// simulated time from one seed. A failure prints its seed; SIM_SEED=<n>
+// replays exactly that run.
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::Client;
+use commonty_storage::keys::Keys;
+use commonty_storage_core::durable::{surviving, Holder};
+use commonty_storage_core::place::{choose, Place};
+use commonty_storage_core::repair::{plan, Report};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        // splitmix64
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+    fn chance(&mut self, per_thousand: u64) -> bool {
+        self.below(1000) < per_thousand
+    }
+}
+
+fn seeds(default: std::ops::Range<u64>) -> Vec<u64> {
+    match std::env::var("SIM_SEED").ok().and_then(|s| s.parse().ok()) {
+        Some(s) => vec![s],
+        None => default.collect(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Box_ {
+    Up,
+    // silent since a time; `wiped` means it comes back with nothing
+    Silent { since: u64, until: u64, wiped: bool },
+}
+
+struct Stripe {
+    k: u64,
+    m: u64,
+    holders: Vec<Holder>,
+}
+
+struct Flight {
+    stripe: usize,
+    piece: u64,
+    repairer: u64,
+    target: u64,
+    gen: u64,
+    done_at: u64,
+}
+
+const TICK: u64 = 300;
+
+struct World {
+    rng: Rng,
+    now: u64,
+    places: Vec<Place>,
+    state: Vec<Box_>,
+    stripes: Vec<Stripe>,
+    flights: Vec<Flight>,
+    rebuilt: u64,
+    aborted: u64,
+    removed: u64,
+    failures: u64,
+}
+
+impl World {
+    fn new(seed: u64) -> World {
+        let mut rng = Rng(seed);
+        let count = 24 + rng.below(24);
+        let places: Vec<Place> = (0..count)
+            .map(|i| {
+                let region = rng.below(4);
+                let home = region * 100 + rng.below(4);
+                // some boxes have two disks
+                let box_id = if i > 0 && rng.chance(200) { i - 1 } else { i };
+                Place {
+                    id: i,
+                    region,
+                    home,
+                    box_id,
+                    free: 1 << 40,
+                    up: true,
+                }
+            })
+            .collect();
+        let mut stripes = Vec::new();
+        for _ in 0..120 {
+            let k = 1 + rng.below(4);
+            let m = 1 + rng.below(3);
+            let chosen = choose(&places, &[], k + m, 1).unwrap();
+            let holders = chosen
+                .iter()
+                .enumerate()
+                .map(|(i, &place)| Holder {
+                    piece: i as u64,
+                    place,
+                    gen: 0,
+                })
+                .collect();
+            stripes.push(Stripe { k, m, holders });
+        }
+        World {
+            rng,
+            now: 0,
+            state: vec![Box_::Up; places.len()],
+            places,
+            stripes,
+            flights: vec![],
+            rebuilt: 0,
+            aborted: 0,
+            removed: 0,
+            failures: 0,
+        }
+    }
+
+    fn up(&self, p: u64) -> bool {
+        self.state[p as usize] == Box_::Up
+    }
+
+    fn missing_with(&self, s: &Stripe, extra_down: u64) -> u64 {
+        let down: Vec<u64> = (0..self.places.len() as u64)
+            .filter(|&p| !self.up(p) || p == extra_down)
+            .collect();
+        s.k + s.m - surviving(&s.holders, s.k + s.m, &down)
+    }
+
+    // only failures the ratios allow: no stripe ever misses more than m pieces
+    fn may_fail(&self, p: u64) -> bool {
+        self.up(p) && self.stripes.iter().all(|s| self.missing_with(s, p) <= s.m)
+    }
+
+    fn reports(&self, s: &Stripe) -> Vec<Report> {
+        s.holders
+            .iter()
+            .map(|h| match self.state[h.place as usize] {
+                Box_::Up => Report {
+                    holder: *h,
+                    alive: true,
+                    silent_for: 0,
+                },
+                Box_::Silent { since, .. } => Report {
+                    holder: *h,
+                    alive: false,
+                    silent_for: self.now - since,
+                },
+            })
+            .collect()
+    }
+
+    fn step(&mut self, settling: bool) {
+        self.now += TICK;
+        // boxes fall silent and come back
+        for p in 0..self.places.len() as u64 {
+            match self.state[p as usize] {
+                Box_::Up => {
+                    if !settling && self.rng.chance(4) && self.may_fail(p) {
+                        let length = TICK * (1 + self.rng.below(700));
+                        let wiped = self.rng.chance(400);
+                        self.state[p as usize] = Box_::Silent {
+                            since: self.now,
+                            until: self.now + length,
+                            wiped,
+                        };
+                        self.failures += 1;
+                    }
+                }
+                Box_::Silent { until, wiped, .. } => {
+                    if settling || self.now >= until {
+                        self.state[p as usize] = Box_::Up;
+                        if wiped {
+                            for s in &mut self.stripes {
+                                s.holders.retain(|h| h.place != p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (i, pl) in self.places.iter_mut().enumerate() {
+            pl.up = self.state[i] == Box_::Up;
+        }
+        // slow transfers land, or die with their repairer or target
+        let mut still = Vec::new();
+        for f in std::mem::take(&mut self.flights) {
+            if !self.up(f.repairer) || !self.up(f.target) || self.rng.chance(5) {
+                self.aborted += 1;
+            } else if self.now >= f.done_at {
+                self.stripes[f.stripe].holders.push(Holder {
+                    piece: f.piece,
+                    place: f.target,
+                    gen: f.gen,
+                });
+                self.rebuilt += 1;
+            } else {
+                still.push(f);
+            }
+        }
+        self.flights = still;
+        // every stripe planned by the core, as its boxes would
+        for si in 0..self.stripes.len() {
+            let reports = self.reports(&self.stripes[si]);
+            let (k, m) = (self.stripes[si].k, self.stripes[si].m);
+            let reserved: Vec<u64> = self
+                .flights
+                .iter()
+                .filter(|f| f.stripe == si)
+                .map(|f| f.target)
+                .collect();
+            let p = plan(k, m, &reports, &self.places, 1, &reserved).unwrap();
+            let mut starts = Vec::new();
+            for t in &p.tasks {
+                // one claim per piece: a rebuild already under way is not started twice
+                if self
+                    .flights
+                    .iter()
+                    .any(|f| f.stripe == si && f.piece == t.piece)
+                {
+                    continue;
+                }
+                assert!(self.up(t.repairer), "repairer {} is not up", t.repairer);
+                starts.push(Flight {
+                    stripe: si,
+                    piece: t.piece,
+                    repairer: t.repairer,
+                    target: t.target,
+                    gen: t.gen,
+                    done_at: self.now + TICK * self.rng.below(12),
+                });
+            }
+            self.flights.extend(starts);
+            for r in &p.remove {
+                if self.up(r.place) {
+                    let before = surviving(&self.stripes[si].holders, k + m, &[]);
+                    self.stripes[si].holders.retain(|h| h != r);
+                    assert_eq!(surviving(&self.stripes[si].holders, k + m, &[]), before);
+                    self.removed += 1;
+                }
+            }
+        }
+    }
+
+    fn check_nothing_lost(&self, seed: u64, step: u64) {
+        let down: Vec<u64> = (0..self.places.len() as u64)
+            .filter(|&p| !self.up(p))
+            .collect();
+        for (i, s) in self.stripes.iter().enumerate() {
+            let alive = surviving(&s.holders, s.k + s.m, &down);
+            assert!(
+                alive >= s.k,
+                "seed {seed} step {step}: stripe {i} ({}+{}) has {alive} live pieces",
+                s.k,
+                s.m
+            );
+        }
+    }
+
+    // never two different pieces of one stripe on one disk
+    fn check_one_piece_per_disk(&self, seed: u64, step: u64) {
+        for (i, s) in self.stripes.iter().enumerate() {
+            for p in 0..self.places.len() as u64 {
+                let pieces: BTreeSet<u64> = s
+                    .holders
+                    .iter()
+                    .filter(|h| h.place == p)
+                    .map(|h| h.piece)
+                    .collect();
+                assert!(
+                    pieces.len() <= 1,
+                    "seed {seed} step {step}: stripe {i} has pieces {pieces:?} on disk {p}"
+                );
+            }
+        }
+    }
+
+    fn converged(&self) -> bool {
+        self.flights.is_empty()
+            && self.stripes.iter().all(|s| {
+                let n = s.k + s.m;
+                let places: BTreeSet<u64> = s.holders.iter().map(|h| h.place).collect();
+                surviving(&s.holders, n, &[]) == n
+                    && s.holders.len() as u64 == n
+                    && places.len() as u64 == n
+            })
+    }
+}
+
+#[test]
+fn simulated_fleet_never_loses_a_stripe_and_repair_converges() {
+    let mut totals = (0u64, 0u64, 0u64, 0u64, 0u64);
+    for seed in seeds(0..12) {
+        let mut w = World::new(seed);
+        for step in 0..1500 {
+            w.step(false);
+            w.check_nothing_lost(seed, step);
+            w.check_one_piece_per_disk(seed, step);
+        }
+        let mut settle = 0;
+        while !w.converged() {
+            w.step(true);
+            w.check_nothing_lost(seed, 1500 + settle);
+            settle += 1;
+            assert!(settle < 100, "seed {seed}: repair did not converge");
+        }
+        totals.0 += w.failures;
+        totals.1 += w.rebuilt;
+        totals.2 += w.aborted;
+        totals.3 += w.removed;
+        totals.4 += 1500 + settle;
+    }
+    eprintln!(
+        "simulated {} steps: {} failures, {} pieces rebuilt, {} transfers cut off, {} stale copies removed",
+        totals.4, totals.0, totals.1, totals.2, totals.3
+    );
+    assert!(
+        totals.0 > 100 && totals.1 > 100,
+        "the simulation did not exercise repair"
+    );
+}
+
+// The same with real pieces: a client, boxes in memory, and the box-side
+// repair rounds, with boxes going silent, coming back, losing everything or
+// having bytes changed, one at a time as a 2+1 ratio allows.
+#[test]
+fn simulated_boxes_with_real_pieces_keep_every_file() {
+    for seed in seeds(100..106) {
+        let mut rng = Rng(seed);
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = Client::init(&tmp.path().join("dev"), "laptop").unwrap();
+        let mut now = 1_000_000u64;
+        c.clock = Some(now);
+        let boxes: Vec<Arc<MemStore>> = (0..7).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(
+                i as u64 + 1,
+                &format!("r{}", i % 3),
+                &format!("h{i}"),
+                &format!("b{i}"),
+                b.clone(),
+            );
+        }
+        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for i in 0..24 {
+            let len = 1000 + rng.below(1_500_000) as usize;
+            let bytes: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            let name = format!("dir{}/f{i}", i % 4);
+            c.put(&name, &bytes).unwrap();
+            files.insert(name, bytes);
+        }
+        c.sync().unwrap();
+        let keys = c.keys().clone();
+        let mut down: Option<usize> = None;
+        for step in 0..60 {
+            now += 120 + rng.below(4000);
+            c.clock = Some(now);
+            match (down, rng.below(6)) {
+                (None, 0) => {
+                    let b = rng.below(7) as usize;
+                    if std::env::var("SIM_DEBUG").is_ok() {
+                        eprintln!("offline {b}");
+                    }
+                    boxes[b].offline.store(true, Ordering::SeqCst);
+                    down = Some(b);
+                }
+                (None, 1) => {
+                    let b = rng.below(7) as usize;
+                    if std::env::var("SIM_DEBUG").is_ok() {
+                        eprintln!("wipe {b}");
+                    }
+                    boxes[b].wipe();
+                    down = Some(b);
+                }
+                (None, 2) => {
+                    let b = rng.below(7) as usize;
+                    if std::env::var("SIM_DEBUG").is_ok() {
+                        eprintln!("tamper {b}");
+                    }
+                    for n in boxes[b].list("pieces/").unwrap() {
+                        boxes[b].tamper(&n, 5000);
+                    }
+                    down = Some(b);
+                }
+                (Some(b), _) if rng.chance(300) => boxes[b].offline.store(false, Ordering::SeqCst),
+                _ => {}
+            }
+            let r = c.repair(false).unwrap();
+            if std::env::var("SIM_DEBUG").is_ok() {
+                eprintln!("step {step} t={now} down={down:?} {r:?}");
+            }
+            if r.stuck != 0 {
+                for (i, b) in boxes.iter().enumerate() {
+                    let pieces = b.list("pieces/").unwrap_or_default();
+                    for name in b.list("stripes/").unwrap_or_default() {
+                        let st = commonty_storage::stripe::Stripe::decode(&b.get(&name).unwrap())
+                            .unwrap();
+                        eprintln!(
+                            "box {} {name} rev {} holders {:?}",
+                            i + 1,
+                            st.rev,
+                            st.holders
+                                .iter()
+                                .map(|h| (h.piece, h.place, h.gen))
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    eprintln!(
+                        "box {} pieces {:?}",
+                        i + 1,
+                        pieces
+                            .iter()
+                            .map(|p| &p[p.len() - 12..])
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+            assert_eq!(r.stuck, 0, "seed {seed} step {step}: a stripe is stuck");
+            // the failed box is healthy again once nothing waits on it
+            if let Some(b) = down {
+                if !boxes[b].offline.load(Ordering::SeqCst) && r.waiting == 0 {
+                    down = None;
+                }
+            }
+            if step % 15 == 14 {
+                let mut reader = Client::create(
+                    &tmp.path().join(format!("reader{step}")),
+                    "reader",
+                    Keys::from_master(*keys.master()),
+                )
+                .unwrap();
+                for (i, b) in boxes.iter().enumerate() {
+                    reader.attach(
+                        i as u64 + 1,
+                        &format!("r{}", i % 3),
+                        &format!("h{i}"),
+                        &format!("b{i}"),
+                        b.clone(),
+                    );
+                }
+                reader.sync().unwrap();
+                for (name, bytes) in &files {
+                    assert_eq!(
+                        &reader.get(name).unwrap(),
+                        bytes,
+                        "seed {seed} step {step}: {name}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Growing from one disk to many: a 3+2 folder starts as one whole sealed copy
+// (1+0) and is re-encoded as disks arrive, never two pieces on a disk, every
+// file readable after every step, until it reaches 3+2.
+#[test]
+fn growing_from_one_disk_reaches_the_target_with_no_loss() {
+    use commonty_storage::stripe::piece_name;
+    use commonty_storage_core::ratio::effective_ratio;
+    for seed in seeds(200..203) {
+        let mut rng = Rng(seed);
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = Client::init(&tmp.path().join("dev"), "laptop").unwrap();
+        c.clock = Some(1_000_000);
+        c.set_ratio("/", 3, 2).unwrap();
+        let mut boxes: Vec<Arc<MemStore>> = vec![];
+        let add = |c: &mut Client, boxes: &mut Vec<Arc<MemStore>>, rng: &mut Rng| {
+            let b = Arc::new(MemStore::new(1 << 40));
+            let i = boxes.len();
+            c.attach(
+                i as u64 + 1,
+                &format!("r{}", rng.below(3)),
+                &format!("h{i}"),
+                &format!("b{i}"),
+                b.clone(),
+            );
+            boxes.push(b);
+        };
+        add(&mut c, &mut boxes, &mut rng);
+        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for i in 0..10 {
+            let len = 1000 + rng.below(900_000) as usize;
+            let bytes: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            files.insert(format!("f{i}"), bytes.clone());
+            c.put(&format!("f{i}"), &bytes).unwrap();
+        }
+        c.sync().unwrap();
+        let keys = c.keys().clone();
+        let mut step = 0;
+        while boxes.len() < 7 {
+            for _ in 0..1 + rng.below(2) {
+                if boxes.len() < 7 {
+                    add(&mut c, &mut boxes, &mut rng);
+                }
+            }
+            c.sync().unwrap();
+            let want = effective_ratio(3, 2, boxes.len() as u64).unwrap();
+            for b in c.cat.bundles.values() {
+                let st = b.stripe.as_ref().unwrap();
+                assert_eq!(
+                    (st.k as u64, st.m as u64),
+                    want,
+                    "seed {seed}: {} boxes",
+                    boxes.len()
+                );
+                assert!(b.old.is_none());
+                for box_ in &boxes {
+                    let mine = (0..st.n())
+                        .filter(|i| {
+                            box_.exists(&piece_name(&st.bundle, st.k, st.m, *i))
+                                .unwrap()
+                        })
+                        .count();
+                    assert!(mine <= 1, "seed {seed}: two pieces of a stripe on one disk");
+                }
+            }
+            // nothing of an old ratio is left behind
+            for box_ in &boxes {
+                for name in box_.list("pieces/").unwrap() {
+                    assert!(
+                        name.contains(&format!(".{}-{}.", want.0, want.1)),
+                        "seed {seed}: left over {name}"
+                    );
+                }
+            }
+            let mut reader = Client::create(
+                &tmp.path().join(format!("reader{step}")),
+                "reader",
+                Keys::from_master(*keys.master()),
+            )
+            .unwrap();
+            for (i, b) in boxes.iter().enumerate() {
+                reader.attach(
+                    i as u64 + 1,
+                    "r",
+                    &format!("h{i}"),
+                    &format!("b{i}"),
+                    b.clone(),
+                );
+            }
+            reader.sync().unwrap();
+            for (name, bytes) in &files {
+                assert_eq!(
+                    &reader.get(name).unwrap(),
+                    bytes,
+                    "seed {seed} with {} boxes: {name}",
+                    boxes.len()
+                );
+            }
+            step += 1;
+        }
+        let st = c
+            .cat
+            .bundles
+            .values()
+            .next()
+            .unwrap()
+            .stripe
+            .clone()
+            .unwrap();
+        assert_eq!((st.k, st.m), (3, 2));
+        assert!(c
+            .status()
+            .ratios
+            .iter()
+            .all(|r| r.effective == vec![((3, 2), r.effective[0].1)]));
+    }
+}

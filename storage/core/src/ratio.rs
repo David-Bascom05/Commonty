@@ -65,6 +65,30 @@ pub fn valid_ratio(k: u64, m: u64) -> bool {
     k >= 1 && k <= MAX_PIECES && m <= MAX_PIECES - k
 }
 
+// The ratio a stripe can have on `disks` distinct disks, one piece per disk,
+// for a target of k+m. With enough disks, the target. With at least k, the k
+// data pieces and as much parity as fits. With fewer than k, as many pieces as
+// disks, keeping no more space than the target costs: the fewest data pieces
+// whose overhead disks/k' stays within (k+m)/k. One disk: 1+0, one whole
+// encrypted copy. None for no disks or an invalid target.
+pub fn effective_ratio(k: u64, m: u64, disks: u64) -> Option<(u64, u64)> {
+    if !valid_ratio(k, m) || disks == 0 {
+        return None;
+    }
+    let n = k + m;
+    if disks >= n {
+        return Some((k, m));
+    }
+    if disks >= k {
+        return Some((k, disks - k));
+    }
+    // disks < k <= 255, so the product fits
+    let need = disks * k;
+    let data = need / n + if need % n == 0 { 0 } else { 1 };
+    let data = if data == 0 { 1 } else { data };
+    Some((data, disks - data))
+}
+
 // bytes per piece for a bundle of `len` bytes: the bundle padded so each of
 // the k data pieces is a multiple of 64 bytes and none is empty
 // None for k = 0 or k beyond MAX_PIECES

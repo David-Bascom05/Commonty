@@ -16,8 +16,12 @@ use commonty_storage_core::index::{
     compare_version, conflict_name, contains_id, forget, listing, Version, VersionId,
 };
 use commonty_storage_core::order::{compare_bytes, Hash};
-use commonty_storage_core::place::{choose, spread, up_boxes, up_disks, Place, Spread};
-use commonty_storage_core::ratio::{self, in_folder, ratio_for, valid_ratio, Step};
+use commonty_storage_core::place::{
+    choose, roomy_disks, spread, up_boxes, up_disks, up_regions, Place, Spread,
+};
+use commonty_storage_core::ratio::{
+    self, effective_ratio, in_folder, ratio_for, valid_ratio, Step,
+};
 use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -28,6 +32,8 @@ use std::sync::{Arc, Mutex};
 
 // files above this size thin their history by default (docs/design/storage.md)
 pub const LARGE_FILE: u64 = 8 * 1024 * 1024;
+// how long a pin holds if its save never finishes (a crash)
+pub const PIN_FOR: u64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -86,7 +92,17 @@ pub struct Status {
     pub pending_bundles: usize,
     // the weakest stripe's spread: what the owner can count on
     pub worst: Option<Spread>,
+    pub ratios: Vec<RatioLine>,
     pub warnings: Vec<String>,
+}
+
+// a target ratio, the folders that ask for it, and how many bundles are
+// stored at which effective ratio
+#[derive(Clone, Debug)]
+pub struct RatioLine {
+    pub folders: Vec<String>,
+    pub target: (u64, u64),
+    pub effective: Vec<((u64, u64), usize)>,
 }
 
 pub struct Client {
@@ -100,6 +116,24 @@ pub struct Client {
     pub clock: Option<u64>,
     // injected crashes for the device's own files
     pub faults: Option<Arc<Faults>>,
+    // who may rebuild which piece (the Worker's job in the fleet)
+    pub arbiter: Arc<dyn repair::Arbiter>,
+}
+
+fn private_dir(dir: &Path) -> Result<(), Error> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        b.mode(0o700);
+        b.create(dir)?;
+        // an existing directory is tightened too
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    b.create(dir)?;
+    Ok(())
 }
 
 fn hash64(s: &str) -> u64 {
@@ -147,13 +181,10 @@ impl Client {
                 dir.display()
             )));
         }
-        fs::create_dir_all(dir.join("cache"))?;
+        // only the owner may look inside: made private before the key exists
+        private_dir(dir)?;
+        private_dir(&dir.join("cache"))?;
         atomic_write(dir, "key", keys.master(), None)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(dir.join("key"), fs::Permissions::from_mode(0o600))?;
-        }
         let mut cat = Catalog {
             device: u64::from_le_bytes(random_bytes::<8>()?),
             device_name: device_name.to_string(),
@@ -169,6 +200,7 @@ impl Client {
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
+            arbiter: Arc::new(repair::LocalArbiter::default()),
         };
         c.save()?;
         Ok(c)
@@ -188,6 +220,7 @@ impl Client {
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
+            arbiter: Arc::new(repair::LocalArbiter::default()),
         };
         for b in c.cat.boxes.clone() {
             if let Ok(s) = DirStore::open(Path::new(&b.path)) {
@@ -321,12 +354,17 @@ impl Client {
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
         let path = clean_path(path)?;
         let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(&self.keys, data, &cuts);
+        // pinned before the dedup check: cleanup cannot take a chunk this save reuses
+        self.pin(&ids);
         let prepared = {
             let known = |id: &Hash| self.has_chunk(id);
-            pipeline::prepare(&self.keys, data, &cuts, &known)?
+            pipeline::prepare(&self.keys, data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
-        self.commit(&path, refs, data.len() as u64, false)
+        let v = self.commit(&path, refs, data.len() as u64, false);
+        self.unpin(&ids);
+        v
     }
 
     // a reader is taken in segments, so a file larger than memory can be saved
@@ -334,6 +372,7 @@ impl Client {
         let path = clean_path(path)?;
         let mut refs = Vec::new();
         let mut size = 0u64;
+        let mut pinned = Vec::new();
         let mut buf = vec![0u8; pipeline::SEGMENT];
         loop {
             let mut filled = 0;
@@ -349,9 +388,12 @@ impl Client {
             }
             let data = &buf[..filled];
             let cuts = pipeline::cut(data);
+            let ids = pipeline::name_chunks(&self.keys, data, &cuts);
+            self.pin(&ids);
+            pinned.extend_from_slice(&ids);
             let prepared = {
                 let known = |id: &Hash| self.has_chunk(id);
-                pipeline::prepare(&self.keys, data, &cuts, &known)?
+                pipeline::prepare(&self.keys, data, &cuts, &ids, &known)?
             };
             refs.extend(self.append_chunks(prepared)?);
             size += filled as u64;
@@ -359,7 +401,24 @@ impl Client {
                 break;
             }
         }
-        self.commit(&path, refs, size, false)
+        let v = self.commit(&path, refs, size, false);
+        self.unpin(&pinned);
+        v
+    }
+
+    // Pins: chunks a save in progress uses. Cleanup treats them as used, so a
+    // chunk found by the dedup check cannot go before its version is saved.
+    pub fn pin(&mut self, ids: &[Hash]) {
+        let until = self.now() + PIN_FOR;
+        for id in ids {
+            self.cat.pins.insert(*id, until);
+        }
+    }
+
+    pub fn unpin(&mut self, ids: &[Hash]) {
+        for id in ids {
+            self.cat.pins.remove(id);
+        }
     }
 
     // a chunk counts as stored unless its bundle is marked for cleanup
@@ -700,21 +759,30 @@ impl Client {
             .ok_or(Error::Corrupt("chunk beyond its bundle"))
     }
 
-    // the newest valid record of a stripe on any reachable holder (repair moves pieces)
+    // The stripe as all reachable boxes describe it. Only the owner-signed part
+    // is trusted; the holder lists are hints from boxes, so they are joined,
+    // never taken from whoever claims the highest revision.
     pub fn freshest_stripe(&self, known: &Stripe) -> Stripe {
         let mut best = known.clone();
         let name = stripe_name(&known.bundle, known.k, known.m);
         for s in self.stores.values() {
-            if let Ok(bytes) = s.get(&name) {
-                if let Ok(st) = Stripe::decode(&bytes) {
-                    if st.rev > best.rev
-                        && st.valid(&self.keys.owner())
-                        && st.fingerprints == known.fingerprints
-                    {
-                        best = st;
-                    }
+            let Ok(bytes) = s.get(&name) else { continue };
+            let Ok(st) = Stripe::decode(&bytes) else {
+                continue;
+            };
+            let same = (st.bundle, st.k, st.m) == (known.bundle, known.k, known.m)
+                && st.fingerprints == known.fingerprints
+                && st.piece_len == known.piece_len
+                && st.len == known.len;
+            if !same || !st.valid(&self.keys.owner()) {
+                continue;
+            }
+            for &h in &st.holders {
+                if h.piece < st.n() as u64 && !best.holders.contains(&h) {
+                    best.holders.push(h);
                 }
             }
+            best.rev = best.rev.max(st.rev);
         }
         best
     }
@@ -1028,6 +1096,30 @@ impl Client {
         out
     }
 
+    // The ratio a bundle of `len` bytes can have now: its target, or less when
+    // there are fewer disks with room than pieces (one piece per disk, ever).
+    pub fn effective_for(
+        &self,
+        places: &[Place],
+        target: (u64, u64),
+        len: u64,
+    ) -> Option<(u64, u64)> {
+        let mut disks = places.iter().filter(|p| p.up).count() as u64;
+        loop {
+            let (k, m) = effective_ratio(target.0, target.1, disks)?;
+            let plen = ratio::piece_len(len, k)?;
+            let size = piece::header_size_for(plen) as u64 + plen;
+            let roomy = roomy_disks(places, size);
+            if roomy >= k + m {
+                return Some((k, m));
+            }
+            if roomy >= disks {
+                return None;
+            }
+            disks = roomy;
+        }
+    }
+
     pub fn flush(&mut self) -> Result<FlushReport, Error> {
         let mut report = FlushReport::default();
         for b in self.cat.bundles.values_mut() {
@@ -1037,6 +1129,7 @@ impl Client {
         }
         let wanted = self.wanted_ratios();
         let default = ratio_for(&self.cat.rules(), b"");
+        let places = self.places();
         let sealed: Vec<Hash> = self
             .cat
             .bundles
@@ -1045,8 +1138,17 @@ impl Client {
             .map(|b| b.id)
             .collect();
         for id in sealed {
-            let r = wanted.get(&id).copied().unwrap_or(default);
-            let warning = self.upload(&id, r)?;
+            let target = wanted.get(&id).copied().unwrap_or(default);
+            let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
+            let eff = self
+                .effective_for(&places, target, len)
+                .ok_or(Error::NoRoom {
+                    pieces: target.0 + target.1,
+                })?;
+            if eff != target {
+                report.warnings.push(shortfall(eff, target));
+            }
+            let warning = self.upload(&id, eff)?;
             report.warnings.extend(warning);
             report.uploaded += 1;
             self.save()?;
@@ -1059,16 +1161,28 @@ impl Client {
             .map(|b| b.id)
             .collect();
         for id in stored {
-            let unfinished = self.cat.bundles.get(&id).is_some_and(|b| b.old.is_some());
-            let current = self
-                .cat
-                .bundles
-                .get(&id)
-                .and_then(|b| b.stripe.as_ref())
-                .map(|s| (s.k as u64, s.m as u64));
-            let want = wanted.get(&id).copied();
-            if unfinished || (want.is_some() && current.is_some() && want != current) {
-                self.migrate(&id, want.or(current).unwrap_or(default))?;
+            let Some(rec) = self.cat.bundles.get(&id) else {
+                continue;
+            };
+            let Some(cur) = rec.stripe.as_ref().map(|s| (s.k as u64, s.m as u64)) else {
+                continue;
+            };
+            if rec.old.is_some() {
+                self.migrate(&id, cur)?;
+                report.migrated += 1;
+                continue;
+            }
+            let target = wanted.get(&id).copied().unwrap_or(cur);
+            let Some(eff) = self.effective_for(&places, target, rec.len) else {
+                continue;
+            };
+            // A new target re-encodes; the same target only grows with the
+            // disks. A box that is away for a while never shrinks a stripe.
+            let on_path = (1..=target.0 + target.1)
+                .any(|d| effective_ratio(target.0, target.1, d) == Some(cur));
+            let grows = eff.0 + eff.1 > cur.0 + cur.1;
+            if eff != cur && (!on_path || grows) {
+                self.migrate(&id, eff)?;
                 report.migrated += 1;
             }
         }
@@ -1103,7 +1217,8 @@ impl Client {
             m: m as u32,
             piece_len: plen,
             len: rec.len,
-            fingerprints: files.iter().map(|f| f.1).collect(),
+            fingerprints: files.iter().map(|f| f.fingerprint).collect(),
+            roots: files.iter().map(|f| f.root).collect(),
             owner: [0; 32],
             signature: [0; 64],
             rev,
@@ -1111,7 +1226,7 @@ impl Client {
         };
         st.sign(&self.keys);
         let places = self.places();
-        let size = files.first().map_or(0, |f| f.0.len() as u64);
+        let size = files.first().map_or(0, |f| f.file.len() as u64);
         let chosen = choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
         st.holders = chosen
             .iter()
@@ -1126,7 +1241,8 @@ impl Client {
             .par_iter()
             .zip(chosen.par_iter())
             .enumerate()
-            .try_for_each(|(i, ((file, _), place))| -> Result<(), Error> {
+            .try_for_each(|(i, (f, place))| -> Result<(), Error> {
+                let file = &f.file;
                 let store = self
                     .stores
                     .get(place)
@@ -1135,7 +1251,7 @@ impl Client {
                 Ok(())
             })?;
         self.put_stripe_records(&st)?;
-        Ok((st.clone(), self.spread_warnings(&places, &chosen, k, m)))
+        Ok((st.clone(), self.spread_warnings(&places, &chosen, m)))
     }
 
     fn put_stripe_records(&self, st: &Stripe) -> Result<(), Error> {
@@ -1215,17 +1331,9 @@ impl Client {
         self.save()
     }
 
-    fn spread_warnings(&self, places: &[Place], chosen: &[u64], k: u64, m: u64) -> Vec<String> {
+    fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
         let s = spread(places, chosen, m);
         let mut w = Vec::new();
-        if s.disks < k + m {
-            w.push(format!(
-                "only {} places for {} pieces: pieces share disks, so {} lost disk(s) can lose files",
-                s.disks,
-                k + m,
-                s.disk_failures + 1
-            ));
-        }
         if m > 0 && s.box_failures == 0 {
             w.push("losing a single box can lose files: add boxes".into());
         } else if m > 0 && s.home_failures == 0 {
@@ -1318,6 +1426,14 @@ impl Client {
                 live.extend(refs.iter().map(|r| r.id));
             }
         }
+        let now = self.now();
+        live.extend(
+            self.cat
+                .pins
+                .iter()
+                .filter(|(_, until)| **until > now)
+                .map(|(id, _)| *id),
+        );
         live.sort_unstable();
         live.dedup();
         let devices: BTreeSet<u64> = self
@@ -1406,7 +1522,14 @@ impl Client {
             let mut round = repair::Report::default();
             for i in 0..fleet.places.len() {
                 if fleet.places[i].up {
-                    round.add(&repair::run_box(&fleet, i, &owner, &silence));
+                    round.add(&repair::run_box(
+                        &fleet,
+                        i,
+                        &owner,
+                        &silence,
+                        self.arbiter.as_ref(),
+                        now,
+                    ));
                 }
             }
             let changed = round.changed();
@@ -1438,7 +1561,7 @@ impl Client {
                 continue;
             };
             let fresh = self.freshest_stripe(&st);
-            if fresh.rev > st.rev {
+            if fresh.rev > st.rev || fresh.holders != st.holders {
                 if let Some(b) = self.cat.bundles.get_mut(&id) {
                     b.stripe = Some(fresh);
                 }
@@ -1511,7 +1634,9 @@ impl Client {
             }
             if disks < k + m {
                 warnings.push(format!(
-                    "FEWER PLACES THAN PIECES: {disks} place(s) for {} pieces, so pieces share disks; add boxes",
+                    "FEWER DISKS THAN PIECES: {} ({disks} disk(s), {} region(s) for {} pieces)",
+                    shortfall(effective_ratio(k, m, disks).unwrap_or((0, 0)), (k, m)),
+                    up_regions(&places),
                     k + m
                 ));
             }
@@ -1530,7 +1655,55 @@ impl Client {
                 "{pending} bundle(s) saved here but not uploaded yet"
             ));
         }
+        // target against effective ratio, per target, with the folders asking for it
+        let wanted = self.wanted_ratios();
+        let mut ratios: Vec<RatioLine> = Vec::new();
+        for b in self.cat.bundles.values() {
+            let Some(st) = &b.stripe else { continue };
+            let target = wanted.get(&b.id).copied().unwrap_or((k, m));
+            let eff = (st.k as u64, st.m as u64);
+            let line = match ratios.iter_mut().position(|l| l.target == target) {
+                Some(i) => &mut ratios[i],
+                None => {
+                    let mut folders: Vec<String> = self
+                        .cat
+                        .ratios
+                        .iter()
+                        .filter(|r| r.value == target)
+                        .map(|r| {
+                            if r.folder.is_empty() {
+                                "/".to_string()
+                            } else {
+                                r.folder.clone()
+                            }
+                        })
+                        .collect();
+                    if target == (k, m) && !folders.contains(&"/".to_string()) {
+                        folders.insert(0, "/".to_string());
+                    }
+                    ratios.push(RatioLine {
+                        folders,
+                        target,
+                        effective: vec![],
+                    });
+                    let at = ratios.len() - 1;
+                    &mut ratios[at]
+                }
+            };
+            match line.effective.iter_mut().find(|e| e.0 == eff) {
+                Some(e) => e.1 += 1,
+                None => line.effective.push((eff, 1)),
+            }
+            if eff != target {
+                let w = shortfall(eff, target);
+                if !warnings.contains(&w) {
+                    warnings.push(w);
+                }
+            }
+        }
+        ratios.sort_by_key(|r| r.target);
         Status {
+            ratios,
             boxes,
             files: listing(&self.cat.index).len(),
             stored_bundles: stored,
@@ -1539,6 +1712,18 @@ impl Client {
             warnings,
         }
     }
+}
+
+pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String {
+    format!(
+        "only {} of {} pieces stored ({}+{} instead of {}+{}): not enough disks/boxes/homes/regions; add more",
+        eff.0 + eff.1,
+        target.0 + target.1,
+        eff.0,
+        eff.1,
+        target.0,
+        target.1
+    )
 }
 
 pub fn parse_version(s: &str) -> Option<VersionId> {

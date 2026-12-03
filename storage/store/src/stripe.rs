@@ -16,6 +16,8 @@ pub struct Stripe {
     pub piece_len: u64,
     pub len: u64,
     pub fingerprints: Vec<Hash>,
+    // each piece's Merkle root over its blocks, for spot checks
+    pub roots: Vec<Hash>,
     pub owner: [u8; 32],
     pub signature: [u8; 64],
     pub rev: u64,
@@ -65,7 +67,7 @@ impl Stripe {
 
     fn signed_part(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"commonty stripe v1");
+        w.raw(b"commonty stripe v2");
         w.raw(&self.bundle);
         w.u32(self.k);
         w.u32(self.m);
@@ -74,6 +76,10 @@ impl Stripe {
         w.u64(self.fingerprints.len() as u64);
         for f in &self.fingerprints {
             w.raw(f);
+        }
+        w.u64(self.roots.len() as u64);
+        for r in &self.roots {
+            w.raw(r);
         }
         w.buf
     }
@@ -87,6 +93,7 @@ impl Stripe {
     pub fn valid(&self, owner: &[u8; 32]) -> bool {
         &self.owner == owner
             && self.fingerprints.len() == self.n() as usize
+            && self.roots.len() == self.n() as usize
             && self.k >= 1
             && verify(owner, &self.signed_part(), &self.signature)
     }
@@ -108,7 +115,7 @@ impl Stripe {
 
     pub fn decode(bytes: &[u8]) -> Result<Stripe, Error> {
         let mut r = Reader::new(bytes);
-        if r.raw(18)? != b"commonty stripe v1" {
+        if r.raw(18)? != b"commonty stripe v2" {
             return Err(Error::Corrupt("not a stripe record"));
         }
         let bundle = r.hash()?;
@@ -120,6 +127,11 @@ impl Stripe {
         let mut fingerprints = Vec::with_capacity(n);
         for _ in 0..n {
             fingerprints.push(r.hash()?);
+        }
+        let n = r.count(32)?;
+        let mut roots = Vec::with_capacity(n);
+        for _ in 0..n {
+            roots.push(r.hash()?);
         }
         let owner = r.hash()?;
         let signature: [u8; 64] = r
@@ -143,6 +155,7 @@ impl Stripe {
             piece_len,
             len,
             fingerprints,
+            roots,
             owner,
             signature,
             rev,
