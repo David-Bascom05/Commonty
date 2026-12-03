@@ -22,7 +22,7 @@ of Dolev-Yao, the usual idealisation of IND-CPA encryption and a PRF):
   give every box an identical view, whatever their keys and plaintexts.
 * `worker_view_independent`: the same for the Worker.
 
-This is a snapshot statement. See FINDINGS.md: over time a box also sees when pieces arrive,
+This is a snapshot statement. See README.md, Findings: over time a box also sees when pieces arrive,
 are read and are removed.
 -/
 

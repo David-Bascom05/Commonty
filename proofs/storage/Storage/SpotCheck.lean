@@ -4,7 +4,7 @@ import Storage.Basic
 Property 12: a box missing part of its pieces passes `N` random checks only with a small
 probability.
 
-A box should hold `T` pieces (or piece leaves; see FINDINGS.md on what a check must ask). It
+A box should hold `T` pieces (or piece leaves; see README.md, finding 5, on what a check must ask). It
 still holds the set `held`. Each check names one of the `T` uniformly at random, independently
 (with replacement); the box passes a check when it holds what is named. The `N` checks together
 are a uniformly random function `Fin N → Fin T`.

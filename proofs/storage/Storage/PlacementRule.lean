@@ -20,7 +20,7 @@ box; then disk; then the first in candidate order.
   leaves the stripe rebuildable.
 * `regions_first_shares_disk`: but with fewer regions than pieces, regions first can put two
   pieces on one disk while other disks are free, and then losing `m` disks can lose the file
-  (FINDINGS.md, finding 1).
+  (README.md, finding 1).
 -/
 
 namespace Storage.PlacementRule

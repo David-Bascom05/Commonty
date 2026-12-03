@@ -11,7 +11,7 @@ without looking at the current sibling list, it deletes the live copy: the ABA p
 * `checked_cleanup_keeps_live` / `step_preserves_live`: removal that first checks the current
   sibling list does not point at the copy never lowers the live count (property 2 holds).
 * `unchecked_cleanup_loses_piece`: removal by remembered record alone takes a 1+1 stripe from
-  two live pieces to one with no box failing (FINDINGS.md, finding 3).
+  two live pieces to one with no box failing (README.md, finding 3).
 -/
 
 open Finset

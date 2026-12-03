@@ -15,8 +15,8 @@ FBUILD_MEM=6G ~/.local/bin/fbuild lake env lean Axioms.lean
 `Axioms.lean` prints the axioms of every main theorem: only `propext`, `Classical.choice` and
 `Quot.sound` appear. There is no `sorry` and no added axiom. Cryptographic assumptions are
 hypotheses of the theorems that need them (structures `Hiding`, `SigSound`, the predicate
-`NoCollisionFound`), never global axioms. Findings that contradict or sharpen the design are in
-`FINDINGS.md`.
+`NoCollisionFound`), never global axioms. Findings that contradict or sharpen the design are at
+the end.
 
 ## 1. Durability (`Storage/Durability.lean`, `Storage/ReedSolomon.lean`, `Storage/PlacementRule.lean`)
 
@@ -169,3 +169,60 @@ The names are meant to match the Rust core: `Place` (region, home, box, disk), `
 `Index.merge`/`save`/`heads`, `Thinning.thin`, `Integrity.readStripe`/`read`,
 `Recovery.encode`/`decode`, `RS.encode`/`decode`. Sets are Mathlib `Finset`s where the order
 does not matter; the Aeneas step will need refinement lemmas from the Rust collections to them.
+
+## Findings
+
+What the proofs turned up against the design. Each has a Lean counterexample or a proof of the
+corrected statement.
+
+1. **Regions first can put two pieces on one disk while other disks are free.** Two regions, one
+   disk `a1` in the first, three disks of one box in the second, a 2+2 stripe: the rule places
+   `a1, b1, b2, a1` (`regions_first_shares_disk`), and losing disks `a1` and `b1` (`m = 2`
+   places) leaves one piece of two needed (`regions_first_disk_loss`). So "losing any m places
+   leaves every file rebuildable" is false for disks, and pieces share disks whenever regions are
+   fewer than pieces, not only when places are. The rule is making a real trade: that placement
+   survives losing either region, the one-per-disk placement does not
+   (`regions_first_region_loss`). Proved instead: `placeAll_survives_all_levels` (at least `n`
+   regions: any `m` losses at any level), `placeAll_survives_regions` (`f * ⌈n/R⌉ ≤ m`), and
+   `survives_of_perDomain` at any level. Decision for David: say "fewer regions than pieces" in
+   the alert and design, or reuse a disk only when no free disk is left (losing the region bound).
+2. **The fixed repair rule alone does not make a rebuild happen once.** Two boxes with different
+   views both decide to rebuild (`divergent_views_two_repairers`). One rebuild comes from the
+   Worker's lease (`at_most_one_committer`, `commit_by_lease_holder`); the rule is the right
+   default claimant (`exactly_one_repairer` when views agree). The commit must be gated on the
+   lease.
+3. **Removing a returning box's stale copies must check the current sibling list.** A piece
+   rebuilt away from box 1 and later rebuilt back onto box 1: removing the remembered stale copy
+   deletes the live one, lowering the live count with no failure
+   (`unchecked_cleanup_loses_piece`, `unchecked_run_reachable`). With the check, property 2
+   holds (`RepairCleanup.step_preserves_live`).
+4. **Cleanup needs a write barrier, and uploads must pin before the dedup check.** Without the
+   barrier, an upload reuses a leftover chunk that cleanup then sweeps, and commits a version
+   referencing it (`naive_gc_loses_chunk`). With it, `sweep_safe`.
+5. **A spot check must need the piece's bytes.** Answered with a fingerprint compared to the
+   signed sibling list, a check is passed by a box that kept only fingerprints
+   (`digest_only_box_passes`). Workable: a Merkle root per piece in the sibling list, random
+   leaf challenges answered with leaf and path; then `p` is the fraction of leaves lost and the
+   `(1 - p)^N` bound holds given collision resistance.
+6. **Boxes learn more than sizes, counts and locations over time.** Property 9 is proved for a
+   snapshot of stored state. Over time a box sees when pieces arrive, are read and are removed:
+   which pieces are read together, how often, when data is deleted, and that a save uploaded
+   nothing (dedup). The design text should say "stored state", or reads and writes need padding
+   and batching.
+7. **Recovery holds only if every key comes from the master key.** If device approval creates an
+   independent key that wraps file keys and that wrapping is not also kept under a
+   master-derived key, the recovery key alone does not recover those files.
+8. **Deleting for good cannot be a removal from the index.** The next merge with a device that
+   still has the version brings it back (`local_removal_resurrected`). It is a second grow-only
+   set of purged ids; proved convergent (`converge2`), nothing else lost
+   (`keep_both_unless_purged`).
+
+Smaller notes:
+- The main version of a conflicted path is chosen by device clock; a device with a clock far
+  ahead keeps winning. Nothing is lost.
+- With three concurrent saves, two can both be conflicts beside a third; the proof states each
+  is main or conflict and at most one is main.
+- Thinning is proved per run. Runs at different times differ from one run at the later time in
+  which version represents a month, not in whether one does.
+- Repair is proved to finish with any free up box as target; that targets keep the placement
+  rule's region spread is not proved (place rebuilt pieces with `PlacementRule.choose`).
