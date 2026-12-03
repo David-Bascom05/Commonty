@@ -40,6 +40,10 @@ no behaviour).
    Same pattern: `let r = &reports[j];` held across `remove.push(r.holder)`.
    Fix (one line): `let r = reports[j];` (`Report` is `Copy`).
 
+Until fixed, the Lean of these four is `sorry` (`ratio_for`, `history`, `plan`) or
+an axiom (`next_step`), so nothing about them is proved; `check.sh` makes sure no
+proved theorem leans on them.
+
 Rule for the implementation: in a loop, do not keep a `&xs[i]` borrow alive
 across a `push` or an assignment to loop state. Copy the element, or move the
 body into a helper that takes the slice and the index.

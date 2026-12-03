@@ -7,3 +7,4 @@ import CoreProofs.MergeL
 import CoreProofs.MergeIds
 import CoreProofs.MergeVersions
 import CoreProofs.Place
+import CoreProofs.Repair
