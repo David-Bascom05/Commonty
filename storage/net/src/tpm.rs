@@ -29,9 +29,12 @@ pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool {
     let Ok(raw) = URL_SAFE_NO_PAD.decode(sig.trim().trim_end_matches('=')) else {
         return false;
     };
-    let Ok(sig) = Signature::from_slice(&raw) else {
+    // tpm2_sign gives r and s as they are, or in DER (as the unlock service allows)
+    let Ok(sig) = Signature::from_slice(&raw).or_else(|_| Signature::from_der(&raw)) else {
         return false;
     };
+    // a TPM's s may be the high one of the two equivalent values
+    let sig = sig.normalize_s().unwrap_or(sig);
     public.verify(&message(name, key, at), &sig).is_ok()
 }
 
@@ -97,6 +100,19 @@ mod tests {
         assert!(!verify(&spki, "a2", &key, 100, &sig));
         assert!(!verify(&spki, "a1", &[4u8; 32], 100, &sig));
         assert!(!verify(&spki, "a1", &key, 101, &sig));
+        // the other s of the same signature, as a TPM may give it
+        let low: Signature = tpm.sign(&message("a1", &key, 100));
+        let (r, s) = low.split_scalars();
+        let high = Signature::from_scalars(r, -*s).unwrap();
+        assert!(verify(
+            &spki,
+            "a1",
+            &key,
+            100,
+            &URL_SAFE_NO_PAD.encode(high.to_bytes())
+        ));
+        let der = URL_SAFE_NO_PAD.encode(low.to_der().as_bytes());
+        assert!(verify(&spki, "a1", &key, 100, &der));
         let other = SigningKey::from_slice(&[8u8; 32]).unwrap();
         let other = STANDARD.encode(
             other
@@ -107,6 +123,19 @@ mod tests {
         );
         assert!(!verify(&other, "a1", &key, 100, &sig));
         assert!(!verify(&spki, "a1", &key, 100, "not base64!"));
+    }
+
+    // made with node's crypto, as the Worker's tests make TPM signatures
+    #[test]
+    fn a_signature_made_elsewhere_checks() {
+        let spki = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2s+pgEI0fOgr8kN6zzyTomKHTVxF36Smx0rhC/VFHsFgHCFPwxjfB9+hqauznRy7RE7o8wB0chtCgYKEQ7gQxQ==";
+        let sig = "ydjcshbpXBEYAKfIALQPJiyfoCKcWkLqqj2yhP4CDQtVjY_ws4l3GI1iiH6IYchHf5W6vTb3_pP2h7iC44ELvw";
+        let key = crate::wire::unhex32(
+            "66cd608b928b88e50e0efeaa33faf1c43cefe07294b0b87e9fe0aba6a3cf7633",
+        )
+        .unwrap();
+        assert!(verify(spki, "b1", &key, 1_796_290_000, sig));
+        assert!(verify(&spki_url(spki), "b1", &key, 1_796_290_000, sig));
     }
 
     #[test]

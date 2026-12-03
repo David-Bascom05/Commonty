@@ -84,6 +84,8 @@ for m in named.values():
     if m.execute("test -s /var/lib/storage-key/box.key.tpm")[0] != 0:
         print(m.execute("journalctl -u commonty-storage --no-pager | tail -40")[1])
         raise Exception("the box's key has no TPM signature")
+    # a TPM's signature comes as r and s, or in DER: both are taken
+    print(m.succeed("cut -d' ' -f2 /var/lib/storage-key/box.key.tpm | tr -- '-_' '+/' | base64 -d 2>/dev/null | od -An -tx1 | head -2"))
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
 
 with subtest("a box is taken only with its network key signed by its own TPM key"):
