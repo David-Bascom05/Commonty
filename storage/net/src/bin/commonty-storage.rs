@@ -11,7 +11,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 // `commonty-storage fleet status|check --worker <url> [--count n]`: what the
-// storage Worker knows, asked with the owner's key
+// storage Worker knows, asked with the owner's key. `fleet owner`: that key's
+// public half
 fn fleet(args: &[String]) -> Result<(), String> {
     let mut worker = None;
     let mut count = 3u64;
@@ -35,14 +36,23 @@ fn fleet(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .try_into()
         .map_err(|_| "bad key file".to_string())?;
-    let w = Worker::new(
-        &worker.ok_or("--worker <url>")?,
-        owner_signer(&Keys::from_master(master)),
-    );
+    let signer = owner_signer(&Keys::from_master(master));
+    // the public half, for fleet.json's storageOwner
+    if what == "owner" {
+        let key: String = signer
+            .verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        println!("{key}");
+        return Ok(());
+    }
+    let w = Worker::new(&worker.ok_or("--worker <url>")?, signer);
     let out = match what.as_str() {
         "status" => w.call("status", serde_json::json!({}))?,
         "check" => w.call("check", serde_json::json!({ "count": count }))?,
-        _ => return Err("fleet status|check --worker <url>".into()),
+        _ => return Err("fleet owner | fleet status|check --worker <url>".into()),
     };
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())

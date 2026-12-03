@@ -55,6 +55,28 @@ let
         initrdModules = [ ];
       };
     }).config.system.build.toplevel.drvPath;
+  # the box's storage settings, for a fleet with or without an owner
+  storageOf =
+    fleet: facts:
+    (self.lib.mkBox {
+      name = "box";
+      fleet = {
+        adminKeys = [ "ssh-ed25519 AAAA test" ];
+        unlockUrl = "https://unlock.invalid";
+        recoveryRecipient = "age1test";
+      }
+      // fleet;
+      facts = {
+        system = "x86_64-linux";
+        hostId = "8425e349";
+        disks = {
+          system = [ "/dev/disk/by-id/a" ];
+          data = [ ];
+        };
+        initrdModules = [ ];
+      }
+      // facts;
+    }).config.commonty.storage;
   # installing and enrolling a box takes minutes: done once, and kept
   enrolled = vm "install" "enrolled" {
     helpers = [
@@ -84,6 +106,28 @@ in
     shellcheck --shell=sh -e SC2012 ${../cli/src/install/probe.sh}
     touch $out
   '';
+  # a box keeps the owner's files only once both the fleet and its facts say so
+  storage-config =
+    let
+      service = {
+        storageOwner = "1111111111111111111111111111111111111111111111111111111111111111";
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+      };
+      place.storage = {
+        region = "us-east";
+        home = "house";
+      };
+      on = storageOf service place;
+    in
+    assert !(storageOf { } place).enable;
+    assert !(storageOf service { }).enable;
+    assert on.enable && on.owner == service.storageOwner;
+    assert on.worker == service.storageUrl && on.relay == service.storageUrl;
+    assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
+    assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
+    pkgs.writeText "storage-config" "ok";
+
   arm = pkgs.writeText "arm-evaluates" (
     builtins.unsafeDiscardStringContext (evaluates "aarch64-linux")
   );

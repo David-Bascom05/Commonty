@@ -48,6 +48,21 @@
       type = lib.types.str;
       description = "The recovery key's public half (age1...): every box's disk key is kept encrypted to it.";
     };
+    storageOwner = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The owner's storage key, whose files the boxes keep (commonty storage deploy).";
+    };
+    storageUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The storage service: relay, repair leases, spot checks.";
+    };
+    storageWorkerKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The storage service's public key, which signs repair receipts and spot checks.";
+    };
     adminKeys = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
       description = "SSH public keys that log in as admin: the laptop's TPM key and the offline spare.";
