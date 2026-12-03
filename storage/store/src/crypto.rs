@@ -53,6 +53,20 @@ pub fn open(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(plain)
 }
 
+// opens a sealed chunk whose ciphertext already sits in `body`, in place
+pub fn open_in_place(
+    key: &Key,
+    aad: &[u8],
+    nonce: &[u8; NONCE],
+    body: &mut [u8],
+    tag: &[u8; TAG],
+) -> Result<(), Error> {
+    let cipher = XChaCha20Poly1305::new(key.into());
+    cipher
+        .decrypt_in_place_detached(XNonce::from_slice(nonce), aad, body, Tag::from_slice(tag))
+        .map_err(|_| Error::Tampered("chunk failed authentication"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -39,9 +39,10 @@
 
 ## Measured targets that are not met, or not measurable yet
 
-- Reading a file already on the device: 1.7 GB/s, decrypting. Likely below a
-  fast NVMe's cold read speed. Fix: read each bundle range once and decrypt in
-  place into the output buffer, instead of a buffer per chunk and a concat.
+- Encrypting and splitting: 1.2-1.4 GB/s, above the 1 GB/s target but with
+  little margin when the laptop is busy. Fix: overlap the stages (chunking,
+  sealing, packing, splitting) instead of running them one after another, and
+  pack in parallel.
 - Reading from boxes over a network (house, elsewhere): not measurable, there
   is no network layer. The read path is ready for it: range reads of data
   pieces, nearest-first ordering still to add (holders are tried newest-first).
