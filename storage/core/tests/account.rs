@@ -63,7 +63,7 @@ proptest! {
         let p: Vec<[u8; 32]> = prev.iter().map(|d| k(*d)).collect();
         let n: Vec<[u8; 32]> = next.iter().map(|d| k(*d)).collect();
         let removed = prev.iter().any(|d| !next.contains(d));
-        if step_ok(g, &p, h, &n) {
+        if step_ok(g, &p, h, &n, false) {
             prop_assert!(h == g || h == g + 1);
             if removed {
                 prop_assert_eq!(h, g + 1);

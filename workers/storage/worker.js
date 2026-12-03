@@ -433,7 +433,8 @@ export async function accountDevices(acc, owner) {
     } else {
       if (signer !== owner && !prev.devices.includes(signer)) return null;
       const removed = prev.devices.some((d) => !l.devices.includes(d));
-      const up = l.gen === prev.gen + 1n;
+      // a device moves the generation to the next; the root past any
+      const up = signer === owner ? l.gen > prev.gen : l.gen === prev.gen + 1n;
       if (!(up || (!removed && l.gen === prev.gen))) return null;
     }
     const before = prev ? blake3(prev.raw) : new Uint8Array(32);
@@ -621,7 +622,7 @@ export class Mailbox {
 }
 
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
-// Storage: lease:<name> {holder, until, gen, grants}; box:<key> {pass, fail,
+// Storage: lease:<owner>:<name> {holder, until, gen, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
 export class Storage {
   constructor(ctx, env) {
@@ -658,7 +659,7 @@ export class Storage {
       return this.report(key, msg);
     }
     if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
-    if (path === 'status') return json(await this.status());
+    if (path === 'status') return json(await this.status(key));
     if (path === 'check') {
       const count = msg.count ?? CHECKS;
       if (!Number.isSafeInteger(count) || count < 1 || count > 50) return text(400, 'count: 1 to 50');
@@ -795,17 +796,25 @@ export class Storage {
   // LocalArbiter::claim: refused if a newer rebuild was committed than the
   // claimant has seen, or another box holds an unexpired lease. The target is
   // bound here, and is never the claimant's own place.
-  async claim(key, { lease, target, seen_gen: seenGen }) {
+  // whose space a box's lease is in, as its signed request says: an owner
+  // this service serves (OWNER for boxes that do not say)
+  leaseOwner(owner) {
+    const o = owner ?? this.env.OWNER;
+    return this.owners().includes(o) ? o : null;
+  }
+
+  async claim(key, { lease, target, seen_gen: seenGen, owner }) {
     const l = parseLease(lease);
     const to = canonU64(target);
-    if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0) {
+    const o = this.leaseOwner(owner);
+    if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0 || !o) {
       return text(400, 'not a lease');
     }
     if (String(to) === (await this.boxes())[key]?.place) return json({ granted: false });
     const place = String(to);
-    lease = l.key;
+    lease = `${o}:${l.key}`;
     const t = now();
-    const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [] };
+    const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [], owner: o };
     if (e.gen !== null && e.gen > seenGen) return json({ granted: false });
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
@@ -817,10 +826,11 @@ export class Storage {
 
   // LocalArbiter::commit: the lease holder, in time. The receipt names the
   // target bound at the claim and the next generation: nothing the box says.
-  async commit(key, { lease }) {
+  async commit(key, { lease, owner }) {
     const l = parseLease(lease);
-    if (!l) return text(400, 'not a commit');
-    lease = l.key;
+    const o = this.leaseOwner(owner);
+    if (!l || !o) return text(400, 'not a commit');
+    lease = `${o}:${l.key}`;
     const t = now();
     const e = await this.storage.get(`lease:${lease}`);
     if (!e || e.holder !== key || t >= e.until) return json({ committed: false });
@@ -935,25 +945,18 @@ export class Storage {
       .filter(([, e]) => e.gen !== null && places.has(e.target));
     if (!committed.length) return null;
     const [key, e] = committed[pick(committed.length)];
-    const l = parseLease(key.slice(6));
+    // the lease's owner, kept when it was granted: only its records count
+    const owner = key.slice(6, 6 + 64);
+    const l = parseLease(key.slice(6 + 65));
+    if (!l || !this.owners().includes(owner)) return null;
     const box = places.get(e.target);
     const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
-    // a lease names no owner: the rebuilt piece is in the space of the owner
-    // whose record the box serves for it
-    let owner = null;
-    let st = null;
-    for (const o of this.owners()) {
-      // the owner has since kept the piece elsewhere: the box may have
-      // dropped it, and its record with it
-      if (await this.movedAway(box, l, e, o)) return null;
-      st = await this.record(box, `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`, o);
-      if (st) {
-        owner = o;
-        break;
-      }
-    }
-    if (!st) return { box, ok: false, why };
+    // the owner has since kept the piece elsewhere: the box may have dropped
+    // it, and its record with it
+    if (await this.movedAway(box, l, e, owner)) return null;
     const name = `${this.space(owner)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
+    const st = await this.record(box, name, owner);
+    if (!st) return { box, ok: false, why };
     const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
     return { box, ok, why: ok ? '' : why };
   }
@@ -978,9 +981,9 @@ export class Storage {
     }
     const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
     if (!same || !(await keepValid(kp, await this.signers(owner)))) return false;
-    const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
+    const seen = BigInt((await this.storage.get(`keeprev:${owner}:${stripe}`)) ?? '0');
     if (kp.rev < seen) return false;
-    if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
+    if (kp.rev > seen) await this.storage.put(`keeprev:${owner}:${stripe}`, String(kp.rev));
     if (kp.seen[l.piece] !== e.gen) return false;
     return !kp.kept.some((x) => x.piece === l.piece && x.place === String(e.target));
   }
@@ -1046,12 +1049,19 @@ export class Storage {
     return results;
   }
 
-  async status() {
+  // What the caller may see: its own owner's leases and account; the boxes'
+  // health, and every owner served, only for the fleet's OWNER
+  async status(caller) {
+    const mine = [];
+    for (const o of this.owners()) if ((await this.signers(o)).has(caller)) mine.push(o);
+    const fleet = mine.includes(this.env.OWNER);
     const out = { boxes: {}, leases: {}, owners: {} };
-    // each owner served, and how many devices its newest account lists
-    for (const o of this.owners()) out.owners[o] = { devices: (await this.signers(o)).size - 1 };
-    for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
-    for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) out.leases[name.slice(6)] = e;
+    for (const o of fleet ? this.owners() : mine) out.owners[o] = { devices: (await this.signers(o)).size - 1 };
+    if (fleet) for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
+    for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) {
+      const owner = name.slice(6, 6 + 64);
+      if (mine.includes(owner)) out.leases[name.slice(6 + 65)] = e;
+    }
     return out;
   }
 

@@ -38,10 +38,16 @@ pub fn may_sign(root: &Hash, devices: &[Hash], signer: &Hash) -> bool {
     same_hash(signer, root) || contains_key(devices, signer)
 }
 
-// A link may follow another: a device leaving moves to the next generation;
-// otherwise the generation stays or moves to the next one.
-pub fn step_ok(prev_gen: u64, prev: &[Hash], next_gen: u64, next: &[Hash]) -> bool {
-    let up = prev_gen < u64::MAX && next_gen == prev_gen + 1;
+// A link may follow another: a device leaving moves to a new generation;
+// otherwise the generation stays or moves on. A device moves it to the next
+// one; the root may move it past any (taking the account back, it goes above
+// every generation a branch made, so no two keys share a number).
+pub fn step_ok(prev_gen: u64, prev: &[Hash], next_gen: u64, next: &[Hash], by_root: bool) -> bool {
+    let up = if by_root {
+        next_gen > prev_gen
+    } else {
+        prev_gen < u64::MAX && next_gen == prev_gen + 1
+    };
     if subset(prev, next) {
         next_gen == prev_gen || up
     } else {
@@ -63,7 +69,13 @@ fn links_ok(root: &Hash, links: &[Link], i: usize) -> bool {
     let prev = &links[i - 1];
     let next = &links[i];
     if !may_sign(root, &prev.devices, &next.signer)
-        || !step_ok(prev.gen, &prev.devices, next.gen, &next.devices)
+        || !step_ok(
+            prev.gen,
+            &prev.devices,
+            next.gen,
+            &next.devices,
+            same_hash(&next.signer, root),
+        )
     {
         return false;
     }

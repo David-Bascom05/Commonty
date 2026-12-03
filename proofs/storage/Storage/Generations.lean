@@ -21,7 +21,8 @@ ever had (all up to the revoke's generation `gr`), and everything every box stor
 * `honest_seals`: the seals the client writes after a revoke satisfy the hypothesis.
 * `recovery_reaches_all`: the recovery key reaches every generation up to the newest, given the
   newest is sealed to it and each generation seals the one before.
-* `device_reaches_older`: the same for a device holding any generation.
+* `device_reaches_older`: the same for a device holding any generation. Generations need not
+  be consecutive: the root, taking the account back, moves past every generation a branch made.
 
 Assumption: the sealing and AEAD primitives are ideal (a seal opens only with its recipient's
 secret), stated by the shape of `Knows`, not as an axiom.
@@ -40,8 +41,9 @@ deriving DecidableEq
 inductive Blob where
   /-- generation `g`'s keys sealed to the holder of `dest` -/
   | seal (dest : Secret) (g : ℕ)
-  /-- generation `g`'s keys sealed under generation `g + 1`'s -/
-  | prev (g : ℕ)
+  /-- generation `lo`'s keys sealed under a later generation `hi`'s (the next one, or one the
+  root moved to past several) -/
+  | prev (lo hi : ℕ)
   /-- bundle `b` sealed under generation `g` -/
   | bundle (b : ℕ) (g : ℕ)
 
@@ -50,7 +52,7 @@ inductive Knows (held : Set Secret) (pub : Set Blob) : Secret → Prop
   | own {s : Secret} : s ∈ held → Knows held pub s
   | unwrap {dest : Secret} {g : ℕ} : Blob.seal dest g ∈ pub → Knows held pub dest →
       Knows held pub (.gen g)
-  | back {g : ℕ} : Blob.prev g ∈ pub → Knows held pub (.gen (g + 1)) → Knows held pub (.gen g)
+  | back {lo hi : ℕ} : Blob.prev lo hi ∈ pub → Knows held pub (.gen hi) → Knows held pub (.gen lo)
 
 /-- A bundle opens for whoever knows the generation it is sealed under. -/
 def Opens (held : Set Secret) (pub : Set Blob) (b g : ℕ) : Prop :=
@@ -67,9 +69,13 @@ only to devices that remain and to the recovery key. -/
 def SealedAfter (revoked : Set ℕ) (gr : ℕ) (pub : Set Blob) : Prop :=
   ∀ dest g, Blob.seal dest g ∈ pub → gr < g → ¬ Revoked revoked gr dest
 
+/-- Every previous-generation seal seals an older generation under a newer one. -/
+def PrevDown (pub : Set Blob) : Prop := ∀ lo hi, Blob.prev lo hi ∈ pub → lo < hi
+
 theorem revoked_learns_nothing_new {revoked : Set ℕ} {gr : ℕ} {held : Set Secret}
     {pub : Set Blob} (hheld : ∀ s ∈ held, Revoked revoked gr s)
-    (hseal : SealedAfter revoked gr pub) {s : Secret} (hk : Knows held pub s) :
+    (hseal : SealedAfter revoked gr pub) (hdown : PrevDown pub) {s : Secret}
+    (hk : Knows held pub s) :
     Revoked revoked gr s := by
   induction hk with
   | own h => exact hheld _ h
@@ -77,9 +83,10 @@ theorem revoked_learns_nothing_new {revoked : Set ℕ} {gr : ℕ} {held : Set Se
     show g ≤ gr
     by_contra hg
     exact hseal d g hb (by omega) ih
-  | @back g _ _ ih =>
-    show g ≤ gr
-    have : g + 1 ≤ gr := ih
+  | @back lo hi hb _ ih =>
+    show lo ≤ gr
+    have : hi ≤ gr := ih
+    have := hdown lo hi hb
     omega
 
 /-- The revoke property (accounts.md, What is proved 5): once every current bundle is sealed
@@ -87,10 +94,11 @@ under a generation above the revoke's, nothing the revoked devices hold opens on
 the boxes hold. -/
 theorem revoke_safe {revoked : Set ℕ} {gr : ℕ} {held : Set Secret} {pub : Set Blob}
     (hheld : ∀ s ∈ held, Revoked revoked gr s) (hseal : SealedAfter revoked gr pub)
+    (hdown : PrevDown pub)
     (current : Set (ℕ × ℕ)) (rewritten : ∀ bg ∈ current, gr < bg.2) :
     ∀ bg ∈ current, ¬ Opens held pub bg.1 bg.2 := by
   intro bg hbg ⟨_, hk⟩
-  have : bg.2 ≤ gr := revoked_learns_nothing_new hheld hseal hk
+  have : bg.2 ≤ gr := revoked_learns_nothing_new hheld hseal hdown hk
   have := rewritten bg hbg
   omega
 
@@ -120,30 +128,31 @@ theorem honest_seals {revoked : Set ℕ} {gr : ℕ} {links : List Link}
   · exact hr
   · exact after l hl hg d hd hr
 
-theorem down {held : Set Secret} {pub : Set Blob} {G : ℕ}
-    (hprev : ∀ g < G, Blob.prev g ∈ pub) :
-    ∀ n g', g' + n ≤ G → Knows held pub (.gen (g' + n)) → Knows held pub (.gen g')
-  | 0, _, _, hk => hk
-  | n + 1, g', hle, hk => by
-    have h1 : Knows held pub (.gen (g' + n)) :=
-      Knows.back (hprev (g' + n) (by omega)) (by simpa [Nat.add_assoc] using hk)
-    exact down hprev n g' (by omega) h1
-
-/-- A device (or anyone) knowing generation `G` knows every older one: each generation seals
-the one before. -/
-theorem device_reaches_older {held : Set Secret} {pub : Set Blob} {G : ℕ}
-    (hprev : ∀ g < G, Blob.prev g ∈ pub) (hk : Knows held pub (.gen G)) :
-    ∀ g ≤ G, Knows held pub (.gen g) := by
-  intro g hg
-  obtain ⟨n, rfl⟩ := Nat.exists_eq_add_of_le hg
-  exact down hprev n g le_rfl hk
+/-- A device (or anyone) knowing generation `G` knows every generation of the chain below it:
+each generation `g` the account used before `G` is sealed under a later one. -/
+theorem device_reaches_older {held : Set Secret} {pub : Set Blob} {G : ℕ} {gens : Set ℕ}
+    (hchain : ∀ g ∈ gens, g < G → ∃ h, g < h ∧ h ≤ G ∧ (h = G ∨ h ∈ gens) ∧ Blob.prev g h ∈ pub)
+    (hk : Knows held pub (.gen G)) :
+    ∀ g ∈ gens, g ≤ G → Knows held pub (.gen g) := by
+  intro g hg hle
+  induction h : G - g using Nat.strong_induction_on generalizing g with
+  | _ n ih =>
+    rcases Nat.lt_or_ge g G with hlt | hge
+    · obtain ⟨h', hgh, hhG, hmem, hp⟩ := hchain g hg hlt
+      refine Knows.back hp ?_
+      rcases hmem with rfl | hm
+      · exact hk
+      · exact ih (G - h') (by omega) h' hm hhG rfl
+    · have : g = G := by omega
+      subst this; exact hk
 
 /-- Recovery (storage.md, What is proved 11; accounts.md, Losing things): the recovery key
 alone reaches every generation, when the newest is sealed to it (every generation the client
-makes is) and each generation seals the one before. -/
-theorem recovery_reaches_all {pub : Set Blob} {G : ℕ}
-    (hnew : Blob.seal .recovery G ∈ pub) (hprev : ∀ g < G, Blob.prev g ∈ pub) :
-    ∀ g ≤ G, Knows {Secret.recovery} pub (.gen g) :=
-  device_reaches_older hprev (Knows.unwrap hnew (Knows.own rfl))
+makes is) and each earlier one is sealed under a later one. -/
+theorem recovery_reaches_all {pub : Set Blob} {G : ℕ} {gens : Set ℕ}
+    (hnew : Blob.seal .recovery G ∈ pub)
+    (hchain : ∀ g ∈ gens, g < G → ∃ h, g < h ∧ h ≤ G ∧ (h = G ∨ h ∈ gens) ∧ Blob.prev g h ∈ pub) :
+    ∀ g ∈ gens, g ≤ G → Knows {Secret.recovery} pub (.gen g) :=
+  device_reaches_older hchain (Knows.unwrap hnew (Knows.own rfl))
 
 end Storage.Generations

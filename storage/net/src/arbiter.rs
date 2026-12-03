@@ -15,6 +15,9 @@ pub struct Worker {
     key: Arc<dyn KeySigner>,
     // the Worker's own key, which signs repair receipts
     pub receipts: Option<Key>,
+    // whose space the leases asked for are in (a box repairs each owner's on
+    // its own): the Worker keeps each owner's leases apart
+    pub owner: Option<Key>,
     agent: ureq::Agent,
 }
 
@@ -33,6 +36,7 @@ impl Worker {
             base: base.trim_end_matches('/').to_string(),
             key,
             receipts: None,
+            owner: None,
             agent,
         }
     }
@@ -119,7 +123,8 @@ impl Arbiter for Worker {
     fn claim(&self, lease: &Lease, _by: u64, target: u64, seen_gen: u64, _now: u64) -> bool {
         self.call(
             "claim",
-            json!({ "lease": lease_name(lease), "target": target.to_string(), "seen_gen": seen_gen }),
+            json!({ "lease": lease_name(lease), "target": target.to_string(), "seen_gen": seen_gen,
+                    "owner": self.owner.map(|o| hex(&o)) }),
         )
         .map(|v| v["granted"] == json!(true))
         .unwrap_or(false)
@@ -127,7 +132,10 @@ impl Arbiter for Worker {
 
     fn commit(&self, lease: &Lease, _by: u64, _now: u64) -> Option<Receipt> {
         let v = self
-            .call("commit", json!({ "lease": lease_name(lease) }))
+            .call(
+                "commit",
+                json!({ "lease": lease_name(lease), "owner": self.owner.map(|o| hex(&o)) }),
+            )
             .ok()?;
         let bytes = unhex(v["receipt"].as_str()?)?;
         let r = Receipt::decode(&bytes).ok()?;

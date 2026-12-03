@@ -137,6 +137,9 @@ enum DeviceCommand {
     RecoverAccount {
         #[arg(long)]
         recovery: String,
+        /// do it: without this, only show which devices would stay
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -444,8 +447,34 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
                     w(&mut out, format!("warning: {} box(es) have not taken the revoke yet and still take {name}; every sync tries again (see status)", r.pending.len()))?;
                 }
             }
-            Some(DeviceCommand::RecoverAccount { recovery }) => {
-                let t = c.take_back(&Keys::from_recovery(&recovery)?)?;
+            Some(DeviceCommand::RecoverAccount { recovery, yes }) => {
+                let keys = Keys::from_recovery(&recovery)?;
+                let plan = c.plan_take_back()?;
+                let names = |ms: &[crate::account::Member]| {
+                    ms.iter()
+                        .map(|m| format!("{} ({:x})", m.name, m.id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                w(
+                    &mut out,
+                    format!("{} box(es) hold a branch of their own.", plan.forks),
+                )?;
+                if plan.forks > 0 {
+                    w(&mut out, format!("Devices kept: {}", names(&plan.keep)))?;
+                    w(
+                        &mut out,
+                        format!("Devices removed: {}", names(&plan.removed)),
+                    )?;
+                }
+                if plan.forks > 0 && !yes {
+                    w(
+                        &mut out,
+                        "Nothing done: check the devices above, then run again with --yes.".into(),
+                    )?;
+                    return Ok(());
+                }
+                let t = c.take_back(&keys, &plan)?;
                 if t.forks == 0 {
                     w(
                         &mut out,

@@ -269,6 +269,20 @@ pub struct RevokeReport {
     pub rewritten: usize,
 }
 
+// What taking the account back will do; shown to the owner before it is done
+#[derive(Clone, Debug)]
+pub struct TakeBackPlan {
+    // boxes holding a branch off this device's chain
+    pub forks: usize,
+    pub keep: Vec<Member>,
+    pub removed: Vec<Member>,
+    // the generation it moves to
+    pub gen: u64,
+    from: usize,
+    longest: usize,
+    base: Account,
+}
+
 // What taking the account back did: how many boxes held a branch, the
 // devices that signed one and were revoked, and the boxes still to take it.
 #[derive(Clone, Debug, Default)]
@@ -754,49 +768,35 @@ impl Client {
         })
     }
 
-    // The account taken back with the recovery key, after a revoked device
-    // got onto boxes that missed its revoke and signed a branch of its own
-    // there. The chain this device holds is signed by the root from the
-    // earliest point any box's branch leaves it, then one more root link
-    // (two if needed) so it is longer than every branch: boxes take it over
-    // their branch (core::account::may_replace). Devices that signed a
-    // branch are revoked by the root at a new generation if this device's
-    // chain still lists them. Records are signed again, and boxes that did
-    // not take it yet are reported, and pushed again at every sync.
-    pub fn take_back(&mut self, root: &Keys) -> Result<TakeBack, Error> {
-        if root.owner() != self.account.owner {
-            return Err(Error::Refused(
-                "that is another owner's recovery key".into(),
-            ));
-        }
-        // what the boxes hold: branches that still list this device are taken
-        // in first; one that leaves it out (a device revoking the others) is
-        // a branch to take back, not news
-        let me = self.device.public();
+    // What taking the account back with the recovery key would do, from the
+    // chain this device holds and has checked itself, never from one a box
+    // serves: the branches boxes hold off it, the devices kept, and those
+    // removed because they signed a link beyond this device's chain (devices
+    // such links added are not in it at all). Refused when boxes serve more
+    // than one extension of this device's chain: which is the owner's is not
+    // for this device to guess.
+    pub fn plan_take_back(&self) -> Result<TakeBackPlan, Error> {
+        let mine = self.account.clone();
         let chains: Vec<Account> = self
             .stores
             .values()
             .filter_map(|s| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
-            .filter(|a| a.owner == self.account.owner && a.valid())
+            .filter(|a| a.owner == mine.owner && a.valid())
             .collect();
-        let mut mine = self.account.clone();
-        for theirs in &chains {
-            if theirs.extends(&mine)
-                && theirs.links.len() > mine.links.len()
-                && theirs.member(&me).is_some()
-            {
-                mine = theirs.clone();
-            }
-        }
-        if mine != self.account {
-            let dev = self.device.clone();
-            for (g, k) in mine.ring(&dev.seal_public(), &|b| dev.unseal(b)).gens {
-                self.ring.gens.insert(g, k);
-            }
-            self.account = mine.clone();
+        let mut extensions: Vec<&Account> = chains
+            .iter()
+            .filter(|a| a.extends(&mine) && a.links.len() > mine.links.len())
+            .collect();
+        extensions.sort_by_key(|a| a.encode());
+        extensions.dedup();
+        if extensions.len() > 1 {
+            return Err(Error::Refused(
+                "the boxes serve more than one extension of this device's account: refused".into(),
+            ));
         }
         let mut from = mine.links.len();
         let mut longest = mine.links.len();
+        let mut top = mine.gen();
         let mut forkers: BTreeSet<Key> = BTreeSet::new();
         let mut forks = 0;
         for theirs in &chains {
@@ -807,67 +807,97 @@ impl Client {
             forks += 1;
             from = from.min(common);
             longest = longest.max(theirs.links.len());
-            forkers.extend(
-                theirs.links[common..]
-                    .iter()
-                    .map(|l| l.signer)
-                    .filter(|k| *k != mine.owner),
-            );
+            for l in &theirs.links[common..] {
+                top = top.max(l.gen);
+                if l.signer != mine.owner {
+                    forkers.insert(l.signer);
+                }
+            }
         }
-        if forks == 0 {
+        let (keep, removed): (Vec<Member>, Vec<Member>) = mine
+            .devices()
+            .iter()
+            .cloned()
+            .partition(|d| !forkers.contains(&d.sign));
+        if forks > 0 && !keep.iter().any(|d| d.sign == self.device.public()) {
+            return Err(Error::Refused(
+                "this device signed a branch itself: take the account back from another".into(),
+            ));
+        }
+        Ok(TakeBackPlan {
+            forks,
+            keep,
+            removed,
+            gen: top.saturating_add(1),
+            from: from.max(1),
+            longest,
+            base: mine,
+        })
+    }
+
+    // The account taken back with the recovery key, as planned: the chain
+    // this device holds, signed by the root from the earliest point a box's
+    // branch leaves it; then a root link to a generation above every one any
+    // branch made (no two keys share a number), sealed to the devices kept and
+    // the recovery key alone; then more root links until it is longer than
+    // every branch, so boxes take it over theirs (core::account::may_replace).
+    // Records are signed again and every bundle rewritten under the new
+    // generation; boxes that did not take it are reported and pushed again at
+    // every sync.
+    pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error> {
+        if root.owner() != self.account.owner {
+            return Err(Error::Refused(
+                "that is another owner's recovery key".into(),
+            ));
+        }
+        if plan.base != self.account {
+            return Err(Error::Refused(
+                "the account changed since the plan was made: plan again".into(),
+            ));
+        }
+        if plan.forks == 0 {
             return Ok(TakeBack {
                 forks: 0,
                 removed: vec![],
                 pending: self.account_pending(),
             });
         }
-        let from = from.max(1);
-        let mut next = mine.resigned_from(from, root.signer());
+        let mut next = plan.base.resigned_from(plan.from, root.signer());
         let recovery = root.recovery_public();
-        let (g, cur) = self.ring.current();
-        let (g, cur) = (g, cur.clone());
-        let removed: Vec<Member> = next
-            .devices()
-            .iter()
-            .filter(|d| forkers.contains(&d.sign))
-            .cloned()
-            .collect();
-        if !removed.is_empty() {
-            let keep: Vec<Member> = next
-                .devices()
-                .iter()
-                .filter(|d| !forkers.contains(&d.sign))
-                .cloned()
-                .collect();
-            let secret: Key = random_bytes()?;
-            let new = GenKeys::from_secret(cur.naming, &secret);
-            next.append(root.signer(), g + 1, recovery, keep, &new, Some(&cur), &[])?;
-            self.ring.gens.insert(g + 1, new);
+        let cur = self.ring.gen(plan.base.gen())?.clone();
+        let secret: Key = random_bytes()?;
+        let new = GenKeys::from_secret(cur.naming, &secret);
+        next.append(
+            root.signer(),
+            plan.gen,
+            recovery,
+            plan.keep.clone(),
+            &new,
+            Some(&cur),
+            &[],
+        )?;
+        while next.links.len() <= plan.longest {
+            let devices = next.devices().to_vec();
+            next.append(root.signer(), plan.gen, recovery, devices, &new, None, &[])?;
         }
-        while next.links.len() <= longest {
-            let (ng, devices) = (next.gen(), next.devices().to_vec());
-            let keys = self.ring.gen(ng)?.clone();
-            next.append(root.signer(), ng, recovery, devices, &keys, None, &[])?;
-        }
+        self.ring.gens.insert(plan.gen, new);
         self.account = next;
         self.save_keys()?;
-        for d in &removed {
+        for d in &plan.removed {
             self.cat.retired.insert(d.id);
         }
         self.push_account();
-        self.cat.bundles.values_mut().for_each(|b| {
-            if b.state == BundleState::Open && b.len > 0 && !removed.is_empty() {
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
                 b.state = BundleState::Sealed;
             }
-        });
+        }
         self.resign_records();
         self.save()?;
-        if !removed.is_empty() {
-            self.reencrypt()?;
-        }
+        self.reencrypt()?;
         Ok(TakeBack {
-            forks,
-            removed: removed.iter().map(|d| d.id).collect(),
+            forks: plan.forks,
+            removed: plan.removed.iter().map(|d| d.id).collect(),
             pending: self.account_pending(),
         })
     }

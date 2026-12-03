@@ -617,10 +617,22 @@ test('the relay takes the devices of every owner it serves', async () => {
   assert.equal(await take(env, fixture.account.two), 200);
   const all = await signers(env);
   assert.equal(all.has(otherDevice.pub) && all.has(fixture.account.other_owner), true);
-  // its devices may ask for status, which lists both owners
+  // each owner's leases are its own: one lease name, two owners, two leases
+  const other = fixture.account.other_owner;
+  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxB, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0, owner: other }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0, owner: seed(9) }))[0], 400, 'an owner not served');
+  // its devices see their own owner's leases and account, not the fleet's
   const [st, status] = await call(otherDevice, 'status');
   assert.equal(st, 200);
-  assert.deepEqual(Object.keys(status.owners).sort(), [owner.pub, fixture.account.other_owner].sort());
+  assert.deepEqual(Object.keys(status.owners), [other]);
+  assert.deepEqual(Object.keys(status.boxes), []);
+  assert.deepEqual(Object.values(status.leases).map((e) => e.holder), [boxB.pub]);
+  // the fleet's owner sees every owner and the boxes, and only its own leases
+  const [, mine] = await call(owner, 'status');
+  assert.deepEqual(Object.keys(mine.owners).sort(), [owner.pub, other].sort());
+  assert.equal(Object.keys(mine.boxes).length, 2);
+  assert.deepEqual(Object.values(mine.leases).map((e) => e.holder), [boxA.pub]);
   assert.equal((await call(stranger, 'status'))[0], 403);
   // and the checks look in every owner's space
   fakeBox(env, boxA, honest);

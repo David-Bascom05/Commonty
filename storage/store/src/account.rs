@@ -339,11 +339,16 @@ impl Account {
         };
         loop {
             ring.gens.insert(g, keys.clone());
-            // the link that moved to generation g carries the one before
-            let Some(l) = self.links.iter().find(|l| l.gen == g && !l.prev.is_empty()) else {
+            // the link that moved to generation g carries the one before it
+            let Some(i) = self
+                .links
+                .iter()
+                .position(|l| l.gen == g && !l.prev.is_empty())
+            else {
                 break;
             };
-            let Some(before) = g.checked_sub(1) else {
+            let l = &self.links[i];
+            let Some(before) = i.checked_sub(1).map(|j| self.links[j].gen) else {
                 break;
             };
             let Ok(plain) = crypto::open(&keys.wrap(), &prev_aad(&self.owner, g), &l.prev) else {

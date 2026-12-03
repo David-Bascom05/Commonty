@@ -636,10 +636,13 @@ fn taking_the_account_back_revokes_who_signed_a_branch() {
     )
     .unwrap();
     bs[2].put(ACCOUNT, &fork.encode()).unwrap();
-    let t = a.take_back(&root(&a)).unwrap();
+    let plan = a.plan_take_back().unwrap();
+    assert_eq!(plan.removed.len(), 1);
+    let t = a.take_back(&root(&a), &plan).unwrap();
     assert_eq!((t.forks, t.removed.clone()), (1, vec![phone.cat.device]));
     assert!(t.pending.is_empty());
-    assert_eq!(a.account().gen(), g + 1);
+    // above the generation the branch made up: no two keys share a number
+    assert_eq!(a.account().gen(), g + 2);
     assert!(a.account().member(&phone.device_key().public()).is_none());
     for b in &bs {
         let held = Account::decode(&b.get(ACCOUNT).unwrap()).unwrap();
@@ -651,6 +654,72 @@ fn taking_the_account_back_revokes_who_signed_a_branch() {
         .bundles
         .values()
         .filter(|b| !a.cat.condemned.contains_key(&b.id))
-        .all(|b| b.gen == g + 1));
+        .all(|b| b.gen == g + 2));
     assert_eq!(a.get("a").unwrap(), data(200_000, 80));
+}
+
+// The security review's case: a listed device extends the account on a box
+// with a device of its own, still listing this one. Taking the account back
+// does not adopt that extension: the device that signed it is removed and
+// the device it added never appears. Two different extensions: refused.
+#[test]
+fn taking_back_never_endorses_a_box_served_extension() {
+    use commonty_storage::account::{Account, Member, ACCOUNT};
+    use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner};
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.sync().unwrap();
+    let phone = join(&dir, &mut a, &bs, "phone");
+    a.sync().unwrap();
+    let extra = FileDeviceKey::from_secret([77; 32]);
+    let add = |n: u8, k: &FileDeviceKey| {
+        let mut fork = phone.account().clone();
+        let mut devices = fork.devices().to_vec();
+        devices.push(Member {
+            id: n as u64,
+            name: "extra".into(),
+            sign: k.public(),
+            seal: k.seal_public(),
+        });
+        let (g, keys) = phone.ring().current();
+        let recovery = fork.last().unwrap().recovery;
+        fork.append(
+            phone.device_key().as_ref(),
+            g,
+            recovery,
+            devices,
+            keys,
+            None,
+            &[k.seal_public()],
+        )
+        .unwrap();
+        fork
+    };
+    let one = add(77, &extra);
+    bs[1].put(ACCOUNT, &one.encode()).unwrap();
+    let plan = a.plan_take_back().unwrap();
+    assert_eq!(plan.forks, 1);
+    assert!(plan
+        .keep
+        .iter()
+        .all(|m| m.sign != extra.public() && m.sign != phone.device_key().public()));
+    assert_eq!(plan.removed.len(), 1);
+    // a second, different extension elsewhere: which is the owner's is not
+    // for the device to guess
+    let other = add(78, &FileDeviceKey::from_secret([78; 32]));
+    bs[2].put(ACCOUNT, &other.encode()).unwrap();
+    assert!(a.plan_take_back().is_err());
+    bs[2].put(ACCOUNT, &one.encode()).unwrap();
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    for b in &bs {
+        let held = Account::decode(&b.get(ACCOUNT).unwrap()).unwrap();
+        assert!(held.member(&extra.public()).is_none());
+        assert!(held.member(&phone.device_key().public()).is_none());
+        assert!(held.member(&a.device_key().public()).is_some());
+    }
+    // nothing left to take back, and an old plan is refused
+    assert_eq!(a.plan_take_back().unwrap().forks, 0);
+    assert!(a.take_back(&root(&a), &plan).is_err());
 }

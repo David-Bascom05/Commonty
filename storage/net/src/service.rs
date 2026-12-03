@@ -121,7 +121,9 @@ pub struct Repairer {
     pub owners: Vec<Key>,
     pub stores: Vec<Arc<dyn PieceStore>>,
     pub places: Vec<commonty_storage_core::place::Place>,
-    pub arbiter: Arc<dyn Arbiter>,
+    // per owner, who grants its leases: the Worker, told whose they are, or
+    // this box's own arbiter with no Worker
+    pub arbiters: Vec<(Key, Arc<dyn Arbiter>)>,
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Throttle,
@@ -162,16 +164,27 @@ impl Repairer {
                 w
             })
         };
-        let arbiter: Arc<dyn Arbiter> = match worker_for(key) {
-            Some(w) => Arc::new(w),
-            None => Arc::new(LocalArbiter::new()?),
-        };
+        let owners = cfg.owner_keys()?;
+        let local: Arc<dyn Arbiter> = Arc::new(LocalArbiter::new()?);
+        let arbiters = owners
+            .iter()
+            .map(|o| {
+                let a: Arc<dyn Arbiter> = match worker_for(key) {
+                    Some(mut w) => {
+                        w.owner = Some(*o);
+                        Arc::new(w)
+                    }
+                    None => local.clone(),
+                };
+                (*o, a)
+            })
+            .collect();
         Ok(Repairer {
             cfg: cfg.clone(),
-            owners: cfg.owner_keys()?,
+            owners,
             stores,
             places,
-            arbiter,
+            arbiters,
             worker: worker_for(key),
             throttle: Throttle::new(cfg.repair_rate),
             started: now(),
@@ -237,14 +250,14 @@ impl Repairer {
             let last = seen.get(&place).copied().unwrap_or(started);
             t.saturating_sub(last).saturating_mul(scale)
         };
-        let helpers = Helpers {
-            arbiter: self.arbiter.as_ref(),
-            throttle: &self.throttle,
-            now: t,
-        };
-        // each owner's space on its own: its records, its pieces, its signers
+        // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
-        for owner in &self.owners {
+        for (owner, arbiter) in &self.arbiters {
+            let helpers = Helpers {
+                arbiter: arbiter.as_ref(),
+                throttle: &self.throttle,
+                now: t,
+            };
             let space = Fleet {
                 places: fleet.places.clone(),
                 stores: fleet

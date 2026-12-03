@@ -1503,7 +1503,8 @@ fn the_recovery_key_takes_back_a_box_that_took_a_revoked_devices_branch() {
         .iter()
         .any(|x| x.contains("ACCOUNT NOT EVERYWHERE")));
     // the recovery key takes it back
-    let t = laptop.take_back(&w.keys).unwrap();
+    let plan = laptop.plan_take_back().unwrap();
+    let t = laptop.take_back(&w.keys, &plan).unwrap();
     assert_eq!(t.forks, 1);
     assert!(t.pending.is_empty(), "{t:?}");
     for b in &w.boxes {
@@ -1520,7 +1521,7 @@ fn the_recovery_key_takes_back_a_box_that_took_a_revoked_devices_branch() {
         .put(ACCOUNT, &fork.encode())
         .is_err());
     // nothing to take back a second time, and everything reads
-    assert_eq!(laptop.take_back(&w.keys).unwrap().forks, 0);
+    assert_eq!(laptop.plan_take_back().unwrap().forks, 0);
     laptop.sync().unwrap();
     assert_eq!(laptop.get("f").unwrap(), f);
     let mut rescued = w.device("rescued");
