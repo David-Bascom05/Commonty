@@ -546,8 +546,9 @@ impl Client {
             match s.get(ACCOUNT) {
                 Ok(b) => {
                     reached = true;
+                    // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
-                        if newer(&self.account, &a) {
+                        if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
                             self.account = a;
                         }
                     }
@@ -571,6 +572,13 @@ impl Client {
                     &[],
                 )?;
             } else if self.account.member(&self.device.public()).is_none() {
+                if self.account.owner != root.owner()
+                    || self.account.links[0].signer != root.owner()
+                {
+                    return Err(Error::Refused(
+                        "the account on the boxes is not this recovery key's".into(),
+                    ));
+                }
                 let ring = self
                     .account
                     .ring(&root.recovery_public(), &|b| root.unseal(b));

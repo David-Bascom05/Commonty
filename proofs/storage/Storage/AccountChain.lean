@@ -173,4 +173,57 @@ theorem revoked_stays_out (root : K) {h : List (Link K)} (hv : ChainOk root h) (
       have : j + (ch.length - 1 - j) = ch.length - 1 := by omega
       simp only [this, hlast]; exact hdl)
 
+/-! A device: it knows its owner's root key from how it was set up (init, the recovery key, a
+join answer), starts with no chain or one of its owner's, and takes an offered chain only when
+it is valid for that root and, once it holds one, by the boxes' rule (`DeviceTakes`; the
+code's `account::newer`). Whatever boxes offer, in any order, it only ever holds chains rooted
+at its own owner. -/
+
+/-- What a device takes in place of the chain `h` it holds, its owner's root being `root`. -/
+def DeviceTakes (root : K) (h n : List (Link K)) : Prop :=
+  if h = [] then ChainOk root n else Accepts root h n
+
+open Classical in
+noncomputable def deviceStep (root : K) (h n : List (Link K)) : List (Link K) :=
+  if DeviceTakes root h n then n else h
+
+noncomputable def deviceRun (root : K) (h : List (Link K)) : List (List (Link K)) → List (Link K)
+  | [] => h
+  | n :: ns => deviceRun root (deviceStep root h n) ns
+
+/-- Rooted at `root`: no chain yet, or a valid one whose first link `root` signed. -/
+def Rooted (root : K) (h : List (Link K)) : Prop := h = [] ∨ ChainOk root h
+
+theorem deviceStep_rooted (root : K) {h : List (Link K)} (hr : Rooted root h)
+    (n : List (Link K)) : Rooted root (deviceStep root h n) := by
+  unfold deviceStep
+  by_cases ht : DeviceTakes root h n
+  · simp only [ht, ite_true]
+    right
+    unfold DeviceTakes at ht
+    split at ht
+    · exact ht
+    · exact ht.1
+  · simp only [ht, ite_false]; exact hr
+
+/-- A device only ever holds chains rooted at its own owner, whatever chains of other owners
+(valid for them) or made-up ones boxes serve, in any order. -/
+theorem device_holds_own_owner (root : K) {h : List (Link K)} (hr : Rooted root h)
+    (offers : List (List (Link K))) : Rooted root (deviceRun root h offers) := by
+  induction offers generalizing h with
+  | nil => exact hr
+  | cons n ns ih => exact ih (deviceStep_rooted root hr n)
+
+/-- So a chain rooted at another owner's key is never what a device holds, unless the two
+roots are one. -/
+theorem device_never_holds_another_owners (root other : K) (hne : other ≠ root)
+    {h : List (Link K)} (hr : Rooted root h) (offers : List (List (Link K)))
+    (l : Link K) (rest : List (Link K)) (hl : deviceRun root h offers = l :: rest) :
+    l.signer ≠ other := by
+  have := device_holds_own_owner root hr offers
+  rw [hl] at this
+  rcases this with h0 | ⟨hs, _⟩
+  · exact absurd h0 (List.cons_ne_nil _ _)
+  · rw [hs]; exact Ne.symm hne
+
 end Storage.AccountChain

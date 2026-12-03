@@ -159,3 +159,5 @@ import Accounts
 #print axioms Accounts.Limits.shared_covers
 #print axioms Storage.Receipts.counts_needs_a_lease_of_that_owner
 #print axioms Storage.Receipts.receipt_counts_only_for_its_owner
+#print axioms Storage.AccountChain.device_holds_own_owner
+#print axioms Storage.AccountChain.device_never_holds_another_owners
