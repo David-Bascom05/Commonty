@@ -9,7 +9,8 @@ fn places(count: u64, down: &[u64]) -> Vec<Place> {
     (0..count)
         .map(|i| Place {
             id: i,
-            region: i % 3,
+            // a region per place: regions-first spreading then never shares a disk
+            region: i,
             home: i % 5,
             box_id: i,
             free: 1 << 30,
@@ -59,7 +60,7 @@ proptest! {
             }
         }
         let ps = places(10, &down);
-        let p = plan(k, m, &reports(&holders, &down, silence), &ps, 1).unwrap();
+        let p = plan(k, m, &reports(&holders, &down, silence), &ps, 1, &[]).unwrap();
         let mut actions: Vec<Action> = (0..p.tasks.len()).map(Action::Task).collect();
         actions.extend((0..p.remove.len()).map(Action::Remove));
         let mut done = vec![false; actions.len()];
@@ -93,7 +94,7 @@ proptest! {
         let holders: Vec<Holder> = (0..n).map(|i| Holder { piece: i, place: i, gen: 0 }).collect();
         let ps = places(12, &down);
         let rs = reports(&holders, &down, LOST);
-        let p = plan(k, m, &rs, &ps, 1).unwrap();
+        let p = plan(k, m, &rs, &ps, 1, &[]).unwrap();
         let alive: Vec<u64> = holders.iter().filter(|h| !down.contains(&h.place)).map(|h| h.place).collect();
         let mut pieces: Vec<u64> = p.tasks.iter().map(|t| t.piece).collect();
         pieces.sort();
@@ -102,7 +103,7 @@ proptest! {
         let mut covered = 0;
         for place in &alive {
             // every box works out the plan alone, from the same reports
-            let mine = tasks_for(&plan(k, m, &rs, &ps, 1).unwrap(), *place);
+            let mine = tasks_for(&plan(k, m, &rs, &ps, 1, &[]).unwrap(), *place);
             covered += mine.len();
         }
         prop_assert_eq!(covered, p.tasks.len());
@@ -134,10 +135,18 @@ fn urgency_follows_the_spare_count() {
         .collect();
     let ps = places(8, &[3]);
     // 2+2 with one silent: a spare is left, so wait about a day
-    let p = plan(2, 2, &reports(&holders, &[3], URGENT_AFTER + 1), &ps, 1).unwrap();
+    let p = plan(
+        2,
+        2,
+        &reports(&holders, &[3], URGENT_AFTER + 1),
+        &ps,
+        1,
+        &[],
+    )
+    .unwrap();
     assert!(p.tasks.is_empty());
     assert_eq!(p.waiting, vec![3]);
-    let p = plan(2, 2, &reports(&holders, &[3], RELAXED_AFTER), &ps, 1).unwrap();
+    let p = plan(2, 2, &reports(&holders, &[3], RELAXED_AFTER), &ps, 1, &[]).unwrap();
     assert_eq!(p.tasks.len(), 1);
     // 2+1 with one silent: no spare left, ten minutes
     let holders: Vec<Holder> = (0..3)
@@ -147,9 +156,17 @@ fn urgency_follows_the_spare_count() {
             gen: 0,
         })
         .collect();
-    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER - 1), &ps, 1).unwrap();
+    let p = plan(
+        2,
+        1,
+        &reports(&holders, &[2], URGENT_AFTER - 1),
+        &ps,
+        1,
+        &[],
+    )
+    .unwrap();
     assert!(p.tasks.is_empty());
-    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER), &ps, 1).unwrap();
+    let p = plan(2, 1, &reports(&holders, &[2], URGENT_AFTER), &ps, 1, &[]).unwrap();
     assert_eq!(p.tasks.len(), 1);
     assert_eq!(p.spare, 0);
 }
@@ -180,7 +197,7 @@ fn a_returning_box_drops_what_was_rebuilt() {
         },
     ];
     let ps = places(8, &[]);
-    let p = plan(2, 1, &reports(&holders, &[], 0), &ps, 1).unwrap();
+    let p = plan(2, 1, &reports(&holders, &[], 0), &ps, 1, &[]).unwrap();
     assert!(p.tasks.is_empty());
     assert_eq!(
         p.remove,
@@ -205,7 +222,7 @@ fn no_room_is_reported_not_hidden() {
     for p in &mut ps {
         p.free = 0;
     }
-    let p = plan(2, 1, &reports(&holders, &[2], LOST), &ps, 1).unwrap();
+    let p = plan(2, 1, &reports(&holders, &[2], LOST), &ps, 1, &[]).unwrap();
     assert_eq!(p.no_room, 1);
     assert_eq!(p.waiting, vec![2]);
 }
@@ -280,7 +297,7 @@ fn repair_converges_while_boxes_come_and_go() {
                     },
                 })
                 .collect();
-            let p = plan(k, m, &rs, &ps, 1).unwrap();
+            let p = plan(k, m, &rs, &ps, 1, &[]).unwrap();
             for t in &p.tasks {
                 holders = apply_task(&holders, t);
             }
@@ -302,5 +319,81 @@ fn repair_converges_while_boxes_come_and_go() {
             n,
             "round {round}: pieces share a place"
         );
+    }
+}
+
+// The proofs' counterexample for removals: piece 2 rebuilt away from place 2
+// and later back onto it. The remembered stale copy has the same name as the
+// live one, so removing it would delete the live piece.
+#[test]
+fn a_piece_rebuilt_back_onto_its_old_place_is_not_removed() {
+    let holders = vec![
+        Holder {
+            piece: 0,
+            place: 0,
+            gen: 0,
+        },
+        Holder {
+            piece: 1,
+            place: 1,
+            gen: 0,
+        },
+        Holder {
+            piece: 2,
+            place: 2,
+            gen: 0,
+        },
+        Holder {
+            piece: 2,
+            place: 5,
+            gen: 1,
+        },
+        Holder {
+            piece: 2,
+            place: 2,
+            gen: 2,
+        },
+    ];
+    let ps = places(8, &[]);
+    let p = plan(2, 1, &reports(&holders, &[], 0), &ps, 1, &[]).unwrap();
+    // place 5's copy is the duplicate now; nothing at place 2 may go
+    assert_eq!(
+        p.remove,
+        vec![Holder {
+            piece: 2,
+            place: 5,
+            gen: 1
+        }]
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    // no removal names a place where the piece's kept copy lives
+    #[test]
+    fn removals_never_hit_the_kept_place(raw in prop::collection::vec((0u64..3, 0u64..5, 0u64..4), 1..12)) {
+        let holders: Vec<Holder> = raw.iter().map(|&(piece, place, gen)| Holder { piece, place, gen }).collect();
+        let ps = places(6, &[]);
+        let p = plan(2, 1, &reports(&holders, &[], 0), &ps, 1, &[]).unwrap();
+        for r in &p.remove {
+            let kept = holders.iter().filter(|h| h.piece == r.piece).max_by_key(|h| (h.gen, h.place)).unwrap();
+            prop_assert!(kept.place != r.place);
+        }
+    }
+
+    // rebuilds in flight are not landed on again
+    #[test]
+    fn reserved_places_get_no_second_piece(k in 1u64..4, m in 1u64..3, down in prop::collection::vec(0u64..12, 0..3), reserved in prop::collection::vec(0u64..12, 0..3)) {
+        let n = k + m;
+        let holders: Vec<Holder> = (0..n).map(|i| Holder { piece: i, place: i, gen: 0 }).collect();
+        let ps = places(12, &down);
+        let p = plan(k, m, &reports(&holders, &down, LOST), &ps, 1, &reserved).unwrap();
+        let free = ps.iter().filter(|p| p.up && p.id >= n && !reserved.contains(&p.id)).count();
+        if free >= p.tasks.len() {
+            for t in &p.tasks {
+                prop_assert!(!reserved.contains(&t.target));
+            }
+        }
     }
 }

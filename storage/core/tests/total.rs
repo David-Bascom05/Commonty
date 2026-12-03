@@ -69,7 +69,7 @@ proptest! {
             alive: alive.get(i).copied().unwrap_or(false),
             silent_for: if i % 2 == 0 { silence } else { LOST },
         }).collect();
-        match plan(k, m, &reports, &places, size) {
+        match plan(k, m, &reports, &places, size, &[]) {
             None => prop_assert!(!valid_ratio(k, m)),
             Some(p) => {
                 prop_assert!(valid_ratio(k, m));
@@ -79,7 +79,7 @@ proptest! {
             }
         }
         prop_assert_eq!(repairer(&[], n), None);
-        let _ = plan(k, m, &[], &[], size);
+        let _ = plan(k, m, &[], &[], size, &[]);
     }
 
     #[test]
@@ -131,8 +131,8 @@ fn empty_and_extreme_inputs() {
     assert_eq!(choose(&[], &[], 1, 0), None);
     assert_eq!(piece_len(u64::MAX, 1), None);
     assert_eq!(piece_len(10, 0), None);
-    assert!(plan(0, 0, &[], &[], 1).is_none());
-    assert!(plan(1, u64::MAX, &[], &[], 1).is_none());
+    assert!(plan(0, 0, &[], &[], 1, &[]).is_none());
+    assert!(plan(1, u64::MAX, &[], &[], 1, &[]).is_none());
     assert!(start(0, 1, 2, 1).is_none());
     // a huge total stalls the rounding: the answer is "cannot reach", not a hang
     assert_eq!(checks_needed(u64::MAX, 0, u64::MAX), None);

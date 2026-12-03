@@ -82,9 +82,11 @@ pub struct Catalog {
     pub gone: BTreeSet<Hash>,
     // when each place last answered
     pub seen: BTreeMap<u64, u64>,
+    // chunks saves in progress use, and until when (see Client::pin)
+    pub pins: BTreeMap<Hash, u64>,
 }
 
-const MAGIC: &[u8; 12] = b"CTYCATALOG01";
+const MAGIC: &[u8; 12] = b"CTYCATALOG02";
 
 impl Catalog {
     pub fn rules(&self) -> Vec<Rule> {
@@ -211,6 +213,11 @@ impl Catalog {
         w.u64(self.seen.len() as u64);
         for (p, t) in &self.seen {
             w.u64(*p);
+            w.u64(*t);
+        }
+        w.u64(self.pins.len() as u64);
+        for (c, t) in &self.pins {
+            w.raw(c);
             w.u64(*t);
         }
         w.buf
@@ -372,6 +379,11 @@ impl Catalog {
             let p = r.u64()?;
             c.seen.insert(p, r.u64()?);
         }
+        let n = r.count(40)?;
+        for _ in 0..n {
+            let id = r.hash()?;
+            c.pins.insert(id, r.u64()?);
+        }
         if !r.done() {
             return Err(Error::Corrupt("trailing bytes"));
         }
@@ -443,6 +455,10 @@ impl Catalog {
         }
         for (p, t) in &other.seen {
             let e = self.seen.entry(*p).or_insert(*t);
+            *e = (*e).max(*t);
+        }
+        for (c, t) in &other.pins {
+            let e = self.pins.entry(*c).or_insert(*t);
             *e = (*e).max(*t);
         }
     }

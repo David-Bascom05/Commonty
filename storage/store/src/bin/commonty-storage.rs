@@ -354,6 +354,23 @@ fn run(cli: Cli) -> Result<(), Error> {
                     ),
                 )?;
             }
+            for r in &s.ratios {
+                let eff: Vec<String> = r
+                    .effective
+                    .iter()
+                    .map(|((k, m), n)| format!("{k}+{m} ({n} bundle(s))"))
+                    .collect();
+                w(
+                    &mut out,
+                    format!(
+                        "ratio {}: target {}+{}, stored at {}",
+                        r.folders.join(", "),
+                        r.target.0,
+                        r.target.1,
+                        eff.join(", ")
+                    ),
+                )?;
+            }
             for warning in &s.warnings {
                 w(&mut out, format!("WARNING: {warning}"))?;
             }

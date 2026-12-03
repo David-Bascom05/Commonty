@@ -158,9 +158,102 @@ pub fn block_span(h: &Header, offset: u64, len: u64) -> (usize, u64, u64) {
     (first, start, end.saturating_sub(start))
 }
 
+// A BLAKE3 Merkle tree over a piece's block hashes. Its root goes in the
+// owner-signed stripe record, so a spot check can ask for one random block
+// and the path to the root: answering needs that block's bytes.
+fn node(l: &Hash, r: &Hash) -> Hash {
+    let mut h = blake3::Hasher::new();
+    h.update(b"\x01");
+    h.update(l);
+    h.update(r);
+    *h.finalize().as_bytes()
+}
+
+// level by level, an odd last node carried up unchanged
+fn levels(leaves: &[Hash]) -> Vec<Vec<Hash>> {
+    let mut out = vec![leaves.to_vec()];
+    while out.last().is_some_and(|l| l.len() > 1) {
+        let prev = out.last().cloned().unwrap_or_default();
+        let next = prev
+            .chunks(2)
+            .map(|p| {
+                if p.len() == 2 {
+                    node(&p[0], &p[1])
+                } else {
+                    p[0]
+                }
+            })
+            .collect();
+        out.push(next);
+    }
+    out
+}
+
+pub fn root_of(data: &[u8]) -> Hash {
+    let leaves: Vec<Hash> = data
+        .chunks(BLOCK)
+        .map(|b| *blake3::hash(b).as_bytes())
+        .collect();
+    merkle_root(&leaves)
+}
+
+pub fn merkle_root(leaves: &[Hash]) -> Hash {
+    levels(leaves)
+        .last()
+        .and_then(|l| l.first().copied())
+        .unwrap_or(*blake3::hash(b"empty piece").as_bytes())
+}
+
+// the siblings from leaf `at` up to the root; None for a carried-up level
+pub fn merkle_path(leaves: &[Hash], at: usize) -> Vec<Option<Hash>> {
+    let mut path = Vec::new();
+    let mut i = at;
+    for level in levels(leaves).iter().take_while(|l| l.len() > 1) {
+        let sib = i ^ 1;
+        path.push(level.get(sib).copied());
+        i /= 2;
+    }
+    path
+}
+
+pub fn merkle_check(root: &Hash, leaf: &Hash, at: usize, path: &[Option<Hash>]) -> bool {
+    let mut h = *leaf;
+    let mut i = at;
+    for sib in path {
+        if let Some(s) = sib {
+            h = if i % 2 == 0 { node(&h, s) } else { node(s, &h) };
+        } else if i % 2 == 1 {
+            return false;
+        }
+        i /= 2;
+    }
+    i == 0 && &h == root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merkle_paths_check_out_and_wrong_ones_do_not() {
+        for n in 1..20usize {
+            let leaves: Vec<Hash> = (0..n)
+                .map(|i| *blake3::hash(&[i as u8]).as_bytes())
+                .collect();
+            let root = merkle_root(&leaves);
+            for at in 0..n {
+                let path = merkle_path(&leaves, at);
+                assert!(merkle_check(&root, &leaves[at], at, &path), "n {n} at {at}");
+                assert!(!merkle_check(&root, &[9u8; 32], at, &path));
+                if n > 1 {
+                    assert!(
+                        !merkle_check(&root, &leaves[at], (at + 1) % n, &path)
+                            || leaves[at] == leaves[(at + 1) % n]
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn any_changed_byte_is_found() {

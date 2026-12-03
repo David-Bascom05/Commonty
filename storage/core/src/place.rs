@@ -25,9 +25,9 @@ pub fn find_place(places: &[Place], id: u64) -> Option<usize> {
     None
 }
 
-// How crowded a candidate already is, compared lexicographically: a disk
-// already holding a piece is avoided whenever another has room, then regions,
-// homes and boxes are spread in that order, then the emptiest disk wins.
+// How crowded a candidate already is, compared lexicographically: regions
+// first, then homes, then boxes, then the emptiest disk. A disk already
+// holding a piece of the stripe is never a candidate at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Crowding {
     disk: u64,
@@ -39,9 +39,6 @@ struct Crowding {
 }
 
 fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
-    if a.disk != b.disk {
-        return a.disk < b.disk;
-    }
     if a.region != b.region {
         return a.region < b.region;
     }
@@ -50,6 +47,9 @@ fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
     }
     if a.box_id != b.box_id {
         return a.box_id < b.box_id;
+    }
+    if a.disk != b.disk {
+        return a.disk < b.disk;
     }
     if a.free_left != b.free_left {
         return a.free_left > b.free_left;
@@ -63,7 +63,7 @@ fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
         region: 0,
         home: 0,
         box_id: 0,
-        // has_room holds, so taken * size <= free
+        // has_room holds, so taken * size <= free (taken is 0: no disk twice)
         free_left: if size == 0 {
             p.free
         } else {
@@ -99,8 +99,9 @@ pub fn has_room(free: u64, taken: u64, size: u64) -> bool {
 }
 
 // Where `count` new pieces of `size` bytes go, given the places already
-// holding pieces of the same stripe. None when there is not room for them
-// all, or for more than MAX_PIECES.
+// holding pieces of the same stripe: each on a disk of its own, never one
+// already used. None when there are not that many distinct disks with room,
+// or for more than MAX_PIECES; `effective_ratio` says what fits instead.
 pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Option<Vec<u64>> {
     if count > MAX_PIECES {
         return None;
@@ -128,7 +129,8 @@ pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Opti
         while j < places.len() {
             let p = &places[j];
             let taken = count_u64(&chosen, p.id);
-            if p.up && has_room(p.free, taken, size) {
+            let used_here = contains_u64(existing, p.id) || taken > 0;
+            if p.up && !used_here && has_room(p.free, taken, size) {
                 let c = crowding(&used, p, taken, size);
                 if best.is_none() || less_crowded(&c, &best_crowding) {
                     best = Some(j);
@@ -268,12 +270,39 @@ pub fn up_disks(places: &[Place]) -> u64 {
     ids.len() as u64
 }
 
+pub fn up_regions(places: &[Place]) -> u64 {
+    let mut ids: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        if places[i].up && !contains_u64(&ids, places[i].region) {
+            ids.push(places[i].region);
+        }
+        i += 1;
+    }
+    ids.len() as u64
+}
+
 pub fn up_boxes(places: &[Place]) -> u64 {
     let mut ids: Vec<u64> = Vec::new();
     let mut i = 0;
     while i < places.len() {
         if places[i].up && !contains_u64(&ids, places[i].box_id) {
             ids.push(places[i].box_id);
+        }
+        i += 1;
+    }
+    ids.len() as u64
+}
+
+// up places with room for one piece of `size` bytes: the distinct disks a
+// stripe can use
+pub fn roomy_disks(places: &[Place], size: u64) -> u64 {
+    let mut ids: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        let p = &places[i];
+        if p.up && has_room(p.free, 0, size) && !contains_u64(&ids, p.id) {
+            ids.push(p.id);
         }
         i += 1;
     }

@@ -42,17 +42,20 @@ pub struct Prepared {
     pub sealed: Option<Vec<u8>>,
 }
 
-// names every chunk and seals the ones `known` does not have, in parallel
+pub fn name_chunks(keys: &Keys, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Hash> {
+    cuts.par_iter()
+        .map(|&(o, l)| chunk_id(&keys.chunk_id, &data[o..o + l]))
+        .collect()
+}
+
+// seals the chunks `known` does not have, in parallel
 pub fn prepare(
     keys: &Keys,
     data: &[u8],
     cuts: &[(usize, usize)],
+    ids: &[Hash],
     known: &(dyn Fn(&Hash) -> bool + Sync),
 ) -> Result<Vec<Prepared>, Error> {
-    let ids: Vec<Hash> = cuts
-        .par_iter()
-        .map(|&(o, l)| chunk_id(&keys.chunk_id, &data[o..o + l]))
-        .collect();
     // the first copy of a chunk within this file is sealed, later ones refer to it
     let mut first = std::collections::HashSet::new();
     let fresh: Vec<bool> = ids
@@ -77,8 +80,12 @@ pub fn prepare(
         .collect()
 }
 
-// a piece file and its fingerprint
-pub type PieceFile = (Vec<u8>, Hash);
+pub struct PieceFile {
+    pub file: Vec<u8>,
+    pub fingerprint: Hash,
+    // Merkle root over the piece's blocks, for spot checks
+    pub root: Hash,
+}
 
 // a bundle's pieces as files ready for boxes, with their fingerprints
 pub fn pieces(
@@ -91,7 +98,14 @@ pub fn pieces(
     let files = raw
         .par_iter()
         .enumerate()
-        .map(|(i, data)| piece::make(bundle, i as u32, k as u32, m as u32, data))
+        .map(|(i, data)| {
+            let (file, fingerprint) = piece::make(bundle, i as u32, k as u32, m as u32, data);
+            PieceFile {
+                file,
+                fingerprint,
+                root: piece::root_of(data),
+            }
+        })
         .collect();
     Ok((len as u64, files))
 }

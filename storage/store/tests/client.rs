@@ -399,10 +399,26 @@ fn one_box_says_so_loudly() {
         "{:?}",
         s.warnings
     );
-    assert!(s
-        .warnings
-        .iter()
-        .any(|w| w.starts_with("FEWER PLACES THAN PIECES")));
+    assert!(
+        s.warnings
+            .iter()
+            .any(|w| w.starts_with("FEWER DISKS THAN PIECES: only 1 of 3 pieces stored")),
+        "{:?}",
+        s.warnings
+    );
+    // one disk: one whole sealed copy, the same space as 2+1 would take
+    let st =
+        w.c.cat
+            .bundles
+            .values()
+            .next()
+            .unwrap()
+            .stripe
+            .clone()
+            .unwrap();
+    assert_eq!((st.k, st.m), (1, 0));
+    assert_eq!(s.ratios[0].target, (2, 1));
+    assert_eq!(s.ratios[0].effective, vec![((1, 0), 1)]);
     let none = world(0);
     assert!(none
         .c
