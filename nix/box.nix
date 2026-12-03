@@ -62,7 +62,7 @@
             commonty.storage = lib.mkIf stores (
               {
                 enable = true;
-                ownerFile = config.sops.secrets.storage-owner.path;
+                ownersFile = config.sops.secrets.storage-owner.path;
               }
               // (facts.storage or { })
             );

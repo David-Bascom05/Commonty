@@ -30,7 +30,7 @@ fn main() {
     let server = Arc::new(PieceServer::new(
         store,
         boxkey.clone(),
-        keys.owner(),
+        &[keys.owner()],
         &[],
         &[],
         1 << 30,

@@ -685,6 +685,11 @@ export class Storage {
     return [msg, key, null];
   }
 
+  // boxes keep each owner's blobs under its own prefix (storage/store/src/boxes.rs)
+  space() {
+    return `o/${this.env.OWNER}/`;
+  }
+
   // who signs for the owner: its root, and the devices of the newest account
   // this service has taken; a revoked device is refused once it takes the link
   async signers() {
@@ -883,7 +888,7 @@ export class Storage {
       if (await stripeValid(st, await this.signers())) return st;
       // signed by a device this service has not heard of yet: the box's
       // account may be newer
-      const a = await this.ask(box, OP.get, 'account');
+      const a = await this.ask(box, OP.get, `${this.space()}account`);
       if (a.status === 0) await this.takeAccount(hex(a.body));
       return (await stripeValid(st, await this.signers())) ? st : null;
     } catch {
@@ -905,8 +910,8 @@ export class Storage {
     const [key, e] = committed[pick(committed.length)];
     const l = parseLease(key.slice(6));
     const box = places.get(e.target);
-    const name = `stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    const why = `could not prove it holds piece ${l.piece} of ${name.slice(8, 20)}, rebuilt onto it`;
+    const name = `${this.space()}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
+    const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
     // the owner has since kept the piece elsewhere: the box may have dropped it,
     // and its record with it
     if (await this.movedAway(box, l, e)) return null;
@@ -926,7 +931,7 @@ export class Storage {
   async movedAway(box, l, e) {
     if (!Number.isSafeInteger(e.gen)) return false;
     const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
-    const a = await this.ask(box, OP.get, `keep/${stripe}`);
+    const a = await this.ask(box, OP.get, `${this.space()}keep/${stripe}`);
     if (a.status !== 0) return false;
     let kp;
     try {
@@ -946,7 +951,7 @@ export class Storage {
   async checkServed(known, pick) {
     const keys = Object.keys(known);
     const box = keys[pick(keys.length)];
-    const list = await this.ask(box, OP.list, 'stripes/');
+    const list = await this.ask(box, OP.list, `${this.space()}stripes/`);
     if (list.status !== 0) return null;
     const names = decoder.decode(list.body).split('\n').filter(Boolean);
     if (!names.length) return null;

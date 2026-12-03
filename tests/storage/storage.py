@@ -59,7 +59,7 @@ def pieces(name):
     m = named[name]
     if m.execute("systemctl is-active commonty-storage")[0] != 0:
         return set()
-    out = m.succeed("cd /data/storage && find pieces -type f 2>/dev/null || true")
+    out = m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f 2>/dev/null || true")
     return set(out.split())
 
 
@@ -88,8 +88,13 @@ worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
 cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
 cloud.wait_for_open_port(8787)
 
-with subtest("the owner's key is the box's secret, read when it starts, and in nothing built"):
-    owner = str(nix["owner"])
+owner = str(nix["owner"])
+# a second owner, served by the same boxes (their allow-list names both)
+laptop.succeed("COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --name other")
+other = laptop.succeed("commonty-storage fleet owner --dir /tmp/other").strip()
+assert len(other) == 64 and other != owner, other
+
+with subtest("the owners' keys are the box's secret, read when it starts, and in nothing built"):
     for m in named.values():
         m.fail(f"grep -rqF {owner} /etc/commonty-storage /etc/systemd/system/commonty-storage.service")
     # without the secret the server will not start; with it, it does
@@ -99,7 +104,7 @@ with subtest("the owner's key is the box's secret, read when it starts, and in n
     for m in named.values():
         m.succeed(
             "install -d -m 751 /run/secrets",
-            f"(umask 077 && printf %s {owner} > /run/secrets/storage-owner)",
+            f"(umask 077 && printf '%s\\n%s\\n' {owner} {other} > /run/secrets/storage-owner)",
             "chown commonty-storage /run/secrets/storage-owner",
         )
 for m in named.values():
@@ -138,6 +143,29 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     assert total >= 6 and total % 3 == 0, held
     # every box holds a piece of some stripe: the spread used both homes
     assert sum(1 for p in held.values() if p) >= 3, held
+    fresh_read()
+
+with subtest("a second owner's files live apart on the same boxes"):
+    def space(name, who):
+        return named[name].succeed(
+            f"cd /data/storage/o/{who} 2>/dev/null && find pieces stripes -type f -exec sha256sum {{}} + | sort || true"
+        )
+
+    first = {n: space(n, owner) for n in named}
+    env = "COMMONTY_STORAGE_DIR=/tmp/other"
+    for name, b in boxes.items():
+        laptop.succeed(
+            f"{env} commonty-storage boxes add {spec(name)} "
+            f"--region {b['region']} --home {b['homeName']} --name {name}"
+        )
+    laptop.succeed("head -c 2000000 /dev/urandom > /tmp/theirs")
+    laptop.succeed(f"{env} commonty-storage put /tmp/theirs theirs", f"{env} commonty-storage sync")
+    laptop.succeed(f"{env} commonty-storage get theirs /tmp/out-theirs", "cmp /tmp/theirs /tmp/out-theirs")
+    assert sum(1 for n in named if space(n, other).strip()) >= 3
+    # the first owner's pieces and records are as they were, and it reads only its own
+    for n in named:
+        assert space(n, owner) == first[n], n
+    laptop.fail("commonty-storage get theirs /tmp/nope")
     fresh_read()
 
 with subtest("a box goes away: files still read, and its pieces are rebuilt once"):
@@ -185,7 +213,7 @@ with subtest("a box with changed and missing data fails its checks and loses not
         "systemctl stop commonty-storage",
         """python3 - <<'EOF'
 import os, struct
-names = sorted(os.path.join(d, f) for d, _, fs in os.walk('/data/storage/pieces') for f in fs)
+names = sorted(os.path.join(d, f) for d, _, fs in os.walk('/data/storage/o/OWNER/pieces') for f in fs)
 for i, p in enumerate(names):
     b = bytearray(open(p, 'rb').read())
     n = struct.unpack_from('<Q', b, 52)[0]
@@ -196,9 +224,9 @@ for i, p in enumerate(names):
     else:
         b = b[:head]
     open(p, 'wb').write(bytes(b))
-EOF""",
+EOF""".replace("OWNER", owner),
     )
-    tampered = set(m.succeed("cd /data/storage && find pieces -type f -exec sha256sum {} + | cut -d' ' -f1").split())
+    tampered = set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())
     # it serves as before, but never repairs or cleans: it only lies
     m.succeed(
         "python3 -c \"import json; c = json.load(open('/etc/commonty-storage/box.json')); "
@@ -228,7 +256,7 @@ EOF""",
     m.succeed("systemctl stop liar", "systemctl start commonty-storage")
 
     def whole_again():
-        now = set(m.succeed("cd /data/storage && find pieces -type f -exec sha256sum {} + | cut -d' ' -f1").split())
+        now = set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())
         return not (now & tampered) and sum(len(pieces(n)) for n in named) == total
 
     until("repair puts every piece back", whole_again)

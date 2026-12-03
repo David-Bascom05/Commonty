@@ -15,8 +15,16 @@ pub struct BoxConfig {
     pub data: PathBuf,
     // the box's own signing key, made on first start
     pub key_file: PathBuf,
-    // the owner whose stripe records this box keeps (hex public key), or the
-    // file it is in: a box's secret, so nothing public says whose files it keeps
+    // The owners whose pieces and records this box keeps (hex root keys), or
+    // the file they are in, one or more, separated by white space: a box's
+    // secret, so nothing public says whose files it keeps. The interim gate
+    // until accounts' anonymous upload tokens say who may upload; the box
+    // itself needs no owner to check what an owner signed.
+    #[serde(default)]
+    pub owners: Vec<String>,
+    #[serde(default)]
+    pub owners_file: Option<PathBuf>,
+    // the same, as boxes that kept one owner were set up
     #[serde(default)]
     pub owner: String,
     #[serde(default)]
@@ -80,13 +88,28 @@ impl BoxConfig {
         serde_json::from_str(&text).map_err(|e| Error::Refused(format!("{}: {e}", path.display())))
     }
 
-    pub fn owner_key(&self) -> Result<Key, Error> {
-        let owner = match &self.owner_file {
-            Some(file) => fs::read_to_string(file)
-                .map_err(|e| Error::Refused(format!("the owner's key, {}: {e}", file.display())))?,
-            None => self.owner.clone(),
-        };
-        unhex32(owner.trim()).ok_or_else(|| Error::Refused("owner is not a hex key".into()))
+    // every owner this box serves; none is a mistake in the settings
+    pub fn owner_keys(&self) -> Result<Vec<Key>, Error> {
+        let mut text = self.owners.join(" ");
+        text.push(' ');
+        text.push_str(&self.owner);
+        for file in [&self.owners_file, &self.owner_file].into_iter().flatten() {
+            let t = fs::read_to_string(file).map_err(|e| {
+                Error::Refused(format!("the owner's keys, {}: {e}", file.display()))
+            })?;
+            text.push(' ');
+            text.push_str(&t);
+        }
+        let mut keys = text
+            .split_whitespace()
+            .map(|k| unhex32(k).ok_or_else(|| Error::Refused(format!("not an owner key: {k}"))))
+            .collect::<Result<Vec<Key>, Error>>()?;
+        keys.sort();
+        keys.dedup();
+        if keys.is_empty() {
+            return Err(Error::Refused("the owner's keys: none given".into()));
+        }
+        Ok(keys)
     }
 
     pub fn worker_key(&self) -> Result<Option<Key>, Error> {
@@ -198,15 +221,28 @@ mod tests {
         };
         let from_file: BoxConfig =
             serde_json::from_str(&text(&format!(r#","owner_file":"{}""#, file.display()))).unwrap();
-        assert_eq!(from_file.owner_key().unwrap(), [0xab; 32]);
+        assert_eq!(from_file.owner_keys().unwrap(), vec![[0xab; 32]]);
         let inline: BoxConfig =
             serde_json::from_str(&text(&format!(r#","owner":"{key}""#))).unwrap();
-        assert_eq!(inline.owner_key().unwrap(), [0xab; 32]);
+        assert_eq!(inline.owner_keys().unwrap(), vec![[0xab; 32]]);
+        // several owners, one per line, beside one in the settings
+        let two = dir.join("owners");
+        fs::write(&two, format!("{key}\n{}\n", "cd".repeat(32))).unwrap();
+        let many: BoxConfig = serde_json::from_str(&text(&format!(
+            r#","owners_file":"{}","owners":["{}"]"#,
+            two.display(),
+            "01".repeat(32)
+        )))
+        .unwrap();
+        assert_eq!(
+            many.owner_keys().unwrap(),
+            vec![[0x01; 32], [0xab; 32], [0xcd; 32]]
+        );
         let missing: BoxConfig =
-            serde_json::from_str(&text(r#","owner_file":"/nonexistent/owner""#)).unwrap();
-        assert!(missing.owner_key().is_err());
+            serde_json::from_str(&text(r#","owners_file":"/nonexistent/owner""#)).unwrap();
+        assert!(missing.owner_keys().is_err());
         let none: BoxConfig = serde_json::from_str(&text("")).unwrap();
-        assert!(none.owner_key().is_err());
+        assert!(none.owner_keys().is_err());
     }
 
     #[test]

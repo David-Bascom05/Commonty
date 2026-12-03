@@ -1,7 +1,7 @@
 # A box's share of the owner's storage (docs/design/storage.md): the piece
 # server over a directory of the encrypted data dataset, its relay leg and its
 # repair round. Off until the fleet names the service, the box's facts its
-# place, and its secrets the owner.
+# place, and its secrets the owners it serves.
 {
   config,
   lib,
@@ -37,7 +37,7 @@ let
       relay
       worker
       ;
-    owner_file = cfg.ownerFile;
+    owners_file = cfg.ownersFile;
     listen = "${cfg.address}:${toString cfg.port}";
     data = cfg.dataDir;
     key_file = cfg.keyFile;
@@ -72,9 +72,9 @@ in
       type = lib.types.package;
       default = pkgs.callPackage ../../storage/package.nix { };
     };
-    ownerFile = lib.mkOption {
+    ownersFile = lib.mkOption {
       type = lib.types.str;
-      description = "The file holding the owner's storage key, whose signed records this box keeps: the box's storage-owner secret, read when the server starts, so no public file says whose files a box keeps.";
+      description = "The file holding the root storage keys of the owners this box serves, one per line: the box's storage-owner secret, read when the server starts, so no public file says whose files a box keeps. The box itself has no owner: each owner's pieces and records live apart, checked against that owner's own account. The list is the interim gate on who may upload, until accounts' anonymous upload tokens.";
     };
     region = lib.mkOption { type = lib.types.str; };
     home = lib.mkOption { type = lib.types.str; };

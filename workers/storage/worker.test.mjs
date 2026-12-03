@@ -202,7 +202,11 @@ function fakeBox(env, b, answer) {
       const name = new TextDecoder().decode(head.subarray(13, 13 + nameLen));
       const ab = new DataView(head.buffer, head.byteOffset + 13 + nameLen);
       const [a, bb] = [Number(ab.getBigUint64(0, true)), Number(ab.getBigUint64(8, true))];
-      const [status, body] = answer(op, name, a, bb);
+      // the box serves the owner's space: names arrive under its prefix
+      // and the box holds nothing outside an owner's space
+      const space = `o/${owner.pub}/`;
+      const outside = [OP.get, OP.list, OP.spot].includes(op) && !name.startsWith(space);
+      const [status, body] = outside ? [1, new Uint8Array(0)] : answer(op, name.slice(space.length), a, bb);
       const headA = join(new TextEncoder().encode('CSA1'), Uint8Array.of(status), blake3(head), blake3(body), unhex(b.pub));
       const sig = await b.sign(join(new TextEncoder().encode('commonty storage answer v1\0'), headA));
       socket.onmessage(join(id, headA, sig, body).buffer);
@@ -217,7 +221,7 @@ function fakeBox(env, b, answer) {
 }
 
 function honest(op, name, a, leaf) {
-  if (op === OP.list) return [0, new TextEncoder().encode(fixture.stripe.name)];
+  if (op === OP.list) return [0, new TextEncoder().encode(`o/${owner.pub}/${fixture.stripe.name}`)];
   if (op === OP.get && name === fixture.stripe.name) return [0, unhex(fixture.stripe.record)];
   if (op === OP.spot && name === fixture.stripe.name && a === fixture.stripe.piece) return [0, unhex(fixture.stripe.spots[leaf])];
   return [1, new Uint8Array(0)];
@@ -226,13 +230,13 @@ function honest(op, name, a, leaf) {
 test('the relay carries signed requests to a connected box and its answers back', async () => {
   const { env } = await service();
   const send = async (box, frame) => worker.fetch(new Request(`https://storage/relay/send/${box}`, { method: 'POST', body: frame }), env);
-  const { frame, id } = await sealRequest({ op: OP.list, name: 'stripes/', to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
+  const { frame, id } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
   assert.equal((await send(boxA.pub, frame)).status, 502, 'not connected yet');
   fakeBox(env, boxA, honest);
   const answer = await send(boxA.pub, frame);
   assert.equal(answer.status, 200);
   const a = await openAnswer(new Uint8Array(await answer.arrayBuffer()), unhex(boxA.pub), id);
-  assert.equal(new TextDecoder().decode(a.body), fixture.stripe.name);
+  assert.equal(new TextDecoder().decode(a.body), `o/${owner.pub}/${fixture.stripe.name}`);
   // for another box, from a stranger, or a box this service does not know
   assert.equal((await send(boxB.pub, frame)).status, 403);
   const strange = await sealRequest({ op: OP.list, name: 'stripes/', to: unhex(boxA.pub) }, stranger.sign, unhex(stranger.pub));

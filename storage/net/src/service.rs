@@ -5,6 +5,7 @@ use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
 use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
 use ed25519_dalek::{Signer, SigningKey};
@@ -116,7 +117,8 @@ async fn relay_once(server: &Arc<PieceServer>, key: &SigningKey, base: &str) -> 
 // and the Worker's leases.
 pub struct Repairer {
     pub cfg: BoxConfig,
-    pub owner: Key,
+    // the owners whose spaces this box repairs (the interim gate's list)
+    pub owners: Vec<Key>,
     pub stores: Vec<Arc<dyn PieceStore>>,
     pub places: Vec<commonty_storage_core::place::Place>,
     pub arbiter: Arc<dyn Arbiter>,
@@ -166,7 +168,7 @@ impl Repairer {
         };
         Ok(Repairer {
             cfg: cfg.clone(),
-            owner: cfg.owner_key()?,
+            owners: cfg.owner_keys()?,
             stores,
             places,
             arbiter,
@@ -240,8 +242,28 @@ impl Repairer {
             throttle: &self.throttle,
             now: t,
         };
-        let signers = signers_in(self.stores[0].as_ref(), &self.owner);
-        let r = run_box(&fleet, 0, &signers, &silence, &helpers);
+        // each owner's space on its own: its records, its pieces, its signers
+        let mut r = Report::default();
+        for owner in &self.owners {
+            let space = Fleet {
+                places: fleet.places.clone(),
+                stores: fleet
+                    .stores
+                    .iter()
+                    .map(|s| {
+                        s.clone()
+                            .map(|s| Arc::new(Scoped::new(s, owner)) as Arc<dyn PieceStore>)
+                    })
+                    .collect(),
+            };
+            let local = Scoped::new(self.stores[0].clone(), owner);
+            let signers = signers_in(&local, owner);
+            r.add(&run_box(&space, 0, &signers, &silence, &helpers));
+            // the Worker learns the owner's account (a revoke) from every box
+            if let (Some(w), Ok(a)) = (&self.worker, local.get(ACCOUNT)) {
+                let _ = w.account(&a);
+            }
+        }
         if let Some(w) = &self.worker {
             if let Err(e) = w.report(&r) {
                 eprintln!("repair: report not taken: {e}");

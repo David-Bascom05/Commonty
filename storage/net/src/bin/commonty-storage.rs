@@ -1,4 +1,4 @@
-use commonty_storage::boxes::PieceStore;
+use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_storage::cli::main_with;
 use commonty_storage::client::{Access, Client};
 use commonty_storage::Error;
@@ -105,6 +105,11 @@ fn main() -> ExitCode {
                 }
             }
             let store: Arc<dyn PieceStore> = Arc::new(nearest.track(place, remote));
+            // boxes keep each owner's blobs in its own space
+            let store: Arc<dyn PieceStore> = match access.owner {
+                Some(owner) => Arc::new(Scoped::new(store, &owner)),
+                None => store,
+            };
             Some(Ok((place, store)))
         },
         Some(ranker),

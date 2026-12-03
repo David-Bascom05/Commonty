@@ -83,6 +83,11 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
         Command::Serve => {
             let (store, key) = open(&cfg)?;
+            let owners = cfg.owner_keys()?;
+            let moved = commonty_storage_net::server::move_to_owner_space(&cfg.data, &owners)?;
+            if moved > 0 {
+                eprintln!("moved {moved} directories into the owner's space");
+            }
             let peers: Vec<[u8; 32]> = cfg
                 .peers
                 .iter()
@@ -92,7 +97,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let s = PieceServer::new(
                     store.clone(),
                     key.clone(),
-                    cfg.owner_key()?,
+                    &owners,
                     &peers,
                     &keys(&cfg.checkers)?,
                     cfg.staged_limit,
