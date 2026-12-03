@@ -52,7 +52,7 @@ export function local(settings, { timers = true } = {}) {
         await instance.alarm();
       };
       object.fetch = async (url, init) => instance.fetch(new Request(url, init));
-      object.accept = (socket) => instance.accept(socket);
+      object.accept = (socket, at) => instance.accept(socket, at);
       object.alarmAt = () => alarm;
       object.kept = kept;
       objects.set(name, object);

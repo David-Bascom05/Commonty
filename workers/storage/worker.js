@@ -20,6 +20,8 @@
 
 const SKEW = 120;
 const LEASE_FOR = 600;
+// a signed connect is good for this long, and once
+const CONNECT_SKEW = 30;
 const CHECK_EVERY = 4 * 60 * 60;
 const CHECKS = 3;
 const BEHIND = 2 * 24 * 60 * 60;
@@ -347,17 +349,29 @@ export function receiptMessage({ bundle, k, m, piece }, place, gen) {
     .u64(piece).u64(place).u64(gen).done();
 }
 
-// "<bundle hex>.<k>-<m>.<piece>"
-const LEASE = /^([0-9a-f]{64})\.(\d{1,3})-(\d{1,3})\.(\d{1,3})$/;
-function parseLease(name) {
+// "<bundle hex>.<k>-<m>.<piece>", numbers written one way only (no leading
+// zeros), so one piece has one key
+const LEASE = /^([0-9a-f]{64})\.(0|[1-9]\d{0,2})-(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
+export function parseLease(name) {
   const p = LEASE.exec(String(name));
   if (!p) return null;
   const [k, m, piece] = [Number(p[2]), Number(p[3]), Number(p[4])];
   if (k < 1 || k + m > 255 || piece >= k + m) return null;
-  return { bundle: unhex(p[1]), k, m, piece };
+  return { bundle: unhex(p[1]), k, m, piece, key: `${p[1]}.${k}-${m}.${piece}` };
+}
+
+// a u64 written the one way the boxes write it: digits, no leading zero,
+// at most 2^64 - 1; anything else is not a number here
+const U64_MAX = (1n << 64n) - 1n;
+export function canonU64(value) {
+  const s = String(value);
+  if (!/^(0|[1-9]\d{0,19})$/.test(s)) return null;
+  const n = BigInt(s);
+  return n <= U64_MAX ? n : null;
 }
 
 const boxes = (env) => JSON.parse(env.BOXES ?? '{}');
+const placeOf = (env, key) => canonU64(boxes(env)[key]?.place);
 
 async function mail(env, subject, lines) {
   await env.MAIL.send({ from: env.FROM, to: env.TO, subject: `Commonty: ${subject}`, text: `${lines.join('\n')}\n` });
@@ -376,15 +390,29 @@ export class Mailbox {
     const path = new URL(request.url).pathname;
     if (path === '/connect') {
       const pair = new WebSocketPair();
-      this.accept(pair[1]);
+      if (!(await this.accept(pair[1], Number(request.headers.get('x-commonty-at'))))) {
+        return text(403, 'that connection was already made');
+      }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     if (path === '/send') return this.send(new Uint8Array(await request.arrayBuffer()));
     return text(404);
   }
 
-  // a box has one socket: a new one replaces the old
-  accept(socket) {
+  // A box has one socket: a new one replaces the old. Each signed connect
+  // is good once: its time must be newer than the last one taken (one write
+  // per connection), so a copied URL opens nothing.
+  async accept(socket, at) {
+    const last = (await this.ctx.storage.get('connected')) ?? 0;
+    if (!Number.isSafeInteger(at) || at <= last) {
+      try {
+        socket.close(1008, 'used');
+      } catch {
+        // never opened
+      }
+      return false;
+    }
+    await this.ctx.storage.put('connected', at);
     for (const old of this.ctx.getWebSockets()) {
       try {
         old.close(1000, 'replaced');
@@ -393,6 +421,7 @@ export class Mailbox {
       }
     }
     this.ctx.acceptWebSocket(socket);
+    return true;
   }
 
   async send(frame) {
@@ -476,7 +505,11 @@ export class Storage {
     }
     if (key !== this.env.OWNER) return text(403, 'only the owner may ask that');
     if (path === 'status') return json(await this.status());
-    if (path === 'check') return json(await this.checkRound(Number(msg.count ?? CHECKS)));
+    if (path === 'check') {
+      const count = msg.count ?? CHECKS;
+      if (!Number.isSafeInteger(count) || count < 1 || count > 50) return text(400, 'count: 1 to 50');
+      return json(await this.checkRound(count));
+    }
     return text(404, 'no such action');
   }
 
@@ -507,11 +540,14 @@ export class Storage {
   // claimant has seen, or another box holds an unexpired lease. The target is
   // bound here, and is never the claimant's own place.
   async claim(key, { lease, target, seen_gen: seenGen }) {
-    const place = /^\d{1,20}$/.test(String(target)) ? String(target) : null;
-    if (!parseLease(lease) || !place || !Number.isSafeInteger(seenGen) || seenGen < 0) {
+    const l = parseLease(lease);
+    const to = canonU64(target);
+    if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0) {
       return text(400, 'not a lease');
     }
-    if (place === String(boxes(this.env)[key].place)) return json({ granted: false });
+    if (to === placeOf(this.env, key)) return json({ granted: false });
+    const place = String(to);
+    lease = l.key;
     const t = now();
     const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [] };
     if (e.gen !== null && e.gen > seenGen) return json({ granted: false });
@@ -528,6 +564,7 @@ export class Storage {
   async commit(key, { lease }) {
     const l = parseLease(lease);
     if (!l) return text(400, 'not a commit');
+    lease = l.key;
     const t = now();
     const e = await this.storage.get(`lease:${lease}`);
     if (!e || e.holder !== key || t >= e.until) return json({ committed: false });
@@ -622,7 +659,20 @@ export class Storage {
       return { box: from, ok: false, why: 'served a record that is not one' };
     }
     if (!(await stripeValid(st, this.env.OWNER))) return { box: from, ok: false, why: 'served a record the owner did not sign' };
-    const holders = st.holders.filter((h) => places.has(h.place) && h.piece < st.k + st.m);
+    // Holder lists are unsigned: a box is charged only for what it said
+    // itself (its own record naming its own place) or what this service
+    // committed (a rebuild it signed a receipt for). Otherwise a box could
+    // name an innocent one and get it blamed.
+    const own = String(placeOf(this.env, from));
+    const backed = async (h) => {
+      if (h.place === own) return true;
+      const e = await this.storage.get(`lease:${hex(st.bundle)}.${st.k}-${st.m}.${h.piece}`);
+      return Boolean(e && e.gen !== null && e.target === h.place);
+    };
+    const holders = [];
+    for (const h of st.holders) {
+      if (places.has(h.place) && h.piece < st.k + st.m && (await backed(h))) holders.push(h);
+    }
     if (!holders.length) return null;
     const h = holders[pick(holders.length)];
     const target = places.get(h.place);
@@ -634,7 +684,7 @@ export class Storage {
 
   async checkRound(count) {
     const known = boxes(this.env);
-    const places = new Map(Object.entries(known).map(([key, b]) => [String(b.place), key]));
+    const places = new Map(Object.entries(known).map(([key]) => [String(placeOf(this.env, key)), key]));
     const pick = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
     const results = [];
     for (let i = 0; i < count; i += 1) {
@@ -686,7 +736,7 @@ export class Storage {
 export async function connecting(url, env) {
   const box = url.searchParams.get('box') ?? '';
   const at = Number(url.searchParams.get('at'));
-  if (!HEX64.test(box) || !Object.hasOwn(boxes(env), box) || !fresh(at)) return null;
+  if (!HEX64.test(box) || !Object.hasOwn(boxes(env), box) || !Number.isSafeInteger(at) || Math.abs(now() - at) > CONNECT_SKEW) return null;
   try {
     const sig = unhex(url.searchParams.get('sig') ?? '');
     return (await verify(unhex(box), encoder.encode(`commonty relay connect v1\n${box}\n${at}`), sig)) ? box : null;
@@ -719,7 +769,9 @@ export default {
         if (request.headers.get('upgrade') !== 'websocket') return text(426, 'a WebSocket');
         const box = await connecting(url, env);
         if (!box) return text(403, 'not a box this service knows');
-        return object(env.MAILBOX, box).fetch('https://mailbox/connect', request);
+        const headers = new Headers(request.headers);
+        headers.set('x-commonty-at', url.searchParams.get('at'));
+        return object(env.MAILBOX, box).fetch('https://mailbox/connect', new Request(request, { headers }));
       }
       if (request.method !== 'POST') return text(404, 'not here');
       if (path.startsWith('/relay/send/')) {

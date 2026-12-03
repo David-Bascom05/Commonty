@@ -32,10 +32,15 @@ function socketOn(conn) {
   let parts = [];
   let open = true;
   const socket = {
+    upgraded: false,
     send(bytes) {
       if (open) conn.write(frame(2, Buffer.from(bytes)));
     },
     close(code = 1000) {
+      if (!socket.upgraded) {
+        conn.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return;
+      }
       if (!open) return;
       open = false;
       const b = Buffer.alloc(2);
@@ -118,10 +123,12 @@ server.on('upgrade', async (incoming, conn) => {
     conn.end('HTTP/1.1 403 Forbidden\r\n\r\n');
     return;
   }
+  const socket = socketOn(conn);
+  if (!(await env.MAILBOX.get(box).accept(socket, Number(url.searchParams.get('at'))))) return;
+  socket.upgraded = true;
   const accept = createHash('sha1').update(`${incoming.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   conn.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   conn.setNoDelay(true);
-  env.MAILBOX.get(box).accept(socketOn(conn));
   console.log('connected', box.slice(0, 12));
 });
 
