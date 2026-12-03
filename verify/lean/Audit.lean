@@ -30,3 +30,5 @@ open StorageCore
 #print axioms budget_window
 #print axioms nearest.nearest_spec
 #print axioms nearest.by_distance_spec
+#print axioms gc.live_set_union
+#print axioms gc.bundle_fate_delete_iff
