@@ -37,7 +37,7 @@ fn fleet(args: &[String]) -> Result<(), String> {
         .try_into()
         .map_err(|_| "bad key file".to_string())?;
     let signer = owner_signer(&Keys::from_master(master));
-    // the public half, for fleet.json's storageOwner
+    // the public half, for `commonty storage deploy --owner`
     if what == "owner" {
         let key: String = signer
             .verifying_key()

@@ -85,6 +85,21 @@ for name, m in named.items():
 worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
 cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
 cloud.wait_for_open_port(8787)
+
+with subtest("the owner's key is the box's secret, read when it starts, and in nothing built"):
+    owner = str(nix["owner"])
+    for m in named.values():
+        m.fail(f"grep -rqF {owner} /etc/commonty-storage /etc/systemd/system/commonty-storage.service")
+    # without the secret the server will not start; with it, it does
+    a1.succeed("systemctl start commonty-storage")
+    a1.wait_until_succeeds("journalctl -u commonty-storage -o cat | grep -qF \"the owner's key\"", timeout=60)
+    a1.fail("ss -ltn | grep -q ':7480 '")
+    for m in named.values():
+        m.succeed(
+            "install -d -m 751 /run/secrets",
+            f"(umask 077 && printf %s {owner} > /run/secrets/storage-owner)",
+            "chown commonty-storage /run/secrets/storage-owner",
+        )
 for m in named.values():
     m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)

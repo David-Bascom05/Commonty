@@ -141,7 +141,8 @@ let
       commonty.storage = {
         enable = true;
         inherit package;
-        owner = fixture.owner;
+        # where sops puts the box's storage-owner secret; the test writes it
+        ownerFile = "/run/secrets/storage-owner";
         region = region b.home;
         home = homeName b.home;
         inherit name;
@@ -222,7 +223,7 @@ in
     };
   };
   passthru.scriptEnv = {
-    inherit (fixture) recovery;
+    inherit (fixture) recovery owner;
     boxes = lib.mapAttrs (n: b: {
       inherit (b) key home ip;
       region = region b.home;

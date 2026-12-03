@@ -55,11 +55,13 @@ let
         initrdModules = [ ];
       };
     }).config.system.build.toplevel.drvPath;
-  # the box's storage settings, for a fleet with or without an owner
+  # the box's settings, for a fleet with or without the storage service, and a
+  # secrets file with or without the owner's key
   storageOf =
-    fleet: facts:
+    fleet: facts: secrets:
     (self.lib.mkBox {
       name = "box";
+      inherit secrets;
       fleet = {
         adminKeys = [ "ssh-ed25519 AAAA test" ];
         unlockUrl = "https://unlock.invalid";
@@ -76,7 +78,7 @@ let
         initrdModules = [ ];
       }
       // facts;
-    }).config.commonty.storage;
+    }).config;
   # installing and enrolling a box takes minutes: done once, and kept
   enrolled = vm "install" "enrolled" {
     helpers = [
@@ -106,11 +108,11 @@ in
     shellcheck --shell=sh -e SC2012 ${../cli/src/install/probe.sh}
     touch $out
   '';
-  # a box keeps the owner's files only once both the fleet and its facts say so
+  # a box keeps the owner's files only once the fleet, its facts and its
+  # secrets all say so; the owner's key is read from the secret, never built in
   storage-config =
     let
       service = {
-        storageOwner = "1111111111111111111111111111111111111111111111111111111111111111";
         storageUrl = "https://storage.invalid";
         storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
       };
@@ -118,11 +120,21 @@ in
         region = "us-east";
         home = "house";
       };
-      on = storageOf service place;
+      # as sops leaves a file: names plain, values sealed
+      sealed = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      other = builtins.toFile "box.yaml" "tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place sealed;
+      on = box.commonty.storage;
+      settings = builtins.fromJSON box.environment.etc."commonty-storage/box.json".source.text;
     in
-    assert !(storageOf { } place).enable;
-    assert !(storageOf service { }).enable;
-    assert on.enable && on.owner == service.storageOwner;
+    assert !(storageOf { } place sealed).commonty.storage.enable;
+    assert !(storageOf service { } sealed).commonty.storage.enable;
+    assert !(storageOf service place null).commonty.storage.enable;
+    assert !(storageOf service place other).commonty.storage.enable;
+    assert on.enable && on.ownerFile == box.sops.secrets.storage-owner.path;
+    assert box.sops.secrets.storage-owner.owner == "commonty-storage";
+    assert !(settings ? owner) && settings.owner_file == on.ownerFile;
+    assert !(box.commonty.fleet ? storageOwner);
     assert on.worker == service.storageUrl && on.relay == service.storageUrl;
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
