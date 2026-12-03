@@ -83,9 +83,6 @@ for m in named.values():
     m.wait_for_open_port(7480)
     if m.execute("test -s /var/lib/storage-key/box.key.tpm")[0] != 0:
         print(m.execute("journalctl -u commonty-storage --no-pager | tail -40")[1])
-        bind = "$(grep -o '/nix/store/[^ ]*bin/commonty-storage-bind' /etc/systemd/system/commonty-storage.service | head -1)"
-        print(m.execute(f"sed -i 's/tpm2_sign -Q/tpm2_sign/' /dev/null; bash -x {bind} 2>&1 | tail -40")[1])
-        print(m.execute("tpm2_pcrread sha256:7 2>&1; ls -la /boot/commonty/unlock /dev/tpm*")[1])
         raise Exception("the box's key has no TPM signature")
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
 

@@ -210,6 +210,9 @@ in
         ];
         PrivateTmp = true;
         PrivateDevices = true;
+        # the vouching step before the server (with full privileges, outside the
+        # private /dev) still needs the unit's device policy to let it at the TPM
+        DeviceAllow = [ "/dev/tpmrm0 rw" ];
         NoNewPrivileges = true;
         ProtectKernelTunables = true;
         ProtectKernelModules = true;
