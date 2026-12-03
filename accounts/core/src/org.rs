@@ -170,12 +170,16 @@ pub fn owners(members: &[Member]) -> usize {
     n
 }
 
+fn member_is(m: &Member, k: &Key) -> bool {
+    same_key(&m.key, k)
+}
+
 // the members without `k`, in order
 fn without(members: &[Member], k: &Key) -> Vec<Member> {
     let mut v = Vec::new();
     let mut i = 0;
     while i < members.len() {
-        if !same_key(&members[i].key, k) {
+        if !member_is(&members[i], k) {
             v.push(members[i]);
         }
         i += 1;

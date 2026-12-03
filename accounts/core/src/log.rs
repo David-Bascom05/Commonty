@@ -199,12 +199,21 @@ pub fn last_seq(counters: &[Counter], k: &Key) -> u64 {
     0
 }
 
+// (a field borrowed inside a counting loop does not translate: verify/BLOCKERS.md)
+fn request_by(r: &Request, k: &Key) -> bool {
+    same_key(&r.by, k)
+}
+
+fn request_for(r: &Request, k: &Key) -> bool {
+    same_key(&r.key, k)
+}
+
 // open requests made by `by`
 pub fn open_requests(v: &[Request], by: &Key) -> usize {
     let mut n = 0;
     let mut i = 0;
     while i < v.len() {
-        if same_key(&v[i].by, by) {
+        if request_by(&v[i], by) {
             n += 1;
         }
         i += 1;
@@ -217,7 +226,7 @@ fn without_requests(v: &[Request], k: &Key) -> Vec<Request> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < v.len() {
-        if !same_key(&v[i].key, k) {
+        if !request_for(&v[i], k) {
             out.push(v[i]);
         }
         i += 1;
@@ -228,7 +237,7 @@ fn without_requests(v: &[Request], k: &Key) -> Vec<Request> {
 fn requested(v: &[Request], k: &Key) -> bool {
     let mut i = 0;
     while i < v.len() {
-        if same_key(&v[i].key, k) {
+        if request_for(&v[i], k) {
             return true;
         }
         i += 1;
@@ -247,6 +256,11 @@ pub fn is_admin(s: &Names, k: &Key) -> bool {
     }
 }
 
+// the owner, or an invited key
+fn may_join(s: &Names, k: &Key) -> bool {
+    same_key(&s.owner, k) || contains_key(&s.invited, k)
+}
+
 fn check_claim(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
     if !valid(n.bytes()) {
         return Err(Refused::BadName);
@@ -254,7 +268,7 @@ fn check_claim(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
     if !matches!(account_of(&s.accounts, signer), None) {
         return Err(Refused::HasAccount);
     }
-    if !same_key(&s.owner, signer) && !contains_key(&s.invited, signer) {
+    if !may_join(s, signer) {
         return Err(Refused::NotInvited);
     }
     if !matches!(holder(&s.accounts, n.bytes()), None) {

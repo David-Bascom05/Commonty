@@ -57,6 +57,12 @@ pub fn same(a: &[u8], b: &[u8]) -> bool {
 // names of RFC 2142 (postmaster, abuse), the fleet's own service and page
 // names (git, api, www, id, docs, login), and words a page could show as if
 // they were someone (null, guest, everyone).
+// "www" spelled out: a literal of one repeated byte reaches Aeneas as an array repeat, which it
+// does not translate
+fn www(s: &[u8]) -> bool {
+    s.len() == 3 && s[0] == 119 && s[1] == 119 && s[2] == 119
+}
+
 pub const RESERVED_COUNT: usize = 76;
 
 pub fn reserved_is(s: &[u8], i: usize) -> bool {
@@ -79,7 +85,7 @@ pub fn reserved_is(s: &[u8], i: usize) -> bool {
         15 => same(s, b"no-reply"),
         16 => same(s, b"mail"),
         17 => same(s, b"email"),
-        18 => same(s, b"www"),
+        18 => www(s),
         19 => same(s, b"api"),
         20 => same(s, b"git"),
         21 => same(s, b"code"),
