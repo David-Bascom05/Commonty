@@ -1,7 +1,8 @@
 use commonty_storage_core::durable::{spare, surviving, Holder};
 use commonty_storage_core::place::Place;
 use commonty_storage_core::repair::{
-    apply_remove, apply_task, plan, tasks_for, Report, LOST, RELAXED_AFTER, URGENT_AFTER,
+    apply_remove, apply_task, give_way_to, plan, tasks_for, Report, LOST, RELAXED_AFTER,
+    URGENT_AFTER,
 };
 use proptest::prelude::*;
 
@@ -394,6 +395,30 @@ proptest! {
             for t in &p.tasks {
                 prop_assert!(!reserved.contains(&t.target));
             }
+        }
+    }
+}
+
+// Whatever two records two boxes read, they never both give way to each other
+// for the same piece: a copy only gives way to a higher place.
+proptest! {
+    #[test]
+    fn two_boxes_never_give_way_to_each_other(
+        a in 0u64..6, b in 0u64..6, piece in 0u64..3,
+        ra in proptest::collection::vec((0u64..3, 0u64..6), 0..6),
+        rb in proptest::collection::vec((0u64..3, 0u64..6), 0..6),
+    ) {
+        let rec = |v: &[(u64, u64)]| -> Vec<Holder> {
+            v.iter().map(|&(piece, place)| Holder { piece, place, gen: 0 }).collect()
+        };
+        let (ka, kb) = (rec(&ra), rec(&rb));
+        let ya = give_way_to(&ka, piece, a);
+        let yb = give_way_to(&kb, piece, b);
+        prop_assert!(!(ya == Some(b) && yb == Some(a)));
+        if let Some(y) = ya {
+            prop_assert!(y > a);
+            prop_assert!(ka.iter().any(|h| h.piece == piece && h.place == y));
+            prop_assert!(!ka.iter().any(|h| h.piece == piece && h.place == a));
         }
     }
 }

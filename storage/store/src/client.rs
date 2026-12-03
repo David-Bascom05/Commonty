@@ -10,7 +10,7 @@ use crate::keys::Keys;
 use crate::piece::{self, Header};
 use crate::pipeline::{self, BUNDLE_TARGET};
 use crate::repair::{self, Fleet};
-use crate::stripe::{hex, parse_stripe_name, piece_name, stripe_name, Stripe};
+use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::gc::{bundle_fate, BundleFate};
@@ -1615,6 +1615,7 @@ impl Client {
                 Ok(())
             })?;
         self.put_stripe_records(&st)?;
+        self.put_keep(&st, &st.holders, 1);
         // the pieces of this attempt are where they belong now
         self.cat.strays.retain(|x| {
             !(x.bundle == rec.id
@@ -1676,6 +1677,133 @@ impl Client {
         Ok(())
     }
 
+    // The owner's record of where each piece is kept, signed, on every listed
+    // box that does not have this list already; whether any took it
+    fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64) -> bool {
+        let mut keep = Keep {
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            rev,
+            kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
+            owner: [0; 32],
+            signature: [0; 64],
+        };
+        keep.sign(&self.keys);
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let bytes = keep.encode();
+        let places: BTreeSet<u64> = st.holders.iter().chain(kept).map(|h| h.place).collect();
+        let mut wrote = false;
+        for p in places {
+            let Some(s) = self.stores.get(&p) else {
+                continue;
+            };
+            let same = s
+                .get(&name)
+                .ok()
+                .and_then(|b| Keep::decode(&b).ok())
+                .is_some_and(|old| old.valid(&self.keys.owner()) && old.kept == keep.kept);
+            if !same && s.put(&name, &bytes).is_ok() {
+                wrote = true;
+            }
+        }
+        wrote
+    }
+
+    // The newest keep record for a stripe on the boxes that list it
+    fn last_keep(&self, st: &Stripe) -> Option<Keep> {
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        places
+            .iter()
+            .filter_map(|p| self.stores.get(p))
+            .filter_map(|s| s.get(&name).ok())
+            .filter_map(|b| Keep::decode(&b).ok())
+            .filter(|kp| {
+                kp.valid(&self.keys.owner()) && (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m)
+            })
+            .max_by_key(|kp| kp.rev)
+    }
+
+    // The owner decides where each piece is kept, and only that lets a box
+    // drop a copy. A piece listed at two or more places is kept at the highest
+    // one whose copy checks out whole and that the last keep record or a
+    // trusted receipt put it at (a box that copied pieces to itself is never
+    // preferred); boxes below it drop theirs, boxes above keep theirs until
+    // a later record, since a copy only gives way upwards
+    // (core::repair::give_way_to). Any other piece keeps every listed place.
+    // Returns how many stripes got a new record.
+    pub fn sign_keeps(&mut self) -> usize {
+        let stripes: Vec<Stripe> = self
+            .cat
+            .bundles
+            .values()
+            .filter_map(|b| b.stripe.clone())
+            .collect();
+        let mut signed = 0;
+        for known in stripes {
+            let st = self.freshest_stripe(&known);
+            let last = self.last_keep(&st);
+            let mut kept: Vec<Holder> = Vec::new();
+            for i in 0..st.n() as u64 {
+                let listed: BTreeSet<u64> = st
+                    .holders
+                    .iter()
+                    .filter(|h| h.piece == i)
+                    .map(|h| h.place)
+                    .collect();
+                let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
+                let lease = repair::Lease {
+                    bundle: st.bundle,
+                    k: st.k,
+                    m: st.m,
+                    piece: i,
+                };
+                let receipted: BTreeSet<u64> = listed
+                    .iter()
+                    .filter_map(|p| self.stores.get(p))
+                    .filter_map(|s| s.get(&rname).ok())
+                    .filter_map(|b| repair::Receipt::decode(&b).ok())
+                    .filter(|r| r.lease == lease && self.arbiter.trusts(r))
+                    .map(|r| r.place)
+                    .collect();
+                let put_there = |p: u64| {
+                    receipted.contains(&p)
+                        || last
+                            .as_ref()
+                            .is_none_or(|kp| kp.kept.iter().any(|h| h.piece == i && h.place == p))
+                };
+                let whole = if listed.len() < 2 {
+                    None
+                } else {
+                    listed.iter().rev().copied().find(|p| {
+                        put_there(*p)
+                            && self.stores.get(p).is_some_and(|s| {
+                                repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                            })
+                    })
+                };
+                match whole {
+                    Some(p) => kept.push(Holder {
+                        piece: i,
+                        place: p,
+                        gen: 0,
+                    }),
+                    None => kept.extend(listed.iter().map(|p| Holder {
+                        piece: i,
+                        place: *p,
+                        gen: 0,
+                    })),
+                }
+            }
+            let rev = last.map_or(1, |kp| kp.rev.saturating_add(1));
+            if self.put_keep(&st, &kept, rev) {
+                signed += 1;
+            }
+        }
+        signed
+    }
+
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
         let rec = self
             .cat
@@ -1696,6 +1824,7 @@ impl Client {
             if let Some(s) = self.stores.get(&h.place) {
                 let _ = s.delete(&piece_name(&st.bundle, st.k, st.m, h.piece as u32));
                 let _ = s.delete(&stripe_name(&st.bundle, st.k, st.m));
+                let _ = s.delete(&keep_name(&st.bundle, st.k, st.m));
             }
         }
     }
@@ -1813,6 +1942,7 @@ impl Client {
             }
         }
         self.rebuild_parents();
+        self.sign_keeps();
         self.save()?;
         report.published = self.publish()?;
         Ok(report)
@@ -2085,6 +2215,8 @@ impl Client {
                 None => commonty_storage_core::repair::LOST,
             }
         };
+        // the owner's word on where pieces are kept, before boxes act on it
+        self.sign_keeps();
         let owner = self.keys.owner();
         let mut total = repair::Report::default();
         // rounds until quiet: a returning box learns in one round what it missed,

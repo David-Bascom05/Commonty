@@ -355,11 +355,20 @@ fn files_survive_a_box_going_away_and_coming_back() {
     }
     read_all(&w, "reader3");
 
-    // it comes back with its old copies: they go, and nothing else does
+    // it comes back with its old copies: the owner's device checks both of
+    // each pair and keeps one, at the higher place; the other goes, and
+    // nothing else does
     w.start(gone);
+    let copies = |w: &World| {
+        (0..4)
+            .map(|i| w.boxes[i].store.list("pieces/").unwrap().len())
+            .sum::<usize>()
+    };
+    let before = copies(&w);
+    c.sync().unwrap();
     let (_, removed) = w.repair(&(0..4).collect::<Vec<_>>(), false);
     assert!(removed >= 1, "stale copies kept");
-    assert!(w.boxes[gone].store.list("pieces/").unwrap().len() < held_by_gone.len());
+    assert_eq!(copies(&w), before - removed);
     all_pieces_somewhere(&w);
     read_all(&w, "reader4");
 }

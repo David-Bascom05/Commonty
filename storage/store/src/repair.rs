@@ -3,12 +3,12 @@ use crate::codec::{Reader, Writer};
 use crate::erasure;
 use crate::keys::verify;
 use crate::piece;
-use crate::stripe::{hex, parse_stripe_name, piece_name, stripe_name, Stripe};
+use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{plan, tasks_for, Report as Seen, LOST};
+use commonty_storage_core::repair::{give_way_to, plan, tasks_for, Report as Seen, LOST};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,9 +28,8 @@ pub struct Lease {
 pub const LEASE_FOR: u64 = 600;
 
 // What the arbiter signs when a rebuild is committed: piece `lease.piece` of
-// the stripe now lives at `place`, generation `gen`. Holder lists are written
-// by boxes and prove nothing; a receipt does. A box drops its own copy only
-// for a newer receipt naming a place whose copy it has checked in full.
+// the stripe now lives at `place`, generation `gen`. It is the Worker's word
+// only, and deletes nothing: copies go only for the owner's Keep record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub lease: Lease,
@@ -291,7 +290,7 @@ impl Fleet {
 }
 
 // a piece checked whole against the signed fingerprint
-fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>> {
+pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>> {
     let fp = st.fingerprints.get(piece as usize)?;
     let file = store.get(&piece_name(&st.bundle, st.k, st.m, piece)).ok()?;
     let (head, data) = piece::verify(&file, fp).ok()?;
@@ -378,34 +377,16 @@ fn safe_to_drop(fleet: &Fleet, st: &Stripe, my_place: u64, piece: u64) -> bool {
     choices.iter().all(|c| !c.is_empty()) && distinct_places(&choices)
 }
 
-// The newest trusted receipt for `mine.piece`, from this box's own store or
-// any listed holder's, must name another place, newer than any receipt this
-// box has for its own copy (none: the upload, generation 0), and that place's
-// copy must check out in full. The generations in holder lists are never
-// used: lists only point at where to look.
-fn newer_elsewhere(
-    fleet: &Fleet,
-    st: &Stripe,
-    me: usize,
-    mine: &Holder,
-    arbiter: &dyn Arbiter,
-) -> bool {
+// The newest generation of a piece this box can know of: the lists' hints and
+// the receipts on this box and the stripe's other boxes. A claim naming less
+// is refused, so it must survive list entries going (a box that was wiped, a
+// copy dropped). A lying Worker can only make claims fail here.
+fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn Arbiter) -> u64 {
     let my_place = fleet.places[me].id;
-    let rname = receipt_name(&st.bundle, st.k, st.m, mine.piece);
-    let lease = Lease {
-        bundle: st.bundle,
-        k: st.k,
-        m: st.m,
-        piece: mine.piece,
-    };
-    let mut places: BTreeSet<u64> = st
-        .holders
-        .iter()
-        .filter(|h| h.piece == mine.piece)
-        .map(|h| h.place)
-        .collect();
+    let rname = receipt_name(&st.bundle, st.k, st.m, lease.piece);
+    let mut places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
     places.insert(my_place);
-    let newest = places
+    let receipts = places
         .into_iter()
         .filter_map(|p| {
             if p == my_place {
@@ -416,15 +397,15 @@ fn newer_elsewhere(
         })
         .filter_map(|s| s.get(&rname).ok())
         .filter_map(|b| Receipt::decode(&b).ok())
-        .filter(|r| r.lease == lease && arbiter.trusts(r))
-        // on equal generations this box's own copy wins
-        .max_by_key(|r| (r.gen, r.place == my_place));
-    match newest {
-        Some(r) if r.place != my_place => fleet
-            .store(r.place)
-            .is_some_and(|s| good_piece(s.as_ref(), st, mine.piece as u32).is_some()),
-        _ => false,
-    }
+        .filter(|r| r.lease == *lease && arbiter.trusts(r))
+        .map(|r| r.gen);
+    st.holders
+        .iter()
+        .filter(|h| h.piece == lease.piece)
+        .map(|h| h.gen)
+        .chain(receipts)
+        .max()
+        .unwrap_or(0)
 }
 
 // One box's round: for each stripe it holds a piece of, ask the siblings,
@@ -614,6 +595,7 @@ pub fn run_box(
         });
         if !holds_any {
             let _ = mine.delete(&name);
+            let _ = mine.delete(&keep_name(&st.bundle, st.k, st.m));
             report.stripes -= 1;
             continue;
         }
@@ -672,19 +654,12 @@ pub fn run_box(
                         report.throttled += 1;
                         continue;
                     }
-                    let seen_gen = st
-                        .holders
-                        .iter()
-                        .filter(|h| h.piece == t.piece)
-                        .map(|h| h.gen)
-                        .max()
-                        .unwrap_or(0);
+                    let seen_gen = known_gen(fleet, &st, me, &lease, arbiter);
                     if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
                         report.lease_refused += 1;
                         continue;
                     }
                     let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
-                    let had = target.exists(&pname).unwrap_or(true);
                     if target.put(&pname, &file).is_err() {
                         continue;
                     }
@@ -703,29 +678,65 @@ pub fn run_box(
                         });
                         report.rebuilt += 1;
                         changed = true;
-                    } else if !had {
-                        // the lease ran out under us: the copy is not ours to keep
-                        let _ = target.delete(&pname);
                     }
+                    // an uncommitted copy stays: deleting it could take a copy
+                    // another box wrote and committed meanwhile
                 }
             }
         }
-        // a copy rebuilt elsewhere while this box was away goes, once the
-        // rest is proven to stand without it
-        for r in &p.remove {
-            // the list may also say this box holds the piece's newest copy
-            // (rebuilt away and back again): then the file is the live one
-            let still_mine = st
+        // A copy of mine goes only when the owner's record leaves it out and
+        // keeps the piece at a higher place, whose copy checks out in full now,
+        // and the rest is proven to stand without it. The Worker and the
+        // holder lists cannot make a box delete a good copy.
+        let keep = mine
+            .get(&keep_name(&st.bundle, st.k, st.m))
+            .ok()
+            .and_then(|b| Keep::decode(&b).ok())
+            .filter(|kp| kp.valid(owner) && (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m));
+        for i in 0..st.n() {
+            let Some(y) = keep
+                .as_ref()
+                .and_then(|kp| give_way_to(&kp.kept, i as u64, my_place))
+            else {
+                continue;
+            };
+            let pname = piece_name(&st.bundle, st.k, st.m, i);
+            if !mine.exists(&pname).unwrap_or(false)
+                || !fleet
+                    .store(y)
+                    .is_some_and(|s| good_piece(s.as_ref(), &st, i).is_some())
+            {
+                continue;
+            }
+            if !st
                 .holders
                 .iter()
-                .any(|h| h.piece == r.piece && h.place == my_place && h != r);
-            if r.place == my_place
-                && !still_mine
-                && safe_to_drop(fleet, &st, my_place, r.piece)
-                && newer_elsewhere(fleet, &st, me, r, arbiter)
+                .any(|h| h.piece == i as u64 && h.place == y)
             {
-                let _ = mine.delete(&piece_name(&st.bundle, st.k, st.m, r.piece as u32));
-                st.holders.retain(|h| h != r);
+                st.holders.push(Holder {
+                    piece: i as u64,
+                    place: y,
+                    gen: 0,
+                });
+                changed = true;
+            }
+            if safe_to_drop(fleet, &st, my_place, i as u64) {
+                let _ = mine.delete(&pname);
+                // the newest generation known stays in the list: claims name it
+                let lease = Lease {
+                    bundle: st.bundle,
+                    k: st.k,
+                    m: st.m,
+                    piece: i as u64,
+                };
+                let gen = known_gen(fleet, &st, me, &lease, arbiter);
+                st.holders
+                    .retain(|h| !(h.piece == i as u64 && h.place == my_place));
+                for h in st.holders.iter_mut() {
+                    if h.piece == i as u64 && h.place == y {
+                        h.gen = h.gen.max(gen);
+                    }
+                }
                 report.removed += 1;
                 changed = true;
             }

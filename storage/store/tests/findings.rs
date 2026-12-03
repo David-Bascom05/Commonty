@@ -8,7 +8,7 @@ use commonty_storage::repair::{
     receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Receipt, Throttle,
 };
 use commonty_storage::spot;
-use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
+use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::repair::LOST;
 use std::io;
@@ -448,7 +448,10 @@ impl PieceStore for Hooked {
 // meanwhile the Worker signs a newer receipt naming Ai, which a box files
 // beside Ai's copy, with the list, as a rebuild back onto Ai. Ci checks Ai's
 // copy and that receipt and deletes; then A1 and A0 delete. No box failed,
-// every box was honest, and two of the three pieces are gone.
+// every box was honest, and two of the three pieces were gone. Now receipts
+// delete nothing: only the owner's signed record does, and only towards a
+// higher place, so the same run with two devices signing opposite records
+// keeps one copy of each piece, at the higher of its two places.
 #[test]
 fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
     let dir = TempDir::new().unwrap();
@@ -471,7 +474,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
     c.set_ratio("/", 2, 1).unwrap();
     let f = data(400_000, 70);
     c.put("f", &f).unwrap();
-    c.flush().unwrap();
+    c.sync().unwrap();
     let owner = c.keys().owner();
     let forger = Arc::new(Forger {
         key: ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
@@ -516,6 +519,37 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
     st.rev += 1;
     for b in &honest {
         b.put(&name, &st.encode()).unwrap();
+    }
+    // and two of the owner's devices, each having checked both copies, sign
+    // opposite records at once: one keeps piece i at Ci, which Ai reads, the
+    // other at Ai, which Ci reads
+    for i in 0..2u64 {
+        let (a, second) = (first[i as usize], free[i as usize]);
+        for (keep_at, reader) in [(second, a), (a, second)] {
+            let mut kp = Keep {
+                bundle: st.bundle,
+                k: st.k,
+                m: st.m,
+                rev: 2,
+                kept: (0..st.n() as u64)
+                    .map(|p| Holder {
+                        piece: p,
+                        place: if p == i {
+                            keep_at
+                        } else {
+                            st.holders.iter().find(|h| h.piece == p).unwrap().place
+                        },
+                        gen: 0,
+                    })
+                    .collect(),
+                owner: [0; 32],
+                signature: [0; 64],
+            };
+            kp.sign(c.keys());
+            at(reader)
+                .put(&keep_name(&st.bundle, st.k, st.m), &kp.encode())
+                .unwrap();
+        }
     }
     let before = good_pieces(&honest, &owner);
     let fleet = Arc::new(c.fleet());
@@ -576,6 +610,10 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
         }),
     ));
     round(first[0]);
+    // and every box once more, in turn
+    for p in first.iter().chain(&free) {
+        round(*p);
+    }
     assert!(honest.iter().all(|b| !b.offline.load(Ordering::SeqCst)));
     let after = good_pieces(&honest, &owner);
     let gone: Vec<u32> = (0..st.n())
@@ -585,6 +623,17 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
         })
         .collect();
     assert!(gone.is_empty(), "pieces {gone:?} gone from every box");
+    // the lower of each pair gave way to the higher; the higher kept its copy
+    for i in 0..2u32 {
+        let pname = piece_name(&st.bundle, st.k, st.m, i);
+        let at: Vec<usize> = after
+            .iter()
+            .filter(|(_, n)| *n == pname)
+            .map(|x| x.0 + 1)
+            .collect();
+        let pair = [first[i as usize], free[i as usize]];
+        assert_eq!(at, vec![*pair.iter().max().unwrap() as usize], "piece {i}");
+    }
     reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
 }
 
