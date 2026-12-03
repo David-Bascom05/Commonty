@@ -19,3 +19,10 @@ import CoreProofs.LiveSet
 import CoreProofs.Spread
 import CoreProofs.SortIds
 import CoreProofs.Tombstone
+import CoreProofs.Counters
+import CoreProofs.Checks
+import CoreProofs.SortDesc
+import CoreProofs.RatioFor
+import CoreProofs.PieceLen
+import CoreProofs.SpotDistinct
+import CoreProofs.SortVersions
