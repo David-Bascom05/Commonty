@@ -1,5 +1,6 @@
 import Storage.PlacementRule
 import Storage.Migration
+import Storage.EffectiveRatio
 
 /-!
 The placement rule as decided (finding 1, resolved): never two pieces of a stripe on one disk.
@@ -7,8 +8,8 @@ The placement rule as decided (finding 1, resolved): never two pieces of a strip
 Each piece goes to a candidate disk that holds no piece of the stripe yet, chosen regions →
 homes → boxes → disks as before (`PlacementRule.choose` over the free disks). With `D` distinct
 disks and a target ratio `k + m`, `min n D` pieces are stored, at the effective ratio
-`effective r D`: `k' = min k s`, `m' = s - k'`, `s = min n D` (one disk: one whole encrypted
-copy, `1 + 0`). As disks are added the stripe is re-encoded up to the target through the
+`Storage.effective r D`, the Rust `effective_ratio` (`Storage/EffectiveRatio.lean`; one disk:
+one whole encrypted copy, `1 + 0`). As disks are added the stripe is re-encoded up to the target through the
 migration path.
 
 * `placeDistinct_nodup`: at most one piece per disk, always.
@@ -19,9 +20,10 @@ migration path.
   least `c` disks and `s ≤ R * c`, no region holds more than `c` pieces.
 * `placeDistinct_one_per_region`, `placeDistinct_survives_all_levels`: with at least `n`
   regions, one piece per region and every level survives `m` losses.
-* `effective_spare_mono`, `growth_safe`: adding disks never lowers the effective spare count,
-  and the re-encoding to the larger effective ratio, stopped at any step, never tolerates fewer
-  losses than the stripe did before.
+* `growth_safe_min`, `growth_safe`, `growth_safe_below_k`, `growth_safe_from_k`: the re-encoding
+  to the effective ratio for more disks, stopped at any step, survives `min m'₁ m'₂` losses, so
+  every loss it survived before when the spare count does not drop: always below `k` disks and
+  from `k` on, but not across `D = k` (finding 9).
 * `old_counterexample_impossible`: the old `a1, b1, b2, a1` cannot happen.
 -/
 
@@ -125,31 +127,21 @@ theorem placeDistinct_length (cands : List Place) (j : ℕ) :
           (placeDistinct_mem cands j) (placeDistinct_nodup cands j) (by rw [ih]; omega)
         rw [hnil, choose_nil, ih]; omega
 
-/-- The ratio the stripe is stored at with `D` distinct disks. -/
-def effective (r : Ratio) (D : ℕ) : Ratio :=
-  ⟨min r.k (min r.n D), min r.n D - min r.k (min r.n D)⟩
+theorem disks_pos (cands : List Place) (h : cands ≠ []) : 1 ≤ disks cands := by
+  obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil cands h
+  exact Finset.card_pos.mpr ⟨c, List.mem_toFinset.mpr hc⟩
 
-theorem effective_n (r : Ratio) (D : ℕ) : (effective r D).n = min r.n D := by
-  simp only [effective, Ratio.n]; omega
-
-theorem effective_of_enough (r : Ratio) (D : ℕ) (h : r.n ≤ D) : effective r D = r := by
-  obtain ⟨k, m⟩ := r
-  simp only [effective, Ratio.n, Ratio.mk.injEq] at h ⊢
-  omega
-
-/-- One disk: one whole encrypted copy. -/
-theorem effective_one_disk (r : Ratio) (hk : 1 ≤ r.k) : effective r 1 = ⟨1, 0⟩ := by
-  simp only [effective, Ratio.n, Ratio.mk.injEq]; omega
-
-theorem placeDistinct_length_eff (cands : List Place) (r : Ratio) :
-    (placeDistinct cands r.n).length = (effective r (disks cands)).n := by
-  rw [placeDistinct_length, effective_n]
+/-- The stored pieces are exactly the effective ratio's `k' + m'` (`Storage.effective`, the Rust
+`effective_ratio`). -/
+theorem placeDistinct_length_eff (cands : List Place) (h : cands ≠ []) (r : Ratio)
+    (hk : 1 ≤ r.k) : (placeDistinct cands r.n).length = (effective r (disks cands)).n := by
+  rw [placeDistinct_length, effective_n r _ (disks_pos cands h) hk]
 
 /-- Losing any `m'` disks leaves at least `k'` pieces. -/
-theorem placeDistinct_durable (cands : List Place) (r : Ratio) (failed : Finset Place)
-    (hf : failed.card ≤ (effective r (disks cands)).m) :
+theorem placeDistinct_durable (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk : 1 ≤ r.k)
+    (failed : Finset Place) (hf : failed.card ≤ (effective r (disks cands)).m) :
     (effective r (disks cands)).k ≤ (survivors (placeDistinct cands r.n) failed).card :=
-  durability_distinct _ _ (placeDistinct_length_eff cands r) (placeDistinct_nodup cands r.n)
+  durability_distinct _ _ (placeDistinct_length_eff cands h r hk) (placeDistinct_nodup cands r.n)
     failed hf
 
 /-- And whenever at least `k'` pieces survive, they rebuild the stripe. -/
@@ -243,12 +235,13 @@ theorem placeDistinct_one_per_region (cands : List Place) (n : ℕ)
   placeDistinct_perRegion_le cands n 1 (fun q hq => capIn_pos cands q hq) (by omega)
 
 /-- Stored pieces survive `f` region losses when the regions bound `c` gives `f * c ≤ m'`. -/
-theorem placeDistinct_survives_regions (cands : List Place) (r : Ratio) (c f : ℕ)
+theorem placeDistinct_survives_regions (cands : List Place) (h : cands ≠ []) (r : Ratio)
+    (hk : 1 ≤ r.k) (c f : ℕ)
     (hcap : ∀ q ∈ cands, c ≤ capIn cands q)
     (hRc : min r.n (disks cands) ≤ (regions cands).card * c)
     (hf : f * c ≤ (effective r (disks cands)).m) :
     SurvivesLevelLosses .region (placeDistinct cands r.n) (effective r (disks cands)).k f :=
-  survivesLevelLosses_of_spread .region _ _ (placeDistinct_length_eff cands r) c f
+  survivesLevelLosses_of_spread .region _ _ (placeDistinct_length_eff cands h r hk) c f
     (placeDistinct_perRegion_le cands r.n c hcap hRc) hf
 
 /-- With at least `n` regions every level survives `m` losses, at the target ratio. -/
@@ -275,27 +268,60 @@ theorem placeDistinct_survives_all_levels (cands : List Place) (r : Ratio)
 
 /-! ### Growth to the target ratio -/
 
-theorem effective_spare_mono (r : Ratio) {D₁ D₂ : ℕ} (h : D₁ ≤ D₂) :
-    (effective r D₁).m ≤ (effective r D₂).m := by
-  simp only [effective, Ratio.n]; omega
+/-- Growth: the stripe stored at the effective ratio for its `D₁ = disks cands` disks is
+re-encoded to the effective ratio for `D₂` disks through the migration steps. At every reachable
+point, stopped there or not, it survives the loss of any `min m'₁ m'₂` disks: every loss it
+survived before, whenever the new spare count is not lower (`growth_safe`). -/
+theorem growth_safe_min (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk : 1 ≤ r.k)
+    (D₂ : ℕ) (s : Migration.State)
+    (hs : Migration.Reachable (effective r (disks cands)) (effective r D₂)
+      (placeDistinct cands r.n) s)
+    (failed : Finset Place)
+    (hf : failed.card ≤ min (effective r (disks cands)).m (effective r D₂).m) :
+    Migration.Rebuildable (effective r (disks cands)) (effective r D₂) s failed :=
+  Migration.migration_safe _ _ _ (placeDistinct_nodup cands r.n)
+    (placeDistinct_length_eff cands h r hk) s hs failed hf
 
-theorem effective_n_mono (r : Ratio) {D₁ D₂ : ℕ} (h : D₁ ≤ D₂) :
-    (effective r D₁).n ≤ (effective r D₂).n := by
-  rw [effective_n, effective_n]; omega
-
-/-- Growth: the stripe stored at the effective ratio for `D₁` disks is re-encoded to the
-effective ratio for `D₂ ≥ D₁` disks through the migration steps. At every reachable point,
-stopped there or not, it survives every loss it survived before the step: any `m'` of the old
-effective ratio. -/
-theorem growth_safe (cands : List Place) (r : Ratio) (D₂ : ℕ) (h : disks cands ≤ D₂)
-    (s : Migration.State)
+/-- Growth never has a moment with less durability than before, when the new spare count is
+not lower. -/
+theorem growth_safe (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk : 1 ≤ r.k) (D₂ : ℕ)
+    (hm : (effective r (disks cands)).m ≤ (effective r D₂).m) (s : Migration.State)
     (hs : Migration.Reachable (effective r (disks cands)) (effective r D₂)
       (placeDistinct cands r.n) s)
     (failed : Finset Place) (hf : failed.card ≤ (effective r (disks cands)).m) :
     Migration.Rebuildable (effective r (disks cands)) (effective r D₂) s failed :=
+  growth_safe_min cands h r hk D₂ s hs failed (le_min hf (hf.trans hm))
+
+/-- Growing while staying below `k` disks is safe at every step. -/
+theorem growth_safe_below_k (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk : 1 ≤ r.k)
+    (D₂ : ℕ) (hD : disks cands ≤ D₂) (hD₂ : D₂ < r.k) (s : Migration.State)
+    (hs : Migration.Reachable (effective r (disks cands)) (effective r D₂)
+      (placeDistinct cands r.n) s)
+    (failed : Finset Place) (hf : failed.card ≤ (effective r (disks cands)).m) :
+    Migration.Rebuildable (effective r (disks cands)) (effective r D₂) s failed :=
+  growth_safe cands h r hk D₂
+    (effective_spare_mono_below_k r hk (disks_pos cands h) hD hD₂) s hs failed hf
+
+/-- Growing from `k` disks on is safe at every step. -/
+theorem growth_safe_from_k (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk : 1 ≤ r.k)
+    (D₂ : ℕ) (hk₁ : r.k ≤ disks cands) (hD : disks cands ≤ D₂) (s : Migration.State)
+    (hs : Migration.Reachable (effective r (disks cands)) (effective r D₂)
+      (placeDistinct cands r.n) s)
+    (failed : Finset Place) (hf : failed.card ≤ (effective r (disks cands)).m) :
+    Migration.Rebuildable (effective r (disks cands)) (effective r D₂) s failed :=
+  growth_safe cands h r hk D₂ (effective_spare_mono_from_k r hk₁ hD) s hs failed hf
+
+/-- Under the proportional rule (`Storage.effectiveProp`, the suggested fix of finding 9) growth
+is safe at every step for any number of added disks, `D = k` included. -/
+theorem growthProp_safe (cands : List Place) (h : cands ≠ []) (r : Ratio) (hk : 1 ≤ r.k)
+    (D₂ : ℕ) (hD : disks cands ≤ D₂) (s : Migration.State)
+    (hs : Migration.Reachable (effectiveProp r (disks cands)) (effectiveProp r D₂)
+      (placeDistinct cands r.n) s)
+    (failed : Finset Place) (hf : failed.card ≤ (effectiveProp r (disks cands)).m) :
+    Migration.Rebuildable (effectiveProp r (disks cands)) (effectiveProp r D₂) s failed :=
   Migration.migration_safe _ _ _ (placeDistinct_nodup cands r.n)
-    (placeDistinct_length_eff cands r) s hs failed
-    (le_min hf (hf.trans (effective_spare_mono r h)))
+    (by rw [placeDistinct_length, effectiveProp_n r _ (disks_pos cands h) hk]) s hs failed
+    (le_min hf (hf.trans (effectiveProp_spare_mono r hk (disks_pos cands h) hD)))
 
 /-- The old rule's `a1, b1, b2, a1` cannot happen: the new rule places `a1, b1, b2, b3`. -/
 theorem old_counterexample_impossible :

@@ -162,12 +162,16 @@ what was asked for, which requires a check that needs the piece's bytes (finding
 Every rule that came from a finding, with the theorem proving the corrected mechanism safe.
 
 1. **Never two pieces of a stripe on one disk; target vs effective ratio; growth**
-   (`Storage/PlacementDistinct.lean`). With `D` distinct disks, `min n D` pieces are stored at
-   the effective ratio `effective r D` (`k' = min k s`, `m' = s - k'`; one disk is one whole
-   copy, `effective_one_disk`; enough disks is the target, `effective_of_enough`).
+   (`Storage/PlacementDistinct.lean`, `Storage/EffectiveRatio.lean`). With `D ≥ 1` distinct
+   disks, `min n D` pieces are stored at the effective ratio `Storage.effective r D`, which is
+   the Rust `ratio.rs::effective_ratio` line for line (`Storage.effectiveRatio`, tied by
+   `effectiveRatio_eq` for valid ratios): the target when `D ≥ n`; `k + (D - k)` when
+   `k ≤ D < n`; `max 1 ⌈D·k/n⌉` data and the rest parity when `D < k` (4+4 on 2 disks is 1+1,
+   `effective_4_4_on_2`; one disk is 1+0, `effective_one_disk`; `effective_of_enough`).
    - at most one piece per disk, always: `placeDistinct_nodup`; the old `a1, b1, b2, a1` is
      impossible: `old_counterexample_impossible`;
-   - the number stored is `min n D`: `placeDistinct_length`, `placeDistinct_length_eff`;
+   - the number stored is `min n D` and equals `k' + m'`: `placeDistinct_length`,
+     `Storage.effective_n`, `placeDistinct_length_eff`;
    - rebuildable whenever `k'` pieces survive, and any `m'` disk losses leave `k'`:
      `placeDistinct_rebuild`, `placeDistinct_durable`;
    - the regions bound for the stored pieces: `placeDistinct_perRegion_le` (if every region has
@@ -176,10 +180,13 @@ Every rule that came from a finding, with the theorem proving the corrected mech
      `placeDistinct_one_per_region` and `placeDistinct_survives_all_levels` (any `m` losses at
      any level, at the target ratio). Without the per-region disk count the bound can fail: a
      region with one disk fills, and the others take more;
-   - growth: `effective_spare_mono` (more disks never lower `m'`) and `growth_safe` (the
-     re-encoding to the larger effective ratio, by the migration steps of property 4 and
-     stopped at any step, survives every loss of `m'` disks the stripe survived before; reuses
-     `Migration.migration_safe`).
+   - growth, by the migration steps of property 4 stopped at any step (reusing
+     `Migration.migration_safe`): `growth_safe_min` (always survives `min m'₁ m'₂` losses),
+     `growth_safe` (every loss survived before, when the spare count does not drop),
+     `growth_safe_below_k` and `growth_safe_from_k` with `effective_spare_mono_below_k` and
+     `effective_spare_mono_from_k` (the spare count never drops below `k` disks, nor from `k`
+     on). It can drop crossing `D = k`: finding 9.
+
 2. **Repair commits gated on a lease per (stripe, piece) from an arbiter.** Boxes' views do not
    enter the grant or commit steps, so any divergence is allowed: `Repair.at_most_one_committer`,
    `Repair.commit_by_lease_holder`, `Repair.grant_between_commits` (between two committed
@@ -264,6 +271,15 @@ corrected statement.
    still has the version brings it back (`local_removal_resurrected`). It is a second grow-only
    set of purged ids; proved convergent (`converge2`), nothing else lost
    (`keep_both_unless_purged`).
+9. **Open: with the code's `effective_ratio`, adding the `k`-th disk can lower the spare
+   count.** 4+4 on 3 disks is 2+1 (survives a disk loss); on 4 disks it is 4+0 (survives none)
+   (`effective_spare_drops_at_k`). So "adding disks never lowers spare" is false at `D = k`;
+   it holds below `k` and from `k` on, and growth always keeps `min m'₁ m'₂`
+   (`growth_safe_min`). Suggested fix, proved: drop the `disks >= k` branch and use
+   `max 1 ⌈D·k/n⌉` data pieces for every `D < n` (`Storage.effectiveProp`). Its spare count
+   never drops as disks are added (`effectiveProp_spare_mono`), it is never below the code's
+   (`effectiveProp_spare_ge`), its overhead stays within the target's `n/k`, and growth is safe
+   across `D = k` (`growthProp_safe`).
 
 Smaller notes:
 - The main version of a conflicted path is chosen by device clock; a device with a clock far

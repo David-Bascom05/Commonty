@@ -2,6 +2,7 @@ import Storage.Basic
 import Storage.ReedSolomon
 import Storage.Durability
 import Storage.PlacementRule
+import Storage.EffectiveRatio
 import Storage.PlacementDistinct
 import Storage.Repair
 import Storage.RepairCleanup
