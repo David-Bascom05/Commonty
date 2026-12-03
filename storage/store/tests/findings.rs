@@ -5,7 +5,7 @@ use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::piece;
 use commonty_storage::repair::{
-    receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Throttle,
+    receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Receipt, Throttle,
 };
 use commonty_storage::spot;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
@@ -361,6 +361,231 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
         .map(|(n, d)| (n.as_str(), d.as_slice()))
         .collect();
     reads_back(&dir, &c.keys().clone(), &stores, &named);
+}
+
+// A Worker that signs whatever it likes, with the key the boxes trust
+struct Forger {
+    key: ed25519_dalek::SigningKey,
+}
+
+impl Forger {
+    fn receipt(&self, lease: &Lease, place: u64, gen: u64) -> Receipt {
+        use ed25519_dalek::Signer;
+        Receipt {
+            lease: *lease,
+            place,
+            gen,
+            by: self.key.verifying_key().to_bytes(),
+            sig: self
+                .key
+                .sign(&Receipt::message(lease, place, gen))
+                .to_bytes(),
+        }
+    }
+}
+
+impl Arbiter for Forger {
+    fn claim(&self, _: &Lease, _: u64, _: u64, _: u64, _: u64) -> bool {
+        true
+    }
+    fn commit(&self, _: &Lease, _: u64, _: u64) -> Option<Receipt> {
+        None
+    }
+    fn trusts(&self, r: &Receipt) -> bool {
+        r.signed_by(&self.key.verifying_key().to_bytes())
+    }
+}
+
+type Hook = Box<dyn FnOnce() + Send>;
+
+// A box whose delete of one name first lets the rest of the fleet run: the
+// gap between a box's check and its delete
+struct Hooked {
+    inner: Arc<MemStore>,
+    hook: std::sync::Mutex<Option<(String, Hook)>>,
+}
+
+impl PieceStore for Hooked {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        let due = {
+            let mut h = self.hook.lock().unwrap();
+            match h.take() {
+                Some((n, f)) if n == name => Some(f),
+                other => {
+                    *h = other;
+                    None
+                }
+            }
+        };
+        if let Some(f) = due {
+            f();
+        }
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+// A lying Worker, pieces 0 and 1 of a 2+1 stripe. Each piece i is at its
+// first box Ai and at a second box Ci, with a receipt naming Ci. A0 and A1
+// each check Ci's copy and the receipt and are about to delete their own;
+// meanwhile the Worker signs a newer receipt naming Ai, which a box files
+// beside Ai's copy, with the list, as a rebuild back onto Ai. Ci checks Ai's
+// copy and that receipt and deletes; then A1 and A0 delete. No box failed,
+// every box was honest, and two of the three pieces are gone.
+#[test]
+fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
+    let dir = TempDir::new().unwrap();
+    let (honest, _) = mem(5);
+    let hooked: Vec<Arc<Hooked>> = honest
+        .iter()
+        .map(|m| {
+            Arc::new(Hooked {
+                inner: m.clone(),
+                hook: std::sync::Mutex::new(None),
+            })
+        })
+        .collect();
+    let stores: Vec<Arc<dyn PieceStore>> = hooked
+        .iter()
+        .map(|h| h.clone() as Arc<dyn PieceStore>)
+        .collect();
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    let f = data(400_000, 70);
+    c.put("f", &f).unwrap();
+    c.flush().unwrap();
+    let owner = c.keys().owner();
+    let forger = Arc::new(Forger {
+        key: ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
+    });
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    let at = |p: u64| &honest[p as usize - 1];
+    let first: Vec<u64> = (0..2u64)
+        .map(|i| st.holders.iter().find(|h| h.piece == i).unwrap().place)
+        .collect();
+    let free: Vec<u64> = (1..=5u64)
+        .filter(|p| !st.holders.iter().any(|h| h.place == *p))
+        .collect();
+    let lease = |piece: u64| Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece,
+    };
+    for i in 0..2u64 {
+        let (a, second) = (first[i as usize], free[i as usize]);
+        let pname = piece_name(&st.bundle, st.k, st.m, i as u32);
+        at(second).put(&pname, &at(a).get(&pname).unwrap()).unwrap();
+        st.holders.push(Holder {
+            piece: i,
+            place: second,
+            gen: 1,
+        });
+        let r = forger.receipt(&lease(i), second, 1).encode();
+        let rname = receipt_name(&st.bundle, st.k, st.m, i);
+        at(a).put(&rname, &r).unwrap();
+        at(second).put(&rname, &r).unwrap();
+    }
+    st.rev += 1;
+    for b in &honest {
+        b.put(&name, &st.encode()).unwrap();
+    }
+    let before = good_pieces(&honest, &owner);
+    let fleet = Arc::new(c.fleet());
+    let round = {
+        let (fleet, forger) = (fleet.clone(), forger.clone());
+        Arc::new(move |place: u64| {
+            let me = fleet.places.iter().position(|x| x.id == place).unwrap();
+            run_box(
+                &fleet,
+                me,
+                &owner,
+                &|_| 0,
+                &Helpers {
+                    arbiter: forger.as_ref(),
+                    throttle: &Throttle::new(0),
+                    now: 2_000_000,
+                },
+            );
+        })
+    };
+    // A0 has checked and is about to delete: A1 runs, checks, is about to delete
+    let r = round.clone();
+    let a1 = first[1];
+    hooked[first[0] as usize - 1].hook.lock().unwrap().replace((
+        piece_name(&st.bundle, st.k, st.m, 0),
+        Box::new(move || r(a1)),
+    ));
+    // then the Worker signs a receipt naming A0, a box files it with the list
+    // as a rebuild back onto A0, and C0 runs; the same for A1 and C1
+    let (r, fo, (first2, free2), stores2) = (
+        round.clone(),
+        forger.clone(),
+        (first.clone(), free.clone()),
+        honest.clone(),
+    );
+    let (name2, leases) = (name.clone(), [lease(0), lease(1)]);
+    hooked[first[1] as usize - 1].hook.lock().unwrap().replace((
+        piece_name(&st.bundle, st.k, st.m, 1),
+        Box::new(move || {
+            for i in 0..2usize {
+                let (a, second) = (first2[i], free2[i]);
+                let l = leases[i];
+                let rname = receipt_name(&l.bundle, l.k, l.m, l.piece);
+                let receipt = fo.receipt(&l, a, 2).encode();
+                stores2[a as usize - 1].put(&rname, &receipt).unwrap();
+                let cs = &stores2[second as usize - 1];
+                cs.put(&rname, &receipt).unwrap();
+                let mut theirs = Stripe::decode(&cs.get(&name2).unwrap()).unwrap();
+                theirs.holders.push(Holder {
+                    piece: i as u64,
+                    place: a,
+                    gen: 2,
+                });
+                theirs.rev += 1;
+                cs.put(&name2, &theirs.encode()).unwrap();
+                r(second);
+            }
+        }),
+    ));
+    round(first[0]);
+    assert!(honest.iter().all(|b| !b.offline.load(Ordering::SeqCst)));
+    let after = good_pieces(&honest, &owner);
+    let gone: Vec<u32> = (0..st.n())
+        .filter(|i| {
+            let pname = piece_name(&st.bundle, st.k, st.m, *i);
+            before.iter().any(|(_, n)| *n == pname) && !after.iter().any(|(_, n)| *n == pname)
+        })
+        .collect();
+    assert!(gone.is_empty(), "pieces {gone:?} gone from every box");
+    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
 }
 
 // Security 3: a record filed under another stripe's name is ignored
