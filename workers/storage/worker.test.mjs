@@ -497,42 +497,43 @@ test('a keep record is the owner\'s, and a changed byte is not', async () => {
   const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
   const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
   const signed = Buffer.concat([
-    Buffer.from('commonty keep v2'), Buffer.alloc(32, 7), u32(2), u32(1), u64(5), u64(9), u64(2),
+    Buffer.from('commonty keep v2'), Buffer.alloc(32, 7), u32(2), u32(1), u64(5), u64(3), u64(1), u64(0), u64(4), u64(2),
     u64(0), u64(placeA), u64(1), u64(placeB),
   ]);
   const bytes = new Uint8Array(Buffer.concat([signed, unhex(owner.pub), await owner.sign(signed)]));
   const kp = decodeKeep(bytes);
   assert.equal(kp.rev, 5n);
-  assert.equal(kp.at, 9n);
+  assert.deepEqual(kp.seen, [1, 0, 4]);
   assert.deepEqual(kp.kept, [{ piece: 0, place: String(placeA) }, { piece: 1, place: String(placeB) }]);
   assert.equal(await keepValid(kp, owner.pub), true);
   assert.equal(await keepValid(kp, boxB.pub), false);
   const bad = bytes.slice();
   bad[60] ^= 1;
   assert.equal(await keepValid(decodeKeep(bad), owner.pub), false);
-  assert.throws(() => decodeKeep(bytes.subarray(0, 90)));
+  assert.throws(() => decodeKeep(bytes.subarray(0, 110)));
 });
 
-// a keep record for the lease's stripe, signed by the owner at `at`
-async function keepFor(l, rev, at, kept) {
+// a keep record for the lease's stripe, its device having seen rebuild
+// generation `gen` of the lease's piece
+async function keepFor(l, rev, gen, kept) {
   const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
   const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+  const seen = Array.from({ length: l.k + l.m }, (_, i) => (i === l.piece ? gen : 0));
   const signed = Buffer.concat([
-    Buffer.from('commonty keep v2'), Buffer.from(l.bundle), u32(l.k), u32(l.m), u64(rev), u64(at), u64(kept.length),
+    Buffer.from('commonty keep v2'), Buffer.from(l.bundle), u32(l.k), u32(l.m), u64(rev),
+    u64(seen.length), ...seen.map(u64), u64(kept.length),
     ...kept.flatMap(([piece, place]) => [u64(piece), u64(place)]),
   ]);
   return new Uint8Array(Buffer.concat([signed, unhex(owner.pub), await owner.sign(signed)]));
 }
 
-test('a box that dropped a rebuilt piece is excused only by a keep record newer than the rebuild', async () => {
+test('a box that dropped a rebuilt piece is excused only by a keep record that saw the rebuild', async () => {
   const lease = LEASE.replace(/\.1$/, '.0');
   const l = parseLease(lease);
-  const run = async (served) => {
+  const run = async (keeps) => {
     const { env, mail, call } = await service();
     assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
-    const committedAt = now();
     assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
-    const keeps = await served(committedAt);
     let asked = 0;
     // a holds nothing of the stripe any more, and serves the keep record it chooses
     fakeBox(env, boxA, (op, name) => {
@@ -549,15 +550,19 @@ test('a box that dropped a rebuilt piece is excused only by a keep record newer 
     }
     return { onA, failMails: mail.filter((m) => m.subject.includes('a failed a storage check')).length };
   };
-  // signed before the rebuild, leaving a out: an old record kept back, so a is checked and fails
-  let r = await run(async (t) => [await keepFor(l, 3, t - 100, [[0, placeB]])]);
+  // signed before the rebuild by a device whose clock ran a day ahead: it had
+  // seen no rebuild of the piece, so a is checked and fails
+  let r = await run([await keepFor(l, 3, 0, [[0, placeB]])]);
   assert.ok(r.onA.length > 0 && r.onA.every((x) => !x.ok), JSON.stringify(r.onA));
   assert.equal(r.failMails, 1);
-  // signed after it: the owner moved the piece, a is not charged for it
-  r = await run(async (t) => [await keepFor(l, 4, t + 5, [[0, placeB]])]);
+  // a generation never given out is no proof either
+  r = await run([await keepFor(l, 3, 2, [[0, placeB]])]);
+  assert.ok(r.onA.length > 0 && r.onA.every((x) => !x.ok), JSON.stringify(r.onA));
+  // signed having seen the rebuild (generation 1): the owner moved the piece
+  r = await run([await keepFor(l, 4, 1, [[0, placeB]])]);
   assert.ok(r.onA.every((x) => x.ok !== false), JSON.stringify(r.onA));
   assert.equal(r.failMails, 0);
-  // a newer record seen first, then an older one signed after the rebuild too: refused
-  r = await run(async (t) => [await keepFor(l, 6, t + 5, [[0, placeB]]), await keepFor(l, 5, t + 6, [[0, placeB]])]);
+  // a newer record seen first, then an older one: refused
+  r = await run([await keepFor(l, 6, 1, [[0, placeB]]), await keepFor(l, 5, 1, [[0, placeB]])]);
   assert.ok(r.onA.some((x) => !x.ok), JSON.stringify(r.onA));
 });

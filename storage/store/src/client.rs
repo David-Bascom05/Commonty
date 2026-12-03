@@ -1615,7 +1615,7 @@ impl Client {
                 Ok(())
             })?;
         self.put_stripe_records(&st)?;
-        self.put_keep(&st, &st.holders, 1);
+        self.put_keep(&st, &st.holders, 1, vec![0; st.n() as usize]);
         // the pieces of this attempt are where they belong now
         self.cat.strays.retain(|x| {
             !(x.bundle == rec.id
@@ -1679,13 +1679,13 @@ impl Client {
 
     // The owner's record of where each piece is kept, signed, on every listed
     // box that does not have this list already; whether any took it
-    fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64) -> bool {
+    fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64, seen: Vec<u64>) -> bool {
         let mut keep = Keep {
             bundle: st.bundle,
             k: st.k,
             m: st.m,
             rev,
-            at: self.now(),
+            seen,
             kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
             owner: [0; 32],
             signature: [0; 64],
@@ -1747,7 +1747,24 @@ impl Client {
             let st = self.freshest_stripe(&known);
             let last = self.last_keep(&st);
             let mut kept: Vec<Holder> = Vec::new();
+            let mut seen: Vec<u64> = Vec::new();
+            let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
             for i in 0..st.n() as u64 {
+                // the newest rebuild of the piece this device has heard of, for
+                // the Worker; it does not enter the choice below
+                let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
+                seen.push(
+                    places
+                        .iter()
+                        .filter_map(|p| self.stores.get(p))
+                        .filter_map(|s| s.get(&rname).ok())
+                        .filter_map(|b| repair::Receipt::decode(&b).ok())
+                        .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
+                        .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                        .map(|r| r.gen)
+                        .max()
+                        .unwrap_or(0),
+                );
                 let listed: BTreeSet<u64> = st
                     .holders
                     .iter()
@@ -1804,7 +1821,7 @@ impl Client {
                 }));
             }
             let rev = last.map_or(1, |kp| kp.rev.saturating_add(1));
-            if self.put_keep(&st, &kept, rev) {
+            if self.put_keep(&st, &kept, rev, seen) {
                 signed += 1;
             }
         }

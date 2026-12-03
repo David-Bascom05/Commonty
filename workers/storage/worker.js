@@ -355,7 +355,9 @@ export function decodeKeep(bytes) {
   const k = r.u32();
   const m = r.u32();
   const rev = r.big();
-  const at = r.big();
+  const g = r.u64();
+  if (g * 8 > bytes.length) throw new Error('count beyond the data');
+  const seen = Array.from({ length: g }, () => r.u64());
   const n = r.u64();
   if (n * 16 > bytes.length) throw new Error('count beyond the data');
   const kept = Array.from({ length: n }, () => ({ piece: r.u64(), place: String(r.big()) }));
@@ -363,7 +365,7 @@ export function decodeKeep(bytes) {
   const owner = r.raw(32);
   const signature = r.raw(64);
   if (r.at !== bytes.length) throw new Error('keep record');
-  return { bundle, k, m, rev, at, kept, signedPart, owner, signature };
+  return { bundle, k, m, rev, seen, kept, signedPart, owner, signature };
 }
 
 export async function keepValid(kp, owner) {
@@ -673,7 +675,6 @@ export class Storage {
     e.until = 0;
     e.gen = gen;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
-    e.committedAt = t;
     await this.storage.put(`lease:${lease}`, e);
     const message = receiptMessage(l, BigInt(e.target), gen);
     const sig = await (await signer(this.env))(message);
@@ -790,12 +791,14 @@ export class Storage {
   }
 
   // The owner kept the piece elsewhere after this rebuild: the box serves an
-  // owner-signed keep record signed after the commit, no older than any this
-  // service has seen for the stripe, that does not keep the piece there. The
-  // challenged box chooses what it serves, so an old record it keeps back
-  // (from before the rebuild, or older than another box's) moves nothing.
+  // owner-signed keep record whose device had seen this very rebuild (the
+  // receipt's generation, which this service gave out last), no older than
+  // any keep record seen for the stripe, that does not keep the piece there.
+  // The challenged box chooses what it serves, so a record signed before the
+  // rebuild, whatever the device's clock said, moves nothing; nor does one
+  // claiming a generation this service never gave.
   async movedAway(box, l, e) {
-    if (!Number.isSafeInteger(e.committedAt)) return false;
+    if (!Number.isSafeInteger(e.gen)) return false;
     const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
     const a = await this.ask(box, OP.get, `keep/${stripe}`);
     if (a.status !== 0) return false;
@@ -810,7 +813,7 @@ export class Storage {
     const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
     if (kp.rev < seen) return false;
     if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
-    if (kp.at <= BigInt(e.committedAt)) return false;
+    if (kp.seen[l.piece] !== e.gen) return false;
     return !kp.kept.some((x) => x.piece === l.piece && x.place === String(e.target));
   }
 

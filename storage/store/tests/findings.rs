@@ -531,7 +531,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                 k: st.k,
                 m: st.m,
                 rev: 2,
-                at: 0,
+                seen: vec![],
                 kept: (0..st.n() as u64)
                     .map(|p| Holder {
                         piece: p,
@@ -1069,7 +1069,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
             k: st.k,
             m: st.m,
             rev,
-            at: 0,
+            seen: vec![],
             kept: st
                 .holders
                 .iter()
