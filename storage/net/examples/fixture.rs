@@ -131,6 +131,7 @@ fn main() {
         "account": { "two": hex(&two), "revoked": hex(&revoked),
                      "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
                      "other_owner": hex(&other.owner()), "other": hex(&other_account),
+                     "other_root_seed": hex(&commonty_storage_net::config::owner_signer(&other).to_bytes()),
                      "other_seed": device_seed("other"),
                      "other_stripe": { "name": other_name, "record": hex(&ost.encode()), "lease": other_lease } },
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,

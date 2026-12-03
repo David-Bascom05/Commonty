@@ -19,3 +19,4 @@ import Storage.WorkerAdversary
 import Storage.Generations
 import Storage.AccountChain
 import Storage.Owners
+import Storage.Receipts

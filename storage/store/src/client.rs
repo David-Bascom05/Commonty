@@ -80,6 +80,9 @@ pub struct SyncReport {
     pub devices: usize,
     pub published: usize,
     pub flush: Option<String>,
+    // the account was taken back with the recovery key: records were signed
+    // again and everything is being rewritten under the new generation
+    pub resynced: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -165,6 +168,9 @@ pub struct Client {
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
     pub throttle: Arc<repair::Throttle>,
+    // the account the boxes hold left this device's chain at a link the
+    // recovery key signed (a take-back): the next sync re-reads and rewrites
+    resync: bool,
     // changes since the last save, waiting for the next log record
     pending: Vec<Entry>,
     // bytes in the log file
@@ -369,6 +375,7 @@ impl Client {
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
+            resync: false,
             pending: Vec::new(),
             log_len: 0,
             ranker: Arc::new(Flat),
@@ -587,6 +594,13 @@ impl Client {
             return Err(Error::Refused(
                 "this device is no longer one of the owner's: it was revoked".into(),
             ));
+        }
+        // the signal of a take-back is the chain itself: it does not extend
+        // this device's, and its first link off it is the recovery key's
+        if !before.links.is_empty() && !self.account.extends(&before) {
+            self.resync = true;
+            // kept until a sync has done it, across restarts
+            atomic_write(&self.dir, "resync", b"take-back", None)?;
         }
         if self.account != before || !self.ring.gens.contains_key(&self.account.gen()) {
             let dev = self.device.clone();
@@ -2520,6 +2534,26 @@ impl Client {
     pub fn sync(&mut self) -> Result<SyncReport, Error> {
         let mut report = SyncReport::default();
         self.refresh_account()?;
+        if self.resync || self.dir.join("resync").exists() {
+            // records signed again by this device, what boxes hold read anew
+            // (a branch's records count no more), and every bundle under an
+            // older generation rewritten below
+            self.headers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            self.refresh_stripes();
+            self.resign_records();
+            for b in self.cat.bundles.values_mut() {
+                if b.state == BundleState::Open && b.len > 0 {
+                    b.state = BundleState::Sealed;
+                }
+            }
+            report.resynced = true;
+            self.resync = false;
+            self.save()?;
+            fs::remove_file(self.dir.join("resync"))?;
+        }
         if let Err(e) = self.flush() {
             report.flush = Some(e.to_string());
         }

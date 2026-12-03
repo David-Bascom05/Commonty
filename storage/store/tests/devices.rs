@@ -723,3 +723,63 @@ fn taking_back_never_endorses_a_box_served_extension() {
     assert_eq!(a.plan_take_back().unwrap().forks, 0);
     assert!(a.take_back(&root(&a), &plan).is_err());
 }
+
+// After a take-back, a device still on the account learns it from the new
+// chain at its next sync: it takes the new generation, signs its records
+// again, rewrites what it holds under the new generation, and reads all.
+#[test]
+fn devices_still_on_the_account_resync_after_a_take_back() {
+    use commonty_storage::account::ACCOUNT;
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(150_000, 90)).unwrap();
+    a.sync().unwrap();
+    let phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    tablet.put("t", &data(120_000, 91)).unwrap();
+    tablet.sync().unwrap();
+    a.sync().unwrap();
+    assert!(!tablet.sync().unwrap().resynced);
+    // the phone signs a branch on box 2 that drops the other two
+    let mut fork = phone.account().clone();
+    let keep = vec![fork.member(&phone.device_key().public()).unwrap().clone()];
+    let (g, keys) = phone.ring().current();
+    let made_up = commonty_storage::keys::GenKeys::from_secret(keys.naming, &[9; 32]);
+    let recovery = fork.last().unwrap().recovery;
+    fork.append(
+        phone.device_key().as_ref(),
+        g + 1,
+        recovery,
+        keep,
+        &made_up,
+        Some(keys),
+        &[],
+    )
+    .unwrap();
+    bs[2].put(ACCOUNT, &fork.encode()).unwrap();
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    let gen = a.account().gen();
+    // the tablet hears of it from the chain alone
+    let r = tablet.sync().unwrap();
+    assert!(r.resynced, "{r:?}");
+    assert_eq!(tablet.ring().current().0, gen);
+    assert!(!dir.path().join("tablet/resync").exists());
+    assert!(!tablet.sync().unwrap().resynced, "once");
+    assert!(tablet
+        .cat
+        .bundles
+        .values()
+        .filter(|b| !tablet.cat.condemned.contains_key(&b.id))
+        .all(|b| b.gen == gen));
+    for b in tablet.cat.bundles.values() {
+        if let Some(st) = &b.stripe {
+            assert!(tablet.freshest_stripe(st).valid(&tablet.signers()));
+        }
+    }
+    assert_eq!(tablet.get("a").unwrap(), data(150_000, 90));
+    assert_eq!(tablet.get("t").unwrap(), data(120_000, 91));
+    a.sync().unwrap();
+    assert_eq!(a.get("t").unwrap(), data(120_000, 91));
+}

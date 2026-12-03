@@ -197,6 +197,15 @@ they were; `other_owner_changes_nothing`: so nothing owner B's root or devices s
 records. A box takes a write in an owner's space only from that owner's signers, and only they
 change who its signers are. No assumptions beyond signatures.
 
+## Receipts name the owner (`Storage/Receipts.lean`)
+
+`Storage.Receipts.receipt_counts_only_for_its_owner`: when the arbiter signed receipts only for
+owner A's leases, no receipt counts for a piece of another owner B, whatever bundle, ratio and
+piece they share; `counts_needs_a_lease_of_that_owner`: anything that counts for B was signed
+for a lease of B's. `unbound_receipts_confuse_owners`: without the owner in the signed message
+(receipt v1) the two are the same message, which is why v1 receipts are no longer taken.
+Assumption: signatures unforgeable (a receipt counts only if the arbiter signed its message).
+
 ## 12. Spot checks (`Storage/SpotCheck.lean`)
 
 `Storage.SpotCheck.pass_count`: of the `T ^ N` equally likely sequences of `N` independent

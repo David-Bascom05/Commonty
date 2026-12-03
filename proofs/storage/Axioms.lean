@@ -157,3 +157,5 @@ import Accounts
 #print axioms Accounts.Limits.stored_ge
 #print axioms Accounts.Limits.limit_ge_contributed
 #print axioms Accounts.Limits.shared_covers
+#print axioms Storage.Receipts.counts_needs_a_lease_of_that_owner
+#print axioms Storage.Receipts.receipt_counts_only_for_its_owner

@@ -124,7 +124,11 @@
   then root links until it is longer than every branch. Everything is
   rewritten under the new generation. Boxes that did not take it are reported
   and pushed at every sync; the boxes pass it to the Worker at their repair
-  rounds.
+  rounds. Other devices still on the account learn of it from the
+  chain itself (it does not extend theirs, and its first link off it is the
+  recovery key's): their next sync signs their records again, reads the
+  stripes anew and rewrites what they hold under the new generation
+  (`SyncReport::resynced`; a `resync` file keeps it across restarts).
 - **Boxes with no owner** (2026-12-03). A box keeps every owner's blobs under
   `o/<owner root key>/` (`boxes::Scoped`; clients scope their network stores);
   in an owner's space it takes only what that owner's root or devices signed,
