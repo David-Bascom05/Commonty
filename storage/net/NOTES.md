@@ -12,8 +12,12 @@ TPM key that unlock and alerts use:
   A TPM signs a few times a second, one caller at a time (`/run/commonty-tpm.lock`).
 - The box's storage key is a file on the encrypted data dataset, so it is
   unreadable while the disks are locked; the TPM still guards the dataset.
-  Later, the TPM key can sign the storage key once, so the fleet can tell the
-  two belong to one box.
+- The TPM key vouches for it: before the server starts, `nix/storage/bind.sh`
+  signs "commonty storage key v2, name, key, time" with the TPM key through
+  lib.sh's `sign`. Owners (`tpm=` in a box's spec, from boxes/<name>.key) and
+  the Worker (`BOXES`: name to TPM key) take a box's network key only with
+  that signature, and bindings only move forward: an older one, or one naming
+  a key that was replaced, is refused (`tpm::take`, the Worker's `bind`).
 - WebCrypto has Ed25519 in Workers and in Node, so the Worker verifies the
   same signatures without libraries.
 
@@ -27,14 +31,18 @@ TPM key that unlock and alerts use:
 | Any other key | leave one small join request, read its answer, clear both |
 
 Every request names the box it is for, carries a time (two minutes either
-way) and a nonce (refused twice), and every answer is signed by the box and
-bound to the request. Names are plain segments; a remote read never takes
+way) and a nonce (refused twice; a box takes nothing signed at or before the
+second it started, so a restart forgets no nonce that matters), and every
+answer is signed by the box and bound to the request. On the house network
+requests go inside Noise (NX, X25519, ChaChaPoly, BLAKE2s, the `snow`
+crate): the box's Noise key is its own, derived from its seed and signed by
+its Ed25519 key, which the caller already knows. Names are plain segments; a remote read never takes
 more than asked for, or than a piece's header says.
 
 ## The relay, and what the free plan allows
 
 A box dials out to its own Durable Object (WebSocket, hibernation API) and
-proves its key; senders post signed requests to `/relay/send/<box>`; the
+proves its key, once per signed connect; senders post signed requests to `/relay/send/<box>`; the
 Worker checks the request's head signature only (hashing megabytes is not
 for a 10 ms Worker). Single-use connects: each must be newer than the last.
 
@@ -71,13 +79,14 @@ about 1 TB a day before duration runs out, if nothing else used it. So:
   write once per box checked per round, not per check.
 
 Measured on this laptop, with `serve.mjs` standing in for Cloudflare
-(`cargo run --release --example throughput`), 64 MiB each way:
+(`cargo run --release --example throughput`), 64 MiB each way, direct
+inside Noise:
 
 ```
-direct  1 MiB blobs: put  340 MB/s, get 1423 MB/s
-direct  8 MiB blobs: put   74 MB/s, get 1119 MB/s   (fsync per piece)
-relay   1 MiB blobs: put   82 MB/s, get  219 MB/s
-relay   8 MiB blobs: put   80 MB/s, get  129 MB/s
+direct  1 MiB blobs: put  218 MB/s, get  782 MB/s
+direct  8 MiB blobs: put  246 MB/s, get  685 MB/s
+relay   1 MiB blobs: put  187 MB/s, get  213 MB/s
+relay   8 MiB blobs: put  274 MB/s, get  145 MB/s
 ```
 
 The relay's own cost is small; through Cloudflare the home connection's
@@ -91,14 +100,32 @@ A box drops its own copy only when the newest trusted receipt names another
 place and that copy checks out in full. Boxes take receipts from each other
 only when signed by the Worker's key (`worker_key`).
 
+## The Worker's own writes
+
+Per key it keeps the newest second taken and the nonces taken in it (one row,
+written with each message from the owner or a bound box; strangers write
+nothing; the alarm drops rows past the freshness window). Leases and
+receipts: one row per grant or commit. Boxes: a row when a report changes,
+or once a day; one per box per spot-check round. Bindings: when a box's key
+or binding time changes.
+
+## Spot checks
+
+Half take a rebuild the Worker committed: the receipt names the box, which
+must prove that piece whatever records it serves. The rest take a record a
+box serves (it keeps one only while it holds pieces of the stripe): it must
+prove every piece it answers for, and at least one. Holder lists are never
+used to blame a box.
+
+## The VM test
+
+`tests/storage` runs the storage module on light boxes with a software TPM,
+a TPM key made as enrolment makes it, and an encrypted ZFS dataset at /data,
+not on installed and enrolled boxes: the `enrolled` fixture is one box, and
+four installs (several GB and minutes each, one at a time) would make the
+test far heavier than what it checks. The disk layout, unlock and Secure
+Boot are covered by their own tests.
+
 ## Not done
 
-- TLS on direct routes: requests and answers are signed and pieces encrypted,
-  but names and sizes cross the house network in the clear.
 - One owner per box.
-- A box that serves records without itself in the holder list is never
-  spot-checked on them (the Worker charges only self-claimed or committed
-  holders).
-- The Worker's nonce memory is per object instance; within two minutes of a
-  restart a signed Worker message could be repeated (leases and reports are
-  safe to repeat; a repeated commit is refused).
