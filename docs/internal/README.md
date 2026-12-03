@@ -26,7 +26,8 @@ Code, tests and OS use the same areas.
   window's commands, the config audit), `keystore` (where the device key is
   kept on each system) and `tauri` (the window and the rest); `web/` is its
   page and `isolation/` the frame its calls pass. `nix build .#commonty-app`
-  makes it for Linux; `.github/workflows/app.yml` tests it on Windows, Mac and
+  makes it for Linux (the window's crate with Cargo in one derivation: Tauri's
+  build scripts do not survive per-crate builds); `.github/workflows/app.yml` tests it on Windows, Mac and
   Linux, compiles it for Android, and builds the installers for a release
   ([releases](releases.md)).
 - Rust builds through crate2nix: every crate, each dependency included, is its
