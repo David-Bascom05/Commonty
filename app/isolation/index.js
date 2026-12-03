@@ -1,0 +1,19 @@
+// Every call the window makes passes here first, in a frame of its own: only
+// the app's narrow commands go on (core::commands::COMMANDS)
+"use strict";
+const allowed = new Set([
+  "status",
+  "list_things",
+  "open_thing",
+  "unlock",
+  "lock",
+  "activity",
+  "sign_in",
+  "set_setting",
+]);
+window.__TAURI_ISOLATION_HOOK__ = (payload) => {
+  if (!payload || !allowed.has(payload.cmd)) {
+    throw new Error("not a command of this app");
+  }
+  return payload;
+};

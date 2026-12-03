@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The app's own window: the narrow commands and nothing else",
+  "windows": ["main"],
+  "permissions": [
+    "allow-status",
+    "allow-list-things",
+    "allow-open-thing",
+    "allow-unlock",
+    "allow-lock",
+    "allow-activity",
+    "allow-sign-in",
+    "allow-set-setting"
+  ]
+}

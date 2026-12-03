@@ -1,0 +1,50 @@
+:root {
+  --ink: #1d2a26;
+  --paper: #f6f3ea;
+  --line: #d8d2c2;
+  --accent: #204038;
+  --error: #9b2c1f;
+  font: 15px/1.45 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0.6rem 1.5rem; border-bottom: 1px solid var(--line);
+}
+h1 { font-size: 1.1rem; margin: 0; letter-spacing: 0.02em; }
+h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+
+main { flex: 1; display: flex; flex-direction: column; gap: 1.5rem; padding: 1.5rem; }
+section { width: 100%; box-sizing: border-box; }
+
+form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
+form label { flex-basis: 100%; }
+input { font: inherit; padding: 0.4rem 0.55rem; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+#code { min-width: 18rem; }
+button {
+  font: inherit; padding: 0.4rem 0.9rem; border: 1px solid var(--accent);
+  border-radius: 4px; background: var(--accent); color: var(--paper); cursor: pointer;
+}
+#lock, #ways button { background: transparent; color: var(--accent); }
+
+.split { display: grid; grid-template-columns: minmax(14rem, 1fr) 2fr; gap: 1.5rem; min-height: 50vh; }
+.pane { border: 1px solid var(--line); border-radius: 6px; padding: 1rem; overflow: auto; }
+#things { list-style: none; margin: 0; padding: 0; }
+#things li { padding: 0.35rem 0.4rem; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; gap: 1rem; }
+#things li:hover, #things li.on { background: #e9e4d6; }
+#things .size { color: #6b6b5e; }
+pre { white-space: pre-wrap; word-break: break-word; margin: 0; }
+
+#settings label { display: block; margin: 0.3rem 0; }
+#idle { width: 4.5rem; }
+.quiet { color: #6b6b5e; }
+.error { color: var(--error); min-height: 1.2em; }
+
+@media (max-width: 640px) { .split { grid-template-columns: 1fr; } }
+
+/* Tauri's isolation frame: its own style element is refused by the content policy */
+#__tauri_isolation__ { display: none !important; }
