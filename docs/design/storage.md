@@ -49,7 +49,7 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - Never two pieces of a bundle on one disk. With fewer disks than pieces, only
   as many pieces are stored as there are disks, and an alert says how many are
   missing. Below the target, as many of those pieces as fit are spare (2+1 on
-  two disks is a mirror), so the most disks can fail; it costs space until the
+  two disks is a mirror), so the most disks can fail; it takes more space until the
   target is reached. On one disk, one whole encrypted copy. The folder's
   ratio is kept as the target, and bundles are re-encoded up to it as places
   are added.

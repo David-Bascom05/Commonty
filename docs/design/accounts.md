@@ -77,7 +77,8 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 ## Organisations
 
-- An organisation is an account made of accounts: a name in the same space as
+- Anyone with an account can create an organisation. An organisation is an
+  account made of accounts: a name in the same space as
   usernames, a profile, and members with roles. It owns things from every
   service (folders, repositories, albums, what comes later), not whoever made
   them.
@@ -85,7 +86,7 @@ about them. Git (git.md) and storage (storage.md) build on it.
   come later.
 - Roles:
   - Owner: deletes the organisation and manages members; there may be
-    several. Pays for its storage where the organisation is owner-paid.
+    several. Its storage is theirs where the organisation uses the owner's.
   - Admin: changes members, roles and settings, owners included, and is never
     responsible for its storage.
   - Member: reads and writes everything it owns.
@@ -94,8 +95,8 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - It has its own keys, shared with its members' devices through MLS (RFC
   9420). When someone leaves or loses a device the keys change, and new data
   uses keys they never had, as for a stolen device.
-- Storage is paid one of two ways:
-  - Owner-paid: everything counts against the owner's limit.
+- Its storage comes one of two ways:
+  - The owner's: everything counts against the owner's limit.
   - Shared: usage is split equally across the members' limits. If one member
     is full, the organisation takes no more until there is room, and everyone
     is told.
@@ -104,7 +105,7 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
   | Setting | Family | Work |
   | --- | --- | --- |
-  | Storage | Shared | Owner-paid |
+  | Storage | Shared | The owner's |
   | A leaving member's things | Go with them | Stay |
   | Who can remove a member | Owners, or themselves | Owners and admins |
   | Sharing | Everything with everyone | Everything with everyone |
@@ -176,5 +177,4 @@ Nobody should be able to put an account, a box and a place together.
 
 - Joining by bringing a box.
 - Going above the storage limit.
-- Who may create an organisation.
 - Teams inside an organisation.
