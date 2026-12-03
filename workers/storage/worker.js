@@ -15,9 +15,10 @@
 //
 // Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
 // alerts service), OWNER (the owner's root storage key, hex: its account,
-// brought by a device or read from a box, says which devices sign; its files
-// are the ones checked), OWNERS (more owners whose devices may use the relay,
-// space-separated, as the boxes' allow-list), BOXES (JSON: box name
+// brought by a device or read from a box, says which devices sign), OWNERS
+// (more owners whose devices may use the relay,
+// space-separated, as the boxes' allow-list: their files are checked and their
+// devices may ask for status too), BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts and spot checks), FROM and TO (mail), CHECK_EVERY
 // and BEHIND (seconds, for tests).
@@ -656,7 +657,7 @@ export class Storage {
       if (path === 'commit') return this.commit(key, msg);
       return this.report(key, msg);
     }
-    if (!(await this.signers()).has(key)) return text(403, 'only the owner may ask that');
+    if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
     if (path === 'status') return json(await this.status());
     if (path === 'check') {
       const count = msg.count ?? CHECKS;
@@ -667,7 +668,7 @@ export class Storage {
   }
 
   // `allowed`: whether this key, for this message, may write a replay row
-  async signed({ key, message, sig }, allowed = async (k) => (await this.signers()).has(k) || (await this.knows(k))) {
+  async signed({ key, message, sig }, allowed = async (k) => (await this.allSigners()).has(k) || (await this.knows(k))) {
     if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
       return [null, null, text(400, 'not a signed message')];
     }
@@ -695,8 +696,8 @@ export class Storage {
   }
 
   // boxes keep each owner's blobs under its own prefix (storage/store/src/boxes.rs)
-  space() {
-    return `o/${this.env.OWNER}/`;
+  space(owner = this.env.OWNER) {
+    return `o/${owner}/`;
   }
 
   // the owners whose boxes this service relays for: OWNER, whose files it
@@ -906,17 +907,17 @@ export class Storage {
     return this.checkServed(known, pick);
   }
 
-  async record(box, name) {
+  async record(box, name, owner) {
     const rec = await this.ask(box, OP.get, name);
     if (rec.status !== 0) return null;
     try {
       const st = decodeStripe(rec.body);
-      if (await stripeValid(st, await this.signers())) return st;
+      if (await stripeValid(st, await this.signers(owner))) return st;
       // signed by a device this service has not heard of yet: the box's
       // account may be newer
-      const a = await this.ask(box, OP.get, `${this.space()}account`);
+      const a = await this.ask(box, OP.get, `${this.space(owner)}account`);
       if (a.status === 0) await this.takeAccount(hex(a.body));
-      return (await stripeValid(st, await this.signers())) ? st : null;
+      return (await stripeValid(st, await this.signers(owner))) ? st : null;
     } catch {
       return null;
     }
@@ -936,13 +937,23 @@ export class Storage {
     const [key, e] = committed[pick(committed.length)];
     const l = parseLease(key.slice(6));
     const box = places.get(e.target);
-    const name = `${this.space()}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
     const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
-    // the owner has since kept the piece elsewhere: the box may have dropped it,
-    // and its record with it
-    if (await this.movedAway(box, l, e)) return null;
-    const st = await this.record(box, name);
+    // a lease names no owner: the rebuilt piece is in the space of the owner
+    // whose record the box serves for it
+    let owner = null;
+    let st = null;
+    for (const o of this.owners()) {
+      // the owner has since kept the piece elsewhere: the box may have
+      // dropped it, and its record with it
+      if (await this.movedAway(box, l, e, o)) return null;
+      st = await this.record(box, `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`, o);
+      if (st) {
+        owner = o;
+        break;
+      }
+    }
     if (!st) return { box, ok: false, why };
+    const name = `${this.space(owner)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
     const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
     return { box, ok, why: ok ? '' : why };
   }
@@ -954,10 +965,10 @@ export class Storage {
   // The challenged box chooses what it serves, so a record signed before the
   // rebuild, whatever the device's clock said, moves nothing; nor does one
   // claiming a generation this service never gave.
-  async movedAway(box, l, e) {
+  async movedAway(box, l, e, owner) {
     if (!Number.isSafeInteger(e.gen)) return false;
     const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
-    const a = await this.ask(box, OP.get, `${this.space()}keep/${stripe}`);
+    const a = await this.ask(box, OP.get, `${this.space(owner)}keep/${stripe}`);
     if (a.status !== 0) return false;
     let kp;
     try {
@@ -966,7 +977,7 @@ export class Storage {
       return false;
     }
     const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
-    if (!same || !(await keepValid(kp, await this.signers()))) return false;
+    if (!same || !(await keepValid(kp, await this.signers(owner)))) return false;
     const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
     if (kp.rev < seen) return false;
     if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
@@ -977,20 +988,24 @@ export class Storage {
   async checkServed(known, pick) {
     const keys = Object.keys(known);
     const box = keys[pick(keys.length)];
-    const list = await this.ask(box, OP.list, `${this.space()}stripes/`);
+    // every owner the boxes serve is checked, one at random each time
+    const owners = this.owners();
+    const owner = owners[pick(owners.length)];
+    const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`);
     if (list.status !== 0) return null;
     const names = decoder.decode(list.body).split('\n').filter(Boolean);
     if (!names.length) return null;
     const name = names[pick(names.length)];
-    const st = await this.record(box, name);
+    const st = await this.record(box, name, owner);
     if (!st) return { box, ok: false, why: 'served a record the owner did not sign' };
+    const short = hex(st.bundle).slice(0, 12);
     let held = 0;
     for (let piece = 0; piece < st.k + st.m; piece += 1) {
       const ok = await this.spot(box, name, st, piece, pick);
-      if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${name.slice(8, 20)}` };
+      if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${short}` };
       if (ok) held += 1;
     }
-    if (!held) return { box, ok: false, why: `keeps the record of ${name.slice(8, 20)} but none of its pieces` };
+    if (!held) return { box, ok: false, why: `keeps the record of ${short} but none of its pieces` };
     return { box, ok: true, why: '' };
   }
 
@@ -1032,7 +1047,9 @@ export class Storage {
   }
 
   async status() {
-    const out = { boxes: {}, leases: {} };
+    const out = { boxes: {}, leases: {}, owners: {} };
+    // each owner served, and how many devices its newest account lists
+    for (const o of this.owners()) out.owners[o] = { devices: (await this.signers(o)).size - 1 };
     for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
     for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) out.leases[name.slice(6)] = e;
     return out;

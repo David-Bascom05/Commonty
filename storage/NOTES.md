@@ -110,9 +110,14 @@
   and, with the chain gone, takes only its exact extension. A revoke is
   pending until every box holds it: the revoke reports the boxes that missed
   it, status warns, every sync and repair pushes it again. New writes use only
-  the new generation meanwhile. Open: the client command to take the account
-  back with the recovery key (a root-signed branch) is not written yet; the
-  boxes and the Worker already take one.
+  the new generation meanwhile. `devices recover-account --recovery <key>`
+  takes the account back: the chain this device holds, signed by the root
+  from the earliest point any box's branch leaves it, made longer than every
+  branch; devices that signed a branch and are still listed are revoked by
+  the root at a new generation. A branch that leaves this device out is never
+  taken in by it (a device revoking the others is what the command undoes).
+  Boxes that did not take it yet are reported, and pushed at every sync; the
+  boxes pass it to the Worker at their repair rounds.
 - **Boxes with no owner** (2026-12-03). A box keeps every owner's blobs under
   `o/<owner root key>/` (`boxes::Scoped`; clients scope their network stores);
   in an owner's space it takes only what that owner's root or devices signed,
@@ -123,8 +128,11 @@
   holds served owners only. A box that kept one owner's blobs at its top moves
   them into that owner's space when it starts with that one owner. The storage
   Worker relays for every owner in `OWNERS` (beside `OWNER`), keeping each
-  owner's account apart; its spot checks and status are still `OWNER`'s only.
-  The `commonty storage deploy` command still writes one owner's key.
+  owner's account apart; its spot checks look in every served owner's space
+  and any served owner's device may ask for status, which lists the owners.
+  `commonty storage deploy --owner <key>`, given once per owner (the first the
+  Worker's `OWNER`, the rest `OWNERS`), writes the boxes' allow-list one key
+  per line; with one owner the secret is that key, as before.
 
 ## Measured targets that are not met, or not measurable yet
 

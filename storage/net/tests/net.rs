@@ -1432,3 +1432,101 @@ fn the_account_on_a_box_only_moves_forward() {
     }
     assert!(s.cached_owners() <= 1);
 }
+
+// A box missed a revoke, and the revoked device signed a branch of its own
+// there, so the box refuses the revoke. The owner takes the account back
+// with the recovery key: the box ends on the owner's branch, and the phone,
+// and the device it added, are refused.
+#[test]
+fn the_recovery_key_takes_back_a_box_that_took_a_revoked_devices_branch() {
+    use commonty_storage::account::{Member, ACCOUNT};
+    use commonty_storage::keys::{DeviceKey, FileDeviceKey};
+    let mut w = World::new(3);
+    let mut first = w.device("laptop");
+    let f = data(300_000, 30);
+    first.put("f", &f).unwrap();
+    first.sync().unwrap();
+    drop(first);
+    let mut phone = w.device("phone");
+    phone.sync().unwrap();
+    drop(phone);
+    // both reach the boxes with their own keys from now on
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let mut phone = Client::open(&w.dir.path().join("phone")).unwrap();
+    w.attach(&mut phone);
+    phone.sync().unwrap();
+    // box 2 is away while the laptop revokes the phone
+    w.stop(2);
+    // fresh connections: the laptop reaches box 2 no more
+    w.attach(&mut laptop);
+    let r = laptop.revoke("phone").unwrap();
+    let lagging = place_id(&w.boxes[2].key.verifying_key().to_bytes());
+    assert_eq!(r.pending, vec![lagging]);
+    w.start(2);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    w.attach(&mut laptop);
+    // the phone, still listed there, adds a device of its own on box 2
+    let extra = FileDeviceKey::from_secret([77; 32]);
+    let xm = Member {
+        id: 77,
+        name: "extra".into(),
+        sign: extra.public(),
+        seal: extra.seal_public(),
+    };
+    let mut fork = phone.account().clone();
+    let mut devices = fork.devices().to_vec();
+    devices.push(xm.clone());
+    let (g, keys) = phone.ring().current();
+    let recovery = fork.last().unwrap().recovery;
+    fork.append(
+        phone.device_key().as_ref(),
+        g,
+        recovery,
+        devices,
+        keys,
+        None,
+        &[xm.seal],
+    )
+    .unwrap();
+    let on_two = w.space(2, phone.device_key());
+    on_two.put(ACCOUNT, &fork.encode()).unwrap();
+    let owner = w.keys.owner();
+    assert!(w.boxes[2].server.signers(&owner).accepts(&extra.public()));
+    // the revoke cannot reach it now
+    laptop.sync().unwrap();
+    assert_eq!(laptop.account_pending(), vec![lagging]);
+    assert!(laptop
+        .status()
+        .warnings
+        .iter()
+        .any(|x| x.contains("ACCOUNT NOT EVERYWHERE")));
+    // the recovery key takes it back
+    let t = laptop.take_back(&w.keys).unwrap();
+    assert_eq!(t.forks, 1);
+    assert!(t.pending.is_empty(), "{t:?}");
+    for b in &w.boxes {
+        let s = b.server.signers(&owner);
+        assert!(!s.accepts(&phone.device_key().public()));
+        assert!(!s.accepts(&extra.public()));
+        assert!(s.accepts(&laptop.device_key().public()));
+        assert_eq!(b.store.get(ACCOUNT).unwrap(), laptop.account().encode());
+    }
+    // the branch cannot be put back, by anyone
+    assert!(on_two.put(ACCOUNT, &fork.encode()).is_err());
+    assert!(w
+        .space(2, laptop.device_key())
+        .put(ACCOUNT, &fork.encode())
+        .is_err());
+    // nothing to take back a second time, and everything reads
+    assert_eq!(laptop.take_back(&w.keys).unwrap().forks, 0);
+    laptop.sync().unwrap();
+    assert_eq!(laptop.get("f").unwrap(), f);
+    let mut rescued = w.device("rescued");
+    rescued.sync().unwrap();
+    assert_eq!(rescued.get("f").unwrap(), f);
+    // the rescued device's link reaches the laptop too
+    laptop.sync().unwrap();
+    assert!(laptop.account_pending().is_empty());
+}

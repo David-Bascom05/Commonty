@@ -604,3 +604,53 @@ fn a_revoke_a_box_missed_is_pushed_until_it_has_it() {
         .iter()
         .any(|w| w.contains("ACCOUNT NOT EVERYWHERE")));
 }
+
+// A device still listed that signs a branch of its own on one box: taking
+// the account back with the recovery key revokes it at a new generation, and
+// every box ends on the owner's branch.
+#[test]
+fn taking_the_account_back_revokes_who_signed_a_branch() {
+    use commonty_storage::account::{Account, ACCOUNT};
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(200_000, 80)).unwrap();
+    a.sync().unwrap();
+    let phone = join(&dir, &mut a, &bs, "phone");
+    a.sync().unwrap();
+    // the phone drops the laptop on box 2, at the same generation (a removal
+    // needs a new one, which it makes up)
+    let mut fork = phone.account().clone();
+    let keep = vec![fork.member(&phone.device_key().public()).unwrap().clone()];
+    let (g, keys) = phone.ring().current();
+    let made_up = commonty_storage::keys::GenKeys::from_secret(keys.naming, &[9; 32]);
+    let recovery = fork.last().unwrap().recovery;
+    fork.append(
+        phone.device_key().as_ref(),
+        g + 1,
+        recovery,
+        keep,
+        &made_up,
+        Some(keys),
+        &[],
+    )
+    .unwrap();
+    bs[2].put(ACCOUNT, &fork.encode()).unwrap();
+    let t = a.take_back(&root(&a)).unwrap();
+    assert_eq!((t.forks, t.removed.clone()), (1, vec![phone.cat.device]));
+    assert!(t.pending.is_empty());
+    assert_eq!(a.account().gen(), g + 1);
+    assert!(a.account().member(&phone.device_key().public()).is_none());
+    for b in &bs {
+        let held = Account::decode(&b.get(ACCOUNT).unwrap()).unwrap();
+        assert_eq!(held, *a.account());
+        assert!(!fork.replaces(&held));
+    }
+    assert!(a
+        .cat
+        .bundles
+        .values()
+        .filter(|b| !a.cat.condemned.contains_key(&b.id))
+        .all(|b| b.gen == g + 1));
+    assert_eq!(a.get("a").unwrap(), data(200_000, 80));
+}

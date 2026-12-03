@@ -187,6 +187,9 @@ test('only known keys, freshly signed, once; status for the owner alone', async 
 
 // a box at the end of the relay, answering from the fixture or lying
 let connects = 1;
+// every name the fake boxes were asked for
+const asked = [];
+
 function fakeBox(env, b, answer) {
   const socket = {
     sent: 0,
@@ -205,6 +208,7 @@ function fakeBox(env, b, answer) {
       // the box serves the owner's space: names arrive under its prefix
       // and the box holds nothing outside an owner's space
       const space = `o/${owner.pub}/`;
+      asked.push(name);
       const outside = [OP.get, OP.list, OP.spot].includes(op) && !name.startsWith(space);
       const [status, body] = outside ? [1, new Uint8Array(0)] : answer(op, name.slice(space.length), a, bb);
       const headA = join(new TextEncoder().encode('CSA1'), Uint8Array.of(status), blake3(head), blake3(body), unhex(b.pub));
@@ -613,6 +617,16 @@ test('the relay takes the devices of every owner it serves', async () => {
   assert.equal(await take(env, fixture.account.two), 200);
   const all = await signers(env);
   assert.equal(all.has(otherDevice.pub) && all.has(fixture.account.other_owner), true);
-  // it relays for the other owner, but its status is OWNER's alone
-  assert.equal((await call(otherDevice, 'status'))[0], 403);
+  // its devices may ask for status, which lists both owners
+  const [st, status] = await call(otherDevice, 'status');
+  assert.equal(st, 200);
+  assert.deepEqual(Object.keys(status.owners).sort(), [owner.pub, fixture.account.other_owner].sort());
+  assert.equal((await call(stranger, 'status'))[0], 403);
+  // and the checks look in every owner's space
+  fakeBox(env, boxA, honest);
+  fakeBox(env, boxB, honest);
+  asked.length = 0;
+  await call(otherDevice, 'check', { count: 30 });
+  assert.ok(asked.some((n) => n === `o/${fixture.account.other_owner}/stripes/`), 'the other owner is checked');
+  assert.ok(asked.some((n) => n === `o/${owner.pub}/stripes/`), 'and the first');
 });

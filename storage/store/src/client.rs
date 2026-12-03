@@ -269,6 +269,15 @@ pub struct RevokeReport {
     pub rewritten: usize,
 }
 
+// What taking the account back did: how many boxes held a branch, the
+// devices that signed one and were revoked, and the boxes still to take it.
+#[derive(Clone, Debug, Default)]
+pub struct TakeBack {
+    pub forks: usize,
+    pub removed: Vec<u64>,
+    pub pending: Vec<u64>,
+}
+
 impl Client {
     // A new owner: a new recovery key, and this device the account's first,
     // added by the root's signature. The device never keeps the master key.
@@ -742,6 +751,124 @@ impl Client {
             gen: g + 1,
             resigned,
             rewritten,
+        })
+    }
+
+    // The account taken back with the recovery key, after a revoked device
+    // got onto boxes that missed its revoke and signed a branch of its own
+    // there. The chain this device holds is signed by the root from the
+    // earliest point any box's branch leaves it, then one more root link
+    // (two if needed) so it is longer than every branch: boxes take it over
+    // their branch (core::account::may_replace). Devices that signed a
+    // branch are revoked by the root at a new generation if this device's
+    // chain still lists them. Records are signed again, and boxes that did
+    // not take it yet are reported, and pushed again at every sync.
+    pub fn take_back(&mut self, root: &Keys) -> Result<TakeBack, Error> {
+        if root.owner() != self.account.owner {
+            return Err(Error::Refused(
+                "that is another owner's recovery key".into(),
+            ));
+        }
+        // what the boxes hold: branches that still list this device are taken
+        // in first; one that leaves it out (a device revoking the others) is
+        // a branch to take back, not news
+        let me = self.device.public();
+        let chains: Vec<Account> = self
+            .stores
+            .values()
+            .filter_map(|s| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
+            .filter(|a| a.owner == self.account.owner && a.valid())
+            .collect();
+        let mut mine = self.account.clone();
+        for theirs in &chains {
+            if theirs.extends(&mine)
+                && theirs.links.len() > mine.links.len()
+                && theirs.member(&me).is_some()
+            {
+                mine = theirs.clone();
+            }
+        }
+        if mine != self.account {
+            let dev = self.device.clone();
+            for (g, k) in mine.ring(&dev.seal_public(), &|b| dev.unseal(b)).gens {
+                self.ring.gens.insert(g, k);
+            }
+            self.account = mine.clone();
+        }
+        let mut from = mine.links.len();
+        let mut longest = mine.links.len();
+        let mut forkers: BTreeSet<Key> = BTreeSet::new();
+        let mut forks = 0;
+        for theirs in &chains {
+            if mine.extends(theirs) {
+                continue;
+            }
+            let common = mine.common(theirs);
+            forks += 1;
+            from = from.min(common);
+            longest = longest.max(theirs.links.len());
+            forkers.extend(
+                theirs.links[common..]
+                    .iter()
+                    .map(|l| l.signer)
+                    .filter(|k| *k != mine.owner),
+            );
+        }
+        if forks == 0 {
+            return Ok(TakeBack {
+                forks: 0,
+                removed: vec![],
+                pending: self.account_pending(),
+            });
+        }
+        let from = from.max(1);
+        let mut next = mine.resigned_from(from, root.signer());
+        let recovery = root.recovery_public();
+        let (g, cur) = self.ring.current();
+        let (g, cur) = (g, cur.clone());
+        let removed: Vec<Member> = next
+            .devices()
+            .iter()
+            .filter(|d| forkers.contains(&d.sign))
+            .cloned()
+            .collect();
+        if !removed.is_empty() {
+            let keep: Vec<Member> = next
+                .devices()
+                .iter()
+                .filter(|d| !forkers.contains(&d.sign))
+                .cloned()
+                .collect();
+            let secret: Key = random_bytes()?;
+            let new = GenKeys::from_secret(cur.naming, &secret);
+            next.append(root.signer(), g + 1, recovery, keep, &new, Some(&cur), &[])?;
+            self.ring.gens.insert(g + 1, new);
+        }
+        while next.links.len() <= longest {
+            let (ng, devices) = (next.gen(), next.devices().to_vec());
+            let keys = self.ring.gen(ng)?.clone();
+            next.append(root.signer(), ng, recovery, devices, &keys, None, &[])?;
+        }
+        self.account = next;
+        self.save_keys()?;
+        for d in &removed {
+            self.cat.retired.insert(d.id);
+        }
+        self.push_account();
+        self.cat.bundles.values_mut().for_each(|b| {
+            if b.state == BundleState::Open && b.len > 0 && !removed.is_empty() {
+                b.state = BundleState::Sealed;
+            }
+        });
+        self.resign_records();
+        self.save()?;
+        if !removed.is_empty() {
+            self.reencrypt()?;
+        }
+        Ok(TakeBack {
+            forks,
+            removed: removed.iter().map(|d| d.id).collect(),
+            pending: self.account_pending(),
         })
     }
 

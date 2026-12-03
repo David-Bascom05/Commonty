@@ -302,6 +302,24 @@ impl Account {
         Ok(())
     }
 
+    // The same chain with every link from `from` on signed by the root
+    // instead: what they say (devices, generations, seals) unchanged, so no key
+    // changes; boxes take it over any branch that leaves this chain at or
+    // after `from` once it is longer (core::account::may_replace).
+    pub fn resigned_from(&self, from: usize, root: &dyn KeySigner) -> Account {
+        let mut out = Account {
+            owner: self.owner,
+            links: self.links[..from.min(self.links.len())].to_vec(),
+        };
+        for l in self.links.iter().skip(from) {
+            let mut l = l.clone();
+            l.signer = root.public();
+            l.signature = root.sign(&out.signed(out.links.len(), &l));
+            out.links.push(l);
+        }
+        out
+    }
+
     // The generations whoever holds `unseal` (a device's key, or the recovery
     // key) can open: the newest one sealed to `me`, and every older one
     // through the chain of previous generations.

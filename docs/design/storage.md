@@ -86,6 +86,9 @@ OS (os.md): each box gives it room on its ZFS data pool.
   in the background, and the old pieces go at the next cleanup once every
   device has synced. Until every box has the link, status says so and each
   sync pushes it again (accounts.md, Losing things).
+- If a stolen device got onto a box that missed its revoke, or revoked the
+  owner's other devices first, the recovery key takes the account back on
+  every box; the devices that did it are revoked.
 - One recovery key, downloaded when the owner starts. Losing it and every
   device loses the files: nobody can reset it. Emailing a locked copy may come
   later.

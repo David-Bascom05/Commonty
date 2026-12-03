@@ -3,6 +3,7 @@ use crate::catalog::BoxRec;
 use crate::client::{
     finish_join_with, parse_version, request_join, show_version, Access, Client, Ranker,
 };
+use crate::keys::Keys;
 use crate::Error;
 use clap::{Parser, Subcommand};
 use std::fs::File;
@@ -131,6 +132,12 @@ enum DeviceCommand {
     /// A lost or stolen device, cut off: boxes refuse it, new writes use keys
     /// it never had, and everything stored is rewritten under them
     Revoke { name: String },
+    /// After a revoked device got onto a box that missed the revoke: take the
+    /// account back on every box with the recovery key
+    RecoverAccount {
+        #[arg(long)]
+        recovery: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -435,6 +442,20 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
                 w(&mut out, format!("Revoked {name} ({:x}): boxes refuse it; new writes use key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.device, r.gen, r.resigned, r.rewritten))?;
                 if !r.pending.is_empty() {
                     w(&mut out, format!("warning: {} box(es) have not taken the revoke yet and still take {name}; every sync tries again (see status)", r.pending.len()))?;
+                }
+            }
+            Some(DeviceCommand::RecoverAccount { recovery }) => {
+                let t = c.take_back(&Keys::from_recovery(&recovery)?)?;
+                if t.forks == 0 {
+                    w(
+                        &mut out,
+                        "No box holds a branch of its own: nothing to take back.".into(),
+                    )?;
+                } else {
+                    w(&mut out, format!("Took the account back from {} box(es) holding a branch; revoked {} device(s) that signed one.", t.forks, t.removed.len()))?;
+                }
+                if !t.pending.is_empty() {
+                    w(&mut out, format!("warning: {} box(es) have not taken it yet; every sync tries again (see status)", t.pending.len()))?;
                 }
             }
             Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}
