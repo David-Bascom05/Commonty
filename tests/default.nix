@@ -115,6 +115,23 @@ in
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../storage/package.nix { runTests = true; };
 
+  # the admin's command and the box agent: their unit tests
+  cli = pkgs.callPackage ../cli/package.nix { runTests = true; };
+
+  # Cargo.nix matches Cargo.lock in both workspaces (else: nix run .#cargo-nix)
+  cargo-nix =
+    let
+      rust = import ../nix/rust.nix {
+        inherit pkgs;
+        inherit (pkgs) lib;
+      };
+      stale = rust.stale ../cli/Cargo.nix ../cli/Cargo.lock ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock;
+    in
+    if stale == [ ] then
+      pkgs.runCommand "cargo-nix-current" { } "touch $out"
+    else
+      throw "Cargo.nix is behind Cargo.lock (run: nix run .#cargo-nix): ${toString stale}";
+
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   storage-boxes = vm "storage" "storage" { timeout = 1200; };
 

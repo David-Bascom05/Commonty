@@ -16,6 +16,12 @@ Code, tests and OS use the same areas.
 - `workers/unlock/`: the unlock service, one file on Cloudflare with no
   libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
 - `fleet.json`: the fleet's public keys and where its services are.
+- `storage/`: the storage layer, three crates: `core` (pure, proved in
+  `verify/`), `store` and `net`.
+- Rust builds through crate2nix: every crate, each dependency included, is its
+  own cached build, so a change rebuilds only the crates it touches.
+  `cli/Cargo.nix` and `storage/Cargo.nix` are generated from `Cargo.lock`:
+  after changing dependencies, run `nix run .#cargo-nix` and commit them.
 - `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`, the
   machines, and `<name>.py`, what happens to them. Those that install a box share
   `lib/installed.nix` and `lib/installed.py`.
@@ -40,6 +46,9 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `whole`            | One command, from a stick to a proven box     |
 | `sha1`             | A box on a TPM with only SHA-1                |
 | `scripts`          | The shell scripts lint                        |
+| `cli`              | The admin's command and the agent: unit tests |
+| `storage`          | Storage: unit, property, crash, simulation    |
+| `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `arm`              | An ARM box evaluates                          |
 
 The tests that need an enrolled box start from the one `enrolled` leaves, so it

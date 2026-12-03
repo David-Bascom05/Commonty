@@ -61,6 +61,32 @@
           }).config.system.build.isoImage;
       });
 
+      # regenerate cli/Cargo.nix and storage/Cargo.nix after changing Cargo.lock
+      apps = forSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          cargo-nix = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.writeShellApplication {
+                name = "cargo-nix";
+                runtimeInputs = [
+                  pkgs.crate2nix
+                  pkgs.cargo
+                ];
+                text = ''
+                  root=$(git rev-parse --show-toplevel)
+                  for ws in cli storage; do (cd "$root/$ws" && crate2nix generate); done
+                '';
+              }
+            );
+          };
+        }
+      );
+
       checks = forSystems (
         system:
         import ./tests {
