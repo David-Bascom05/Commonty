@@ -76,10 +76,12 @@ pub fn valid_ratio(k: u64, m: u64) -> bool {
 }
 
 // The ratio a stripe can have on `disks` distinct disks, one piece per disk,
-// for a target of k+m. With enough disks, the target. With at least k, the k
-// data pieces and as much parity as fits. With fewer than k, as many pieces as
-// disks, keeping no more space than the target costs: the fewest data pieces
-// whose overhead disks/k' stays within (k+m)/k. One disk: 1+0, one whole
+// for a target of k+m (n pieces). With n disks or more, the target. With
+// fewer, a piece per disk and the data share kept proportional: the fewest
+// data pieces whose overhead disks/k' stays within n/k, so
+// k' = max(1, ceil(disks*k/n)) and the rest parity. Proved (the model
+// effectiveProp, Storage/EffectiveRatio.lean) never to lose spare pieces as
+// disks are added and to keep the target's overhead. One disk: 1+0, one whole
 // encrypted copy. None for no disks or an invalid target.
 pub fn effective_ratio(k: u64, m: u64, disks: u64) -> Option<(u64, u64)> {
     if !valid_ratio(k, m) || disks == 0 {
@@ -89,10 +91,7 @@ pub fn effective_ratio(k: u64, m: u64, disks: u64) -> Option<(u64, u64)> {
     if disks >= n {
         return Some((k, m));
     }
-    if disks >= k {
-        return Some((k, disks - k));
-    }
-    // disks < k <= 255, so the product fits
+    // disks < n <= 255 and k <= 255, so the product fits; data <= disks as k <= n
     let need = disks * k;
     let data = need / n + if need % n == 0 { 0 } else { 1 };
     let data = if data == 0 { 1 } else { data };

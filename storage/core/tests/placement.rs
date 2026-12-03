@@ -91,20 +91,35 @@ proptest! {
         }
     }
 
-    // what fits on fewer disks: one piece per disk, never more space than the target costs
+    // what fits on fewer disks: one piece per disk, never more space than the
+    // target costs, the data share proportional (the model effectiveProp)
     #[test]
     fn effective_ratio_fits_the_disks(k in 1u64..10, m in 0u64..6, disks in 0u64..20) {
+        let n = k + m;
         match effective_ratio(k, m, disks) {
             None => prop_assert_eq!(disks, 0),
             Some((ek, em)) => {
                 prop_assert!(ek >= 1 && ek <= k);
-                prop_assert_eq!(ek + em, disks.min(k + m));
-                if disks >= k {
-                    prop_assert_eq!(ek, k);
+                prop_assert_eq!(ek + em, disks.min(n));
+                if disks >= n {
+                    prop_assert_eq!((ek, em), (k, m));
                 } else {
-                    prop_assert!(disks * k <= (k + m) * ek);
+                    let want = std::cmp::max(1, (disks * k).div_ceil(n));
+                    prop_assert_eq!(ek, want);
+                    prop_assert!(disks * k <= n * ek);
                 }
             }
+        }
+    }
+
+    // adding a disk never takes a spare piece away, from one disk to n and past
+    #[test]
+    fn spare_never_drops_as_disks_are_added(k in 1u64..20, m in 0u64..20) {
+        let mut last = 0;
+        for d in 1..=(k + m + 2) {
+            let (_, spare) = effective_ratio(k, m, d).unwrap();
+            prop_assert!(spare >= last, "{k}+{m}: {d} disks give {spare} spare, {} gave {last}", d - 1);
+            last = spare;
         }
     }
 
@@ -180,6 +195,10 @@ fn one_disk_holds_one_whole_copy() {
     assert_eq!(effective_ratio(4, 2, 2), Some((2, 0)));
     assert_eq!(effective_ratio(2, 1, 2), Some((2, 0)));
     assert_eq!(effective_ratio(2, 1, 9), Some((2, 1)));
+    // the proofs' case: 4+4 on 3 disks is 2+1, and on 4 disks 2+2, not 4+0
+    assert_eq!(effective_ratio(4, 4, 3), Some((2, 1)));
+    assert_eq!(effective_ratio(4, 4, 4), Some((2, 2)));
+    assert_eq!(effective_ratio(4, 4, 7), Some((4, 3)));
 }
 
 #[test]
