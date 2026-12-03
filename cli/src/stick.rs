@@ -1,5 +1,6 @@
 //! `commonty stick`: build the installer from this repository, give it a new
 //! ticket, write it to a USB stick and read it back
+use crate::install::Scratch;
 use crate::ticket;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -107,7 +108,8 @@ fn with_ticket(iso: &Path, out: &Path) -> Result<()> {
         .mode(0o600)
         .open(&file)?
         .write_all(ticket::make()?.as_bytes())?;
-    let status = Command::new("xorriso")
+    // the image carries the ticket: made readable by its maker alone
+    let status = owner_only("xorriso")
         .arg("-indev")
         .arg(iso)
         .arg("-outdev")
@@ -124,6 +126,13 @@ fn with_ticket(iso: &Path, out: &Path) -> Result<()> {
         bail!("putting the ticket on the image failed");
     }
     Ok(())
+}
+
+/// `program`, with whatever it creates closed to everyone else
+fn owner_only(program: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", "umask 077; exec \"$0\" \"$@\"", program]);
+    command
 }
 
 fn sudo(args: &[&str]) -> Result<()> {
@@ -175,16 +184,11 @@ pub fn run(args: &Stick) -> Result<()> {
         bail!("nothing was written");
     }
 
-    let work = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let image = work.join(format!("commonty-installer-{at}.iso"));
+    // a directory of this run's own, closed to others and gone afterwards
+    let work = Scratch::new()?;
+    let image = work.0.join("installer.iso");
     with_ticket(&build(&args.repo)?, &image)?;
-    let result = write(&image, &stick);
-    // the image holds the ticket: not left lying about
-    fs::remove_file(&image)?;
-    result?;
+    write(&image, &stick)?;
     println!("the stick is ready, and installs for 7 days");
     Ok(())
 }
@@ -222,6 +226,16 @@ mod tests {
         {"path":"/dev/nvme0n1","size":1000,"tran":"nvme","children":[]},
         {"path":"/dev/sda","size":30000000000,"tran":"usb","model":"Stick"},
         {"path":"/dev/sdb","size":0,"tran":"usb"}]}"#;
+
+    #[test]
+    fn what_is_made_with_the_ticket_is_its_makers_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = Scratch::new().unwrap();
+        let file = work.0.join("made");
+        assert!(owner_only("touch").arg(&file).status().unwrap().success());
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
 
     #[test]
     fn only_a_usb_disk_is_ever_picked() {
