@@ -13,10 +13,12 @@
 //   repair falling behind are mailed to the owner.
 //
 // Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
-// alerts service), OWNER (the owner's storage key, hex), BOXES (JSON: box key
-// to {name, place}), WORKER_SEED and WORKER_KEY (this service's own Ed25519
+// alerts service), OWNER (the owner's storage key, hex), BOXES (JSON: box name
+// to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts and spot checks), FROM and TO (mail), CHECK_EVERY
 // and BEHIND (seconds, for tests).
+
+import { signedByBox } from '../unlock/worker.js';
 
 const SKEW = 120;
 const LEASE_FOR = 600;
@@ -370,8 +372,29 @@ export function canonU64(value) {
   return n <= U64_MAX ? n : null;
 }
 
-const boxes = (env) => JSON.parse(env.BOXES ?? '{}');
-const placeOf = (env, key) => canonU64(boxes(env)[key]?.place);
+// The fleet's boxes as the admin names them: each name with the box's TPM key
+// (boxes/<name>.key). A box's network key counts only once that TPM key has
+// signed it (bind), and the place is the network key's, as the boxes count it.
+const tpmKeys = (env) => JSON.parse(env.BOXES ?? '{}');
+export function placeId(keyHex) {
+  const h = blake3(encoder.encode(`commonty box ${keyHex}`));
+  return String(new DataView(h.buffer, h.byteOffset, 8).getBigUint64(0, true));
+}
+export const bindingMessage = (name, keyHex) => `commonty storage key v1\0${name}\0${keyHex}`;
+
+// the bound boxes, as the Worker's front sees them: asked of the fleet's
+// object, kept a little while, asked again at once for a key not in it
+const caches = new WeakMap();
+async function fleetBoxes(env, key) {
+  const t = Date.now();
+  const cached = caches.get(env) ?? { at: 0, boxes: {} };
+  const stale = t - cached.at > 30_000 || (key && !Object.hasOwn(cached.boxes, key) && t - cached.at > 2_000);
+  if (!stale) return cached.boxes;
+  const answer = await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/bound', { method: 'POST' });
+  const fresh = { at: t, boxes: await answer.json() };
+  caches.set(env, fresh);
+  return fresh.boxes;
+}
 
 async function mail(env, subject, lines) {
   await env.MAIL.send({ from: env.FROM, to: env.TO, subject: `Commonty: ${subject}`, text: `${lines.join('\n')}\n` });
@@ -485,17 +508,20 @@ export class Storage {
     if ((await this.storage.getAlarm()) === null) {
       await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
     }
-    const path = new URL(request.url).pathname.replace(/^\/storage\//, '');
+    const url = new URL(request.url);
+    if (url.pathname === '/internal/bound') return json(await this.boxes());
+    const path = url.pathname.replace(/^\/storage\//, '');
     let body;
     try {
       body = await request.json();
     } catch {
       return text(400, 'not json');
     }
+    if (path === 'bind') return this.bind(body);
     const [msg, key, refused] = await this.signed(body);
     if (refused) return refused;
     if (msg.op !== path) return text(400, 'signed for another action');
-    const known = boxes(this.env);
+    const known = await this.boxes();
     if (['claim', 'commit', 'report'].includes(path)) {
       if (!Object.hasOwn(known, key)) return text(403, 'not a box this service knows');
       if (path === 'claim') return this.claim(key, msg);
@@ -540,7 +566,44 @@ export class Storage {
   }
 
   async knows(key) {
-    return Object.hasOwn(boxes(this.env), key);
+    return Object.hasOwn(await this.boxes(), key);
+  }
+
+  // network key to {name, place}, for every box whose TPM key signed its key
+  async boxes() {
+    const out = {};
+    const names = tpmKeys(this.env);
+    for (const [k, b] of await this.storage.list({ prefix: 'bind:' })) {
+      if (Object.hasOwn(names, k.slice(5))) out[b.key] = { name: k.slice(5), place: b.place };
+    }
+    return out;
+  }
+
+  // A box says which network key is its own: signed by that key (it holds
+  // it) and by its TPM key, as the admin listed it. Written only when the
+  // key changes; a stranger writes nothing.
+  async bind({ key, message, sig }) {
+    if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
+      return text(400, 'not a signed message');
+    }
+    let good = false;
+    try {
+      good = await verify(unhex(key), encoder.encode(`commonty storage worker v1\n${message}`), unhex(sig));
+    } catch {
+      good = false;
+    }
+    if (!good) return text(403, 'not signed by that key');
+    const msg = JSON.parse(message);
+    const tpm = tpmKeys(this.env)[msg.name]?.tpm;
+    if (msg.op !== 'bind' || !fresh(msg.at) || typeof tpm !== 'string' || typeof msg.tpm_sig !== 'string') {
+      return text(403, 'not a box this service knows');
+    }
+    if (!(await signedByBox(tpm, bindingMessage(msg.name, key), msg.tpm_sig))) {
+      return text(403, 'not signed by that box\'s TPM key');
+    }
+    const old = await this.storage.get(`bind:${msg.name}`);
+    if (old?.key !== key) await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key) });
+    return json({ bound: true, place: placeId(key) });
   }
 
   // rows for messages that are stale anyway
@@ -559,7 +622,7 @@ export class Storage {
     if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0) {
       return text(400, 'not a lease');
     }
-    if (to === placeOf(this.env, key)) return json({ granted: false });
+    if (String(to) === (await this.boxes())[key]?.place) return json({ granted: false });
     const place = String(to);
     lease = l.key;
     const t = now();
@@ -605,7 +668,7 @@ export class Storage {
       return text(400, 'not a report');
     }
     const t = now();
-    const name = boxes(this.env)[key].name;
+    const name = (await this.boxes())[key].name;
     const s = await this.boxState(key);
     const before = JSON.stringify(s);
     const behindFor = Number(this.env.BEHIND ?? BEHIND);
@@ -719,8 +782,8 @@ export class Storage {
   }
 
   async checkRound(count) {
-    const known = boxes(this.env);
-    const places = new Map(Object.entries(known).map(([key]) => [String(placeOf(this.env, key)), key]));
+    const known = await this.boxes();
+    const places = new Map(Object.entries(known).map(([key, b]) => [b.place, key]));
     const pick = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
     const results = [];
     for (let i = 0; i < count; i += 1) {
@@ -757,7 +820,7 @@ export class Storage {
 
   async status() {
     const out = { boxes: {}, leases: {} };
-    for (const key of Object.keys(boxes(this.env))) out.boxes[key] = await this.boxState(key);
+    for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
     for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) out.leases[name.slice(6)] = e;
     return out;
   }
@@ -773,7 +836,8 @@ export class Storage {
 export async function connecting(url, env) {
   const box = url.searchParams.get('box') ?? '';
   const at = Number(url.searchParams.get('at'));
-  if (!HEX64.test(box) || !Object.hasOwn(boxes(env), box) || !Number.isSafeInteger(at) || Math.abs(now() - at) > CONNECT_SKEW) return null;
+  if (!HEX64.test(box) || !Number.isSafeInteger(at) || Math.abs(now() - at) > CONNECT_SKEW) return null;
+  if (!Object.hasOwn(await fleetBoxes(env, box), box)) return null;
   try {
     const sig = unhex(url.searchParams.get('sig') ?? '');
     return (await verify(unhex(box), encoder.encode(`commonty relay connect v1\n${box}\n${at}`), sig)) ? box : null;
@@ -785,10 +849,11 @@ export async function connecting(url, env) {
 // whoever sends through the relay signs for a box of the fleet: the owner,
 // another box, or this service
 export async function sending(box, frame, env) {
-  if (!HEX64.test(box) || !Object.hasOwn(boxes(env), box) || frame.length > MOST_FRAME) return false;
+  if (!HEX64.test(box) || frame.length > MOST_FRAME) return false;
   try {
+    if (!Object.hasOwn(await fleetBoxes(env, box), box)) return false;
     const { to, from, time } = await peekRequest(frame);
-    const allowed = from === env.OWNER || from === env.WORKER_KEY || Object.hasOwn(boxes(env), from);
+    const allowed = from === env.OWNER || from === env.WORKER_KEY || Object.hasOwn(await fleetBoxes(env, from), from);
     return to === box && allowed && Math.abs(now() - time) <= SKEW;
   } catch {
     return false;

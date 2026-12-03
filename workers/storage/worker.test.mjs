@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  blake3, checkSpot, decodeStripe, hex, join, openAnswer, OP, peekRequest, sealRequest, stripeValid, unhex,
+  bindingMessage, blake3, checkSpot, placeId, decodeStripe, hex, join, openAnswer, OP, peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
@@ -37,11 +37,27 @@ assert.equal(boxA.pub, fixture.request.box);
 assert.equal(owner.pub, fixture.owner);
 assert.equal(workerKey.pub, fixture.receipt.key);
 
-function service(more = {}) {
+// what the boxes' TPMs would be: P-256 keys, signing r||s as tpm2_sign -f plain
+function tpmKey() {
+  const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  return {
+    spki: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+    sign: (text) => sign('sha256', Buffer.from(text), { key: pair.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+  };
+}
+const tpmA = tpmKey();
+const tpmB = tpmKey();
+const placeA = placeId(boxA.pub);
+const placeB = placeId(boxB.pub);
+
+// the service with boxes a and b named by the admin, each having bound its
+// network key with its TPM key (`only` names fewer)
+async function service({ only = ['a', 'b'], ...more } = {}) {
+  const tpms = { a: tpmA, b: tpmB };
   const { env, mail } = local(
     {
       OWNER: owner.pub,
-      BOXES: JSON.stringify({ [boxA.pub]: { name: 'a', place: '100' }, [boxB.pub]: { name: 'b', place: '101' } }),
+      BOXES: JSON.stringify(Object.fromEntries(only.map((n) => [n, { tpm: tpms[n].spki }]))),
       WORKER_SEED: workerKey.seed,
       WORKER_KEY: workerKey.pub,
       FROM: 'storage@example.org',
@@ -60,6 +76,11 @@ function service(more = {}) {
     const text = await answer.text();
     return [answer.status, answer.status === 200 ? JSON.parse(text) : text];
   };
+  const net = { a: boxA, b: boxB };
+  for (const n of only) {
+    const [status] = await call(net[n], 'bind', { name: n, tpm_sig: tpms[n].sign(bindingMessage(n, net[n].pub)) });
+    assert.equal(status, 200);
+  }
   return { env, mail, call };
 }
 
@@ -112,7 +133,7 @@ test('requests and answers are read as the Rust side wrote them', async () => {
 });
 
 test('one lease per piece, a receipt only for the holder, signed as the Rust arbiter signs', async () => {
-  const { call, env } = service();
+  const { call, env } = await service();
   // two boxes ask at once: exactly one is granted
   const asks = await Promise.all([boxA, boxB].map((b) => call(b, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 })));
   const granted = asks.filter(([, v]) => v.granted);
@@ -136,24 +157,24 @@ test('one lease per piece, a receipt only for the holder, signed as the Rust arb
   assert.equal(gen, 2n);
   const status = await call(owner, 'status');
   assert.equal(status[1].leases[LEASE].grants.length, 2);
-  assert.equal([...env.STORAGE.get('fleet').kept.keys()].filter((k) => !k.startsWith('hw:')).length, 1, 'one lease kept, nothing else written');
+  assert.equal([...env.STORAGE.get('fleet').kept.keys()].filter((k) => !k.startsWith('hw:') && !k.startsWith('bind:')).length, 1, 'one lease kept, nothing else written');
 });
 
 test('a lease never names the claimant itself, and runs out', async () => {
-  const { call } = service();
+  const { call } = await service();
   const lease = LEASE.replace(/\.1$/, '.2');
-  assert.deepEqual(await call(boxA, 'claim', { lease, target: '100', seen_gen: 0 }), [200, { granted: false }]);
-  assert.deepEqual(await call(boxA, 'claim', { lease, target: '101', seen_gen: 0 }), [200, { granted: true }]);
-  assert.deepEqual(await call(boxB, 'claim', { lease, target: '100', seen_gen: 0 }), [200, { granted: false }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease, target: placeB, seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
   later(601);
   assert.deepEqual(await call(boxA, 'commit', { lease }), [200, { committed: false }]);
-  assert.deepEqual(await call(boxB, 'claim', { lease, target: '100', seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
   assert.equal((await call(boxB, 'claim', { lease: 'nope', target: '1', seen_gen: 0 }))[0], 400);
   assert.equal((await call(boxB, 'claim', { lease: LEASE.replace(/\.1$/, '.9'), target: '1', seen_gen: 0 }))[0], 400);
 });
 
 test('only known keys, freshly signed, once; status for the owner alone', async () => {
-  const { call } = service();
+  const { call } = await service();
   assert.equal((await call(stranger, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
   assert.equal((await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }, { at: now() - 600 }))[0], 403);
   assert.equal((await call(boxA, 'status'))[0], 403);
@@ -202,7 +223,7 @@ function honest(op, name, a, leaf) {
 }
 
 test('the relay carries signed requests to a connected box and its answers back', async () => {
-  const { env } = service();
+  const { env } = await service();
   const send = async (box, frame) => worker.fetch(new Request(`https://storage/relay/send/${box}`, { method: 'POST', body: frame }), env);
   const { frame, id } = await sealRequest({ op: OP.list, name: 'stripes/', to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
   assert.equal((await send(boxA.pub, frame)).status, 502, 'not connected yet');
@@ -231,7 +252,7 @@ test('the relay carries signed requests to a connected box and its answers back'
 
 test('spot checks: a box that holds its piece passes, one that does not fails and is mailed once', async () => {
   // only the box holding place 100 of the fixture's stripe is in the fleet
-  const { env, mail, call } = service({ BOXES: JSON.stringify({ [boxA.pub]: { name: 'a', place: '100' } }) });
+  const { env, mail, call } = await service({ only: ['a'] });
   const a = fakeBox(env, boxA, honest);
   const [, results] = await call(owner, 'check', { count: 6 });
   assert.equal(results.length, 6);
@@ -267,7 +288,7 @@ test('spot checks: a box that holds its piece passes, one that does not fails an
 });
 
 test('repair falling behind, stuck or out of room is mailed once; quiet reports are not written', async () => {
-  const { env, mail, call } = service({ BEHIND: '3600' });
+  const { env, mail, call } = await service({ BEHIND: '3600' });
   const quiet = { stripes: 10, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };
   const store = env.STORAGE.get('fleet');
   let writes = 0;
@@ -300,12 +321,12 @@ test('repair falling behind, stuck or out of room is mailed once; quiet reports 
 });
 
 test('numbers are written one way: a lease or a place cannot be named twice', async () => {
-  const { call } = service();
-  // box a is place 100: no spelling of it is a target for a
-  for (const target of ['0100', '100 ', ' 100', '+100', '1e2', '100.0', '-0', '18446744073709551616', '']) {
+  const { call } = await service();
+  // no other spelling of a's place is a target for a
+  for (const target of [`0${placeA}`, `${placeA} `, ` ${placeA}`, `+${placeA}`, '1e2', '100.0', '-0', '18446744073709551616', '']) {
     assert.equal((await call(boxA, 'claim', { lease: LEASE, target, seen_gen: 0 }))[0], 400, JSON.stringify(target));
   }
-  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: '100', seen_gen: 0 }), [200, { granted: false }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
   assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: '18446744073709551615', seen_gen: 0 }), [200, { granted: true }]);
   // one piece, one lease: a padded name is refused, not a second key
   const [bundle, ratio] = LEASE.split('.');
@@ -319,7 +340,7 @@ test('numbers are written one way: a lease or a place cannot be named twice', as
 });
 
 test('a signed connect opens the relay once', async () => {
-  const { env } = service();
+  const { env } = await service();
   const mailbox = env.MAILBOX.get(boxA.pub);
   const sock = () => ({ closed: false, send() {}, close() { this.closed = true; } });
   const at = now();
@@ -336,7 +357,7 @@ test('a signed connect opens the relay once', async () => {
 test('a box is charged only for pieces it claimed itself or that were committed to it', async () => {
   // box a serves the record, but the holders it names are b's (place 101),
   // never rebuilt there: b is not asked and not charged
-  const { env, call } = service();
+  const { env, call } = await service();
   let askedB = 0;
   fakeBox(env, boxA, (op, name, piece, leaf) => {
     if (op === OP.get && name === fixture.stripe.name) {
@@ -346,7 +367,7 @@ test('a box is charged only for pieces it claimed itself or that were committed 
       const tail = st.length - r.holders.length * 24;
       const out = st.slice();
       for (let i = 0; i < r.holders.length; i += 1) {
-        new DataView(out.buffer, tail + i * 24 + 8, 8).setBigUint64(0, 101n, true);
+        new DataView(out.buffer, tail + i * 24 + 8, 8).setBigUint64(0, BigInt(placeB), true);
       }
       return [0, out];
     }
@@ -363,7 +384,7 @@ test('a box is charged only for pieces it claimed itself or that were committed 
 });
 
 test('a signed message is taken once, even after the object restarts', async () => {
-  const { env, call } = service();
+  const { env, call } = await service();
   const fixed = { nonce: 'bb'.repeat(16), at: now() };
   assert.equal((await call(owner, 'status', {}, fixed))[0], 200);
   env.STORAGE.get('fleet').restart();
@@ -375,10 +396,10 @@ test('a signed message is taken once, even after the object restarts', async () 
 });
 
 test('a box is checked on rebuilds committed to it, whatever records it serves', async () => {
-  const { env, mail, call } = service({ BOXES: JSON.stringify({ [boxA.pub]: { name: 'a', place: '100' }, [boxB.pub]: { name: 'b', place: '101' } }) });
+  const { env, mail, call } = await service();
   // b rebuilt piece 0 of the fixture's stripe onto a (place 100)
   const lease = LEASE.replace(/\.1$/, '.0');
-  assert.deepEqual(await call(boxB, 'claim', { lease, target: '100', seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
   assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
   // a lists no records at all, and its block for piece 0 is wrong
   fakeBox(env, boxA, (op, name, piece, leaf) => {
@@ -405,7 +426,7 @@ test('a box is checked on rebuilds committed to it, whatever records it serves',
 });
 
 test('a box serving a record must prove each piece it answers for, and at least one', async () => {
-  const { env, call } = service({ BOXES: JSON.stringify({ [boxA.pub]: { name: 'a', place: '100' } }) });
+  const { env, call } = await service({ only: ['a'] });
   // it keeps the record but says it has none of the pieces
   fakeBox(env, boxA, (op, name, piece, leaf) => (op === OP.spot ? [1, new Uint8Array(0)] : honest(op, name, piece, leaf)));
   const [, results] = await call(owner, 'check', { count: 3 });
@@ -413,16 +434,47 @@ test('a box serving a record must prove each piece it answers for, and at least 
 });
 
 test('a stranger\'s signed messages write nothing, and old rows go', async () => {
-  const { env, call } = service();
+  const { env, call } = await service();
   const store = env.STORAGE.get('fleet');
   for (let i = 0; i < 5; i += 1) {
     assert.equal((await call(key(seed(100 + i)), 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
     assert.equal((await call(key(seed(110 + i)), 'status'))[0], 403);
   }
-  assert.equal(store.kept.size, 0, [...store.kept.keys()].join(' '));
+  const rows = () => [...store.kept.keys()].filter((k) => !k.startsWith('bind:'));
+  assert.equal(rows().length, 0, rows().join(' '));
   assert.equal((await call(owner, 'status'))[0], 200);
   assert.equal(store.kept.has(`hw:${owner.pub}`), true);
   later(200);
   await store.ring();
   assert.equal(store.kept.has(`hw:${owner.pub}`), false);
+});
+
+test('a box counts only with its network key signed by its TPM key', async () => {
+  const { env, call } = await service({ only: [], BOXES: JSON.stringify({ a: { tpm: tpmA.spki }, b: { tpm: tpmB.spki } }) });
+  const store = env.STORAGE.get('fleet');
+  // not yet bound: a cannot claim, connect, or be sent to
+  assert.equal((await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
+  // signed by the wrong TPM, for the wrong name, for another key, by a stranger
+  const bind = (who, name, tpm, keyHex = who.pub) => call(who, 'bind', { name, tpm_sig: tpm.sign(bindingMessage(name, keyHex)) });
+  assert.equal((await bind(boxA, 'a', tpmB))[0], 403);
+  assert.equal((await bind(boxA, 'b', tpmA))[0], 403);
+  assert.equal((await bind(boxA, 'a', tpmA, boxB.pub))[0], 403);
+  assert.equal((await bind(stranger, 'c', tpmA))[0], 403);
+  assert.equal(store.kept.size, 0, 'nothing written for a refused binding');
+  const [status, bound] = await bind(boxA, 'a', tpmA);
+  assert.equal(status, 200);
+  assert.equal(bound.place, placeA);
+  // the same binding again writes nothing new
+  const rows = store.kept.size;
+  await bind(boxA, 'a', tpmA);
+  assert.equal(store.kept.size, rows);
+  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+  // a new key for a, bound by the same TPM, replaces the old one
+  assert.equal((await bind(boxB, 'a', tpmA))[0], 200);
+  assert.equal((await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
+});
+
+test('places are counted as the boxes count them', () => {
+  // storage/net/src/config.rs, places_are_what_the_worker_computes
+  assert.equal(placeId('d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737'), '9275540960465460904');
 });
