@@ -29,26 +29,36 @@ pub fn in_folder(folder: &[u8], path: &[u8]) -> bool {
     folder.len() == path.len() || folder[folder.len() - 1] == b'/' || path[folder.len()] == b'/'
 }
 
+// best after looking at rule i
+fn pick(rules: &[Rule], path: &[u8], i: usize, best: Option<usize>) -> Option<usize> {
+    if !(valid_ratio(rules[i].k, rules[i].m) && in_folder(&rules[i].folder, path)) {
+        return best;
+    }
+    match best {
+        None => Some(i),
+        Some(b) => {
+            if deeper_rule(&rules[i], &rules[b]) {
+                Some(i)
+            } else {
+                Some(b)
+            }
+        }
+    }
+}
+
+// a's folder is longer, or as long and lower
+fn deeper_rule(a: &Rule, b: &Rule) -> bool {
+    a.folder.len() > b.folder.len()
+        || (a.folder.len() == b.folder.len()
+            && matches!(compare_bytes(&a.folder, &b.folder), Ordering::Less))
+}
+
 // the ratio of the deepest valid folder rule covering `path`, else the default
 pub fn ratio_for(rules: &[Rule], path: &[u8]) -> (u64, u64) {
     let mut best: Option<usize> = None;
     let mut i = 0;
     while i < rules.len() {
-        if valid_ratio(rules[i].k, rules[i].m) && in_folder(&rules[i].folder, path) {
-            best = match best {
-                None => Some(i),
-                Some(b) => {
-                    let longer = rules[i].folder.len() > rules[b].folder.len();
-                    let tie_lower = rules[i].folder.len() == rules[b].folder.len()
-                        && compare_bytes(&rules[i].folder, &rules[b].folder) == Ordering::Less;
-                    if longer || tie_lower {
-                        Some(i)
-                    } else {
-                        Some(b)
-                    }
-                }
-            };
-        }
+        best = pick(rules, path, i, best);
         i += 1;
     }
     match best {
@@ -168,20 +178,26 @@ pub fn new_complete(m: &Migration) -> bool {
     count_true(&m.new_have) == m.new_have.len() as u64
 }
 
-pub fn next_step(m: &Migration) -> Step {
+// index of the first entry equal to `value`, or the length
+fn first_with(v: &[bool], value: bool) -> usize {
     let mut i = 0;
-    while i < m.new_have.len() {
-        if !m.new_have[i] {
-            return Step::WriteNew(i as u64);
+    while i < v.len() {
+        if v[i] == value {
+            return i;
         }
         i += 1;
     }
-    let mut j = 0;
-    while j < m.old_have.len() {
-        if m.old_have[j] {
-            return Step::DropOld(j as u64);
-        }
-        j += 1;
+    v.len()
+}
+
+pub fn next_step(m: &Migration) -> Step {
+    let i = first_with(&m.new_have, false);
+    if i < m.new_have.len() {
+        return Step::WriteNew(i as u64);
+    }
+    let j = first_with(&m.old_have, true);
+    if j < m.old_have.len() {
+        return Step::DropOld(j as u64);
     }
     Step::Done
 }

@@ -1,6 +1,6 @@
 use crate::arbiter::Worker;
 use crate::config::{place_for, place_id, BoxConfig};
-use crate::remote::{RemoteStore, Route, Throttle};
+use crate::remote::{RemoteStore, Route};
 use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use axum::body::Bytes;
@@ -8,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::routing::{get, post};
 use axum::Router;
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::repair::{run_box, Arbiter, Fleet, LocalArbiter, Report};
+use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
@@ -128,6 +128,8 @@ pub struct Repairer {
     pub places: Vec<commonty_storage_core::place::Place>,
     pub arbiter: Arc<dyn Arbiter>,
     pub worker: Option<Worker>,
+    // repair's share of the home connection (cfg.repair_rate)
+    pub throttle: Throttle,
     started: u64,
     seen: Mutex<HashMap<u64, u64>>,
 }
@@ -139,7 +141,6 @@ impl Repairer {
         local: Arc<dyn PieceStore>,
     ) -> Result<Repairer, commonty_storage::Error> {
         let me = key.verifying_key().to_bytes();
-        let throttle = Arc::new(Throttle::new(cfg.repair_rate));
         let mut stores: Vec<Arc<dyn PieceStore>> = vec![local];
         let mut places = vec![cfg.place(&me)];
         for p in &cfg.peers {
@@ -148,9 +149,7 @@ impl Repairer {
             if let Some(r) = &cfg.relay {
                 routes.push(Route::Relay(r.clone()));
             }
-            stores.push(Arc::new(
-                RemoteStore::new(pk, key.clone(), routes).with_throttle(throttle.clone()),
-            ));
+            stores.push(Arc::new(RemoteStore::new(pk, key.clone(), routes)));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
         let receipts = cfg.worker_key()?;
@@ -172,6 +171,7 @@ impl Repairer {
             places,
             arbiter,
             worker: worker_for(key),
+            throttle: Throttle::new(cfg.repair_rate),
             started: now(),
             seen: Mutex::new(HashMap::new()),
         })
@@ -217,7 +217,12 @@ impl Repairer {
             let last = seen.get(&place).copied().unwrap_or(started);
             t.saturating_sub(last).saturating_mul(scale)
         };
-        let r = run_box(&fleet, 0, &self.owner, &silence, self.arbiter.as_ref(), t);
+        let helpers = Helpers {
+            arbiter: self.arbiter.as_ref(),
+            throttle: &self.throttle,
+            now: t,
+        };
+        let r = run_box(&fleet, 0, &self.owner, &silence, &helpers);
         if let Some(w) = &self.worker {
             if let Err(e) = w.report(&r) {
                 eprintln!("repair: report not taken: {e}");

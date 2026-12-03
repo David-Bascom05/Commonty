@@ -1,7 +1,9 @@
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use commonty_storage::repair::{receipt_name, run_box, Arbiter, Fleet, Lease, LocalArbiter};
+use commonty_storage::repair::{
+    receipt_name, run_box, Arbiter, Fleet, Helpers, Lease, LocalArbiter, Throttle,
+};
 use commonty_storage::spot;
 use commonty_storage::stripe::{parse_stripe_name, piece_name, Stripe};
 use commonty_storage_net::config::{owner_signer, place_for, place_id};
@@ -193,14 +195,13 @@ impl World {
             let mut changed = false;
             for &i in live {
                 let silence = |_: u64| if lost { u64::MAX } else { 0 };
-                let r = run_box(
-                    &self.fleet(i),
-                    i,
-                    &self.keys.owner(),
-                    &silence,
-                    &self.arbiter,
-                    now(),
-                );
+                let throttle = Throttle::new(0);
+                let helpers = Helpers {
+                    arbiter: &self.arbiter,
+                    throttle: &throttle,
+                    now: now(),
+                };
+                let r = run_box(&self.fleet(i), i, &self.keys.owner(), &silence, &helpers);
                 rebuilt += r.rebuilt;
                 removed += r.removed;
                 changed |= r.changed();
@@ -695,4 +696,93 @@ fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
         .get_range("index/x", 0, 1000)
         .unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+}
+
+#[test]
+fn a_new_device_joins_through_a_box_on_the_network() {
+    use commonty_storage::catalog::BoxRec;
+    use commonty_storage::client::{finish_join_with, request_join};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    let d = data(300_000, 8);
+    laptop.put("doc", &d).unwrap();
+    laptop.sync().unwrap();
+    let b = &w.boxes[0];
+    let bk = b.key.verifying_key().to_bytes();
+    // the phone has no key the box knows: it asks as a stranger
+    let stranger = key(61);
+    let as_stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &stranger));
+    let rec = BoxRec {
+        place: place_id(&bk),
+        path: "net:box0".into(),
+        region: b.region.clone(),
+        home: b.home.clone(),
+        name: "box0".into(),
+    };
+    let phone_dir = w.dir.path().join("phone");
+    let code = request_join(&phone_dir, "phone", as_stranger.clone(), &rec).unwrap();
+    // a stranger reads and writes nothing else, and cannot clear the request
+    let other = w.remote(0, &key(62));
+    assert!(as_stranger.list("stripes/").is_err());
+    assert!(as_stranger.put("pieces/ab/x", b"x").is_err());
+    assert!(as_stranger.get("index/x").is_err());
+    let join = b.store.list("join/").unwrap()[0].clone();
+    assert!(other.delete(&join).is_err());
+    assert!(other.put(&join, b"mine now").is_err());
+    assert!(other.get(&join).is_err());
+    assert!(b.store.exists(&join).unwrap());
+    // approved on the laptop, through its own requests to the box
+    let (name, fp_a) = laptop.approve(&code).unwrap();
+    assert_eq!(name, "phone");
+    let owner_box: Arc<dyn PieceStore> = Arc::new(w.remote(0, &owner_signer(&w.keys)));
+    let reopen = |keys: &Keys| {
+        assert_eq!(keys.owner(), w.keys.owner());
+        Some(Arc::new(w.remote(0, &owner_signer(keys))) as Arc<dyn PieceStore>)
+    };
+    let (mut phone, fp_b) = finish_join_with(&phone_dir, as_stranger, &reopen).unwrap();
+    assert_eq!(fp_a, fp_b);
+    for (i, bx) in w.boxes.iter().enumerate().skip(1) {
+        phone.attach(
+            place_id(&bx.key.verifying_key().to_bytes()),
+            &bx.region,
+            &bx.home,
+            &format!("box{i}"),
+            Arc::new(w.remote(i, &owner_signer(&w.keys))),
+        );
+    }
+    phone.sync().unwrap();
+    assert_eq!(phone.get("doc").unwrap(), d);
+    assert!(owner_box.list("join/").unwrap().is_empty());
+    assert!(b.store.list("joinkeys/").unwrap().is_empty());
+}
+
+#[test]
+fn reads_rank_boxes_by_measured_round_trips() {
+    use commonty_storage::client::Ranker;
+    use commonty_storage_net::remote::Nearest;
+    let w = World::new(2);
+    let owner = owner_signer(&w.keys);
+    let n = Nearest::default();
+    let pk = |i: usize| w.boxes[i].key.verifying_key().to_bytes();
+    let near = n.track(1, w.remote(0, &owner));
+    let far = n.track(
+        2,
+        RemoteStore::new(
+            pk(1),
+            owner.clone(),
+            vec![Route::Relay("http://127.0.0.1:9".into())],
+        ),
+    );
+    // before any answer: the shared network is near, the relay far
+    assert!(n.distance(1) < n.distance(2));
+    let _ = far.free();
+    near.free().unwrap();
+    assert!(n.latency.get(1).is_some());
+    assert_eq!(n.latency.get(2), None, "no answer, no measurement");
+    // measured round trips move the order
+    n.latency.note(2, 10);
+    for _ in 0..50 {
+        n.latency.note(1, 1_000_000);
+    }
+    assert!(n.distance(2) < n.distance(1));
 }

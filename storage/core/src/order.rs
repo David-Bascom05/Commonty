@@ -1,5 +1,14 @@
 use core::cmp::Ordering;
 
+// bool equality spelled out (derived `==` on bools reaches std code Aeneas lacks)
+pub fn same_bool(a: bool, b: bool) -> bool {
+    if a {
+        b
+    } else {
+        !b
+    }
+}
+
 pub fn compare_u64(a: u64, b: u64) -> Ordering {
     if a < b {
         Ordering::Less
@@ -44,7 +53,7 @@ pub fn compare_hash(a: &Hash, b: &Hash) -> Ordering {
 pub fn hashes_strictly_sorted(a: &[Hash]) -> bool {
     let mut i = 1;
     while i < a.len() {
-        if compare_hash(&a[i - 1], &a[i]) != Ordering::Less {
+        if !matches!(compare_hash(&a[i - 1], &a[i]), Ordering::Less) {
             return false;
         }
         i += 1;

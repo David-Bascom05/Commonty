@@ -9,6 +9,7 @@ use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
 use commonty_storage_core::repair::{plan, tasks_for, Report as Seen, LOST};
+use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -256,6 +257,8 @@ pub struct Report {
     pub records_sent: usize,
     // rebuilds this box was due to do but another box held the lease for
     pub lease_refused: usize,
+    // rebuilds put off because the repair budget was spent
+    pub throttled: usize,
 }
 
 impl Report {
@@ -273,6 +276,7 @@ impl Report {
         self.no_room += o.no_room;
         self.records_sent += o.records_sent;
         self.lease_refused += o.lease_refused;
+        self.throttled += o.throttled;
     }
 }
 
@@ -426,14 +430,52 @@ fn newer_elsewhere(
 // One box's round: for each stripe it holds a piece of, ask the siblings,
 // let the core plan, and do the part the plan gives this box. It reads and
 // writes only encrypted pieces and signed records; it holds no key.
+// what a round needs besides the boxes: who settles leases, the repair
+// budget, and the time
+pub struct Helpers<'a> {
+    pub arbiter: &'a dyn Arbiter,
+    pub throttle: &'a Throttle,
+    pub now: u64,
+}
+
+// Repair's bytes-per-second budget: a token bucket from the core, a minute of
+// traffic saved up at most. A rebuild costs the k pieces read and the one written.
+pub struct Throttle {
+    pub rate: u64,
+    pub burst: u64,
+    bucket: Mutex<Option<Bucket>>,
+}
+
+impl Throttle {
+    pub fn new(rate: u64) -> Throttle {
+        let burst = rate.saturating_mul(60).max(1);
+        Throttle {
+            rate,
+            burst,
+            bucket: Mutex::new(None),
+        }
+    }
+
+    pub fn take(&self, bytes: u64, now: u64) -> bool {
+        let mut b = self.bucket.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = b.unwrap_or(Bucket {
+            tokens: self.burst,
+            last: now,
+        });
+        let (ok, next) = take(cur, now, self.rate, self.burst, bytes);
+        *b = Some(next);
+        ok
+    }
+}
+
 pub fn run_box(
     fleet: &Fleet,
     me: usize,
     owner: &[u8; 32],
     silence: &dyn Fn(u64) -> u64,
-    arbiter: &dyn Arbiter,
-    now: u64,
+    h: &Helpers,
 ) -> Report {
+    let (arbiter, now) = (h.arbiter, h.now);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
         return report;
@@ -535,6 +577,11 @@ pub fn run_box(
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
+                    let cost = st.piece_len.saturating_mul(st.k as u64 + 1);
+                    if !h.throttle.take(cost, now) {
+                        report.throttled += 1;
+                        continue;
+                    }
                     let lease = Lease {
                         bundle: st.bundle,
                         k: st.k,

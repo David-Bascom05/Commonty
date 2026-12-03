@@ -1,8 +1,10 @@
 use crate::server::spot_answer;
 use crate::wire::{hex, names_of, now, request_id, Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::client::Ranker;
 use commonty_storage::{piece, spot};
 use ed25519_dalek::SigningKey;
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,37 +47,63 @@ impl Route {
     }
 }
 
-// Repair's share of the connection: a byte budget refilled every second.
-pub struct Throttle {
-    rate: u64,
-    state: Mutex<(Instant, f64)>,
+// How far each box is, as round trips measured on small requests: what the
+// client's Ranker reads, so reads go to the nearest pieces first. A box not
+// yet measured counts as near on a shared network, far through the relay.
+pub const NEAR_US: u64 = 1_000;
+pub const RELAY_US: u64 = 50_000;
+
+#[derive(Default)]
+pub struct Latency {
+    by_place: Mutex<HashMap<u64, u64>>,
 }
 
-impl Throttle {
-    pub fn new(bytes_per_second: u64) -> Throttle {
-        Throttle {
-            rate: bytes_per_second,
-            state: Mutex::new((Instant::now(), bytes_per_second as f64)),
-        }
+impl Latency {
+    pub fn note(&self, place: u64, micros: u64) {
+        let mut m = self.by_place.lock().unwrap_or_else(|e| e.into_inner());
+        // a moving average, an eighth of each new round trip
+        let e = m.entry(place).or_insert(micros);
+        *e = (*e * 7 + micros) / 8;
     }
 
-    pub fn take(&self, bytes: u64) {
-        if self.rate == 0 {
-            return;
-        }
-        let wait = {
-            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let t = Instant::now();
-            let refill = t.duration_since(s.0).as_secs_f64() * self.rate as f64;
-            s.1 = (s.1 + refill).min(self.rate as f64) - bytes as f64;
-            s.0 = t;
-            if s.1 < 0.0 {
-                Duration::from_secs_f64(-s.1 / self.rate as f64)
-            } else {
-                Duration::ZERO
-            }
-        };
-        std::thread::sleep(wait);
+    pub fn get(&self, place: u64) -> Option<u64> {
+        self.by_place
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&place)
+            .copied()
+    }
+}
+
+// the client's nearest-first order, from what the remote stores measured
+#[derive(Default)]
+pub struct Nearest {
+    pub latency: Arc<Latency>,
+    // what a place counts as before it is measured
+    guess: Mutex<HashMap<u64, u64>>,
+}
+
+impl Nearest {
+    // a box to rank: its round trips are measured from now on
+    pub fn track(&self, place: u64, store: RemoteStore) -> RemoteStore {
+        self.guess
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(place, store.guess());
+        store.measured(place, self.latency.clone())
+    }
+}
+
+impl Ranker for Nearest {
+    fn distance(&self, place: u64) -> u64 {
+        self.latency.get(place).unwrap_or_else(|| {
+            self.guess
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&place)
+                .copied()
+                .unwrap_or(0)
+        })
     }
 }
 
@@ -87,7 +115,7 @@ pub struct RemoteStore {
     routes: Vec<Route>,
     preferred: AtomicUsize,
     agent: ureq::Agent,
-    throttle: Option<Arc<Throttle>>,
+    latency: Option<(u64, Arc<Latency>)>,
 }
 
 fn other(e: impl std::fmt::Display) -> io::Error {
@@ -108,13 +136,22 @@ impl RemoteStore {
             routes,
             preferred: AtomicUsize::new(0),
             agent,
-            throttle: None,
+            latency: None,
         }
     }
 
-    pub fn with_throttle(mut self, t: Arc<Throttle>) -> RemoteStore {
-        self.throttle = Some(t);
+    // round trips are noted under `place`
+    pub fn measured(mut self, place: u64, latency: Arc<Latency>) -> RemoteStore {
+        self.latency = Some((place, latency));
         self
+    }
+
+    // before any measurement: near if the first route is direct
+    pub fn guess(&self) -> u64 {
+        match self.routes.first() {
+            Some(Route::Direct(_)) => NEAR_US,
+            _ => RELAY_US,
+        }
     }
 
     pub fn routes(&self) -> &[Route] {
@@ -161,9 +198,7 @@ impl RemoteStore {
                 "too large to send",
             ));
         }
-        if let Some(t) = &self.throttle {
-            t.take(body.len() as u64);
-        }
+        let small = body.len() < 64 * 1024;
         let first = self.preferred.load(Ordering::Relaxed);
         let mut last = io::Error::new(io::ErrorKind::NotConnected, "no route to the box");
         let mut req = Request::new(op, name, a, b, self.key, body);
@@ -171,12 +206,16 @@ impl RemoteStore {
             let at = (first + i) % self.routes.len();
             let frame = req.seal(&self.signer, now()).map_err(other)?;
             let id = request_id(&frame).map_err(other)?;
+            let started = Instant::now();
             match self.send(&self.routes[at], &frame) {
                 Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
-                        if let Some(t) = &self.throttle {
-                            t.take(a.body.len() as u64);
+                        // only small exchanges say how far the box is
+                        if let (true, true, Some((place, l))) =
+                            (small, a.body.len() < 64 * 1024, &self.latency)
+                        {
+                            l.note(*place, started.elapsed().as_micros() as u64);
                         }
                         return Ok(a);
                     }

@@ -18,6 +18,9 @@ const MOST_NONCES: usize = 1 << 20;
 // pieces sent ahead of their stripe record wait this long for it
 pub const STAGED_FOR: u64 = 86_400;
 const STAGED: &str = "incoming/";
+const JOIN_KEYS: &str = "joinkeys/";
+const MOST_JOIN: usize = 64 * 1024;
+const MOST_JOINS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -28,6 +31,8 @@ pub enum Role {
     Peer,
     // the Worker: read records, answer spot checks
     Checker,
+    // any other key: a new device asking to join, and reading the answer
+    Stranger,
 }
 
 pub struct PieceServer {
@@ -104,7 +109,7 @@ fn top(name: &str) -> &str {
 }
 
 fn reserved(name: &str) -> bool {
-    matches!(top(name), "tmp" | "incoming") || name == "commonty-box"
+    matches!(top(name), "tmp" | "incoming" | "joinkeys") || name == "commonty-box"
 }
 
 fn io_answer(e: io::Error) -> Answer {
@@ -181,10 +186,11 @@ impl PieceServer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
-        let Some(role) = self.roles.get(&req.from).copied() else {
+        let role = self.roles.get(&req.from).copied().unwrap_or(Role::Stranger);
+        // a stranger may only touch join requests: refused before its nonce is kept
+        if role == Role::Stranger && join_parts(&req.name).is_none() {
             return Answer::status(Status::Refused, "not a key this box knows");
-        };
-        // checked after the signature and the key, so strangers cannot fill the table
+        }
         if !self.fresh(req) {
             return Answer::status(Status::Stale, "stale or repeated request");
         }
@@ -196,6 +202,9 @@ impl PieceServer {
         }
         if !allowed(role, req) {
             return Answer::status(Status::Refused, "not allowed");
+        }
+        if role == Role::Stranger {
+            return self.join(req);
         }
         let s = &self.store;
         let r = match req.op {
@@ -210,6 +219,59 @@ impl PieceServer {
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(&req.name, &req.body),
             Op::Spot => return self.spot(&req.name, req.a, req.b),
+        };
+        match r {
+            Ok(body) => Answer::ok(body),
+            Err(e) => io_answer(e),
+        }
+    }
+
+    // A new device has no key the box knows: it may leave one small join
+    // request, read the answer an owner's device leaves beside it, and clear
+    // both away; each request belongs to the key that left it.
+    fn join(&self, req: &Request) -> Answer {
+        let Some((id, answer)) = join_parts(&req.name) else {
+            return Answer::status(Status::Refused, "not allowed");
+        };
+        let mine = format!("{JOIN_KEYS}{id}");
+        let owner = self.store.get(&mine).ok();
+        let owned = owner.as_deref() == Some(&req.from[..]);
+        let r = match req.op {
+            Op::Put if answer => return Answer::status(Status::Refused, "answers are the owner's"),
+            Op::Put => {
+                if owner.is_some() && !owned {
+                    return Answer::status(Status::Refused, "another device's request");
+                }
+                if req.body.len() > MOST_JOIN {
+                    return Answer::status(Status::Refused, "too large for a join request");
+                }
+                let pending = self.store.list("join/").map(|l| l.len()).unwrap_or(0);
+                if owner.is_none() && pending >= MOST_JOINS {
+                    return Answer::status(Status::Refused, "too many join requests waiting");
+                }
+                self.store
+                    .put(&mine, &req.from)
+                    .and_then(|_| self.store.put(&req.name, &req.body))
+                    .map(|_| vec![])
+            }
+            Op::Delete if !owned => {
+                return Answer::status(Status::Refused, "another device's request")
+            }
+            Op::Delete => {
+                // clearing the request clears its answer and who owned it
+                let r = self.store.delete(&req.name);
+                if !answer {
+                    let _ = self.store.delete(&format!("{}.answer", req.name));
+                    let _ = self.store.delete(&mine);
+                }
+                r.map(|_| vec![])
+            }
+            Op::Get => self.store.get(&req.name),
+            Op::Range => self
+                .store
+                .get_range(&req.name, req.a, req.b.min(MOST_JOIN as u64)),
+            Op::Exists => self.store.exists(&req.name).map(|b| vec![b as u8]),
+            _ => return Answer::status(Status::Refused, "not allowed"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -365,6 +427,20 @@ impl PieceServer {
     }
 }
 
+// "join/<16 hex>" or "join/<16 hex>.answer": the device id, and which
+pub fn join_parts(name: &str) -> Option<(&str, bool)> {
+    let rest = name.strip_prefix("join/")?;
+    let (id, answer) = match rest.strip_suffix(".answer") {
+        Some(id) => (id, true),
+        None => (rest, false),
+    };
+    let ok = id.len() == 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    ok.then_some((id, answer))
+}
+
 fn allowed(role: Role, req: &Request) -> bool {
     // names here have passed shape_ok: the first segment is the whole story
     let under = |dir: &str| top(&req.name) == dir && req.name.len() > dir.len();
@@ -375,6 +451,10 @@ fn allowed(role: Role, req: &Request) -> bool {
         (_, Op::Spot) => under("stripes"),
         (Role::Peer, Op::Get | Op::Range | Op::Exists | Op::List | Op::Put) => data,
         (Role::Checker, Op::Get | Op::List | Op::Exists) => under("stripes"),
+        (Role::Stranger, Op::Put | Op::Delete) => join_parts(&req.name).is_some(),
+        (Role::Stranger, Op::Get | Op::Range | Op::Exists) => {
+            join_parts(&req.name).is_some_and(|(_, answer)| answer)
+        }
         _ => false,
     }
 }

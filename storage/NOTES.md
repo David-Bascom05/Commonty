@@ -46,31 +46,51 @@
 - Reading from boxes over a network (house, elsewhere): not measurable, there
   is no network layer. The read path is ready for it: range reads of data
   pieces, nearest-first ordering still to add (holders are tried newest-first).
-- Small saves cost ~4 ms each: the catalog is rewritten whole and fsynced on
-  every save. Fix: an append-only log of catalog changes, compacted now and
-  then. Listing is unaffected (0.7 ms for 10,000 files).
+
+## Done since the first night (2026-12-03, second list)
+
+- Device approval: each device has its own key (`device-key`, 0600), also
+  sealed in the catalog under a key derived from the master key, so the
+  recovery key recovers every device key (`recover_device_key`). A new device
+  posts a request on one box and shows a code, a hash of its public key; a
+  device already set up approves the code, and the master key reaches the new
+  device in a libsodium sealed box (`crypto_box`) to that key. Both show the
+  owner fingerprint: a box that swaps in another owner's answer is caught by
+  comparing them. The code is 48 bits: a box that wanted to answer for a key
+  of its own would need a key whose hash matches it, about 2^48 tries per
+  request. Longer codes cost the user typing.
+- `devices retire`: cleanup stops waiting for a retired device and its
+  catalog is no longer taken in; whatever it never synced is lost.
+- Repacking: bundles whose live part is under half are repacked during
+  cleanup. Their live chunks are pinned, copied sealed into the open bundle,
+  uploaded, and only then is the old bundle marked; deletion follows the usual
+  two rounds. A merge prefers a chunk's location outside marked bundles, so
+  other devices follow the move.
+- The index log (see BENCHMARKS.md), with crash and torn-record tests.
+- Stray pieces: an upload records where it writes before writing; pieces a
+  failed attempt left where the final record does not put them are deleted on
+  the next upload or cleanup, once their box answers.
+- History alert: status reports the bytes only old versions use (shared
+  chunks count as current) and warns when that is at least 1 GB and half of
+  everything (`HISTORY_ALERT_BYTES`, `HISTORY_ALERT_PERCENT`). Hooking it to
+  the box alerts is later.
+- Repair budget: `repair-rate <bytes/s>`; a token bucket in the core
+  (`throttle`), a minute of traffic saved up at most; a rebuild costs k reads
+  and one write. Nearest-first: the `Ranker` trait gives each box a distance
+  (flat until the network layer feeds latency); holders are tried nearest
+  first, and a whole-bundle read takes the k nearest pieces (`nearest` in the
+  core; ties go to data pieces, which need no decoding).
 
 ## Not done
 
-- Device approval: a second device is made from the master key
-  (`Client::create`); the design's approval by an existing device is not built.
-  Every key comes from the master key (proof finding 5), so the recovery key
-  recovers everything.
-- Repacking bundles whose live part is small: cleanup reports them
-  (`worth_repacking`) but does not rewrite them.
-- Cleanup waits for every device that ever published a catalog to see a mark;
-  a device that is gone for good blocks cleanup of the bundles it might use
-  until it is removed, and there is no command to remove a device yet.
-- Pins live in the catalog and are published, but a pin only protects another
-  device's cleanup once published; the two-round mark (a device stops reusing
-  a marked bundle once it has seen the mark, and deletion waits until every
-  device has seen it) is what makes offline reuse safe.
-- Repair throttling, reads from the nearest pieces, the relay between boxes,
-  signed requests between boxes, and the Worker's spot-check schedule (the
-  check itself, `spot::challenge`, is built).
-- The history alert ("history takes a lot of room").
-- Orphan pieces: a retried upload that picked other places leaves the first
-  attempt's pieces behind; cleanup only deletes bundles it knows of.
+- Cleanup waits for every device that is not retired; there is no expiry, so
+  a lost device must be retired by hand.
+- Range reads always use the data pieces (that is what makes them cheap); the
+  ranking only orders the holders of each piece. A far data piece makes range
+  reads slow; reading the whole bundle from near pieces is the fallback.
+- The relay between boxes, signed requests between boxes, the Worker (lease
+  arbiter, spot-check schedule, alerts): the network branch.
+- `LocalArbiter` and the repair budget live in memory, per process.
 
 ## Where things are
 

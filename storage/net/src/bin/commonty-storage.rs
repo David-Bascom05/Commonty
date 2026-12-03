@@ -3,7 +3,7 @@ use commonty_storage::cli::main_with;
 use commonty_storage::keys::Keys;
 use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::{owner_signer, place_id};
-use commonty_storage_net::remote::{parse_spec, RemoteStore};
+use commonty_storage_net::remote::{parse_spec, Nearest, RemoteStore};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -60,10 +60,16 @@ fn main() -> ExitCode {
             }
         };
     }
-    main_with(&|spec: &str, keys: &Keys| {
-        let (key, routes) = parse_spec(spec)?;
-        let store: Arc<dyn PieceStore> =
-            Arc::new(RemoteStore::new(key, owner_signer(keys), routes));
-        Some(Ok((place_id(&key), store)))
-    })
+    let nearest = Arc::new(Nearest::default());
+    let ranker = nearest.clone();
+    main_with(
+        &move |spec: &str, keys: &Keys| {
+            let (key, routes) = parse_spec(spec)?;
+            let place = place_id(&key);
+            let remote = RemoteStore::new(key, owner_signer(keys), routes);
+            let store: Arc<dyn PieceStore> = Arc::new(nearest.track(place, remote));
+            Some(Ok((place, store)))
+        },
+        Some(ranker),
+    )
 }

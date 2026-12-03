@@ -1,5 +1,6 @@
-use crate::boxes::PieceStore;
-use crate::client::{parse_version, show_version, Client};
+use crate::boxes::{DirStore, PieceStore};
+use crate::catalog::BoxRec;
+use crate::client::{finish_join_with, parse_version, request_join, show_version, Client, Ranker};
 use crate::keys::Keys;
 use crate::Error;
 use clap::{Parser, Subcommand};
@@ -70,6 +71,15 @@ enum Command {
         #[command(subcommand)]
         command: Option<BoxCommand>,
     },
+    /// The owner's devices: list, join a new one, approve it, retire one
+    Devices {
+        #[command(subcommand)]
+        command: Option<DeviceCommand>,
+    },
+    /// Bytes per second repair may move (0: no limit)
+    RepairRate {
+        bytes_per_second: u64,
+    },
     /// Set a folder's ratio: k data pieces and m spare pieces ("/" for everything)
     Ratio {
         folder: String,
@@ -88,6 +98,27 @@ enum Command {
     /// Thin history by each folder's rules and clean up what nothing uses
     Clean,
     Status,
+}
+
+#[derive(Subcommand)]
+enum DeviceCommand {
+    /// On a new device: ask to join through one box; shows a code to approve
+    Request {
+        #[arg(long)]
+        name: String,
+        #[arg(long = "box")]
+        box_dir: PathBuf,
+        #[arg(long)]
+        region: String,
+        #[arg(long)]
+        home: String,
+    },
+    /// On a device already set up: approve the code a new device shows
+    Approve { code: String },
+    /// On the new device, once approved: take the key and sync
+    Finish,
+    /// A device gone for good: cleanup stops waiting for it
+    Retire { name: String },
 }
 
 #[derive(Subcommand)]
@@ -122,7 +153,38 @@ fn size(n: u64) -> String {
     format!("{v} {}", UNITS[u])
 }
 
-pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
+// The box a joining device asks through, before it has the owner's key: one
+// the opener knows (reached with a key of the device's own, kept until it
+// has joined), or a directory.
+fn join_box(
+    dir: &Path,
+    spec: &str,
+    open: &Opener,
+) -> Result<(u64, Arc<dyn PieceStore>, String), Error> {
+    let seed: [u8; 32] = match std::fs::read(dir.join("join-key")) {
+        Ok(b) => b.try_into().map_err(|_| Error::Corrupt("join key"))?,
+        Err(_) => {
+            let seed = crate::crypto::random_bytes::<32>()?;
+            std::fs::create_dir_all(dir)?;
+            crate::boxes::atomic_write(dir, "join-key", &seed, None)?;
+            seed
+        }
+    };
+    if let Some(found) = open(spec, &Keys::from_master(seed)) {
+        let (place, store) = found?;
+        return Ok((place, store, spec.to_string()));
+    }
+    let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(Path::new(spec))?);
+    let path = std::fs::canonicalize(spec)?.to_string_lossy().into_owned();
+    let place = u64::from_le_bytes(
+        blake3::hash(path.as_bytes()).as_bytes()[..8]
+            .try_into()
+            .unwrap_or_default(),
+    );
+    Ok((place, store, path))
+}
+
+pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(), Error> {
     let dir = cli.dir.unwrap_or_else(default_dir);
     let out = io::stdout();
     let mut out = out.lock();
@@ -130,6 +192,51 @@ pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
         writeln!(o, "{s}")?;
         Ok(())
     };
+    if let Command::Devices {
+        command:
+            Some(DeviceCommand::Request {
+                name,
+                box_dir,
+                region,
+                home,
+            }),
+    } = &cli.command
+    {
+        let (place, store, path) = join_box(&dir, &box_dir.to_string_lossy(), open)?;
+        let rec = BoxRec {
+            place,
+            path: path.clone(),
+            region: region.clone(),
+            home: home.clone(),
+            name: path,
+        };
+        let code = request_join(&dir, name, store, &rec)?;
+        w(&mut out, format!("Asked to join. On a device already set up, run:\n  commonty-storage devices approve {code}"))?;
+        w(
+            &mut out,
+            "then here: commonty-storage devices finish".into(),
+        )?;
+        return Ok(());
+    }
+    if let Command::Devices {
+        command: Some(DeviceCommand::Finish),
+    } = &cli.command
+    {
+        let state = std::fs::read(dir.join("joining")).map_err(|_| {
+            Error::Refused("no join request here: run `devices request` first".into())
+        })?;
+        let mut r = crate::codec::Reader::new(&state);
+        r.u64()?;
+        r.string()?;
+        r.u64()?;
+        let box_dir = r.string()?;
+        let (_, store, _) = join_box(&dir, &box_dir, open)?;
+        let reopen = |keys: &Keys| open(&box_dir, keys).and_then(Result::ok).map(|(_, s)| s);
+        let (_, fingerprint) = finish_join_with(&dir, store, &reopen)?;
+        let _ = std::fs::remove_file(dir.join("join-key"));
+        w(&mut out, format!("Joined. Owner fingerprint {fingerprint}: it must match the one the approving device showed."))?;
+        return Ok(());
+    }
     if let Command::Init { name, recover } = &cli.command {
         match recover {
             Some(key) => {
@@ -164,6 +271,9 @@ pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
                 c.attach(place, &b.region, &b.home, &b.name, store);
             }
         }
+    }
+    if let Some(r) = ranker {
+        c.ranker = r;
     }
     match cli.command {
         Command::Init { .. } => {}
@@ -290,6 +400,36 @@ pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
                 }
             }
         },
+        Command::Devices { command } => match command {
+            Some(DeviceCommand::Approve { code }) => {
+                let (name, fingerprint) = c.approve(&code)?;
+                w(&mut out, format!("Approved {name}. Owner fingerprint {fingerprint}: check the new device shows the same."))?;
+            }
+            Some(DeviceCommand::Retire { name }) => {
+                let d = c.retire(&name)?;
+                w(&mut out, format!("Retired {name} ({d:x}): cleanup no longer waits for it; anything it never synced is lost."))?;
+            }
+            Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}
+            None => {
+                for (d, name, retired, me) in c.devices() {
+                    let tag = if me {
+                        "  (this device)"
+                    } else if retired {
+                        "  (retired)"
+                    } else {
+                        ""
+                    };
+                    w(&mut out, format!("{d:016x}  {name}{tag}"))?;
+                }
+            }
+        },
+        Command::RepairRate { bytes_per_second } => {
+            c.set_repair_rate(bytes_per_second)?;
+            w(
+                &mut out,
+                format!("repair may move {bytes_per_second} bytes a second (0: no limit)"),
+            )?;
+        }
         Command::Ratio { folder, k, m } => {
             c.set_ratio(&folder, k, m)?;
             let r = c.flush()?;
@@ -343,8 +483,8 @@ pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
             w(
                 &mut out,
                 format!(
-                    "thinned {thinned} version(s); {} bundle(s) newly unused, {} deleted, {} waiting for other devices to sync",
-                    g.condemned, g.deleted, g.waiting_for_devices
+                    "thinned {thinned} version(s); repacked {} bundle(s); {} bundle(s) newly unused, {} deleted, {} waiting for other devices to sync; {} stray piece(s) removed",
+                    g.repacked, g.condemned, g.deleted, g.waiting_for_devices, g.strays
                 ),
             )?;
         }
@@ -382,6 +522,15 @@ pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
                     ),
                 )?;
             }
+            w(
+                &mut out,
+                format!(
+                    "history: {} old version(s) use {} beyond the {} the current files use",
+                    s.history.old_versions,
+                    size(s.history.history_bytes),
+                    size(s.history.current_bytes)
+                ),
+            )?;
             for r in &s.ratios {
                 let eff: Vec<String> = r
                     .effective
@@ -409,8 +558,8 @@ pub fn run(cli: Cli, open: &Opener) -> Result<(), Error> {
 }
 
 // the whole program, for a binary that knows which other boxes there are
-pub fn main_with(open: &Opener) -> ExitCode {
-    match run(Cli::parse(), open) {
+pub fn main_with(open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> ExitCode {
+    match run(Cli::parse(), open, ranker) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty-storage: {e}");

@@ -2,7 +2,9 @@ use crate::codec::{Reader, Writer};
 use crate::stripe::Stripe;
 use crate::Error;
 use commonty_storage_core::history::Policy;
-use commonty_storage_core::index::{merge, sort_ids, sort_versions, Index, Version, VersionId};
+use commonty_storage_core::index::{
+    compare_version, merge, sort_ids, sort_versions, Index, Version, VersionId,
+};
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::ratio::Rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -52,6 +54,21 @@ pub struct BoxRec {
     pub name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceKey {
+    pub public: [u8; 32],
+    pub sealed: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stray {
+    pub bundle: Hash,
+    pub k: u32,
+    pub m: u32,
+    pub piece: u32,
+    pub place: u64,
+}
+
 // a folder setting and when it was made: the latest wins when devices merge
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting<T> {
@@ -84,9 +101,20 @@ pub struct Catalog {
     pub seen: BTreeMap<u64, u64>,
     // chunks saves in progress use, and until when (see Client::pin)
     pub pins: BTreeMap<Hash, u64>,
+    // which save of this file the log on disk continues (see Client::save)
+    pub snapshot: u64,
+    // every device's own key, sealed under a key from the master key, so the
+    // recovery key recovers them too
+    pub device_keys: BTreeMap<u64, DeviceKey>,
+    // devices the owner retired: cleanup stops waiting for them
+    pub retired: BTreeSet<u64>,
+    // pieces an upload left where it no longer belongs, still to delete
+    pub strays: Vec<Stray>,
+    // bytes per second repair may move, 0 for no limit
+    pub repair_rate: u64,
 }
 
-const MAGIC: &[u8; 12] = b"CTYCATALOG02";
+const MAGIC: &[u8; 12] = b"CTYCATALOG03";
 
 impl Catalog {
     pub fn rules(&self) -> Vec<Rule> {
@@ -142,23 +170,7 @@ impl Catalog {
             .collect();
         w.u64(bundles.len() as u64);
         for b in &bundles {
-            w.raw(&b.id);
-            w.u64(b.len);
-            w.u8(b.state as u8);
-            w.u64(b.chunks.len() as u64);
-            for c in &b.chunks {
-                w.raw(&c.id);
-                w.u64(c.len);
-            }
-            for s in [&b.stripe, &b.old] {
-                match s {
-                    None => w.bool(false),
-                    Some(s) => {
-                        w.bool(true);
-                        w.bytes(&s.encode());
-                    }
-                }
-            }
+            put_bundle(&mut w, b);
         }
         let mut chunks: Vec<(&Hash, &ChunkLoc)> = self
             .chunks
@@ -169,10 +181,7 @@ impl Catalog {
         w.u64(chunks.len() as u64);
         for (h, l) in chunks {
             w.raw(h);
-            w.raw(&l.bundle);
-            w.u64(l.offset);
-            w.u32(l.sealed);
-            w.u32(l.plain);
+            put_loc(&mut w, l);
         }
         w.u64(self.ratios.len() as u64);
         for s in &self.ratios {
@@ -220,6 +229,27 @@ impl Catalog {
             w.raw(c);
             w.u64(*t);
         }
+        w.u64(self.snapshot);
+        w.u64(self.device_keys.len() as u64);
+        for (d, k) in &self.device_keys {
+            w.u64(*d);
+            w.raw(&k.public);
+            w.bytes(&k.sealed);
+        }
+        w.u64(self.retired.len() as u64);
+        for d in &self.retired {
+            w.u64(*d);
+        }
+        let strays: &[Stray] = if shared { &[] } else { &self.strays };
+        w.u64(strays.len() as u64);
+        for x in strays {
+            w.raw(&x.bundle);
+            w.u32(x.k);
+            w.u32(x.m);
+            w.u32(x.piece);
+            w.u64(x.place);
+        }
+        w.u64(self.repair_rate);
         w.buf
     }
 
@@ -275,53 +305,13 @@ impl Catalog {
         }
         let n = r.count(40)?;
         for _ in 0..n {
-            let id = r.hash()?;
-            let len = r.u64()?;
-            let state = match r.u8()? {
-                0 => BundleState::Open,
-                1 => BundleState::Sealed,
-                2 => BundleState::Stored,
-                _ => return Err(Error::Corrupt("bundle state")),
-            };
-            let m = r.count(40)?;
-            let mut chunks = Vec::with_capacity(m);
-            for _ in 0..m {
-                chunks.push(ChunkRef {
-                    id: r.hash()?,
-                    len: r.u64()?,
-                });
-            }
-            let mut stripes = [None, None];
-            for s in &mut stripes {
-                if r.bool()? {
-                    *s = Some(Stripe::decode(r.bytes()?)?);
-                }
-            }
-            let [stripe, old] = stripes;
-            c.bundles.insert(
-                id,
-                BundleRec {
-                    id,
-                    len,
-                    state,
-                    chunks,
-                    stripe,
-                    old,
-                },
-            );
+            let b = get_bundle(&mut r)?;
+            c.bundles.insert(b.id, b);
         }
         let n = r.count(80)?;
         for _ in 0..n {
             let id = r.hash()?;
-            c.chunks.insert(
-                id,
-                ChunkLoc {
-                    bundle: r.hash()?,
-                    offset: r.u64()?,
-                    sealed: r.u32()?,
-                    plain: r.u32()?,
-                },
-            );
+            c.chunks.insert(id, get_loc(&mut r)?);
         }
         let n = r.count(24)?;
         for _ in 0..n {
@@ -384,6 +374,29 @@ impl Catalog {
             let id = r.hash()?;
             c.pins.insert(id, r.u64()?);
         }
+        c.snapshot = r.u64()?;
+        let n = r.count(48)?;
+        for _ in 0..n {
+            let d = r.u64()?;
+            let public = r.hash()?;
+            let sealed = r.bytes()?.to_vec();
+            c.device_keys.insert(d, DeviceKey { public, sealed });
+        }
+        let n = r.count(8)?;
+        for _ in 0..n {
+            c.retired.insert(r.u64()?);
+        }
+        let n = r.count(52)?;
+        for _ in 0..n {
+            c.strays.push(Stray {
+                bundle: r.hash()?,
+                k: r.u32()?,
+                m: r.u32()?,
+                piece: r.u32()?,
+                place: r.u64()?,
+            });
+        }
+        c.repair_rate = r.u64()?;
         if !r.done() {
             return Err(Error::Corrupt("trailing bytes"));
         }
@@ -426,9 +439,14 @@ impl Catalog {
             if self.gone.contains(&loc.bundle) {
                 continue;
             }
+            // a location in a bundle marked for cleanup (repacked away) loses;
+            // otherwise two devices that stored one chunk settle on the lower bundle
+            let doomed =
+                |b: &Hash| self.condemned.contains_key(b) || other.condemned.contains_key(b);
             match self.chunks.get(id) {
-                // two devices stored the same chunk: everyone settles on the lower bundle
-                Some(mine) if mine.bundle <= loc.bundle => {}
+                Some(mine)
+                    if (doomed(&mine.bundle), mine.bundle) <= (doomed(&loc.bundle), loc.bundle) => {
+                }
                 _ => {
                     self.chunks.insert(*id, *loc);
                 }
@@ -457,6 +475,10 @@ impl Catalog {
             let e = self.seen.entry(*p).or_insert(*t);
             *e = (*e).max(*t);
         }
+        for (d, k) in &other.device_keys {
+            self.device_keys.entry(*d).or_insert_with(|| k.clone());
+        }
+        self.retired.extend(other.retired.iter().copied());
         for (c, t) in &other.pins {
             let e = self.pins.entry(*c).or_insert(*t);
             *e = (*e).max(*t);
@@ -556,4 +578,225 @@ fn get_version(r: &mut Reader) -> Result<Version, Error> {
         time: r.u64()?,
         deleted: r.bool()?,
     })
+}
+
+fn put_loc(w: &mut Writer, l: &ChunkLoc) {
+    w.raw(&l.bundle);
+    w.u64(l.offset);
+    w.u32(l.sealed);
+    w.u32(l.plain);
+}
+
+fn get_loc(r: &mut Reader) -> Result<ChunkLoc, Error> {
+    Ok(ChunkLoc {
+        bundle: r.hash()?,
+        offset: r.u64()?,
+        sealed: r.u32()?,
+        plain: r.u32()?,
+    })
+}
+
+fn put_bundle(w: &mut Writer, b: &BundleRec) {
+    w.raw(&b.id);
+    w.u64(b.len);
+    w.u8(b.state as u8);
+    w.u64(b.chunks.len() as u64);
+    for c in &b.chunks {
+        w.raw(&c.id);
+        w.u64(c.len);
+    }
+    for s in [&b.stripe, &b.old] {
+        match s {
+            None => w.bool(false),
+            Some(s) => {
+                w.bool(true);
+                w.bytes(&s.encode());
+            }
+        }
+    }
+}
+
+fn get_bundle(r: &mut Reader) -> Result<BundleRec, Error> {
+    let id = r.hash()?;
+    let len = r.u64()?;
+    let state = match r.u8()? {
+        0 => BundleState::Open,
+        1 => BundleState::Sealed,
+        2 => BundleState::Stored,
+        _ => return Err(Error::Corrupt("bundle state")),
+    };
+    let m = r.count(40)?;
+    let mut chunks = Vec::with_capacity(m);
+    for _ in 0..m {
+        chunks.push(ChunkRef {
+            id: r.hash()?,
+            len: r.u64()?,
+        });
+    }
+    let mut stripes = [None, None];
+    for s in &mut stripes {
+        if r.bool()? {
+            *s = Some(Stripe::decode(r.bytes()?)?);
+        }
+    }
+    let [stripe, old] = stripes;
+    Ok(BundleRec {
+        id,
+        len,
+        state,
+        chunks,
+        stripe,
+        old,
+    })
+}
+
+// The index log: what each save changed, appended to the file `log` so a save
+// costs its own size, not the whole catalog's. Each record carries its length
+// and a BLAKE3 checksum; a record cut short by a crash fails the check and is
+// dropped with everything after it. The log names the catalog save it
+// continues, so an old log is never replayed over a newer catalog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Version(Version),
+    Manifest(Hash, Vec<ChunkRef>),
+    Chunk(Hash, ChunkLoc),
+    Bundle(Box<BundleRec>),
+    Seq(u64),
+}
+
+pub const LOG_MAGIC: &[u8; 8] = b"CTYLOG01";
+
+pub fn log_header(snapshot: u64) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.raw(LOG_MAGIC);
+    w.u64(snapshot);
+    w.buf
+}
+
+pub fn log_record(entries: &[Entry]) -> Vec<u8> {
+    let mut p = Writer::default();
+    p.u64(entries.len() as u64);
+    for e in entries {
+        match e {
+            Entry::Version(v) => {
+                p.u8(0);
+                put_version(&mut p, v);
+            }
+            Entry::Manifest(h, refs) => {
+                p.u8(1);
+                p.raw(h);
+                p.u64(refs.len() as u64);
+                for r in refs {
+                    p.raw(&r.id);
+                    p.u64(r.len);
+                }
+            }
+            Entry::Chunk(id, l) => {
+                p.u8(2);
+                p.raw(id);
+                put_loc(&mut p, l);
+            }
+            Entry::Bundle(b) => {
+                p.u8(3);
+                put_bundle(&mut p, b);
+            }
+            Entry::Seq(n) => {
+                p.u8(4);
+                p.u64(*n);
+            }
+        }
+    }
+    let mut w = Writer::default();
+    w.u64(p.buf.len() as u64);
+    w.raw(blake3::hash(&p.buf).as_bytes());
+    w.raw(&p.buf);
+    w.buf
+}
+
+fn get_record(payload: &[u8]) -> Result<Vec<Entry>, Error> {
+    let mut r = Reader::new(payload);
+    let n = r.count(1)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        out.push(match r.u8()? {
+            0 => Entry::Version(get_version(&mut r)?),
+            1 => {
+                let h = r.hash()?;
+                let m = r.count(40)?;
+                let mut refs = Vec::with_capacity(m);
+                for _ in 0..m {
+                    refs.push(ChunkRef {
+                        id: r.hash()?,
+                        len: r.u64()?,
+                    });
+                }
+                Entry::Manifest(h, refs)
+            }
+            2 => {
+                let id = r.hash()?;
+                Entry::Chunk(id, get_loc(&mut r)?)
+            }
+            3 => Entry::Bundle(Box::new(get_bundle(&mut r)?)),
+            4 => Entry::Seq(r.u64()?),
+            _ => return Err(Error::Corrupt("log entry")),
+        });
+    }
+    Ok(out)
+}
+
+// the whole records of a log for catalog save `snapshot`, and how many bytes
+// of the file they fill; a log for another save gives nothing
+pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize) {
+    let head = log_header(snapshot);
+    if bytes.len() < head.len() || bytes[..head.len()] != head[..] {
+        return (vec![], 0);
+    }
+    let mut at = head.len();
+    let mut out = vec![];
+    while at + 40 <= bytes.len() {
+        let len = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
+        let Some(end) = usize::try_from(len)
+            .ok()
+            .and_then(|l| (at + 40).checked_add(l))
+        else {
+            break;
+        };
+        if end > bytes.len() {
+            break;
+        }
+        let payload = &bytes[at + 40..end];
+        if blake3::hash(payload).as_bytes() != &bytes[at + 8..at + 40] {
+            break;
+        }
+        match get_record(payload) {
+            Ok(r) => out.push(r),
+            Err(_) => break,
+        }
+        at = end;
+    }
+    (out, at)
+}
+
+impl Catalog {
+    pub fn apply(&mut self, e: Entry) {
+        match e {
+            Entry::Version(v) => {
+                let vs = &mut self.index.versions;
+                let at = vs.partition_point(|x| compare_version(x, &v) == std::cmp::Ordering::Less);
+                if vs.get(at) != Some(&v) {
+                    vs.insert(at, v);
+                }
+            }
+            Entry::Manifest(h, refs) => {
+                self.manifests.insert(h, refs);
+            }
+            Entry::Chunk(id, l) => {
+                self.chunks.insert(id, l);
+            }
+            Entry::Bundle(b) => {
+                self.bundles.insert(b.id, *b);
+            }
+            Entry::Seq(n) => self.seq = self.seq.max(n),
+        }
+    }
 }

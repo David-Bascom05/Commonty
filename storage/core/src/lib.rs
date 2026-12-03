@@ -6,8 +6,12 @@
 //! in `commonty-storage`, which calls these functions.
 
 #![forbid(unsafe_code)]
-// plain matches and subtractions over std helpers, so Aeneas sees simple code
+// plain matches, subtractions and hand-written impls over std helpers and
+// derives, so Aeneas sees only code it has models for (verify/SUBSET.md)
 #![allow(
+    clippy::derivable_impls,
+    clippy::manual_map,
+    clippy::redundant_pattern_matching,
     clippy::implicit_saturating_sub,
     clippy::manual_range_contains,
     clippy::manual_unwrap_or_default,
@@ -18,8 +22,10 @@ pub mod durable;
 pub mod gc;
 pub mod history;
 pub mod index;
+pub mod nearest;
 pub mod order;
 pub mod place;
 pub mod ratio;
 pub mod repair;
 pub mod spot;
+pub mod throttle;

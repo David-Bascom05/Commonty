@@ -1,10 +1,10 @@
-use crate::order::{contains_u64, count_u64, sort_u64_descending};
+use crate::order::{contains_u64, count_u64, same_bool, sort_u64_descending};
 use crate::ratio::MAX_PIECES;
 
 // One disk of one box. Ids are unique at each level: two places share a region
 // exactly when their `region` numbers are equal, and likewise for homes and
 // boxes. A place is one disk, so `id` is the disk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub id: u64,
     pub region: u64,
@@ -13,6 +13,19 @@ pub struct Place {
     pub free: u64,
     pub up: bool,
 }
+
+impl PartialEq for Place {
+    fn eq(&self, o: &Place) -> bool {
+        self.id == o.id
+            && self.region == o.region
+            && self.home == o.home
+            && self.box_id == o.box_id
+            && self.free == o.free
+            && same_bool(self.up, o.up)
+    }
+}
+
+impl Eq for Place {}
 
 pub fn find_place(places: &[Place], id: u64) -> Option<usize> {
     let mut i = 0;
@@ -132,7 +145,11 @@ pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Opti
             let used_here = contains_u64(existing, p.id) || taken > 0;
             if p.up && !used_here && has_room(p.free, taken, size) {
                 let c = crowding(&used, p, taken, size);
-                if best.is_none() || less_crowded(&c, &best_crowding) {
+                let first = match best {
+                    None => true,
+                    Some(_) => false,
+                };
+                if first || less_crowded(&c, &best_crowding) {
                     best = Some(j);
                     best_crowding = c;
                 }
