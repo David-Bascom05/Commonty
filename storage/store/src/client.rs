@@ -1696,7 +1696,7 @@ impl Client {
             }
             if eff != target {
                 let w = shortfall(eff, target);
-                if !warnings.contains(&w) {
+                if !warnings.iter().any(|x| x.contains(&w)) {
                     warnings.push(w);
                 }
             }

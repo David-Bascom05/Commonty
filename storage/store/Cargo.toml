@@ -25,3 +25,7 @@ tempfile = "3"
 [[bin]]
 name = "commonty-storage"
 path = "src/bin/commonty-storage.rs"
+
+[[bench]]
+name = "speed"
+harness = false
