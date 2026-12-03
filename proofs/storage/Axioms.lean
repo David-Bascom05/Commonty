@@ -46,3 +46,9 @@ import Storage
 #print axioms Storage.Recovery.recover_all
 #print axioms Storage.SpotCheck.pass_probability
 #print axioms Storage.SpotCheck.pass_probability_le_exp
+#print axioms Storage.PlacementRule.placeAll_perRegion_le
+#print axioms Storage.PlacementRule.placeAll_survives_regions
+#print axioms Storage.PlacementRule.placeAll_survives_all_levels
+#print axioms Storage.PlacementRule.regions_first_shares_disk
+#print axioms Storage.PlacementRule.regions_first_disk_loss
+#print axioms Storage.PlacementRule.regions_first_region_loss

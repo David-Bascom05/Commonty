@@ -1,6 +1,7 @@
 import Storage.Basic
 import Storage.ReedSolomon
 import Storage.Durability
+import Storage.PlacementRule
 import Storage.Repair
 import Storage.Migration
 import Storage.GC
