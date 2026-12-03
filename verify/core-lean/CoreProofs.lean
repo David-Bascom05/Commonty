@@ -8,3 +8,5 @@ import CoreProofs.MergeIds
 import CoreProofs.MergeVersions
 import CoreProofs.Place
 import CoreProofs.Repair
+import CoreProofs.Ratio
+import CoreProofs.Migration
