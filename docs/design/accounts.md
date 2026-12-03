@@ -82,8 +82,11 @@ about them. Git (git.md) and storage (storage.md) build on it.
   usernames, a profile, and members with roles. It owns things from every
   service (folders, repositories, albums, what comes later), not whoever made
   them.
-- Everything it owns is shared with all its members. Narrower teams inside it
-  come later.
+- Everything it owns is shared with all its members, unless it uses teams.
+- Teams are optional: smaller groups inside an organisation, each with its own
+  keys, for things not every member should see (a family's tax papers for the
+  parents only, a work team's own folders). An organisation without teams
+  shares everything with everyone.
 - Roles:
   - Owner: deletes the organisation and manages members; there may be
     several. Its storage is theirs where the organisation uses the owner's.
@@ -177,4 +180,3 @@ Nobody should be able to put an account, a box and a place together.
 
 - Joining by bringing a box.
 - Going above the storage limit.
-- Teams inside an organisation.
