@@ -525,6 +525,8 @@ export class Storage {
     if (!good) return [null, null, text(403, 'not signed by that key')];
     const msg = JSON.parse(message);
     if (!fresh(msg.at) || typeof msg.nonce !== 'string' || msg.nonce.length > 64) return [null, null, text(403, 'stale')];
+    // only the owner and the fleet's boxes get a row: a stranger writes nothing
+    if (key !== this.env.OWNER && !(await this.knows(key))) return [null, null, text(403, 'not a key this service knows')];
     // Each key's messages only move forward, and survive the object being
     // evicted: kept is the newest second taken and the nonces taken in it.
     // One row per key, written with each message the key sends.
@@ -537,8 +539,17 @@ export class Storage {
     return [msg, key, null];
   }
 
-  // LocalArbiter::claim: refused if a newer rebuild was committed than the
-  // claimant has seen, or another box holds an unexpired lease
+  async knows(key) {
+    return Object.hasOwn(boxes(this.env), key);
+  }
+
+  // rows for messages that are stale anyway
+  async forgetOld() {
+    for (const [k, v] of await this.storage.list({ prefix: 'hw:' })) {
+      if (now() - v.at > SKEW) await this.storage.delete(k);
+    }
+  }
+
   // LocalArbiter::claim: refused if a newer rebuild was committed than the
   // claimant has seen, or another box holds an unexpired lease. The target is
   // bound here, and is never the claimant's own place.
@@ -752,6 +763,7 @@ export class Storage {
   }
 
   async alarm() {
+    await this.forgetOld();
     await this.checkRound(CHECKS);
     await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
   }

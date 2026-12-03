@@ -411,3 +411,18 @@ test('a box serving a record must prove each piece it answers for, and at least 
   const [, results] = await call(owner, 'check', { count: 3 });
   assert.ok(results.length && results.every((r) => !r.ok && r.why.includes('none of its pieces')), JSON.stringify(results));
 });
+
+test('a stranger\'s signed messages write nothing, and old rows go', async () => {
+  const { env, call } = service();
+  const store = env.STORAGE.get('fleet');
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal((await call(key(seed(100 + i)), 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
+    assert.equal((await call(key(seed(110 + i)), 'status'))[0], 403);
+  }
+  assert.equal(store.kept.size, 0, [...store.kept.keys()].join(' '));
+  assert.equal((await call(owner, 'status'))[0], 200);
+  assert.equal(store.kept.has(`hw:${owner.pub}`), true);
+  later(200);
+  await store.ring();
+  assert.equal(store.kept.has(`hw:${owner.pub}`), false);
+});
