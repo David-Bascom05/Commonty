@@ -24,6 +24,7 @@
           };
           commonty.secretsFile = secrets;
           commonty.unlock.pcrBank = facts.pcrBank or "sha256";
+          commonty.update.timeZone = facts.timeZone or "UTC";
         }
       ]
       ++ modules;

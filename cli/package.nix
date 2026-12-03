@@ -4,9 +4,14 @@
   makeWrapper,
   age,
   curl,
+  gh,
   git,
+  iproute2,
+  libisoburn,
   nixos-anywhere,
   openssh,
+  util-linux,
+  zstd,
   # what a box carries: the agent alone, without the admin's tools
   agentOnly ? false,
 }:
@@ -32,9 +37,14 @@ rustPlatform.buildRustPackage {
       lib.makeBinPath [
         age
         curl
+        gh
         git
+        iproute2
+        libisoburn
         nixos-anywhere
         openssh
+        util-linux
+        zstd
       ]
     }
   '';

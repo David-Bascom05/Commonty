@@ -16,8 +16,8 @@ const UNREACHED_LIMIT: u32 = 2;
 #[derive(Serialize, Deserialize, Default, Debug)]
 #[serde(default)]
 pub struct State {
-    /// the release this box keeps
-    pub counter: u64,
+    /// the release this box keeps: none until it has kept one
+    pub counter: Option<u64>,
     pub trial: Option<Trial>,
     /// releases never to be tried again
     pub failed: Vec<u64>,
@@ -66,7 +66,7 @@ impl State {
     }
 
     pub fn plan(&self, counter: u64) -> Plan {
-        if counter <= self.counter {
+        if self.counter.is_some_and(|kept| counter <= kept) {
             Plan::Old
         } else if self.failed.contains(&counter) {
             Plan::Failed
@@ -76,7 +76,7 @@ impl State {
     }
 
     pub fn kept(&mut self, trial: &Trial) {
-        self.counter = trial.counter;
+        self.counter = Some(trial.counter);
         self.trial = None;
         self.unreached.clear();
     }
@@ -166,6 +166,9 @@ mod tests {
     #[test]
     fn never_older_and_never_a_failed_one_again() {
         let mut s = State::default();
+        assert_eq!(s.plan(0), Plan::Try);
+        s.kept(&trial(0, false));
+        assert_eq!(s.plan(0), Plan::Old);
         s.kept(&trial(3, false));
         assert_eq!(s.plan(3), Plan::Old);
         assert_eq!(s.plan(2), Plan::Old);

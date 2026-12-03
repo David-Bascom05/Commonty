@@ -24,7 +24,11 @@ import ./installed.nix {
       "http://192.168.1.250:81"
       "http://192.168.1.250"
     ];
-    releaseCaches = [ "http://192.168.1.250:5000" ];
+    releaseCaches = [
+      # releases published as flat files, and an ordinary cache
+      "http://192.168.1.250"
+      "http://192.168.1.250:5000"
+    ];
     releaseKeys = [
       keys.snakeOilEd25519PublicKey
       keys.snakeOilPublicKey

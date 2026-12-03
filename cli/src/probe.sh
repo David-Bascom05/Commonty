@@ -57,4 +57,6 @@ for b in /sys/block/*; do
   if lsblk -nro MOUNTPOINTS "/dev/$name" | grep -q .; then used=1; fi
   model=$(lsblk -dnro MODEL "/dev/$name" | head -n1)
   echo "disk $id $(($(cat "$b/size") * 512)) $used $model"
+  holds=$(lsblk -nro FSTYPE "/dev/$name" | sort -u | tr '\n' ' ' | sed 's/^ *//')
+  if [ -n "$holds" ]; then echo "holds $id $holds"; fi
 done

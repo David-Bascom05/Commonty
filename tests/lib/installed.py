@@ -3,7 +3,10 @@ import json
 import shlex
 import shutil
 
-INSTALL = "commonty install box root@installer -i /etc/admin-key --repo /tmp/fleet"
+INSTALL = (
+    "commonty install box root@installer -i /etc/admin-key --repo /tmp/fleet "
+    "--only-install"
+)
 SYSTEM = "/dev/disk/by-id/virtio-system"
 DATA = "/dev/disk/by-id/virtio-data"
 
@@ -40,6 +43,11 @@ def install(laptop, installer):
 def move_to(installer, box):
     """the same machine, restarted without the installer: its disks and TPM"""
     installer.shutdown()
+    carry(installer, box)
+
+
+def carry(installer, box):
+    """what a machine that is off keeps"""
     for name in ["empty0.qcow2", "empty1.qcow2"]:
         shutil.copy(installer.state_dir / name, box.state_dir / name)
     shutil.copytree(

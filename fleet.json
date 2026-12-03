@@ -13,6 +13,6 @@
   ],
   "recoveryRecipient": "age1y6fydvz3g4gs8d3k5c3nms94vejpvkfzeyg2k3lxmppnr0y75s5s59rj5l",
   "unlockUrl": "https://commonty-os-unlock.davidsprojects7.workers.dev",
-  "releaseSources": [],
-  "releaseCaches": []
+  "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases/latest/download"],
+  "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases/latest/download", "https://cache.nixos.org"]
 }

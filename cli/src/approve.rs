@@ -134,7 +134,7 @@ pub fn approve(args: &Approve) -> Result<()> {
         check_shape(&p.rev, &p.boxes)?;
     }
     let release = Release {
-        counter: previous.as_ref().map_or(1, |p| p.counter + 1),
+        counter: previous.as_ref().map_or(0, |p| p.counter + 1),
         rev: build.rev.clone(),
         created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         boxes: build.boxes.clone(),

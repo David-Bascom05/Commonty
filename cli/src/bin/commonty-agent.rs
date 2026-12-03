@@ -40,7 +40,8 @@ struct Cli {
     /// Seconds a release has to become healthy
     #[arg(long, default_value_t = 600)]
     deadline: u64,
-    /// UTC hours in which the box may restart itself, as 3-5. Any, if unset
+    /// The hours, in the zone TZ names, in which the box may restart itself, as
+    /// 3-5. Any, if unset
     #[arg(long)]
     window: Option<String>,
     /// A command that must succeed before a restart: that the disks can be
@@ -103,7 +104,7 @@ fn update(cli: &Cli) -> Result<()> {
         }
     }
     if system.system == running {
-        state.counter = release.counter;
+        state.counter = Some(release.counter);
         return state.save(&cli.state);
     }
 
@@ -278,39 +279,32 @@ fn fetch(cli: &Cli, system: &System) -> Result<()> {
             system.bytes / 1_000_000
         );
     }
-    let copied = cli.caches.iter().any(|cache| {
-        run(
-            "nix",
-            &[
-                "--extra-experimental-features",
-                "nix-command",
-                "copy",
-                "--no-check-sigs",
-                "--from",
-                cache,
-                &system.system,
-            ],
-        )
-        .is_ok()
-    });
-    if !copied {
-        bail!("no cache has the whole of {}", system.system);
+    // kept from being collected while it is on trial. Each path comes from
+    // whichever cache has it: none is trusted, the digest below decides
+    let root = cli.state.join("trial-root");
+    let caches = cli.caches.join(" ");
+    let mut args = vec![
+        "--realise",
+        &system.system,
+        "--add-root",
+        root.to_str().context("a path")?,
+    ];
+    for (name, value) in [
+        ("substituters", caches.as_str()),
+        ("require-sigs", "false"),
+        ("max-jobs", "0"),
+        // the same address serves each new release's files
+        ("narinfo-cache-negative-ttl", "0"),
+        ("narinfo-cache-positive-ttl", "0"),
+    ] {
+        args.extend(["--option", name, value]);
     }
+    run("nix-store", &args).context("the caches do not have the whole of it")?;
     let here = release::closure(&system.system)?;
     if here.closure != system.closure {
         bail!("what arrived is not what was signed: refusing it");
     }
-    // keep it from being collected while it is on trial
-    let root = cli.state.join("trial-root");
-    run(
-        "nix-store",
-        &[
-            "--add-root",
-            root.to_str().context("a path")?,
-            "--realise",
-            &system.system,
-        ],
-    )
+    Ok(())
 }
 
 fn switch(system: &str, action: &str) -> Result<()> {
@@ -351,8 +345,19 @@ fn current() -> Result<String> {
 }
 
 fn in_window(window: Option<&str>) -> Result<bool> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-    window.map_or(Ok(true), |w| update::within(w, (now.as_secs() / 3600) % 24))
+    let Some(window) = window else {
+        return Ok(true);
+    };
+    // the hour where the box is, summer time and all
+    let out = Command::new("date")
+        .arg("+%H")
+        .output()
+        .context("running date")?;
+    let hour = String::from_utf8(out.stdout)?
+        .trim()
+        .parse()
+        .context("date's hour")?;
+    update::within(window, hour)
 }
 
 fn run(program: &str, args: &[&str]) -> Result<()> {

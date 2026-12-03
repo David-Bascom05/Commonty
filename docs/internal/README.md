@@ -2,9 +2,10 @@
 
 - `nix/`: the OS. `os.nix` imports its parts from `modules/`; `box.nix` makes one
   box from the fleet's settings and the box's facts file.
-- `cli/`: `commonty`, which the admin runs (`probe`, `install`, `enrol`,
-  `recover`, `secrets`, `manifest`, `approve`), and `commonty-agent`, which takes
-  releases on a box. `commonty unlock` runs the unlock service.
+- `cli/`: `commonty`, which the admin runs (`stick`, `probe`, `install`,
+  `finish`, `enrol`, `recover`, `secrets`, `manifest`, `approve`), and
+  `commonty-agent`, which takes releases on a box. `commonty unlock` runs the
+  unlock service.
 - `workers/unlock/`: the unlock service, one file on Cloudflare with no
   libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
 - `fleet.json`: the fleet's public keys and where its services are.
@@ -27,6 +28,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `worker`           | The unlock service, with real SSH signatures  |
 | `releases-switch`  | Signed releases, and undoing bad ones         |
 | `releases-restart` | The same, where a restart is needed           |
+| `whole`            | One command, from a stick to a proven box     |
 | `sha1`             | A box on a TPM with only SHA-1                |
 | `scripts`          | The shell scripts lint                        |
 | `arm`              | An ARM box evaluates                          |

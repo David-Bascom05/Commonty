@@ -18,14 +18,15 @@ def publish(name, key="/etc/admin-key", change=None):
         laptop.succeed(
             f"echo {shlex.quote(json.dumps(build))} > /tmp/build-{builder}.json"
         )
-    previous = "--previous /tmp/release/release.json" if published["counter"] else ""
+    number = published["counter"]
+    previous = "--previous /tmp/release/release.json" if number else ""
     laptop.succeed(
         "commonty approve --build /tmp/build-a.json --build /tmp/build-b.json "
         f"{previous} --out /tmp/release --key {key} --yes --repo /tmp/fleet"
     )
     published["counter"] += 1
     put()
-    return published["counter"]
+    return number
 
 
 def put():

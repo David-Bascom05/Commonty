@@ -33,13 +33,13 @@ pub enum Unlock {
 pub struct Signed {
     /// The signing key: a key file, or the public half of one an agent holds
     #[arg(long)]
-    key: PathBuf,
+    pub key: PathBuf,
     /// The checkout of the fleet's repository
     #[arg(long, default_value = ".")]
-    repo: PathBuf,
+    pub repo: PathBuf,
     /// The service. fleet.json's unlockUrl if unset
     #[arg(long)]
-    url: Option<String>,
+    pub url: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -82,12 +82,7 @@ fn fleet(repo: &Path) -> Result<Fleet> {
 
 pub fn run(command: &Unlock) -> Result<()> {
     match command {
-        Unlock::Publish(args) => {
-            let boxes = boxes(&args.repo)?;
-            let answer = send(args, "boxes", json!({ "boxes": boxes }))?;
-            println!("the service keeps {answer}");
-            Ok(())
-        }
+        Unlock::Publish(args) => publish(args),
         Unlock::Status(args) => {
             let answer = send(args, "admin", json!({ "action": "status" }))?;
             print!("{}", table(&answer, now()?)?);
@@ -98,6 +93,13 @@ pub fn run(command: &Unlock) -> Result<()> {
         Unlock::Found(args) => order(args, "found"),
         Unlock::Deploy(args) => deploy(args),
     }
+}
+
+pub fn publish(args: &Signed) -> Result<()> {
+    let boxes = boxes(&args.repo)?;
+    let answer = send(args, "boxes", json!({ "boxes": boxes }))?;
+    println!("the service keeps {answer}");
+    Ok(())
 }
 
 fn order(args: &OneBox, action: &str) -> Result<()> {

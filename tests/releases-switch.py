@@ -59,3 +59,44 @@ for name, why in [
         assert update() == 0
         said(f"release {n} failed here before")
 
+
+def public_already(system):
+    """a stand-in for the public cache, which has everything in `system`"""
+    worker.succeed(
+        "mkdir -p /srv/release/upstream",
+        f"for p in $(nix-store -qR {system}); do "
+        'echo "NarHash: $(nix-store -q --hash $p)" '
+        "> /srv/release/upstream/$(basename $p | cut -c1-32).narinfo; done",
+    )
+
+
+with subtest("a release made by `commonty release`, as flat files, is fetched and kept"):
+    assert update() == 0 and running() == RELEASES["good"]
+    public_already(RELEASES["good"])
+    fleet = {
+        "releaseSources": ["http://127.0.0.1"],
+        "releaseCaches": ["http://127.0.0.1", "http://127.0.0.1/upstream"],
+        "releaseKeys": [str(nix["adminPublicKey"])],
+    }
+    worker.succeed(
+        f"install -m 600 {nix['adminKey']} /tmp/admin-key",
+        "mkdir -p /tmp/fleet && cd /tmp/fleet && git init -q",
+        f"echo {shlex.quote(json.dumps(fleet))} > /tmp/fleet/fleet.json",
+        "cd /tmp/fleet && git add fleet.json "
+        "&& git -c user.name=t -c user.email=t@invalid commit -qm fleet",
+    )
+    worker.succeed(
+        "commonty release --repo /tmp/fleet --key /tmp/admin-key --yes --no-upload "
+        f"--out /tmp/flat --store-path box={RELEASES['flat']} >&2",
+        timeout=300,
+    )
+    files = worker.succeed("ls /tmp/flat").split()
+    # only what is not public already, and nothing in a folder
+    packed = [f for f in files if f.endswith(".narinfo")]
+    assert 0 < len(packed) < 60, files
+    worker.succeed("cp /tmp/flat/* /srv/release/")
+    # the ordinary cache is gone: the flat files are all there is
+    worker.succeed("systemctl stop nix-serve.service nix-serve.socket || systemctl stop nix-serve.service")
+    assert update() == 0, box.succeed("journalctl -u commonty-update -o cat | tail -20")
+    assert running() == RELEASES["flat"], running()
+    assert state()["counter"] == published["counter"], state()

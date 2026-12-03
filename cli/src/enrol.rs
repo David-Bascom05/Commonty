@@ -50,6 +50,11 @@ exit 1
 ";
 
 pub fn run(args: &Enrol) -> Result<()> {
+    run_then(args, || Ok(()))
+}
+
+/// `publish` runs once the box's key is written, to give it to the service
+pub fn run_then(args: &Enrol, publish: impl FnOnce() -> Result<()>) -> Result<()> {
     check_name(&args.name)?;
     args.target.pin()?;
     let answer = args
@@ -72,6 +77,7 @@ pub fn run(args: &Enrol) -> Result<()> {
         "give the unlock service this key for {}:\n{key}\nwaiting for the box to enrol",
         args.name
     );
+    publish()?;
     let copy = args
         .target
         .script(FINISH)

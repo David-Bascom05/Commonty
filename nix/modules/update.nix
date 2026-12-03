@@ -49,7 +49,12 @@ in
     window = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = "3-5";
-      description = "The UTC hours in which the box restarts itself for a release. null: any hour.";
+      description = "The hours, where the box is, in which it restarts itself for a release. null: any hour.";
+    };
+    timeZone = lib.mkOption {
+      type = lib.types.str;
+      default = "UTC";
+      description = "Where the box is: only the restart window goes by it. Clocks and logs stay UTC.";
     };
     deadline = lib.mkOption {
       type = lib.types.ints.positive;
@@ -102,6 +107,10 @@ in
 
     systemd.services.commonty-update = {
       description = "Look for a newer release and try it";
+      environment = {
+        TZ = cfg.timeZone;
+        TZDIR = "${pkgs.tzdata}/share/zoneinfo";
+      };
       wants = [ "network-online.target" ];
       after = [
         "network-online.target"

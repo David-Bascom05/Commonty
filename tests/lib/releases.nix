@@ -22,6 +22,7 @@ let
 
   releases = {
     good = release "good" { };
+    flat = release "flat" { };
     broken = release "broken" broken;
     bad-service = release "bad-service" {
       systemd.services.some-service = {
@@ -66,7 +67,10 @@ in
     worker = {
       imports = [ installed.nodes.worker ];
       # also where releases are published, and a builder
-      environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.commonty ];
+      environment.systemPackages = [
+        self.packages.${pkgs.stdenv.hostPlatform.system}.commonty
+        pkgs.git
+      ];
       services.nginx = {
         enable = true;
         virtualHosts.releases = {
@@ -86,6 +90,8 @@ in
     # as text, so the script's type check sees one map of names to systems
     releases = builtins.toJSON releases;
     spareKey = "${keys.snakeOilPrivateKey}";
+    adminKey = "${keys.snakeOilEd25519PrivateKey}";
     sparePublicKey = keys.snakeOilPublicKey;
+    adminPublicKey = keys.snakeOilEd25519PublicKey;
   };
 }

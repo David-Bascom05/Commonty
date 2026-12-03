@@ -1,9 +1,14 @@
 mod approve;
 mod enrol;
+mod finish;
 mod install;
+mod lan;
 mod machine;
+mod publish;
 mod secrets;
 mod ssh;
+mod stick;
+mod ticket;
 mod unlock;
 
 use clap::{Parser, Subcommand};
@@ -20,10 +25,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write the installer to a USB stick, with a ticket the install knows
+    Stick(stick::Stick),
     /// Say whether a machine booted from the installer can be a box
     Probe(ssh::Target),
-    /// Erase the named disks of that machine and install a box on them
+    /// Erase a new machine's disk and make it a box: find it, install, enrol,
+    /// restart to prove it, and commit its files
     Install(install::Install),
+    /// Carry on from an install that was interrupted after installing
+    Finish(finish::Finish),
     /// After a new box's first boot: fetch its key for the unlock service, and
     /// its new recovery copy
     Enrol(enrol::Enrol),
@@ -35,6 +45,8 @@ enum Command {
     /// Run the unlock service: its boxes, approvals and deployment
     #[command(subcommand)]
     Unlock(unlock::Unlock),
+    /// Build every box from this commit, sign the release and publish it
+    Release(publish::Publish),
     /// Say what was built, for the admin to compare and sign
     Manifest(approve::Manifest),
     /// Check that the builds agree, show what changed, and sign a release
@@ -43,6 +55,9 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
+        Command::Release(args) => publish::run(&args),
+        Command::Stick(args) => stick::run(&args),
+        Command::Finish(args) => finish::run(&args),
         Command::Probe(target) => {
             let machine = machine::probe(&target)?;
             print!("{}", machine.report());

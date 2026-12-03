@@ -107,6 +107,11 @@ in
   secrets = vm "secrets" { };
   install = vm "install" { helpers = [ ./lib/installed.py ]; };
   inherit enrolled;
+  # one command, from a booted stick to a proven box
+  whole = vm "whole" {
+    helpers = [ ./lib/installed.py ];
+    timeout = 900;
+  };
   # enrolled and restarted on a TPM with only the older measurements
   sha1 = vm "sha1" {
     helpers = [ ./lib/installed.py ];

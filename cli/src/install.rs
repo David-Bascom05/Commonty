@@ -1,5 +1,6 @@
 use crate::machine::{self, Machine};
 use crate::ssh::Target;
+use crate::{finish, lan, ticket};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -7,15 +8,28 @@ use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[derive(clap::Args)]
 pub struct Install {
     /// The box's name, which is also its host name
     pub name: String,
-    #[command(flatten)]
-    pub target: Target,
-    /// A disk for the system pool, as `probe` names it. Repeat for matching disks
-    #[arg(long = "system-disk", required = true)]
+    /// user@address of a machine booted from the installer. Left out, the
+    /// network is searched for one booted from a stick written here
+    #[arg(requires = "fingerprint")]
+    pub host: Option<String>,
+    /// The machine's host key fingerprint, as its screen shows it (SHA256:...)
+    #[arg(long, requires = "host")]
+    pub fingerprint: Option<String>,
+    /// The admin's key: to log in with, and to sign to the unlock service
+    #[arg(short = 'i', long)]
+    pub identity: Option<String>,
+    /// Where to keep the installer's host key once it is trusted
+    #[arg(long, default_value = ".commonty-known-hosts")]
+    pub known_hosts: String,
+    /// A disk for the system pool, as `probe` names it. Repeat for matching
+    /// disks. Left out, the machine must have exactly one that could be it
+    #[arg(long = "system-disk")]
     pub system: Vec<String>,
     /// A disk for a separate data pool
     #[arg(long = "data-disk")]
@@ -23,15 +37,69 @@ pub struct Install {
     /// The checkout of the fleet's repository
     #[arg(long, default_value = ".")]
     pub repo: PathBuf,
+    /// Where the box will be, as America/New_York: it restarts for updates at
+    /// night there. This machine's own time zone if unset
+    #[arg(long)]
+    pub time_zone: Option<String>,
+    /// The unlock service. fleet.json's unlockUrl if unset
+    #[arg(long)]
+    pub url: Option<String>,
     /// Do not ask before erasing
     #[arg(long)]
     pub yes: bool,
+    /// Stop once installed: no restart, enrolling or commit
+    #[arg(long)]
+    pub only_install: bool,
     /// A test machine: allow it to be under the minimum sizes
     #[arg(long)]
     pub test_machine: bool,
     /// Install these instead of building: the partitioning script and the system
     #[arg(long, num_args = 2, value_names = ["DISKO", "SYSTEM"])]
     pub store_paths: Option<Vec<String>>,
+}
+
+/// How long to look for an installer, before giving up
+const LOOK: Duration = Duration::from_secs(30 * 60);
+
+fn target(args: &Install, work: &Scratch) -> Result<Target> {
+    if let (Some(host), Some(fingerprint)) = (&args.host, &args.fingerprint) {
+        return Ok(Target {
+            host: host.clone(),
+            identity: args.identity.clone(),
+            fingerprint: fingerprint.clone(),
+            known_hosts: args.known_hosts.clone(),
+        });
+    }
+    let tickets = ticket::good()?;
+    if tickets.is_empty() {
+        bail!("write a stick first (`commonty stick`), or give the machine's address and --fingerprint");
+    }
+    println!("looking for the new machine: boot it from the stick, with a network cable in");
+    let began = Instant::now();
+    loop {
+        let found = lan::installers(&tickets, args.identity.as_deref(), &work.0.join("looking"))?;
+        match found.as_slice() {
+            [] if began.elapsed() < LOOK => std::thread::sleep(Duration::from_secs(5)),
+            [] => bail!("no machine booted from a stick of ours was found"),
+            [(address, fingerprint)] => {
+                println!("found it at {address}");
+                return Ok(Target {
+                    host: format!("root@{address}"),
+                    identity: args.identity.clone(),
+                    fingerprint: fingerprint.clone(),
+                    known_hosts: args.known_hosts.clone(),
+                });
+            }
+            more => bail!(
+                "{} machines are booted from sticks of ours: name one, with its --fingerprint ({})",
+                more.len(),
+                more.iter()
+                    .map(|(a, f)| format!("{a} {f}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
 }
 
 /// boxes/<name>.json, which nix/box.nix reads
@@ -45,6 +113,42 @@ pub struct Facts {
     /// which of the TPM's boot measurements the disk key is tied to
     #[serde(default = "sha256")]
     pub pcr_bank: String,
+    /// where the box is, for the hours it may restart in
+    #[serde(default = "utc")]
+    pub time_zone: String,
+}
+
+fn utc() -> String {
+    "UTC".into()
+}
+
+/// A zone this machine's own table has, so a slip is not silently UTC
+fn check_zone(zone: &str) -> Result<()> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_+-/".contains(c);
+    if zone.is_empty() || zone.starts_with('/') || !zone.chars().all(plain) {
+        bail!("{zone:?} is not a time zone");
+    }
+    let table = Path::new("/usr/share/zoneinfo");
+    let table = if table.is_dir() {
+        table
+    } else {
+        Path::new("/etc/zoneinfo")
+    };
+    if table.is_dir() && !table.join(zone).is_file() {
+        bail!("there is no time zone {zone}");
+    }
+    Ok(())
+}
+
+fn here() -> String {
+    Command::new("timedatectl")
+        .args(["show", "--property=Timezone", "--value"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|z| !z.is_empty())
+        .unwrap_or_else(utc)
 }
 
 fn sha256() -> String {
@@ -59,24 +163,35 @@ pub struct Disks {
 
 pub fn run(args: &Install) -> Result<()> {
     check_name(&args.name)?;
-    let machine = machine::probe(&args.target)?;
+    let identity = match (&args.identity, args.only_install) {
+        (Some(identity), _) => identity.clone(),
+        (None, true) => String::new(),
+        (None, false) => bail!("name your key with -i: it signs the box to the unlock service"),
+    };
+    let work = Scratch::new()?;
+    let target = target(args, &work)?;
+    let machine = machine::probe(&target)?;
     let mut problems = machine.problems(args.test_machine);
-    problems.extend(machine.disk_problems(&args.system, &args.data, args.test_machine));
+    let system = if args.system.is_empty() && problems.is_empty() {
+        vec![machine.only_system_disk(args.test_machine)?]
+    } else {
+        args.system.clone()
+    };
+    problems.extend(machine.disk_problems(&system, &args.data, args.test_machine));
     if !problems.is_empty() {
         bail!("nothing was erased:\n  {}", problems.join("\n  "));
     }
     if machine.pcr_bank() == Some("sha1") {
         println!("note: {}", machine::OLD_BANK);
     }
-    confirm(args, &machine)?;
+    confirm(args, &target, &system, &machine)?;
 
-    let facts = write_facts(args, &machine)?;
+    let facts = write_facts(args, &system, &machine)?;
     let (disko, system) = match &args.store_paths {
         Some(paths) => (paths[0].clone(), paths[1].clone()),
         None => build(&args.repo, &args.name)?,
     };
 
-    let work = Scratch::new()?;
     let mut command = Command::new("nixos-anywhere");
     command.args([
         "--phases",
@@ -85,10 +200,10 @@ pub fn run(args: &Install) -> Result<()> {
         &disko,
         &system,
     ]);
-    for option in args.target.options() {
+    for option in target.options() {
         command.args(["--ssh-option", &option]);
     }
-    if let Some(identity) = &args.target.identity {
+    if let Some(identity) = &target.identity {
         command.args(["-i", identity]);
     }
     for pool in pools(&facts) {
@@ -98,7 +213,7 @@ pub fn run(args: &Install) -> Result<()> {
             .arg(format!("/run/commonty/{pool}.key"))
             .arg(key);
     }
-    command.arg(&args.target.host);
+    command.arg(&target.host);
     // nothing to type from here on, and with a terminal on its input it would
     // take that terminal over
     command.stdin(std::process::Stdio::null());
@@ -107,20 +222,63 @@ pub fn run(args: &Install) -> Result<()> {
         bail!("the install failed ({status}); it is safe to run again");
     }
     // the pools leave the installer's throwaway keys for the box's own
-    args.target
-        .script("set -e\nnixos-enter --root /mnt -c commonty-install-key >&2\n")?;
-    keep_recovery_copy(args)?;
+    target.script("set -e\nnixos-enter --root /mnt -c commonty-install-key >&2\n")?;
+    keep_recovery_copy(args, &target)?;
+    keep_host_key(args, &target)?;
+    let boots = target.script(BOOT_FROM_DISK);
     // an exported pool imports at the next boot without being forced
-    args.target
-        .script("set -e\nsync\numount -R /mnt\nzpool export -a\n")?;
+    target.script("set -e\nsync\numount -R /mnt\nzpool export -a\n")?;
     println!("{} is installed", args.name);
+    if args.only_install {
+        return Ok(());
+    }
+    match boots {
+        Ok(_) => println!("restarting into it: the stick can stay in"),
+        Err(_) => println!("restarting: take the stick out when the screen goes dark"),
+    }
+    target.script("nohup sh -c 'sleep 3; systemctl reboot' >/dev/null 2>&1 </dev/null &\n")?;
+    finish::run(&finish::Finish {
+        name: args.name.clone(),
+        identity,
+        repo: args.repo.clone(),
+        url: args.url.clone(),
+    })
+}
+
+/// Make the firmware start the disk just installed, before anything else
+const BOOT_FROM_DISK: &str = r#"set -eu
+esp=$(readlink -f "$(findmnt -no SOURCE /mnt/boot)")
+disk=/dev/$(lsblk -dno PKNAME "$esp")
+part=$(cat "/sys/class/block/$(basename "$esp")/partition")
+loader='\EFI\BOOT\BOOTX64.EFI'
+if [ "$(uname -m)" = aarch64 ]; then loader='\EFI\BOOT\BOOTAA64.EFI'; fi
+ours() { efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\{0,1\} Commonty.*/\1/p'; }
+for old in $(ours); do efibootmgr -q -b "$old" -B; done
+efibootmgr -q --create --disk "$disk" --part "$part" --label Commonty --loader "$loader"
+efibootmgr -q --bootnext "$(ours | head -n1)"
+"#;
+
+/// The box's own SSH key, made on it now rather than at its first boot, so its
+/// public half comes back over the connection already trusted
+fn keep_host_key(args: &Install, target: &Target) -> Result<()> {
+    let public = target.script(
+        "set -e\nk=/mnt/etc/ssh/ssh_host_ed25519_key\nmkdir -p /mnt/etc/ssh\n\
+         [ -e $k ] || ssh-keygen -q -t ed25519 -N '' -C '' -f $k\ncat $k.pub\n",
+    )?;
+    let key = lan::key_of(&public).context("the box made no host key")?;
+    let path = args
+        .repo
+        .join("boxes")
+        .join(format!("{}.hostkey", args.name));
+    fs::write(&path, key + "\n")?;
+    println!("wrote {}", path.display());
     Ok(())
 }
 
 /// The box's disk key, encrypted to the recovery key, kept in the repository
 /// too: a damaged boot partition then loses nothing
-fn keep_recovery_copy(args: &Install) -> Result<()> {
-    let copy = args.target.script(
+fn keep_recovery_copy(args: &Install, target: &Target) -> Result<()> {
+    let copy = target.script(
         "set -e\nf=/mnt/boot/commonty/unlock/recovery.age\nif [ -e $f ]; then base64 -w0 $f; fi\n",
     )?;
     if !copy.is_empty() {
@@ -143,18 +301,27 @@ pub fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn confirm(args: &Install, machine: &Machine) -> Result<()> {
+fn confirm(args: &Install, target: &Target, system: &[String], machine: &Machine) -> Result<()> {
     println!(
         "Everything on these disks of {} will be erased:",
-        args.target.address()
+        target.address()
     );
-    for id in args.system.iter().chain(&args.data) {
+    for id in system.iter().chain(&args.data) {
         let disk = machine
             .disks
             .iter()
             .find(|d| &d.id == id)
             .context("disk gone")?;
-        println!("  {id}  {} GB  {}", disk.bytes / 1_000_000_000, disk.model);
+        let holds = if disk.holds.is_empty() {
+            "no filesystem found".to_string()
+        } else {
+            format!("holds {}", disk.holds)
+        };
+        println!(
+            "  {id}  {} GB  {}  ({holds})",
+            disk.bytes / 1_000_000_000,
+            disk.model
+        );
     }
     if args.yes {
         return Ok(());
@@ -169,23 +336,34 @@ fn confirm(args: &Install, machine: &Machine) -> Result<()> {
     Ok(())
 }
 
-fn write_facts(args: &Install, machine: &Machine) -> Result<Facts> {
+fn write_facts(args: &Install, system: &[String], machine: &Machine) -> Result<Facts> {
     let path = args.repo.join("boxes").join(format!("{}.json", args.name));
-    // a box installed again keeps its id
-    let host_id = match fs::read_to_string(&path) {
-        Ok(old) => serde_json::from_str::<Facts>(&old)?.host_id,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => hex(&random::<4>()?),
+    let old: Option<Facts> = match fs::read_to_string(&path) {
+        Ok(old) => Some(serde_json::from_str(&old)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
+    // a box installed again keeps its id, and its time zone unless told
+    let host_id = match &old {
+        Some(old) => old.host_id.clone(),
+        None => hex(&random::<4>()?),
+    };
+    let time_zone = args
+        .time_zone
+        .clone()
+        .or_else(|| old.map(|o| o.time_zone))
+        .unwrap_or_else(here);
+    check_zone(&time_zone)?;
     let facts = Facts {
         system: format!("{}-linux", machine.arch),
         host_id,
         disks: Disks {
-            system: args.system.clone(),
+            system: system.to_vec(),
             data: args.data.clone(),
         },
         initrd_modules: machine.modules.iter().cloned().collect(),
         pcr_bank: machine.pcr_bank().context("no boot measurements")?.into(),
+        time_zone,
     };
     fs::create_dir_all(path.parent().context("no parent")?)?;
     fs::write(&path, serde_json::to_string_pretty(&facts)? + "\n")?;
@@ -209,6 +387,7 @@ fn build(repo: &Path, name: &str) -> Result<(String, String)> {
             repo.display()
         );
         let built = Command::new("nix")
+            .args(["--extra-experimental-features", "nix-command flakes"])
             .args(["build", "--no-link", "--print-out-paths", &attr])
             .stderr(std::process::Stdio::inherit())
             .output()
@@ -241,10 +420,10 @@ fn hex(bytes: &[u8]) -> String {
 
 /// A directory of this run's own, in memory where there is one, holding keys
 /// only while the install runs
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
@@ -275,6 +454,14 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_is_a_name_not_a_path() {
+        assert!(check_zone("UTC").is_ok());
+        for bad in ["", "/etc/passwd", "../../etc/passwd", "America/New York"] {
+            assert!(check_zone(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn names() {

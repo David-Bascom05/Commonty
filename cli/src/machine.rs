@@ -15,6 +15,8 @@ pub struct Disk {
     /// mounted somewhere: the installer's own stick, usually
     pub in_use: bool,
     pub model: String,
+    /// the kinds of filesystem found on it
+    pub holds: String,
 }
 
 #[derive(Debug, Default)]
@@ -62,7 +64,14 @@ pub fn parse(text: &str) -> Result<Machine> {
                     bytes: next()?.parse().context("disk size")?,
                     in_use: next()? == "1",
                     model: parts.next().unwrap_or("").into(),
+                    holds: String::new(),
                 });
+            }
+            "holds" => {
+                let (id, kinds) = value.split_once(' ').context("a holds line is short")?;
+                if let Some(d) = m.disks.iter_mut().find(|d| d.id == id) {
+                    d.holds = kinds.trim().into();
+                }
             }
             _ => {}
         }
@@ -122,6 +131,28 @@ impl Machine {
             ));
         }
         out
+    }
+
+    /// The disk the system goes on, where there is no choosing to do
+    pub fn only_system_disk(&self, small: bool) -> Result<String> {
+        let could: Vec<&Disk> = self
+            .disks
+            .iter()
+            .filter(|d| !d.in_use && !d.id.contains("/usb-"))
+            .filter(|d| small || d.bytes >= MIN_SYSTEM_DISK)
+            .collect();
+        match could.as_slice() {
+            [one] => Ok(one.id.clone()),
+            [] => anyhow::bail!("nothing was erased: no disk here can hold the system"),
+            _ => anyhow::bail!(
+                "nothing was erased: say which disk with --system-disk (and --data-disk): {}",
+                could
+                    .iter()
+                    .map(|d| d.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
     }
 
     /// Why these disks cannot be used as asked
@@ -232,6 +263,22 @@ disk /dev/disk/by-id/usb-B 32000000000 1 Stick\n";
         assert!(old.report().contains("SHA-1"));
         let none = parse(&GOOD.replace("pcr sha256\npcr sha1\n", "")).unwrap();
         assert_eq!(none.problems(false).len(), 1);
+    }
+
+    #[test]
+    fn the_system_disk_is_taken_only_where_there_is_no_choice() {
+        let m = parse(&format!(
+            "{GOOD}holds /dev/disk/by-id/nvme-A vfat zfs_member \n"
+        ))
+        .unwrap();
+        assert_eq!(m.disks[0].holds, "vfat zfs_member");
+        assert_eq!(m.only_system_disk(false).unwrap(), "/dev/disk/by-id/nvme-A");
+        let two = format!("{GOOD}disk /dev/disk/by-id/ata-C 512000000000 0 Other\n");
+        assert!(parse(&two).unwrap().only_system_disk(false).is_err());
+        assert!(parse("arch x86_64\n")
+            .unwrap()
+            .only_system_disk(false)
+            .is_err());
     }
 
     #[test]

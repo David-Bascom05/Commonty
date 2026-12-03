@@ -14,5 +14,6 @@
     "usb_storage",
     "xhci_pci"
   ],
-  "pcrBank": "sha1"
+  "pcrBank": "sha1",
+  "timeZone": "America/New_York"
 }

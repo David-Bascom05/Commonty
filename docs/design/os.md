@@ -154,7 +154,8 @@ returns to the previous one by itself.
 - A box starts only after the earlier ones have reported healthy for a while,
   through a Cloudflare Worker. If it cannot read that, it waits.
 - A box reboots by itself only when the kernel or early boot changed, in a
-  nightly window, after confirming it can unlock again.
+  nightly window, after confirming it can unlock again. The window is 3 to 5 in
+  the morning where the box is: the install records its time zone.
 - A release is not healthy until the box has booted it.
 - A box that is offline and never started the release is skipped. One that
   started and went silent stops the rollout.
@@ -217,9 +218,16 @@ The command-line flow: the admin sets the firmware by hand, boots
 the stock NixOS installer carrying the admin's SSH key, and runs one command from
 the laptop on the same network. After the key fingerprint on the box's screen is
 compared, nixos-anywhere and disko install it. The first boot sets up the Secure
-Boot keys and both unlock halves, then reboots to prove it unlocks alone. The
-installed box shows its address and its own key fingerprint at its screen, to
-compare before enrolling it.
+Boot keys and both unlock halves, then reboots to prove it unlocks alone.
+
+One command does all of it. A stick it writes carries a ticket good for a week;
+the installer makes its own SSH key and answers with a keyed hash of it, so the
+admin's machine finds it and trusts it with nothing read off a screen. The box
+makes its SSH key during the install and sends back the public half. Left to
+people: the firmware settings, booting the stick, confirming what is erased, and
+pushing the box's files. Without a ticket, the fingerprint is compared by hand;
+the box's screen shows it. This is for the admin's own boxes: a machine
+installing itself for someone else is not designed.
 
 Before the self-hosted git and two admin builders exist, boxes pull from the
 second source and the laptop stands in as a builder. Signing shows when this

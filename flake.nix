@@ -49,6 +49,12 @@
       packages = forSystems (system: rec {
         commonty = nixpkgs.legacyPackages.${system}.callPackage ./cli/package.nix { };
         default = commonty;
+        # the stick `commonty stick` writes
+        installer =
+          (nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [ (import ./nix/installer (nixpkgs.lib.importJSON ./fleet.json)) ];
+          }).config.system.build.isoImage;
       });
 
       checks = forSystems (

@@ -1,0 +1,460 @@
+//! `commonty release`: build every box from a commit, have the admin sign it,
+//! and publish it as the files of one GitHub release: the signed release and,
+//! of what the boxes need, whatever no public cache has. Release files cannot
+//! be in folders, so each index file names its content beside it
+use crate::approve::{self, Approve, Build};
+use anyhow::{bail, Context, Result};
+use commonty::release::{self, Release};
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// More than GitHub takes in one release
+const MOST_FILES: usize = 1000;
+
+#[derive(clap::Args)]
+pub struct Publish {
+    /// The checkout of the fleet's repository
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// The signing key: a key file, or the public half of one an agent holds
+    #[arg(long)]
+    key: PathBuf,
+    /// Where to put the release's files. A new place if unset
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Stop once the files are made
+    #[arg(long)]
+    no_upload: bool,
+    /// Do not ask before signing (tests)
+    #[arg(long)]
+    yes: bool,
+    /// Release these, <box>=<system>, instead of building (tests)
+    #[arg(long = "store-path")]
+    store_paths: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fleet {
+    release_sources: Vec<String>,
+    release_caches: Vec<String>,
+    release_keys: Vec<String>,
+}
+
+/// owner/name, of an address GitHub serves a repository's newest release at
+fn github(source: &str) -> Option<&str> {
+    source
+        .strip_prefix("https://github.com/")?
+        .strip_suffix("/releases/latest/download")
+        .filter(|r| r.split('/').count() == 2)
+}
+
+fn output(program: &str, args: &[&str]) -> Result<String> {
+    let out = Command::new(program)
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()
+        .with_context(|| format!("running {program}"))?;
+    if !out.status.success() {
+        bail!("`{program} {}` failed", args.join(" "));
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_string())
+}
+
+fn nix(args: &[&str]) -> Result<String> {
+    let mut all = vec!["--extra-experimental-features", "nix-command flakes"];
+    all.extend(args);
+    output("nix", &all)
+}
+
+/// The status and body of a page; no status at all is an error
+fn fetch(url: &str, to: &Path) -> Result<u32> {
+    let to = to.to_str().context("a path")?;
+    let code = output(
+        "curl",
+        &[
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-time",
+            "30",
+            "--write-out",
+            "%{http_code}",
+            "--output",
+            to,
+            url,
+        ],
+    )?;
+    code.parse().context("a status")
+}
+
+/// The release in force, if one has been published: checked as a box would
+fn previous(fleet: &Fleet, work: &Path) -> Result<Option<PathBuf>> {
+    let Some(source) = fleet.release_sources.first() else {
+        bail!("fleet.json names nowhere releases are published (releaseSources)");
+    };
+    let message = work.join("previous.json");
+    match fetch(&format!("{source}/release.json"), &message)? {
+        404 => return Ok(None),
+        200 => {}
+        other => bail!("{source} answered {other}: cannot tell what the last release was"),
+    }
+    let signature = work.join("previous.json.sig");
+    if fetch(&format!("{source}/release.json.sig"), &signature)? != 200 {
+        bail!("the last release has no signature");
+    }
+    let signers = work.join("signers");
+    fs::write(&signers, release::allowed_signers(&fleet.release_keys))?;
+    release::verify(&fs::read(&message)?, &signature, &signers)
+        .context("what is published is not a release of ours")?;
+    Ok(Some(message))
+}
+
+fn commit(repo: &Path) -> Result<String> {
+    let repo = repo.to_str().context("a path")?;
+    let git = |args: &[&str]| {
+        let mut all = vec!["-C", repo];
+        all.extend(args);
+        output("git", &all)
+    };
+    if !git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        bail!("commit your changes first: a release is of a commit");
+    }
+    git(&["rev-parse", "HEAD"])
+}
+
+fn build(repo: &Path, rev: &str) -> Result<BTreeMap<String, String>> {
+    let repo = fs::canonicalize(repo)?;
+    let mut out = BTreeMap::new();
+    for entry in fs::read_dir(repo.join("boxes")).context("reading boxes/")? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("a name")?;
+        println!("building {name}");
+        let attr = format!(
+            "git+file://{}?rev={rev}#nixosConfigurations.{name}.config.system.build.toplevel",
+            repo.display()
+        );
+        out.insert(
+            name.to_string(),
+            nix(&["build", "--no-link", "--print-out-paths", &attr])?,
+        );
+    }
+    if out.is_empty() {
+        bail!("there is no box to release");
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone)]
+struct Info {
+    path: String,
+    /// sha256:<nix32>, as index files write it
+    hash: String,
+    size: u64,
+    references: Vec<String>,
+}
+
+fn closure(system: &str) -> Result<Vec<Info>> {
+    let json: Value = serde_json::from_str(&nix(&["path-info", "--json", "--recursive", system])?)?;
+    let entries: Vec<(String, &Value)> = match &json {
+        Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
+        Value::Array(list) => list
+            .iter()
+            .map(|v| Ok((v["path"].as_str().context("a path")?.to_string(), v)))
+            .collect::<Result<_>>()?,
+        _ => bail!("nix said something else"),
+    };
+    entries
+        .into_iter()
+        .map(|(path, v)| {
+            let sri = v["narHash"].as_str().context("a hash")?;
+            Ok(Info {
+                path,
+                hash: sri.to_string(),
+                size: v["narSize"].as_u64().context("a size")?,
+                references: v["references"]
+                    .as_array()
+                    .context("references")?
+                    .iter()
+                    .filter_map(|r| r.as_str().map(base_name))
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+fn base_name(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_string()
+}
+
+/// The part of a store path an index file is named by
+fn key(path: &str) -> String {
+    base_name(path).chars().take(32).collect()
+}
+
+/// Whether one of the other caches has this very content
+fn published(upstream: &[&String], info: &Info, work: &Path) -> Result<bool> {
+    let page = work.join(format!("{}.upstream", key(&info.path)));
+    for cache in upstream {
+        let url = format!("{cache}/{}.narinfo", key(&info.path));
+        if fetch(&url, &page)? == 200 {
+            let text = fs::read_to_string(&page)?;
+            if text.lines().any(|l| l == format!("NarHash: {}", info.hash)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Write one path's content and its index file into `out`
+fn put(info: &Info, out: &Path) -> Result<()> {
+    let content = format!("{}.nar.zst", info.hash.replace(':', "-"));
+    let file = out.join(&content);
+    let mut dump = Command::new("nix-store")
+        .args(["--dump", &info.path])
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("running nix-store")?;
+    let zstd = Command::new("zstd")
+        .args(["--quiet", "--force", "-9", "-o"])
+        .arg(&file)
+        .stdin(dump.stdout.take().context("no output")?)
+        .status()
+        .context("running zstd")?;
+    if !dump.wait()?.success() || !zstd.success() {
+        bail!("packing {} failed", info.path);
+    }
+    let bytes = fs::read(&file)?;
+    let file_hash: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    fs::write(
+        out.join(format!("{}.narinfo", key(&info.path))),
+        index(info, &content, &file_hash, bytes.len()),
+    )?;
+    Ok(())
+}
+
+fn index(info: &Info, content: &str, file_hash: &str, file_size: usize) -> String {
+    format!(
+        "StorePath: {}\nURL: {content}\nCompression: zstd\nFileHash: sha256:{file_hash}\n\
+         FileSize: {file_size}\nNarHash: {}\nNarSize: {}\nReferences: {}\n",
+        info.path,
+        info.hash,
+        info.size,
+        info.references.join(" ")
+    )
+}
+
+fn files(fleet: &Fleet, release: &Release, out: &Path, work: &Path) -> Result<()> {
+    // every cache but the release's own already serves what it serves
+    let upstream: Vec<&String> = fleet
+        .release_caches
+        .iter()
+        .filter(|c| !fleet.release_sources.contains(c))
+        .collect();
+    let mut all = BTreeMap::new();
+    for system in release.boxes.values() {
+        for mut info in closure(&system.system)? {
+            info.hash = format!(
+                "sha256:{}",
+                nix(&[
+                    "hash",
+                    "convert",
+                    "--hash-algo",
+                    "sha256",
+                    "--to",
+                    "nix32",
+                    &info.hash
+                ])?
+            );
+            all.insert(info.path.clone(), info);
+        }
+    }
+    println!(
+        "looking for which of {} paths are public already",
+        all.len()
+    );
+    let all: Vec<Info> = all.into_values().collect();
+    let ours: Vec<Info> = std::thread::scope(|scope| {
+        let upstream = &upstream;
+        let tries: Vec<_> = all
+            .chunks(all.len().div_ceil(16).max(1))
+            .map(|some| {
+                scope.spawn(move || -> Result<Vec<Info>> {
+                    let mut ours = Vec::new();
+                    for info in some {
+                        if !published(upstream, info, work)? {
+                            ours.push(info.clone());
+                        }
+                    }
+                    Ok(ours)
+                })
+            })
+            .collect();
+        let mut ours = Vec::new();
+        for t in tries {
+            ours.extend(t.join().map_err(|_| anyhow::anyhow!("a thread"))??);
+        }
+        anyhow::Ok(ours)
+    })?;
+    if ours.len() * 2 + 3 > MOST_FILES {
+        bail!(
+            "{} paths of our own are too many for one release",
+            ours.len()
+        );
+    }
+    println!("packing {} paths", ours.len());
+    for info in &ours {
+        put(info, out)?;
+    }
+    // ahead of the public caches, where both have a path
+    fs::write(
+        out.join("nix-cache-info"),
+        "StoreDir: /nix/store\nPriority: 10\n",
+    )?;
+    Ok(())
+}
+
+fn upload(repo: &str, release: &Release, out: &Path) -> Result<()> {
+    let tag = format!("v{}", release.counter);
+    let mut args: Vec<String> = [
+        "release",
+        "create",
+        &tag,
+        "--repo",
+        repo,
+        "--target",
+        &release.rev,
+        "--draft",
+        "--title",
+    ]
+    .map(String::from)
+    .to_vec();
+    args.push(format!("Release {}", release.counter));
+    args.extend(["--notes".into(), format!("Built from {}", release.rev)]);
+    for entry in fs::read_dir(out)? {
+        args.push(entry?.path().display().to_string());
+    }
+    println!("uploading to {repo}");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    output("gh", &args)?;
+    // only a whole release is ever the newest
+    output(
+        "gh",
+        &[
+            "release",
+            "edit",
+            &tag,
+            "--repo",
+            repo,
+            "--draft=false",
+            "--latest",
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn run(args: &Publish) -> Result<()> {
+    let text = fs::read_to_string(args.repo.join("fleet.json")).context("reading fleet.json")?;
+    let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
+    let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let home = PathBuf::from(std::env::var_os("HOME").context("no HOME")?);
+    let work = home.join(".cache/commonty/releases").join(at.to_string());
+    let out = args.out.clone().unwrap_or_else(|| work.join("files"));
+    fs::create_dir_all(&work)?;
+    fs::create_dir_all(&out)?;
+    if fs::read_dir(&out)?.next().is_some() {
+        bail!("{} is not empty", out.display());
+    }
+
+    let rev = commit(&args.repo)?;
+    let systems = if args.store_paths.is_empty() {
+        build(&args.repo, &rev)?
+    } else {
+        args.store_paths
+            .iter()
+            .map(|p| {
+                let (name, path) = p.split_once('=').context("say <box>=<system>")?;
+                Ok((name.to_string(), path.to_string()))
+            })
+            .collect::<Result<_>>()?
+    };
+    let boxes = systems
+        .iter()
+        .map(|(name, path)| Ok((name.clone(), release::closure(path)?)))
+        .collect::<Result<_>>()?;
+    let built = work.join("build.json");
+    fs::write(&built, serde_json::to_vec(&Build { rev, boxes })?)?;
+
+    approve::approve(&Approve {
+        previous: previous(&fleet, &work)?,
+        builds: vec![built],
+        // until two admin boxes build, this machine's word is all there is
+        one_builder: true,
+        out: out.clone(),
+        key: args.key.clone(),
+        repo: args.repo.clone(),
+        yes: args.yes,
+    })?;
+    let signed: Release = serde_json::from_slice(&fs::read(out.join("release.json"))?)?;
+    files(&fleet, &signed, &out, &work)?;
+
+    let repo = fleet.release_sources.first().and_then(|s| github(s));
+    match repo {
+        Some(repo) if !args.no_upload => {
+            upload(repo, &signed, &out)?;
+            println!("release {} is published", signed.counter);
+        }
+        _ => println!("release {} is in {}", signed.counter, out.display()),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_github_release_address_is_uploaded_to() {
+        assert_eq!(
+            github("https://github.com/a/b/releases/latest/download"),
+            Some("a/b")
+        );
+        for other in [
+            "https://github.com/a/releases/latest/download",
+            "https://example.com/a/b/releases/latest/download",
+            "https://github.com/a/b",
+        ] {
+            assert_eq!(github(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_index_names_its_content_beside_it() {
+        let info = Info {
+            path: "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-x".into(),
+            hash: "sha256:abc".into(),
+            size: 5,
+            references: vec![base_name("/nix/store/aaa-y")],
+        };
+        assert_eq!(key(&info.path), "0123456789abcdfghijklmnpqrsvwxyz");
+        let text = index(&info, "sha256-abc.nar.zst", "ff", 3);
+        assert!(text.contains("\nURL: sha256-abc.nar.zst\n"), "{text}");
+        assert!(text.contains("\nReferences: aaa-y\n"), "{text}");
+    }
+}
