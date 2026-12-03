@@ -189,6 +189,11 @@ only by another's signature. The rule is the code's `core::account::may_replace`
 (`verify/`, `account.may_replace_spec`, `may_replace_never_back`). No assumptions beyond
 signatures being checked (a link's signer is who signed it).
 
+`device_holds_own_owner`, `device_never_holds_another_owners`: a device knows its owner's root
+from how it was set up and takes an offered chain only when it is valid for that root (and,
+once it holds one, by the boxes' rule; the code's `account::newer`), so whatever boxes serve,
+another owner's valid chain included, it only ever holds chains rooted at its own owner.
+
 ## Owners isolated (`Storage/Owners.lean`)
 
 `Storage.Owners.isolated`: on a box keeping many owners' records, any run of writes and account

@@ -783,3 +783,47 @@ fn devices_still_on_the_account_resync_after_a_take_back() {
     a.sync().unwrap();
     assert_eq!(a.get("t").unwrap(), data(120_000, 91));
 }
+
+// A box that serves another owner's account, valid as it is, to a device
+// set up from a recovery key and to one already set up: neither takes it.
+#[test]
+fn another_owners_account_is_never_taken() {
+    use commonty_storage::account::{Account, ACCOUNT};
+    let dir = TempDir::new().unwrap();
+    let theirs_boxes = boxes(1);
+    let mut other = laptop(&dir, &theirs_boxes);
+    other.sync().unwrap();
+    let foreign = theirs_boxes[0].get(ACCOUNT).unwrap();
+    assert!(Account::decode(&foreign).unwrap().valid());
+    // a device from a recovery key, on boxes that hold only the other's account
+    let bs = boxes(3);
+    for b in &bs {
+        b.put(ACCOUNT, &foreign).unwrap();
+    }
+    let keys = Keys::generate().unwrap();
+    let mut fresh = Client::create(&dir.path().join("fresh"), "fresh", keys.clone()).unwrap();
+    attach(&mut fresh, &bs);
+    fresh.sync().unwrap();
+    assert_eq!(fresh.owner(), keys.owner());
+    assert_eq!(fresh.account().owner, keys.owner());
+    assert!(fresh
+        .account()
+        .member(&fresh.device_key().public())
+        .is_some());
+    assert_ne!(fresh.account().encode(), foreign);
+    // a device already set up: the other's account, even made longer, is not taken
+    let a_dir = TempDir::new().unwrap();
+    let a_bs = boxes(2);
+    let mut a = laptop(&a_dir, &a_bs);
+    a.sync().unwrap();
+    let mine = a.account().clone();
+    for b in &a_bs {
+        b.put(ACCOUNT, &foreign).unwrap();
+    }
+    a.sync().unwrap();
+    assert_eq!(*a.account(), mine);
+    assert!(!commonty_storage::account::newer(
+        &mine,
+        &Account::decode(&foreign).unwrap()
+    ));
+}

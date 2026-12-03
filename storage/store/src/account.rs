@@ -422,8 +422,13 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
 
 // whether a device takes a chain a box holds over its own: by the boxes' rule,
 // and only when it differs
+// the owner is this device's own (from init, the recovery key or the join
+// answer), never one a box names: a chain of another owner, however valid,
+// is never taken (valid() checks the first link is that owner's root)
 pub fn newer(mine: &Account, theirs: &Account) -> bool {
-    theirs != mine && (mine.links.is_empty() && theirs.valid() || theirs.replaces(mine))
+    theirs.owner == mine.owner
+        && theirs != mine
+        && (mine.links.is_empty() && theirs.valid() || theirs.replaces(mine))
 }
 
 #[cfg(test)]
