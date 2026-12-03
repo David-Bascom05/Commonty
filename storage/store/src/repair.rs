@@ -235,14 +235,30 @@ pub struct Helpers<'a> {
 
 // Repair's bytes-per-second budget: a token bucket from the core, a minute of
 // traffic saved up at most. A rebuild costs the k pieces read and the one
-// written, paid in parts no larger than the bucket; what was paid towards a
-// rebuild that has to wait is kept for its next try, so a big piece is slowed
-// and never stuck, and the core's bound holds for every byte.
+// written, paid in parts no larger than the bucket (the core refuses more).
+// Rebuilds waiting for budget queue in the order they first asked, and new
+// tokens pay the oldest first; what a rebuild has paid stays with that
+// rebuild. So no rebuild starves: one waits at most for the bytes queued
+// before it, its own and nothing after, at `rate`, less what the bucket holds.
+// Entries nobody asked about for STALE_AFTER seconds are dropped.
 pub struct Throttle {
     pub rate: u64,
     pub burst: u64,
-    // the bucket, and bytes already paid towards a rebuild still waiting
-    state: Mutex<(Option<Bucket>, u64)>,
+    state: Mutex<ThrottleState>,
+}
+
+pub const STALE_AFTER: u64 = 3600;
+
+struct Waiting {
+    rebuild: Lease,
+    bytes: u64,
+    paid: u64,
+    asked: u64,
+}
+
+struct ThrottleState {
+    bucket: Option<Bucket>,
+    queue: Vec<Waiting>,
 }
 
 impl Throttle {
@@ -251,32 +267,83 @@ impl Throttle {
         Throttle {
             rate,
             burst,
-            state: Mutex::new((None, 0)),
+            state: Mutex::new(ThrottleState {
+                bucket: None,
+                queue: Vec::new(),
+            }),
         }
     }
 
-    pub fn take(&self, bytes: u64, now: u64) -> bool {
+    // May `rebuild` (costing `bytes`) go ahead now? True once it is paid in full.
+    pub fn take(&self, rebuild: &Lease, bytes: u64, now: u64) -> bool {
         if self.rate == 0 {
             return true;
         }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut b = st.0.unwrap_or(Bucket {
+        st.queue.retain(|w| {
+            w.rebuild == *rebuild || w.paid >= w.bytes || now.saturating_sub(w.asked) < STALE_AFTER
+        });
+        match st.queue.iter_mut().find(|w| w.rebuild == *rebuild) {
+            Some(w) => {
+                w.asked = now;
+                // the same rebuild asking again with another size starts over
+                if w.bytes != bytes {
+                    w.bytes = bytes;
+                    w.paid = w.paid.min(bytes);
+                }
+            }
+            None => st.queue.push(Waiting {
+                rebuild: *rebuild,
+                bytes,
+                paid: 0,
+                asked: now,
+            }),
+        }
+        let mut b = st.bucket.unwrap_or(Bucket {
             tokens: self.burst,
             last: now,
         });
-        let mut paid = st.1;
-        while paid < bytes {
-            let part = (bytes - paid).min(self.burst);
-            let (ok, next) = take(b, now, self.rate, self.burst, part);
-            b = next;
-            if !ok {
-                *st = (Some(b), paid);
-                return false;
+        // pay the oldest first; stop at the first that cannot be paid in full
+        'queue: for w in st.queue.iter_mut() {
+            while w.paid < w.bytes {
+                let part = (w.bytes - w.paid).min(self.burst);
+                let (ok, next) = take(b, now, self.rate, self.burst, part);
+                b = next;
+                if !ok {
+                    break 'queue;
+                }
+                w.paid += part;
             }
-            paid += part;
         }
-        *st = (Some(b), 0);
-        true
+        st.bucket = Some(b);
+        let at = st.queue.iter().position(|w| w.rebuild == *rebuild);
+        match at {
+            Some(i) if st.queue[i].paid >= st.queue[i].bytes => {
+                st.queue.remove(i);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    // a rebuild that will not happen (another box did it): its place goes
+    pub fn abandon(&self, rebuild: &Lease) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.queue.retain(|w| w.rebuild != *rebuild);
+    }
+
+    // after a round: rebuilds nobody asked about at `now` are no longer due
+    pub fn forget_unasked(&self, now: u64) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.queue.retain(|w| w.asked >= now);
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .queue
+            .len()
     }
 }
 
@@ -389,17 +456,17 @@ pub fn run_box(
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
-                    let cost = st.piece_len.saturating_mul(st.k as u64 + 1);
-                    if !h.throttle.take(cost, now) {
-                        report.throttled += 1;
-                        continue;
-                    }
                     let lease = Lease {
                         bundle: st.bundle,
                         k: st.k,
                         m: st.m,
                         piece: t.piece,
                     };
+                    let cost = st.piece_len.saturating_mul(st.k as u64 + 1);
+                    if !h.throttle.take(&lease, cost, now) {
+                        report.throttled += 1;
+                        continue;
+                    }
                     let seen_gen = st
                         .holders
                         .iter()
@@ -519,7 +586,16 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distinct_places, Throttle};
+    use super::{distinct_places, Lease, Throttle};
+
+    fn rebuild(n: u8) -> Lease {
+        Lease {
+            bundle: [n; 32],
+            k: 2,
+            m: 1,
+            piece: 0,
+        }
+    }
 
     // a rebuild bigger than the bucket is paid in parts and goes through
     // once enough time has passed, never sooner
@@ -527,17 +603,66 @@ mod tests {
     fn a_big_rebuild_is_paid_in_parts() {
         let t = Throttle::new(100);
         assert_eq!(t.burst, 6000);
-        let mut done_at = None;
-        for now in 0..400u64 {
-            if t.take(20_000, now) {
-                done_at = Some(now);
-                break;
+        let at = (0..400u64)
+            .find(|now| t.take(&rebuild(1), 20_000, *now))
+            .expect("never went through");
+        // 6000 saved up, the other 14000 at 100 a second
+        assert_eq!(at, 140);
+        assert!(!t.take(&rebuild(2), 7000, at), "the bucket is empty");
+        assert_eq!(t.waiting(), 1);
+        t.abandon(&rebuild(2));
+        assert_eq!(t.waiting(), 0);
+    }
+
+    // Small rebuilds asking every second, before and after a big one, cannot
+    // take what the big one paid: it finishes when the bytes queued before it
+    // and its own are paid, and over every window no more than the budget goes.
+    #[test]
+    fn small_rebuilds_do_not_starve_a_big_one() {
+        for smalls_first in [0u8, 5] {
+            let t = Throttle::new(100);
+            let mut next_small = 10u8;
+            let mut waiting_small: Vec<u8> = vec![];
+            let mut grants: Vec<(u64, u64)> = vec![];
+            for _ in 0..smalls_first {
+                if t.take(&rebuild(next_small), 1000, 0) {
+                    grants.push((0, 1000));
+                } else {
+                    waiting_small.push(next_small);
+                }
+                next_small += 1;
+            }
+            let mut big_done = None;
+            for now in 0..600u64 {
+                if big_done.is_none() && t.take(&rebuild(1), 20_000, now) {
+                    big_done = Some(now);
+                    grants.push((now, 20_000));
+                }
+                // a new small one each second, and every waiting one asks again
+                waiting_small.push(next_small);
+                next_small = next_small.wrapping_add(1).max(10);
+                waiting_small.retain(|n| {
+                    if t.take(&rebuild(*n), 1000, now) {
+                        grants.push((now, 1000));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            // the bound: everything queued before it and itself, less the saved-up minute
+            let ahead = smalls_first as u64 * 1000;
+            let bound = (ahead + 20_000 - 6000) / 100;
+            let done = big_done.expect("the big rebuild starved");
+            assert!(done <= bound, "done at {done}, bound {bound}");
+            // bytes are paid as tokens arrive and handed over when the rebuild
+            // asks again, so what has gone by any moment is within the budget
+            let mut sum = 0;
+            for g in &grants {
+                sum += g.1;
+                assert!(sum <= 6000 + 100 * g.0, "budget broken at {}: {sum}", g.0);
             }
         }
-        let at = done_at.expect("never went through");
-        // 6000 saved up, the other 14000 at 100 a second
-        assert!((140..=141).contains(&at), "{at}");
-        assert!(!t.take(7000, at), "the bucket is empty");
     }
 
     #[test]
