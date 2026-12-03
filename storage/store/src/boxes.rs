@@ -57,7 +57,7 @@ impl Faults {
     pub fn crashed(&self) -> bool {
         self.crashed.load(Ordering::SeqCst)
     }
-    fn step(&self) -> io::Result<()> {
+    pub fn step(&self) -> io::Result<()> {
         self.steps.fetch_add(1, Ordering::SeqCst);
         if self.crashed.load(Ordering::SeqCst) {
             return Err(io::Error::other("crashed"));

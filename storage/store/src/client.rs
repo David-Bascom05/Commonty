@@ -1,5 +1,8 @@
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
-use crate::catalog::{BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef, Setting};
+use crate::catalog::{
+    log_header, log_record, read_log, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
+    Entry, Setting,
+};
 use crate::codec::Writer;
 use crate::crypto::{self, chunk_id, open, random_bytes, seal};
 use crate::erasure;
@@ -34,6 +37,8 @@ use std::sync::{Arc, Mutex};
 pub const LARGE_FILE: u64 = 8 * 1024 * 1024;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
+// the log is folded into a fresh catalog once it grows past this
+pub const LOG_LIMIT: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -118,6 +123,10 @@ pub struct Client {
     pub faults: Option<Arc<Faults>>,
     // who may rebuild which piece (the Worker's job in the fleet)
     pub arbiter: Arc<dyn repair::Arbiter>,
+    // changes since the last save, waiting for the next log record
+    pending: Vec<Entry>,
+    // bytes in the log file
+    log_len: u64,
 }
 
 fn private_dir(dir: &Path) -> Result<(), Error> {
@@ -201,7 +210,10 @@ impl Client {
             clock: None,
             faults: None,
             arbiter: Arc::new(repair::LocalArbiter::default()),
+            pending: Vec::new(),
+            log_len: 0,
         };
+        let mut c = c;
         c.save()?;
         Ok(c)
     }
@@ -221,7 +233,29 @@ impl Client {
             clock: None,
             faults: None,
             arbiter: Arc::new(repair::LocalArbiter::default()),
+            pending: Vec::new(),
+            log_len: 0,
         };
+        // the saves since the catalog was last written whole
+        let log = fs::read(dir.join("log")).unwrap_or_default();
+        let (records, valid) = read_log(&log, c.cat.snapshot);
+        for r in records {
+            for e in r {
+                c.cat.apply(e);
+            }
+        }
+        if valid == 0 {
+            c.save()?;
+        } else {
+            if log.len() > valid {
+                // a record a crash cut short: never applied, so dropped
+                OpenOptions::new()
+                    .write(true)
+                    .open(dir.join("log"))?
+                    .set_len(valid as u64)?;
+            }
+            c.log_len = valid as u64;
+        }
         for b in c.cat.boxes.clone() {
             if let Ok(s) = DirStore::open(Path::new(&b.path)) {
                 c.stores.insert(b.place, Arc::new(s));
@@ -253,13 +287,41 @@ impl Client {
         })
     }
 
-    pub fn save(&self) -> Result<(), Error> {
+    // The whole catalog written anew, and an empty log begun after it. Saves in
+    // between only append to the log (`commit_log`).
+    pub fn save(&mut self) -> Result<(), Error> {
+        self.pending.clear();
+        self.cat.snapshot += 1;
         atomic_write(
             &self.dir,
             "catalog",
             &self.cat.encode(false),
             self.faults.as_deref(),
         )?;
+        let head = log_header(self.cat.snapshot);
+        atomic_write(&self.dir, "log", &head, self.faults.as_deref())?;
+        self.log_len = head.len() as u64;
+        Ok(())
+    }
+
+    // One save's changes as one log record: written, flushed to disk, done.
+    // A crash part way leaves a record that fails its checksum on reopening.
+    fn commit_log(&mut self) -> Result<(), Error> {
+        let entries = std::mem::take(&mut self.pending);
+        if self.log_len == 0 || self.log_len > LOG_LIMIT {
+            return self.save();
+        }
+        let rec = log_record(&entries);
+        let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
+        step(self.faults.as_deref())?;
+        let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
+        let half = rec.len() / 2;
+        f.write_all(&rec[..half])?;
+        step(self.faults.as_deref())?;
+        f.write_all(&rec[half..])?;
+        step(self.faults.as_deref())?;
+        f.sync_all()?;
+        self.log_len += rec.len() as u64;
         Ok(())
     }
 
@@ -460,6 +522,7 @@ impl Client {
         let mut refs = Vec::with_capacity(prepared.len());
         let mut file: Option<(Hash, File)> = None;
         let mut touched: Vec<File> = Vec::new();
+        let mut bundles_touched: Vec<Hash> = Vec::new();
         for p in prepared {
             refs.push(ChunkRef {
                 id: p.id,
@@ -504,6 +567,17 @@ impl Client {
             });
             if rec.len >= BUNDLE_TARGET {
                 rec.state = BundleState::Sealed;
+            }
+            if let Some(loc) = self.cat.chunks.get(&p.id) {
+                self.pending.push(Entry::Chunk(p.id, *loc));
+            }
+            if !bundles_touched.contains(&bundle) {
+                bundles_touched.push(bundle);
+            }
+        }
+        for b in bundles_touched {
+            if let Some(rec) = self.cat.bundles.get(&b) {
+                self.pending.push(Entry::Bundle(Box::new(rec.clone())));
             }
         }
         if let Some((_, f)) = file {
@@ -560,6 +634,7 @@ impl Client {
         deleted: bool,
     ) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
+        self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
         let parent = self.head_of(path).map(|v| v.id);
         let id = self.cat.next_id();
@@ -572,8 +647,10 @@ impl Client {
             time: self.now(),
             deleted,
         };
+        self.pending.push(Entry::Version(v.clone()));
+        self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(v);
-        self.save()?;
+        self.commit_log()?;
         Ok(id)
     }
 
@@ -594,9 +671,10 @@ impl Client {
         let v = self.resolve(name)?.clone();
         let refs = vec![];
         let content = self.manifest_hash(&refs);
+        self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
         let id = self.cat.next_id();
-        self.insert_version(Version {
+        let gone = Version {
             id,
             path: v.path.clone(),
             parent: Some(v.id),
@@ -604,8 +682,11 @@ impl Client {
             size: 0,
             time: self.now(),
             deleted: true,
-        });
-        self.save()
+        };
+        self.pending.push(Entry::Version(gone.clone()));
+        self.pending.push(Entry::Seq(self.cat.seq));
+        self.insert_version(gone);
+        self.commit_log()
     }
 
     pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error> {

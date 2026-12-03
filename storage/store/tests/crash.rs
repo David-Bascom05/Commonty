@@ -152,3 +152,63 @@ fn faults_count_every_step() {
     assert!(!reopened.exists("a/c").unwrap());
     assert!(reopened.list("tmp/").unwrap().is_empty());
 }
+
+// The index log: a crash at each step of appending one save's record, and a
+// record torn off at every byte, never lose an earlier save or corrupt the index.
+#[test]
+fn a_crash_mid_append_loses_nothing_saved_before() {
+    for steps in 0..4 {
+        let tmp = TempDir::new().unwrap();
+        let dev = tmp.path().join("dev");
+        let faults = Arc::new(Faults::default());
+        let (mut c, _) = Client::init(&dev, "laptop").unwrap();
+        c.faults = Some(faults.clone());
+        for i in 0..5 {
+            c.put(&format!("before{i}"), format!("saved {i}").as_bytes())
+                .unwrap();
+        }
+        faults.crash_after(steps);
+        let r = c.put("during", b"the save that crashes");
+        assert_eq!(r.is_err(), faults.crashed());
+        drop(c);
+        faults.disarm();
+        let mut c = Client::open(&dev).unwrap();
+        for i in 0..5 {
+            assert_eq!(
+                c.get(&format!("before{i}")).unwrap(),
+                format!("saved {i}").as_bytes()
+            );
+        }
+        match c.get("during") {
+            Ok(b) => assert_eq!(b, b"the save that crashes"),
+            Err(_) => assert!(r.is_err(), "a save reported done is missing"),
+        }
+        c.put("after", b"later").unwrap();
+        let c = Client::open(&dev).unwrap();
+        assert_eq!(c.get("after").unwrap(), b"later");
+    }
+}
+
+#[test]
+fn a_torn_log_record_is_dropped_whole() {
+    let tmp = TempDir::new().unwrap();
+    let dev = tmp.path().join("dev");
+    let (mut c, _) = Client::init(&dev, "laptop").unwrap();
+    c.put("first", b"one").unwrap();
+    let before = std::fs::metadata(dev.join("log")).unwrap().len();
+    c.put("second", b"two").unwrap();
+    drop(c);
+    let full = std::fs::read(dev.join("log")).unwrap();
+    assert!(
+        full.len() as u64 > before,
+        "the second save went to the log"
+    );
+    assert_eq!(Client::open(&dev).unwrap().get("second").unwrap(), b"two");
+    for cut in before as usize..full.len() {
+        std::fs::write(dev.join("log"), &full[..cut]).unwrap();
+        let c = Client::open(&dev).unwrap();
+        assert_eq!(c.get("first").unwrap(), b"one");
+        assert!(c.get("second").is_err(), "cut at {cut} kept a torn record");
+        assert_eq!(std::fs::metadata(dev.join("log")).unwrap().len(), before);
+    }
+}
