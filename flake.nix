@@ -37,6 +37,8 @@
                 fleet = nixpkgs.lib.importJSON ./fleet.json;
                 facts = nixpkgs.lib.importJSON ./boxes/${file};
                 secrets = if builtins.pathExists ./secrets/${name}.yaml then ./secrets/${name}.yaml else null;
+                # a box can say which commit it runs (nixos-version --json)
+                modules = [ { system.configurationRevision = self.rev or null; } ];
               }
             )
           )
