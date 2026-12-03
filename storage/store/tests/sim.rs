@@ -13,6 +13,28 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+// the recovery keys of the owners these tests made, by owner key
+static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn init_client(dir: &std::path::Path, name: &str) -> (Client, String) {
+    let (c, rk) = Client::init(dir, name).unwrap();
+    let keys = commonty_storage::keys::Keys::from_recovery(&rk).unwrap();
+    ROOTS.lock().unwrap().push((c.owner(), keys));
+    (c, rk)
+}
+
+// the owner's recovery key, as its first device was given it
+fn root(c: &Client) -> commonty_storage::keys::Keys {
+    let roots = ROOTS.lock().unwrap();
+    roots
+        .iter()
+        .find(|(o, _)| *o == c.owner())
+        .unwrap()
+        .1
+        .clone()
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -338,7 +360,7 @@ fn simulated_boxes_with_real_pieces_keep_every_file() {
     for seed in seeds(100..106) {
         let mut rng = Rng(seed);
         let tmp = TempDir::new().unwrap();
-        let (mut c, _) = Client::init(&tmp.path().join("dev"), "laptop").unwrap();
+        let (mut c, _) = init_client(&tmp.path().join("dev"), "laptop");
         let mut now = 1_000_000u64;
         c.clock = Some(now);
         let boxes: Vec<Arc<MemStore>> = (0..7).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
@@ -360,7 +382,7 @@ fn simulated_boxes_with_real_pieces_keep_every_file() {
             files.insert(name, bytes);
         }
         c.sync().unwrap();
-        let keys = c.keys().clone();
+        let keys = root(&c);
         let mut down: Option<usize> = None;
         for step in 0..60 {
             now += 120 + rng.below(4000);
@@ -471,7 +493,7 @@ fn growing_from_one_disk_reaches_the_target_with_no_loss() {
     for seed in seeds(200..203) {
         let mut rng = Rng(seed);
         let tmp = TempDir::new().unwrap();
-        let (mut c, _) = Client::init(&tmp.path().join("dev"), "laptop").unwrap();
+        let (mut c, _) = init_client(&tmp.path().join("dev"), "laptop");
         c.clock = Some(1_000_000);
         c.set_ratio("/", 3, 2).unwrap();
         let mut boxes: Vec<Arc<MemStore>> = vec![];
@@ -496,7 +518,7 @@ fn growing_from_one_disk_reaches_the_target_with_no_loss() {
             c.put(&format!("f{i}"), &bytes).unwrap();
         }
         c.sync().unwrap();
-        let keys = c.keys().clone();
+        let keys = root(&c);
         let mut step = 0;
         while boxes.len() < 7 {
             for _ in 0..1 + rng.below(2) {

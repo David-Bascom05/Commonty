@@ -67,6 +67,88 @@
   stripe; only a changed target or more disks re-encode. Within the distinct
   disks, regions are spread first, then homes, then boxes.
 
+- **Compression leaks a little through sizes** (security review, 2026-12-03).
+  Chunks are compressed before they are sealed, so a stored size says
+  something about how compressible a chunk was. Someone who can mix chosen
+  data into a chunk with secret data (a shared document, a shared git
+  repository) and watch sizes could probe the secret (as CRIME did). Each
+  sealed payload (codec byte, body length, body) is padded with zeros to its
+  Padmé length (Nikitin et al., PURBs, PETS 2019; `core::pad::padme`), for
+  both codecs: at most 12% more, and a box learns only the top O(log log L)
+  bits of a compressed size. That residual leak stays. Old chunks (no codec
+  byte) are not padded until they are rewritten.
+
+- **Per-device keys, generations and revoke** (2026-12-03). Each device has
+  its own key pair (`device-key`: the X25519 secret; the Ed25519 signing key
+  is derived from it; `keys::DeviceKey` is the seam for secure hardware). The
+  account is a chain of links on every box (`account`), each naming the
+  devices and the owner key generation, and sealing that generation to the
+  devices that get it and, when it moves, to the recovery key; a moving link
+  also seals the previous generation under the new one. Generation 0 is the
+  old master-derived keys, so data from before reads; the chunk-naming key is
+  the same in every generation, so dedup and manifests survive a revoke. Each
+  bundle records its generation (catalog v4, log v2; older ones read as 0).
+  Devices sign stripe and keep records themselves; a record counts while its
+  signer is the root or a device the newest link lists. Revoke: a link
+  without the device at generation + 1, pushed to every box; records signed
+  again; bundles of an older generation rewritten one at a time
+  (`core::account::next_rewrite`) by repacking their live chunks, opened and
+  sealed anew, into the open bundle, uploaded, then the old bundles marked for
+  cleanup. A device that wrote under the old generation before it heard has
+  its bundles rewritten at the next sync of any device. A device set up from
+  the recovery key (or one from before generations, which kept the master key)
+  adds itself with a root-signed link the first time it reaches a box, then
+  forgets the key (`recovery-pending` meanwhile).
+- **Who may extend the account** (security review, 2026-12-03). Any device of
+  the newest link may sign the next; a device cannot sign after its revoke
+  link. A box (and the Worker) takes a chain only when it extends the one it
+  holds, or when it is a longer branch whose first link off it the root signed
+  (`core::account::may_replace`): a revoked device that got onto a box that
+  missed the revoke keeps that box until the owner takes it back with the
+  recovery key; every other box refuses its branch. The account is never
+  deleted; a box keeps its newest head (link count, last link's hash) apart
+  and, with the chain gone, takes only its exact extension. A revoke is
+  pending until every box holds it: the revoke reports the boxes that missed
+  it, status warns, every sync and repair pushes it again. New writes use only
+  the new generation meanwhile. `devices recover-account --recovery <key>`
+  takes the account back, from the chain this device holds and checked
+  itself, never one a box serves (security review, 2026-12-03): every link a
+  box holds beyond it is untrusted, so whoever signed one is removed and
+  devices such links added never appear; it refuses when boxes serve more
+  than one extension of the device's chain, and shows the devices kept and
+  removed, doing nothing without `--yes`. The chain is signed by the root
+  from the earliest point a branch leaves it, then a root link moves to a
+  generation above every one any branch made (the root, alone, may skip
+  generations: no two keys share a number, and a device that used a branch's
+  generation keeps its keys) sealed to the devices kept and the recovery key,
+  then root links until it is longer than every branch. Everything is
+  rewritten under the new generation. Boxes that did not take it are reported
+  and pushed at every sync; the boxes pass it to the Worker at their repair
+  rounds. Other devices still on the account learn of it from the
+  chain itself (it does not extend theirs, and its first link off it is the
+  recovery key's): their next sync signs their records again, reads the
+  stripes anew and rewrites what they hold under the new generation
+  (`SyncReport::resynced`; a `resync` file keeps it across restarts).
+- **Boxes with no owner** (2026-12-03). A box keeps every owner's blobs under
+  `o/<owner root key>/` (`boxes::Scoped`; clients scope their network stores);
+  in an owner's space it takes only what that owner's root or devices signed,
+  checked against the account in that space. Who may upload at all is the
+  interim allow-list (`owners`/`owners_file`, the box's storage-owner secret,
+  one key per line) until accounts' anonymous upload tokens; requests naming
+  another owner are refused before anything is looked up, and the signer cache
+  holds served owners only. A box that kept one owner's blobs at its top moves
+  them into that owner's space when it starts with that one owner. The storage
+  Worker relays for every owner in `OWNERS` (beside `OWNER`), keeping each
+  owner's account apart; its spot checks look in every served owner's space.
+  A box asks for leases per owner (in its signed request), and the Worker
+  keeps each owner's leases and keep-record revisions apart, so one owner's
+  keep record never excuses another's rebuild. Status shows a device its own
+  owner's leases and account; the boxes' health and every owner only to the
+  fleet's `OWNER`.
+  `commonty storage deploy --owner <key>`, given once per owner (the first the
+  Worker's `OWNER`, the rest `OWNERS`), writes the boxes' allow-list one key
+  per line; with one owner the secret is that key, as before.
+
 ## Measured targets that are not met, or not measurable yet
 
 - Encrypting and splitting: 1.2-1.4 GB/s, above the 1 GB/s target but with
@@ -79,19 +161,18 @@
 
 ## Done since the first night (2026-12-03, second list)
 
-- Device approval: each device has its own key (`device-key`, 0600), also
-  sealed in the catalog under a key derived from the master key, so the
-  recovery key recovers every device key (`recover_device_key`). A new device
-  makes a 128-bit one-time secret and shows it as a code (27 characters of
-  Crockford base32 with a check character), which the approver types in full.
-  The box only sees a lookup tag and MACs derived from the secret: the request
-  is MACed (the approver refuses a request whose key a box changed), and the
-  answer, the master key in a libsodium sealed box (`crypto_box`) to the new
-  device's key, is MACed over that key, the device id, the 128-bit owner
-  fingerprint and the sealed bytes. The new device checks the MAC, then that
-  the master key matches the fingerprint, before writing anything; a box that
-  seals a master key of its own is refused (security review, 2026-12-03).
-  Both devices still show the owner fingerprint.
+- Device approval: a new device makes its own key pair and a 128-bit one-time
+  secret, shown as a code (27 characters of Crockford base32 with a check
+  character), which the approver types in full. The request sits on a box
+  under a name from the secret's tag: boxes list no join requests, so only a
+  device shown the code finds it; a device of an owner the box serves answers
+  it once, and only its maker clears it (security review, 2026-12-03). The
+  request is MACed with the secret (the approver refuses keys a box changed);
+  the approver adds the device to the account and answers with the current
+  generation sealed (`crypto_box`) to its key, MACed over its keys, its id,
+  the owner key and the sealed bytes. The new device checks the MAC, then that
+  the account on the box lists it and its generation is the account's, before
+  writing anything. Both devices show the owner fingerprint.
 - `devices retire`: cleanup stops waiting for a retired device and its
   catalog is no longer taken in; whatever it never synced is lost.
 - Repacking: bundles whose live part is under half are repacked during

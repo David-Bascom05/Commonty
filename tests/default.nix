@@ -196,9 +196,9 @@ in
     assert !(storageOf service { } sealed).commonty.storage.enable;
     assert !(storageOf service place null).commonty.storage.enable;
     assert !(storageOf service place other).commonty.storage.enable;
-    assert on.enable && on.ownerFile == box.sops.secrets.storage-owner.path;
+    assert on.enable && on.ownersFile == box.sops.secrets.storage-owner.path;
     assert box.sops.secrets.storage-owner.owner == "commonty-storage";
-    assert !(settings ? owner) && settings.owner_file == on.ownerFile;
+    assert !(settings ? owner) && !(settings ? owner_file) && settings.owners_file == on.ownersFile;
     assert !(box.commonty.fleet ? storageOwner);
     assert on.worker == service.storageUrl && on.relay == service.storageUrl;
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];

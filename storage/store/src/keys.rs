@@ -3,16 +3,204 @@ use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 
 pub type Key = [u8; 32];
 
-// Every key an owner uses, derived from one master key with BLAKE3's key
-// derivation mode. The master key, written out, is the recovery key.
+// Something that signs with an Ed25519 key: a key in a file today, the
+// device's secure hardware later.
+pub trait KeySigner: Send + Sync {
+    fn public(&self) -> Key;
+    fn sign(&self, message: &[u8]) -> [u8; 64];
+}
+
+impl KeySigner for SigningKey {
+    fn public(&self) -> Key {
+        self.verifying_key().to_bytes()
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        Signer::sign(self, message).to_bytes()
+    }
+}
+
+// A device's own key pair: it signs the device's records and requests, and
+// opens what is sealed to it (the owner key generations). The seam for keys
+// kept in secure hardware.
+pub trait DeviceKey: KeySigner {
+    fn seal_public(&self) -> Key;
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, Error>;
+}
+
+// A device key kept in a file (`device-key`, 32 bytes, readable by the
+// device alone): the X25519 secret, and the Ed25519 key derived from it.
+pub struct FileDeviceKey {
+    seal: crypto_box::SecretKey,
+    signing: SigningKey,
+}
+
+const CONTEXT_DEVICE_SIGNING: &str = "commonty storage 2026-12 device signing";
+
+impl FileDeviceKey {
+    pub fn from_secret(secret: [u8; 32]) -> FileDeviceKey {
+        FileDeviceKey {
+            signing: SigningKey::from_bytes(&blake3::derive_key(CONTEXT_DEVICE_SIGNING, &secret)),
+            seal: crypto_box::SecretKey::from_bytes(secret),
+        }
+    }
+
+    pub fn signing_key(&self) -> SigningKey {
+        self.signing.clone()
+    }
+}
+
+impl KeySigner for FileDeviceKey {
+    fn public(&self) -> Key {
+        self.signing.public()
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        KeySigner::sign(&self.signing, message)
+    }
+}
+
+impl DeviceKey for FileDeviceKey {
+    fn seal_public(&self) -> Key {
+        self.seal.public_key().to_bytes()
+    }
+    fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        self.seal
+            .unseal(sealed)
+            .map_err(|_| Error::Tampered("sealed to another key"))
+    }
+}
+
+// anything sealed to an X25519 public key (libsodium's sealed box)
+pub fn seal_to(public: &Key, plain: &[u8]) -> Result<Vec<u8>, Error> {
+    crypto_box::PublicKey::from_bytes(*public)
+        .seal(&mut crypto_box::aead::OsRng, plain)
+        .map_err(|_| Error::Crypto)
+}
+
+// The keys of one owner key generation. Generation 0 comes from the master
+// key, as every key did before generations; later ones from a random secret.
+// The naming key is the same in every generation: chunk names stay, so a
+// file saved again after a revoke still shares its chunks.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GenKeys {
+    pub naming: Key,
+    pub data: Key,
+    pub index: Key,
+}
+
+impl GenKeys {
+    pub fn from_secret(naming: Key, secret: &Key) -> GenKeys {
+        GenKeys {
+            naming,
+            data: blake3::derive_key(CONTEXT_DATA, secret),
+            index: blake3::derive_key(CONTEXT_INDEX, secret),
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        [self.naming, self.data, self.index].concat()
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Result<GenKeys, Error> {
+        if b.len() != 96 {
+            return Err(Error::Corrupt("generation keys"));
+        }
+        let k = |i: usize| -> Key { b[i * 32..i * 32 + 32].try_into().unwrap_or_default() };
+        Ok(GenKeys {
+            naming: k(0),
+            data: k(1),
+            index: k(2),
+        })
+    }
+
+    // the key the next generation seals this one under
+    pub fn wrap(&self) -> Key {
+        blake3::derive_key(CONTEXT_WRAP, &self.to_bytes())
+    }
+}
+
+// Every generation a device can open, newest last.
+#[derive(Clone, Default)]
+pub struct Ring {
+    pub gens: std::collections::BTreeMap<u64, GenKeys>,
+}
+
+impl Ring {
+    pub fn current(&self) -> (u64, &GenKeys) {
+        match self.gens.iter().next_back() {
+            Some((g, k)) => (*g, k),
+            None => (0, &EMPTY),
+        }
+    }
+
+    pub fn gen(&self, g: u64) -> Result<&GenKeys, Error> {
+        self.gens.get(&g).ok_or(Error::Refused(format!(
+            "no keys for generation {g} on this device"
+        )))
+    }
+
+    pub fn naming(&self) -> &Key {
+        &self.current().1.naming
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = b"CTYRING1".to_vec();
+        for (g, k) in &self.gens {
+            out.extend_from_slice(&g.to_le_bytes());
+            out.extend_from_slice(&k.to_bytes());
+        }
+        out
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Ring, Error> {
+        let body = b
+            .strip_prefix(b"CTYRING1")
+            .ok_or(Error::Corrupt("key ring"))?;
+        if body.len() % 104 != 0 {
+            return Err(Error::Corrupt("key ring"));
+        }
+        let mut gens = std::collections::BTreeMap::new();
+        for e in body.chunks(104) {
+            let g = u64::from_le_bytes(e[..8].try_into().unwrap_or_default());
+            gens.insert(g, GenKeys::from_bytes(&e[8..])?);
+        }
+        Ok(Ring { gens })
+    }
+}
+
+static EMPTY: GenKeys = GenKeys {
+    naming: [0; 32],
+    data: [0; 32],
+    index: [0; 32],
+};
+
+// Who signs for an owner: the root key, and the devices of its account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signers {
+    pub owner: Key,
+    pub devices: Vec<Key>,
+}
+
+impl Signers {
+    pub fn root(owner: Key) -> Signers {
+        Signers {
+            owner,
+            devices: vec![],
+        }
+    }
+
+    pub fn accepts(&self, signer: &Key) -> bool {
+        commonty_storage_core::account::may_sign(&self.owner, &self.devices, signer)
+    }
+}
+
+// The owner's root: the master key, which written out is the recovery key.
+// Only the recovery key holds it; devices hold their own keys and the
+// generations sealed to them. It signs the account's first link (and any
+// link after, to take the account back), and opens every generation sealed
+// to its recovery half.
 #[derive(Clone)]
 pub struct Keys {
     master: Key,
-    pub chunk_id: Key,
-    pub data: Key,
-    pub index: Key,
-    // seals each device's own key, so the recovery key recovers those too
-    pub device_wrap: Key,
     signing: SigningKey,
 }
 
@@ -20,7 +208,8 @@ const CONTEXT_CHUNK_ID: &str = "commonty storage 2026-12 chunk id";
 const CONTEXT_DATA: &str = "commonty storage 2026-12 chunk encryption";
 const CONTEXT_INDEX: &str = "commonty storage 2026-12 index encryption";
 const CONTEXT_SIGNING: &str = "commonty storage 2026-12 stripe signing";
-const CONTEXT_DEVICE_WRAP: &str = "commonty storage 2026-12 device key wrapping";
+const CONTEXT_RECOVERY_SEAL: &str = "commonty storage 2026-12 recovery seal";
+const CONTEXT_WRAP: &str = "commonty storage 2026-12 previous generation";
 const RECOVERY_PREFIX: &str = "CRK1";
 // Crockford's base32: no I, L, O or U to misread
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -29,10 +218,6 @@ impl Keys {
     pub fn from_master(master: Key) -> Keys {
         Keys {
             master,
-            chunk_id: blake3::derive_key(CONTEXT_CHUNK_ID, &master),
-            data: blake3::derive_key(CONTEXT_DATA, &master),
-            index: blake3::derive_key(CONTEXT_INDEX, &master),
-            device_wrap: blake3::derive_key(CONTEXT_DEVICE_WRAP, &master),
             signing: SigningKey::from_bytes(&blake3::derive_key(CONTEXT_SIGNING, &master)),
         }
     }
@@ -48,6 +233,34 @@ impl Keys {
         &self.master
     }
 
+    // generation 0: the keys every device used before generations
+    pub fn gen0(&self) -> GenKeys {
+        GenKeys {
+            naming: blake3::derive_key(CONTEXT_CHUNK_ID, &self.master),
+            data: blake3::derive_key(CONTEXT_DATA, &self.master),
+            index: blake3::derive_key(CONTEXT_INDEX, &self.master),
+        }
+    }
+
+    pub fn signer(&self) -> &SigningKey {
+        &self.signing
+    }
+
+    fn recovery_secret(&self) -> crypto_box::SecretKey {
+        crypto_box::SecretKey::from_bytes(blake3::derive_key(CONTEXT_RECOVERY_SEAL, &self.master))
+    }
+
+    // what each generation is sealed to, so the recovery key opens them all
+    pub fn recovery_public(&self) -> Key {
+        self.recovery_secret().public_key().to_bytes()
+    }
+
+    pub fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        self.recovery_secret()
+            .unseal(sealed)
+            .map_err(|_| Error::Tampered("not sealed to the recovery key"))
+    }
+
     pub fn owner(&self) -> [u8; 32] {
         self.signing.verifying_key().to_bytes()
     }
@@ -55,19 +268,15 @@ impl Keys {
     // a short form of the owner key, shown on both devices when one approves
     // the other, so a box swapping in another owner's answer is noticed
     pub fn fingerprint(&self) -> String {
-        show_fingerprint(&self.fingerprint_bytes())
+        show_fingerprint(&fingerprint_bytes(&self.owner()))
     }
 
-    // 128 bits of the owner key's hash: what the fingerprint shows
     pub fn fingerprint_bytes(&self) -> [u8; 16] {
-        let h = blake3::hash(&self.owner());
-        let mut out = [0u8; 16];
-        out.copy_from_slice(&h.as_bytes()[..16]);
-        out
+        fingerprint_bytes(&self.owner())
     }
 
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.signing.sign(message).to_bytes()
+        Signer::sign(&self.signing, message).to_bytes()
     }
 
     // the master key and a 2-byte check, base32 in groups of five
@@ -103,6 +312,14 @@ impl Keys {
         }
         Ok(Keys::from_master(master))
     }
+}
+
+// 128 bits of the owner key's hash: what the fingerprint shows
+pub fn fingerprint_bytes(owner: &Key) -> [u8; 16] {
+    let h = blake3::hash(owner);
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&h.as_bytes()[..16]);
+    out
 }
 
 pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {

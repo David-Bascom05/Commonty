@@ -43,6 +43,8 @@ pub struct BundleRec {
     pub stripe: Option<Stripe>,
     // the stripe being replaced by a ratio change, kept until the new one is whole
     pub old: Option<Stripe>,
+    // the owner key generation its chunks are sealed under
+    pub gen: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +116,9 @@ pub struct Catalog {
     pub repair_rate: u64,
 }
 
-const MAGIC: &[u8; 12] = b"CTYCATALOG03";
+const MAGIC: &[u8; 12] = b"CTYCATALOG04";
+// before bundles recorded their generation (all 0)
+const MAGIC_03: &[u8; 12] = b"CTYCATALOG03";
 
 impl Catalog {
     pub fn rules(&self) -> Vec<Rule> {
@@ -255,9 +259,11 @@ impl Catalog {
 
     pub fn decode(bytes: &[u8]) -> Result<Catalog, Error> {
         let mut r = Reader::new(bytes);
-        if r.raw(MAGIC.len())? != MAGIC {
-            return Err(Error::Corrupt("not a catalog"));
-        }
+        let gens = match r.raw(MAGIC.len())? {
+            m if m == MAGIC => true,
+            m if m == MAGIC_03 => false,
+            _ => return Err(Error::Corrupt("not a catalog")),
+        };
         let mut c = Catalog {
             device: r.u64()?,
             device_name: r.string()?,
@@ -305,7 +311,7 @@ impl Catalog {
         }
         let n = r.count(40)?;
         for _ in 0..n {
-            let b = get_bundle(&mut r)?;
+            let b = get_bundle(&mut r, gens)?;
             c.bundles.insert(b.id, b);
         }
         let n = r.count(80)?;
@@ -439,14 +445,23 @@ impl Catalog {
             if self.gone.contains(&loc.bundle) {
                 continue;
             }
-            // a location in a bundle marked for cleanup (repacked away) loses;
+            // a location in a bundle marked for cleanup (repacked away) loses,
+            // then one under an older generation (rewritten after a revoke);
             // otherwise two devices that stored one chunk settle on the lower bundle
             let doomed =
                 |b: &Hash| self.condemned.contains_key(b) || other.condemned.contains_key(b);
+            let older = |b: &Hash| {
+                let g = self
+                    .bundles
+                    .get(b)
+                    .or_else(|| other.bundles.get(b))
+                    .map_or(0, |r| r.gen);
+                u64::MAX - g
+            };
             match self.chunks.get(id) {
                 Some(mine)
-                    if (doomed(&mine.bundle), mine.bundle) <= (doomed(&loc.bundle), loc.bundle) => {
-                }
+                    if (doomed(&mine.bundle), older(&mine.bundle), mine.bundle)
+                        <= (doomed(&loc.bundle), older(&loc.bundle), loc.bundle) => {}
                 _ => {
                     self.chunks.insert(*id, *loc);
                 }
@@ -614,9 +629,10 @@ fn put_bundle(w: &mut Writer, b: &BundleRec) {
             }
         }
     }
+    w.u64(b.gen);
 }
 
-fn get_bundle(r: &mut Reader) -> Result<BundleRec, Error> {
+fn get_bundle(r: &mut Reader, with_gen: bool) -> Result<BundleRec, Error> {
     let id = r.hash()?;
     let len = r.u64()?;
     let state = match r.u8()? {
@@ -640,6 +656,7 @@ fn get_bundle(r: &mut Reader) -> Result<BundleRec, Error> {
         }
     }
     let [stripe, old] = stripes;
+    let gen = if with_gen { r.u64()? } else { 0 };
     Ok(BundleRec {
         id,
         len,
@@ -647,6 +664,7 @@ fn get_bundle(r: &mut Reader) -> Result<BundleRec, Error> {
         chunks,
         stripe,
         old,
+        gen,
     })
 }
 
@@ -664,11 +682,17 @@ pub enum Entry {
     Seq(u64),
 }
 
-pub const LOG_MAGIC: &[u8; 8] = b"CTYLOG01";
+pub const LOG_MAGIC: &[u8; 8] = b"CTYLOG02";
+// before bundles recorded their generation
+const LOG_MAGIC_01: &[u8; 8] = b"CTYLOG01";
 
 pub fn log_header(snapshot: u64) -> Vec<u8> {
+    header_with(LOG_MAGIC, snapshot)
+}
+
+fn header_with(magic: &[u8; 8], snapshot: u64) -> Vec<u8> {
     let mut w = Writer::default();
-    w.raw(LOG_MAGIC);
+    w.raw(magic);
     w.u64(snapshot);
     w.buf
 }
@@ -713,7 +737,7 @@ pub fn log_record(entries: &[Entry]) -> Vec<u8> {
     w.buf
 }
 
-fn get_record(payload: &[u8]) -> Result<Vec<Entry>, Error> {
+fn get_record(payload: &[u8], gens: bool) -> Result<Vec<Entry>, Error> {
     let mut r = Reader::new(payload);
     let n = r.count(1)?;
     let mut out = Vec::with_capacity(n);
@@ -736,7 +760,7 @@ fn get_record(payload: &[u8]) -> Result<Vec<Entry>, Error> {
                 let id = r.hash()?;
                 Entry::Chunk(id, get_loc(&mut r)?)
             }
-            3 => Entry::Bundle(Box::new(get_bundle(&mut r)?)),
+            3 => Entry::Bundle(Box::new(get_bundle(&mut r, gens)?)),
             4 => Entry::Seq(r.u64()?),
             _ => return Err(Error::Corrupt("log entry")),
         });
@@ -748,9 +772,13 @@ fn get_record(payload: &[u8]) -> Result<Vec<Entry>, Error> {
 // of the file they fill; a log for another save gives nothing
 pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize) {
     let head = log_header(snapshot);
-    if bytes.len() < head.len() || bytes[..head.len()] != head[..] {
+    let gens = if bytes.starts_with(&head) {
+        true
+    } else if bytes.starts_with(&header_with(LOG_MAGIC_01, snapshot)) {
+        false
+    } else {
         return (vec![], 0);
-    }
+    };
     let mut at = head.len();
     let mut out = vec![];
     while at + 40 <= bytes.len() {
@@ -768,7 +796,7 @@ pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize) {
         if blake3::hash(payload).as_bytes() != &bytes[at + 8..at + 40] {
             break;
         }
-        match get_record(payload) {
+        match get_record(payload, gens) {
             Ok(r) => out.push(r),
             Err(_) => break,
         }

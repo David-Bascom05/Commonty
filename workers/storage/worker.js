@@ -14,7 +14,11 @@
 //   repair falling behind are mailed to the owner.
 //
 // Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
-// alerts service), OWNER (the owner's storage key, hex), BOXES (JSON: box name
+// alerts service), OWNER (the owner's root storage key, hex: its account,
+// brought by a device or read from a box, says which devices sign), OWNERS
+// (more owners whose devices may use the relay,
+// space-separated, as the boxes' allow-list: their files are checked and their
+// devices may ask for status too), BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts and spot checks), FROM and TO (mail), CHECK_EVERY
 // and BEHIND (seconds, for tests).
@@ -312,9 +316,10 @@ export function decodeStripe(bytes) {
   return { bundle, k, m, pieceLen, len, fingerprints, roots, signedPart, owner, signature, rev, holders };
 }
 
-export async function stripeValid(st, owner) {
+// signed by the owner's root or a device its account lists now (`signers`, a Set)
+export async function stripeValid(st, signers) {
   const n = st.k + st.m;
-  return hex(st.owner) === owner && st.k >= 1 && st.fingerprints.length === n && st.roots.length === n
+  return signers.has(hex(st.owner)) && st.k >= 1 && st.fingerprints.length === n && st.roots.length === n
     && (await verify(st.owner, st.signedPart, st.signature));
 }
 
@@ -347,7 +352,7 @@ export function checkSpot(st, piece, leaf, body) {
 }
 
 // The owner's keep record (storage/store/src/stripe.rs, Keep): where the
-// owner's device keeps each piece, signed with the owner's key
+// owner's device keeps each piece, signed by that device
 export function decodeKeep(bytes) {
   const r = new Reader(bytes);
   if (decoder.decode(r.raw(16)) !== 'commonty keep v2') throw new Error('not a keep record');
@@ -368,14 +373,99 @@ export function decodeKeep(bytes) {
   return { bundle, k, m, rev, seen, kept, signedPart, owner, signature };
 }
 
-export async function keepValid(kp, owner) {
-  return hex(kp.owner) === owner && (await verify(kp.owner, kp.signedPart, kp.signature));
+export async function keepValid(kp, signers) {
+  return signers.has(hex(kp.owner)) && (await verify(kp.owner, kp.signedPart, kp.signature));
+}
+
+// The owner's account (storage/store/src/account.rs): a chain of links, each
+// naming the devices after it and their key generation. The first is signed
+// by the owner's root key, each later one by the root or a device of the link
+// before (storage/core/src/account.rs, chain_ok); a device leaving moves the
+// generation on. Its devices sign the owner's records and requests.
+export function decodeAccount(bytes) {
+  const r = new Reader(bytes);
+  if (decoder.decode(r.raw(8)) !== 'CTYACCT1') throw new Error('not an account');
+  const owner = r.raw(32);
+  const n = r.u64();
+  if (n * 8 > bytes.length) throw new Error('count beyond the data');
+  const links = [];
+  for (let i = 0; i < n; i += 1) {
+    const raw = r.bytes();
+    const l = new Reader(raw);
+    const gen = l.big();
+    const recovery = hex(l.raw(32));
+    const nd = l.u64();
+    if (nd * 80 > raw.length) throw new Error('count beyond the data');
+    const devices = [];
+    for (let j = 0; j < nd; j += 1) {
+      l.big();
+      l.bytes();
+      devices.push(hex(l.raw(32)));
+      l.raw(32);
+    }
+    const ns = l.u64();
+    if (ns * 40 > raw.length) throw new Error('count beyond the data');
+    for (let j = 0; j < ns; j += 1) {
+      l.raw(32);
+      l.bytes();
+    }
+    const prev = l.bytes();
+    const signer = l.raw(32);
+    const body = raw.subarray(0, l.at);
+    const signature = l.raw(64);
+    if (l.at !== raw.length) throw new Error('account link');
+    links.push({ raw, body, gen, recovery, devices, signer, signature, sealsPrev: prev.length > 0 });
+  }
+  if (r.at !== bytes.length) throw new Error('account');
+  return { owner, links };
+}
+
+// the devices after the last link, if every link is signed as the rules say
+export async function accountDevices(acc, owner) {
+  if (hex(acc.owner) !== owner || !acc.links.length) return null;
+  let prev = null;
+  for (let i = 0; i < acc.links.length; i += 1) {
+    const l = acc.links[i];
+    const signer = hex(l.signer);
+    if (l.recovery !== acc.links[0].recovery) return null;
+    if (prev === null) {
+      if (signer !== owner) return null;
+    } else {
+      if (signer !== owner && !prev.devices.includes(signer)) return null;
+      const removed = prev.devices.some((d) => !l.devices.includes(d));
+      // a device moves the generation to the next; the root past any
+      const up = signer === owner ? l.gen > prev.gen : l.gen === prev.gen + 1n;
+      // only a link that moves the generation seals the one before
+      if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
+    }
+    const before = prev ? blake3(prev.raw) : new Uint8Array(32);
+    const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(i)
+      .raw(before).raw(l.body).done();
+    if (!(await verify(l.signer, message, l.signature))) return null;
+    prev = l;
+  }
+  return prev.devices;
+}
+
+// whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
+// an extension always; another branch only when longer and its first link
+// off `old` is the root's, the owner taking its account back
+export function replacesAccount(next, old) {
+  if (hex(next.owner) !== hex(old.owner)) return false;
+  let common = 0;
+  while (common < old.links.length && common < next.links.length
+    && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
+  if (common >= old.links.length) return next.links.length >= old.links.length;
+  const byRoot = hex(next.links[common]?.signer ?? new Uint8Array(0)) === hex(next.owner);
+  return byRoot && common < next.links.length && next.links.length > old.links.length;
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
-export function receiptMessage({ bundle, k, m, piece }, place, gen) {
-  return new Writer().raw(encoder.encode('commonty storage receipt v1\0')).raw(bundle).u32(k).u32(m)
-    .u64(piece).u64(place).u64(gen).done();
+// v2 names the owner whose space the piece is in, so one owner's receipt
+// cannot stand for another's piece
+export function receiptMessage(owner, { bundle, k, m, piece }, place, gen) {
+  return new Writer().raw(encoder.encode('commonty storage receipt v2\0')).raw(unhex(owner)).raw(bundle)
+    .u32(k).u32(m).u64(piece).u64(place).u64(gen).done();
 }
 
 // "<bundle hex>.<k>-<m>.<piece>", numbers written one way only (no leading
@@ -421,6 +511,19 @@ async function fleetBoxes(env, key) {
   const fresh = { at: t, boxes: await answer.json() };
   caches.set(env, fresh);
   return fresh.boxes;
+}
+
+// the owner's root and its account's devices, for the relay
+const signerCaches = new WeakMap();
+async function fleetSigners(env, key) {
+  const t = Date.now();
+  const cached = signerCaches.get(env) ?? { at: 0, keys: new Set() };
+  const stale = t - cached.at > 30_000 || (key && !cached.keys.has(key) && t - cached.at > 2_000);
+  if (!stale) return cached.keys;
+  const answer = await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/signers', { method: 'POST' });
+  const fresh = { at: t, keys: new Set(await answer.json()) };
+  signerCaches.set(env, fresh);
+  return fresh.keys;
 }
 
 async function mail(env, subject, lines) {
@@ -522,7 +625,7 @@ export class Mailbox {
 }
 
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
-// Storage: lease:<name> {holder, until, gen, grants}; box:<key> {pass, fail,
+// Storage: lease:<owner>:<name> {holder, until, gen, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
 export class Storage {
   constructor(ctx, env) {
@@ -537,6 +640,7 @@ export class Storage {
     }
     const url = new URL(request.url);
     if (url.pathname === '/internal/bound') return json(await this.boxes());
+    if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
     const path = url.pathname.replace(/^\/storage\//, '');
     let body;
     try {
@@ -545,6 +649,8 @@ export class Storage {
       return text(400, 'not json');
     }
     if (path === 'bind') return this.bind(body);
+    // the owner's account proves itself: anyone may bring a newer one
+    if (path === 'account') return this.takeAccount(body.account);
     const [msg, key, refused] = await this.signed(body);
     if (refused) return refused;
     if (msg.op !== path) return text(400, 'signed for another action');
@@ -555,8 +661,8 @@ export class Storage {
       if (path === 'commit') return this.commit(key, msg);
       return this.report(key, msg);
     }
-    if (key !== this.env.OWNER) return text(403, 'only the owner may ask that');
-    if (path === 'status') return json(await this.status());
+    if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
+    if (path === 'status') return json(await this.status(key));
     if (path === 'check') {
       const count = msg.count ?? CHECKS;
       if (!Number.isSafeInteger(count) || count < 1 || count > 50) return text(400, 'count: 1 to 50');
@@ -566,7 +672,7 @@ export class Storage {
   }
 
   // `allowed`: whether this key, for this message, may write a replay row
-  async signed({ key, message, sig }, allowed = async (k) => k === this.env.OWNER || (await this.knows(k))) {
+  async signed({ key, message, sig }, allowed = async (k) => (await this.allSigners()).has(k) || (await this.knows(k))) {
     if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
       return [null, null, text(400, 'not a signed message')];
     }
@@ -591,6 +697,57 @@ export class Storage {
     const next = msg.at === hw.at ? { at: hw.at, nonces: [...hw.nonces, msg.nonce] } : { at: msg.at, nonces: [msg.nonce] };
     await this.storage.put(`hw:${key}`, next);
     return [msg, key, null];
+  }
+
+  // boxes keep each owner's blobs under its own prefix (storage/store/src/boxes.rs)
+  space(owner = this.env.OWNER) {
+    return `o/${owner}/`;
+  }
+
+  // the owners whose boxes this service relays for: OWNER, whose files it
+  // checks and who may ask for status, and any in OWNERS (space-separated)
+  owners() {
+    return [...new Set([this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].filter((o) => HEX64.test(o)))];
+  }
+
+  // who signs for an owner (OWNER by default): its root, and the devices of
+  // the newest account taken for it; a revoked device is refused once the
+  // link is taken
+  async signers(owner = this.env.OWNER) {
+    const out = new Set([owner]);
+    const stored = await this.storage.get(owner === this.env.OWNER ? 'account' : `account:${owner}`);
+    if (stored) for (const d of stored.devices) out.add(d);
+    return out;
+  }
+
+  // every served owner's signers: who may send through the relay
+  async allSigners() {
+    const out = new Set();
+    for (const o of this.owners()) for (const k of await this.signers(o)) out.add(k);
+    return out;
+  }
+
+  // a newer account, kept only when it is the owner's and extends the one here
+  async takeAccount(h) {
+    let acc;
+    try {
+      acc = decodeAccount(unhex(String(h ?? '')));
+    } catch {
+      return text(400, 'not an account');
+    }
+    const owner = hex(acc.owner);
+    if (!this.owners().includes(owner)) return text(403, 'not an owner this service serves');
+    const devices = await accountDevices(acc, owner);
+    if (!devices) return text(403, 'not the owner\'s account');
+    const row = owner === this.env.OWNER ? 'account' : `account:${owner}`;
+    const stored = await this.storage.get(row);
+    if (stored) {
+      const old = decodeAccount(unhex(stored.bytes));
+      if (!replacesAccount(acc, old)) return text(409, 'not newer than the account here');
+      if (acc.links.length === old.links.length) return json({ ok: true });
+    }
+    await this.storage.put(row, { bytes: hex(unhex(String(h))), devices });
+    return json({ ok: true });
   }
 
   async knows(key) {
@@ -642,17 +799,30 @@ export class Storage {
   // LocalArbiter::claim: refused if a newer rebuild was committed than the
   // claimant has seen, or another box holds an unexpired lease. The target is
   // bound here, and is never the claimant's own place.
-  async claim(key, { lease, target, seen_gen: seenGen }) {
+  // whose space a box's lease is in, as its signed request says: an owner
+  // this service serves (OWNER for boxes that do not say)
+  leaseOwner(owner) {
+    const o = owner ?? this.env.OWNER;
+    return this.owners().includes(o) ? o : null;
+  }
+
+  async claim(key, { lease, target, seen_gen: seenGen, owner }) {
     const l = parseLease(lease);
     const to = canonU64(target);
-    if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0) {
+    const o = this.leaseOwner(owner);
+    if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0 || !o) {
       return text(400, 'not a lease');
     }
     if (String(to) === (await this.boxes())[key]?.place) return json({ granted: false });
+    // the owner is the one whose space the stripe is in: the claiming box
+    // serves that owner's signed record of it, or no lease
+    const named = `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
+    const st = await this.record(key, named, o).catch(() => null);
+    if (!st || l.piece >= st.k + st.m) return json({ granted: false });
     const place = String(to);
-    lease = l.key;
+    lease = `${o}:${l.key}`;
     const t = now();
-    const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [] };
+    const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [], owner: o };
     if (e.gen !== null && e.gen > seenGen) return json({ granted: false });
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
@@ -664,10 +834,11 @@ export class Storage {
 
   // LocalArbiter::commit: the lease holder, in time. The receipt names the
   // target bound at the claim and the next generation: nothing the box says.
-  async commit(key, { lease }) {
+  async commit(key, { lease, owner }) {
     const l = parseLease(lease);
-    if (!l) return text(400, 'not a commit');
-    lease = l.key;
+    const o = this.leaseOwner(owner);
+    if (!l || !o) return text(400, 'not a commit');
+    lease = `${o}:${l.key}`;
     const t = now();
     const e = await this.storage.get(`lease:${lease}`);
     if (!e || e.holder !== key || t >= e.until) return json({ committed: false });
@@ -676,7 +847,7 @@ export class Storage {
     e.gen = gen;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
     await this.storage.put(`lease:${lease}`, e);
-    const message = receiptMessage(l, BigInt(e.target), gen);
+    const message = receiptMessage(o, l, BigInt(e.target), gen);
     const sig = await (await signer(this.env))(message);
     return json({ committed: true, receipt: hex(join(message, unhex(this.env.WORKER_KEY), sig)) });
   }
@@ -754,12 +925,22 @@ export class Storage {
     return this.checkServed(known, pick);
   }
 
-  async record(box, name) {
+  // The record a box serves under `name`, if it is that stripe's (its bundle
+  // and ratio are the name's, in that owner's space) and signed for the owner
+  async record(box, name, owner) {
+    const m = name.match(/^o\/([0-9a-f]{64})\/stripes\/([0-9a-f]{64})\.(\d+)-(\d+)$/);
+    if (!m || m[1] !== owner) return null;
     const rec = await this.ask(box, OP.get, name);
     if (rec.status !== 0) return null;
     try {
       const st = decodeStripe(rec.body);
-      return (await stripeValid(st, this.env.OWNER)) ? st : null;
+      if (hex(st.bundle) !== m[2] || String(st.k) !== m[3] || String(st.m) !== m[4]) return null;
+      if (await stripeValid(st, await this.signers(owner))) return st;
+      // signed by a device this service has not heard of yet: the box's
+      // account may be newer
+      const a = await this.ask(box, OP.get, `${this.space(owner)}account`);
+      if (a.status === 0) await this.takeAccount(hex(a.body));
+      return (await stripeValid(st, await this.signers(owner))) ? st : null;
     } catch {
       return null;
     }
@@ -777,14 +958,17 @@ export class Storage {
       .filter(([, e]) => e.gen !== null && places.has(e.target));
     if (!committed.length) return null;
     const [key, e] = committed[pick(committed.length)];
-    const l = parseLease(key.slice(6));
+    // the lease's owner, kept when it was granted: only its records count
+    const owner = key.slice(6, 6 + 64);
+    const l = parseLease(key.slice(6 + 65));
+    if (!l || !this.owners().includes(owner)) return null;
     const box = places.get(e.target);
-    const name = `stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    const why = `could not prove it holds piece ${l.piece} of ${name.slice(8, 20)}, rebuilt onto it`;
-    // the owner has since kept the piece elsewhere: the box may have dropped it,
-    // and its record with it
-    if (await this.movedAway(box, l, e)) return null;
-    const st = await this.record(box, name);
+    const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
+    // the owner has since kept the piece elsewhere: the box may have dropped
+    // it, and its record with it
+    if (await this.movedAway(box, l, e, owner)) return null;
+    const name = `${this.space(owner)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
+    const st = await this.record(box, name, owner);
     if (!st) return { box, ok: false, why };
     const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
     return { box, ok, why: ok ? '' : why };
@@ -797,10 +981,10 @@ export class Storage {
   // The challenged box chooses what it serves, so a record signed before the
   // rebuild, whatever the device's clock said, moves nothing; nor does one
   // claiming a generation this service never gave.
-  async movedAway(box, l, e) {
+  async movedAway(box, l, e, owner) {
     if (!Number.isSafeInteger(e.gen)) return false;
     const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
-    const a = await this.ask(box, OP.get, `keep/${stripe}`);
+    const a = await this.ask(box, OP.get, `${this.space(owner)}keep/${stripe}`);
     if (a.status !== 0) return false;
     let kp;
     try {
@@ -809,10 +993,10 @@ export class Storage {
       return false;
     }
     const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
-    if (!same || !(await keepValid(kp, this.env.OWNER))) return false;
-    const seen = BigInt((await this.storage.get(`keeprev:${stripe}`)) ?? '0');
+    if (!same || !(await keepValid(kp, await this.signers(owner)))) return false;
+    const seen = BigInt((await this.storage.get(`keeprev:${owner}:${stripe}`)) ?? '0');
     if (kp.rev < seen) return false;
-    if (kp.rev > seen) await this.storage.put(`keeprev:${stripe}`, String(kp.rev));
+    if (kp.rev > seen) await this.storage.put(`keeprev:${owner}:${stripe}`, String(kp.rev));
     if (kp.seen[l.piece] !== e.gen) return false;
     return !kp.kept.some((x) => x.piece === l.piece && x.place === String(e.target));
   }
@@ -820,20 +1004,24 @@ export class Storage {
   async checkServed(known, pick) {
     const keys = Object.keys(known);
     const box = keys[pick(keys.length)];
-    const list = await this.ask(box, OP.list, 'stripes/');
+    // every owner the boxes serve is checked, one at random each time
+    const owners = this.owners();
+    const owner = owners[pick(owners.length)];
+    const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`);
     if (list.status !== 0) return null;
     const names = decoder.decode(list.body).split('\n').filter(Boolean);
     if (!names.length) return null;
     const name = names[pick(names.length)];
-    const st = await this.record(box, name);
+    const st = await this.record(box, name, owner);
     if (!st) return { box, ok: false, why: 'served a record the owner did not sign' };
+    const short = hex(st.bundle).slice(0, 12);
     let held = 0;
     for (let piece = 0; piece < st.k + st.m; piece += 1) {
       const ok = await this.spot(box, name, st, piece, pick);
-      if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${name.slice(8, 20)}` };
+      if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${short}` };
       if (ok) held += 1;
     }
-    if (!held) return { box, ok: false, why: `keeps the record of ${name.slice(8, 20)} but none of its pieces` };
+    if (!held) return { box, ok: false, why: `keeps the record of ${short} but none of its pieces` };
     return { box, ok: true, why: '' };
   }
 
@@ -874,10 +1062,19 @@ export class Storage {
     return results;
   }
 
-  async status() {
-    const out = { boxes: {}, leases: {} };
-    for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
-    for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) out.leases[name.slice(6)] = e;
+  // What the caller may see: its own owner's leases and account; the boxes'
+  // health, and every owner served, only for the fleet's OWNER
+  async status(caller) {
+    const mine = [];
+    for (const o of this.owners()) if ((await this.signers(o)).has(caller)) mine.push(o);
+    const fleet = mine.includes(this.env.OWNER);
+    const out = { boxes: {}, leases: {}, owners: {} };
+    for (const o of fleet ? this.owners() : mine) out.owners[o] = { devices: (await this.signers(o)).size - 1 };
+    if (fleet) for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
+    for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) {
+      const owner = name.slice(6, 6 + 64);
+      if (mine.includes(owner)) out.leases[name.slice(6 + 65)] = e;
+    }
     return out;
   }
 
@@ -902,14 +1099,15 @@ export async function connecting(url, env) {
   }
 }
 
-// whoever sends through the relay signs for a box of the fleet: the owner,
-// another box, or this service
+// whoever sends through the relay signs for a box of the fleet: the owner or
+// one of its devices, another box, or this service
 export async function sending(box, frame, env) {
   if (!HEX64.test(box) || frame.length > MOST_FRAME) return false;
   try {
     if (!Object.hasOwn(await fleetBoxes(env, box), box)) return false;
     const { to, from, time } = await peekRequest(frame);
-    const allowed = from === env.OWNER || from === env.WORKER_KEY || Object.hasOwn(await fleetBoxes(env, from), from);
+    const allowed = from === env.WORKER_KEY || (await fleetSigners(env, from)).has(from)
+      || Object.hasOwn(await fleetBoxes(env, from), from);
     return to === box && allowed && Math.abs(now() - time) <= SKEW;
   } catch {
     return false;
@@ -942,7 +1140,10 @@ export default {
       if (path.startsWith('/storage/')) {
         if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
         const store = object(env.STORAGE, 'fleet');
-        return store.fetch(`https://storage${path}`, { method: 'POST', body: await request.text() });
+        const answer = await store.fetch(`https://storage${path}`, { method: 'POST', body: await request.text() });
+        // a newer account changes who may send through the relay: asked anew
+        if (path === '/storage/account' && answer.status === 200) signerCaches.delete(env);
+        return answer;
       }
     } catch (error) {
       console.error(error.stack ?? String(error));

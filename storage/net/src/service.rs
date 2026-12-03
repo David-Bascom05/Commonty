@@ -3,7 +3,10 @@ use crate::config::{place_for, place_id, BoxConfig};
 use crate::remote::{RemoteStore, Route};
 use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
+use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::boxes::Scoped;
+use commonty_storage::keys::Signers;
 use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -114,10 +117,13 @@ async fn relay_once(server: &Arc<PieceServer>, key: &SigningKey, base: &str) -> 
 // and the Worker's leases.
 pub struct Repairer {
     pub cfg: BoxConfig,
-    pub owner: Key,
+    // the owners whose spaces this box repairs (the interim gate's list)
+    pub owners: Vec<Key>,
     pub stores: Vec<Arc<dyn PieceStore>>,
     pub places: Vec<commonty_storage_core::place::Place>,
-    pub arbiter: Arc<dyn Arbiter>,
+    // per owner, who grants its leases: the Worker, told whose they are, or
+    // this box's own arbiter with no Worker
+    pub arbiters: Vec<(Key, Arc<dyn Arbiter>)>,
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Throttle,
@@ -143,27 +149,34 @@ impl Repairer {
             if let Some(r) = &cfg.relay {
                 routes.push(Route::Relay(r.clone()));
             }
-            stores.push(Arc::new(RemoteStore::new(pk, key.clone(), routes)));
+            stores.push(Arc::new(RemoteStore::new(
+                pk,
+                Arc::new(key.clone()),
+                routes,
+            )));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
         let receipts = cfg.worker_key()?;
         let worker_for = |k: &SigningKey| {
             cfg.worker.as_ref().map(|w| {
-                let mut w = Worker::new(w, k.clone());
+                let mut w = Worker::new(w, Arc::new(k.clone()));
                 w.receipts = receipts;
                 w
             })
         };
+        let owners = cfg.owner_keys()?;
+        // one arbiter for every owner: each lease names its owner
         let arbiter: Arc<dyn Arbiter> = match worker_for(key) {
             Some(w) => Arc::new(w),
             None => Arc::new(LocalArbiter::new()?),
         };
+        let arbiters = owners.iter().map(|o| (*o, arbiter.clone())).collect();
         Ok(Repairer {
             cfg: cfg.clone(),
-            owner: cfg.owner_key()?,
+            owners,
             stores,
             places,
-            arbiter,
+            arbiters,
             worker: worker_for(key),
             throttle: Throttle::new(cfg.repair_rate),
             started: now(),
@@ -229,12 +242,33 @@ impl Repairer {
             let last = seen.get(&place).copied().unwrap_or(started);
             t.saturating_sub(last).saturating_mul(scale)
         };
-        let helpers = Helpers {
-            arbiter: self.arbiter.as_ref(),
-            throttle: &self.throttle,
-            now: t,
-        };
-        let r = run_box(&fleet, 0, &self.owner, &silence, &helpers);
+        // each owner's space on its own: its records, its pieces, its signers, its leases
+        let mut r = Report::default();
+        for (owner, arbiter) in &self.arbiters {
+            let helpers = Helpers {
+                arbiter: arbiter.as_ref(),
+                throttle: &self.throttle,
+                now: t,
+            };
+            let space = Fleet {
+                places: fleet.places.clone(),
+                stores: fleet
+                    .stores
+                    .iter()
+                    .map(|s| {
+                        s.clone()
+                            .map(|s| Arc::new(Scoped::new(s, owner)) as Arc<dyn PieceStore>)
+                    })
+                    .collect(),
+            };
+            let local = Scoped::new(self.stores[0].clone(), owner);
+            let signers = signers_in(&local, owner);
+            r.add(&run_box(&space, 0, &signers, &silence, &helpers));
+            // the Worker learns the owner's account (a revoke) from every box
+            if let (Some(w), Ok(a)) = (&self.worker, local.get(ACCOUNT)) {
+                let _ = w.account(&a);
+            }
+        }
         if let Some(w) = &self.worker {
             if let Err(e) = w.report(&r) {
                 eprintln!("repair: report not taken: {e}");
@@ -242,6 +276,17 @@ impl Repairer {
         }
         r
     }
+}
+
+// who signs for `owner`, by the account in `store`: its root alone when the
+// store holds no account of that owner
+pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
+    store
+        .get(ACCOUNT)
+        .ok()
+        .and_then(|b| Account::decode(&b).ok())
+        .filter(|a| a.owner == *owner && a.valid())
+        .map_or_else(|| Signers::root(*owner), |a| a.signers())
 }
 
 pub fn describe(r: &Report) -> String {

@@ -22,6 +22,13 @@ of Dolev-Yao, the usual idealisation of IND-CPA encryption and a PRF):
   give every box an identical view, whatever their keys and plaintexts.
 * `worker_view_independent`: the same for the Worker.
 
+"Plaintext" here is the bundle as sealed: chunks compressed, then each padded to its Padmé
+length (storage/core pad.rs) and encrypted. So a bundle's length is the sum of its chunks'
+padded compressed sizes: what a box learns of a chunk's compressibility is that padded size,
+the top O(log log L) bits of the compressed length (CRIME-style probing, mixing chosen data
+into a chunk with secret data and watching sizes, gets only those bits). The theorem is
+unchanged: it already lets boxes learn sizes.
+
 This is a snapshot statement. See README.md, Findings: over time a box also sees when pieces arrive,
 are read and are removed.
 -/

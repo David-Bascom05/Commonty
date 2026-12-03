@@ -88,8 +88,8 @@ about them. Git (git.md) and storage (storage.md) build on it.
   next uses keys it never had, and older data is re-encrypted in the
   background. What it had already cached cannot be taken back, so device keys
   live in the device's secure hardware and the cache is encrypted at rest.
-- So each device gets its own keys, not the owner's master key (storage
-  changes this).
+- So each device has its own keys, never the owner's master key
+  (storage.md, Keys).
 
 ## Organisations
 
@@ -183,7 +183,7 @@ Nobody should be able to put an account, a box and a place together.
   bank and disks by their partitions' random ids, its public keys and its
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails
-  on them. The storage owner's key is in each storing box's sealed secrets. The
+  on them. The storage owners' keys are in each storing box's sealed secrets. The
   owner's own name for a box comes with accounts, seen only by them.
 
 ## Storage limits

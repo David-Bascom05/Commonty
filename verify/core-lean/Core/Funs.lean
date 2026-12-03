@@ -34,6 +34,251 @@ def core.option.Option.Insts.CoreFmtDebug {T : Type _} (fmtDebugInst :
   fmt := core.option.Option.Insts.CoreFmtDebug.fmt fmtDebugInst
 }
 
+/-- [commonty_storage_core::order::compare_hash]: loop 0:
+    Source: 'core/src/order.rs', lines 40:4-50:1
+    Visibility: public -/
+@[rust_loop]
+def order.compare_hash_loop
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Ordering
+  := do
+  if i < 32#usize
+  then
+    let i1 ← Array.index_usize a i
+    let i2 ← Array.index_usize b i
+    if i1 < i2
+    then ok Ordering.lt
+    else
+      if i1 > i2
+      then ok Ordering.gt
+      else let i3 ← i + 1#usize
+           order.compare_hash_loop a b i3
+  else ok Ordering.eq
+partial_fixpoint
+
+/-- [commonty_storage_core::order::compare_hash]:
+    Source: 'core/src/order.rs', lines 38:0-50:1
+    Visibility: public -/
+@[reducible]
+def order.compare_hash
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) :
+  Result Ordering
+  := do
+  order.compare_hash_loop a b 0#usize
+
+/-- [commonty_storage_core::account::same_hash]:
+    Source: 'core/src/account.rs', lines 9:0-11:1
+    Visibility: public -/
+def account.same_hash
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) : Result Bool := do
+  let o ← order.compare_hash a b
+  match o with
+  | Ordering.lt => ok false
+  | Ordering.eq => ok true
+  | Ordering.gt => ok false
+
+/-- [commonty_storage_core::account::contains_key]: loop 0:
+    Source: 'core/src/account.rs', lines 15:4-22:1
+    Visibility: public -/
+@[rust_loop]
+def account.contains_key_loop
+  (keys : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len keys
+  if i < i1
+  then
+    let a ← Slice.index_usize keys i
+    let b ← account.same_hash a k
+    if b
+    then ok true
+    else let i2 ← i + 1#usize
+         account.contains_key_loop keys k i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_storage_core::account::contains_key]:
+    Source: 'core/src/account.rs', lines 13:0-22:1
+    Visibility: public -/
+@[reducible]
+def account.contains_key
+  (keys : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  account.contains_key_loop keys k 0#usize
+
+/-- [commonty_storage_core::account::subset]: loop 0:
+    Source: 'core/src/account.rs', lines 27:4-34:1
+    Visibility: public -/
+@[rust_loop]
+def account.subset_loop
+  (a : Slice (Array Std.U8 32#usize)) (b : Slice (Array Std.U8 32#usize))
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    let a1 ← Slice.index_usize a i
+    let b1 ← account.contains_key b a1
+    if b1
+    then let i2 ← i + 1#usize
+         account.subset_loop a b i2
+    else ok false
+  else ok true
+partial_fixpoint
+
+/-- [commonty_storage_core::account::subset]:
+    Source: 'core/src/account.rs', lines 25:0-34:1
+    Visibility: public -/
+@[reducible]
+def account.subset
+  (a : Slice (Array Std.U8 32#usize)) (b : Slice (Array Std.U8 32#usize)) :
+  Result Bool
+  := do
+  account.subset_loop a b 0#usize
+
+/-- [commonty_storage_core::account::may_sign]:
+    Source: 'core/src/account.rs', lines 37:0-39:1
+    Visibility: public -/
+def account.may_sign
+  (root : Array Std.U8 32#usize) (devices : Slice (Array Std.U8 32#usize))
+  (signer : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let b ← account.same_hash signer root
+  if b
+  then ok true
+  else account.contains_key devices signer
+
+/-- [commonty_storage_core::account::step_ok]:
+    Source: 'core/src/account.rs', lines 47:0-65:1
+    Visibility: public -/
+def account.step_ok
+  (prev_gen : Std.U64) (prev : Slice (Array Std.U8 32#usize))
+  (next_gen : Std.U64) (next : Slice (Array Std.U8 32#usize)) (by_root : Bool)
+  (sealed_prev : Bool) :
+  Result Bool
+  := do
+  let up ←
+    if by_root
+    then ok (next_gen > prev_gen)
+    else
+      if prev_gen < core.num.U64.MAX
+      then do
+           let i ← prev_gen + 1#u64
+           ok (next_gen = i)
+      else ok false
+  let b ← account.subset prev next
+  if b
+  then if next_gen = prev_gen
+       then ok (¬ sealed_prev)
+       else ok up
+  else ok up
+
+/-- [commonty_storage_core::account::links_ok]:
+    Source: 'core/src/account.rs', lines 76:0-95:1 -/
+def account.links_ok
+  (root : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len links
+  if i >= i1
+  then ok true
+  else
+    let i2 ← i - 1#usize
+    let prev ← Slice.index_usize links i2
+    let next ← Slice.index_usize links i
+    let s := alloc.vec.Vec.deref prev.devices
+    let b ← account.may_sign root s next.signer
+    if b
+    then
+      let s1 := alloc.vec.Vec.deref prev.devices
+      let s2 := alloc.vec.Vec.deref next.devices
+      let b1 ← account.same_hash next.signer root
+      let b2 ← account.step_ok prev.gen s1 next.gen s2 b1 next.sealed_prev
+      if b2
+      then let i3 ← i + 1#usize
+           account.links_ok root links i3
+      else ok false
+    else ok false
+partial_fixpoint
+
+/-- [commonty_storage_core::account::chain_ok]:
+    Source: 'core/src/account.rs', lines 99:0-104:1
+    Visibility: public -/
+def account.chain_ok
+  (root : Array Std.U8 32#usize) (links : Slice account.Link) :
+  Result Bool
+  := do
+  let b ← core.slice.Slice.is_empty links
+  if b
+  then ok false
+  else
+    let l ← Slice.index_usize links 0#usize
+    let b1 ← account.same_hash l.signer root
+    if b1
+    then account.links_ok root links 1#usize
+    else ok false
+
+/-- [commonty_storage_core::account::opens]:
+    Source: 'core/src/account.rs', lines 108:0-110:1
+    Visibility: public -/
+def account.opens (held : Std.U64) (bundle_gen : Std.U64) : Result Bool := do
+  ok (bundle_gen <= held)
+
+/-- [commonty_storage_core::account::needs_rewrite]:
+    Source: 'core/src/account.rs', lines 113:0-115:1
+    Visibility: public -/
+def account.needs_rewrite
+  (bundle_gen : Std.U64) (current : Std.U64) : Result Bool := do
+  ok (bundle_gen < current)
+
+/-- [commonty_storage_core::account::next_rewrite]: loop 0:
+    Source: 'core/src/account.rs', lines 121:4-128:1
+    Visibility: public -/
+@[rust_loop]
+def account.next_rewrite_loop
+  (gens : Slice Std.U64) (current : Std.U64) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len gens
+  if i < i1
+  then
+    let i2 ← Slice.index_usize gens i
+    let b ← account.needs_rewrite i2 current
+    if b
+    then ok (some i)
+    else let i3 ← i + 1#usize
+         account.next_rewrite_loop gens current i3
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::account::next_rewrite]:
+    Source: 'core/src/account.rs', lines 119:0-128:1
+    Visibility: public -/
+@[reducible]
+def account.next_rewrite
+  (gens : Slice Std.U64) (current : Std.U64) : Result (Option Std.Usize) := do
+  account.next_rewrite_loop gens current 0#usize
+
+/-- [commonty_storage_core::account::may_replace]:
+    Source: 'core/src/account.rs', lines 137:0-142:1
+    Visibility: public -/
+def account.may_replace
+  (stored : Std.U64) (new : Std.U64) (common : Std.U64) (fork_by_root : Bool) :
+  Result Bool
+  := do
+  if common >= stored
+  then ok (new >= stored)
+  else
+    if fork_by_root
+    then if common < new
+         then ok (new > stored)
+         else ok false
+    else ok false
+
 /-- [commonty_storage_core::durable::{impl core::clone::Clone for commonty_storage_core::durable::Holder}::clone]:
     Source: 'core/src/durable.rs', lines 6:9-6:14
     Visibility: public -/
@@ -280,38 +525,6 @@ def durable.spare
     then s - k
     else ok 0#u64
   else ok 0#u64
-
-/-- [commonty_storage_core::order::compare_hash]: loop 0:
-    Source: 'core/src/order.rs', lines 40:4-50:1
-    Visibility: public -/
-@[rust_loop]
-def order.compare_hash_loop
-  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) (i : Std.Usize) :
-  Result Ordering
-  := do
-  if i < 32#usize
-  then
-    let i1 ← Array.index_usize a i
-    let i2 ← Array.index_usize b i
-    if i1 < i2
-    then ok Ordering.lt
-    else
-      if i1 > i2
-      then ok Ordering.gt
-      else let i3 ← i + 1#usize
-           order.compare_hash_loop a b i3
-  else ok Ordering.eq
-partial_fixpoint
-
-/-- [commonty_storage_core::order::compare_hash]:
-    Source: 'core/src/order.rs', lines 38:0-50:1
-    Visibility: public -/
-@[reducible]
-def order.compare_hash
-  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) :
-  Result Ordering
-  := do
-  order.compare_hash_loop a b 0#usize
 
 /-- [commonty_storage_core::order::contains_hash]: loop 0:
     Source: 'core/src/order.rs', lines 67:4-76:1
@@ -2708,6 +2921,70 @@ def order.distinct_u64
   let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut out)
   let s1 ← order.sort_u64 s
   ok (deref_mut_back s1)
+
+/-- [commonty_storage_core::pad::bit_len]: loop 0:
+    Source: 'core/src/pad.rs', lines 8:4-11:5
+    Visibility: public -/
+@[rust_loop]
+def pad.bit_len_loop (n : Std.U64) (v : Std.U64) : Result Std.U64 := do
+  if v > 0#u64
+  then let v1 ← v / 2#u64
+       let n1 ← n + 1#u64
+       pad.bit_len_loop n1 v1
+  else ok n
+partial_fixpoint
+
+/-- [commonty_storage_core::pad::bit_len]:
+    Source: 'core/src/pad.rs', lines 5:0-13:1
+    Visibility: public -/
+@[reducible]
+def pad.bit_len (x : Std.U64) : Result Std.U64 := do
+  pad.bit_len_loop 0#u64 x
+
+/-- [commonty_storage_core::pad::pow2]: loop 0:
+    Source: 'core/src/pad.rs', lines 19:4-22:5
+    Visibility: public -/
+@[rust_loop]
+def pad.pow2_loop
+  (n : Std.U64) (p : Std.U64) (i : Std.U64) : Result Std.U64 := do
+  if i < n
+  then
+    if i < 63#u64
+    then let p1 ← p * 2#u64
+         let i1 ← i + 1#u64
+         pad.pow2_loop n p1 i1
+    else ok p
+  else ok p
+partial_fixpoint
+
+/-- [commonty_storage_core::pad::pow2]:
+    Source: 'core/src/pad.rs', lines 16:0-24:1
+    Visibility: public -/
+@[reducible]
+def pad.pow2 (n : Std.U64) : Result Std.U64 := do
+  pad.pow2_loop n 1#u64 0#u64
+
+/-- [commonty_storage_core::pad::padme]:
+    Source: 'core/src/pad.rs', lines 28:0-44:1
+    Visibility: public -/
+def pad.padme (len : Std.U64) : Result Std.U64 := do
+  if len < 2#u64
+  then ok len
+  else
+    let i ← pad.bit_len len
+    let e ← i - 1#u64
+    let s ← pad.bit_len e
+    let i1 ← e - s
+    let step ← pad.pow2 i1
+    let r ← len % step
+    if r = 0#u64
+    then ok len
+    else
+      let i2 ← step - r
+      let o ← lift (U64.checked_add len i2)
+      match o with
+      | none => ok len
+      | some p => ok p
 
 /-- [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Place}::clone]:
     Source: 'core/src/place.rs', lines 7:9-7:14

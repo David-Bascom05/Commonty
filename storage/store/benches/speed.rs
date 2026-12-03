@@ -2,7 +2,7 @@
 // a few runs: `cargo bench -p commonty-storage`. Results go in BENCHMARKS.md.
 use commonty_storage::boxes::DirStore;
 use commonty_storage::client::Client;
-use commonty_storage::keys::Keys;
+use commonty_storage::keys::{GenKeys, Keys};
 use commonty_storage::{crypto, erasure, pipeline};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
@@ -22,6 +22,56 @@ fn data(len: usize, seed: u64) -> Vec<u8> {
     }
     out.truncate(len);
     out
+}
+
+// log-like text: compresses about fivefold
+fn text(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed | 1;
+    let mut out = Vec::with_capacity(len + 80);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(
+            format!(
+                "2026-12-03 12:{:02}:{:02} box{} served piece {:x} in {} ms\n",
+                s % 60,
+                (s >> 8) % 60,
+                (s >> 16) % 9,
+                s >> 40,
+                (s >> 24) % 300
+            )
+            .as_bytes(),
+        );
+    }
+    out.truncate(len);
+    out
+}
+
+fn whole_save(keys: &GenKeys, input: &[u8]) -> (u64, u64) {
+    use rayon::prelude::*;
+    let none = |_: &[u8; 32]| false;
+    let cuts = pipeline::cut(input);
+    let ids = pipeline::name_chunks(&keys.naming, input, &cuts);
+    let prepared = pipeline::prepare(&keys.data, input, &cuts, &ids, &none).unwrap();
+    let mut packed: Vec<Vec<u8>> = vec![Vec::new()];
+    for p in prepared {
+        if packed
+            .last()
+            .is_some_and(|b| b.len() as u64 >= pipeline::BUNDLE_TARGET)
+        {
+            packed.push(Vec::new());
+        }
+        if let (Some(b), Some(s)) = (packed.last_mut(), p.sealed) {
+            b.extend_from_slice(&s);
+        }
+    }
+    let stored = packed.iter().map(|b| b.len() as u64).sum();
+    let pieces = packed
+        .par_iter()
+        .map(|b| pipeline::pieces(&[1u8; 32], b, 2, 1).unwrap().0)
+        .sum::<u64>();
+    (stored, pieces)
 }
 
 fn best<T>(runs: usize, mut f: impl FnMut() -> T) -> Duration {
@@ -53,19 +103,20 @@ fn main() {
         * 1_000_000;
     let threads = rayon::current_num_threads();
     println!("data {} MB, {threads} threads", size / 1_000_000);
-    let keys = Keys::generate().unwrap();
+    let root = Keys::generate().unwrap();
+    let keys = root.gen0();
     let input = data(size, 7);
 
     // the save path in memory: chunk, name, seal, pack, split 2+1, hash pieces
     let cuts = pipeline::cut(&input);
     let t_cut = best(3, || pipeline::cut(&input));
-    let t_name = best(3, || pipeline::name_chunks(&keys, &input, &cuts));
-    let ids = pipeline::name_chunks(&keys, &input, &cuts);
+    let t_name = best(3, || pipeline::name_chunks(&keys.naming, &input, &cuts));
+    let ids = pipeline::name_chunks(&keys.naming, &input, &cuts);
     let none = |_: &[u8; 32]| false;
     let t_seal = best(3, || {
-        pipeline::prepare(&keys, &input, &cuts, &ids, &none).unwrap()
+        pipeline::prepare(&keys.data, &input, &cuts, &ids, &none).unwrap()
     });
-    let sealed: Vec<u8> = pipeline::prepare(&keys, &input, &cuts, &ids, &none)
+    let sealed: Vec<u8> = pipeline::prepare(&keys.data, &input, &cuts, &ids, &none)
         .unwrap()
         .into_iter()
         .flat_map(|p| p.sealed.unwrap_or_default())
@@ -78,28 +129,10 @@ fn main() {
             .map(|b| pipeline::pieces(&[1u8; 32], b, 2, 1).unwrap().0)
             .sum::<u64>()
     });
-    let t_whole = best(3, || {
-        use rayon::prelude::*;
-        let cuts = pipeline::cut(&input);
-        let ids = pipeline::name_chunks(&keys, &input, &cuts);
-        let prepared = pipeline::prepare(&keys, &input, &cuts, &ids, &none).unwrap();
-        let mut packed: Vec<Vec<u8>> = vec![Vec::new()];
-        for p in prepared {
-            if packed
-                .last()
-                .is_some_and(|b| b.len() as u64 >= pipeline::BUNDLE_TARGET)
-            {
-                packed.push(Vec::new());
-            }
-            if let (Some(b), Some(s)) = (packed.last_mut(), p.sealed) {
-                b.extend_from_slice(&s);
-            }
-        }
-        packed
-            .par_iter()
-            .map(|b| pipeline::pieces(&[1u8; 32], b, 2, 1).unwrap().0)
-            .sum::<u64>()
-    });
+    let t_whole = best(3, || whole_save(&keys, &input));
+    let logs = text(size, 11);
+    let t_text = best(3, || whole_save(&keys, &logs));
+    let (text_stored, _) = whole_save(&keys, &logs);
     let one_rs = best(3, || erasure::split(&sealed[..16_000_000], 2, 1).unwrap().0);
     let one_seal = best(3, || {
         crypto::seal(&keys.data, b"x", &input[..16_000_000])
@@ -113,6 +146,11 @@ fn main() {
     println!("  splitting 2+1 + piece hashes{}", rate(size, t_split));
     println!("  all of it                   {}", rate(size, t_whole));
     println!(
+        "  all of it, log text         {}  (stored {:.0}% of its size)",
+        rate(size, t_text),
+        text_stored as f64 * 100.0 / size as f64
+    );
+    println!(
         "  one thread: seal            {}",
         rate(16_000_000, one_seal)
     );
@@ -120,7 +158,7 @@ fn main() {
 
     // the device and three boxes on this disk
     let dir = scratch();
-    let (mut c, _) = Client::init(&dir.path().join("dev"), "bench").unwrap();
+    let (mut c, recovery) = Client::init(&dir.path().join("dev"), "bench").unwrap();
     let mut stores = vec![];
     for i in 0..3 {
         let s = Arc::new(DirStore::create(&dir.path().join(format!("box{i}"))).unwrap());
@@ -158,12 +196,7 @@ fn main() {
     );
 
     // a device that has never seen the file: everything from the boxes
-    let mut r = Client::create(
-        &dir.path().join("reader"),
-        "reader",
-        Keys::from_master(*c.keys().master()),
-    )
-    .unwrap();
+    let mut r = Client::recover(&dir.path().join("reader"), "reader", &recovery).unwrap();
     for (i, s) in stores.iter().enumerate() {
         r.attach(
             i as u64 + 1,

@@ -1,6 +1,8 @@
 use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
-use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
+use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
+use commonty_storage::keys::Signers;
 use commonty_storage::piece;
 use commonty_storage::repair::{receipt_name, Receipt};
 use commonty_storage::spot;
@@ -37,11 +39,20 @@ pub enum Role {
     Stranger,
 }
 
+// A box keeps any owner's encrypted pieces and signed records, each owner's
+// under its own prefix ("o/<owner>/", boxes::owner_prefix). It is set up with
+// no owner: it learns an owner's key from the owner's account record, which
+// proves itself, and takes in an owner's space only what that owner's root
+// or devices signed. Who may upload at all comes with accounts' anonymous
+// upload tokens; until then `owners` lists the owners this box serves.
 pub struct PieceServer {
     pub store: Arc<DirStore>,
     key: SigningKey,
     me: Key,
-    owner: Key,
+    // the interim gate: the owners whose spaces this box serves
+    owners: Vec<Key>,
+    // per owner, who signs for it: its root, and the devices its account lists now
+    signers: Mutex<HashMap<Key, Signers>>,
     roles: HashMap<Key, Role>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     // the nonces seen before this server started are gone: nothing signed
@@ -131,7 +142,7 @@ impl PieceServer {
     pub fn new(
         store: Arc<DirStore>,
         key: SigningKey,
-        owner: Key,
+        owners: &[Key],
         peers: &[Key],
         checkers: &[Key],
         staged_limit: u64,
@@ -143,12 +154,12 @@ impl PieceServer {
         for c in checkers {
             roles.insert(*c, Role::Checker);
         }
-        roles.insert(owner, Role::Owner);
         PieceServer {
             store,
             me: key.verifying_key().to_bytes(),
             key,
-            owner,
+            owners: owners.to_vec(),
+            signers: Mutex::new(HashMap::new()),
             roles,
             nonces: Mutex::new(HashMap::new()),
             started: now(),
@@ -196,13 +207,67 @@ impl PieceServer {
         seen.insert((req.from, req.nonce), req.time).is_none()
     }
 
+    // who signs for `owner` here, by the account kept in its space; kept in
+    // memory only for owners this box serves, so the cache stays that small
+    pub fn signers(&self, owner: &Key) -> Signers {
+        if !self.owners.contains(owner) {
+            return Signers::root(*owner);
+        }
+        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        all.entry(*owner)
+            .or_insert_with(|| {
+                let space = Scoped::new(self.store.clone(), owner);
+                crate::service::signers_in(&space, owner)
+            })
+            .clone()
+    }
+
+    // how many owners' signers are kept in memory: never more than it serves
+    pub fn cached_owners(&self) -> usize {
+        self.signers.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    // In an owner's space, its root and the devices its account lists are
+    // the owner; a revoked device is a stranger from the moment the box takes
+    // the link. Outside any space (how full the box is, who it is) a device
+    // of any owner it serves is one.
+    fn role(&self, from: &Key, owner: Option<&Key>) -> Role {
+        let owns = match owner {
+            Some(o) => self.signers(o).accepts(from),
+            None => self.owners.iter().any(|o| self.signers(o).accepts(from)),
+        };
+        if owns {
+            return Role::Owner;
+        }
+        self.roles.get(from).copied().unwrap_or(Role::Stranger)
+    }
+
     fn answer(&self, req: &Request) -> Answer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
-        let role = self.roles.get(&req.from).copied().unwrap_or(Role::Stranger);
-        // a stranger may only touch join requests: refused before its nonce is kept
-        if role == Role::Stranger && req.op != Op::Binding && join_parts(&req.name).is_none() {
+        let space = owner_parts(&req.name);
+        let owner = space.map(|(o, _)| o);
+        let inner = space.map_or(req.name.as_str(), |(_, i)| i);
+        // an owner this box does not serve is refused before anything is
+        // looked up for it
+        if owner.is_some_and(|o| !self.owners.contains(&o)) {
+            return Answer::status(Status::Refused, "not an owner this box serves");
+        }
+        let join = join_parts(&req.name).is_some();
+        let role = if join {
+            Role::Stranger
+        } else {
+            self.role(&req.from, owner.as_ref())
+        };
+        let account_put = req.op == Op::Put && owner.is_some() && inner == ACCOUNT;
+        // a stranger may only touch join requests, and offer an owner's
+        // account (it proves itself): refused before its nonce is kept
+        if role == Role::Stranger
+            && req.op != Op::Binding
+            && join_parts(&req.name).is_none()
+            && !account_put
+        {
             return Answer::status(Status::Refused, "not a key this box knows");
         }
         if !self.fresh(req) {
@@ -214,7 +279,34 @@ impl PieceServer {
         if reserved(&req.name) {
             return Answer::status(Status::Bad, "reserved name");
         }
-        if !allowed(role, req) {
+        // everything but join requests lives in an owner's space, of an
+        // owner this box serves
+        let outside = !matches!(req.op, Op::Free | Op::Binding) && !join;
+        if outside && owner.is_none_or(|o| !self.owners.contains(&o)) {
+            return Answer::status(Status::Refused, "not an owner this box serves");
+        }
+        // the account changes only by put_account, and is never deleted; its
+        // head the box keeps for itself
+        let kept = owner.is_some()
+            && ((inner == ACCOUNT && req.op == Op::Delete)
+                || (inner == ACCOUNT_HEAD && req.op != Op::Get));
+        if kept {
+            return Answer::status(
+                Status::Refused,
+                "the account is changed by a newer one only",
+            );
+        }
+        if let (true, Some(o)) = (account_put, owner) {
+            return self.put_account(&o, &req.name, &req.body);
+        }
+        if join {
+            let answerer = self
+                .owners
+                .iter()
+                .any(|o| self.signers(o).accepts(&req.from));
+            return self.join(req, answerer);
+        }
+        if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
         }
         if req.op == Op::Binding {
@@ -222,9 +314,6 @@ impl PieceServer {
                 Some((name, at, sig)) => Answer::ok(format!("{name}\n{at}\n{sig}").into_bytes()),
                 None => Answer::status(Status::NotFound, "this box has no TPM binding"),
             };
-        }
-        if role == Role::Stranger {
-            return self.join(req);
         }
         let s = &self.store;
         let r = match req.op {
@@ -236,12 +325,12 @@ impl PieceServer {
                 .list(&req.name)
                 .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
             Op::Delete => s.delete(&req.name).map(|_| vec![]),
-            Op::Put if role == Role::Owner && top(&req.name) == "keep" => {
-                return self.put_keep(&req.name, &req.body)
+            Op::Put if role == Role::Owner && top(inner) == "keep" => {
+                return self.put_keep(owner, &req.name, inner, &req.body)
             }
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
-            Op::Put => return self.put_from_box(&req.name, &req.body),
-            Op::Spot => return self.spot(&req.name, req.a, req.b),
+            Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
+            Op::Spot => return self.spot(owner, inner, req.a, req.b),
             Op::Binding => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
@@ -252,8 +341,12 @@ impl PieceServer {
 
     // A new device has no key the box knows: it may leave one small join
     // request, read the answer an owner's device leaves beside it, and clear
-    // both away; each request belongs to the key that left it.
-    fn join(&self, req: &Request) -> Answer {
+    // both away; each request belongs to the key that left it. A request is
+    // named by a tag from the join code's secret, so only a device that was
+    // shown the code finds it: the box lists none. A device of an owner this
+    // box serves (`answerer`) may read a request it names and answer it,
+    // once; it may not delete it, nor answer it again.
+    fn join(&self, req: &Request, answerer: bool) -> Answer {
         let Some((id, answer)) = join_parts(&req.name) else {
             return Answer::status(Status::Refused, "not allowed");
         };
@@ -261,7 +354,19 @@ impl PieceServer {
         let owner = self.store.get(&mine).ok();
         let owned = owner.as_deref() == Some(&req.from[..]);
         let r = match req.op {
-            Op::Put if answer => return Answer::status(Status::Refused, "answers are the owner's"),
+            Op::Put if answer && !answerer => {
+                return Answer::status(Status::Refused, "answers are the owner's")
+            }
+            Op::Put if answer => {
+                let request = req.name.trim_end_matches(".answer");
+                if !self.store.exists(request).unwrap_or(false) {
+                    return Answer::status(Status::NotFound, "no such join request");
+                }
+                if self.store.exists(&req.name).unwrap_or(true) {
+                    return Answer::status(Status::Refused, "already answered");
+                }
+                self.store.put(&req.name, &req.body).map(|_| vec![])
+            }
             Op::Put => {
                 if owner.is_some() && !owned {
                     return Answer::status(Status::Refused, "another device's request");
@@ -290,6 +395,10 @@ impl PieceServer {
                 }
                 r.map(|_| vec![])
             }
+            // the request itself: its maker, and the owner's device approving it
+            Op::Get | Op::Range | Op::Exists if !answer && !answerer && !owned => {
+                return Answer::status(Status::Refused, "not allowed")
+            }
             Op::Get => self.store.get(&req.name),
             Op::Range => self
                 .store
@@ -303,23 +412,70 @@ impl PieceServer {
         }
     }
 
-    fn record(&self, bundle: &Hash, k: u32, m: u32) -> Option<Stripe> {
-        let bytes = self.store.get(&stripe_name(bundle, k, m)).ok()?;
-        Stripe::decode(&bytes).ok().filter(|s| s.valid(&self.owner))
+    // An owner's account, from anyone: it must be that owner's (every link
+    // signed as core::account::chain_ok says, the first by the owner key its
+    // space is named for) and extend the one kept here, so an old one put
+    // back cannot bring back a revoked device.
+    fn put_account(&self, owner: &Key, name: &str, body: &[u8]) -> Answer {
+        let Ok(new) = Account::decode(body) else {
+            return Answer::status(Status::Refused, "not an account");
+        };
+        if new.owner != *owner || !new.valid() {
+            return Answer::status(Status::Refused, "not that owner's account");
+        }
+        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        let head_name = format!("{}{ACCOUNT_HEAD}", owner_prefix(owner));
+        let head = self.store.get(&head_name).ok();
+        let held = self
+            .store
+            .get(name)
+            .ok()
+            .and_then(|b| Account::decode(&b).ok())
+            .filter(|a| a.owner == *owner && a.valid());
+        // the chain held, while it is the head the box remembers; the head
+        // alone otherwise, and then only its exact extension
+        let taken = match (&held, &head) {
+            (Some(old), Some(h)) if old.head() == *h => new.replaces(old),
+            (Some(old), None) => new.replaces(old),
+            (_, Some(h)) => new.reaches(h),
+            (None, None) => true,
+        };
+        if !taken {
+            return Answer::status(Status::Refused, "not newer than the account here");
+        }
+        if let Err(e) = self
+            .store
+            .put(name, body)
+            .and_then(|_| self.store.put(&head_name, &new.head()))
+        {
+            return io_answer(e);
+        }
+        all.insert(*owner, new.signers());
+        Answer::ok(vec![])
+    }
+
+    fn record(&self, owner: &Key, bundle: &Hash, k: u32, m: u32) -> Option<Stripe> {
+        let name = format!("{}{}", owner_prefix(owner), stripe_name(bundle, k, m));
+        let bytes = self.store.get(&name).ok()?;
+        let signers = self.signers(owner);
+        Stripe::decode(&bytes).ok().filter(|s| s.valid(&signers))
     }
 
     // Another box sends what the owner signed, or nothing. A rebuilt piece
     // arrives before the record naming its new home: it waits aside until a
     // record whose fingerprint it matches comes, and is then filed.
-    fn put_from_box(&self, name: &str, body: &[u8]) -> Answer {
-        if let Some((bundle, k, m, index)) = parse_piece_name(name) {
+    fn put_from_box(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
+        let Some(owner) = owner else {
+            return Answer::status(Status::Refused, "not in an owner's space");
+        };
+        if let Some((bundle, k, m, index)) = parse_piece_name(inner) {
             let Some((fp, h)) = own_fingerprint(body) else {
                 return Answer::status(Status::Refused, "not a whole piece");
             };
             if (h.bundle, h.k, h.m, h.index) != (bundle, k, m, index) {
                 return Answer::status(Status::Refused, "piece filed under another name");
             }
-            let r = match self.record(&bundle, k, m) {
+            let r = match self.record(&owner, &bundle, k, m) {
                 Some(st) if st.fingerprints.get(index as usize) == Some(&fp) => {
                     self.store.put(name, body)
                 }
@@ -336,11 +492,11 @@ impl PieceServer {
                 Err(e) => io_answer(e),
             };
         }
-        if let Some(named) = parse_stripe_name(name) {
+        if let Some(named) = parse_stripe_name(inner) {
             let Ok(st) = Stripe::decode(body) else {
                 return Answer::status(Status::Refused, "not a stripe record");
             };
-            if !st.valid(&self.owner) || (st.bundle, st.k, st.m) != named {
+            if !st.valid(&self.signers(&owner)) || (st.bundle, st.k, st.m) != named {
                 return Answer::status(Status::Refused, "not signed by the owner");
             }
             if let Ok(old) = self.store.get(name) {
@@ -351,11 +507,11 @@ impl PieceServer {
             if let Err(e) = self.store.put(name, body) {
                 return io_answer(e);
             }
-            self.file_staged(&st);
+            self.file_staged(&owner, &st);
             return Answer::ok(vec![]);
         }
-        if name.starts_with("receipts/") {
-            return self.put_receipt(name, body);
+        if inner.starts_with("receipts/") {
+            return self.put_receipt(name, inner, body);
         }
         Answer::status(
             Status::Refused,
@@ -367,11 +523,14 @@ impl PieceServer {
     // by an older one
     // the owner's keep record, never over a newer one: an old record put back
     // cannot bring back an old decision
-    fn put_keep(&self, name: &str, body: &[u8]) -> Answer {
+    fn put_keep(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
+        let Some(owner) = owner else {
+            return Answer::status(Status::Refused, "not in an owner's space");
+        };
         let Ok(kp) = Keep::decode(body) else {
             return Answer::status(Status::Refused, "not a keep record");
         };
-        if keep_name(&kp.bundle, kp.k, kp.m) != name || !kp.valid(&self.owner) {
+        if keep_name(&kp.bundle, kp.k, kp.m) != inner || !kp.valid(&self.signers(&owner)) {
             return Answer::status(Status::Refused, "not signed by the owner");
         }
         if let Ok(old) = self.store.get(name) {
@@ -385,7 +544,7 @@ impl PieceServer {
         }
     }
 
-    fn put_receipt(&self, name: &str, body: &[u8]) -> Answer {
+    fn put_receipt(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(key) = self.arbiter else {
             return Answer::status(Status::Refused, "this box knows no arbiter");
         };
@@ -393,7 +552,7 @@ impl PieceServer {
             return Answer::status(Status::Refused, "not a receipt");
         };
         let l = &r.lease;
-        if receipt_name(&l.bundle, l.k, l.m, l.piece) != name || !r.signed_by(&key) {
+        if receipt_name(&l.bundle, l.k, l.m, l.piece) != inner || !r.signed_by(&key) {
             return Answer::status(Status::Refused, "not signed by the arbiter");
         }
         if let Ok(old) = self.store.get(name) {
@@ -407,9 +566,13 @@ impl PieceServer {
         }
     }
 
-    fn file_staged(&self, st: &Stripe) {
+    fn file_staged(&self, owner: &Key, st: &Stripe) {
         for i in 0..st.n() {
-            let name = piece_name(&st.bundle, st.k, st.m, i);
+            let name = format!(
+                "{}{}",
+                owner_prefix(owner),
+                piece_name(&st.bundle, st.k, st.m, i)
+            );
             let staged = staged_name(&name);
             let Ok(bytes) = self.store.get(&staged) else {
                 continue;
@@ -454,57 +617,70 @@ impl PieceServer {
         gone
     }
 
-    fn spot(&self, name: &str, index: u64, leaf: u64) -> Answer {
-        let Some((bundle, k, m)) = parse_stripe_name(name) else {
+    fn spot(&self, owner: Option<Key>, inner: &str, index: u64, leaf: u64) -> Answer {
+        let (Some(owner), Some((bundle, k, m))) = (owner, parse_stripe_name(inner)) else {
             return Answer::status(Status::Bad, "not a stripe record name");
         };
-        let Some(st) = self.record(&bundle, k, m) else {
+        let Some(st) = self.record(&owner, &bundle, k, m) else {
             return Answer::status(Status::NotFound, "no such record");
         };
         let Ok(index) = u32::try_from(index) else {
             return Answer::status(Status::Bad, "no such piece");
         };
-        match spot::answer(self.store.as_ref(), &st, index, leaf) {
+        let space = Scoped::new(self.store.clone(), &owner);
+        match spot::answer(&space, &st, index, leaf) {
             Some(a) => Answer::ok(spot_body(&a)),
             None => Answer::status(Status::NotFound, "no such piece or block"),
         }
     }
 }
 
-// "join/<16 hex>" or "join/<16 hex>.answer": the device id, and which
+// "join/<32 hex>" or "join/<32 hex>.answer": the request's tag, and which
 pub fn join_parts(name: &str) -> Option<(&str, bool)> {
     let rest = name.strip_prefix("join/")?;
     let (id, answer) = match rest.strip_suffix(".answer") {
         Some(id) => (id, true),
         None => (rest, false),
     };
-    let ok = id.len() == 16
+    let ok = id.len() == 32
         && id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
     ok.then_some((id, answer))
 }
 
-fn allowed(role: Role, req: &Request) -> bool {
+// `inner` is the name within an owner's space (the whole name outside one)
+fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
     // names here have passed shape_ok: the first segment is the whole story
-    let under = |dir: &str| top(&req.name) == dir && req.name.len() > dir.len();
+    let under = |dir: &str| top(inner) == dir && inner.len() > dir.len();
     let data = under("pieces") || under("stripes") || under("receipts");
-    match (role, req.op) {
+    match (role, op) {
         (Role::Owner, _) => true,
         (_, Op::Free | Op::Binding) => true,
         (_, Op::Spot) => under("stripes"),
         // a box reads its siblings' keep records, to refuse an older one of its own
-        (Role::Peer, Op::Get | Op::Exists) => data || under("keep"),
+        (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || inner == ACCOUNT,
         (Role::Peer, Op::Range | Op::List | Op::Put) => data,
-        // the Worker reads keep records too: a piece moved away is not a failure
-        (Role::Checker, Op::Get) => under("stripes") || under("keep"),
+        // the Worker reads keep records too: a piece moved away is not a
+        // failure; and the account, to know whose signatures count
+        (Role::Checker, Op::Get) => under("stripes") || under("keep") || inner == ACCOUNT,
         (Role::Checker, Op::List | Op::Exists) => under("stripes"),
-        (Role::Stranger, Op::Put | Op::Delete) => join_parts(&req.name).is_some(),
+        (Role::Stranger, Op::Put | Op::Delete) => join_parts(name).is_some(),
         (Role::Stranger, Op::Get | Op::Range | Op::Exists) => {
-            join_parts(&req.name).is_some_and(|(_, answer)| answer)
+            join_parts(name).is_some_and(|(_, answer)| answer)
         }
         _ => false,
     }
+}
+
+// "o/<64 lowercase hex>/<name>": the owner whose space it is, and the name in it
+pub fn owner_parts(name: &str) -> Option<(Key, &str)> {
+    let rest = name.strip_prefix("o/")?;
+    let (h, inner) = rest.split_once('/')?;
+    if h.bytes().any(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
+    Some((unhex(h)?, inner))
 }
 
 // a spot check's answer on the wire: the block, then the path, each step a
@@ -537,4 +713,23 @@ pub fn spot_answer(body: &[u8]) -> Option<spot::Answer> {
         });
     }
     r.done().then_some(spot::Answer { block, path })
+}
+
+// A box that kept one owner's blobs at the top: moved into that owner's
+// space, once, when it serves exactly one owner. Returns how many moved.
+pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result<usize> {
+    let [owner] = owners else {
+        return Ok(0);
+    };
+    let space = root.join(owner_prefix(owner));
+    let mut moved = 0;
+    for top in ["pieces", "stripes", "keep", "receipts", "index", ACCOUNT] {
+        let from = root.join(top);
+        if from.exists() && !space.join(top).exists() {
+            fs::create_dir_all(&space)?;
+            fs::rename(&from, space.join(top))?;
+            moved += 1;
+        }
+    }
+    Ok(moved)
 }

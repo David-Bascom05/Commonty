@@ -1,4 +1,5 @@
 use commonty_storage::codec::{Reader, Writer};
+use commonty_storage::keys::KeySigner;
 use commonty_storage::Error;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 
@@ -130,15 +131,15 @@ impl Request {
         }
     }
 
-    pub fn seal(&mut self, key: &SigningKey, time: u64) -> Result<Vec<u8>, Error> {
-        self.from = key.verifying_key().to_bytes();
+    pub fn seal(&mut self, key: &dyn KeySigner, time: u64) -> Result<Vec<u8>, Error> {
+        self.from = key.public();
         self.time = time;
         getrandom::getrandom(&mut self.nonce).map_err(|_| Error::Crypto)?;
         let head = request_head(self, &hash(&self.body));
         let sig = key.sign(&signed(REQUEST_CONTEXT, &head));
         let mut w = Writer::default();
         w.bytes(&head);
-        w.raw(&sig.to_bytes());
+        w.raw(&sig);
         w.raw(&self.body);
         Ok(w.buf)
     }
@@ -224,7 +225,7 @@ impl Answer {
     pub fn seal(&self, key: &SigningKey, request: &[u8; 32]) -> Vec<u8> {
         let from = key.verifying_key().to_bytes();
         let head = answer_head(self.status, request, &hash(&self.body), &from);
-        let sig = key.sign(&signed(ANSWER_CONTEXT, &head));
+        let sig = Signer::sign(key, &signed(ANSWER_CONTEXT, &head));
         let mut w = Writer::default();
         w.raw(&head);
         w.raw(&sig.to_bytes());

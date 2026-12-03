@@ -1,7 +1,8 @@
+use crate::account::ACCOUNT;
 use crate::boxes::PieceStore;
 use crate::codec::{Reader, Writer};
 use crate::erasure;
-use crate::keys::verify;
+use crate::keys::{verify, Signers};
 use crate::piece;
 use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use crate::Error;
@@ -19,6 +20,9 @@ use std::sync::{Arc, Mutex};
 // must also hold the lease for the piece before it writes the rebuilt copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lease {
+    // whose space the stripe is in: receipts name it, so one owner's cannot
+    // stand for another's piece
+    pub owner: Hash,
     pub bundle: Hash,
     pub k: u32,
     pub m: u32,
@@ -42,7 +46,8 @@ pub struct Receipt {
 impl Receipt {
     pub fn message(lease: &Lease, place: u64, gen: u64) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"commonty storage receipt v1\0");
+        w.raw(b"commonty storage receipt v2\0");
+        w.raw(&lease.owner);
         w.raw(&lease.bundle);
         w.u32(lease.k);
         w.u32(lease.m);
@@ -61,10 +66,12 @@ impl Receipt {
 
     pub fn decode(bytes: &[u8]) -> Result<Receipt, Error> {
         let mut r = Reader::new(bytes);
-        if r.raw(28)? != b"commonty storage receipt v1\0" {
+        // receipts from before they named the owner are not taken
+        if r.raw(28)? != b"commonty storage receipt v2\0" {
             return Err(Error::Corrupt("not a receipt"));
         }
         let lease = Lease {
+            owner: r.hash()?,
             bundle: r.hash()?,
             k: r.u32()?,
             m: r.u32()?,
@@ -411,7 +418,7 @@ fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn
 // The owner's keep record in this box's store, if it is the newest this box
 // has acted on and no sibling of the stripe holds a newer one: an old record
 // put back is refused, so it cannot bring back an old decision.
-fn fresh_keep(fleet: &Fleet, st: &Stripe, me: usize, owner: &[u8; 32]) -> Option<Keep> {
+fn fresh_keep(fleet: &Fleet, st: &Stripe, me: usize, owner: &Signers) -> Option<Keep> {
     let mine = fleet.stores[me].as_ref()?;
     let my_place = fleet.places[me].id;
     let name = keep_name(&st.bundle, st.k, st.m);
@@ -572,7 +579,7 @@ impl Throttle {
 pub fn run_box(
     fleet: &Fleet,
     me: usize,
-    owner: &[u8; 32],
+    owner: &Signers,
     silence: &dyn Fn(u64) -> u64,
     h: &Helpers,
 ) -> Report {
@@ -582,6 +589,17 @@ pub fn run_box(
         return report;
     };
     let my_place = fleet.places[me].id;
+    // the owner's account goes with every record sent, so a sibling that has
+    // not seen it yet can check the record's signer
+    let account = mine.get(ACCOUNT).ok();
+    let given = std::cell::RefCell::new(BTreeSet::new());
+    let give = |place: u64, s: &Arc<dyn PieceStore>| {
+        if let Some(a) = &account {
+            if place != my_place && given.borrow_mut().insert(place) {
+                let _ = s.put(ACCOUNT, a);
+            }
+        }
+    };
     for listed in mine.list("stripes/").unwrap_or_default() {
         let Some(named) = parse_stripe_name(&listed) else {
             continue;
@@ -680,6 +698,7 @@ pub fn run_box(
                         continue;
                     };
                     let lease = Lease {
+                        owner: owner.owner,
                         bundle: st.bundle,
                         k: st.k,
                         m: st.m,
@@ -756,6 +775,7 @@ pub fn run_box(
                 let _ = mine.delete(&pname);
                 // the newest generation known stays in the list: claims name it
                 let lease = Lease {
+                    owner: owner.owner,
                     bundle: st.bundle,
                     k: st.k,
                     m: st.m,
@@ -798,6 +818,7 @@ pub fn run_box(
             let bytes = st.encode();
             for place in places {
                 if let Some(s) = fleet.store(place) {
+                    give(place, s);
                     let _ = s.put(&name, &bytes);
                 }
             }
@@ -811,6 +832,9 @@ pub fn run_box(
                     continue;
                 };
                 let theirs = s.get(&name).ok().and_then(|b| Stripe::decode(&b).ok());
+                if theirs.as_ref().is_none_or(|t| t.rev < st.rev) {
+                    give(place, s);
+                }
                 if theirs.is_none_or(|t| t.rev < st.rev) && s.put(&name, &st.encode()).is_ok() {
                     report.records_sent += 1;
                 }
@@ -849,6 +873,7 @@ mod tests {
 
     fn rebuild(n: u8) -> Lease {
         Lease {
+            owner: [0; 32],
             bundle: [n; 32],
             k: 2,
             m: 1,

@@ -1,17 +1,22 @@
+use crate::account::{newer, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
     log_header, log_record, read_log, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
-    DeviceKey, Entry, Setting, Stray,
+    Entry, Setting, Stray,
 };
 use crate::codec::Writer;
-use crate::crypto::{self, chunk_id, open, random_bytes, seal};
+use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
-use crate::keys::Keys;
+use crate::keys::{
+    fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
+    KeySigner, Keys, Ring, Signers,
+};
 use crate::piece::{self, Header};
 use crate::pipeline::{self, BUNDLE_TARGET};
 use crate::repair::{self, Fleet};
 use crate::stripe::{hex, keep_name, parse_stripe_name, piece_name, stripe_name, Keep, Stripe};
 use crate::Error;
+use commonty_storage_core::account::next_rewrite;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::gc::{bundle_fate, BundleFate};
 use commonty_storage_core::history::{thin, Policy, DEFAULT_THIN};
@@ -75,6 +80,9 @@ pub struct SyncReport {
     pub devices: usize,
     pub published: usize,
     pub flush: Option<String>,
+    // the account was taken back with the recovery key: records were signed
+    // again and everything is being rewritten under the new generation
+    pub resynced: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -134,7 +142,15 @@ pub struct RatioLine {
 
 pub struct Client {
     dir: PathBuf,
-    keys: Keys,
+    // this device's own key pair: it signs records and requests, and opens
+    // the generations sealed to it
+    device: Arc<dyn DeviceKey>,
+    // every owner key generation this device can open
+    ring: Ring,
+    // the owner's account: who its devices are, which generation is current
+    account: Account,
+    // the recovery key, only while this device is not in the account yet
+    root: Option<Keys>,
     pub cat: Catalog,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
     parents: BTreeSet<VersionId>,
@@ -152,10 +168,24 @@ pub struct Client {
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
     pub throttle: Arc<repair::Throttle>,
+    // the account the boxes hold left this device's chain at a link the
+    // recovery key signed (a take-back): the next sync re-reads and rewrites
+    resync: bool,
     // changes since the last save, waiting for the next log record
     pending: Vec<Entry>,
     // bytes in the log file
     log_len: u64,
+}
+
+// How a device reaches a box: the key it signs requests with, and whose
+// records it asks for (boxes keep each owner's apart)
+#[derive(Clone)]
+pub struct Access {
+    pub signer: Arc<dyn KeySigner>,
+    pub owner: Option<Key>,
+    // the owner's account, for whatever carries requests and must know which
+    // devices are the owner's (the storage Worker's relay)
+    pub account: Option<Vec<u8>>,
 }
 
 fn private_dir(dir: &Path) -> Result<(), Error> {
@@ -175,12 +205,36 @@ fn private_dir(dir: &Path) -> Result<(), Error> {
 }
 
 // the stand-in for the Worker when a device repairs on its own: its receipts
-// must still be trusted after the device restarts
-fn local_arbiter(keys: &Keys) -> repair::LocalArbiter {
+// must still be trusted after the device restarts, by every device
+fn local_arbiter(naming: &Key) -> repair::LocalArbiter {
     repair::LocalArbiter::from_seed(blake3::derive_key(
         "commonty storage 2026-12 local arbiter",
-        keys.master(),
+        naming,
     ))
+}
+
+fn read_key(dir: &Path, name: &str) -> Result<Option<Key>, Error> {
+    match fs::read(dir.join(name)) {
+        Ok(b) => Ok(Some(b.try_into().map_err(|_| Error::Corrupt("key file"))?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn device_key(dir: &Path) -> Result<Arc<dyn DeviceKey>, Error> {
+    let secret = match read_key(dir, "device-key")? {
+        Some(s) => s,
+        None => {
+            let s: Key = random_bytes()?;
+            atomic_write(dir, "device-key", &s, None)?;
+            s
+        }
+    };
+    Ok(Arc::new(FileDeviceKey::from_secret(secret)))
+}
+
+fn set_up(dir: &Path) -> bool {
+    dir.join("account").exists() || dir.join("key").exists()
 }
 
 fn hash64(s: &str) -> u64 {
@@ -208,11 +262,64 @@ fn stronger(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
     }
 }
 
+// What a revoke did: the device cut off, the generation new writes use, the
+// records signed anew and the bundles rewritten under the new generation.
+#[derive(Clone, Debug, Default)]
+pub struct RevokeReport {
+    pub device: u64,
+    pub gen: u64,
+    // boxes that have not taken the revoke yet: it is pushed again at every
+    // sync, and status says so until they have
+    pub pending: Vec<u64>,
+    pub resigned: usize,
+    pub rewritten: usize,
+}
+
+// What taking the account back will do; shown to the owner before it is done
+#[derive(Clone, Debug)]
+pub struct TakeBackPlan {
+    // boxes holding a branch off this device's chain
+    pub forks: usize,
+    pub keep: Vec<Member>,
+    pub removed: Vec<Member>,
+    // the generation it moves to
+    pub gen: u64,
+    from: usize,
+    longest: usize,
+    base: Account,
+}
+
+// What taking the account back did: how many boxes held a branch, the
+// devices that signed one and were revoked, and the boxes still to take it.
+#[derive(Clone, Debug, Default)]
+pub struct TakeBack {
+    pub forks: usize,
+    pub removed: Vec<u64>,
+    pub pending: Vec<u64>,
+}
+
 impl Client {
+    // A new owner: a new recovery key, and this device the account's first,
+    // added by the root's signature. The device never keeps the master key.
     pub fn init(dir: &Path, device_name: &str) -> Result<(Client, String), Error> {
         let keys = Keys::generate()?;
         let recovery = keys.recovery_key();
-        Ok((Client::create(dir, device_name, keys)?, recovery))
+        let mut c = Client::make(dir, device_name, keys.owner())?;
+        c.ring.gens.insert(0, keys.gen0());
+        let me = c.member();
+        c.account.append(
+            keys.signer(),
+            0,
+            keys.recovery_public(),
+            vec![me],
+            &keys.gen0(),
+            None,
+            &[],
+        )?;
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        c.save_keys()?;
+        c.save()?;
+        Ok((c, recovery))
     }
 
     // a new device from the recovery key alone; add boxes and sync to get the files back
@@ -220,63 +327,68 @@ impl Client {
         Client::create(dir, device_name, Keys::from_recovery(recovery)?)
     }
 
-    // a second device of the same owner (approval by an existing device is later work)
+    // A device set up with the recovery key: it adds itself to the account,
+    // signed by the root, the first time it reaches a box, and then forgets
+    // the recovery key. Until then the key waits in `recovery-pending`.
     pub fn create(dir: &Path, device_name: &str, keys: Keys) -> Result<Client, Error> {
-        if dir.join("key").exists() {
+        let mut c = Client::make(dir, device_name, keys.owner())?;
+        c.ring.gens.insert(0, keys.gen0());
+        atomic_write(dir, "recovery-pending", keys.master(), None)?;
+        c.root = Some(keys);
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        c.save_keys()?;
+        c.save()?;
+        Ok(c)
+    }
+
+    fn make(dir: &Path, device_name: &str, owner: Key) -> Result<Client, Error> {
+        if set_up(dir) {
             return Err(Error::Refused(format!(
                 "{} is already set up",
                 dir.display()
             )));
         }
-        // only the owner may look inside: made private before the key exists
+        // only the owner may look inside: made private before any key exists
         private_dir(dir)?;
         private_dir(&dir.join("cache"))?;
-        atomic_write(dir, "key", keys.master(), None)?;
+        let device = device_key(dir)?;
         let mut cat = Catalog {
             device: u64::from_le_bytes(random_bytes::<8>()?),
             device_name: device_name.to_string(),
             ..Catalog::default()
         };
         cat.devices.insert(cat.device, device_name.to_string());
-        let c = Client {
-            dir: dir.to_path_buf(),
-            arbiter: Arc::new(local_arbiter(&keys)),
-            keys,
-            cat,
-            stores: HashMap::new(),
-            parents: BTreeSet::new(),
-            headers: Mutex::new(HashMap::new()),
-            clock: None,
-            faults: None,
-            pending: Vec::new(),
-            log_len: 0,
-            ranker: Arc::new(Flat),
-            throttle: Arc::new(repair::Throttle::new(0)),
-            worker_key: None,
-        };
-        let mut c = c;
-        c.make_device_key()?;
-        c.save()?;
-        Ok(c)
+        Ok(Client::bare(dir, device, owner, cat))
     }
 
-    fn bare(dir: &Path, keys: Keys, cat: Catalog) -> Client {
+    fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
             dir: dir.to_path_buf(),
-            arbiter: Arc::new(local_arbiter(&keys)),
-            keys,
+            arbiter: Arc::new(local_arbiter(&[0; 32])),
+            device,
+            ring: Ring::default(),
+            account: Account::new(owner),
+            root: None,
             cat,
             stores: HashMap::new(),
             parents: BTreeSet::new(),
             headers: Mutex::new(HashMap::new()),
             clock: None,
             faults: None,
+            resync: false,
             pending: Vec::new(),
             log_len: 0,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
             worker_key: None,
         }
+    }
+
+    // the ring and the account beside the catalog, readable by this device alone
+    fn save_keys(&self) -> Result<(), Error> {
+        atomic_write(&self.dir, "ring", &self.ring.encode(), None)?;
+        atomic_write(&self.dir, "account", &self.account.encode(), None)?;
+        Ok(())
     }
 
     // boxes another device added, reachable as directories here
@@ -291,26 +403,39 @@ impl Client {
     }
 
     pub fn open(dir: &Path) -> Result<Client, Error> {
-        let master: [u8; 32] = fs::read(dir.join("key"))?
-            .try_into()
-            .map_err(|_| Error::Corrupt("key file"))?;
+        let device = device_key(dir)?;
+        let pending = read_key(dir, "recovery-pending")?.map(Keys::from_master);
+        let legacy = read_key(dir, "key")?;
         let cat = Catalog::decode(&fs::read(dir.join("catalog"))?)?;
-        let mut c = Client {
-            dir: dir.to_path_buf(),
-            arbiter: Arc::new(local_arbiter(&Keys::from_master(master))),
-            keys: Keys::from_master(master),
-            cat,
-            stores: HashMap::new(),
-            parents: BTreeSet::new(),
-            headers: Mutex::new(HashMap::new()),
-            clock: None,
-            faults: None,
-            pending: Vec::new(),
-            log_len: 0,
-            ranker: Arc::new(Flat),
-            throttle: Arc::new(repair::Throttle::new(0)),
-            worker_key: None,
+        let (account, ring, root) = if dir.join("account").exists() {
+            (
+                Account::decode(&fs::read(dir.join("account"))?)?,
+                Ring::decode(&fs::read(dir.join("ring"))?)?,
+                pending,
+            )
+        } else if let Some(master) = legacy {
+            // a device from before generations kept the master key: it joins
+            // the account as the recovery key would, and then forgets it
+            let keys = Keys::from_master(master);
+            atomic_write(dir, "recovery-pending", keys.master(), None)?;
+            let mut ring = Ring::default();
+            ring.gens.insert(0, keys.gen0());
+            (Account::new(keys.owner()), ring, Some(keys))
+        } else {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no account on this device",
+            )));
         };
+        let mut c = Client::bare(dir, device, account.owner, cat);
+        c.account = account;
+        c.ring = ring;
+        c.root = root;
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        if legacy.is_some() && !dir.join("account").exists() {
+            c.save_keys()?;
+            fs::remove_file(dir.join("key"))?;
+        }
         c.worker_key = fs::read(dir.join("worker-key"))
             .ok()
             .and_then(|b| b.try_into().ok());
@@ -322,7 +447,8 @@ impl Client {
                 c.cat.apply(e);
             }
         }
-        if valid == 0 {
+        if valid == 0 || !log.starts_with(&log_header(c.cat.snapshot)) {
+            // no log, or one in the format before generations: written anew
             c.save()?;
         } else {
             if log.len() > valid {
@@ -350,52 +476,195 @@ impl Client {
         }
         c.throttle = Arc::new(repair::Throttle::new(c.cat.repair_rate));
         c.rebuild_parents();
-        if !c.dir.join("device-key").exists() {
-            c.make_device_key()?;
-            c.save()?;
-        }
         Ok(c)
     }
 
-    // Devices
+    // Devices and keys
 
-    // this device's own key: kept on the device, and sealed under a key from
-    // the master key in the catalog, so the recovery key recovers it too
-    fn make_device_key(&mut self) -> Result<(), Error> {
-        let secret: [u8; 32] = random_bytes()?;
-        atomic_write(&self.dir, "device-key", &secret, None)?;
-        self.register_device_key(&secret)
+    fn member(&self) -> Member {
+        Member {
+            id: self.cat.device,
+            name: self.cat.device_name.clone(),
+            sign: self.device.public(),
+            seal: self.device.seal_public(),
+        }
     }
 
-    fn register_device_key(&mut self, secret: &[u8; 32]) -> Result<(), Error> {
-        let public = crypto_box::SecretKey::from_bytes(*secret)
-            .public_key()
-            .to_bytes();
-        let aad = device_key_aad(self.cat.device);
-        let sealed = seal(&self.keys.device_wrap, &aad, secret)?;
-        self.cat
-            .device_keys
-            .insert(self.cat.device, DeviceKey { public, sealed });
+    pub fn owner(&self) -> Key {
+        self.account.owner
+    }
+
+    pub fn fingerprint(&self) -> String {
+        show_fingerprint(&fingerprint_bytes(&self.account.owner))
+    }
+
+    pub fn account(&self) -> &Account {
+        &self.account
+    }
+
+    pub fn ring(&self) -> &Ring {
+        &self.ring
+    }
+
+    // what this device signs records and requests with
+    pub fn device_key(&self) -> Arc<dyn DeviceKey> {
+        self.device.clone()
+    }
+
+    // who may sign the owner's records now
+    pub fn signers(&self) -> Signers {
+        if self.account.links.is_empty() {
+            Signers::root(self.account.owner)
+        } else {
+            self.account.signers()
+        }
+    }
+
+    // How a box reaches this owner's records as this device: with the
+    // recovery key's root while the account does not list the device yet
+    pub fn access(&self) -> Access {
+        let signer: Arc<dyn KeySigner> = match &self.root {
+            Some(root) => Arc::new(root.signer().clone()),
+            None => self.device.clone(),
+        };
+        Access {
+            signer,
+            owner: Some(self.account.owner),
+            account: (!self.account.links.is_empty()).then(|| self.account.encode()),
+        }
+    }
+
+    // The account brought up to date: the longest chain the boxes hold that
+    // extends this device's, this device added by the recovery key if it was
+    // set up with one, the generations sealed to it taken in, devices that
+    // left retired, and the chain given to boxes that lack it. A device the
+    // account no longer lists is refused: it was revoked.
+    pub fn refresh_account(&mut self) -> Result<(), Error> {
+        let before = self.account.clone();
+        let mut reached = false;
+        for s in self.stores.values() {
+            match s.get(ACCOUNT) {
+                Ok(b) => {
+                    reached = true;
+                    if let Ok(a) = Account::decode(&b) {
+                        if newer(&self.account, &a) {
+                            self.account = a;
+                        }
+                    }
+                }
+                Err(_) => reached |= s.free().is_ok(),
+            }
+        }
+        if let Some(root) = self.root.clone() {
+            if self.account.links.is_empty() {
+                if !reached {
+                    return Ok(());
+                }
+                // no account on any box: an owner from before generations
+                self.account.append(
+                    root.signer(),
+                    0,
+                    root.recovery_public(),
+                    vec![self.member()],
+                    &root.gen0(),
+                    None,
+                    &[],
+                )?;
+            } else if self.account.member(&self.device.public()).is_none() {
+                let ring = self
+                    .account
+                    .ring(&root.recovery_public(), &|b| root.unseal(b));
+                let (g, keys) = ring.current();
+                if g != self.account.gen() || ring.gens.is_empty() {
+                    return Err(Error::Refused(
+                        "the recovery key does not open the account's newest generation".into(),
+                    ));
+                }
+                let keys = keys.clone();
+                let recovery = root.recovery_public();
+                let mut devices = self.account.devices().to_vec();
+                devices.push(self.member());
+                let seal = self.device.seal_public();
+                self.account
+                    .append(root.signer(), g, recovery, devices, &keys, None, &[seal])?;
+            }
+            self.root = None;
+        }
+        if self.account.member(&self.device.public()).is_none() {
+            return Err(Error::Refused(
+                "this device is no longer one of the owner's: it was revoked".into(),
+            ));
+        }
+        // the signal of a take-back is the chain itself: it does not extend
+        // this device's, and its first link off it is the recovery key's
+        if !before.links.is_empty() && !self.account.extends(&before) {
+            self.resync = true;
+            // kept until a sync has done it, across restarts
+            atomic_write(&self.dir, "resync", b"take-back", None)?;
+        }
+        if self.account != before || !self.ring.gens.contains_key(&self.account.gen()) {
+            let dev = self.device.clone();
+            let mine = self.account.ring(&dev.seal_public(), &|b| dev.unseal(b));
+            for (g, k) in mine.gens {
+                self.ring.gens.insert(g, k);
+            }
+            // devices that left the account are retired: cleanup stops waiting
+            let now: BTreeSet<u64> = self.account.devices().iter().map(|d| d.id).collect();
+            for l in &self.account.links {
+                for d in &l.devices {
+                    self.cat
+                        .devices
+                        .entry(d.id)
+                        .or_insert_with(|| d.name.clone());
+                    if !now.contains(&d.id) {
+                        self.cat.retired.insert(d.id);
+                    }
+                }
+            }
+            self.save_keys()?;
+            if self.dir.join("recovery-pending").exists() {
+                fs::remove_file(self.dir.join("recovery-pending"))?;
+            }
+        }
+        self.push_account();
         Ok(())
     }
 
-    // any device's key, from the master key alone (what recovery relies on)
-    pub fn recover_device_key(&self, device: u64) -> Result<[u8; 32], Error> {
-        let k = self
-            .cat
-            .device_keys
-            .get(&device)
-            .ok_or_else(|| Error::NotFound(format!("device {device:x}")))?;
-        let plain = open(&self.keys.device_wrap, &device_key_aad(device), &k.sealed)?;
-        let secret: [u8; 32] = plain.try_into().map_err(|_| Error::Corrupt("device key"))?;
-        if crypto_box::SecretKey::from_bytes(secret)
-            .public_key()
-            .to_bytes()
-            != k.public
-        {
-            return Err(Error::Tampered("device key does not match its public half"));
+    // the account on every reachable box that holds an older one or none;
+    // how many hold this one now
+    fn push_account(&self) -> usize {
+        if self.account.links.is_empty() {
+            return 0;
         }
-        Ok(secret)
+        let bytes = self.account.encode();
+        self.stores
+            .values()
+            .filter(|s| match s.get(ACCOUNT) {
+                Ok(b) if b == bytes => true,
+                Ok(b) => {
+                    Account::decode(&b)
+                        .ok()
+                        .is_none_or(|a| self.account.replaces(&a))
+                        && s.put(ACCOUNT, &bytes).is_ok()
+                }
+                Err(_) => s.put(ACCOUNT, &bytes).is_ok(),
+            })
+            .count()
+    }
+
+    // The boxes that do not hold this device's account yet (away, or holding
+    // a branch of their own): a revoke is not in force there until they do,
+    // and every sync tries again.
+    pub fn account_pending(&self) -> Vec<u64> {
+        let bytes = self.account.encode();
+        let mut out: Vec<u64> = self
+            .stores
+            .iter()
+            .filter(|(_, s)| s.get(ACCOUNT).ok().as_deref() != Some(bytes.as_slice()))
+            .map(|(p, _)| *p)
+            .collect();
+        out.sort();
+        out
     }
 
     // (id, name, retired, this device)
@@ -443,19 +712,305 @@ impl Client {
         Ok(d)
     }
 
+    // A stolen or lost device, cut off: a new link without it, at a new
+    // generation sealed to the other devices and the recovery key alone, so
+    // boxes refuse it from the moment they take the link and what is written
+    // next uses keys it never had. Records it signed are signed again here,
+    // and every bundle is rewritten under the new generation (reencrypt).
+    pub fn revoke(&mut self, name: &str) -> Result<RevokeReport, Error> {
+        self.refresh_account()?;
+        let d = self.find_device(name)?;
+        if d == self.cat.device {
+            return Err(Error::Refused("a device cannot revoke itself".into()));
+        }
+        let gone = self
+            .account
+            .devices()
+            .iter()
+            .find(|m| m.id == d)
+            .cloned()
+            .ok_or_else(|| Error::NotFound(format!("{name} among the account's devices")))?;
+        let (g, old) = self.ring.current();
+        let (g, old) = (g, old.clone());
+        let secret: Key = random_bytes()?;
+        let new = GenKeys::from_secret(old.naming, &secret);
+        let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
+        let devices: Vec<Member> = self
+            .account
+            .devices()
+            .iter()
+            .filter(|m| m.sign != gone.sign)
+            .cloned()
+            .collect();
+        let before = self.account.clone();
+        self.account.append(
+            self.device.as_ref(),
+            g + 1,
+            recovery,
+            devices,
+            &new,
+            Some(&old),
+            &[],
+        )?;
+        if self.push_account() == 0 {
+            self.account = before;
+            return Err(Error::Refused(
+                "no box took the revoke: try again when one can be reached".into(),
+            ));
+        }
+        self.ring.gens.insert(g + 1, new);
+        self.save_keys()?;
+        self.cat.retired.insert(d);
+        for s in self.stores.values() {
+            let _ = s.delete(&format!("index/{d:016x}"));
+        }
+        // the open bundle is closed: what is written next starts a new one
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+            }
+        }
+        let resigned = self.resign_records();
+        self.save()?;
+        let rewritten = self.reencrypt()?;
+        Ok(RevokeReport {
+            pending: self.account_pending(),
+            device: d,
+            gen: g + 1,
+            resigned,
+            rewritten,
+        })
+    }
+
+    // What taking the account back with the recovery key would do, from the
+    // chain this device holds and has checked itself, never from one a box
+    // serves: the branches boxes hold off it, the devices kept, and those
+    // removed because they signed a link beyond this device's chain (devices
+    // such links added are not in it at all). Refused when boxes serve more
+    // than one extension of this device's chain: which is the owner's is not
+    // for this device to guess.
+    pub fn plan_take_back(&self) -> Result<TakeBackPlan, Error> {
+        let mine = self.account.clone();
+        let chains: Vec<Account> = self
+            .stores
+            .values()
+            .filter_map(|s| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
+            .filter(|a| a.owner == mine.owner && a.valid())
+            .collect();
+        let mut extensions: Vec<&Account> = chains
+            .iter()
+            .filter(|a| a.extends(&mine) && a.links.len() > mine.links.len())
+            .collect();
+        extensions.sort_by_key(|a| a.encode());
+        extensions.dedup();
+        if extensions.len() > 1 {
+            return Err(Error::Refused(
+                "the boxes serve more than one extension of this device's account: refused".into(),
+            ));
+        }
+        let mut from = mine.links.len();
+        let mut longest = mine.links.len();
+        let mut top = mine.gen();
+        let mut forkers: BTreeSet<Key> = BTreeSet::new();
+        let mut forks = 0;
+        for theirs in &chains {
+            if mine.extends(theirs) {
+                continue;
+            }
+            let common = mine.common(theirs);
+            forks += 1;
+            from = from.min(common);
+            longest = longest.max(theirs.links.len());
+            for l in &theirs.links[common..] {
+                top = top.max(l.gen);
+                if l.signer != mine.owner {
+                    forkers.insert(l.signer);
+                }
+            }
+        }
+        let (keep, removed): (Vec<Member>, Vec<Member>) = mine
+            .devices()
+            .iter()
+            .cloned()
+            .partition(|d| !forkers.contains(&d.sign));
+        if forks > 0 && !keep.iter().any(|d| d.sign == self.device.public()) {
+            return Err(Error::Refused(
+                "this device signed a branch itself: take the account back from another".into(),
+            ));
+        }
+        Ok(TakeBackPlan {
+            forks,
+            keep,
+            removed,
+            gen: top.saturating_add(1),
+            from: from.max(1),
+            longest,
+            base: mine,
+        })
+    }
+
+    // The account taken back with the recovery key, as planned: the chain
+    // this device holds, signed by the root from the earliest point a box's
+    // branch leaves it; then a root link to a generation above every one any
+    // branch made (no two keys share a number), sealed to the devices kept and
+    // the recovery key alone; then more root links until it is longer than
+    // every branch, so boxes take it over theirs (core::account::may_replace).
+    // Records are signed again and every bundle rewritten under the new
+    // generation; boxes that did not take it are reported and pushed again at
+    // every sync.
+    pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error> {
+        if root.owner() != self.account.owner {
+            return Err(Error::Refused(
+                "that is another owner's recovery key".into(),
+            ));
+        }
+        if plan.base != self.account {
+            return Err(Error::Refused(
+                "the account changed since the plan was made: plan again".into(),
+            ));
+        }
+        if plan.forks == 0 {
+            return Ok(TakeBack {
+                forks: 0,
+                removed: vec![],
+                pending: self.account_pending(),
+            });
+        }
+        let mut next = plan.base.resigned_from(plan.from, root.signer());
+        let recovery = root.recovery_public();
+        let cur = self.ring.gen(plan.base.gen())?.clone();
+        let secret: Key = random_bytes()?;
+        let new = GenKeys::from_secret(cur.naming, &secret);
+        next.append(
+            root.signer(),
+            plan.gen,
+            recovery,
+            plan.keep.clone(),
+            &new,
+            Some(&cur),
+            &[],
+        )?;
+        while next.links.len() <= plan.longest {
+            let devices = next.devices().to_vec();
+            next.append(root.signer(), plan.gen, recovery, devices, &new, None, &[])?;
+        }
+        self.ring.gens.insert(plan.gen, new);
+        self.account = next;
+        self.save_keys()?;
+        for d in &plan.removed {
+            self.cat.retired.insert(d.id);
+        }
+        self.push_account();
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+            }
+        }
+        self.resign_records();
+        self.save()?;
+        self.reencrypt()?;
+        Ok(TakeBack {
+            forks: plan.forks,
+            removed: plan.removed.iter().map(|d| d.id).collect(),
+            pending: self.account_pending(),
+        })
+    }
+
+    // Every stripe and keep record signed again by this device: records a
+    // revoked device signed no longer count on the boxes.
+    pub fn resign_records(&mut self) -> usize {
+        let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
+        let mut n = 0;
+        for id in ids {
+            let Some(b) = self.cat.bundles.get(&id).cloned() else {
+                continue;
+            };
+            let mut fresh = Vec::new();
+            for st in [&b.stripe, &b.old].into_iter().flatten() {
+                let mut st = self.freshest_stripe(st);
+                st.sign(self.device.as_ref());
+                if self.put_stripe_records(&st).is_ok() {
+                    n += 1;
+                }
+                fresh.push(st);
+            }
+            if let Some(rec) = self.cat.bundles.get_mut(&id) {
+                if let (Some(st), Some(s)) = (rec.stripe.as_mut(), fresh.first()) {
+                    *st = s.clone();
+                }
+            }
+        }
+        self.sign_keeps();
+        n
+    }
+
+    // The bundles sealed under an older generation, rewritten one at a time
+    // (core::account::next_rewrite) under the current one: their live chunks
+    // opened, sealed anew into the open bundle and uploaded, and only then
+    // the old bundles marked for cleanup, which deletes them once every
+    // device has seen the mark. Old pieces stay until the new ones are on the
+    // boxes, as for repacking. Returns how many bundles were rewritten.
+    pub fn reencrypt(&mut self) -> Result<usize, Error> {
+        let cur = self.ring.current().0;
+        let ids: Vec<Hash> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
+            .map(|b| b.id)
+            .collect();
+        let mut gens: Vec<u64> = ids
+            .iter()
+            .map(|id| self.cat.bundles.get(id).map_or(cur, |b| b.gen))
+            .collect();
+        let live = self.live_chunks();
+        let mut done = Vec::new();
+        let mut moved = Vec::new();
+        while let Some(i) = next_rewrite(&gens, cur) {
+            gens[i] = cur;
+            let Some(b) = self.cat.bundles.get(&ids[i]).cloned() else {
+                continue;
+            };
+            let (_, here) = self.fate_of(&b, &live);
+            self.pin(&here);
+            for id in &here {
+                self.move_chunk(id)?;
+                moved.push(*id);
+            }
+            done.push(b.id);
+        }
+        if done.is_empty() {
+            return Ok(0);
+        }
+        self.flush()?;
+        self.unpin(&moved);
+        let live = self.live_chunks();
+        let me = self.cat.device;
+        for id in &done {
+            let Some(b) = self.cat.bundles.get(id).cloned() else {
+                continue;
+            };
+            if self.fate_of(&b, &live).0 == BundleFate::Delete {
+                self.cat.condemned.entry(*id).or_default().insert(me);
+            }
+        }
+        self.save()?;
+        Ok(done.len())
+    }
+
     // The owner's other devices: approve a new one. The code the new device
     // shows holds a one-time secret the box never sees. It finds the request
-    // (by a tag), proves the request's key is the new device's (a MAC), and
-    // authenticates the answer: the master key sealed to that key, bound to
-    // the device and the owner fingerprint.
+    // (named by a tag from the secret: nobody without the code can find,
+    // read or answer it, and boxes list no join requests), proves the request's keys are the new device's (a MAC),
+    // adds the device to the account, and answers with the current
+    // generation sealed to that key, bound to the device and the owner.
     pub fn approve(&mut self, code: &str) -> Result<(String, String), Error> {
         let secret = parse_join_code(code)?;
+        self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
-        for store in self.stores.values() {
-            for name in store.list("join/").unwrap_or_default() {
-                if name.ends_with(".answer") {
-                    continue;
-                }
+        let name = join_name(&tag);
+        for store in self.stores.values().cloned().collect::<Vec<_>>() {
+            {
                 let Ok(bytes) = store.get(&name) else {
                     continue;
                 };
@@ -470,27 +1025,47 @@ impl Client {
                         "the join request was changed on its way: approve nothing, ask again",
                     ));
                 }
-                let mut payload = self.keys.master().to_vec();
+                let (g, keys) = self.ring.current();
+                let (g, keys) = (g, keys.clone());
+                let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
+                let mut devices = self.account.devices().to_vec();
+                devices.push(Member {
+                    id: req.device,
+                    name: req.name.clone(),
+                    sign: req.sign,
+                    seal: req.public,
+                });
+                let before = self.account.clone();
+                self.account.append(
+                    self.device.as_ref(),
+                    g,
+                    recovery,
+                    devices,
+                    &keys,
+                    None,
+                    &[req.public],
+                )?;
+                if self.push_account() == 0 {
+                    self.account = before;
+                    return Err(Error::Refused("no box took the new device".into()));
+                }
+                self.save_keys()?;
+                let mut payload = keys.to_bytes();
+                payload.extend_from_slice(&g.to_le_bytes());
                 payload.extend_from_slice(&req.device.to_le_bytes());
-                let sealed = crypto_box::PublicKey::from_bytes(req.public)
-                    .seal(&mut crypto_box::aead::OsRng, &payload)
-                    .map_err(|_| Error::Crypto)?;
-                let fp = self.keys.fingerprint_bytes();
-                let mac = answer_mac(&secret, &req, &fp, &sealed);
+                let sealed = seal_to(&req.public, &payload)?;
+                let owner = self.account.owner;
+                let mac = answer_mac(&secret, &req, &owner, &sealed);
                 let mut answer = mac.to_vec();
-                answer.extend_from_slice(&fp);
+                answer.extend_from_slice(&owner);
                 answer.extend_from_slice(&sealed);
-                store.put(&format!("join/{:016x}.answer", req.device), &answer)?;
+                store.put(&format!("{name}.answer"), &answer)?;
                 self.cat.devices.insert(req.device, req.name.clone());
                 self.save()?;
-                return Ok((req.name, self.keys.fingerprint()));
+                return Ok((req.name, self.fingerprint()));
             }
         }
         Err(Error::NotFound("a join request for that code".into()))
-    }
-
-    pub fn keys(&self) -> &Keys {
-        &self.keys
     }
 
     pub fn now(&self) -> u64 {
@@ -601,6 +1176,10 @@ impl Client {
                 name: name.to_string(),
             });
         }
+        // a new box learns the account first, so it can check what this device signs
+        if !self.account.links.is_empty() && store.get(ACCOUNT).is_err() {
+            let _ = store.put(ACCOUNT, &self.account.encode());
+        }
         self.stores.insert(place, store);
     }
 
@@ -631,12 +1210,12 @@ impl Client {
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
         let path = clean_path(path)?;
         let cuts = pipeline::cut(data);
-        let ids = pipeline::name_chunks(&self.keys, data, &cuts);
+        let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
         self.pin(&ids);
         let prepared = {
             let known = |id: &Hash| self.has_chunk(id);
-            pipeline::prepare(&self.keys, data, &cuts, &ids, &known)?
+            pipeline::prepare(&self.ring.current().1.data, data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
         let v = self.commit(&path, refs, data.len() as u64, false);
@@ -665,12 +1244,12 @@ impl Client {
             }
             let data = &buf[..filled];
             let cuts = pipeline::cut(data);
-            let ids = pipeline::name_chunks(&self.keys, data, &cuts);
+            let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
             self.pin(&ids);
             pinned.extend_from_slice(&ids);
             let prepared = {
                 let known = |id: &Hash| self.has_chunk(id);
-                pipeline::prepare(&self.keys, data, &cuts, &ids, &known)?
+                pipeline::prepare(&self.ring.current().1.data, data, &cuts, &ids, &known)?
             };
             refs.extend(self.append_chunks(prepared)?);
             size += filled as u64;
@@ -709,14 +1288,17 @@ impl Client {
         }
     }
 
+    // the bundle new chunks go into, under the current generation; one left
+    // open under an older generation is closed first
     fn open_bundle(&mut self) -> Result<Hash, Error> {
-        if let Some(b) = self
-            .cat
-            .bundles
-            .values()
-            .find(|b| b.state == BundleState::Open)
-        {
-            return Ok(b.id);
+        let cur = self.ring.current().0;
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open {
+                if b.gen == cur {
+                    return Ok(b.id);
+                }
+                b.state = BundleState::Sealed;
+            }
         }
         let id: Hash = random_bytes()?;
         self.cat.bundles.insert(
@@ -728,6 +1310,7 @@ impl Client {
                 chunks: vec![],
                 stripe: None,
                 old: None,
+                gen: cur,
             },
         );
         Ok(id)
@@ -811,7 +1394,7 @@ impl Client {
             w.raw(&r.id);
             w.u64(r.len);
         }
-        chunk_id(&self.keys.chunk_id, &w.buf)
+        chunk_id(self.ring.naming(), &w.buf)
     }
 
     fn path_range(&self, path: &str) -> std::ops::Range<usize> {
@@ -1006,31 +1589,37 @@ impl Client {
         Ok(out)
     }
 
-    // a chunk into `out` (its exact length): from the device's cache with no
-    // copy, else through read_chunk
+    // a chunk into `out` (its exact length): from the device's cache, else
+    // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
         let loc = self
             .cat
             .chunks
             .get(&r.id)
             .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
-        if out.len() as u64 != r.len || loc.sealed as u64 != r.len + crypto::OVERHEAD as u64 {
+        if out.len() as u64 != r.len
+            || loc.sealed as usize > crypto::padded_len(out.len()) + crypto::OVERHEAD
+        {
             return Err(Error::Tampered("chunk length"));
         }
+        let gen = self
+            .cat
+            .bundles
+            .get(&loc.bundle)
+            .ok_or_else(|| Error::NotUploaded(hex(&loc.bundle)[..12].to_string()))?
+            .gen;
+        let key = &self.ring.gen(gen)?.data;
         #[cfg(unix)]
         if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
             use std::os::unix::fs::FileExt;
             if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
-                let mut nonce = [0u8; crypto::NONCE];
-                let mut tag = [0u8; crypto::TAG];
-                f.read_exact_at(&mut nonce, loc.offset)?;
-                f.read_exact_at(out, loc.offset + crypto::NONCE as u64)?;
-                f.read_exact_at(&mut tag, loc.offset + crypto::NONCE as u64 + r.len)?;
-                return crypto::open_in_place(&self.keys.data, &r.id, &nonce, out, &tag);
+                let mut sealed = vec![0u8; loc.sealed as usize];
+                f.read_exact_at(&mut sealed, loc.offset)?;
+                return crypto::open_chunk(key, &r.id, &mut sealed, out);
             }
         }
-        out.copy_from_slice(&self.read_chunk(r)?);
-        Ok(())
+        let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+        crypto::open_chunk(key, &r.id, &mut sealed, out)
     }
 
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
@@ -1042,17 +1631,9 @@ impl Client {
     }
 
     pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error> {
-        let loc = self
-            .cat
-            .chunks
-            .get(&r.id)
-            .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
-        let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-        let plain = open(&self.keys.data, &r.id, &sealed)?;
-        if plain.len() as u64 != r.len {
-            return Err(Error::Tampered("chunk length"));
-        }
-        Ok(plain)
+        let mut out = vec![0u8; r.len as usize];
+        self.read_chunk_into(r, &mut out)?;
+        Ok(out)
     }
 
     fn read_sealed(&self, bundle: &Hash, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
@@ -1094,6 +1675,7 @@ impl Client {
     pub fn freshest_stripe(&self, known: &Stripe) -> Stripe {
         let mut best = known.clone();
         let name = stripe_name(&known.bundle, known.k, known.m);
+        let signers = self.signers();
         for s in self.stores.values() {
             let Ok(bytes) = s.get(&name) else { continue };
             let Ok(st) = Stripe::decode(&bytes) else {
@@ -1103,7 +1685,7 @@ impl Client {
                 && st.fingerprints == known.fingerprints
                 && st.piece_len == known.piece_len
                 && st.len == known.len;
-            if !same || !st.valid(&self.keys.owner()) {
+            if !same || !st.valid(&signers) {
                 continue;
             }
             for &h in &st.holders {
@@ -1486,6 +2068,13 @@ impl Client {
 
     pub fn flush(&mut self) -> Result<FlushReport, Error> {
         let mut report = FlushReport::default();
+        self.refresh_account()?;
+        if self.account.member(&self.device.public()).is_none() {
+            report
+                .warnings
+                .push("this device has not reached a box yet: nothing uploaded".into());
+            return Ok(report);
+        }
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open && b.len > 0 {
                 b.state = BundleState::Sealed;
@@ -1587,12 +2176,12 @@ impl Client {
             len: rec.len,
             fingerprints: files.iter().map(|f| f.fingerprint).collect(),
             roots: files.iter().map(|f| f.root).collect(),
-            owner: [0; 32],
+            signer: [0; 32],
             signature: [0; 64],
             rev,
             holders: vec![],
         };
-        st.sign(&self.keys);
+        st.sign(self.device.as_ref());
         let places = self.places();
         let size = files.first().map_or(0, |f| f.file.len() as u64);
         let chosen = choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
@@ -1703,10 +2292,11 @@ impl Client {
             rev,
             seen,
             kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
-            owner: [0; 32],
+            signer: [0; 32],
             signature: [0; 64],
         };
-        keep.sign(&self.keys);
+        keep.sign(self.device.as_ref());
+        let signers = self.signers();
         let name = keep_name(&st.bundle, st.k, st.m);
         let bytes = keep.encode();
         let places: BTreeSet<u64> = st.holders.iter().chain(kept).map(|h| h.place).collect();
@@ -1720,7 +2310,7 @@ impl Client {
                 .ok()
                 .and_then(|b| Keep::decode(&b).ok())
                 .is_some_and(|old| {
-                    old.valid(&self.keys.owner()) && old.kept == keep.kept && old.seen == keep.seen
+                    old.valid(&signers) && old.kept == keep.kept && old.seen == keep.seen
                 });
             if !same && s.put(&name, &bytes).is_ok() {
                 wrote = true;
@@ -1730,18 +2320,26 @@ impl Client {
     }
 
     // The newest keep record for a stripe on the boxes that list it
-    fn last_keep(&self, st: &Stripe) -> Option<Keep> {
+    // The newest keep record for a stripe that a current signer made, and
+    // the highest revision any record there has (one a revoked device
+    // signed included: a new record must go above it to be taken)
+    fn last_keep(&self, st: &Stripe) -> (Option<Keep>, u64) {
         let name = keep_name(&st.bundle, st.k, st.m);
         let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
-        places
+        let signers = self.signers();
+        let all: Vec<Keep> = places
             .iter()
             .filter_map(|p| self.stores.get(p))
             .filter_map(|s| s.get(&name).ok())
             .filter_map(|b| Keep::decode(&b).ok())
-            .filter(|kp| {
-                kp.valid(&self.keys.owner()) && (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m)
-            })
-            .max_by_key(|kp| kp.rev)
+            .filter(|kp| (kp.bundle, kp.k, kp.m) == (st.bundle, st.k, st.m))
+            .collect();
+        let top = all.iter().map(|kp| kp.rev).max().unwrap_or(0);
+        let valid = all
+            .into_iter()
+            .filter(|kp| kp.valid(&signers))
+            .max_by_key(|kp| kp.rev);
+        (valid, top)
     }
 
     // The owner decides where each piece is kept, and only that lets a box
@@ -1763,7 +2361,7 @@ impl Client {
         let mut signed = 0;
         for known in stripes {
             let st = self.freshest_stripe(&known);
-            let last = self.last_keep(&st);
+            let (last, top) = self.last_keep(&st);
             let mut kept: Vec<Holder> = Vec::new();
             let mut seen: Vec<u64> = Vec::new();
             let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
@@ -1780,6 +2378,7 @@ impl Client {
                         .filter_map(|s| s.get(&rname).ok())
                         .filter_map(|b| repair::Receipt::decode(&b).ok())
                         .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
+                        .filter(|r| r.lease.owner == self.account.owner)
                         .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
                         .filter(|r| match &self.worker_key {
                             Some(k) => r.signed_by(k),
@@ -1844,7 +2443,7 @@ impl Client {
                     gen: 0,
                 }));
             }
-            let rev = last.map_or(1, |kp| kp.rev.saturating_add(1));
+            let rev = top.saturating_add(1);
             if self.put_keep(&st, &kept, rev, seen) {
                 signed += 1;
             }
@@ -1934,13 +2533,38 @@ impl Client {
 
     pub fn sync(&mut self) -> Result<SyncReport, Error> {
         let mut report = SyncReport::default();
+        self.refresh_account()?;
+        if self.resync || self.dir.join("resync").exists() {
+            // records signed again by this device, what boxes hold read anew
+            // (a branch's records count no more), and every bundle under an
+            // older generation rewritten below
+            self.headers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            self.refresh_stripes();
+            self.resign_records();
+            for b in self.cat.bundles.values_mut() {
+                if b.state == BundleState::Open && b.len > 0 {
+                    b.state = BundleState::Sealed;
+                }
+            }
+            report.resynced = true;
+            self.resync = false;
+            self.save()?;
+            fs::remove_file(self.dir.join("resync"))?;
+        }
         if let Err(e) = self.flush() {
             report.flush = Some(e.to_string());
         }
         let mine = format!("index/{:016x}", self.cat.device);
         // Published before taking anything in: a device must be known to the
         // others before it can reuse their chunks, or cleanup would not wait for it.
-        let first = seal(&self.keys.index, mine.as_bytes(), &self.cat.encode(true))?;
+        let first = seal(
+            &self.ring.current().1.index,
+            mine.as_bytes(),
+            &self.cat.encode(true),
+        )?;
         let mut reached = 0;
         for s in self.stores.values() {
             if s.put(&mine, &first).is_ok() {
@@ -1960,7 +2584,14 @@ impl Client {
                     continue;
                 }
                 let Ok(sealed) = s.get(&name) else { continue };
-                let Ok(plain) = crypto::open(&self.keys.index, name.as_bytes(), &sealed) else {
+                // sealed under the newest generation its device knew
+                let Some(plain) = self
+                    .ring
+                    .gens
+                    .values()
+                    .rev()
+                    .find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok())
+                else {
                     continue;
                 };
                 let Ok(c) = Catalog::decode(&plain) else {
@@ -1992,6 +2623,14 @@ impl Client {
         self.rebuild_parents();
         self.sign_keeps();
         self.save()?;
+        // bundles still under an older generation (written before a revoke
+        // reached their device) are rewritten under the current one
+        let cur = self.ring.current().0;
+        if self.cat.bundles.values().any(|b| b.gen < cur) {
+            if let Err(e) = self.reencrypt() {
+                report.flush.get_or_insert(e.to_string());
+            }
+        }
         report.published = self.publish()?;
         Ok(report)
     }
@@ -1999,7 +2638,11 @@ impl Client {
     // this device's catalog, sealed, on every reachable box; how many took it
     pub fn publish(&self) -> Result<usize, Error> {
         let name = format!("index/{:016x}", self.cat.device);
-        let sealed = seal(&self.keys.index, name.as_bytes(), &self.cat.encode(true))?;
+        let sealed = seal(
+            &self.ring.current().1.index,
+            name.as_bytes(),
+            &self.cat.encode(true),
+        )?;
         Ok(self
             .stores
             .values()
@@ -2055,14 +2698,29 @@ impl Client {
         (bundle_fate(&ids, &sizes, &here), here)
     }
 
-    // a sealed chunk copied as it is into the open bundle: its new home
-    fn move_chunk(&mut self, id: &Hash, sealed: &[u8], plain: u32) -> Result<(), Error> {
+    // A chunk moved into the open bundle: its sealed bytes copied as they
+    // are when both bundles are of one generation, else opened and sealed
+    // anew under the current one.
+    fn move_chunk(&mut self, id: &Hash) -> Result<(), Error> {
+        let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
+        let from = self.cat.bundles.get(&loc.bundle).map_or(0, |b| b.gen);
         let bundle = self.open_bundle()?;
+        let (cur, keys) = self.ring.current();
+        let sealed = if from == cur {
+            self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?
+        } else {
+            let key = keys.data;
+            let plain = self.read_chunk(&ChunkRef {
+                id: *id,
+                len: loc.plain as u64,
+            })?;
+            crypto::seal_chunk(&key, id, &plain)?
+        };
         let mut f = OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.cache_path(&bundle))?;
-        f.write_all(sealed)?;
+        f.write_all(&sealed)?;
         f.sync_all()?;
         let rec = self
             .cat
@@ -2075,7 +2733,7 @@ impl Client {
                 bundle,
                 offset: rec.len,
                 sealed: sealed.len() as u32,
-                plain,
+                plain: loc.plain,
             },
         );
         rec.len += sealed.len() as u64;
@@ -2115,11 +2773,10 @@ impl Client {
             for (b, here) in &repack {
                 self.pin(here);
                 for id in here {
-                    let Some(loc) = self.cat.chunks.get(id).copied() else {
+                    if self.cat.chunks.get(id).is_none_or(|l| l.bundle != b.id) {
                         continue;
-                    };
-                    let sealed = self.read_sealed(&b.id, loc.offset, loc.sealed as u64)?;
-                    self.move_chunk(id, &sealed, loc.plain)?;
+                    }
+                    self.move_chunk(id)?;
                     moved.push(*id);
                 }
                 report.repacked += 1;
@@ -2246,6 +2903,8 @@ impl Client {
     // Runs every reachable box's own repair round (in the fleet each box does
     // this alone, with no keys), then takes in the stripe records they left.
     pub fn repair(&mut self, assume_lost: bool) -> Result<repair::Report, Error> {
+        // the account reaches every box first: a revoke is in force there
+        self.refresh_account()?;
         let now = self.now();
         let fleet = self.fleet();
         for p in &fleet.places {
@@ -2265,7 +2924,7 @@ impl Client {
         };
         // the owner's word on where pieces are kept, before boxes act on it
         self.sign_keeps();
-        let owner = self.keys.owner();
+        let owner = self.signers();
         let mut total = repair::Report::default();
         // rounds until quiet: a returning box learns in one round what it missed,
         // and drops its stale copies in the next
@@ -2381,6 +3040,23 @@ impl Client {
             }
         }
         let mut warnings = Vec::new();
+        let lagging = self.account_pending();
+        if !self.account.links.is_empty() && !lagging.is_empty() {
+            let names: Vec<String> = lagging
+                .iter()
+                .map(|p| {
+                    self.cat
+                        .boxes
+                        .iter()
+                        .find(|b| b.place == *p)
+                        .map_or(format!("{p:x}"), |b| b.name.clone())
+                })
+                .collect();
+            warnings.push(format!(
+                "ACCOUNT NOT EVERYWHERE YET: {} do not hold this device's account; a revoke is not in force there until they do (each sync tries again)",
+                names.join(", ")
+            ));
+        }
         let (k, m) = ratio_for(&self.cat.rules(), b"");
         let disks = up_disks(&places);
         let nboxes = up_boxes(&places);
@@ -2494,18 +3170,17 @@ impl Ranker for Flat {
     }
 }
 
-fn device_key_aad(device: u64) -> Vec<u8> {
-    let mut a = b"commonty device key ".to_vec();
-    a.extend_from_slice(&device.to_le_bytes());
-    a
-}
-
 const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
 const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
 const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
 
 fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
     blake3::derive_key(context, secret)
+}
+
+// where a join request waits on a box: "join/<the tag's 16 bytes, hex>"
+pub fn join_name(tag: &[u8; 32]) -> String {
+    format!("join/{}", hex(&tag[..16]))
 }
 
 // The code a new device shows and the approving device types in full: a
@@ -2533,22 +3208,26 @@ pub fn parse_join_code(code: &str) -> Result<[u8; 16], Error> {
     Ok(secret)
 }
 
-// What a new device posts on a box, asking to join. The box sees the key, the
-// name and a tag, never the secret, and cannot change them unnoticed.
+// What a new device posts on a box, asking to join: its keys, its name and a
+// tag. The box sees them, never the secret, and cannot change them unnoticed.
 pub struct JoinRequest {
     pub device: u64,
     pub name: String,
+    // X25519: the generation is sealed to it
     pub public: [u8; 32],
+    // Ed25519: the account lists it, boxes take its requests
+    pub sign: [u8; 32],
     pub tag: [u8; 16],
     pub mac: [u8; 32],
 }
 
 impl JoinRequest {
-    fn mac_for(secret: &[u8; 16], device: u64, name: &str, public: &[u8; 32]) -> [u8; 32] {
+    fn mac_for(secret: &[u8; 16], device: u64, name: &str, public: &Key, sign: &Key) -> [u8; 32] {
         let mut w = Writer::default();
         w.u64(device);
         w.str(name);
         w.raw(public);
+        w.raw(sign);
         *blake3::keyed_hash(&join_key(secret, JOIN_REQUEST), &w.buf).as_bytes()
     }
 
@@ -2559,15 +3238,17 @@ impl JoinRequest {
             self.device,
             &self.name,
             &self.public,
+            &self.sign,
         )) == blake3::Hash::from(self.mac)
     }
 
     fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"CTYJOIN2");
+        w.raw(b"CTYJOIN3");
         w.u64(self.device);
         w.str(&self.name);
         w.raw(&self.public);
+        w.raw(&self.sign);
         w.raw(&self.tag);
         w.raw(&self.mac);
         w.buf
@@ -2575,13 +3256,14 @@ impl JoinRequest {
 
     fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
         let mut r = crate::codec::Reader::new(b);
-        if r.raw(8)? != b"CTYJOIN2" {
+        if r.raw(8)? != b"CTYJOIN3" {
             return Err(Error::Corrupt("join request"));
         }
         Ok(JoinRequest {
             device: r.u64()?,
             name: r.string()?,
             public: r.hash()?,
+            sign: r.hash()?,
             tag: r
                 .raw(16)?
                 .try_into()
@@ -2591,27 +3273,28 @@ impl JoinRequest {
     }
 }
 
-// binds the answer to the new device's key, its id, the owner fingerprint
-// and the sealed master key itself
-fn answer_mac(secret: &[u8; 16], req: &JoinRequest, fp: &[u8; 16], sealed: &[u8]) -> [u8; 32] {
+// binds the answer to the new device's keys, its id, the owner key and the
+// sealed generation itself
+fn answer_mac(secret: &[u8; 16], req: &JoinRequest, owner: &Key, sealed: &[u8]) -> [u8; 32] {
     let mut w = Writer::default();
     w.raw(&req.public);
+    w.raw(&req.sign);
     w.u64(req.device);
-    w.raw(fp);
+    w.raw(owner);
     w.bytes(sealed);
     *blake3::keyed_hash(&join_key(secret, JOIN_ANSWER), &w.buf).as_bytes()
 }
 
-// The new device's half of joining, before it has the master key: a device
-// key of its own, a one-time secret, a request on one box. Returns the code to
-// type on a device already set up.
+// The new device's half of joining, before it has any of the owner's keys: a
+// device key of its own, a one-time secret, a request on one box. Returns the
+// code to type on a device already set up.
 pub fn request_join(
     dir: &Path,
     name: &str,
     store: Arc<dyn PieceStore>,
     boxrec: &BoxRec,
 ) -> Result<String, Error> {
-    if dir.join("key").exists() {
+    if set_up(dir) {
         return Err(Error::Refused(format!(
             "{} is already set up",
             dir.display()
@@ -2621,18 +3304,18 @@ pub fn request_join(
     let device_secret: [u8; 32] = random_bytes()?;
     let secret: [u8; 16] = random_bytes()?;
     atomic_write(dir, "device-key", &device_secret, None)?;
+    let key = FileDeviceKey::from_secret(device_secret);
     let device = u64::from_le_bytes(random_bytes::<8>()?);
-    let public = crypto_box::SecretKey::from_bytes(device_secret)
-        .public_key()
-        .to_bytes();
+    let (public, sign) = (key.seal_public(), key.public());
     let mut tag = [0u8; 16];
     tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
     let req = JoinRequest {
         device,
         name: name.to_string(),
         public,
+        sign,
         tag,
-        mac: JoinRequest::mac_for(&secret, device, name, &public),
+        mac: JoinRequest::mac_for(&secret, device, name, &public, &sign),
     };
     let mut w = Writer::default();
     w.u64(req.device);
@@ -2644,24 +3327,25 @@ pub fn request_join(
     w.str(&boxrec.name);
     w.raw(&secret);
     atomic_write(dir, "joining", &w.buf, None)?;
-    store.put(&format!("join/{:016x}", req.device), &req.encode())?;
+    store.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
     Ok(join_code(&secret))
 }
 
 // Once approved: the answer checked against the one-time secret before
-// anything is written, then the master key opened with this device's key,
-// the device set up as the owner's, and synced. The fingerprint returned
-// matches the one the approving device showed.
+// anything is written, then the generation opened with this device's key,
+// the account taken from the box and checked to list this device, and the
+// device set up as the owner's and synced. The fingerprint returned matches
+// the one the approving device showed.
 pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error> {
     finish_join_with(dir, store, &|_| None)
 }
 
 // The same, for a box the new device could only ask as a stranger: once the
-// key is in hand, `reopen` reaches the box as the owner's device.
+// owner is known, `reopen` reaches the box as the owner's device.
 pub fn finish_join_with(
     dir: &Path,
     store: Arc<dyn PieceStore>,
-    reopen: &dyn Fn(&Keys) -> Option<Arc<dyn PieceStore>>,
+    reopen: &dyn Fn(Access) -> Option<Arc<dyn PieceStore>>,
 ) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
@@ -2678,63 +3362,81 @@ pub fn finish_join_with(
         .raw(16)?
         .try_into()
         .map_err(|_| Error::Corrupt("join secret"))?;
-    let device_secret: [u8; 32] = fs::read(dir.join("device-key"))?
-        .try_into()
-        .map_err(|_| Error::Corrupt("device key"))?;
-    let public = crypto_box::SecretKey::from_bytes(device_secret)
-        .public_key()
-        .to_bytes();
+    let key: Arc<dyn DeviceKey> = Arc::new(FileDeviceKey::from_secret(
+        read_key(dir, "device-key")?.ok_or(Error::Corrupt("device key"))?,
+    ));
     let answer = store
-        .get(&format!("join/{device:016x}.answer"))
+        .get(&format!(
+            "{}.answer",
+            join_name(&join_key(&secret, JOIN_TAG))
+        ))
         .map_err(|_| {
             Error::Refused("not approved yet: approve the code on a device that is set up".into())
         })?;
-    if answer.len() < 48 {
+    if answer.len() < 64 {
         return Err(Error::Tampered("the approval is cut short"));
     }
     let mac: [u8; 32] = answer[..32]
         .try_into()
         .map_err(|_| Error::Corrupt("join answer"))?;
-    let fp: [u8; 16] = answer[32..48]
+    let owner: Key = answer[32..64]
         .try_into()
         .map_err(|_| Error::Corrupt("join answer"))?;
-    let sealed = &answer[48..];
+    let sealed = &answer[64..];
     let req = JoinRequest {
         device,
         name: name.clone(),
-        public,
+        public: key.seal_public(),
+        sign: key.public(),
         tag: [0; 16],
         mac: [0; 32],
     };
-    if blake3::Hash::from(answer_mac(&secret, &req, &fp, sealed)) != blake3::Hash::from(mac) {
+    if blake3::Hash::from(answer_mac(&secret, &req, &owner, sealed)) != blake3::Hash::from(mac) {
         return Err(Error::Tampered(
             "the approval did not come from a device that saw this code: refused",
         ));
     }
-    let payload = crypto_box::SecretKey::from_bytes(device_secret)
+    let payload = key
         .unseal(sealed)
         .map_err(|_| Error::Tampered("the approval does not open with this device's key"))?;
-    if payload.len() != 40 || payload[32..] != device.to_le_bytes() {
+    if payload.len() != 112 || payload[104..] != device.to_le_bytes() {
         return Err(Error::Tampered("the approval names another device"));
     }
-    let mut master = [0u8; 32];
-    master.copy_from_slice(&payload[..32]);
-    let keys = Keys::from_master(master);
-    if keys.fingerprint_bytes() != fp {
+    let keys = GenKeys::from_bytes(&payload[..96])?;
+    let gen = u64::from_le_bytes(payload[96..104].try_into().unwrap_or_default());
+    let owned = reopen(Access {
+        signer: key.clone(),
+        owner: Some(owner),
+        account: None,
+    })
+    .unwrap_or_else(|| store.clone());
+    let account = owned
+        .get(ACCOUNT)
+        .ok()
+        .and_then(|b| Account::decode(&b).ok())
+        .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
+        .ok_or(Error::Tampered(
+            "the box has no account of that owner listing this device",
+        ))?;
+    let dev = key.clone();
+    let ring = account.ring(&dev.seal_public(), &|b| dev.unseal(b));
+    if ring.gens.get(&gen) != Some(&keys) {
         return Err(Error::Tampered(
-            "the master key does not match the approver's fingerprint",
+            "the approval's keys are not the account's: refused",
         ));
     }
-    atomic_write(dir, "key", keys.master(), None)?;
     let mut cat = Catalog {
         device,
         device_name: name.clone(),
         ..Catalog::default()
     };
     cat.devices.insert(device, name);
-    let owned = reopen(&keys).unwrap_or_else(|| store.clone());
-    let mut c = Client::bare(dir, keys, cat);
-    c.register_device_key(&device_secret)?;
+    private_dir(&dir.join("cache"))?;
+    let mut c = Client::bare(dir, key, owner, cat);
+    c.account = account;
+    c.ring = ring;
+    c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+    c.save_keys()?;
     c.register(
         boxrec.place,
         &boxrec.path,
@@ -2744,11 +3446,12 @@ pub fn finish_join_with(
         owned,
     );
     c.save()?;
-    let _ = store.delete(&format!("join/{device:016x}"));
-    let _ = store.delete(&format!("join/{device:016x}.answer"));
+    let jname = join_name(&join_key(&secret, JOIN_TAG));
+    let _ = store.delete(&format!("{jname}.answer"));
+    let _ = store.delete(&jname);
     let _ = fs::remove_file(dir.join("joining"));
     c.sync()?;
-    let fp = c.keys.fingerprint();
+    let fp = c.fingerprint();
     Ok((c, fp))
 }
 

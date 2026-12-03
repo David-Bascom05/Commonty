@@ -34,11 +34,12 @@ pub struct Deploy {
     /// What they come from, on a domain whose email Cloudflare handles
     #[arg(long)]
     from: String,
-    /// The owner's storage key (`commonty-storage fleet owner` on their device).
-    /// It goes to the service and into the secrets of each box whose facts
-    /// have a storage section, never into a public file
-    #[arg(long)]
-    owner: String,
+    /// An owner's storage key (`commonty-storage fleet owner` on their
+    /// device); give it once per owner the boxes serve, the first being the
+    /// fleet's. They go to the service and, one per line, into the secrets of
+    /// each box whose facts have a storage section, never into a public file
+    #[arg(long, required = true)]
+    owner: Vec<String>,
     /// An age key that opens the boxes' secrets files, where they have them
     #[arg(long)]
     secrets_key: Option<PathBuf>,
@@ -82,7 +83,7 @@ fn check_address(address: &str) -> Result<()> {
 
 /// What the service is told. `seed` is None where the Worker keeps the one it has
 fn metadata(
-    owner: &str,
+    owners: &[String],
     boxes: &BTreeMap<String, String>,
     worker_key: &str,
     seed: Option<&str>,
@@ -98,12 +99,16 @@ fn metadata(
         json!({ "type": "durable_object_namespace", "name": "MAILBOX", "class_name": "Mailbox" }),
         json!({ "type": "durable_object_namespace", "name": "STORAGE", "class_name": "Storage" }),
         json!({ "type": "send_email", "name": "MAIL", "destination_address": to }),
-        json!({ "type": "plain_text", "name": "OWNER", "text": owner }),
+        json!({ "type": "plain_text", "name": "OWNER", "text": owners.first().map_or("", |o| o.as_str()) }),
         json!({ "type": "plain_text", "name": "BOXES", "text": json!(boxes).to_string() }),
         json!({ "type": "plain_text", "name": "WORKER_KEY", "text": worker_key }),
         json!({ "type": "plain_text", "name": "FROM", "text": from }),
         json!({ "type": "secret_text", "name": "TO", "text": to }),
     ];
+    if owners.len() > 1 {
+        bindings
+            .push(json!({ "type": "plain_text", "name": "OWNERS", "text": owners[1..].join(" ") }));
+    }
     if let Some(seed) = seed {
         bindings.push(json!({ "type": "secret_text", "name": "WORKER_SEED", "text": seed }));
     }
@@ -121,6 +126,14 @@ fn metadata(
             json!({ "new_tag": "v1", "new_sqlite_classes": ["Mailbox", "Storage"] });
     }
     metadata
+}
+
+/// The storage-owner secret: the owners the boxes serve, one per line
+fn allow_list(owners: &[String]) -> String {
+    match owners {
+        [one] => one.clone(),
+        many => many.iter().map(|o| format!("{o}\n")).collect(),
+    }
 }
 
 /// `text` (fleet.json) with `key` set to the string `value`, the rest untouched
@@ -215,8 +228,11 @@ fn deploy(args: &Deploy) -> Result<()> {
     let fleet_file = args.repo.join("fleet.json");
     let mut text = fs::read_to_string(&fleet_file).context("reading fleet.json")?;
     let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
-    let owner = args.owner.clone();
-    check_key(&owner, "the owner's key")?;
+    for owner in &args.owner {
+        check_key(owner, "the owner's key")?;
+    }
+    // the boxes' allow-list: one key as before, several one per line
+    let owner = allow_list(&args.owner);
     let boxes = unlock::boxes(&args.repo)?;
     // each storing box reads the owner's key from its own secrets, so nothing
     // public says whose files it keeps
@@ -255,7 +271,7 @@ fn deploy(args: &Deploy) -> Result<()> {
     };
     check_key(&worker_key, "storageWorkerKey")?;
     let metadata = metadata(
-        &owner,
+        &args.owner,
         &boxes,
         &worker_key,
         seed.as_deref(),
@@ -342,7 +358,7 @@ mod tests {
     #[test]
     fn the_first_deploy_makes_the_objects_and_the_key() {
         let m = metadata(
-            &"a".repeat(64),
+            &["a".repeat(64)],
             &boxes(),
             &"b".repeat(64),
             Some("seed"),
@@ -374,7 +390,7 @@ mod tests {
     #[test]
     fn later_deploys_keep_the_key_and_the_objects() {
         let m = metadata(
-            &"a".repeat(64),
+            &["a".repeat(64)],
             &boxes(),
             &"b".repeat(64),
             None,
@@ -442,6 +458,46 @@ mod tests {
         fs::write(repo.join("boxes/two.json"), r#"{"hostId": "x"}"#).unwrap();
         fs::write(repo.join("boxes/one.key"), "not facts").unwrap();
         assert_eq!(storing(&repo).unwrap(), vec!["one".to_string()]);
+    }
+
+    #[test]
+    fn several_owners_go_to_the_boxes_one_per_line_and_to_the_service() {
+        let one = vec!["a".repeat(64)];
+        assert_eq!(allow_list(&one), "a".repeat(64), "one owner as before");
+        let two = vec!["a".repeat(64), "c".repeat(64)];
+        assert_eq!(
+            allow_list(&two),
+            format!("{}\n{}\n", "a".repeat(64), "c".repeat(64))
+        );
+        let named = |m: &Value, n: &str| {
+            m["bindings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["name"] == n)
+                .cloned()
+        };
+        let m = metadata(
+            &two,
+            &boxes(),
+            &"b".repeat(64),
+            None,
+            "me@x.org",
+            "s@x.org",
+            true,
+        );
+        assert_eq!(named(&m, "OWNER").unwrap()["text"], "a".repeat(64));
+        assert_eq!(named(&m, "OWNERS").unwrap()["text"], "c".repeat(64));
+        let m = metadata(
+            &one,
+            &boxes(),
+            &"b".repeat(64),
+            None,
+            "me@x.org",
+            "s@x.org",
+            true,
+        );
+        assert!(named(&m, "OWNERS").is_none());
     }
 
     #[test]

@@ -38,7 +38,10 @@ OS (os.md): each box gives it room on its ZFS data pool.
   is where that does not shrink it (photos, video and music mostly). Each chunk
   records its codec in one byte, so codecs can be added later; only lossless,
   bit-exact ones, never lossy. JPEG to lossless JPEG XL (about 20% smaller,
-  the same file back) is the next one worth adding.
+  the same file back) is the next one worth adding. Chunks stored before
+  codecs still read.
+- Each sealed chunk is padded to its Padmé length (at most 12% more), so its
+  size tells a box only the top bits of how far it compressed.
 - Each bundle is encrypted on the owner's device, then split into k+m pieces,
   any k of which rebuild it. Every piece carries its own fingerprint, so a
   corrupted piece is found before it is used.
@@ -64,13 +67,28 @@ OS (os.md): each box gives it room on its ZFS data pool.
 ## Keys
 
 - Only the owner's devices hold the keys to their files.
-- A new device is approved by one the owner already has.
-- Every key is derived from the owner's master key, or stored encrypted under
-  it, so the recovery key recovers everything.
-- Each device gets its own keys, not the master key, so a stolen one can be
-  revoked: cut off at once, new data under keys it never had, older data
-  re-encrypted in the background (accounts.md, Losing things). To build: today
-  every device gets the master key.
+- Each device has its own key pair, kept in a file for now (secure hardware
+  later). No device holds the master key: that is the recovery key alone.
+- The owner's keys come in generations. Each generation is sealed to every
+  device and to the recovery key, and seals the one before, so newer keys read
+  older data and the recovery key reaches every generation.
+- The owner's account is a chain of signed links on the boxes, naming the
+  devices and the current generation. The first link is signed by the recovery
+  key, each later one by it or by a device of the link before. Boxes take a
+  device's records and requests only while the newest link lists it, and take
+  a new chain only when it extends theirs (or the recovery key signed the
+  branch).
+- A new device is approved by one the owner already has, with a one-time code:
+  it is added to the account and given the current generation.
+- A stolen device is revoked from any other device: a new link without it, at
+  a new generation it never had. Boxes refuse it once they have the link;
+  records are signed again; every bundle is rewritten under the new generation
+  in the background, and the old pieces go at the next cleanup once every
+  device has synced. Until every box has the link, status says so and each
+  sync pushes it again (accounts.md, Losing things).
+- If a stolen device got onto a box that missed its revoke, or revoked the
+  owner's other devices first, the recovery key takes the account back on
+  every box; the devices that did it are revoked.
 - One recovery key, downloaded when the owner starts. Losing it and every
   device loses the files: nobody can reset it. Emailing a locked copy may come
   later.
@@ -100,8 +118,10 @@ OS (os.md): each box gives it room on its ZFS data pool.
   own home, for speed, when that box has room: not if it is fuller than the
   fleet's average or past its fill limit. Small files ignore ownership. The
   rules above always come first; this only picks which piece is local.
-- A box holds anyone's encrypted pieces and is not set up with an owner. To
-  build: today each box keeps one owner's records, named in its settings.
+- A box holds anyone's encrypted pieces and is not set up with an owner. Each
+  owner's pieces and records are kept apart, and checked against that owner's
+  own account. Until accounts' upload tokens, each box serves a list of
+  owners, kept in its secrets.
 - With fewer places than pieces, pieces share regions, homes or boxes, never a
   disk, and an alert says what is missing until there are enough. On one box,
   the ratio only protects against a disk failing.
@@ -201,7 +221,7 @@ Not proofs, and as important:
 
 - The fleet's repository and releases are public. They hold nothing that ties
   a box to a person or a place: disks by random partition ids, opaque box
-  names, and the owner's storage key only in each storing box's sealed
+  names, and the owners' storage keys only in each storing box's sealed
   secrets. The `public-facts` check keeps it so (accounts.md, Privacy).
 
 ## Later

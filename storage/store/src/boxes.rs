@@ -385,3 +385,71 @@ impl PieceStore for MemStore {
             .saturating_sub(self.used()))
     }
 }
+
+// "o/<owner hex>/": where an owner's blobs live on a box that keeps many
+// owners' (boxes keep each owner's records apart)
+pub fn owner_prefix(owner: &[u8; 32]) -> String {
+    let mut s = String::from("o/");
+    for b in owner {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s.push('/');
+    s
+}
+
+// One owner's space on a box: every name under its owner prefix, but join
+// requests and answers, which a new device makes before it knows its owner.
+pub struct Scoped {
+    inner: Arc<dyn PieceStore>,
+    prefix: String,
+}
+
+impl Scoped {
+    pub fn new(inner: Arc<dyn PieceStore>, owner: &[u8; 32]) -> Scoped {
+        Scoped {
+            inner,
+            prefix: owner_prefix(owner),
+        }
+    }
+
+    fn name(&self, name: &str) -> String {
+        if name.starts_with("join/") {
+            name.to_string()
+        } else {
+            format!("{}{name}", self.prefix)
+        }
+    }
+}
+
+impl PieceStore for Scoped {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.put(&self.name(name), bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.inner.get(&self.name(name))
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.inner.get_range(&self.name(name), offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.inner.exists(&self.name(name))
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.inner.delete(&self.name(name))
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        let full = self.name(prefix);
+        Ok(self
+            .inner
+            .list(&full)?
+            .into_iter()
+            .map(|n| match n.strip_prefix(&self.prefix) {
+                Some(rest) if !prefix.starts_with("join/") => rest.to_string(),
+                _ => n,
+            })
+            .collect())
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.inner.free()
+    }
+}

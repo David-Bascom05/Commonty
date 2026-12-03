@@ -1,5 +1,5 @@
 use crate::codec::{Reader, Writer};
-use crate::keys::{verify, Keys};
+use crate::keys::{verify, KeySigner, Signers};
 use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
@@ -18,7 +18,8 @@ pub struct Stripe {
     pub fingerprints: Vec<Hash>,
     // each piece's Merkle root over its blocks, for spot checks
     pub roots: Vec<Hash>,
-    pub owner: [u8; 32],
+    // the owner's root key or one of its devices (keys::Signers)
+    pub signer: [u8; 32],
     pub signature: [u8; 64],
     pub rev: u64,
     pub holders: Vec<Holder>,
@@ -84,24 +85,24 @@ impl Stripe {
         w.buf
     }
 
-    pub fn sign(&mut self, keys: &Keys) {
-        self.owner = keys.owner();
-        self.signature = keys.sign(&self.signed_part());
+    pub fn sign(&mut self, by: &dyn KeySigner) {
+        self.signer = by.public();
+        self.signature = by.sign(&self.signed_part());
     }
 
-    // signed by `owner`, and shaped as the signature says
-    pub fn valid(&self, owner: &[u8; 32]) -> bool {
-        &self.owner == owner
+    // signed by the owner or one of its devices, and shaped as the signature says
+    pub fn valid(&self, signers: &Signers) -> bool {
+        signers.accepts(&self.signer)
             && self.fingerprints.len() == self.n() as usize
             && self.roots.len() == self.n() as usize
             && self.k >= 1
-            && verify(owner, &self.signed_part(), &self.signature)
+            && verify(&self.signer, &self.signed_part(), &self.signature)
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.raw(&self.signed_part());
-        w.raw(&self.owner);
+        w.raw(&self.signer);
         w.raw(&self.signature);
         w.u64(self.rev);
         w.u64(self.holders.len() as u64);
@@ -133,7 +134,7 @@ impl Stripe {
         for _ in 0..n {
             roots.push(r.hash()?);
         }
-        let owner = r.hash()?;
+        let signer = r.hash()?;
         let signature: [u8; 64] = r
             .raw(64)?
             .try_into()
@@ -156,7 +157,7 @@ impl Stripe {
             len,
             fingerprints,
             roots,
-            owner,
+            signer,
             signature,
             rev,
             holders,
@@ -164,8 +165,8 @@ impl Stripe {
     }
 }
 
-// Where the owner's device found each piece whole, signed with the owner's
-// key. The only thing that lets a box delete a good copy of its own: when the
+// Where the owner's device found each piece whole, signed by that device
+// (or the owner's root key). The only thing that lets a box delete a good copy of its own: when the
 // record leaves its copy out and keeps the piece at a higher place
 // (core::repair::give_way_to). Neither the Worker nor a box can make one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,7 +181,7 @@ pub struct Keep {
     pub seen: Vec<u64>,
     // gen is always 0: only piece and place are signed
     pub kept: Vec<Holder>,
-    pub owner: [u8; 32],
+    pub signer: [u8; 32],
     pub signature: [u8; 64],
 }
 
@@ -208,18 +209,18 @@ impl Keep {
         w.buf
     }
 
-    pub fn sign(&mut self, keys: &Keys) {
-        self.owner = keys.owner();
-        self.signature = keys.sign(&self.signed_part());
+    pub fn sign(&mut self, by: &dyn KeySigner) {
+        self.signer = by.public();
+        self.signature = by.sign(&self.signed_part());
     }
 
-    pub fn valid(&self, owner: &[u8; 32]) -> bool {
-        &self.owner == owner && verify(owner, &self.signed_part(), &self.signature)
+    pub fn valid(&self, signers: &Signers) -> bool {
+        signers.accepts(&self.signer) && verify(&self.signer, &self.signed_part(), &self.signature)
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let mut b = self.signed_part();
-        b.extend_from_slice(&self.owner);
+        b.extend_from_slice(&self.signer);
         b.extend_from_slice(&self.signature);
         b
     }
@@ -247,7 +248,7 @@ impl Keep {
                 gen: 0,
             });
         }
-        let owner = r.hash()?;
+        let signer = r.hash()?;
         let signature: [u8; 64] = r
             .raw(64)?
             .try_into()
@@ -262,7 +263,7 @@ impl Keep {
             rev,
             seen,
             kept,
-            owner,
+            signer,
             signature,
         })
     }

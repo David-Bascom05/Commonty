@@ -16,6 +16,28 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+// the recovery keys of the owners these tests made, by owner key
+static ROOTS: std::sync::Mutex<Vec<([u8; 32], commonty_storage::keys::Keys)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn init_client(dir: &std::path::Path, name: &str) -> (Client, String) {
+    let (c, rk) = Client::init(dir, name).unwrap();
+    let keys = commonty_storage::keys::Keys::from_recovery(&rk).unwrap();
+    ROOTS.lock().unwrap().push((c.owner(), keys));
+    (c, rk)
+}
+
+// the owner's recovery key, as its first device was given it
+fn root(c: &Client) -> commonty_storage::keys::Keys {
+    let roots = ROOTS.lock().unwrap();
+    roots
+        .iter()
+        .find(|(o, _)| *o == c.owner())
+        .unwrap()
+        .1
+        .clone()
+}
+
 fn data(len: usize, seed: u64) -> Vec<u8> {
     let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut out = Vec::with_capacity(len + 8);
@@ -33,7 +55,7 @@ fn client(dir: &TempDir, name: &str, keys: Option<&Keys>) -> Client {
     let path = dir.path().join(name);
     let mut c = match keys {
         Some(k) => Client::create(&path, name, k.clone()).unwrap(),
-        None => Client::init(&path, name).unwrap().0,
+        None => init_client(&path, name).0,
     };
     c.clock = Some(1_000_000);
     c
@@ -80,7 +102,13 @@ fn state_directory_and_key_are_private_from_the_start() {
     let c = client(&dir, "dev", None);
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&dir.path().join("dev")), 0o700);
-    assert_eq!(mode(&dir.path().join("dev/key")), 0o600);
+    for f in ["device-key", "ring", "account"] {
+        assert_eq!(mode(&dir.path().join("dev").join(f)), 0o600, "{f}");
+    }
+    assert!(
+        !dir.path().join("dev/key").exists(),
+        "no master key on a device"
+    );
     assert_eq!(mode(&dir.path().join("dev/catalog")), 0o600);
     assert_eq!(mode(&dir.path().join("dev/tmp")), 0o700);
     drop(c);
@@ -177,7 +205,7 @@ fn a_lying_box_makes_no_honest_box_delete_anything() {
         .iter()
         .map(|(n, d)| (n.as_str(), d.as_slice()))
         .collect();
-    reads_back(&dir, &c.keys().clone(), &stores, &named);
+    reads_back(&dir, &root(&c), &stores, &named);
 }
 
 // Lean finding 3 (RepairCleanup): holder lists and revisions are unsigned, so
@@ -249,11 +277,14 @@ fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
         .iter()
         .map(|(n, d)| (n.as_str(), d.as_slice()))
         .collect();
-    reads_back(&dir, &c.keys().clone(), &stores, &named);
+    reads_back(&dir, &root(&c), &stores, &named);
 }
 
 // every whole piece on the given boxes, checked against the owner's records
-fn good_pieces(boxes: &[Arc<MemStore>], owner: &[u8; 32]) -> Vec<(usize, String)> {
+fn good_pieces(
+    boxes: &[Arc<MemStore>],
+    owner: &commonty_storage::keys::Signers,
+) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     for (i, b) in boxes.iter().enumerate() {
         for name in b.list("stripes/").unwrap() {
@@ -297,7 +328,7 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
-    let owner = c.keys().owner();
+    let owner = c.signers();
     let liar_place = 9u64;
     let before = good_pieces(&honest, &owner);
     let names: std::collections::BTreeSet<String> = honest
@@ -310,6 +341,7 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
             let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
             let a = st.holders[0];
             let lease = Lease {
+                owner: c.owner(),
                 bundle: st.bundle,
                 k: st.k,
                 m: st.m,
@@ -360,7 +392,7 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
         .iter()
         .map(|(n, d)| (n.as_str(), d.as_slice()))
         .collect();
-    reads_back(&dir, &c.keys().clone(), &stores, &named);
+    reads_back(&dir, &root(&c), &stores, &named);
 }
 
 // A Worker that signs whatever it likes, with the key the boxes trust
@@ -475,7 +507,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
     let f = data(400_000, 70);
     c.put("f", &f).unwrap();
     c.sync().unwrap();
-    let owner = c.keys().owner();
+    let owner = c.signers();
     let forger = Arc::new(Forger {
         key: ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
     });
@@ -497,6 +529,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
         .filter(|p| !st.holders.iter().any(|h| h.place == *p))
         .collect();
     let lease = |piece: u64| Lease {
+        owner: c.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,
@@ -543,10 +576,10 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                         gen: 0,
                     })
                     .collect(),
-                owner: [0; 32],
+                signer: [0; 32],
                 signature: [0; 64],
             };
-            kp.sign(c.keys());
+            kp.sign(c.device_key().as_ref());
             at(reader)
                 .put(&keep_name(&st.bundle, st.k, st.m), &kp.encode())
                 .unwrap();
@@ -555,7 +588,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
     let before = good_pieces(&honest, &owner);
     let fleet = Arc::new(c.fleet());
     let round = {
-        let (fleet, forger) = (fleet.clone(), forger.clone());
+        let (fleet, forger, owner) = (fleet.clone(), forger.clone(), owner.clone());
         Arc::new(move |place: u64| {
             let me = fleet.places.iter().position(|x| x.id == place).unwrap();
             run_box(
@@ -635,7 +668,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
         let pair = [first[i as usize], free[i as usize]];
         assert_eq!(at, vec![*pair.iter().max().unwrap() as usize], "piece {i}");
     }
-    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+    reads_back(&dir, &root(&c), &stores, &[("f", &f)]);
 }
 
 // Security 3: a record filed under another stripe's name is ignored
@@ -709,7 +742,7 @@ fn diverging_views_never_commit_two_rebuilds() {
         let idx = |f: &commonty_storage::repair::Fleet, p: u64| {
             f.places.iter().position(|x| x.id == p).unwrap()
         };
-        let owner = c.keys().owner();
+        let owner = c.signers();
         let lost = |_: u64| LOST;
         // b read its record before a's update reached it: they run at once
         let b_store = &boxes[(b - 1) as usize];
@@ -806,7 +839,7 @@ fn a_piece_rebuilt_back_is_not_removed_as_stale() {
             .unwrap(),
         "the live copy was removed"
     );
-    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+    reads_back(&dir, &root(&c), &stores, &[("f", &f)]);
 }
 
 // Proof finding 3: an upload reuses a chunk while cleanup runs; the pin taken
@@ -831,7 +864,7 @@ fn cleanup_spares_a_chunk_an_upload_has_pinned() {
     c.put("b", &shared).unwrap();
     c.unpin(&ids);
     assert_eq!(c.gc().unwrap().deleted, 0);
-    reads_back(&dir, &c.keys().clone(), &stores, &[("b", &shared)]);
+    reads_back(&dir, &root(&c), &stores, &[("b", &shared)]);
     // without the pin the same order loses the file: the race the proofs found
     let dir2 = TempDir::new().unwrap();
     let (_b2, stores2) = mem(3);
@@ -890,15 +923,12 @@ fn spot_checks_need_the_bytes() {
 fn every_key_is_derived_from_the_master_key() {
     let a = Keys::generate().unwrap();
     let b = Keys::from_recovery(&a.recovery_key()).unwrap();
-    assert_eq!(
-        (a.chunk_id, a.data, a.index, a.owner()),
-        (b.chunk_id, b.data, b.index, b.owner())
-    );
+    assert!(a.gen0() == b.gen0() && a.owner() == b.owner());
     let dir = TempDir::new().unwrap();
     let c1 = client(&dir, "one", Some(&a));
     let c2 = client(&dir, "two", Some(&a));
-    assert_eq!(c1.keys().owner(), c2.keys().owner());
-    assert_eq!(c1.keys().data, c2.keys().data);
+    assert_eq!(c1.owner(), c2.owner());
+    assert_eq!(c1.ring().current().1.data, c2.ring().current().1.data);
 }
 
 // Proof finding 6: deleting for good is a grow-only set; a device that never
@@ -912,7 +942,7 @@ fn deleting_for_good_survives_merging_with_another_device() {
     a.put("secret", b"gone for good").unwrap();
     a.put("kept", b"stays").unwrap();
     a.sync().unwrap();
-    let keys = a.keys().clone();
+    let keys = root(&a);
     let mut b = client(&dir, "phone", Some(&keys));
     attach(&mut b, &stores);
     b.sync().unwrap();
@@ -966,6 +996,7 @@ fn receipts_and_lists_do_not_steer_the_owners_record() {
         .put(&pname, &honest[a.place as usize - 1].get(&pname).unwrap())
         .unwrap();
     let lease = Lease {
+        owner: c.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,
@@ -1014,7 +1045,7 @@ fn receipts_and_lists_do_not_steer_the_owners_record() {
             .load(Ordering::SeqCst),
         0
     );
-    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+    reads_back(&dir, &root(&c), &stores, &[("f", &f)]);
 }
 
 // An old keep record put back on a box is refused: the box has acted on a
@@ -1037,7 +1068,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
         .stripe
         .clone()
         .unwrap();
-    let owner = c.keys().owner();
+    let owner = c.signers();
     let h = (1..=5u64)
         .filter(|p| !st.holders.iter().any(|x| x.place == *p))
         .max()
@@ -1082,10 +1113,10 @@ fn an_old_keep_record_put_back_deletes_nothing() {
                 }))
                 .map(|x| Holder { gen: 0, ..x })
                 .collect(),
-            owner: [0; 32],
+            signer: [0; 32],
             signature: [0; 64],
         };
-        kp.sign(c.keys());
+        kp.sign(c.device_key().as_ref());
         kp.encode()
     };
     let kname = keep_name(&st.bundle, st.k, st.m);
@@ -1168,6 +1199,7 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         st.holders.iter().find(|h| h.piece == 1).unwrap().place,
     );
     let lease = Lease {
+        owner: c.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,

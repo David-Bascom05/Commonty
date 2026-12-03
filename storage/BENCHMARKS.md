@@ -9,10 +9,11 @@ the size.
 
 | Measure (docs/design/storage.md) | Target | Measured | |
 | --- | --- | --- | --- |
-| Encrypting and splitting (chunk, name, seal, pack, 2+1 split, piece hashes) | > 1 GB/s | 1175–1388 MB/s | met, with little margin under load |
+| Encrypting and splitting (chunk, name, compress, seal, pack, 2+1 split, piece hashes) | > 1 GB/s | 1341–1414 MB/s on random data (2026-12-03, with compression and Padmé padding) | met, with little margin under load |
+| The same on log text (compresses to 20%) | | 2528–2675 MB/s | |
 | Listing 10,000 files from the local index | < 100 ms | 0.71–0.78 ms (3.0–6.1 ms including opening the index and replaying its log) | met |
 | A movie starting: first 64 KB from the middle of a 512 MB file, on a device that never saw it | < 1 s | 0.65–0.76 ms | met (local boxes; no network in this test) |
-| A file already on the device | disk speed | 5549–8179 MB/s | met: faster than the NVMe reads cold |
+| A file already on the device | disk speed | 4184–4635 MB/s with the codec byte (5549–8179 before; the plain read of the cache was also slower in that sitting, 9.8–11.8 GB/s) | met: faster than the NVMe reads cold |
 | Saving | done on the device at once | 1024–1058 MB/s to the device's cache | met |
 
 The parts, for where time goes:
@@ -30,6 +31,16 @@ whole file read back from the boxes               3603-4459 MB/s
 ```
 
 Notes on the numbers:
+
+- Compression (zstd level 1) is tried on the first 64 KB of a chunk; a chunk
+  that does not shrink there by about 3% is stored raw with no more work, so
+  random data, photos and video cost only that sample. Compressible data is
+  faster to save than random data: less to seal, pack and split. Every
+  sealed chunk is padded to its Padmé length (at most 12% more), which cost
+  random data about 3%.
+- Reading now decrypts each chunk in its own buffer and copies (or
+  decompresses) it into place: one copy more than before codecs, for the
+  codec byte at the front of the sealed payload.
 
 - "A file on the device" first measured 1.7 GB/s; reading each chunk's
   ciphertext straight into its place in the output and decrypting it there

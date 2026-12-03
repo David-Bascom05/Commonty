@@ -108,6 +108,18 @@ import Accounts
 #print axioms Storage.WorkerAdversary.receipt_rule_loses_piece
 #print axioms Storage.WorkerAdversary.unordered_keeps_lose_piece
 #print axioms Storage.WorkerAdversary.ordered_refuses_the_second
+#print axioms Storage.Generations.revoked_learns_nothing_new
+#print axioms Storage.Generations.revoke_safe
+#print axioms Storage.Generations.honest_seals
+#print axioms Storage.Generations.device_reaches_older
+#print axioms Storage.Generations.recovery_reaches_all
+#print axioms Storage.AccountChain.run_valid
+#print axioms Storage.AccountChain.run_prefix
+#print axioms Storage.AccountChain.fork_by_root
+#print axioms Storage.AccountChain.readmit_needs_other
+#print axioms Storage.AccountChain.revoked_stays_out
+#print axioms Storage.Owners.isolated
+#print axioms Storage.Owners.other_owner_changes_nothing
 
 -- accounts (docs/design/accounts.md, What is proved)
 #print axioms Accounts.name_safe
@@ -145,3 +157,5 @@ import Accounts
 #print axioms Accounts.Limits.stored_ge
 #print axioms Accounts.Limits.limit_ge_contributed
 #print axioms Accounts.Limits.shared_covers
+#print axioms Storage.Receipts.counts_needs_a_lease_of_that_owner
+#print axioms Storage.Receipts.receipt_counts_only_for_its_owner

@@ -133,7 +133,10 @@ hypothesis structure `Hiding`, a symbolic (Dolev-Yao style) idealisation of the 
 library and of keyed naming: what can be observed of a piece's bytes depends on the plaintext
 only through its length, and what can be observed of a keyed name only on the bundle's
 position, not on the key or content. It is a statement about a snapshot of stored state: see
-finding 6 for what a box learns over time.
+finding 6 for what a box learns over time. Sizes include compression: each chunk is compressed,
+then padded to its Padmé length before sealing, so a box learns the top O(log log L) bits of a
+chunk's compressed length, which bounds a CRIME-style probe (chosen data mixed with secret data
+in one chunk) to those bits.
 
 ## 10. A changed piece is found before it is used (`Storage/Integrity.lean`)
 
@@ -154,6 +157,54 @@ key alone every derived key (file keys, the chunk-naming key, the index key, dev
 keys) is recovered, equal to the owner's. Assumption: every key the owner uses is derived from
 the master key by the KDF (finding 7); recovery also needs the pieces still on boxes (property
 1). "Without any key, nothing can be" is property 9.
+
+Since devices hold no master key (storage.md, Keys), the keys files and the index are sealed
+under come in owner key generations; `Storage.Generations.recovery_reaches_all`: the recovery
+key alone reaches every generation, given the newest is sealed to its X25519 half (every
+generation the client makes is, `Generations.honest_seals`) and each earlier generation is
+sealed under a later one (not always the next: the root, taking an account back, moves past
+every generation a branch made). Generation 0 is the master-derived keys of `recover_all`. Assumption: ideal sealing
+(a seal opens only with its recipient's secret), in the shape of `Knows`.
+
+## Revoke (`Storage/Generations.lean`; accounts.md, What is proved 5)
+
+`Storage.Generations.revoke_safe`: after a revoke's re-encryption, when every current bundle is
+sealed under a generation above the revoke's, nothing the revoked devices hold opens one, even
+together with everything every box stores. The adversary holds every revoked device's secret
+and every generation up to the revoke's (`Revoked`); `revoked_learns_nothing_new`: from that
+and the boxes' contents it learns nothing else, given no later generation is sealed to anything
+it holds (`SealedAfter`, which the client's own seals satisfy: `honest_seals`).
+`device_reaches_older`: a device knowing a generation reaches every older one. Symbolic model
+(Dolev-Yao): ideal sealing and AEAD.
+
+## Accounts on boxes (`Storage/AccountChain.lean`)
+
+`Storage.AccountChain.revoked_stays_out`: a box held an account in which device `d` was revoked;
+whatever is later offered, deleted or replayed, in any order, if the box lists `d` again then a
+link after the revoke signed by someone other than `d` brought it back, or the owner took the
+account back with the root key (`fork_by_root`: a branch is taken only at a link the root
+signed; `run_prefix`: otherwise what a box held stays a prefix of what it holds). `run_valid`:
+a box only ever holds a valid chain; `readmit_needs_other`: in a valid chain a device comes back
+only by another's signature. The rule is the code's `core::account::may_replace`
+(`verify/`, `account.may_replace_spec`, `may_replace_never_back`). No assumptions beyond
+signatures being checked (a link's signer is who signed it).
+
+## Owners isolated (`Storage/Owners.lean`)
+
+`Storage.Owners.isolated`: on a box keeping many owners' records, any run of writes and account
+changes signed by keys that are not owner A's signers leaves A's records and signers exactly as
+they were; `other_owner_changes_nothing`: so nothing owner B's root or devices sign changes A's
+records. A box takes a write in an owner's space only from that owner's signers, and only they
+change who its signers are. No assumptions beyond signatures.
+
+## Receipts name the owner (`Storage/Receipts.lean`)
+
+`Storage.Receipts.receipt_counts_only_for_its_owner`: when the arbiter signed receipts only for
+owner A's leases, no receipt counts for a piece of another owner B, whatever bundle, ratio and
+piece they share; `counts_needs_a_lease_of_that_owner`: anything that counts for B was signed
+for a lease of B's. `unbound_receipts_confuse_owners`: without the owner in the signed message
+(receipt v1) the two are the same message, which is why v1 receipts are no longer taken.
+Assumption: signatures unforgeable (a receipt counts only if the arbiter signed its message).
 
 ## 12. Spot checks (`Storage/SpotCheck.lean`)
 
@@ -314,6 +365,12 @@ corrected statement.
    highest copy never goes but by a failure, whatever is signed or replayed (`keeps_copy`).
    The cost: which of two copies stays is decided by place number, not age, and a copy above
    the one the owner keeps waits for the next record.
+
+11. **Resolved (security review, 2026-12-03).** A box that missed a revoke could take a link
+   the revoked device signed off the old head, and then refuse the revoke. Boxes take a chain
+   only when it extends the one they hold, or is a longer branch the root signed
+   (`AccountChain.revoked_stays_out`, `fork_by_root`); the account is never deleted, and a box
+   keeps its newest head apart so an older chain is refused even if the chain is lost.
 
 Smaller notes:
 - The main version of a conflicted path is chosen by device clock; a device with a clock far

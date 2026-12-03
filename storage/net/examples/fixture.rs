@@ -1,8 +1,9 @@
 // Bytes made by the Rust side, for the storage Worker's tests to read:
 // `cargo run --example fixture > workers/storage/fixture.json`
+use commonty_storage::account::ACCOUNT;
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
-use commonty_storage::keys::Keys;
+use commonty_storage::keys::{FileDeviceKey, Keys};
 use commonty_storage::repair::{receipt_name, Arbiter, Lease, LocalArbiter};
 use commonty_storage::spot;
 use commonty_storage::stripe::Stripe;
@@ -36,13 +37,62 @@ fn main() {
             b.clone(),
         );
     }
-    let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 256) as u8).collect();
+    // bytes that do not compress, so the pieces have several blocks
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let data: Vec<u8> = (0..300_000u32)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
     c.put("file", &data).unwrap();
     c.flush().unwrap();
     let store = &boxes[0];
     let name = store.list("stripes/").unwrap()[0].clone();
-    let record = store.get(&name).unwrap();
-    let st = Stripe::decode(&record).unwrap();
+    // the record as the root key signs it (devices sign theirs; the account
+    // fixtures below show how a device's signature comes to count)
+    let mut st = Stripe::decode(&store.get(&name).unwrap()).unwrap();
+    st.sign(keys.signer());
+    let record = st.encode();
+
+    // the account with a second device, then with it revoked by the first
+    let mut phone = Client::create(&dir.path().join("phone"), "phone", keys.clone()).unwrap();
+    for (i, b) in boxes.iter().enumerate() {
+        phone.attach(
+            100 + i as u64,
+            &format!("r{i}"),
+            &format!("h{i}"),
+            &format!("b{i}"),
+            b.clone(),
+        );
+    }
+    phone.sync().unwrap();
+    let two = store.get(ACCOUNT).unwrap();
+    c.sync().unwrap();
+    c.revoke("phone").unwrap();
+    let revoked = store.get(ACCOUNT).unwrap();
+    // a second owner's account
+    let other = Keys::from_master([8; 32]);
+    let mut o = Client::create(&dir.path().join("other"), "other", other.clone()).unwrap();
+    let ob = Arc::new(MemStore::new(1 << 40));
+    o.attach(1, "r", "h", "b", ob.clone());
+    o.put("theirs", &data[..100_000]).unwrap();
+    o.sync().unwrap();
+    let other_account = ob.get(ACCOUNT).unwrap();
+    // its stripe record, as its root signs it, for a lease in its space
+    let other_name = ob.list("stripes/").unwrap()[0].clone();
+    let mut ost = Stripe::decode(&ob.get(&other_name).unwrap()).unwrap();
+    ost.sign(other.signer());
+    let other_lease = format!("{}.{}-{}.0", hex(&ost.bundle), ost.k, ost.m);
+    let device_seed = |d: &str| {
+        let secret: [u8; 32] = std::fs::read(dir.path().join(d).join("device-key"))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        hex(&FileDeviceKey::from_secret(secret).signing_key().to_bytes())
+    };
     let piece = st.holders.iter().find(|h| h.place == 100).unwrap().piece as u32;
     let leaf = 2;
     let ans = spot::answer(store.as_ref(), &st, piece, leaf).unwrap();
@@ -64,6 +114,7 @@ fn main() {
 
     let arb = LocalArbiter::from_seed([42; 32]);
     let lease = Lease {
+        owner: keys.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,
@@ -77,6 +128,12 @@ fn main() {
         "owner": hex(&keys.owner()),
         "recovery": keys.recovery_key(),
         "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
+        "account": { "two": hex(&two), "revoked": hex(&revoked),
+                     "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
+                     "other_owner": hex(&other.owner()), "other": hex(&other_account),
+                     "other_root_seed": hex(&commonty_storage_net::config::owner_signer(&other).to_bytes()),
+                     "other_seed": device_seed("other"),
+                     "other_stripe": { "name": other_name, "record": hex(&ost.encode()), "lease": other_lease } },
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
                     "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st),
                     "spots": (0..spot::blocks_in(&st)).map(|l| hex(&spot_body(&spot::answer(store.as_ref(), &st, piece, l).unwrap()))).collect::<Vec<_>>() },
