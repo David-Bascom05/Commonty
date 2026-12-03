@@ -3,13 +3,16 @@
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
 import json
 import time
+from typing import Any, cast
 
-machines = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
-relay = nix["relay"]
+# `machines` is the driver's own list: these are the boxes by name
+named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
+boxes = cast(dict[str, dict[str, Any]], boxes)
+relay = str(nix["relay"])
 
 
 def spec(name):
-    b = nix["boxes"][name]
+    b = boxes[name]
     direct = f"direct=http://{b['ip']}:7480&" if b["home"] == 1 else ""
     return f"'net:{b['key']}?{direct}relay={relay}'"
 
@@ -17,7 +20,7 @@ def spec(name):
 def device(d):
     env = f"COMMONTY_STORAGE_DIR={d}"
     laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']}")
-    for name, b in nix["boxes"].items():
+    for name, b in boxes.items():
         laptop.succeed(
             f"{env} commonty-storage boxes add {spec(name)} "
             f"--region {b['region']} --home {b['homeName']} --name {name}"
@@ -40,7 +43,7 @@ def fresh_read():
 
 
 def pieces(name):
-    m = machines[name]
+    m = named[name]
     if m.execute("systemctl is-active commonty-storage")[0] != 0:
         return set()
     out = m.succeed("cd /data/storage && find pieces -type f 2>/dev/null || true")
@@ -63,7 +66,7 @@ def until(what, check, timeout=240):
 start_all()
 cloud.wait_for_unit("storage-worker.service")
 cloud.wait_for_open_port(8787)
-for m in machines.values():
+for m in named.values():
     m.wait_for_unit("commonty-storage.service")
     m.wait_for_open_port(7480)
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
@@ -79,7 +82,7 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     for f in files:
         laptop.succeed(f"commonty-storage put /tmp/{f} {f}")
     laptop.succeed("commonty-storage sync")
-    held = {n: pieces(n) for n in machines}
+    held = {n: pieces(n) for n in named}
     total = sum(len(p) for p in held.values())
     assert total >= 6 and total % 3 == 0, held
     # every box holds a piece of some stripe: the spread used both homes
@@ -90,9 +93,9 @@ with subtest("a box goes away: files still read, and its pieces are rebuilt once
     victim = max(["b1", "b2"], key=lambda n: len(held[n]))
     lost = held[victim]
     assert lost, held
-    machines[victim].succeed("systemctl stop commonty-storage")
+    named[victim].succeed("systemctl stop commonty-storage")
     fresh_read()
-    rest = [n for n in machines if n != victim]
+    rest = [n for n in named if n != victim]
 
     def rebuilt():
         now_held = set().union(*(pieces(n) for n in rest))
@@ -108,21 +111,21 @@ with subtest("a box goes away: files still read, and its pieces are rebuilt once
         assert lease["gen"] == 1, (name, lease)
 
 with subtest("it comes back: its stale copies go once the new ones are proven"):
-    machines[victim].succeed("systemctl start commonty-storage")
-    machines[victim].wait_for_open_port(7480)
+    named[victim].succeed("systemctl start commonty-storage")
+    named[victim].wait_for_open_port(7480)
     until("stale copies removed", lambda: not (pieces(victim) & lost))
     # each removal had a receipt from the Worker beside the new copy
     for n in rest:
-        receipts = machines[n].succeed("ls /data/storage/receipts 2>/dev/null | wc -l").strip()
+        receipts = named[n].succeed("ls /data/storage/receipts 2>/dev/null | wc -l").strip()
         if pieces(n) & lost:
             assert int(receipts) >= 1, n
-    total_now = sum(len(pieces(n)) for n in machines)
+    total_now = sum(len(pieces(n)) for n in named)
     assert total_now == total, (total_now, total)
     fresh_read()
 
 with subtest("a box with changed and missing data fails its checks and loses nothing"):
     liar = max(rest, key=lambda n: len(pieces(n)))
-    m = machines[liar]
+    m = named[liar]
     # half its pieces get changed bytes, the other half keep only the header
     m.succeed(
         "systemctl stop commonty-storage",
@@ -150,20 +153,20 @@ EOF""",
     )
     m.wait_for_open_port(7480)
     cloud.wait_until_succeeds(
-        f"test $(journalctl -u storage-worker | grep -c 'connected {nix['boxes'][liar]['key'][:12]}') -ge 2"
+        f"test $(journalctl -u storage-worker | grep -c 'connected {boxes[liar]['key'][:12]}') -ge 2"
     )
 
     def caught():
         fleet("check", "--count 10")
-        key = nix["boxes"][liar]["key"]
+        key = boxes[liar]["key"]
         return fleet("status")["boxes"][key]["fail"] > 0
 
     until("the Worker's checks catch it", caught, timeout=120)
     cloud.succeed(f"grep -q '{liar} failed a storage check' /tmp/mailbox")
     # honest boxes are not blamed
-    for n in machines:
+    for n in named:
         if n != liar:
-            assert fleet("status")["boxes"][nix["boxes"][n]["key"]]["fail"] == 0, n
+            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, n
     fresh_read()
 
     # it turns honest: its own round throws the damaged pieces away, and the
@@ -172,7 +175,7 @@ EOF""",
 
     def whole_again():
         now = set(m.succeed("cd /data/storage && find pieces -type f -exec sha256sum {} + | cut -d' ' -f1").split())
-        return not (now & tampered) and sum(len(pieces(n)) for n in machines) == total
+        return not (now & tampered) and sum(len(pieces(n)) for n in named) == total
 
     until("repair puts every piece back", whole_again)
     fresh_read()
