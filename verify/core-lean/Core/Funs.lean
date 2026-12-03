@@ -153,28 +153,32 @@ def account.may_sign
   else account.contains_key devices signer
 
 /-- [commonty_storage_core::account::step_ok]:
-    Source: 'core/src/account.rs', lines 43:0-50:1
+    Source: 'core/src/account.rs', lines 47:0-65:1
     Visibility: public -/
 def account.step_ok
   (prev_gen : Std.U64) (prev : Slice (Array Std.U8 32#usize))
-  (next_gen : Std.U64) (next : Slice (Array Std.U8 32#usize)) :
+  (next_gen : Std.U64) (next : Slice (Array Std.U8 32#usize)) (by_root : Bool)
+  (sealed_prev : Bool) :
   Result Bool
   := do
   let up ←
-    if prev_gen < core.num.U64.MAX
-    then do
-         let i ← prev_gen + 1#u64
-         ok (next_gen = i)
-    else ok false
+    if by_root
+    then ok (next_gen > prev_gen)
+    else
+      if prev_gen < core.num.U64.MAX
+      then do
+           let i ← prev_gen + 1#u64
+           ok (next_gen = i)
+      else ok false
   let b ← account.subset prev next
   if b
   then if next_gen = prev_gen
-       then ok true
+       then ok (¬ sealed_prev)
        else ok up
   else ok up
 
 /-- [commonty_storage_core::account::links_ok]:
-    Source: 'core/src/account.rs', lines 59:0-71:1 -/
+    Source: 'core/src/account.rs', lines 76:0-95:1 -/
 def account.links_ok
   (root : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize) :
   Result Bool
@@ -192,8 +196,9 @@ def account.links_ok
     then
       let s1 := alloc.vec.Vec.deref prev.devices
       let s2 := alloc.vec.Vec.deref next.devices
-      let b1 ← account.step_ok prev.gen s1 next.gen s2
-      if b1
+      let b1 ← account.same_hash next.signer root
+      let b2 ← account.step_ok prev.gen s1 next.gen s2 b1 next.sealed_prev
+      if b2
       then let i3 ← i + 1#usize
            account.links_ok root links i3
       else ok false
@@ -201,7 +206,7 @@ def account.links_ok
 partial_fixpoint
 
 /-- [commonty_storage_core::account::chain_ok]:
-    Source: 'core/src/account.rs', lines 75:0-80:1
+    Source: 'core/src/account.rs', lines 99:0-104:1
     Visibility: public -/
 def account.chain_ok
   (root : Array Std.U8 32#usize) (links : Slice account.Link) :
@@ -218,20 +223,20 @@ def account.chain_ok
     else ok false
 
 /-- [commonty_storage_core::account::opens]:
-    Source: 'core/src/account.rs', lines 84:0-86:1
+    Source: 'core/src/account.rs', lines 108:0-110:1
     Visibility: public -/
 def account.opens (held : Std.U64) (bundle_gen : Std.U64) : Result Bool := do
   ok (bundle_gen <= held)
 
 /-- [commonty_storage_core::account::needs_rewrite]:
-    Source: 'core/src/account.rs', lines 89:0-91:1
+    Source: 'core/src/account.rs', lines 113:0-115:1
     Visibility: public -/
 def account.needs_rewrite
   (bundle_gen : Std.U64) (current : Std.U64) : Result Bool := do
   ok (bundle_gen < current)
 
 /-- [commonty_storage_core::account::next_rewrite]: loop 0:
-    Source: 'core/src/account.rs', lines 97:4-104:1
+    Source: 'core/src/account.rs', lines 121:4-128:1
     Visibility: public -/
 @[rust_loop]
 def account.next_rewrite_loop
@@ -251,7 +256,7 @@ def account.next_rewrite_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::account::next_rewrite]:
-    Source: 'core/src/account.rs', lines 95:0-104:1
+    Source: 'core/src/account.rs', lines 119:0-128:1
     Visibility: public -/
 @[reducible]
 def account.next_rewrite
@@ -259,7 +264,7 @@ def account.next_rewrite
   account.next_rewrite_loop gens current 0#usize
 
 /-- [commonty_storage_core::account::may_replace]:
-    Source: 'core/src/account.rs', lines 113:0-118:1
+    Source: 'core/src/account.rs', lines 137:0-142:1
     Visibility: public -/
 def account.may_replace
   (stored : Std.U64) (new : Std.U64) (common : Std.U64) (fork_by_root : Bool) :

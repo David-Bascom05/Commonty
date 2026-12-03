@@ -161,8 +161,9 @@ the master key by the KDF (finding 7); recovery also needs the pieces still on b
 Since devices hold no master key (storage.md, Keys), the keys files and the index are sealed
 under come in owner key generations; `Storage.Generations.recovery_reaches_all`: the recovery
 key alone reaches every generation, given the newest is sealed to its X25519 half (every
-generation the client makes is, `Generations.honest_seals`) and each generation seals the one
-before. Generation 0 is the master-derived keys of `recover_all`. Assumption: ideal sealing
+generation the client makes is, `Generations.honest_seals`) and each earlier generation is
+sealed under a later one (not always the next: the root, taking an account back, moves past
+every generation a branch made). Generation 0 is the master-derived keys of `recover_all`. Assumption: ideal sealing
 (a seal opens only with its recipient's secret), in the shape of `Knows`.
 
 ## Revoke (`Storage/Generations.lean`; accounts.md, What is proved 5)

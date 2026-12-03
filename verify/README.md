@@ -73,7 +73,7 @@ The namespace must not be a Lean keyword (`example` failed).
 - `./check.sh`: builds everything and audits that the headline theorems use
   only Lean's standard axioms (no `sorry`, no axiom from an untranslated body).
 
-## What is proved about storage/core (6c1a8c1)
+## What is proved about storage/core (ede6d84)
 
 Every theorem is about the Lean that Aeneas generated from the Rust (`core-lean/Core`,
 source commit in `core-lean/SOURCE_REV`), extracted with no patch and no hand-written std
@@ -90,7 +90,9 @@ module    function                status  property                              
 account   same_hash               spec    true <-> equal                                    account.same_hash_spec
           contains_key, subset    spec    membership; every key of a in b                   account.{contains_key,subset}_spec
           may_sign                proved  true <-> the root or a device of the account      account.may_sign_spec
-          step_ok                 proved  generation +1, or the same when no device left    account.step_ok_spec
+          step_ok                 proved  generation +1 (a device) or up by any (the root),  account.step_ok_spec
+                                          or the same when no device left and no
+                                          previous generation is sealed
           links_ok, chain_ok      proved  first link the root's, each later one signed by   account.{links_ok,chain_ok}_spec
                                           the root or a device of the link before and a
                                           valid step (the model's AccountChain.ChainOk)
@@ -222,6 +224,11 @@ throttle  take                    proved  per step: granted + left <= before + r
           refill                  proved  <= burst, + at most rate per second               throttle.refill_spec
           add_capped, times       spec    checked arithmetic, capped                        throttle.*_spec
 ```
+
+Changes since 6c1a8c1 (Rust at ede6d84):
+- `account::step_ok`: the root may move the generation past several (taking an account back
+  goes above every generation a branch made), and only a link that moves it may seal the
+  one before (`sealed_prev`), so walking the generations always goes down.
 
 Changes since 815f94b (Rust at 6c1a8c1):
 - `account` is new: who may sign an owner's account (`may_sign`), the chain rule

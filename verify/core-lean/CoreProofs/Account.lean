@@ -90,62 +90,98 @@ theorem account.may_sign_spec (root : Hash) (devices : Slice Hash) (signer : Has
   · step as ⟨ c, hc ⟩
     simp_all
 
-/-- `step_ok`: the generation moves on by one, or stays when no device left. -/
+/-- `step_ok`: the generation moves on (by one for a device, by any amount for the root), or
+stays when no device left. -/
 @[step]
-theorem account.step_ok_spec (pg : U64) (prev : Slice Hash) (ng : U64) (next : Slice Hash) :
-    account.step_ok pg prev ng next ⦃ r =>
-      r = true ↔ ng.val = pg.val + 1 ∨ (ng = pg ∧ ∀ x ∈ prev.val, x ∈ next.val) ⦄ := by
+theorem account.step_ok_spec (pg : U64) (prev : Slice Hash) (ng : U64) (next : Slice Hash)
+    (byRoot sealedPrev : Bool) :
+    account.step_ok pg prev ng next byRoot sealedPrev ⦃ r =>
+      r = true ↔ (byRoot = true ∧ pg.val < ng.val) ∨ (byRoot = false ∧ ng.val = pg.val + 1) ∨
+        (ng = pg ∧ (∀ x ∈ prev.val, x ∈ next.val) ∧ sealedPrev = false) ⦄ := by
   unfold account.step_ok
   have hmx : (core.num.U64.MAX).val = U64.max := by
     simp [core.num.U64.MAX]; simp [U64.rMax, U64.max, U64.numBits]
   have hng : ng.val ≤ U64.max := by scalar_tac
-  split
-  · rename_i hlt
-    step as ⟨ i, hi ⟩
+  have hpgm : pg.val ≤ U64.max := by scalar_tac
+  cases byRoot with
+  | true =>
+    simp only [ite_true, bind_ok]
     step as ⟨ b, hb ⟩
     split
     · rename_i hbt
       split
       · rename_i hgp
-        rw [WP.spec_ok]; simp only [true_iff]; right; exact ⟨hgp, hb.mp hbt⟩
+        rw [WP.spec_ok]; subst hgp; have hsub := hb.mp hbt; cases sealedPrev <;> simp_all
       · rename_i hgp
-        rw [WP.spec_ok]; simp only [decide_eq_true_eq]
+        rw [WP.spec_ok]
+        simp only [decide_eq_true_eq, true_and, Bool.true_eq_false, false_and, false_or]
         constructor
-        · intro h; left; rw [h]; exact hi
-        · rintro (h | ⟨h, _⟩)
-          · apply UScalar.eq_of_val_eq; omega
+        · intro h; left; scalar_tac
+        · rintro (h | ⟨h, _, _⟩)
+          · scalar_tac
           · exact absurd h hgp
     · rename_i hbt
-      rw [WP.spec_ok]; simp only [decide_eq_true_eq]
+      rw [WP.spec_ok]
+      simp only [decide_eq_true_eq, true_and, Bool.true_eq_false, false_and, false_or]
       constructor
-      · intro h; left; rw [h]; exact hi
-      · rintro (h | ⟨_, h⟩)
-        · apply UScalar.eq_of_val_eq; omega
+      · intro h; left; scalar_tac
+      · rintro (h | ⟨_, h, _⟩)
+        · scalar_tac
         · exact absurd (hb.mpr h) hbt
-  · rename_i hlt
-    have hpg : pg.val = U64.max := by
-      have : ¬ pg.val < (core.num.U64.MAX).val := hlt
-      have : pg.val ≤ U64.max := by scalar_tac
-      omega
-    step as ⟨ b, hb ⟩
+  | false =>
+    simp only [Bool.false_eq_true, ite_false]
     split
-    · rename_i hbt
+    · rename_i hlt
+      step as ⟨ i, hi ⟩
+      step as ⟨ b, hb ⟩
       split
-      · rename_i hgp
-        rw [WP.spec_ok]; simp only [true_iff]; right; exact ⟨hgp, hb.mp hbt⟩
-      · rename_i hgp
-        rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
-        exact ⟨by omega, fun h => absurd h hgp⟩
-    · rename_i hbt
-      rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
-      exact ⟨by omega, fun _ h => hbt (hb.mpr h)⟩
+      · rename_i hbt
+        split
+        · rename_i hgp
+          rw [WP.spec_ok]; subst hgp; have hsub := hb.mp hbt; cases sealedPrev <;> simp_all
+        · rename_i hgp
+          rw [WP.spec_ok]
+          simp only [decide_eq_true_eq, Bool.false_eq_true, false_and, true_and, false_or]
+          constructor
+          · intro h; left; rw [h]; exact hi
+          · rintro (h | ⟨h, _, _⟩)
+            · apply UScalar.eq_of_val_eq; omega
+            · exact absurd h hgp
+      · rename_i hbt
+        rw [WP.spec_ok]
+        simp only [decide_eq_true_eq, Bool.false_eq_true, false_and, true_and, false_or]
+        constructor
+        · intro h; left; rw [h]; exact hi
+        · rintro (h | ⟨_, h, _⟩)
+          · apply UScalar.eq_of_val_eq; omega
+          · exact absurd (hb.mpr h) hbt
+    · rename_i hlt
+      have hpg : pg.val = U64.max := by
+        have : ¬ pg.val < (core.num.U64.MAX).val := hlt
+        omega
+      step as ⟨ b, hb ⟩
+      split
+      · rename_i hbt
+        split
+        · rename_i hgp
+          rw [WP.spec_ok]; subst hgp; have hsub := hb.mp hbt; cases sealedPrev <;> simp_all
+        · rename_i hgp
+          rw [WP.spec_ok]
+          simp only [Bool.false_eq_true, false_and, true_and, false_or, false_iff, not_or, not_and]
+          exact ⟨by omega, fun h => absurd h hgp⟩
+      · rename_i hbt
+        rw [WP.spec_ok]
+        simp only [Bool.false_eq_true, false_and, true_and, false_or, false_iff, not_or, not_and]
+        exact ⟨by omega, fun _ h _ => hbt (hb.mpr h)⟩
 
 /-- One link follows another: signed by the root or a device of the one before, and a valid
-step of generation and devices. -/
+step of generation and devices (a device moves the generation to the next; the root past any). -/
 def LinkStep (root : Hash) (prev next : account.Link) : Prop :=
   (next.signer = root ∨ next.signer ∈ prev.devices.val) ∧
-    (next.gen.val = prev.gen.val + 1 ∨
-      (next.gen = prev.gen ∧ ∀ x ∈ prev.devices.val, x ∈ next.devices.val))
+    ((next.signer = root ∧ prev.gen.val < next.gen.val) ∨
+      (next.signer ≠ root ∧ next.gen.val = prev.gen.val + 1) ∨
+      (next.gen = prev.gen ∧ (∀ x ∈ prev.devices.val, x ∈ next.devices.val) ∧
+        next.sealed_prev = false))
 
 @[step]
 theorem account.links_ok_spec (root : Hash) (links : Slice account.Link) (i : Usize)
@@ -174,7 +210,14 @@ theorem account.links_ok_spec (root : Hash) (links : Slice account.Link) (i : Us
     step as ⟨ b, hb ⟩
     split
     · rename_i hbt
-      step as ⟨ c, hc ⟩
+      step as ⟨ b1, hb1 ⟩
+      step as ⟨ c0, hc0 ⟩
+      have hc : c0 = true ↔ ((next.signer = root ∧ prev.gen.val < next.gen.val) ∨
+          (next.signer ≠ root ∧ next.gen.val = prev.gen.val + 1) ∨
+          (next.gen = prev.gen ∧ (∀ x ∈ prev.devices.val, x ∈ next.devices.val) ∧
+        next.sealed_prev = false)) := by
+        rw [hc0]
+        cases b1 <;> simp_all
       split
       · rename_i hct
         step as ⟨ i3, hi3 ⟩
