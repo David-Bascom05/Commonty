@@ -3,9 +3,9 @@
 let
   box = {
     imports = [
-      ../nix/modules/options.nix
-      ../nix/modules/access.nix
-      ../nix/modules/secrets.nix
+      ../../nix/options.nix
+      ../../nix/access/access.nix
+      ../../nix/access/secrets.nix
     ];
     commonty.fleet.adminKeys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

@@ -38,7 +38,7 @@ let
     fleet = {
       adminKeys = [ keys.snakeOilEd25519PublicKey ];
       unlockUrl = "http://192.168.1.250:8000";
-      # the public half of tests/unlock/recovery-key.txt, a key for tests alone
+      # the public half of tests/disks/recovery-key.txt, a key for tests alone
       recoveryRecipient = "age1vgjwf6rgm8ty5wa5t53pzdyctrueyjdememhyd099q50ws4h63js3we8ee";
     }
     // fleetSettings;
@@ -98,7 +98,7 @@ in
   inherit toplevel box;
   nodes =
     pkgs.lib.optionalAttrs unlock {
-      worker = import ../unlock/worker.nix;
+      worker = import ../disks/worker.nix;
       # another machine, with its own TPM, that gets hold of the disks
       thief = {
         imports = [ (hardware true) ];

@@ -3,4 +3,4 @@ useDefault = true
 
 [[allowlists]]
 description = "the tests' own recovery key, which protects nothing"
-paths = ['''^tests/unlock/recovery-key\.txt$''']
+paths = ['''^tests/disks/recovery-key\.txt$''']

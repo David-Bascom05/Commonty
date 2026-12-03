@@ -1,17 +1,11 @@
-mod approve;
-mod enrol;
-mod finish;
+mod fleet;
 mod install;
-mod lan;
-mod machine;
-mod publish;
-mod secrets;
-mod ssh;
-mod stick;
-mod ticket;
-mod unlock;
+mod releases;
 
 use clap::{Parser, Subcommand};
+use fleet::{secrets, unlock};
+use install::{enrol, finish, machine, ssh, stick};
+use releases::{approve, publish};
 
 #[derive(Parser)]
 #[command(

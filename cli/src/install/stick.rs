@@ -1,7 +1,7 @@
 //! `commonty stick`: build the installer from this repository, give it a new
 //! ticket, write it to a USB stick and read it back
+use super::ticket;
 use crate::install::Scratch;
-use crate::ticket;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::fs;

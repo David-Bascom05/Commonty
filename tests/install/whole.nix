@@ -1,7 +1,7 @@
 { inputs, self }:
 { pkgs, ... }:
 let
-  installed = import ./lib/enrolled.nix { inherit inputs self pkgs; };
+  installed = import ../lib/enrolled.nix { inherit inputs self pkgs; };
   # a ticket for tests alone
   ticket = builtins.hashString "sha256" "commonty test ticket";
 in
@@ -16,7 +16,7 @@ in
     installer = {
       imports = [
         installed.nodes.installer
-        ../nix/installer/proof.nix
+        ../../nix/installer/proof.nix
       ];
       commonty.ticketFile = "${pkgs.writeText "ticket" ticket}";
     };

@@ -2,7 +2,7 @@
 //! and publish it as the files of one GitHub release: the signed release and,
 //! of what the boxes need, whatever no public cache has. Release files cannot
 //! be in folders, so each index file names its content beside it
-use crate::approve::{self, Approve, Build};
+use super::approve::{self, Approve, Build};
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release};
 use serde::Deserialize;

@@ -1,4 +1,4 @@
-use crate::ssh::Target;
+use crate::install::ssh::Target;
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::fmt::Write;

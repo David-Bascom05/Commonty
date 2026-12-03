@@ -1,15 +1,19 @@
 # Working on the code
 
-- `nix/`: the OS. `os.nix` imports its parts from `modules/`; `box.nix` makes one
-  box from the fleet's settings and the box's facts file.
-- `cli/`: `commonty`, which the admin runs (`stick`, `probe`, `install`,
-  `finish`, `enrol`, `recover`, `secrets`, `manifest`, `approve`), and
-  `commonty-agent`, which takes releases on a box. `commonty unlock` runs the
-  unlock service.
+Code, tests and OS use the same areas.
+
+- `nix/`: the OS. `box.nix` makes one box from the fleet's settings and the box's
+  facts file (`options.nix`). Its parts: `system/` (the machine and how it
+  boots), `access/` (logins and secrets), `disks/` (layout and unlocking),
+  `updates/` (taking releases). `installer/` is the stick.
+- `cli/src/`: `commonty`, which the admin runs: `install/` (`stick`, `probe`,
+  `install`, `finish`, `enrol`, `recover`), `releases/` (`release`, `manifest`,
+  `approve`) and `fleet/` (`unlock`, `secrets`). `bin/commonty-agent.rs` takes
+  releases on a box; `shared/` is what both use.
 - `workers/unlock/`: the unlock service, one file on Cloudflare with no
   libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
 - `fleet.json`: the fleet's public keys and where its services are.
-- `tests/`: virtual machines booted and driven. A test is `<name>.nix`, the
+- `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`, the
   machines, and `<name>.py`, what happens to them. Those that install a box share
   `lib/installed.nix` and `lib/installed.py`.
 

@@ -1,6 +1,6 @@
-use crate::machine::{self, Machine};
-use crate::ssh::Target;
-use crate::{finish, lan, ticket};
+use super::machine::{self, Machine};
+use super::{finish, lan, ticket};
+use crate::install::ssh::Target;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -282,7 +282,7 @@ fn keep_recovery_copy(args: &Install, target: &Target) -> Result<()> {
         "set -e\nf=/mnt/boot/commonty/unlock/recovery.age\nif [ -e $f ]; then base64 -w0 $f; fi\n",
     )?;
     if !copy.is_empty() {
-        crate::enrol::write_recovery(&args.repo, &args.name, &copy)?;
+        crate::install::enrol::write_recovery(&args.repo, &args.name, &copy)?;
     }
     Ok(())
 }

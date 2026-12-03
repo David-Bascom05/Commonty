@@ -1,5 +1,5 @@
 //! The tickets this machine has written sticks with (nix/installer/proof.nix)
-use crate::lan;
+use crate::install::lan;
 use anyhow::{Context, Result};
 use std::fs;
 use std::io::{Read, Write};

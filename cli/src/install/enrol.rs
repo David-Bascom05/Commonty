@@ -1,5 +1,5 @@
 use crate::install::check_name;
-use crate::ssh::Target;
+use crate::install::ssh::Target;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;

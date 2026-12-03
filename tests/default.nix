@@ -4,11 +4,12 @@
   pkgs,
 }:
 let
-  # a test is <name>.nix (the machines) and <name>.py (what happens to them)
+  # a test is <area>/<name>.nix (the machines) and <area>/<name>.py (what
+  # happens to them)
   # values the Nix side computed reach the script as one name, `nix`; tests
   # that install a box start with the shared helpers
   vm =
-    name:
+    area: name:
     {
       helpers ? [ ],
       # seconds: no test is worth waiting longer for
@@ -22,11 +23,11 @@ let
         inherit name;
         globalTimeout = timeout;
         node.specialArgs = { inherit inputs; };
-        imports = [ (import ./${name}.nix { inherit inputs self; }) ];
+        imports = [ (import ./${area}/${name}.nix { inherit inputs self; }) ];
         testScript =
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
-          + builtins.readFile ./${name}.py;
+          + builtins.readFile ./${area}/${name}.py;
         defaults.virtualisation.restrictNetwork = true;
       }
     );
@@ -55,7 +56,7 @@ let
       };
     }).config.system.build.toplevel.drvPath;
   # installing and enrolling a box takes minutes: done once, and kept
-  enrolled = vm "enrolled" {
+  enrolled = vm "install" "enrolled" {
     helpers = [
       ./lib/installed.py
       ./lib/restore.py
@@ -63,8 +64,8 @@ let
     timeout = 900;
   };
   fromEnrolled =
-    name: more:
-    vm name {
+    area: name: more:
+    vm area name {
       # several restarts each
       timeout = 1200;
       helpers = [
@@ -78,9 +79,9 @@ in
 {
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-    cat ${../nix/modules/unlock/lib.sh} ${../nix/modules/unlock/boot.sh} > unlock-boot.sh
+    cat ${../nix/disks/unlock/lib.sh} ${../nix/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
-    shellcheck --shell=sh -e SC2012 ${../cli/src/probe.sh}
+    shellcheck --shell=sh -e SC2012 ${../cli/src/install/probe.sh}
     touch $out
   '';
   arm = pkgs.writeText "arm-evaluates" (
@@ -103,21 +104,21 @@ in
         touch $out
       '';
 
-  access = vm "access" { };
-  secrets = vm "secrets" { };
-  install = vm "install" { helpers = [ ./lib/installed.py ]; };
+  access = vm "access" "access" { };
+  secrets = vm "access" "secrets" { };
+  install = vm "install" "install" { helpers = [ ./lib/installed.py ]; };
   inherit enrolled;
   # one command, from a booted stick to a proven box
-  whole = vm "whole" {
+  whole = vm "install" "whole" {
     helpers = [ ./lib/installed.py ];
     timeout = 900;
   };
   # enrolled and restarted on a TPM with only the older measurements
-  sha1 = vm "sha1" {
+  sha1 = vm "install" "sha1" {
     helpers = [ ./lib/installed.py ];
     timeout = 900;
   };
-  unlock = fromEnrolled "unlock" [ ];
-  releases-switch = fromEnrolled "releases-switch" [ ./lib/releases.py ];
-  releases-restart = fromEnrolled "releases-restart" [ ./lib/releases.py ];
+  unlock = fromEnrolled "disks" "unlock" [ ];
+  releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
+  releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
 }

@@ -1,4 +1,3 @@
-//! What the admin's command and the box's agent share
-pub mod health;
-pub mod release;
-pub mod update;
+//! The library: what both programs use
+pub mod shared;
+pub use shared::{health, release, update};

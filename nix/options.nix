@@ -1,5 +1,14 @@
-{ lib, ... }:
+# What a box is given: the fleet's settings (fleet.json), and what its install
+# found out about the machine (boxes/<name>.json)
+{ config, lib, ... }:
 {
+  options.commonty.initrdModules = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    description = "Drivers this box needs before its disks are open: storage and the wired network.";
+  };
+  config.boot.initrd.availableKernelModules = config.commonty.initrdModules;
+
   options.commonty.fleet = {
     releaseSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;

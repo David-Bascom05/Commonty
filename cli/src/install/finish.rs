@@ -1,11 +1,11 @@
 //! After the install: wait for the box to come up with Secure Boot on, enrol it,
 //! restart it to see that it opens by itself, and commit its files. Safe to run
 //! again
-use crate::enrol::{self, Enrol};
+use crate::fleet::unlock::{self, Signed};
+use crate::install::enrol::{self, Enrol};
+use crate::install::lan;
+use crate::install::ssh::Target;
 use crate::install::{check_name, Scratch};
-use crate::lan;
-use crate::ssh::Target;
-use crate::unlock::{self, Signed};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};

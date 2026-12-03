@@ -2,7 +2,7 @@
 { pkgs, lib, ... }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
-  installed = import ./enrolled.nix { inherit inputs self pkgs; };
+  installed = import ../lib/enrolled.nix { inherit inputs self pkgs; };
 
   # the releases: the installed system with one thing changed
   release =

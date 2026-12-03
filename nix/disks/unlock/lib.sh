@@ -1,4 +1,4 @@
-# Shared by the three things that touch the disk key (nix/modules/unlock).
+# Shared by the three things that touch the disk key (nix/disks/unlock).
 # The key is 32 bytes, held as hex. Once enrolled it is never stored: it is
 # the xor of a half sealed in this TPM and a half the unlock service keeps,
 # so either alone says nothing about it.

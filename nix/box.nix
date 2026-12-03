@@ -13,7 +13,16 @@
     inputs.nixpkgs.lib.nixosSystem {
       specialArgs = { inherit inputs; };
       modules = [
-        ./os.nix
+        inputs.disko.nixosModules.disko
+        inputs.lanzaboote.nixosModules.lanzaboote
+        ./options.nix
+        ./system/base.nix
+        ./access/access.nix
+        ./disks
+        ./system/boot.nix
+        ./disks/unlock
+        ./access/secrets.nix
+        ./updates
         {
           networking.hostName = name;
           networking.hostId = facts.hostId;

@@ -1,7 +1,7 @@
 { inputs, self }:
 { pkgs, ... }:
 let
-  installed = import ./lib/enrolled.nix {
+  installed = import ../lib/enrolled.nix {
     inherit inputs self pkgs;
     pcrBank = "sha1";
   };
