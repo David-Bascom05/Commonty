@@ -1,0 +1,87 @@
+// Bytes made by the Rust side, for the storage Worker's tests to read:
+// `cargo run --example fixture > workers/storage/fixture.json`
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::Client;
+use commonty_storage::keys::Keys;
+use commonty_storage::repair::{receipt_name, Arbiter, Lease, LocalArbiter};
+use commonty_storage::spot;
+use commonty_storage::stripe::Stripe;
+use commonty_storage_net::server::spot_body;
+use commonty_storage_net::wire::{hex, Answer, Op, Request};
+use ed25519_dalek::SigningKey;
+use serde_json::json;
+use std::sync::Arc;
+
+fn main() {
+    let vectors: Vec<_> = [
+        0usize, 1, 63, 64, 65, 1023, 1024, 1025, 2048, 2049, 3072, 4097, 8193, 65536, 102400,
+    ]
+    .iter()
+    .map(|&n| {
+        let input: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+        json!({ "len": n, "hash": hex(blake3::hash(&input).as_bytes()) })
+    })
+    .collect();
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let keys = Keys::from_master([9; 32]);
+    let mut c = Client::create(&dir.path().join("dev"), "fixture", keys.clone()).unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(
+            100 + i as u64,
+            &format!("r{i}"),
+            &format!("h{i}"),
+            &format!("b{i}"),
+            b.clone(),
+        );
+    }
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 256) as u8).collect();
+    c.put("file", &data).unwrap();
+    c.flush().unwrap();
+    let store = &boxes[0];
+    let name = store.list("stripes/").unwrap()[0].clone();
+    let record = store.get(&name).unwrap();
+    let st = Stripe::decode(&record).unwrap();
+    let piece = st.holders.iter().find(|h| h.place == 100).unwrap().piece as u32;
+    let leaf = 2;
+    let ans = spot::answer(store.as_ref(), &st, piece, leaf).unwrap();
+    assert!(spot::check(&st, piece, leaf, &ans));
+
+    let caller = SigningKey::from_bytes(&[1; 32]);
+    let boxkey = SigningKey::from_bytes(&[3; 32]);
+    let mut req = Request::new(
+        Op::Spot,
+        &name,
+        piece as u64,
+        leaf,
+        boxkey.verifying_key().to_bytes(),
+        vec![],
+    );
+    let frame = req.seal(&caller, 1_800_000_000).unwrap();
+    let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+    let answer = Answer::ok(spot_body(&ans)).seal(&boxkey, &id);
+
+    let arb = LocalArbiter::from_seed([42; 32]);
+    let lease = Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece: 1,
+    };
+    assert!(arb.claim(&lease, 1, 12_345_678_901_234_567_890, 0, 0));
+    let receipt = arb.commit(&lease, 1, 0).unwrap();
+
+    let out = json!({
+        "blake3": vectors,
+        "owner": hex(&keys.owner()),
+        "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
+                    "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st) },
+        "request": { "frame": hex(&frame), "id": hex(&id), "caller": hex(&caller.verifying_key().to_bytes()),
+                     "box": hex(&boxkey.verifying_key().to_bytes()), "answer": hex(&answer) },
+        "receipt": { "seed": hex(&[42; 32]), "key": hex(&arb.key()), "lease": format!("{}.{}-{}.1", hex(&st.bundle), st.k, st.m),
+                     "place": "12345678901234567890", "gen": receipt.gen, "bytes": hex(&receipt.encode()),
+                     "name": receipt_name(&st.bundle, st.k, st.m, 1) },
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+}

@@ -3,7 +3,8 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use commonty_storage::repair::{run_box, Arbiter, LocalArbiter, NoArbiter};
+use commonty_storage::piece;
+use commonty_storage::repair::{receipt_name, run_box, Arbiter, Lease, LocalArbiter, NoArbiter};
 use commonty_storage::spot;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage_core::durable::Holder;
@@ -249,6 +250,117 @@ fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
     reads_back(&dir, &c.keys().clone(), &stores, &named);
 }
 
+// every whole piece on the given boxes, checked against the owner's records
+fn good_pieces(boxes: &[Arc<MemStore>], owner: &[u8; 32]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (i, b) in boxes.iter().enumerate() {
+        for name in b.list("stripes/").unwrap() {
+            let Ok(st) = Stripe::decode(&b.get(&name).unwrap()) else {
+                continue;
+            };
+            if !st.valid(owner) {
+                continue;
+            }
+            for piece in 0..st.n() {
+                let pname = piece_name(&st.bundle, st.k, st.m, piece);
+                let whole = b
+                    .get(&pname)
+                    .ok()
+                    .is_some_and(|f| piece::verify(&f, &st.fingerprints[piece as usize]).is_ok());
+                if whole {
+                    out.push((i, pname));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+// Security review of the receipts: a lying box that holds a lease can get
+// nothing signed for its own place, nor a generation it chose; a receipt for
+// an honest place, plus a forged list and a damaged copy there, deletes
+// nothing whole.
+#[test]
+fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let files: Vec<(String, Vec<u8>)> = (0..3)
+        .map(|i| (format!("f{i}"), data(300_000 + i * 50_000, 60 + i as u64)))
+        .collect();
+    for (n, d) in &files {
+        c.put(n, d).unwrap();
+    }
+    c.sync().unwrap();
+    let owner = c.keys().owner();
+    let liar_place = 9u64;
+    let before = good_pieces(&honest, &owner);
+    let names: std::collections::BTreeSet<String> = honest
+        .iter()
+        .flat_map(|b| b.list("stripes/").unwrap())
+        .collect();
+    for name in names {
+        {
+            let b = honest.iter().find(|b| b.exists(&name).unwrap()).unwrap();
+            let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
+            let a = st.holders[0];
+            let lease = Lease {
+                bundle: st.bundle,
+                k: st.k,
+                m: st.m,
+                piece: a.piece,
+            };
+            // its own place is refused, whatever generation it claims to have seen
+            assert!(!c
+                .arbiter
+                .claim(&lease, liar_place, liar_place, 999, 1_000_000));
+            // an honest place holding nothing of the stripe gets a damaged copy
+            // that still has a good header, and a receipt naming it
+            let h = (0..5u64)
+                .map(|i| i + 1)
+                .find(|p| !st.holders.iter().any(|x| x.place == *p))
+                .unwrap();
+            assert!(c.arbiter.claim(&lease, liar_place, h, 999, 1_000_000));
+            let receipt = c.arbiter.commit(&lease, liar_place, 1_000_000).unwrap();
+            assert_eq!((receipt.place, receipt.gen), (h, 1), "the arbiter chose");
+            let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+            let mut copy = stores[a.place as usize - 1].get(&pname).unwrap();
+            let last = copy.len() - 1;
+            copy[last] ^= 1;
+            honest[h as usize - 1].put(&pname, &copy).unwrap();
+            let rname = receipt_name(&st.bundle, st.k, st.m, a.piece);
+            for x in &honest {
+                x.put(&rname, &receipt.encode()).unwrap();
+            }
+            st.holders.push(Holder {
+                piece: a.piece,
+                place: h,
+                gen: 999,
+            });
+            st.rev = 999;
+            for x in &honest {
+                x.put(&name, &st.encode()).unwrap();
+            }
+        }
+    }
+    for step in 0..6 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    let after = good_pieces(&honest, &owner);
+    for p in &before {
+        assert!(after.contains(p), "whole piece {p:?} deleted");
+    }
+    let named: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    reads_back(&dir, &c.keys().clone(), &stores, &named);
+}
+
 // Security 3: a record filed under another stripe's name is ignored
 #[test]
 fn a_record_under_the_wrong_name_is_ignored() {
@@ -279,7 +391,7 @@ fn a_record_under_the_wrong_name_is_ignored() {
 fn diverging_views_never_commit_two_rebuilds() {
     for (arbiter, expect) in [
         (
-            Arc::new(LocalArbiter::default()) as Arc<dyn Arbiter>,
+            Arc::new(LocalArbiter::new().unwrap()) as Arc<dyn Arbiter>,
             1usize,
         ),
         (Arc::new(NoArbiter), 2),

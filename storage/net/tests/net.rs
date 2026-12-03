@@ -437,11 +437,15 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
         piece: 0,
     };
     let rname = receipt_name(&bundle, k, m, 0);
-    // a fresh table each time, so any generation can be signed
+    // `gen` commits in a fresh table: the receipt for that generation
     let real = |seed: u8, gen: u64| {
         let a = LocalArbiter::from_seed([seed; 32]);
-        assert!(a.claim(&lease, 1, gen, now()));
-        a.commit(&lease, 1, 77, gen, now()).unwrap()
+        let mut last = None;
+        for g in 0..gen {
+            assert!(a.claim(&lease, 1, 77, g, now()));
+            last = a.commit(&lease, 1, now());
+        }
+        last.unwrap()
     };
     assert!(peer.put(&rname, &real(5, 3).encode()).is_err());
     assert!(peer.put(&rname, &real(42, 3).encode()).is_ok());

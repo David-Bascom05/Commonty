@@ -163,7 +163,7 @@ impl Repairer {
         };
         let arbiter: Arc<dyn Arbiter> = match worker_for(key) {
             Some(w) => Arc::new(w),
-            None => Arc::new(LocalArbiter::default()),
+            None => Arc::new(LocalArbiter::new()?),
         };
         Ok(Repairer {
             cfg: cfg.clone(),

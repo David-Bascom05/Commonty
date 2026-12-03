@@ -85,25 +85,22 @@ impl Worker {
 // the box by the key that signed, and keeps its own clock. When the Worker
 // cannot be reached nothing is granted: a rebuild waits rather than risk two.
 impl Arbiter for Worker {
-    fn claim(&self, lease: &Lease, _by: u64, seen_gen: u64, _now: u64) -> bool {
+    fn claim(&self, lease: &Lease, _by: u64, target: u64, seen_gen: u64, _now: u64) -> bool {
         self.call(
             "claim",
-            json!({ "lease": lease_name(lease), "seen_gen": seen_gen }),
+            json!({ "lease": lease_name(lease), "target": target.to_string(), "seen_gen": seen_gen }),
         )
         .map(|v| v["granted"] == json!(true))
         .unwrap_or(false)
     }
 
-    fn commit(&self, lease: &Lease, _by: u64, place: u64, gen: u64, _now: u64) -> Option<Receipt> {
+    fn commit(&self, lease: &Lease, _by: u64, _now: u64) -> Option<Receipt> {
         let v = self
-            .call(
-                "commit",
-                json!({ "lease": lease_name(lease), "place": place.to_string(), "gen": gen }),
-            )
+            .call("commit", json!({ "lease": lease_name(lease) }))
             .ok()?;
         let bytes = unhex(v["receipt"].as_str()?)?;
         let r = Receipt::decode(&bytes).ok()?;
-        (r.lease == *lease && r.place == place && r.gen == gen && self.trusts(&r)).then_some(r)
+        (r.lease == *lease && self.trusts(&r)).then_some(r)
     }
 
     fn trusts(&self, r: &Receipt) -> bool {

@@ -105,30 +105,42 @@ pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String {
 // table here. `seen_gen` is the newest generation of the piece the claimant
 // knows of; a claim from a box that has not seen the last committed rebuild
 // is refused, so a stale view cannot rebuild the same loss twice.
+//
+// The arbiter signs only what it decided itself: the target is bound when the
+// lease is granted (never the claimant's own place: a repairer holds a
+// sibling, and a place holding a sibling is never a target), and the
+// generation is the last committed one plus one, whatever the claimant says.
 pub trait Arbiter: Send + Sync {
-    fn claim(&self, lease: &Lease, by: u64, seen_gen: u64, now: u64) -> bool;
-    // the rebuilt copy at `place` is written and recorded: the signed receipt,
-    // or None if the lease was lost
-    fn commit(&self, lease: &Lease, by: u64, place: u64, gen: u64, now: u64) -> Option<Receipt>;
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool;
+    // the rebuilt copy is written to the target bound at the claim: the
+    // signed receipt, or None if the lease was lost
+    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>;
     // a receipt this arbiter signed
     fn trusts(&self, r: &Receipt) -> bool;
 }
 
-// who holds a lease, until when, and the newest generation committed under it
-type LeaseState = (u64, u64, Option<u64>);
+// the lease of one piece: who holds it, until when, for which target, and
+// the newest generation committed
+#[derive(Clone, Copy, Debug)]
+struct LeaseState {
+    holder: u64,
+    until: u64,
+    target: u64,
+    gen: Option<u64>,
+}
 
 pub struct LocalArbiter {
     table: Mutex<BTreeMap<Lease, LeaseState>>,
     key: SigningKey,
 }
 
-impl Default for LocalArbiter {
-    fn default() -> LocalArbiter {
-        LocalArbiter::from_seed(crate::crypto::random_bytes().unwrap_or([7; 32]))
-    }
-}
-
 impl LocalArbiter {
+    // a new key; no randomness, no arbiter
+    pub fn new() -> Result<LocalArbiter, Error> {
+        Ok(LocalArbiter::from_seed(crate::crypto::random_bytes()?))
+    }
+
+    // the same key every time, from a secret the caller keeps
     pub fn from_seed(seed: [u8; 32]) -> LocalArbiter {
         LocalArbiter {
             table: Mutex::new(BTreeMap::new()),
@@ -142,39 +154,49 @@ impl LocalArbiter {
 }
 
 impl Arbiter for LocalArbiter {
-    fn claim(&self, lease: &Lease, by: u64, seen_gen: u64, now: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool {
+        if target == by {
+            return false;
+        }
         let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
-        let e = t.entry(*lease).or_insert((by, 0, None));
-        if e.2.is_some_and(|g| g > seen_gen) {
+        let e = t.entry(*lease).or_insert(LeaseState {
+            holder: by,
+            until: 0,
+            target,
+            gen: None,
+        });
+        if e.gen.is_some_and(|g| g > seen_gen) {
             return false;
         }
-        if e.0 != by && now < e.1 {
+        if e.holder != by && now < e.until {
             return false;
         }
-        e.0 = by;
-        e.1 = now + LEASE_FOR;
+        e.holder = by;
+        e.until = now + LEASE_FOR;
+        e.target = target;
         true
     }
 
-    fn commit(&self, lease: &Lease, by: u64, place: u64, gen: u64, now: u64) -> Option<Receipt> {
+    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt> {
         let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
-        match t.get_mut(lease) {
-            Some(e) if e.0 == by && now < e.1 => {
-                e.1 = 0;
-                e.2 = Some(e.2.map_or(gen, |g| g.max(gen)));
-                Some(Receipt {
-                    lease: *lease,
-                    place,
-                    gen,
-                    by: self.key(),
-                    sig: self
-                        .key
-                        .sign(&Receipt::message(lease, place, gen))
-                        .to_bytes(),
-                })
-            }
-            _ => None,
+        let e = t.get_mut(lease)?;
+        if e.holder != by || now >= e.until {
+            return None;
         }
+        let gen = e.gen.map_or(1, |g| g.saturating_add(1));
+        e.until = 0;
+        e.gen = Some(gen);
+        let place = e.target;
+        Some(Receipt {
+            lease: *lease,
+            place,
+            gen,
+            by: self.key(),
+            sig: self
+                .key
+                .sign(&Receipt::message(lease, place, gen))
+                .to_bytes(),
+        })
     }
 
     fn trusts(&self, r: &Receipt) -> bool {
@@ -182,24 +204,35 @@ impl Arbiter for LocalArbiter {
     }
 }
 
-// no arbiter: what the naive rule does, kept to show the race in tests
+// no arbiter: what the naive rule does, kept to show the race in tests. It
+// grants everything and signs nothing anyone trusts.
 pub struct NoArbiter;
 
+static NO_ARBITER_TARGETS: Mutex<BTreeMap<(Lease, u64), u64>> = Mutex::new(BTreeMap::new());
+
 impl Arbiter for NoArbiter {
-    fn claim(&self, _: &Lease, _: u64, _: u64, _: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, _: u64, _: u64) -> bool {
+        NO_ARBITER_TARGETS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((*lease, by), target);
         true
     }
-    fn commit(&self, lease: &Lease, _: u64, place: u64, gen: u64, _: u64) -> Option<Receipt> {
+    fn commit(&self, lease: &Lease, by: u64, _: u64) -> Option<Receipt> {
+        let place = *NO_ARBITER_TARGETS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(*lease, by))?;
         Some(Receipt {
             lease: *lease,
             place,
-            gen,
+            gen: 1,
             by: [0; 32],
             sig: [0; 64],
         })
     }
     fn trusts(&self, _: &Receipt) -> bool {
-        true
+        false
     }
 }
 
@@ -342,9 +375,10 @@ fn safe_to_drop(fleet: &Fleet, st: &Stripe, my_place: u64, piece: u64) -> bool {
 }
 
 // The newest trusted receipt for `mine.piece`, from this box's own store or
-// any listed holder's, must name another place, newer than this copy, and
-// that place's copy must check out in full. Unsigned lists never get here
-// alone: they can only point at where to look.
+// any listed holder's, must name another place, newer than any receipt this
+// box has for its own copy (none: the upload, generation 0), and that place's
+// copy must check out in full. The generations in holder lists are never
+// used: lists only point at where to look.
 fn newer_elsewhere(
     fleet: &Fleet,
     st: &Stripe,
@@ -379,9 +413,10 @@ fn newer_elsewhere(
         .filter_map(|s| s.get(&rname).ok())
         .filter_map(|b| Receipt::decode(&b).ok())
         .filter(|r| r.lease == lease && arbiter.trusts(r))
-        .max_by_key(|r| (r.gen, r.place != my_place));
+        // on equal generations this box's own copy wins
+        .max_by_key(|r| (r.gen, r.place == my_place));
     match newest {
-        Some(r) if r.place != my_place && r.gen > mine.gen => fleet
+        Some(r) if r.place != my_place => fleet
             .store(r.place)
             .is_some_and(|s| good_piece(s.as_ref(), st, mine.piece as u32).is_some()),
         _ => false,
@@ -513,7 +548,7 @@ pub fn run_box(
                         .map(|h| h.gen)
                         .max()
                         .unwrap_or(0);
-                    if !arbiter.claim(&lease, my_place, seen_gen, now) {
+                    if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
                         report.lease_refused += 1;
                         continue;
                     }
@@ -522,7 +557,10 @@ pub fn run_box(
                     if target.put(&pname, &file).is_err() {
                         continue;
                     }
-                    if let Some(receipt) = arbiter.commit(&lease, my_place, t.target, t.gen, now) {
+                    let committed = arbiter
+                        .commit(&lease, my_place, now)
+                        .filter(|r| r.place == t.target);
+                    if let Some(receipt) = committed {
                         // the receipt goes beside the new copy, and here
                         let rname = receipt_name(&st.bundle, st.k, st.m, t.piece);
                         let _ = target.put(&rname, &receipt.encode());
@@ -530,7 +568,7 @@ pub fn run_box(
                         st.holders.push(Holder {
                             piece: t.piece,
                             place: t.target,
-                            gen: t.gen,
+                            gen: receipt.gen,
                         });
                         report.rebuilt += 1;
                         changed = true;
