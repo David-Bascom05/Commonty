@@ -44,12 +44,20 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 ## Signing in
 
-- Passkeys first. Sign-up registers at least two (a laptop and a phone, or a
-  phone and a security key); each unlocks the account on its own, and the
-  account warns while it is down to one. The two must be on different devices,
-  or one may be synced (kept by Apple, Google or a password manager, not tied
-  to one device); two copies of one synced passkey count once. A passkey unlocks the account's keys
-  itself (WebAuthn PRF), and synced passkeys count.
+- Two ways in from the start, on different devices: each unlocks the account
+  on its own, and the account warns while it is down to one. A way in is an
+  approved device (the app on a computer or phone), a security key, or a
+  passkey where the app can use one itself.
+- A new device is approved from one already in, with a QR code or a typed
+  code (as storage's device join), as Signal, WhatsApp and Apple do. It then
+  unlocks with its own login: Face ID, fingerprint, Windows Hello or PIN.
+- Passkeys only where the app runs them itself: Android (Google Password
+  Manager and others) and Windows (Windows Hello, a phone). Security keys
+  (YubiKey and similar) everywhere, talked to directly. A passkey or security
+  key unlocks the account's keys itself (WebAuthn PRF, hmac-secret). Mac and
+  Linux apps cannot use built-in or synced passkeys without a paid Apple
+  account or a browser page, so they use approval and security keys. No
+  passkey step ever runs in a web page.
 - A password, optionally, through OPAQUE: the password never leaves the
   device, and every guess goes through the Worker, which allows a few tries
   and then locks. It must be at least 12 characters, pass a strength estimate
