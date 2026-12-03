@@ -22,3 +22,6 @@ clap = { version = "4", features = ["derive", "env"] }
 proptest = "1"
 tempfile = "3"
 
+[[bench]]
+name = "speed"
+harness = false

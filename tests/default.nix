@@ -108,6 +108,9 @@ in
         touch $out
       '';
 
+  # the storage layer's unit, property, crash and simulation tests
+  storage = pkgs.callPackage ../storage/package.nix { runTests = true; };
+
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
   install = vm "install" "install" { helpers = [ ./lib/installed.py ]; };

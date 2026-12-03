@@ -690,18 +690,51 @@ impl Client {
             .manifests
             .get(&v.content)
             .ok_or(Error::Corrupt("manifest"))?;
-        let parts: Vec<Vec<u8>> = refs
-            .par_iter()
-            .map(|r| self.read_chunk(r))
-            .collect::<Result<_, _>>()?;
-        let mut out = Vec::with_capacity(v.size as usize);
-        for p in parts {
-            out.extend_from_slice(&p);
-        }
-        if out.len() as u64 != v.size {
+        let total: u64 = refs.iter().map(|r| r.len).sum();
+        if total != v.size {
             return Err(Error::Corrupt("file size does not match its record"));
         }
+        // each chunk decrypted straight into its own part of the file
+        let mut out = vec![0u8; total as usize];
+        let mut slots: Vec<&mut [u8]> = Vec::with_capacity(refs.len());
+        let mut rest: &mut [u8] = &mut out;
+        for r in refs {
+            let (slot, tail) = rest.split_at_mut(r.len as usize);
+            slots.push(slot);
+            rest = tail;
+        }
+        slots
+            .into_par_iter()
+            .zip(refs.par_iter())
+            .try_for_each(|(slot, r)| self.read_chunk_into(r, slot))?;
         Ok(out)
+    }
+
+    // a chunk into `out` (its exact length): from the device's cache with no
+    // copy, else through read_chunk
+    pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
+        let loc = self
+            .cat
+            .chunks
+            .get(&r.id)
+            .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
+        if out.len() as u64 != r.len || loc.sealed as u64 != r.len + crypto::OVERHEAD as u64 {
+            return Err(Error::Tampered("chunk length"));
+        }
+        #[cfg(unix)]
+        if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
+            use std::os::unix::fs::FileExt;
+            if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
+                let mut nonce = [0u8; crypto::NONCE];
+                let mut tag = [0u8; crypto::TAG];
+                f.read_exact_at(&mut nonce, loc.offset)?;
+                f.read_exact_at(out, loc.offset + crypto::NONCE as u64)?;
+                f.read_exact_at(&mut tag, loc.offset + crypto::NONCE as u64 + r.len)?;
+                return crypto::open_in_place(&self.keys.data, &r.id, &nonce, out, &tag);
+            }
+        }
+        out.copy_from_slice(&self.read_chunk(r)?);
+        Ok(())
     }
 
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
@@ -1696,7 +1729,7 @@ impl Client {
             }
             if eff != target {
                 let w = shortfall(eff, target);
-                if !warnings.contains(&w) {
+                if !warnings.iter().any(|x| x.contains(&w)) {
                     warnings.push(w);
                 }
             }
