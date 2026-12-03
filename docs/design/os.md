@@ -129,6 +129,9 @@ addresses are the Worker's secret, never in the repository.
 - The offline spare key can sign too, and boxes trust it from the start. The same
   spare logs in over SSH and opens secrets.
 - A box refuses a release older than the one it has.
+- Boxes find the newest release through a signed file naming it, in a release
+  of its own, not through "latest" or GitHub's API
+  ([publishing](../internal/releases.md)).
 
 ## Bad releases
 

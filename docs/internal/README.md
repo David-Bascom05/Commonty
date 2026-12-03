@@ -61,4 +61,4 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[What is built and proven](status.md)
+[What is built and proven](status.md) · [Publishing releases](releases.md)

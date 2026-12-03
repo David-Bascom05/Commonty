@@ -846,6 +846,9 @@ dependencies = [
 name = "commonty-app-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "minisign",
+ "minisign-verify",
  "proptest",
  "serde",
  "serde_json",

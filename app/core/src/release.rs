@@ -1,7 +1,10 @@
-//! GitHub's release list, read for one kind of release. OS releases are tagged
-//! `v0.N`, app releases `app-v0.N`; each reader reads the list for its own
-//! kind and never relies on "latest" (docs/design/app.md)
-use serde::Deserialize;
+//! Which app release is the newest. OS releases are tagged `v0.N`, app
+//! releases `app-v0.N`; the release tagged `index` holds a signed file for
+//! each kind, and the app reads only `app.json`. Never "latest", nor GitHub's
+//! API, which limits how often a house may ask (docs/internal/releases.md)
+use base64::Engine;
+use minisign_verify::{PublicKey, Signature};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A release's number. Tags carry major.minor; Tauri wants a whole semver,
@@ -75,40 +78,6 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Asset {
-    pub name: String,
-}
-
-/// One entry of `GET /repos/<owner>/<repo>/releases`, as much as is read
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Listed {
-    pub tag_name: String,
-    #[serde(default)]
-    pub draft: bool,
-    #[serde(default)]
-    pub prerelease: bool,
-    #[serde(default)]
-    pub assets: Vec<Asset>,
-}
-
-pub fn parse_list(json: &[u8]) -> Result<Vec<Listed>, String> {
-    serde_json::from_slice(json).map_err(|e| format!("not a release list: {e}"))
-}
-
-/// Releases of one kind, newest first. Drafts and pre-releases are not
-/// releases yet; a version listed twice counts once
-pub fn of_kind(list: &[Listed], kind: Kind) -> Vec<(Version, &Listed)> {
-    let mut out: Vec<(Version, &Listed)> = list
-        .iter()
-        .filter(|r| !r.draft && !r.prerelease)
-        .filter_map(|r| Some((kind.version_of(&r.tag_name)?, r)))
-        .collect();
-    out.sort_by_key(|r| std::cmp::Reverse(r.0));
-    out.dedup_by_key(|r| r.0);
-    out
-}
-
 /// owner/repo, letters, digits, '-', '_' and '.' only
 pub fn valid_repo(repo: &str) -> bool {
     let ok = |s: &str| {
@@ -133,10 +102,6 @@ pub fn github_repo(source: &str) -> Option<String> {
     valid_repo(repo).then(|| repo.to_string())
 }
 
-pub fn list_url(repo: &str) -> String {
-    format!("https://api.github.com/repos/{repo}/releases?per_page=100")
-}
-
 /// Where a release's file is served. Built here from the tag, never taken
 /// from the list
 pub fn download_url(repo: &str, tag: &str, file: &str) -> String {
@@ -152,35 +117,84 @@ pub struct Offer {
     pub manifest: String,
 }
 
-/// The newest app release strictly newer than the running one that has an
-/// update manifest. Only its signature, checked by the updater, makes it one
-/// to install
-pub fn app_offer(list: &[Listed], repo: &str, running: Version) -> Option<Offer> {
-    if !valid_repo(repo) {
-        return None;
+/// The release that holds each kind's index, and the app's
+pub const INDEX_TAG: &str = "index";
+pub const APP_INDEX: &str = "app.json";
+
+pub fn index_url(repo: &str) -> String {
+    download_url(repo, INDEX_TAG, APP_INDEX)
+}
+
+/// `app.json`: the newest app release, signed with the app's update key
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppIndex {
+    pub kind: String,
+    pub version: String,
+    pub tag: String,
+    /// where that release's files are
+    pub base: String,
+}
+
+impl AppIndex {
+    pub fn new(repo: &str, version: Version) -> AppIndex {
+        let tag = Kind::App.tag(version);
+        AppIndex {
+            kind: "app".into(),
+            version: version.to_string(),
+            base: format!("https://github.com/{repo}/releases/download/{tag}"),
+            tag,
+        }
     }
-    of_kind(list, Kind::App)
-        .into_iter()
-        .take_while(|(v, _)| *v > running)
-        .find(|(_, r)| r.assets.iter().any(|a| a.name == UPDATE_MANIFEST))
-        .map(|(version, r)| Offer {
-            version,
-            manifest: download_url(repo, &r.tag_name, UPDATE_MANIFEST),
-        })
+}
+
+/// Tauri's form for keys and signatures: the minisign file, in base64
+fn unwrap_b64(text: &str) -> Result<String, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .map_err(|_| "not base64".to_string())?;
+    String::from_utf8(bytes).map_err(|_| "not text".to_string())
+}
+
+/// Check `signature` (as `tauri signer sign` writes it) over exactly `message`
+/// with the app's update key (tauri.conf.json's updater pubkey)
+pub fn verify_signed(message: &[u8], signature: &str, key: &str) -> Result<(), String> {
+    let key = PublicKey::decode(&unwrap_b64(key)?).map_err(|e| format!("the update key: {e}"))?;
+    let signature =
+        Signature::decode(&unwrap_b64(signature)?).map_err(|e| format!("the signature: {e}"))?;
+    key.verify(message, &signature, false)
+        .map_err(|_| "not signed with the update key".to_string())
+}
+
+/// The release a signed `app.json` names, if it is strictly newer than the
+/// running one. Its manifest's address is built here from the tag, and the
+/// index must name exactly that release of this repo
+pub fn app_offer(
+    index: &[u8],
+    signature: &str,
+    key: &str,
+    repo: &str,
+    running: Version,
+) -> Result<Option<Offer>, String> {
+    if !valid_repo(repo) {
+        return Err(format!("not a repository: {repo}"));
+    }
+    verify_signed(index, signature, key)?;
+    let named: AppIndex =
+        serde_json::from_slice(index).map_err(|e| format!("not an app index: {e}"))?;
+    let version = Version::parse(&named.version).ok_or("the index names no version")?;
+    if named != AppIndex::new(repo, version) {
+        return Err("the index does not name an app release of this repository".into());
+    }
+    Ok((version > running).then(|| Offer {
+        version,
+        manifest: download_url(repo, &named.tag, UPDATE_MANIFEST),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn listed(tag: &str, assets: &[&str]) -> Listed {
-        Listed {
-            tag_name: tag.into(),
-            draft: false,
-            prerelease: false,
-            assets: assets.iter().map(|a| Asset { name: a.to_string() }).collect(),
-        }
-    }
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
@@ -212,52 +226,10 @@ mod tests {
     }
 
     #[test]
-    fn newest_first_without_drafts_or_prereleases() {
-        let mut draft = listed("app-v0.9", &[UPDATE_MANIFEST]);
-        draft.draft = true;
-        let mut pre = listed("app-v0.8", &[UPDATE_MANIFEST]);
-        pre.prerelease = true;
-        let list = vec![
-            listed("app-v0.2", &[]),
-            listed("v0.7", &[]),
-            draft,
-            pre,
-            listed("app-v0.10", &[]),
-            listed("app-v0.3", &[]),
-            listed("nightly", &[]),
-        ];
-        let got: Vec<Version> = of_kind(&list, Kind::App).iter().map(|r| r.0).collect();
-        assert_eq!(got, vec![v("0.10"), v("0.3"), v("0.2")]);
-        let os: Vec<Version> = of_kind(&list, Kind::Os).iter().map(|r| r.0).collect();
-        assert_eq!(os, vec![v("0.7")]);
-    }
-
-    #[test]
-    fn an_offer_is_strictly_newer_and_has_a_manifest() {
-        let list = vec![
-            listed("v0.9", &[UPDATE_MANIFEST]),
-            listed("app-v0.5", &["app.AppImage"]),
-            listed("app-v0.4", &[UPDATE_MANIFEST]),
-            listed("app-v0.3", &[UPDATE_MANIFEST]),
-        ];
-        let offer = app_offer(&list, "o/r", v("0.3")).unwrap();
-        assert_eq!(offer.version, v("0.4"));
-        assert_eq!(
-            offer.manifest,
-            "https://github.com/o/r/releases/download/app-v0.4/update.json"
-        );
-        assert_eq!(app_offer(&list, "o/r", v("0.4")), None);
-        assert_eq!(app_offer(&list, "o/r", v("0.6")), None);
-        // the OS release is newer, and not the app's
-        assert_eq!(app_offer(&list[..1], "o/r", v("0.1")), None);
-    }
-
-    #[test]
     fn the_address_is_built_from_a_checked_repo() {
-        let list = vec![listed("app-v0.4", &[UPDATE_MANIFEST])];
         for bad in ["o", "o/r/x", "../r", "o/..", "o/r?x", "o/r#", "o r/x", "/r"] {
             assert!(!valid_repo(bad), "{bad}");
-            assert_eq!(app_offer(&list, bad, v("0.1")), None);
+            assert!(app_offer(b"{}", "", "", bad, v("0.1")).is_err());
         }
         assert!(valid_repo("David-Bascom05/Commonty"));
     }
@@ -281,14 +253,82 @@ mod tests {
         }
     }
 
+    struct Keys {
+        pk: minisign::PublicKey,
+        sk: minisign::SecretKey,
+    }
+
+    fn b64(s: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(s)
+    }
+
+    impl Keys {
+        fn new() -> Keys {
+            let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+            Keys { pk: kp.pk, sk: kp.sk }
+        }
+        /// as tauri.conf.json holds it
+        fn public(&self) -> String {
+            b64(&self.pk.to_box().unwrap().to_string())
+        }
+        /// as `tauri signer sign` writes the .sig
+        fn sign(&self, bytes: &[u8]) -> String {
+            let sig = minisign::sign(None, &self.sk, bytes, Some("timestamp:1\tfile:app.json"), None)
+                .unwrap();
+            b64(&sig.to_string())
+        }
+    }
+
+    fn index(i: &AppIndex) -> Vec<u8> {
+        serde_json::to_vec(i).unwrap()
+    }
+
     #[test]
-    fn github_lists_parse() {
-        let json = br#"[{"tag_name":"app-v0.2","draft":false,"prerelease":false,
-            "assets":[{"name":"update.json","browser_download_url":"https://x"}],"other":1},
-            {"tag_name":"v0.3"}]"#;
-        let list = parse_list(json).unwrap();
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].assets[0].name, "update.json");
-        assert!(parse_list(b"{}").is_err());
+    fn a_signed_index_offers_a_newer_release_only() {
+        let k = Keys::new();
+        let named = index(&AppIndex::new("o/r", v("0.4")));
+        let sig = k.sign(&named);
+        let offer = app_offer(&named, &sig, &k.public(), "o/r", v("0.3")).unwrap().unwrap();
+        assert_eq!(offer.version, v("0.4"));
+        assert_eq!(
+            offer.manifest,
+            "https://github.com/o/r/releases/download/app-v0.4/update.json"
+        );
+        assert_eq!(app_offer(&named, &sig, &k.public(), "o/r", v("0.4")), Ok(None));
+        assert_eq!(app_offer(&named, &sig, &k.public(), "o/r", v("0.5")), Ok(None));
+        assert_eq!(
+            index_url("o/r"),
+            "https://github.com/o/r/releases/download/index/app.json"
+        );
+    }
+
+    #[test]
+    fn an_index_not_signed_with_the_update_key_is_refused() {
+        let (k, stranger) = (Keys::new(), Keys::new());
+        let named = index(&AppIndex::new("o/r", v("0.4")));
+        let refused = |sig: &str, key: &str| app_offer(&named, sig, key, "o/r", v("0.3")).is_err();
+        assert!(refused(&stranger.sign(&named), &k.public()));
+        assert!(refused(&k.sign(b"something else"), &k.public()));
+        assert!(refused("", &k.public()));
+        assert!(refused(&k.sign(&named), "NO-RELEASE-KEY-YET"));
+    }
+
+    #[test]
+    fn a_signed_index_must_name_this_repos_app_release() {
+        let k = Keys::new();
+        let good = AppIndex::new("o/r", v("0.4"));
+        for bad in [
+            AppIndex { kind: "os".into(), ..good.clone() },
+            AppIndex { tag: "v0.4".into(), ..good.clone() },
+            AppIndex { tag: "app-v0.5".into(), ..good.clone() },
+            AppIndex { version: "0.4.0".into(), ..good.clone() },
+            AppIndex { base: "https://evil.example/app-v0.4".into(), ..good.clone() },
+            AppIndex::new("o/other", v("0.4")),
+        ] {
+            let bytes = index(&bad);
+            assert!(app_offer(&bytes, &k.sign(&bytes), &k.public(), "o/r", v("0.1")).is_err(), "{bad:?}");
+        }
+        let extra = br#"{"kind":"app","version":"0.4","tag":"app-v0.4","base":"https://github.com/o/r/releases/download/app-v0.4","x":1}"#;
+        assert!(app_offer(extra, &k.sign(extra), &k.public(), "o/r", v("0.1")).is_err());
     }
 }

@@ -1,8 +1,8 @@
 //! The app updating itself (docs/design/app.md, Getting it and updating).
 //! Only from Rust: no capability gives the window the updater's commands.
-//! The release list is read for `app-v*` tags, never "latest"; the newest
-//! release newer than this one names its manifest; Tauri's updater installs
-//! it only if the release key signed it for that very version
+//! `app.json` in the release tagged `index`, signed with the update key,
+//! names the newest app release, never "latest"; Tauri's updater installs
+//! it only if the same key signed it for that very version
 //! (requireSignedVersion in tauri.conf.json) and it is strictly newer
 use crate::device::Device;
 use commonty_app_core::release::{self, Version};
@@ -11,8 +11,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::UpdaterExt;
 
-/// tauri.conf.json's updater key until the offline release key's public
-/// half is put there (docs/internal/app-release.md); nothing is checked
+/// tauri.conf.json's updater key until the offline update key's public half
+/// is put there (docs/internal/releases.md); nothing is checked
 const NO_KEY: &str = "NO-RELEASE-KEY-YET";
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
@@ -65,25 +65,36 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
-    if release_key(app).is_none() {
-        return Ok("no release key in this build: not checking".into());
-    }
-    let repo = repo().ok_or("fleet.json names no GitHub releases")?;
-    let running = app.package_info().version.to_string();
-    let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
-    let body = client()?
-        .get(release::list_url(&repo))
-        .header("Accept", "application/vnd.github+json")
+async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let body = client
+        .get(url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("the release list: {e}"))?
+        .map_err(|e| format!("{url}: {e}"))?
         .bytes()
         .await
-        .map_err(|e| e.to_string())?;
-    let list = release::parse_list(&body)?;
-    let Some(offer) = release::app_offer(&list, &repo, running_v) else {
+        .map_err(|e| format!("{url}: {e}"))?;
+    // an index is a few hundred bytes
+    if body.len() > 64 * 1024 {
+        return Err(format!("{url}: too large"));
+    }
+    Ok(body.to_vec())
+}
+
+async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    let Some(key) = release_key(app) else {
+        return Ok("no release key in this build: not checking".into());
+    };
+    let repo = repo().ok_or("fleet.json names no GitHub releases")?;
+    let running = app.package_info().version.to_string();
+    let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
+    let client = client()?;
+    let url = release::index_url(&repo);
+    let index = get(&client, &url).await?;
+    let signature = String::from_utf8(get(&client, &format!("{url}.sig")).await?)
+        .map_err(|_| "the index's signature is not text")?;
+    let Some(offer) = release::app_offer(&index, &signature, &key, &repo, running_v)? else {
         return Ok(format!("{running_v} is the newest"));
     };
     let listed = offer.version;
