@@ -29,6 +29,11 @@
       type = lib.types.str;
       description = "Where the service keeping each box's second half of its disk key answers.";
     };
+    sshDomain = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Where boxes are reached from outside: ssh-<box>.<this>, through its tunnel.";
+    };
     alertsUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;

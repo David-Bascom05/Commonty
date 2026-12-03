@@ -5,7 +5,9 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 #[derive(clap::Subcommand)]
 pub enum Secrets {
@@ -69,6 +71,64 @@ fn boxes(repo: &Path) -> Result<Vec<(String, String)>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// Set `key` in the box's secrets file to `value`, keeping what else is there.
+/// The value never touches a disk unencrypted, nor a command line
+pub fn put(repo: &Path, name: &str, key: &str, value: &str, opener: Option<&Path>) -> Result<()> {
+    let rules = repo.join(".sops.yaml");
+    fs::write(&rules, self::rules(&boxes(repo)?, &editors(repo)?))?;
+    if !boxes(repo)?.iter().any(|(b, _)| b == name) {
+        bail!("{name} has given no key for its secrets yet");
+    }
+    let file = format!("secrets/{name}.yaml");
+    let path = repo.join(&file);
+    let mut all: serde_json::Map<String, serde_json::Value> = if path.exists() {
+        let mut open = Command::new("sops");
+        open.current_dir(repo)
+            .args(["decrypt", "--output-type", "json", &file]);
+        match opener {
+            Some(key) => open.env("SOPS_AGE_KEY_FILE", std::path::absolute(key)?),
+            None => bail!("{file} exists: name a key that opens it with --secrets-key"),
+        };
+        let out = open
+            .stderr(Stdio::inherit())
+            .output()
+            .context("running sops")?;
+        if !out.status.success() {
+            bail!("that key does not open {file}");
+        }
+        serde_json::from_slice(&out.stdout)?
+    } else {
+        Default::default()
+    };
+    all.insert(key.into(), value.into());
+    fs::create_dir_all(repo.join("secrets"))?;
+    let mut seal = Command::new("sops")
+        .current_dir(repo)
+        .args([
+            "encrypt",
+            "--filename-override",
+            &file,
+            "--input-type",
+            "json",
+        ])
+        .args(["--output-type", "yaml", "/dev/stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .context("running sops")?;
+    seal.stdin
+        .take()
+        .context("no stdin")?
+        .write_all(serde_json::Value::Object(all).to_string().as_bytes())?;
+    let out = seal.wait_with_output()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        bail!("sops could not encrypt {file}");
+    }
+    fs::write(&path, out.stdout)?;
+    check(repo)
 }
 
 fn rules(boxes: &[(String, String)], editors: &[String]) -> String {

@@ -14,6 +14,12 @@ in
 {
   imports = [ inputs.sops-nix.nixosModules.sops ];
 
+  options.commonty.secretNames = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    description = "What the secrets file holds. A secret is only asked for if it is there; box.nix reads the names from the file, which sops leaves in plain text.";
+  };
+
   options.commonty.secretsFile = lib.mkOption {
     type = lib.types.nullOr (lib.types.either lib.types.path lib.types.str);
     default = null;
@@ -49,6 +55,9 @@ in
 
     (lib.mkIf (cfg.secretsFile != null) {
       sops.defaultSopsFile = cfg.secretsFile;
+    })
+
+    (lib.mkIf (cfg.secretsFile != null && lib.elem "console-password-hash" cfg.secretNames) {
       sops.secrets.console-password-hash.neededForUsers = true;
       commonty.consolePasswordHashFile = config.sops.secrets.console-password-hash.path;
     })

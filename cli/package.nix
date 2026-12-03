@@ -3,6 +3,8 @@
   rustPlatform,
   makeWrapper,
   age,
+  age-plugin-tpm,
+  cloudflared,
   curl,
   gh,
   git,
@@ -10,6 +12,7 @@
   libisoburn,
   nixos-anywhere,
   openssh,
+  sops,
   util-linux,
   zstd,
   # what a box carries: the agent alone, without the admin's tools
@@ -36,6 +39,8 @@ rustPlatform.buildRustPackage {
     wrapProgram $out/bin/commonty --prefix PATH : ${
       lib.makeBinPath [
         age
+        age-plugin-tpm
+        cloudflared
         curl
         gh
         git
@@ -43,6 +48,7 @@ rustPlatform.buildRustPackage {
         libisoburn
         nixos-anywhere
         openssh
+        sops
         util-linux
         zstd
       ]

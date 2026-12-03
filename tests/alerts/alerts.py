@@ -12,7 +12,9 @@ def mail():
 
 
 def report():
-    box.succeed("systemctl start commonty-report.service")
+    # a report is stamped to the second, and the service never takes one no
+    # newer than the last: a real box reports minutes apart
+    box.succeed("sleep 1.1", "systemctl start commonty-report.service")
 
 
 def count(subject):

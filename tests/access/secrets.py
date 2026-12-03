@@ -14,7 +14,7 @@ admin.succeed("age-keygen -o /tmp/editor 2>/dev/null")
 editor = admin.succeed("age-keygen -y /tmp/editor").strip()
 hashed = admin.succeed("mkpasswd -m yescrypt correct-horse").strip()
 admin.succeed(
-    f"printf 'console-password-hash: %s\\n' '{hashed}' > /tmp/plain.yaml",
+    f"printf 'console-password-hash: %s\\ntunnel-token: a-tunnel-token\\n' '{hashed}' > /tmp/plain.yaml",
     f"sops --encrypt --age '{recipient},{editor}' /tmp/plain.yaml > /tmp/secrets.yaml",
 )
 admin.fail(f"grep -F '{hashed}' /tmp/secrets.yaml")
@@ -36,6 +36,11 @@ with subtest("the box it is for opens it, and takes the keyboard password"):
     deliver(first)
     first.succeed("/run/current-system/activate")
     assert password(first) == hashed, password(first)
+
+with subtest("the tunnel is given its token, and nothing else can read it"):
+    first.succeed("systemctl restart commonty-tunnel.service")
+    first.wait_until_succeeds("journalctl -u commonty-tunnel -o cat | grep -qx 'given: a-tunnel-token'")
+    first.succeed("test $(stat -c %a /run/secrets/tunnel-token) = 400")
 
 with subtest("the password is only for the keyboard"):
     first.succeed("grep -x 'PasswordAuthentication no' /etc/ssh/sshd_config")

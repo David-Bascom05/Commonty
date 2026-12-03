@@ -12,6 +12,7 @@
     "age1qupzk43vcpxdqrpu8r97pcwxaepfnlehrl0eufslsh7ujq7dy3cs65m2sk"
   ],
   "recoveryRecipient": "age1y6fydvz3g4gs8d3k5c3nms94vejpvkfzeyg2k3lxmppnr0y75s5s59rj5l",
+  "sshDomain": "commonty.org",
   "alertsUrl": "https://commonty-os-alerts.davidsprojects7.workers.dev",
   "unlockUrl": "https://commonty-os-unlock.davidsprojects7.workers.dev",
   "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases/latest/download"],

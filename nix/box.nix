@@ -22,6 +22,7 @@
         ./system/boot.nix
         ./disks/unlock
         ./access/secrets.nix
+        ./access/tunnel.nix
         ./updates
         ./alerts
         {
@@ -33,6 +34,18 @@
             inherit (facts) disks initrdModules;
           };
           commonty.secretsFile = secrets;
+          # the top-level names, which sops leaves readable
+          commonty.secretNames =
+            if secrets == null then
+              [ ]
+            else
+              builtins.concatMap (
+                line:
+                let
+                  m = builtins.match "([a-z0-9-]+):.*" line;
+                in
+                if m == null || builtins.head m == "sops" then [ ] else m
+              ) (inputs.nixpkgs.lib.splitString "\n" (builtins.readFile secrets));
           commonty.unlock.pcrBank = facts.pcrBank or "sha256";
           commonty.update.timeZone = facts.timeZone or "UTC";
         }

@@ -3,7 +3,7 @@ mod install;
 mod releases;
 
 use clap::{Parser, Subcommand};
-use fleet::{alerts, secrets, unlock};
+use fleet::{alerts, secrets, tunnel, unlock};
 use install::{enrol, finish, machine, ssh, stick};
 use releases::{approve, publish};
 
@@ -39,6 +39,11 @@ enum Command {
     /// Run the unlock service: its boxes, approvals and deployment
     #[command(subcommand)]
     Unlock(unlock::Unlock),
+    /// The way in to a box from outside the house
+    #[command(subcommand)]
+    Tunnel(tunnel::Tunnel),
+    /// Log in to a box from anywhere, through its tunnel
+    Ssh(tunnel::Ssh),
     /// The service that emails when a box is unwell or silent
     #[command(subcommand)]
     Alerts(alerts::Alerts),
@@ -53,6 +58,8 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Alerts(command) => alerts::run(&command),
+        Command::Tunnel(command) => tunnel::run(&command),
+        Command::Ssh(args) => tunnel::ssh(&args),
         Command::Release(args) => publish::run(&args),
         Command::Stick(args) => stick::run(&args),
         Command::Finish(args) => finish::run(&args),
