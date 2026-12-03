@@ -68,3 +68,19 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    // what a box holds never gets shorter, and changes branch only for the root
+    #[test]
+    fn replacing_never_goes_back(stored in 0u64..20, new in 0u64..20, common in 0u64..20, root: bool) {
+        let common = common.min(stored).min(new);
+        if may_replace(stored, new, common, root) {
+            prop_assert!(new >= stored);
+            if common < stored {
+                prop_assert!(root && new > stored);
+            }
+        }
+        // an extension is always taken
+        prop_assert!(may_replace(stored, stored + new, stored, false));
+    }
+}

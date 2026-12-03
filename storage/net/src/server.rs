@@ -1,5 +1,5 @@
 use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
-use commonty_storage::account::{Account, ACCOUNT};
+use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
 use commonty_storage::keys::Signers;
@@ -207,8 +207,12 @@ impl PieceServer {
         seen.insert((req.from, req.nonce), req.time).is_none()
     }
 
-    // who signs for `owner` here, by the account kept in its space
+    // who signs for `owner` here, by the account kept in its space; kept in
+    // memory only for owners this box serves, so the cache stays that small
     pub fn signers(&self, owner: &Key) -> Signers {
+        if !self.owners.contains(owner) {
+            return Signers::root(*owner);
+        }
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner)
             .or_insert_with(|| {
@@ -218,9 +222,15 @@ impl PieceServer {
             .clone()
     }
 
+    // how many owners' signers are kept in memory: never more than it serves
+    pub fn cached_owners(&self) -> usize {
+        self.signers.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
     // In an owner's space, its root and the devices its account lists are
     // the owner; a revoked device is a stranger from the moment the box takes
-    // the link. Join answers are written by any served owner's device.
+    // the link. Outside any space (how full the box is, who it is) a device
+    // of any owner it serves is one.
     fn role(&self, from: &Key, owner: Option<&Key>) -> Role {
         let owns = match owner {
             Some(o) => self.signers(o).accepts(from),
@@ -239,7 +249,17 @@ impl PieceServer {
         let space = owner_parts(&req.name);
         let owner = space.map(|(o, _)| o);
         let inner = space.map_or(req.name.as_str(), |(_, i)| i);
-        let role = self.role(&req.from, owner.as_ref());
+        // an owner this box does not serve is refused before anything is
+        // looked up for it
+        if owner.is_some_and(|o| !self.owners.contains(&o)) {
+            return Answer::status(Status::Refused, "not an owner this box serves");
+        }
+        let join = join_parts(&req.name).is_some();
+        let role = if join {
+            Role::Stranger
+        } else {
+            self.role(&req.from, owner.as_ref())
+        };
         let account_put = req.op == Op::Put && owner.is_some() && inner == ACCOUNT;
         // a stranger may only touch join requests, and offer an owner's
         // account (it proves itself): refused before its nonce is kept
@@ -261,13 +281,30 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let join = join_parts(&req.name).is_some() || req.name == "join/";
         let outside = !matches!(req.op, Op::Free | Op::Binding) && !join;
         if outside && owner.is_none_or(|o| !self.owners.contains(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
+        // the account changes only by put_account, and is never deleted; its
+        // head the box keeps for itself
+        let kept = owner.is_some()
+            && ((inner == ACCOUNT && req.op == Op::Delete)
+                || (inner == ACCOUNT_HEAD && req.op != Op::Get));
+        if kept {
+            return Answer::status(
+                Status::Refused,
+                "the account is changed by a newer one only",
+            );
+        }
         if let (true, Some(o)) = (account_put, owner) {
             return self.put_account(&o, &req.name, &req.body);
+        }
+        if join {
+            let answerer = self
+                .owners
+                .iter()
+                .any(|o| self.signers(o).accepts(&req.from));
+            return self.join(req, answerer);
         }
         if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
@@ -277,9 +314,6 @@ impl PieceServer {
                 Some((name, at, sig)) => Answer::ok(format!("{name}\n{at}\n{sig}").into_bytes()),
                 None => Answer::status(Status::NotFound, "this box has no TPM binding"),
             };
-        }
-        if role == Role::Stranger {
-            return self.join(req);
         }
         let s = &self.store;
         let r = match req.op {
@@ -307,8 +341,12 @@ impl PieceServer {
 
     // A new device has no key the box knows: it may leave one small join
     // request, read the answer an owner's device leaves beside it, and clear
-    // both away; each request belongs to the key that left it.
-    fn join(&self, req: &Request) -> Answer {
+    // both away; each request belongs to the key that left it. A request is
+    // named by a tag from the join code's secret, so only a device that was
+    // shown the code finds it: the box lists none. A device of an owner this
+    // box serves (`answerer`) may read a request it names and answer it,
+    // once; it may not delete it, nor answer it again.
+    fn join(&self, req: &Request, answerer: bool) -> Answer {
         let Some((id, answer)) = join_parts(&req.name) else {
             return Answer::status(Status::Refused, "not allowed");
         };
@@ -316,7 +354,19 @@ impl PieceServer {
         let owner = self.store.get(&mine).ok();
         let owned = owner.as_deref() == Some(&req.from[..]);
         let r = match req.op {
-            Op::Put if answer => return Answer::status(Status::Refused, "answers are the owner's"),
+            Op::Put if answer && !answerer => {
+                return Answer::status(Status::Refused, "answers are the owner's")
+            }
+            Op::Put if answer => {
+                let request = req.name.trim_end_matches(".answer");
+                if !self.store.exists(request).unwrap_or(false) {
+                    return Answer::status(Status::NotFound, "no such join request");
+                }
+                if self.store.exists(&req.name).unwrap_or(true) {
+                    return Answer::status(Status::Refused, "already answered");
+                }
+                self.store.put(&req.name, &req.body).map(|_| vec![])
+            }
             Op::Put => {
                 if owner.is_some() && !owned {
                     return Answer::status(Status::Refused, "another device's request");
@@ -345,6 +395,10 @@ impl PieceServer {
                 }
                 r.map(|_| vec![])
             }
+            // the request itself: its maker, and the owner's device approving it
+            Op::Get | Op::Range | Op::Exists if !answer && !answerer && !owned => {
+                return Answer::status(Status::Refused, "not allowed")
+            }
             Op::Get => self.store.get(&req.name),
             Op::Range => self
                 .store
@@ -370,15 +424,30 @@ impl PieceServer {
             return Answer::status(Status::Refused, "not that owner's account");
         }
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(old) = self.store.get(name) {
-            match Account::decode(&old) {
-                Ok(old) if old.owner == *owner && old.valid() && !new.extends(&old) => {
-                    return Answer::status(Status::Refused, "does not extend the account here")
-                }
-                _ => {}
-            }
+        let head_name = format!("{}{ACCOUNT_HEAD}", owner_prefix(owner));
+        let head = self.store.get(&head_name).ok();
+        let held = self
+            .store
+            .get(name)
+            .ok()
+            .and_then(|b| Account::decode(&b).ok())
+            .filter(|a| a.owner == *owner && a.valid());
+        // the chain held, while it is the head the box remembers; the head
+        // alone otherwise, and then only its exact extension
+        let taken = match (&held, &head) {
+            (Some(old), Some(h)) if old.head() == *h => new.replaces(old),
+            (Some(old), None) => new.replaces(old),
+            (_, Some(h)) => new.reaches(h),
+            (None, None) => true,
+        };
+        if !taken {
+            return Answer::status(Status::Refused, "not newer than the account here");
         }
-        if let Err(e) = self.store.put(name, body) {
+        if let Err(e) = self
+            .store
+            .put(name, body)
+            .and_then(|_| self.store.put(&head_name, &new.head()))
+        {
             return io_answer(e);
         }
         all.insert(*owner, new.signers());
@@ -566,14 +635,14 @@ impl PieceServer {
     }
 }
 
-// "join/<16 hex>" or "join/<16 hex>.answer": the device id, and which
+// "join/<32 hex>" or "join/<32 hex>.answer": the request's tag, and which
 pub fn join_parts(name: &str) -> Option<(&str, bool)> {
     let rest = name.strip_prefix("join/")?;
     let (id, answer) = match rest.strip_suffix(".answer") {
         Some(id) => (id, true),
         None => (rest, false),
     };
-    let ok = id.len() == 16
+    let ok = id.len() == 32
         && id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());

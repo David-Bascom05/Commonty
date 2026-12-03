@@ -2,7 +2,7 @@ use crate::codec::{Reader, Writer};
 use crate::crypto;
 use crate::keys::{seal_to, verify, GenKeys, Key, KeySigner, Ring, Signers};
 use crate::Error;
-use commonty_storage_core::account::{chain_ok, Link as CoreLink};
+use commonty_storage_core::account::{chain_ok, may_replace, Link as CoreLink};
 
 // The owner's account on the boxes (`account`): a chain of signed links, each
 // naming the devices after it and the owner key generation they share
@@ -12,6 +12,9 @@ use commonty_storage_core::account::{chain_ok, Link as CoreLink};
 // the Worker take a device's records and requests only while the newest
 // link lists it, and take a new chain only when it extends the one they hold.
 pub const ACCOUNT: &str = "account";
+// beside it on a box: the newest head it has taken (Account::head), kept even
+// if the chain were lost, so an older chain is never taken after
+pub const ACCOUNT_HEAD: &str = "account-head";
 
 // opens what was sealed to one key: a device's, or the recovery key's
 pub type Unseal<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, Error> + 'a;
@@ -181,6 +184,63 @@ impl Account {
             && self.links.iter().zip(&other.links).all(|(a, b)| a == b)
     }
 
+    // how many links this chain shares with `other` from the start
+    pub fn common(&self, other: &Account) -> usize {
+        self.links
+            .iter()
+            .zip(&other.links)
+            .take_while(|(a, b)| a == b)
+            .count()
+    }
+
+    // Whether a holder of `held` takes this chain instead (core::account::
+    // may_replace): it must be the same owner's and valid, and extend `held`
+    // or be a longer branch the root signed off it.
+    pub fn replaces(&self, held: &Account) -> bool {
+        let common = self.common(held);
+        let by_root = self
+            .links
+            .get(common)
+            .is_some_and(|l| l.signer == self.owner);
+        self.owner == held.owner
+            && self.valid()
+            && may_replace(
+                held.links.len() as u64,
+                self.links.len() as u64,
+                common as u64,
+                by_root,
+            )
+    }
+
+    // the newest link, as a box remembers it apart from the chain: how many
+    // links, and the last one's hash
+    pub fn head(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u64(self.links.len() as u64);
+        w.raw(
+            &self
+                .links
+                .last()
+                .map_or([0; 32], |l| *blake3::hash(&link_bytes(l)).as_bytes()),
+        );
+        w.buf
+    }
+
+    // whether this chain has the link a head names (it extends that chain)
+    pub fn reaches(&self, head: &[u8]) -> bool {
+        let mut r = Reader::new(head);
+        let (Ok(n), Ok(h)) = (r.u64(), r.hash()) else {
+            return false;
+        };
+        match (n as usize).checked_sub(1) {
+            None => true,
+            Some(i) => self
+                .links
+                .get(i)
+                .is_some_and(|l| *blake3::hash(&link_bytes(l)).as_bytes() == h),
+        }
+    }
+
     // A new link, signed: `devices` after it, at generation `gen`. When the
     // generation moves, `keys` is the new one, sealed to every device and the
     // recovery key, with `prev` (the one before) sealed under it; otherwise
@@ -330,7 +390,107 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
     })
 }
 
-// the longer of two valid chains when one extends the other; `mine` otherwise
+// whether a device takes a chain a box holds over its own: by the boxes' rule,
+// and only when it differs
 pub fn newer(mine: &Account, theirs: &Account) -> bool {
-    theirs.valid() && theirs.extends(mine) && theirs.links.len() > mine.links.len()
+    theirs != mine && (mine.links.is_empty() && theirs.valid() || theirs.replaces(mine))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{FileDeviceKey, Keys};
+
+    fn dev(n: u8) -> (FileDeviceKey, Member) {
+        let k = FileDeviceKey::from_secret([n; 32]);
+        let m = Member {
+            id: n as u64,
+            name: format!("d{n}"),
+            sign: k.public(),
+            seal: crate::keys::DeviceKey::seal_public(&k),
+        };
+        (k, m)
+    }
+
+    // The fork the security review found: a box that missed a revoke takes a
+    // link the revoked device signs on the chain it holds. Every other box
+    // holds the revoke and refuses the branch; the lagging box refuses the
+    // revoke until the owner takes the account back with the recovery key, a
+    // longer branch the root signed; no replay of either older chain is taken.
+    #[test]
+    fn a_revoked_device_cannot_win_with_a_branch_of_its_own() {
+        let root = Keys::generate().unwrap();
+        let g0 = root.gen0();
+        let rec = root.recovery_public();
+        let (laptop, lm) = dev(1);
+        let (phone, pm) = dev(2);
+        let (extra, xm) = dev(3);
+        let mut base = Account::new(root.owner());
+        base.append(
+            root.signer(),
+            0,
+            rec,
+            vec![lm.clone(), pm.clone()],
+            &g0,
+            None,
+            &[],
+        )
+        .unwrap();
+        let g1 = GenKeys::from_secret(g0.naming, &[5; 32]);
+        let mut revoked = base.clone();
+        revoked
+            .append(&laptop, 1, rec, vec![lm.clone()], &g1, Some(&g0), &[])
+            .unwrap();
+        // after the revoke the phone signs nothing that extends it
+        let mut after = revoked.clone();
+        assert!(after
+            .append(
+                &phone,
+                1,
+                rec,
+                vec![lm.clone(), pm.clone()],
+                &g1,
+                None,
+                &[pm.seal]
+            )
+            .is_err());
+        // its own branch off the old head, adding a device of its own
+        let mut thief = base.clone();
+        thief
+            .append(
+                &phone,
+                0,
+                rec,
+                vec![lm.clone(), pm.clone(), xm.clone()],
+                &g0,
+                None,
+                &[xm.seal],
+            )
+            .unwrap();
+        let _ = extra;
+        assert!(
+            !thief.replaces(&revoked),
+            "a box holding the revoke refuses the branch"
+        );
+        assert!(
+            thief.replaces(&base),
+            "a box that missed the revoke takes it"
+        );
+        assert!(!revoked.replaces(&thief), "and then refuses the revoke");
+        assert!(
+            !base.replaces(&revoked) && !base.replaces(&thief),
+            "nothing older goes back"
+        );
+        // the root takes it back: a longer branch off the common prefix
+        let mut back = base.clone();
+        back.append(root.signer(), 1, rec, vec![lm.clone()], &g1, Some(&g0), &[])
+            .unwrap();
+        assert!(!back.replaces(&thief), "not longer: refused");
+        back.append(root.signer(), 1, rec, vec![lm.clone()], &g1, None, &[])
+            .unwrap();
+        assert!(back.replaces(&thief) && back.replaces(&revoked));
+        assert!(!thief.replaces(&back) && !revoked.replaces(&back));
+        // the head a box keeps names exactly the chain it took
+        assert!(revoked.reaches(&base.head()) && !thief.reaches(&revoked.head()));
+    }
 }

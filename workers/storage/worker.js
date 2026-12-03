@@ -442,10 +442,17 @@ export async function accountDevices(acc, owner) {
   return prev.devices;
 }
 
-// `next` is `old` with links added (or the same)
-export function extendsAccount(next, old) {
-  return hex(next.owner) === hex(old.owner) && next.links.length >= old.links.length
-    && old.links.every((l, i) => hex(l.raw) === hex(next.links[i].raw));
+// whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
+// an extension always; another branch only when longer and its first link
+// off `old` is the root's, the owner taking its account back
+export function replacesAccount(next, old) {
+  if (hex(next.owner) !== hex(old.owner)) return false;
+  let common = 0;
+  while (common < old.links.length && common < next.links.length
+    && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
+  if (common >= old.links.length) return next.links.length >= old.links.length;
+  const byRoot = hex(next.links[common]?.signer ?? new Uint8Array(0)) === hex(next.owner);
+  return byRoot && common < next.links.length && next.links.length > old.links.length;
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
@@ -712,7 +719,7 @@ export class Storage {
     const stored = await this.storage.get('account');
     if (stored) {
       const old = decodeAccount(unhex(stored.bytes));
-      if (!extendsAccount(acc, old)) return text(409, 'does not extend the account here');
+      if (!replacesAccount(acc, old)) return text(409, 'not newer than the account here');
       if (acc.links.length === old.links.length) return json({ ok: true });
     }
     await this.storage.put('account', { bytes: hex(unhex(String(h))), devices });

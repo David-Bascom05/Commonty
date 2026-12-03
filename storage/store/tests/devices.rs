@@ -575,3 +575,32 @@ fn bundles_written_before_a_revoke_arrived_are_rewritten() {
     assert_eq!(a.get("t").unwrap(), data(120_000, 61));
     assert!(phone.sync().is_err());
 }
+
+// A revoke a box missed is not done there: the revoke says so, status says
+// so, and every sync pushes it again until the box has it.
+#[test]
+fn a_revoke_a_box_missed_is_pushed_until_it_has_it() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(100_000, 70)).unwrap();
+    a.sync().unwrap();
+    let _phone = join(&dir, &mut a, &bs, "phone");
+    a.sync().unwrap();
+    bs[2].offline.store(true, Ordering::SeqCst);
+    let r = a.revoke("phone").unwrap();
+    assert_eq!(r.pending, vec![3], "{r:?}");
+    assert!(a
+        .status()
+        .warnings
+        .iter()
+        .any(|w| w.contains("ACCOUNT NOT EVERYWHERE")));
+    bs[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    assert!(a.account_pending().is_empty());
+    assert!(!a
+        .status()
+        .warnings
+        .iter()
+        .any(|w| w.contains("ACCOUNT NOT EVERYWHERE")));
+}

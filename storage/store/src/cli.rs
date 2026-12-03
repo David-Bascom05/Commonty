@@ -432,6 +432,9 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
             Some(DeviceCommand::Revoke { name }) => {
                 let r = c.revoke(&name)?;
                 w(&mut out, format!("Revoked {name} ({:x}): boxes refuse it; new writes use key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.device, r.gen, r.resigned, r.rewritten))?;
+                if !r.pending.is_empty() {
+                    w(&mut out, format!("warning: {} box(es) have not taken the revoke yet and still take {name}; every sync tries again (see status)", r.pending.len()))?;
+                }
             }
             Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}
             None => {

@@ -923,8 +923,24 @@ fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
 fn a_new_device_joins_through_a_box_on_the_network() {
     use commonty_storage::catalog::BoxRec;
     use commonty_storage::client::{finish_join_with, request_join, Access};
-    let w = World::new(3);
+    let other_owner = Keys::generate().unwrap();
+    let w = World::serving(3, &[other_owner.owner()]);
     let mut laptop = w.device("laptop");
+    // a device of another owner the box serves
+    let mut theirs =
+        Client::create(&w.dir.path().join("theirs"), "theirs", other_owner.clone()).unwrap();
+    theirs.attach(
+        place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        "r",
+        "h",
+        "box0",
+        Arc::new(Scoped::new(
+            Arc::new(w.remote_as(0, theirs.access().signer)),
+            &other_owner.owner(),
+        )),
+    );
+    theirs.sync().unwrap();
+    let theirs = w.remote_as(0, theirs.device_key());
     let d = data(300_000, 8);
     laptop.put("doc", &d).unwrap();
     laptop.sync().unwrap();
@@ -947,14 +963,26 @@ fn a_new_device_joins_through_a_box_on_the_network() {
     assert!(as_stranger.list("stripes/").is_err());
     assert!(as_stranger.put("pieces/ab/x", b"x").is_err());
     assert!(as_stranger.get("index/x").is_err());
-    let join = b.store.list("join/").unwrap()[0].clone();
+    let join = b.disk.list("join/").unwrap()[0].clone();
     assert!(other.delete(&join).is_err());
     assert!(other.put(&join, b"mine now").is_err());
     assert!(other.get(&join).is_err());
-    assert!(b.store.exists(&join).unwrap());
+    assert!(b.disk.exists(&join).unwrap());
+    // no device lists join requests: they are found by the code alone
+    assert!(theirs.list("join/").is_err());
+    assert!(w.remote_as(0, laptop.device_key()).list("join/").is_err());
+    // another owner's device can neither clear nor replace it
+    assert!(theirs.delete(&join).is_err());
+    assert!(theirs.put(&join, b"mine now").is_err());
     // approved on the laptop, through its own requests to the box
     let (name, fp_a) = laptop.approve(&code).unwrap();
     assert_eq!(name, "phone");
+    // once answered, nobody answers it again, the other owner's device included
+    let answer = format!("{join}.answer");
+    let given = b.disk.get(&answer).unwrap();
+    assert!(theirs.put(&answer, b"a different answer").is_err());
+    assert!(theirs.delete(&answer).is_err());
+    assert_eq!(b.disk.get(&answer).unwrap(), given);
     let owner_box: Arc<dyn PieceStore> = Arc::new(w.remote(0, &owner_signer(&w.keys)));
     // the phone reaches the box with its own key, which the account lists now
     let reopen = |access: Access| {
@@ -966,8 +994,9 @@ fn a_new_device_joins_through_a_box_on_the_network() {
     w.attach(&mut phone);
     phone.sync().unwrap();
     assert_eq!(phone.get("doc").unwrap(), d);
-    assert!(owner_box.list("join/").unwrap().is_empty());
-    assert!(b.store.list("joinkeys/").unwrap().is_empty());
+    assert!(b.disk.list("join/").unwrap().is_empty());
+    assert!(b.disk.list("joinkeys/").unwrap().is_empty());
+    drop(owner_box);
 }
 
 #[test]
@@ -1358,4 +1387,48 @@ fn a_one_owner_box_moves_its_blobs_into_the_owners_space() {
         space.list("stripes/").unwrap(),
         vec!["stripes/x.2-1".to_string()]
     );
+}
+
+// The account is changed only by a newer one: never deleted, its head not
+// writable, and an older chain refused even when the chain itself is gone,
+// since the box keeps the newest head apart. Unserved owners cost nothing.
+#[test]
+fn the_account_on_a_box_only_moves_forward() {
+    use commonty_storage::account::{ACCOUNT, ACCOUNT_HEAD};
+    let w = World::new(1);
+    let mut laptop = w.device("laptop");
+    laptop.sync().unwrap();
+    let mut phone = w.device("phone");
+    phone.sync().unwrap();
+    laptop.sync().unwrap();
+    let older = w.boxes[0].store.get(ACCOUNT).unwrap();
+    laptop.revoke("phone").unwrap();
+    let newest = w.boxes[0].store.get(ACCOUNT).unwrap();
+    assert_ne!(older, newest);
+    let mine = w.space(0, laptop.device_key());
+    assert!(mine.delete(ACCOUNT).is_err());
+    assert!(mine.put(ACCOUNT_HEAD, b"\0\0\0\0\0\0\0\0").is_err());
+    assert!(mine.delete(ACCOUNT_HEAD).is_err());
+    assert!(mine.put(ACCOUNT, &older).is_err());
+    // the chain lost from the disk: the head the box kept still refuses it
+    let disk = w.boxes[0].disk.root().join(owner_prefix(&w.keys.owner()));
+    std::fs::remove_file(disk.join(ACCOUNT)).unwrap();
+    assert!(mine.put(ACCOUNT, &older).is_err());
+    assert!(w.space(0, Arc::new(key(70))).put(ACCOUNT, &older).is_err());
+    assert!(mine.put(ACCOUNT, &newest).is_ok());
+    assert!(!w.boxes[0]
+        .server
+        .signers(&w.keys.owner())
+        .accepts(&phone.device_key().public()));
+    // requests naming owners the box does not serve are refused, and leave nothing
+    let s = &w.boxes[0].server;
+    for n in 0..50u8 {
+        let name = format!("{}stripes/", owner_prefix(&[n; 32]));
+        let req = Request::new(Op::List, &name, 0, 0, s.key(), vec![]);
+        assert_eq!(
+            ask_raw(s, &key(80), req, now() + 1).0.status,
+            Status::Refused
+        );
+    }
+    assert!(s.cached_owners() <= 1);
 }

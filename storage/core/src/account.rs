@@ -102,3 +102,17 @@ pub fn next_rewrite(gens: &[u64], current: u64) -> Option<usize> {
     }
     None
 }
+
+// Whether a box that holds a chain of `stored` links takes a valid chain of
+// `new` links whose first `common` links are the same: an extension (the
+// same chain with links added) always; another branch only when it is longer
+// and its first link off the held one is signed by the root, the owner
+// taking the account back with the recovery key. So a device a held chain
+// has revoked cannot come back by a branch of its own, and nothing older
+// replaces anything newer, in whatever order chains arrive.
+pub fn may_replace(stored: u64, new: u64, common: u64, fork_by_root: bool) -> bool {
+    if common >= stored {
+        return new >= stored;
+    }
+    fork_by_root && common < new && new > stored
+}

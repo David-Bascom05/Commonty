@@ -259,6 +259,9 @@ fn stronger(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
 pub struct RevokeReport {
     pub device: u64,
     pub gen: u64,
+    // boxes that have not taken the revoke yet: it is pushed again at every
+    // sync, and status says so until they have
+    pub pending: Vec<u64>,
     pub resigned: usize,
     pub rewritten: usize,
 }
@@ -600,12 +603,27 @@ impl Client {
                 Ok(b) => {
                     Account::decode(&b)
                         .ok()
-                        .is_none_or(|a| self.account.extends(&a))
+                        .is_none_or(|a| self.account.replaces(&a))
                         && s.put(ACCOUNT, &bytes).is_ok()
                 }
                 Err(_) => s.put(ACCOUNT, &bytes).is_ok(),
             })
             .count()
+    }
+
+    // The boxes that do not hold this device's account yet (away, or holding
+    // a branch of their own): a revoke is not in force there until they do,
+    // and every sync tries again.
+    pub fn account_pending(&self) -> Vec<u64> {
+        let bytes = self.account.encode();
+        let mut out: Vec<u64> = self
+            .stores
+            .iter()
+            .filter(|(_, s)| s.get(ACCOUNT).ok().as_deref() != Some(bytes.as_slice()))
+            .map(|(p, _)| *p)
+            .collect();
+        out.sort();
+        out
     }
 
     // (id, name, retired, this device)
@@ -715,6 +733,7 @@ impl Client {
         self.save()?;
         let rewritten = self.reencrypt()?;
         Ok(RevokeReport {
+            pending: self.account_pending(),
             device: d,
             gen: g + 1,
             resigned,
@@ -806,18 +825,17 @@ impl Client {
 
     // The owner's other devices: approve a new one. The code the new device
     // shows holds a one-time secret the box never sees. It finds the request
-    // (by a tag), proves the request's keys are the new device's (a MAC),
+    // (named by a tag from the secret: nobody without the code can find,
+    // read or answer it, and boxes list no join requests), proves the request's keys are the new device's (a MAC),
     // adds the device to the account, and answers with the current
     // generation sealed to that key, bound to the device and the owner.
     pub fn approve(&mut self, code: &str) -> Result<(String, String), Error> {
         let secret = parse_join_code(code)?;
         self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
+        let name = join_name(&tag);
         for store in self.stores.values().cloned().collect::<Vec<_>>() {
-            for name in store.list("join/").unwrap_or_default() {
-                if name.ends_with(".answer") {
-                    continue;
-                }
+            {
                 let Ok(bytes) = store.get(&name) else {
                     continue;
                 };
@@ -866,7 +884,7 @@ impl Client {
                 let mut answer = mac.to_vec();
                 answer.extend_from_slice(&owner);
                 answer.extend_from_slice(&sealed);
-                store.put(&format!("join/{:016x}.answer", req.device), &answer)?;
+                store.put(&format!("{name}.answer"), &answer)?;
                 self.cat.devices.insert(req.device, req.name.clone());
                 self.save()?;
                 return Ok((req.name, self.fingerprint()));
@@ -2689,6 +2707,8 @@ impl Client {
     // Runs every reachable box's own repair round (in the fleet each box does
     // this alone, with no keys), then takes in the stripe records they left.
     pub fn repair(&mut self, assume_lost: bool) -> Result<repair::Report, Error> {
+        // the account reaches every box first: a revoke is in force there
+        self.refresh_account()?;
         let now = self.now();
         let fleet = self.fleet();
         for p in &fleet.places {
@@ -2824,6 +2844,23 @@ impl Client {
             }
         }
         let mut warnings = Vec::new();
+        let lagging = self.account_pending();
+        if !self.account.links.is_empty() && !lagging.is_empty() {
+            let names: Vec<String> = lagging
+                .iter()
+                .map(|p| {
+                    self.cat
+                        .boxes
+                        .iter()
+                        .find(|b| b.place == *p)
+                        .map_or(format!("{p:x}"), |b| b.name.clone())
+                })
+                .collect();
+            warnings.push(format!(
+                "ACCOUNT NOT EVERYWHERE YET: {} do not hold this device's account; a revoke is not in force there until they do (each sync tries again)",
+                names.join(", ")
+            ));
+        }
         let (k, m) = ratio_for(&self.cat.rules(), b"");
         let disks = up_disks(&places);
         let nboxes = up_boxes(&places);
@@ -2943,6 +2980,11 @@ const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
 
 fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
     blake3::derive_key(context, secret)
+}
+
+// where a join request waits on a box: "join/<the tag's 16 bytes, hex>"
+pub fn join_name(tag: &[u8; 32]) -> String {
+    format!("join/{}", hex(&tag[..16]))
 }
 
 // The code a new device shows and the approving device types in full: a
@@ -3089,7 +3131,7 @@ pub fn request_join(
     w.str(&boxrec.name);
     w.raw(&secret);
     atomic_write(dir, "joining", &w.buf, None)?;
-    store.put(&format!("join/{:016x}", req.device), &req.encode())?;
+    store.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
     Ok(join_code(&secret))
 }
 
@@ -3128,7 +3170,10 @@ pub fn finish_join_with(
         read_key(dir, "device-key")?.ok_or(Error::Corrupt("device key"))?,
     ));
     let answer = store
-        .get(&format!("join/{device:016x}.answer"))
+        .get(&format!(
+            "{}.answer",
+            join_name(&join_key(&secret, JOIN_TAG))
+        ))
         .map_err(|_| {
             Error::Refused("not approved yet: approve the code on a device that is set up".into())
         })?;
@@ -3204,8 +3249,9 @@ pub fn finish_join_with(
         owned,
     );
     c.save()?;
-    let _ = store.delete(&format!("join/{device:016x}"));
-    let _ = store.delete(&format!("join/{device:016x}.answer"));
+    let jname = join_name(&join_key(&secret, JOIN_TAG));
+    let _ = store.delete(&format!("{jname}.answer"));
+    let _ = store.delete(&jname);
     let _ = fs::remove_file(dir.join("joining"));
     c.sync()?;
     let fp = c.fingerprint();
