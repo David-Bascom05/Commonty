@@ -560,6 +560,7 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
 
     // a receipt only the arbiter signed is taken, and never an older one
     let lease = Lease {
+        owner: w.keys.owner(),
         bundle,
         k,
         m,

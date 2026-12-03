@@ -341,6 +341,7 @@ fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
             let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
             let a = st.holders[0];
             let lease = Lease {
+                owner: c.owner(),
                 bundle: st.bundle,
                 k: st.k,
                 m: st.m,
@@ -528,6 +529,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
         .filter(|p| !st.holders.iter().any(|h| h.place == *p))
         .collect();
     let lease = |piece: u64| Lease {
+        owner: c.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,
@@ -994,6 +996,7 @@ fn receipts_and_lists_do_not_steer_the_owners_record() {
         .put(&pname, &honest[a.place as usize - 1].get(&pname).unwrap())
         .unwrap();
     let lease = Lease {
+        owner: c.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,
@@ -1196,6 +1199,7 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         st.holders.iter().find(|h| h.piece == 1).unwrap().place,
     );
     let lease = Lease {
+        owner: c.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,

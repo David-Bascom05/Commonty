@@ -10,6 +10,7 @@ fn link(signer: u8, gen: u64, devices: &[u8]) -> Link {
         signer: k(signer),
         gen,
         devices: devices.iter().map(|d| k(*d)).collect(),
+        sealed_prev: false,
     }
 }
 
@@ -46,6 +47,21 @@ fn the_root_starts_and_devices_continue() {
     assert!(!chain_ok(&root, &chain(&[(0, 0, &[1]), (9, 0, &[1, 9])])));
 }
 
+// a link that keeps the generation may not seal the one before: following
+// those seals always goes down
+#[test]
+fn only_a_link_that_moves_seals_the_generation_before() {
+    let root = k(0);
+    let mut c = chain(&[(0, 3, &[1]), (1, 3, &[1, 2])]);
+    assert!(chain_ok(&root, &c));
+    c[1].sealed_prev = true;
+    assert!(!chain_ok(&root, &c));
+    let mut moved = chain(&[(0, 3, &[1]), (1, 4, &[1])]);
+    moved[1].sealed_prev = true;
+    assert!(chain_ok(&root, &moved));
+    assert!(!step_ok(3, &[k(1)], 3, &[k(1)], true, true));
+}
+
 #[test]
 fn rewriting_after_a_revoke() {
     assert_eq!(next_rewrite(&[2, 2, 1, 0], 2), Some(2));
@@ -63,7 +79,7 @@ proptest! {
         let p: Vec<[u8; 32]> = prev.iter().map(|d| k(*d)).collect();
         let n: Vec<[u8; 32]> = next.iter().map(|d| k(*d)).collect();
         let removed = prev.iter().any(|d| !next.contains(d));
-        if step_ok(g, &p, h, &n, false) {
+        if step_ok(g, &p, h, &n, false, false) {
             prop_assert!(h == g || h == g + 1);
             if removed {
                 prop_assert_eq!(h, g + 1);

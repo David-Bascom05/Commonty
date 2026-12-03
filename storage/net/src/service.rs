@@ -165,20 +165,12 @@ impl Repairer {
             })
         };
         let owners = cfg.owner_keys()?;
-        let local: Arc<dyn Arbiter> = Arc::new(LocalArbiter::new()?);
-        let arbiters = owners
-            .iter()
-            .map(|o| {
-                let a: Arc<dyn Arbiter> = match worker_for(key) {
-                    Some(mut w) => {
-                        w.owner = Some(*o);
-                        Arc::new(w)
-                    }
-                    None => local.clone(),
-                };
-                (*o, a)
-            })
-            .collect();
+        // one arbiter for every owner: each lease names its owner
+        let arbiter: Arc<dyn Arbiter> = match worker_for(key) {
+            Some(w) => Arc::new(w),
+            None => Arc::new(LocalArbiter::new()?),
+        };
+        let arbiters = owners.iter().map(|o| (*o, arbiter.clone())).collect();
         Ok(Repairer {
             cfg: cfg.clone(),
             owners,

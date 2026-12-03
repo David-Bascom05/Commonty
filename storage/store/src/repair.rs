@@ -20,6 +20,9 @@ use std::sync::{Arc, Mutex};
 // must also hold the lease for the piece before it writes the rebuilt copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lease {
+    // whose space the stripe is in: receipts name it, so one owner's cannot
+    // stand for another's piece
+    pub owner: Hash,
     pub bundle: Hash,
     pub k: u32,
     pub m: u32,
@@ -43,7 +46,8 @@ pub struct Receipt {
 impl Receipt {
     pub fn message(lease: &Lease, place: u64, gen: u64) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"commonty storage receipt v1\0");
+        w.raw(b"commonty storage receipt v2\0");
+        w.raw(&lease.owner);
         w.raw(&lease.bundle);
         w.u32(lease.k);
         w.u32(lease.m);
@@ -62,10 +66,12 @@ impl Receipt {
 
     pub fn decode(bytes: &[u8]) -> Result<Receipt, Error> {
         let mut r = Reader::new(bytes);
-        if r.raw(28)? != b"commonty storage receipt v1\0" {
+        // receipts from before they named the owner are not taken
+        if r.raw(28)? != b"commonty storage receipt v2\0" {
             return Err(Error::Corrupt("not a receipt"));
         }
         let lease = Lease {
+            owner: r.hash()?,
             bundle: r.hash()?,
             k: r.u32()?,
             m: r.u32()?,
@@ -692,6 +698,7 @@ pub fn run_box(
                         continue;
                     };
                     let lease = Lease {
+                        owner: owner.owner,
                         bundle: st.bundle,
                         k: st.k,
                         m: st.m,
@@ -768,6 +775,7 @@ pub fn run_box(
                 let _ = mine.delete(&pname);
                 // the newest generation known stays in the list: claims name it
                 let lease = Lease {
+                    owner: owner.owner,
                     bundle: st.bundle,
                     k: st.k,
                     m: st.m,
@@ -865,6 +873,7 @@ mod tests {
 
     fn rebuild(n: u8) -> Lease {
         Lease {
+            owner: [0; 32],
             bundle: [n; 32],
             k: 2,
             m: 1,

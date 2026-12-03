@@ -145,6 +145,7 @@ impl Account {
                 signer: l.signer,
                 gen: l.gen,
                 devices: l.devices.iter().map(|d| d.sign).collect(),
+                sealed_prev: !l.prev.is_empty(),
             })
             .collect();
         chain_ok(&self.owner, &core)
@@ -348,7 +349,13 @@ impl Account {
                 break;
             };
             let l = &self.links[i];
-            let Some(before) = i.checked_sub(1).map(|j| self.links[j].gen) else {
+            // always down (a valid chain seals only when it moves up): a
+            // crafted chain that does not cannot make this loop
+            let Some(before) = i
+                .checked_sub(1)
+                .map(|j| self.links[j].gen)
+                .filter(|b| *b < g)
+            else {
                 break;
             };
             let Ok(plain) = crypto::open(&keys.wrap(), &prev_aad(&self.owner, g), &l.prev) else {
@@ -515,5 +522,34 @@ mod tests {
         assert!(!thief.replaces(&back) && !revoked.replaces(&back));
         // the head a box keeps names exactly the chain it took
         assert!(revoked.reaches(&base.head()) && !thief.reaches(&revoked.head()));
+    }
+
+    // The security review's crafted chain: a link that keeps the generation
+    // but carries a previous-generation seal. It is not a valid chain, and
+    // walking the generations of it ends.
+    #[test]
+    fn a_link_that_keeps_the_generation_cannot_seal_the_one_before() {
+        let root = Keys::generate().unwrap();
+        let g0 = root.gen0();
+        let rec = root.recovery_public();
+        let (_, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, rec, vec![lm.clone()], &g0, None, &[])
+            .unwrap();
+        a.append(root.signer(), 0, rec, vec![lm.clone()], &g0, None, &[])
+            .unwrap();
+        assert!(a.valid());
+        // the second link given a seal of "the generation before" under its own
+        let mut crafted = a.clone();
+        crafted.links[1].prev =
+            crypto::seal(&g0.wrap(), &prev_aad(&a.owner, 0), &g0.to_bytes()).unwrap();
+        crafted.links[1].seals = vec![Sealed {
+            to: rec,
+            sealed: seal_to(&rec, &g0.to_bytes()).unwrap(),
+        }];
+        let crafted = crafted.resigned_from(1, root.signer());
+        assert!(!crafted.valid());
+        let ring = crafted.ring(&rec, &|b| root.unseal(b));
+        assert_eq!(ring.gens.keys().copied().collect::<Vec<_>>(), vec![0]);
     }
 }

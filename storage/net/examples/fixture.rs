@@ -78,8 +78,14 @@ fn main() {
     let mut o = Client::create(&dir.path().join("other"), "other", other.clone()).unwrap();
     let ob = Arc::new(MemStore::new(1 << 40));
     o.attach(1, "r", "h", "b", ob.clone());
+    o.put("theirs", &data[..100_000]).unwrap();
     o.sync().unwrap();
     let other_account = ob.get(ACCOUNT).unwrap();
+    // its stripe record, as its root signs it, for a lease in its space
+    let other_name = ob.list("stripes/").unwrap()[0].clone();
+    let mut ost = Stripe::decode(&ob.get(&other_name).unwrap()).unwrap();
+    ost.sign(other.signer());
+    let other_lease = format!("{}.{}-{}.0", hex(&ost.bundle), ost.k, ost.m);
     let device_seed = |d: &str| {
         let secret: [u8; 32] = std::fs::read(dir.path().join(d).join("device-key"))
             .unwrap()
@@ -108,6 +114,7 @@ fn main() {
 
     let arb = LocalArbiter::from_seed([42; 32]);
     let lease = Lease {
+        owner: keys.owner(),
         bundle: st.bundle,
         k: st.k,
         m: st.m,
@@ -124,7 +131,8 @@ fn main() {
         "account": { "two": hex(&two), "revoked": hex(&revoked),
                      "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
                      "other_owner": hex(&other.owner()), "other": hex(&other_account),
-                     "other_seed": device_seed("other") },
+                     "other_seed": device_seed("other"),
+                     "other_stripe": { "name": other_name, "record": hex(&ost.encode()), "lease": other_lease } },
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
                     "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st),
                     "spots": (0..spot::blocks_in(&st)).map(|l| hex(&spot_body(&spot::answer(store.as_ref(), &st, piece, l).unwrap()))).collect::<Vec<_>>() },

@@ -2364,6 +2364,7 @@ impl Client {
                         .filter_map(|s| s.get(&rname).ok())
                         .filter_map(|b| repair::Receipt::decode(&b).ok())
                         .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
+                        .filter(|r| r.lease.owner == self.account.owner)
                         .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
                         .filter(|r| match &self.worker_key {
                             Some(k) => r.signed_by(k),

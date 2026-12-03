@@ -409,12 +409,12 @@ export function decodeAccount(bytes) {
       l.raw(32);
       l.bytes();
     }
-    l.bytes();
+    const prev = l.bytes();
     const signer = l.raw(32);
     const body = raw.subarray(0, l.at);
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, signer, signature });
+    links.push({ raw, body, gen, recovery, devices, signer, signature, sealsPrev: prev.length > 0 });
   }
   if (r.at !== bytes.length) throw new Error('account');
   return { owner, links };
@@ -435,7 +435,8 @@ export async function accountDevices(acc, owner) {
       const removed = prev.devices.some((d) => !l.devices.includes(d));
       // a device moves the generation to the next; the root past any
       const up = signer === owner ? l.gen > prev.gen : l.gen === prev.gen + 1n;
-      if (!(up || (!removed && l.gen === prev.gen))) return null;
+      // only a link that moves the generation seals the one before
+      if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
     }
     const before = prev ? blake3(prev.raw) : new Uint8Array(32);
     const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(i)
@@ -460,9 +461,11 @@ export function replacesAccount(next, old) {
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
-export function receiptMessage({ bundle, k, m, piece }, place, gen) {
-  return new Writer().raw(encoder.encode('commonty storage receipt v1\0')).raw(bundle).u32(k).u32(m)
-    .u64(piece).u64(place).u64(gen).done();
+// v2 names the owner whose space the piece is in, so one owner's receipt
+// cannot stand for another's piece
+export function receiptMessage(owner, { bundle, k, m, piece }, place, gen) {
+  return new Writer().raw(encoder.encode('commonty storage receipt v2\0')).raw(unhex(owner)).raw(bundle)
+    .u32(k).u32(m).u64(piece).u64(place).u64(gen).done();
 }
 
 // "<bundle hex>.<k>-<m>.<piece>", numbers written one way only (no leading
@@ -811,6 +814,10 @@ export class Storage {
       return text(400, 'not a lease');
     }
     if (String(to) === (await this.boxes())[key]?.place) return json({ granted: false });
+    // the owner is the one whose space the stripe is in: the claiming box
+    // serves that owner's signed record of it, or no lease
+    const named = `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
+    if (!(await this.record(key, named, o).catch(() => null))) return json({ granted: false });
     const place = String(to);
     lease = `${o}:${l.key}`;
     const t = now();
@@ -839,7 +846,7 @@ export class Storage {
     e.gen = gen;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
     await this.storage.put(`lease:${lease}`, e);
-    const message = receiptMessage(l, BigInt(e.target), gen);
+    const message = receiptMessage(o, l, BigInt(e.target), gen);
     const sig = await (await signer(this.env))(message);
     return json({ committed: true, receipt: hex(join(message, unhex(this.env.WORKER_KEY), sig)) });
   }

@@ -41,15 +41,24 @@ pub fn may_sign(root: &Hash, devices: &[Hash], signer: &Hash) -> bool {
 // A link may follow another: a device leaving moves to a new generation;
 // otherwise the generation stays or moves on. A device moves it to the next
 // one; the root may move it past any (taking the account back, it goes above
-// every generation a branch made, so no two keys share a number).
-pub fn step_ok(prev_gen: u64, prev: &[Hash], next_gen: u64, next: &[Hash], by_root: bool) -> bool {
+// every generation a branch made, so no two keys share a number). Only a
+// link that moves it seals the one before (`sealed_prev`), so following
+// those seals always goes down.
+pub fn step_ok(
+    prev_gen: u64,
+    prev: &[Hash],
+    next_gen: u64,
+    next: &[Hash],
+    by_root: bool,
+    sealed_prev: bool,
+) -> bool {
     let up = if by_root {
         next_gen > prev_gen
     } else {
         prev_gen < u64::MAX && next_gen == prev_gen + 1
     };
-    if subset(prev, next) {
-        next_gen == prev_gen || up
+    if subset(prev, next) && next_gen == prev_gen {
+        !sealed_prev
     } else {
         up
     }
@@ -60,6 +69,8 @@ pub struct Link {
     pub signer: Hash,
     pub gen: u64,
     pub devices: Vec<Hash>,
+    // whether it seals the generation before
+    pub sealed_prev: bool,
 }
 
 fn links_ok(root: &Hash, links: &[Link], i: usize) -> bool {
@@ -75,6 +86,7 @@ fn links_ok(root: &Hash, links: &[Link], i: usize) -> bool {
             next.gen,
             &next.devices,
             same_hash(&next.signer, root),
+            next.sealed_prev,
         )
     {
         return false;
