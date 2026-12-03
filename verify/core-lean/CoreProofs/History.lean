@@ -125,13 +125,6 @@ theorem history.newest_in_bucket_spec (times : Slice U64) (now : U64) (i : Usize
   unfold history.newest_in_bucket
   step*
 
-@[step]
-theorem option_eq_usize_spec (a b : Option Usize) :
-    core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize a b ⦃ r =>
-      r = true ↔ a = b ⦄ := by
-  cases a <;> cases b <;>
-    simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq]
-
 /-- The policy's window: Forever keeps all, Thin keeps every version younger than `all_for`,
 KeepFor every version younger than `secs`. -/
 def InWindow (policy : history.Policy) (now t : ℕ) : Prop :=
@@ -158,20 +151,23 @@ theorem history.thin_loop_spec (times : Slice U64) (must_keep : Slice Bool) (now
   simp only []
   split
   · have hlt : i.val < times.length := by scalar_tac
+    have htop : (match top with
+          | none => ok false
+          | some t => ok (decide (t = i))) ⦃ f => f = true ↔ top = some i ⦄ := by
+      cases top <;> simp
+    step with htop as ⟨ f0, hf0 ⟩
     have hforced :
         (if i < must_keep.len then do
             let b ← must_keep.index_usize i
-            if b = true then ok true
-              else core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize top (some i)
-          else core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize top (some i))
+            if b = true then ok true else ok f0
+          else ok f0)
         ⦃ f => f = true ↔ (must_keep.val[i.val]? = some true ∨ top = some i) ⦄ := by
       split
       · step as ⟨ b, hb ⟩
         have : must_keep.val[i.val]? = some b := by
           rw [hb]; exact List.getElem?_eq_getElem (by scalar_tac)
-        split <;> step* <;> simp_all
-      · step*
-        have : must_keep.val[i.val]? = none := by simp; scalar_tac
+        split <;> simp_all
+      · have : must_keep.val[i.val]? = none := by simp; scalar_tac
         simp_all
     step with hforced as ⟨ forced, hf ⟩
     step as ⟨ t, ht ⟩

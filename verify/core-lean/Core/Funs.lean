@@ -25,18 +25,6 @@ noncomputable section
 
 namespace StorageCore
 
-/-- Trait implementation: [core::cmp::{impl core::cmp::PartialEq<core::cmp::Ordering> for core::cmp::Ordering}]
-    Source: '/rustc/library/core/src/cmp.rs', lines 414:43-414:52
-    Name pattern: [core::cmp::PartialEq<core::cmp::Ordering, core::cmp::Ordering>] -/
-@[reducible, rust_trait_impl
-  "core::cmp::PartialEq<core::cmp::Ordering, core::cmp::Ordering>"]
-impl_def core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering : core.cmp.PartialEq
-  Ordering Ordering := {
-  eq := core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering
-}
-
 /-- Trait implementation: [core::option::{impl core::fmt::Debug for core::option::Option<T>}]
     Source: '/rustc/library/core/src/option.rs', lines 592:15-592:20
     Name pattern: [core::fmt::Debug<core::option::Option<@T>>] -/
@@ -175,7 +163,7 @@ def durable.Holder.Insts.CoreCmpOrd : core.cmp.Ord durable.Holder := {
 }
 
 /-- [commonty_storage_core::order::contains_u64]: loop 0:
-    Source: 'core/src/order.rs', lines 71:4-78:1
+    Source: 'core/src/order.rs', lines 80:4-87:1
     Visibility: public -/
 @[rust_loop]
 def order.contains_u64_loop
@@ -192,7 +180,7 @@ def order.contains_u64_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::order::contains_u64]:
-    Source: 'core/src/order.rs', lines 69:0-78:1
+    Source: 'core/src/order.rs', lines 78:0-87:1
     Visibility: public -/
 @[reducible]
 def order.contains_u64 (list : Slice Std.U64) (x : Std.U64) : Result Bool := do
@@ -243,12 +231,12 @@ def durable.surviving
   ok (UScalar.cast .U64 i)
 
 /-- [commonty_storage_core::ratio::MAX_PIECES]
-    Source: 'core/src/ratio.rs', lines 62:0-62:32
+    Source: 'core/src/ratio.rs', lines 72:0-72:32
     Visibility: public -/
 @[global_simps, irreducible] def ratio.MAX_PIECES : Std.U64 := 255#u64
 
 /-- [commonty_storage_core::ratio::valid_ratio]:
-    Source: 'core/src/ratio.rs', lines 64:0-66:1
+    Source: 'core/src/ratio.rs', lines 74:0-76:1
     Visibility: public -/
 def ratio.valid_ratio (k : Std.U64) (m : Std.U64) : Result Bool := do
   if k >= 1#u64
@@ -294,7 +282,7 @@ def durable.spare
   else ok 0#u64
 
 /-- [commonty_storage_core::order::compare_hash]: loop 0:
-    Source: 'core/src/order.rs', lines 31:4-41:1
+    Source: 'core/src/order.rs', lines 40:4-50:1
     Visibility: public -/
 @[rust_loop]
 def order.compare_hash_loop
@@ -316,7 +304,7 @@ def order.compare_hash_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::order::compare_hash]:
-    Source: 'core/src/order.rs', lines 29:0-41:1
+    Source: 'core/src/order.rs', lines 38:0-50:1
     Visibility: public -/
 @[reducible]
 def order.compare_hash
@@ -326,7 +314,7 @@ def order.compare_hash
   order.compare_hash_loop a b 0#usize
 
 /-- [commonty_storage_core::order::contains_hash]: loop 0:
-    Source: 'core/src/order.rs', lines 58:4-67:1
+    Source: 'core/src/order.rs', lines 67:4-76:1
     Visibility: public -/
 @[rust_loop]
 def order.contains_hash_loop
@@ -351,7 +339,7 @@ def order.contains_hash_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::order::contains_hash]:
-    Source: 'core/src/order.rs', lines 55:0-67:1
+    Source: 'core/src/order.rs', lines 64:0-76:1
     Visibility: public -/
 def order.contains_hash
   (sorted : Slice (Array Std.U8 32#usize)) (h : Array Std.U8 32#usize) :
@@ -883,7 +871,7 @@ def history.newest_in_bucket
   history.newest_in_bucket_loop times now i all_for daily_for ti bi 0#usize
 
 /-- [commonty_storage_core::history::thin]: loop 0:
-    Source: 'core/src/history.rs', lines 91:4-103:5
+    Source: 'core/src/history.rs', lines 91:4-107:5
     Visibility: public -/
 @[rust_loop]
 def history.thin_loop
@@ -895,34 +883,33 @@ def history.thin_loop
   let i1 := Slice.len times
   if i < i1
   then
+    let forced ← match top with
+                   | none => ok false
+                   | some t => ok (t = i)
     let i2 := Slice.len must_keep
-    let forced ←
+    let forced1 ←
       if i < i2
       then
         do
         let b ← Slice.index_usize must_keep i
         if b
         then ok true
-        else
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqUsize top (some i)
-      else
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqUsize top (some i)
+        else ok forced
+      else ok forced
     let i3 ← Slice.index_usize times i
     let a ← history.age now i3
     let k ←
       match policy with
       | history.Policy.Forever => ok true
       | history.Policy.Thin all_for daily_for =>
-        if forced
+        if forced1
         then ok true
         else
           if a < all_for
           then ok true
           else history.newest_in_bucket times now i all_for daily_for
       | history.Policy.KeepFor secs =>
-        if forced
+        if forced1
         then ok true
         else ok (a < secs)
     let keep1 ← alloc.vec.Vec.push keep k
@@ -932,7 +919,7 @@ def history.thin_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::history::thin]:
-    Source: 'core/src/history.rs', lines 87:0-105:1
+    Source: 'core/src/history.rs', lines 87:0-109:1
     Visibility: public -/
 def history.thin
   (times : Slice Std.U64) (must_keep : Slice Bool) (now : Std.U64)
@@ -1026,60 +1013,47 @@ def index.VersionId.Insts.CoreCmpEq : core.cmp.Eq index.VersionId := {
   assert_fields_are_eq := index.VersionId.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
-/-- [commonty_storage_core::index::{impl core::hash::Hash for commonty_storage_core::index::VersionId}::hash]:
-    Source: 'core/src/index.rs', lines 5:44-5:48
+/-- [commonty_storage_core::index::{impl core::cmp::Ord for commonty_storage_core::index::VersionId}::cmp]:
+    Source: 'core/src/index.rs', lines 5:56-5:59
     Visibility: public -/
-def index.VersionId.Insts.CoreHashHash.hash
-  {__H : Type _} (corehashHasherInst : core.hash.Hasher __H)
-  (self : index.VersionId) (state : __H) :
-  Result __H
-  := do
-  let state1 ←
-    U64.Insts.CoreHashHash.hash corehashHasherInst self.device state
-  U64.Insts.CoreHashHash.hash corehashHasherInst self.seq state1
+def index.VersionId.Insts.CoreCmpOrd.cmp
+  (self : index.VersionId) (other : index.VersionId) : Result Ordering := do
+  let o ← lift (core.cmp.impls.OrdU64.cmp self.device other.device)
+  match o with
+  | Ordering.lt => ok Ordering.lt
+  | Ordering.eq => ok (core.cmp.impls.OrdU64.cmp self.seq other.seq)
+  | Ordering.gt => ok Ordering.gt
 
-/-- Trait implementation: [commonty_storage_core::index::{impl core::hash::Hash for commonty_storage_core::index::VersionId}]
-    Source: 'core/src/index.rs', lines 5:44-5:48 -/
+/-- [commonty_storage_core::index::{impl core::cmp::PartialOrd<commonty_storage_core::index::VersionId> for commonty_storage_core::index::VersionId}::partial_cmp]:
+    Source: 'core/src/index.rs', lines 5:44-5:54
+    Visibility: public -/
+def index.VersionId.Insts.CoreCmpPartialOrdVersionId.partial_cmp
+  (self : index.VersionId) (other : index.VersionId) :
+  Result (Option Ordering)
+  := do
+  let o ← index.VersionId.Insts.CoreCmpOrd.cmp self other
+  ok (some o)
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::PartialOrd<commonty_storage_core::index::VersionId> for commonty_storage_core::index::VersionId}]
+    Source: 'core/src/index.rs', lines 5:44-5:54 -/
 @[reducible]
-def index.VersionId.Insts.CoreHashHash : core.hash.Hash index.VersionId := {
-  hash := fun {H : Type} (corehashHasherInst : core.hash.Hasher H) =>
-    index.VersionId.Insts.CoreHashHash.hash corehashHasherInst
+def index.VersionId.Insts.CoreCmpPartialOrdVersionId : core.cmp.PartialOrd
+  index.VersionId index.VersionId := {
+  partialEqInst := index.VersionId.Insts.CoreCmpPartialEqVersionId
+  partial_cmp := index.VersionId.Insts.CoreCmpPartialOrdVersionId.partial_cmp
 }
 
-/-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Version}::clone]:
-    Source: 'core/src/index.rs', lines 14:9-14:14
-    Visibility: public -/
-def index.Version.Insts.CoreCloneClone.clone
-  (self : index.Version) : Result index.Version := do
-  let vi ← index.VersionId.Insts.CoreCloneClone.clone self.id
-  let v ← alloc.vec.CloneVec.clone core.clone.CloneU8 self.path
-  let o ←
-    core.option.Option.Insts.CoreCloneClone.clone
-      index.VersionId.Insts.CoreCloneClone self.parent
-  let a ← core.array.CloneArray.clone core.clone.CloneU8 self.content
-  let i ← lift (core.clone.impls.CloneU64.clone self.size)
-  let i1 ← lift (core.clone.impls.CloneU64.clone self.time)
-  let b ← lift (core.clone.impls.CloneBool.clone self.deleted)
-  ok
-    {
-      id := vi,
-      path := v,
-      parent := o,
-      content := a,
-      size := i,
-      time := i1,
-      deleted := b
-    }
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Version}]
-    Source: 'core/src/index.rs', lines 14:9-14:14 -/
+/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::Ord for commonty_storage_core::index::VersionId}]
+    Source: 'core/src/index.rs', lines 5:56-5:59 -/
 @[reducible]
-def index.Version.Insts.CoreCloneClone : core.clone.Clone index.Version := {
-  clone := index.Version.Insts.CoreCloneClone.clone
+def index.VersionId.Insts.CoreCmpOrd : core.cmp.Ord index.VersionId := {
+  eqInst := index.VersionId.Insts.CoreCmpEq
+  partialOrdInst := index.VersionId.Insts.CoreCmpPartialOrdVersionId
+  cmp := index.VersionId.Insts.CoreCmpOrd.cmp
 }
 
 /-- [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Version}::fmt]:
-    Source: 'core/src/index.rs', lines 14:16-14:21
+    Source: 'core/src/index.rs', lines 14:9-14:14
     Visibility: public -/
 def index.Version.Insts.CoreFmtDebug.fmt
   (self : index.Version) (f : core.fmt.Formatter) :
@@ -1102,185 +1076,38 @@ def index.Version.Insts.CoreFmtDebug.fmt
     "Version id path parent content size time deleted") s
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Version}]
-    Source: 'core/src/index.rs', lines 14:16-14:21 -/
+    Source: 'core/src/index.rs', lines 14:9-14:14 -/
 @[reducible]
 def index.Version.Insts.CoreFmtDebug : core.fmt.Debug index.Version := {
   fmt := index.Version.Insts.CoreFmtDebug.fmt
 }
 
-/-- [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Version> for commonty_storage_core::index::Version}::eq]:
-    Source: 'core/src/index.rs', lines 14:23-14:32
+/-- [commonty_storage_core::index::copy_parent]:
+    Source: 'core/src/index.rs', lines 25:0-33:1 -/
+def index.copy_parent
+  (p : Option index.VersionId) : Result (Option index.VersionId) := do
+  match p with
+  | none => ok none
+  | some _ => ok p
+
+/-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Version}::clone]:
+    Source: 'core/src/index.rs', lines 37:4-47:5
     Visibility: public -/
-def index.Version.Insts.CoreCmpPartialEqVersion.eq
-  (self : index.Version) (other : index.Version) : Result Bool := do
-  if self.size = other.size
-  then
-    if self.time = other.time
-    then
-      if self.deleted = other.deleted
-      then
-        let b ←
-          index.VersionId.Insts.CoreCmpPartialEqVersionId.eq self.id other.id
-        if b
-        then
-          let b1 ←
-            alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU8 
-              self.path other.path
-          if b1
-          then
-            let b2 ←
-              core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                index.VersionId.Insts.CoreCmpPartialEqVersionId self.parent
-                other.parent
-            if b2
-            then
-              core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
-                self.content other.content
-            else ok false
-          else ok false
-        else ok false
-      else ok false
-    else ok false
-  else ok false
+def index.Version.Insts.CoreCloneClone.clone
+  (self : index.Version) : Result index.Version := do
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU8 self.path
+  let o ← index.copy_parent self.parent
+  ok { self with path := v, parent := o }
 
-/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Version> for commonty_storage_core::index::Version}]
-    Source: 'core/src/index.rs', lines 14:23-14:32 -/
+/-- Trait implementation: [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Version}]
+    Source: 'core/src/index.rs', lines 36:0-48:1 -/
 @[reducible]
-impl_def index.Version.Insts.CoreCmpPartialEqVersion : core.cmp.PartialEq
-  index.Version index.Version := {
-  eq := index.Version.Insts.CoreCmpPartialEqVersion.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    index.Version.Insts.CoreCmpPartialEqVersion
-}
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::marker::StructuralPartialEq for commonty_storage_core::index::Version}]
-    Source: 'core/src/index.rs', lines 14:23-14:32 -/
-@[reducible]
-def index.Version.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq index.Version := {
-}
-
-/-- [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Version}::assert_fields_are_eq]:
-    Source: 'core/src/index.rs', lines 14:34-14:36
-    Visibility: public -/
-def index.Version.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : index.Version) : Result Unit := do
-  ok ()
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Version}]
-    Source: 'core/src/index.rs', lines 14:34-14:36 -/
-@[reducible]
-def index.Version.Insts.CoreCmpEq : core.cmp.Eq index.Version := {
-  partialEqInst := index.Version.Insts.CoreCmpPartialEqVersion
-  assert_fields_are_eq := index.Version.Insts.CoreCmpEq.assert_fields_are_eq
-}
-
-/-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Index}::clone]:
-    Source: 'core/src/index.rs', lines 27:9-27:14
-    Visibility: public -/
-def index.Index.Insts.CoreCloneClone.clone
-  (self : index.Index) : Result index.Index := do
-  let v ←
-    alloc.vec.CloneVec.clone index.Version.Insts.CoreCloneClone self.versions
-  let v1 ←
-    alloc.vec.CloneVec.clone index.VersionId.Insts.CoreCloneClone
-      self.forgotten
-  ok { versions := v, forgotten := v1 }
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Index}]
-    Source: 'core/src/index.rs', lines 27:9-27:14 -/
-@[reducible]
-def index.Index.Insts.CoreCloneClone : core.clone.Clone index.Index := {
-  clone := index.Index.Insts.CoreCloneClone.clone
-}
-
-/-- [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Index}::fmt]:
-    Source: 'core/src/index.rs', lines 27:16-27:21
-    Visibility: public -/
-def index.Index.Insts.CoreFmtDebug.fmt
-  (self : index.Index) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  let dyn :=
-    Dyn.mk _ (core.fmt.DebugVec index.Version.Insts.CoreFmtDebug) self.versions
-  let dyn1 :=
-    Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec
-      index.VersionId.Insts.CoreFmtDebug)) self.forgotten
-  core.fmt.Formatter.debug_struct_field2_finish f (toStr
-    "Index versions forgotten") dyn dyn1
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Index}]
-    Source: 'core/src/index.rs', lines 27:16-27:21 -/
-@[reducible]
-def index.Index.Insts.CoreFmtDebug : core.fmt.Debug index.Index := {
-  fmt := index.Index.Insts.CoreFmtDebug.fmt
-}
-
-/-- [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Index> for commonty_storage_core::index::Index}::eq]:
-    Source: 'core/src/index.rs', lines 27:23-27:32
-    Visibility: public -/
-def index.Index.Insts.CoreCmpPartialEqIndex.eq
-  (self : index.Index) (other : index.Index) : Result Bool := do
-  let b ←
-    alloc.vec.partial_eq.PartialEqVec.eq
-      index.Version.Insts.CoreCmpPartialEqVersion self.versions other.versions
-  if b
-  then
-    alloc.vec.partial_eq.PartialEqVec.eq
-      index.VersionId.Insts.CoreCmpPartialEqVersionId self.forgotten
-      other.forgotten
-  else ok false
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Index> for commonty_storage_core::index::Index}]
-    Source: 'core/src/index.rs', lines 27:23-27:32 -/
-@[reducible]
-impl_def index.Index.Insts.CoreCmpPartialEqIndex : core.cmp.PartialEq
-  index.Index index.Index := {
-  eq := index.Index.Insts.CoreCmpPartialEqIndex.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    index.Index.Insts.CoreCmpPartialEqIndex
-}
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::marker::StructuralPartialEq for commonty_storage_core::index::Index}]
-    Source: 'core/src/index.rs', lines 27:23-27:32 -/
-@[reducible]
-def index.Index.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq index.Index := {
-}
-
-/-- [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Index}::assert_fields_are_eq]:
-    Source: 'core/src/index.rs', lines 27:34-27:36
-    Visibility: public -/
-def index.Index.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : index.Index) : Result Unit := do
-  ok ()
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Index}]
-    Source: 'core/src/index.rs', lines 27:34-27:36 -/
-@[reducible]
-def index.Index.Insts.CoreCmpEq : core.cmp.Eq index.Index := {
-  partialEqInst := index.Index.Insts.CoreCmpPartialEqIndex
-  assert_fields_are_eq := index.Index.Insts.CoreCmpEq.assert_fields_are_eq
-}
-
-/-- [commonty_storage_core::index::{impl core::default::Default for commonty_storage_core::index::Index}::default]:
-    Source: 'core/src/index.rs', lines 27:38-27:45
-    Visibility: public -/
-def index.Index.Insts.CoreDefaultDefault.default : Result index.Index := do
-  let v ← alloc.vec.Vec.Insts.CoreDefaultDefault.default index.Version
-  let v1 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default index.VersionId
-  ok { versions := v, forgotten := v1 }
-
-/-- Trait implementation: [commonty_storage_core::index::{impl core::default::Default for commonty_storage_core::index::Index}]
-    Source: 'core/src/index.rs', lines 27:38-27:45 -/
-@[reducible]
-def index.Index.Insts.CoreDefaultDefault : core.default.Default index.Index
-  := {
-  default := index.Index.Insts.CoreDefaultDefault.default
+def index.Version.Insts.CoreCloneClone : core.clone.Clone index.Version := {
+  clone := index.Version.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_storage_core::order::compare_u64]:
-    Source: 'core/src/order.rs', lines 3:0-11:1
+    Source: 'core/src/order.rs', lines 12:0-20:1
     Visibility: public -/
 def order.compare_u64 (a : Std.U64) (b : Std.U64) : Result Ordering := do
   if a < b
@@ -1289,34 +1116,8 @@ def order.compare_u64 (a : Std.U64) (b : Std.U64) : Result Ordering := do
        then ok Ordering.gt
        else ok Ordering.eq
 
-/-- [commonty_storage_core::index::compare_id]:
-    Source: 'core/src/index.rs', lines 33:0-38:1
-    Visibility: public -/
-def index.compare_id
-  (a : index.VersionId) (b : index.VersionId) : Result Ordering := do
-  let o ← order.compare_u64 a.device b.device
-  match o with
-  | Ordering.lt => ok Ordering.lt
-  | Ordering.eq => order.compare_u64 a.seq b.seq
-  | Ordering.gt => ok Ordering.gt
-
-/-- [commonty_storage_core::index::compare_parent]:
-    Source: 'core/src/index.rs', lines 40:0-47:1 -/
-def index.compare_parent
-  (a : Option index.VersionId) (b : Option index.VersionId) :
-  Result Ordering
-  := do
-  match a with
-  | none => match b with
-            | none => ok Ordering.eq
-            | some _ => ok Ordering.lt
-  | some x =>
-    match b with
-    | none => ok Ordering.gt
-    | some y => index.compare_id x y
-
 /-- [commonty_storage_core::order::compare_bytes]: loop 0:
-    Source: 'core/src/order.rs', lines 15:4-25:1
+    Source: 'core/src/order.rs', lines 24:4-34:1
     Visibility: public -/
 @[rust_loop]
 def order.compare_bytes_loop
@@ -1351,15 +1152,41 @@ def order.compare_bytes_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::order::compare_bytes]:
-    Source: 'core/src/order.rs', lines 13:0-25:1
+    Source: 'core/src/order.rs', lines 22:0-34:1
     Visibility: public -/
 @[reducible]
 def order.compare_bytes
   (a : Slice Std.U8) (b : Slice Std.U8) : Result Ordering := do
   order.compare_bytes_loop a b 0#usize
 
+/-- [commonty_storage_core::index::compare_id]:
+    Source: 'core/src/index.rs', lines 75:0-80:1
+    Visibility: public -/
+def index.compare_id
+  (a : index.VersionId) (b : index.VersionId) : Result Ordering := do
+  let o ← order.compare_u64 a.device b.device
+  match o with
+  | Ordering.lt => ok Ordering.lt
+  | Ordering.eq => order.compare_u64 a.seq b.seq
+  | Ordering.gt => ok Ordering.gt
+
+/-- [commonty_storage_core::index::compare_parent]:
+    Source: 'core/src/index.rs', lines 82:0-89:1 -/
+def index.compare_parent
+  (a : Option index.VersionId) (b : Option index.VersionId) :
+  Result Ordering
+  := do
+  match a with
+  | none => match b with
+            | none => ok Ordering.eq
+            | some _ => ok Ordering.lt
+  | some x =>
+    match b with
+    | none => ok Ordering.gt
+    | some y => index.compare_id x y
+
 /-- [commonty_storage_core::index::compare_version]:
-    Source: 'core/src/index.rs', lines 50:0-76:1
+    Source: 'core/src/index.rs', lines 92:0-118:1
     Visibility: public -/
 def index.compare_version
   (a : index.Version) (b : index.Version) : Result Ordering := do
@@ -1399,8 +1226,144 @@ def index.compare_version
     | Ordering.gt => ok Ordering.gt
   | Ordering.gt => ok Ordering.gt
 
+/-- [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Version> for commonty_storage_core::index::Version}::eq]:
+    Source: 'core/src/index.rs', lines 51:4-53:5
+    Visibility: public -/
+def index.Version.Insts.CoreCmpPartialEqVersion.eq
+  (self : index.Version) (other : index.Version) : Result Bool := do
+  let o ← index.compare_version self other
+  match o with
+  | Ordering.lt => ok false
+  | Ordering.eq => ok true
+  | Ordering.gt => ok false
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Version> for commonty_storage_core::index::Version}]
+    Source: 'core/src/index.rs', lines 50:0-54:1 -/
+@[reducible]
+impl_def index.Version.Insts.CoreCmpPartialEqVersion : core.cmp.PartialEq
+  index.Version index.Version := {
+  eq := index.Version.Insts.CoreCmpPartialEqVersion.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    index.Version.Insts.CoreCmpPartialEqVersion
+}
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Version}]
+    Source: 'core/src/index.rs', lines 56:0-56:22 -/
+@[reducible]
+impl_def index.Version.Insts.CoreCmpEq : core.cmp.Eq index.Version := {
+  partialEqInst := index.Version.Insts.CoreCmpPartialEqVersion
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    index.Version.Insts.CoreCmpEq
+}
+
+/-- [commonty_storage_core::index::{impl core::default::Default for commonty_storage_core::index::Index}::default]:
+    Source: 'core/src/index.rs', lines 59:4-64:5
+    Visibility: public -/
+def index.Index.Insts.CoreDefaultDefault.default : Result index.Index := do
+  ok
+    {
+      versions := (alloc.vec.Vec.new index.Version),
+      forgotten := (alloc.vec.Vec.new index.VersionId)
+    }
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::default::Default for commonty_storage_core::index::Index}]
+    Source: 'core/src/index.rs', lines 58:0-65:1 -/
+@[reducible]
+def index.Index.Insts.CoreDefaultDefault : core.default.Default index.Index
+  := {
+  default := index.Index.Insts.CoreDefaultDefault.default
+}
+
+/-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Index}::clone]:
+    Source: 'core/src/index.rs', lines 69:9-69:14
+    Visibility: public -/
+def index.Index.Insts.CoreCloneClone.clone
+  (self : index.Index) : Result index.Index := do
+  let v ←
+    alloc.vec.CloneVec.clone index.Version.Insts.CoreCloneClone self.versions
+  let v1 ←
+    alloc.vec.CloneVec.clone index.VersionId.Insts.CoreCloneClone
+      self.forgotten
+  ok { versions := v, forgotten := v1 }
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Index}]
+    Source: 'core/src/index.rs', lines 69:9-69:14 -/
+@[reducible]
+def index.Index.Insts.CoreCloneClone : core.clone.Clone index.Index := {
+  clone := index.Index.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Index}::fmt]:
+    Source: 'core/src/index.rs', lines 69:16-69:21
+    Visibility: public -/
+def index.Index.Insts.CoreFmtDebug.fmt
+  (self : index.Index) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (core.fmt.DebugVec index.Version.Insts.CoreFmtDebug) self.versions
+  let dyn1 :=
+    Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec
+      index.VersionId.Insts.CoreFmtDebug)) self.forgotten
+  core.fmt.Formatter.debug_struct_field2_finish f (toStr
+    "Index versions forgotten") dyn dyn1
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Index}]
+    Source: 'core/src/index.rs', lines 69:16-69:21 -/
+@[reducible]
+def index.Index.Insts.CoreFmtDebug : core.fmt.Debug index.Index := {
+  fmt := index.Index.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Index> for commonty_storage_core::index::Index}::eq]:
+    Source: 'core/src/index.rs', lines 69:23-69:32
+    Visibility: public -/
+def index.Index.Insts.CoreCmpPartialEqIndex.eq
+  (self : index.Index) (other : index.Index) : Result Bool := do
+  let b ←
+    alloc.vec.partial_eq.PartialEqVec.eq
+      index.Version.Insts.CoreCmpPartialEqVersion self.versions other.versions
+  if b
+  then
+    alloc.vec.partial_eq.PartialEqVec.eq
+      index.VersionId.Insts.CoreCmpPartialEqVersionId self.forgotten
+      other.forgotten
+  else ok false
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Index> for commonty_storage_core::index::Index}]
+    Source: 'core/src/index.rs', lines 69:23-69:32 -/
+@[reducible]
+impl_def index.Index.Insts.CoreCmpPartialEqIndex : core.cmp.PartialEq
+  index.Index index.Index := {
+  eq := index.Index.Insts.CoreCmpPartialEqIndex.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    index.Index.Insts.CoreCmpPartialEqIndex
+}
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::marker::StructuralPartialEq for commonty_storage_core::index::Index}]
+    Source: 'core/src/index.rs', lines 69:23-69:32 -/
+@[reducible]
+def index.Index.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq index.Index := {
+}
+
+/-- [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Index}::assert_fields_are_eq]:
+    Source: 'core/src/index.rs', lines 69:34-69:36
+    Visibility: public -/
+def index.Index.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : index.Index) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Index}]
+    Source: 'core/src/index.rs', lines 69:34-69:36 -/
+@[reducible]
+def index.Index.Insts.CoreCmpEq : core.cmp.Eq index.Index := {
+  partialEqInst := index.Index.Insts.CoreCmpPartialEqIndex
+  assert_fields_are_eq := index.Index.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
 /-- [commonty_storage_core::index::versions_canonical]: loop 0:
-    Source: 'core/src/index.rs', lines 80:4-87:1
+    Source: 'core/src/index.rs', lines 122:4-129:1
     Visibility: public -/
 @[rust_loop]
 def index.versions_canonical_loop
@@ -1413,24 +1376,26 @@ def index.versions_canonical_loop
     let v2 ← Slice.index_usize v i
     let o ← index.compare_version v1 v2
     let b ←
-      core.cmp.PartialEq.ne.trait_default
-        core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering o Ordering.lt
+      match o with
+      | Ordering.lt => ok true
+      | Ordering.eq => ok false
+      | Ordering.gt => ok false
     if b
-    then ok false
-    else let i3 ← i + 1#usize
+    then let i3 ← i + 1#usize
          index.versions_canonical_loop v i3
+    else ok false
   else ok true
 partial_fixpoint
 
 /-- [commonty_storage_core::index::versions_canonical]:
-    Source: 'core/src/index.rs', lines 78:0-87:1
+    Source: 'core/src/index.rs', lines 120:0-129:1
     Visibility: public -/
 @[reducible]
 def index.versions_canonical (v : Slice index.Version) : Result Bool := do
   index.versions_canonical_loop v 1#usize
 
 /-- [commonty_storage_core::index::ids_canonical]: loop 0:
-    Source: 'core/src/index.rs', lines 91:4-98:1
+    Source: 'core/src/index.rs', lines 133:4-140:1
     Visibility: public -/
 @[rust_loop]
 def index.ids_canonical_loop
@@ -1443,24 +1408,26 @@ def index.ids_canonical_loop
     let vi1 ← Slice.index_usize v i
     let o ← index.compare_id vi vi1
     let b ←
-      core.cmp.PartialEq.ne.trait_default
-        core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering o Ordering.lt
+      match o with
+      | Ordering.lt => ok true
+      | Ordering.eq => ok false
+      | Ordering.gt => ok false
     if b
-    then ok false
-    else let i3 ← i + 1#usize
+    then let i3 ← i + 1#usize
          index.ids_canonical_loop v i3
+    else ok false
   else ok true
 partial_fixpoint
 
 /-- [commonty_storage_core::index::ids_canonical]:
-    Source: 'core/src/index.rs', lines 89:0-98:1
+    Source: 'core/src/index.rs', lines 131:0-140:1
     Visibility: public -/
 @[reducible]
 def index.ids_canonical (v : Slice index.VersionId) : Result Bool := do
   index.ids_canonical_loop v 1#usize
 
 /-- [commonty_storage_core::index::canonical]:
-    Source: 'core/src/index.rs', lines 100:0-102:1
+    Source: 'core/src/index.rs', lines 142:0-144:1
     Visibility: public -/
 def index.canonical (idx : index.Index) : Result Bool := do
   let s := alloc.vec.Vec.deref idx.versions
@@ -1471,7 +1438,7 @@ def index.canonical (idx : index.Index) : Result Bool := do
   else ok false
 
 /-- [commonty_storage_core::index::merge_versions]: loop 0:
-    Source: 'core/src/index.rs', lines 109:4-125:5
+    Source: 'core/src/index.rs', lines 151:4-167:5
     Visibility: public -/
 @[rust_loop]
 def index.merge_versions_loop0
@@ -1510,7 +1477,7 @@ def index.merge_versions_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::merge_versions]: loop 1:
-    Source: 'core/src/index.rs', lines 126:4-129:5
+    Source: 'core/src/index.rs', lines 168:4-171:5
     Visibility: public -/
 @[rust_loop]
 def index.merge_versions_loop1
@@ -1530,7 +1497,7 @@ def index.merge_versions_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::index::merge_versions]: loop 2:
-    Source: 'core/src/index.rs', lines 130:4-133:5
+    Source: 'core/src/index.rs', lines 172:4-175:5
     Visibility: public -/
 @[rust_loop]
 def index.merge_versions_loop2
@@ -1550,7 +1517,7 @@ def index.merge_versions_loop2
 partial_fixpoint
 
 /-- [commonty_storage_core::index::merge_versions]:
-    Source: 'core/src/index.rs', lines 105:0-135:1
+    Source: 'core/src/index.rs', lines 147:0-177:1
     Visibility: public -/
 def index.merge_versions
   (a : Slice index.Version) (b : Slice index.Version) :
@@ -1563,7 +1530,7 @@ def index.merge_versions
   index.merge_versions_loop2 b out1 j
 
 /-- [commonty_storage_core::index::merge_ids]: loop 0:
-    Source: 'core/src/index.rs', lines 141:4-157:5
+    Source: 'core/src/index.rs', lines 183:4-199:5
     Visibility: public -/
 @[rust_loop]
 def index.merge_ids_loop0
@@ -1599,7 +1566,7 @@ def index.merge_ids_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::merge_ids]: loop 1:
-    Source: 'core/src/index.rs', lines 158:4-161:5
+    Source: 'core/src/index.rs', lines 200:4-203:5
     Visibility: public -/
 @[rust_loop]
 def index.merge_ids_loop1
@@ -1618,7 +1585,7 @@ def index.merge_ids_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::index::merge_ids]: loop 2:
-    Source: 'core/src/index.rs', lines 162:4-165:5
+    Source: 'core/src/index.rs', lines 204:4-207:5
     Visibility: public -/
 @[rust_loop]
 def index.merge_ids_loop2
@@ -1637,7 +1604,7 @@ def index.merge_ids_loop2
 partial_fixpoint
 
 /-- [commonty_storage_core::index::merge_ids]:
-    Source: 'core/src/index.rs', lines 137:0-167:1
+    Source: 'core/src/index.rs', lines 179:0-209:1
     Visibility: public -/
 def index.merge_ids
   (a : Slice index.VersionId) (b : Slice index.VersionId) :
@@ -1650,7 +1617,7 @@ def index.merge_ids
   index.merge_ids_loop2 b out1 j
 
 /-- [commonty_storage_core::index::merge]:
-    Source: 'core/src/index.rs', lines 169:0-174:1
+    Source: 'core/src/index.rs', lines 211:0-216:1
     Visibility: public -/
 def index.merge (a : index.Index) (b : index.Index) : Result index.Index := do
   let s := alloc.vec.Vec.deref a.versions
@@ -1662,7 +1629,7 @@ def index.merge (a : index.Index) (b : index.Index) : Result index.Index := do
   ok { versions := v, forgotten := v1 }
 
 /-- [commonty_storage_core::index::sort_versions]: loop 0:
-    Source: 'core/src/index.rs', lines 180:10-181:37
+    Source: 'core/src/index.rs', lines 222:10-223:37
     Visibility: public -/
 @[rust_loop]
 def index.sort_versions_loop0
@@ -1686,7 +1653,7 @@ def index.sort_versions_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::sort_versions]: loop 2:
-    Source: 'core/src/index.rs', lines 187:8-190:9
+    Source: 'core/src/index.rs', lines 229:8-232:9
     Visibility: public -/
 @[rust_loop]
 def index.sort_versions_loop1_loop0
@@ -1714,7 +1681,7 @@ def index.sort_versions_loop1_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::sort_versions]: loop 1:
-    Source: 'core/src/index.rs', lines 184:4-195:5
+    Source: 'core/src/index.rs', lines 226:4-237:5
     Visibility: public -/
 @[rust_loop]
 def index.sort_versions_loop1
@@ -1741,7 +1708,7 @@ def index.sort_versions_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::index::sort_versions]:
-    Source: 'core/src/index.rs', lines 177:0-200:1
+    Source: 'core/src/index.rs', lines 219:0-243:1
     Visibility: public -/
 def index.sort_versions
   (v : Slice index.Version) : Result (alloc.vec.Vec index.Version) := do
@@ -1749,13 +1716,17 @@ def index.sort_versions
     index.sort_versions_loop0 v (alloc.vec.Vec.new (alloc.vec.Vec
       index.Version)) 0#usize
   let runs1 ← index.sort_versions_loop1 runs
-  let (o, _) ← alloc.vec.Vec.pop alloc.alloc.Global runs1
-  match o with
-  | none => ok (alloc.vec.Vec.new index.Version)
-  | some r => ok r
+  let i := alloc.vec.Vec.len runs1
+  if i = 1#usize
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        index.Version)) runs1 0#usize
+    alloc.vec.CloneVec.clone index.Version.Insts.CoreCloneClone v1
+  else ok (alloc.vec.Vec.new index.Version)
 
 /-- [commonty_storage_core::index::sort_ids]: loop 0:
-    Source: 'core/src/index.rs', lines 205:10-206:29
+    Source: 'core/src/index.rs', lines 248:10-249:29
     Visibility: public -/
 @[rust_loop]
 def index.sort_ids_loop0
@@ -1778,7 +1749,7 @@ def index.sort_ids_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::sort_ids]: loop 2:
-    Source: 'core/src/index.rs', lines 212:8-215:9
+    Source: 'core/src/index.rs', lines 255:8-258:9
     Visibility: public -/
 @[rust_loop]
 def index.sort_ids_loop1_loop0
@@ -1806,7 +1777,7 @@ def index.sort_ids_loop1_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::sort_ids]: loop 1:
-    Source: 'core/src/index.rs', lines 209:4-220:5
+    Source: 'core/src/index.rs', lines 252:4-263:5
     Visibility: public -/
 @[rust_loop]
 def index.sort_ids_loop1
@@ -1834,7 +1805,7 @@ def index.sort_ids_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::index::sort_ids]:
-    Source: 'core/src/index.rs', lines 202:0-225:1
+    Source: 'core/src/index.rs', lines 245:0-269:1
     Visibility: public -/
 def index.sort_ids
   (v : Slice index.VersionId) : Result (alloc.vec.Vec index.VersionId) := do
@@ -1842,13 +1813,17 @@ def index.sort_ids
     index.sort_ids_loop0 v (alloc.vec.Vec.new (alloc.vec.Vec index.VersionId))
       0#usize
   let runs1 ← index.sort_ids_loop1 runs
-  let (o, _) ← alloc.vec.Vec.pop alloc.alloc.Global runs1
-  match o with
-  | none => ok (alloc.vec.Vec.new index.VersionId)
-  | some r => ok r
+  let i := alloc.vec.Vec.len runs1
+  if i = 1#usize
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        index.VersionId)) runs1 0#usize
+    alloc.vec.CloneVec.clone index.VersionId.Insts.CoreCloneClone v1
+  else ok (alloc.vec.Vec.new index.VersionId)
 
 /-- [commonty_storage_core::index::insert]:
-    Source: 'core/src/index.rs', lines 227:0-233:1
+    Source: 'core/src/index.rs', lines 271:0-277:1
     Visibility: public -/
 def index.insert
   (idx : index.Index) (v : index.Version) : Result index.Index := do
@@ -1865,7 +1840,7 @@ def index.insert
   ok { versions := v2, forgotten := v3 }
 
 /-- [commonty_storage_core::index::forget]:
-    Source: 'core/src/index.rs', lines 235:0-240:1
+    Source: 'core/src/index.rs', lines 279:0-284:1
     Visibility: public -/
 def index.forget
   (idx : index.Index) (ids : Slice index.VersionId) : Result index.Index := do
@@ -1878,7 +1853,7 @@ def index.forget
   ok { versions := v, forgotten := v2 }
 
 /-- [commonty_storage_core::index::contains_id]: loop 0:
-    Source: 'core/src/index.rs', lines 245:4-254:1
+    Source: 'core/src/index.rs', lines 289:4-298:1
     Visibility: public -/
 @[rust_loop]
 def index.contains_id_loop
@@ -1903,7 +1878,7 @@ def index.contains_id_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::index::contains_id]:
-    Source: 'core/src/index.rs', lines 242:0-254:1
+    Source: 'core/src/index.rs', lines 286:0-298:1
     Visibility: public -/
 def index.contains_id
   (sorted : Slice index.VersionId) (id : index.VersionId) : Result Bool := do
@@ -1911,7 +1886,7 @@ def index.contains_id
   index.contains_id_loop sorted id 0#usize hi
 
 /-- [commonty_storage_core::index::parents]: loop 0:
-    Source: 'core/src/index.rs', lines 260:4-265:5
+    Source: 'core/src/index.rs', lines 304:4-309:5
     Visibility: public -/
 @[rust_loop]
 def index.parents_loop
@@ -1934,7 +1909,7 @@ def index.parents_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::index::parents]:
-    Source: 'core/src/index.rs', lines 257:0-267:1
+    Source: 'core/src/index.rs', lines 301:0-311:1
     Visibility: public -/
 def index.parents
   (idx : index.Index) : Result (alloc.vec.Vec index.VersionId) := do
@@ -1943,7 +1918,7 @@ def index.parents
   index.sort_ids s
 
 /-- [commonty_storage_core::index::heads]: loop 0:
-    Source: 'core/src/index.rs', lines 274:4-277:5
+    Source: 'core/src/index.rs', lines 318:4-321:5
     Visibility: public -/
 @[rust_loop]
 def index.heads_loop
@@ -1966,35 +1941,35 @@ def index.heads_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::index::heads]:
-    Source: 'core/src/index.rs', lines 270:0-279:1
+    Source: 'core/src/index.rs', lines 314:0-323:1
     Visibility: public -/
 def index.heads (idx : index.Index) : Result (alloc.vec.Vec Bool) := do
   let ps ← index.parents idx
   index.heads_loop idx ps (alloc.vec.Vec.new Bool) 0#usize
 
 /-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Entry}::clone]:
-    Source: 'core/src/index.rs', lines 283:9-283:14
+    Source: 'core/src/index.rs', lines 327:9-327:14
     Visibility: public -/
 def index.Entry.Insts.CoreCloneClone.clone
   (self : index.Entry) : Result index.Entry := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::Entry}]
-    Source: 'core/src/index.rs', lines 283:9-283:14 -/
+    Source: 'core/src/index.rs', lines 327:9-327:14 -/
 @[reducible]
 def index.Entry.Insts.CoreCloneClone : core.clone.Clone index.Entry := {
   clone := index.Entry.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::marker::Copy for commonty_storage_core::index::Entry}]
-    Source: 'core/src/index.rs', lines 283:16-283:20 -/
+    Source: 'core/src/index.rs', lines 327:16-327:20 -/
 @[reducible]
 def index.Entry.Insts.CoreMarkerCopy : core.marker.Copy index.Entry := {
   cloneInst := index.Entry.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Entry}::fmt]:
-    Source: 'core/src/index.rs', lines 283:22-283:27
+    Source: 'core/src/index.rs', lines 327:22-327:27
     Visibility: public -/
 def index.Entry.Insts.CoreFmtDebug.fmt
   (self : index.Entry) (f : core.fmt.Formatter) :
@@ -2006,14 +1981,14 @@ def index.Entry.Insts.CoreFmtDebug.fmt
     dyn dyn1
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::fmt::Debug for commonty_storage_core::index::Entry}]
-    Source: 'core/src/index.rs', lines 283:22-283:27 -/
+    Source: 'core/src/index.rs', lines 327:22-327:27 -/
 @[reducible]
 def index.Entry.Insts.CoreFmtDebug : core.fmt.Debug index.Entry := {
   fmt := index.Entry.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Entry> for commonty_storage_core::index::Entry}::eq]:
-    Source: 'core/src/index.rs', lines 283:29-283:38
+    Source: 'core/src/index.rs', lines 327:29-327:38
     Visibility: public -/
 def index.Entry.Insts.CoreCmpPartialEqEntry.eq
   (self : index.Entry) (other : index.Entry) : Result Bool := do
@@ -2022,7 +1997,7 @@ def index.Entry.Insts.CoreCmpPartialEqEntry.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::PartialEq<commonty_storage_core::index::Entry> for commonty_storage_core::index::Entry}]
-    Source: 'core/src/index.rs', lines 283:29-283:38 -/
+    Source: 'core/src/index.rs', lines 327:29-327:38 -/
 @[reducible]
 impl_def index.Entry.Insts.CoreCmpPartialEqEntry : core.cmp.PartialEq
   index.Entry index.Entry := {
@@ -2032,21 +2007,21 @@ impl_def index.Entry.Insts.CoreCmpPartialEqEntry : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::marker::StructuralPartialEq for commonty_storage_core::index::Entry}]
-    Source: 'core/src/index.rs', lines 283:29-283:38 -/
+    Source: 'core/src/index.rs', lines 327:29-327:38 -/
 @[reducible]
 def index.Entry.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq index.Entry := {
 }
 
 /-- [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Entry}::assert_fields_are_eq]:
-    Source: 'core/src/index.rs', lines 283:40-283:42
+    Source: 'core/src/index.rs', lines 327:40-327:42
     Visibility: public -/
 def index.Entry.Insts.CoreCmpEq.assert_fields_are_eq
   (self : index.Entry) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::index::{impl core::cmp::Eq for commonty_storage_core::index::Entry}]
-    Source: 'core/src/index.rs', lines 283:40-283:42 -/
+    Source: 'core/src/index.rs', lines 327:40-327:42 -/
 @[reducible]
 def index.Entry.Insts.CoreCmpEq : core.cmp.Eq index.Entry := {
   partialEqInst := index.Entry.Insts.CoreCmpPartialEqEntry
@@ -2054,16 +2029,19 @@ def index.Entry.Insts.CoreCmpEq : core.cmp.Eq index.Entry := {
 }
 
 /-- [commonty_storage_core::index::wins_over]:
-    Source: 'core/src/index.rs', lines 290:0-295:1 -/
+    Source: 'core/src/index.rs', lines 334:0-339:1 -/
 def index.wins_over (a : index.Version) (b : index.Version) : Result Bool := do
   if a.time != b.time
   then ok (a.time > b.time)
   else
     let o ← index.compare_id a.id b.id
-    core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering.eq o Ordering.gt
+    match o with
+    | Ordering.lt => ok false
+    | Ordering.eq => ok false
+    | Ordering.gt => ok true
 
 /-- [commonty_storage_core::index::listed]:
-    Source: 'core/src/index.rs', lines 297:0-299:1 -/
+    Source: 'core/src/index.rs', lines 341:0-343:1 -/
 def index.listed
   (idx : index.Index) (is_head : Slice Bool) (i : Std.Usize) :
   Result Bool
@@ -2083,7 +2061,7 @@ def index.listed
   else ok false
 
 /-- [commonty_storage_core::index::listing]: loop 1:
-    Source: 'core/src/index.rs', lines 309:8-313:9
+    Source: 'core/src/index.rs', lines 353:8-360:9
     Visibility: public -/
 @[rust_loop]
 def index.listing_loop0_loop0
@@ -2102,7 +2080,11 @@ def index.listing_loop0_loop0
         v start
     let s1 := alloc.vec.Vec.deref v2.path
     let o ← order.compare_bytes s s1
-    let b ← core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering.eq o Ordering.eq
+    let b ←
+      match o with
+      | Ordering.lt => ok false
+      | Ordering.eq => ok true
+      | Ordering.gt => ok false
     if b
     then let end1 ← «end» + 1#usize
          index.listing_loop0_loop0 v start end1
@@ -2111,7 +2093,7 @@ def index.listing_loop0_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::listing]: loop 2:
-    Source: 'core/src/index.rs', lines 316:8-330:9
+    Source: 'core/src/index.rs', lines 363:8-377:9
     Visibility: public -/
 @[rust_loop]
 def index.listing_loop0_loop1
@@ -2151,7 +2133,7 @@ def index.listing_loop0_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::index::listing]: loop 3:
-    Source: 'core/src/index.rs', lines 337:12-345:13
+    Source: 'core/src/index.rs', lines 384:12-392:13
     Visibility: public -/
 @[rust_loop]
 def index.listing_loop0_loop2
@@ -2181,7 +2163,7 @@ def index.listing_loop0_loop2
 partial_fixpoint
 
 /-- [commonty_storage_core::index::listing]: loop 0:
-    Source: 'core/src/index.rs', lines 307:4-348:5
+    Source: 'core/src/index.rs', lines 351:4-395:5
     Visibility: public -/
 @[rust_loop]
 def index.listing_loop0
@@ -2212,24 +2194,70 @@ def index.listing_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::listing]:
-    Source: 'core/src/index.rs', lines 303:0-350:1
+    Source: 'core/src/index.rs', lines 347:0-397:1
     Visibility: public -/
 def index.listing
   (idx : index.Index) : Result (alloc.vec.Vec index.Entry) := do
   let is_head ← index.heads idx
   index.listing_loop0 idx is_head (alloc.vec.Vec.new index.Entry) 0#usize
 
-/-- [commonty_storage_core::index::history]:
-    Source: 'core/src/index.rs', lines 353:0-364:1
+/-- [commonty_storage_core::index::in_history]:
+    Source: 'core/src/index.rs', lines 399:0-402:1 -/
+def index.in_history
+  (idx : index.Index) (path : Slice Std.U8) (i : Std.Usize) : Result Bool := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice index.Version)
+      idx.versions i
+  let s := alloc.vec.Vec.deref v.path
+  let o ← order.compare_bytes s path
+  let b ←
+    match o with
+    | Ordering.lt => ok false
+    | Ordering.eq => ok true
+    | Ordering.gt => ok false
+  if b
+  then
+    let s1 := alloc.vec.Vec.deref idx.forgotten
+    let b1 ← index.contains_id s1 v.id
+    ok (¬ b1)
+  else ok false
+
+/-- [commonty_storage_core::index::history]: loop 0:
+    Source: 'core/src/index.rs', lines 408:4-413:5
     Visibility: public -/
+@[rust_loop]
+def index.history_loop
+  (idx : index.Index) (path : Slice Std.U8) (out : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := alloc.vec.Vec.len idx.versions
+  if i < i1
+  then
+    let b ← index.in_history idx path i
+    let out1 ←
+      if b
+      then do
+           let i2 ← lift (UScalar.cast .U64 i)
+           alloc.vec.Vec.push out i2
+      else ok out
+    let i2 ← i + 1#usize
+    index.history_loop idx path out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_storage_core::index::history]:
+    Source: 'core/src/index.rs', lines 405:0-415:1
+    Visibility: public -/
+@[reducible]
 def index.history
   (idx : index.Index) (path : Slice Std.U8) :
   Result (alloc.vec.Vec Std.U64)
   := do
-  sorry
+  index.history_loop idx path (alloc.vec.Vec.new Std.U64) 0#usize
 
 /-- [commonty_storage_core::index::conflict_name]: loop 0:
-    Source: 'core/src/index.rs', lines 370:4-375:5
+    Source: 'core/src/index.rs', lines 421:4-426:5
     Visibility: public -/
 @[rust_loop]
 def index.conflict_name_loop0
@@ -2249,7 +2277,7 @@ def index.conflict_name_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::index::conflict_name]: loop 1:
-    Source: 'core/src/index.rs', lines 378:4-383:5
+    Source: 'core/src/index.rs', lines 429:4-434:5
     Visibility: public -/
 @[rust_loop]
 def index.conflict_name_loop1
@@ -2269,7 +2297,7 @@ def index.conflict_name_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::index::conflict_name]: loop 2:
-    Source: 'core/src/index.rs', lines 386:4-389:5
+    Source: 'core/src/index.rs', lines 437:4-440:5
     Visibility: public -/
 @[rust_loop]
 def index.conflict_name_loop2
@@ -2287,7 +2315,7 @@ def index.conflict_name_loop2
 partial_fixpoint
 
 /-- [commonty_storage_core::index::conflict_name]: loop 3:
-    Source: 'core/src/index.rs', lines 392:4-395:5
+    Source: 'core/src/index.rs', lines 443:4-446:5
     Visibility: public -/
 @[rust_loop]
 def index.conflict_name_loop3
@@ -2306,7 +2334,7 @@ def index.conflict_name_loop3
 partial_fixpoint
 
 /-- [commonty_storage_core::index::conflict_name]: loop 4:
-    Source: 'core/src/index.rs', lines 397:4-400:5
+    Source: 'core/src/index.rs', lines 448:4-451:5
     Visibility: public -/
 @[rust_loop]
 def index.conflict_name_loop4
@@ -2324,7 +2352,7 @@ def index.conflict_name_loop4
 partial_fixpoint
 
 /-- [commonty_storage_core::index::conflict_name]: loop 5:
-    Source: 'core/src/index.rs', lines 403:4-406:5
+    Source: 'core/src/index.rs', lines 454:4-457:5
     Visibility: public -/
 @[rust_loop]
 def index.conflict_name_loop5
@@ -2342,7 +2370,7 @@ def index.conflict_name_loop5
 partial_fixpoint
 
 /-- [commonty_storage_core::index::conflict_name]:
-    Source: 'core/src/index.rs', lines 367:0-408:1
+    Source: 'core/src/index.rs', lines 418:0-459:1
     Visibility: public -/
 def index.conflict_name
   (path : Slice Std.U8) (device : Slice Std.U8) :
@@ -2364,8 +2392,16 @@ def index.conflict_name
   let out3 ← alloc.vec.Vec.push out2 41#u8
   index.conflict_name_loop5 path out3 dot1
 
+/-- [commonty_storage_core::order::same_bool]:
+    Source: 'core/src/order.rs', lines 4:0-10:1
+    Visibility: public -/
+def order.same_bool (a : Bool) (b : Bool) : Result Bool := do
+  if a
+  then ok b
+  else ok (¬ b)
+
 /-- [commonty_storage_core::order::hashes_strictly_sorted]: loop 0:
-    Source: 'core/src/order.rs', lines 46:4-53:1
+    Source: 'core/src/order.rs', lines 55:4-62:1
     Visibility: public -/
 @[rust_loop]
 def order.hashes_strictly_sorted_loop
@@ -2378,17 +2414,19 @@ def order.hashes_strictly_sorted_loop
     let a2 ← Slice.index_usize a i
     let o ← order.compare_hash a1 a2
     let b ←
-      core.cmp.PartialEq.ne.trait_default
-        core.cmp.Ordering.Insts.CoreCmpPartialEqOrdering o Ordering.lt
+      match o with
+      | Ordering.lt => ok true
+      | Ordering.eq => ok false
+      | Ordering.gt => ok false
     if b
-    then ok false
-    else let i3 ← i + 1#usize
+    then let i3 ← i + 1#usize
          order.hashes_strictly_sorted_loop a i3
+    else ok false
   else ok true
 partial_fixpoint
 
 /-- [commonty_storage_core::order::hashes_strictly_sorted]:
-    Source: 'core/src/order.rs', lines 44:0-53:1
+    Source: 'core/src/order.rs', lines 53:0-62:1
     Visibility: public -/
 @[reducible]
 def order.hashes_strictly_sorted
@@ -2396,7 +2434,7 @@ def order.hashes_strictly_sorted
   order.hashes_strictly_sorted_loop a 1#usize
 
 /-- [commonty_storage_core::order::count_u64]: loop 0:
-    Source: 'core/src/order.rs', lines 83:4-88:5
+    Source: 'core/src/order.rs', lines 92:4-97:5
     Visibility: public -/
 @[rust_loop]
 def order.count_u64_loop
@@ -2416,14 +2454,14 @@ def order.count_u64_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::order::count_u64]:
-    Source: 'core/src/order.rs', lines 80:0-90:1
+    Source: 'core/src/order.rs', lines 89:0-99:1
     Visibility: public -/
 @[reducible]
 def order.count_u64 (list : Slice Std.U64) (x : Std.U64) : Result Std.U64 := do
   order.count_u64_loop list x 0#u64 0#usize
 
 /-- [commonty_storage_core::order::sort_u64]: loop 1:
-    Source: 'core/src/order.rs', lines 97:8-100:9
+    Source: 'core/src/order.rs', lines 106:8-109:9
     Visibility: public -/
 @[rust_loop]
 def order.sort_u64_loop0_loop0
@@ -2442,7 +2480,7 @@ def order.sort_u64_loop0_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::order::sort_u64]: loop 0:
-    Source: 'core/src/order.rs', lines 95:4-102:5
+    Source: 'core/src/order.rs', lines 104:4-111:5
     Visibility: public -/
 @[rust_loop]
 def order.sort_u64_loop0
@@ -2457,14 +2495,14 @@ def order.sort_u64_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::order::sort_u64]:
-    Source: 'core/src/order.rs', lines 93:0-103:1
+    Source: 'core/src/order.rs', lines 102:0-112:1
     Visibility: public -/
 @[reducible]
 def order.sort_u64 (list : Slice Std.U64) : Result (Slice Std.U64) := do
   order.sort_u64_loop0 list 1#usize
 
 /-- [commonty_storage_core::order::sort_u64_descending]: loop 1:
-    Source: 'core/src/order.rs', lines 109:8-112:9
+    Source: 'core/src/order.rs', lines 118:8-121:9
     Visibility: public -/
 @[rust_loop]
 def order.sort_u64_descending_loop0_loop0
@@ -2483,7 +2521,7 @@ def order.sort_u64_descending_loop0_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::order::sort_u64_descending]: loop 0:
-    Source: 'core/src/order.rs', lines 107:4-114:5
+    Source: 'core/src/order.rs', lines 116:4-123:5
     Visibility: public -/
 @[rust_loop]
 def order.sort_u64_descending_loop0
@@ -2498,7 +2536,7 @@ def order.sort_u64_descending_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::order::sort_u64_descending]:
-    Source: 'core/src/order.rs', lines 105:0-115:1
+    Source: 'core/src/order.rs', lines 114:0-124:1
     Visibility: public -/
 @[reducible]
 def order.sort_u64_descending
@@ -2506,7 +2544,7 @@ def order.sort_u64_descending
   order.sort_u64_descending_loop0 list 1#usize
 
 /-- [commonty_storage_core::order::distinct_u64]: loop 0:
-    Source: 'core/src/order.rs', lines 120:4-125:5
+    Source: 'core/src/order.rs', lines 129:4-134:5
     Visibility: public -/
 @[rust_loop]
 def order.distinct_u64_loop
@@ -2528,7 +2566,7 @@ def order.distinct_u64_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::order::distinct_u64]:
-    Source: 'core/src/order.rs', lines 117:0-128:1
+    Source: 'core/src/order.rs', lines 126:0-137:1
     Visibility: public -/
 def order.distinct_u64
   (list : Slice Std.U64) : Result (alloc.vec.Vec Std.U64) := do
@@ -2584,20 +2622,20 @@ def place.Place.Insts.CoreFmtDebug : core.fmt.Debug place.Place := {
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Place> for commonty_storage_core::place::Place}::eq]:
-    Source: 'core/src/place.rs', lines 7:29-7:38
+    Source: 'core/src/place.rs', lines 18:4-25:5
     Visibility: public -/
 def place.Place.Insts.CoreCmpPartialEqPlace.eq
-  (self : place.Place) (other : place.Place) : Result Bool := do
-  if self.id = other.id
+  (self : place.Place) (o : place.Place) : Result Bool := do
+  if self.id = o.id
   then
-    if self.region = other.region
+    if self.region = o.region
     then
-      if self.home = other.home
+      if self.home = o.home
       then
-        if self.box_id = other.box_id
+        if self.box_id = o.box_id
         then
-          if self.free = other.free
-          then ok (self.up = other.up)
+          if self.free = o.free
+          then order.same_bool self.up o.up
           else ok false
         else ok false
       else ok false
@@ -2605,7 +2643,7 @@ def place.Place.Insts.CoreCmpPartialEqPlace.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Place> for commonty_storage_core::place::Place}]
-    Source: 'core/src/place.rs', lines 7:29-7:38 -/
+    Source: 'core/src/place.rs', lines 17:0-26:1 -/
 @[reducible]
 impl_def place.Place.Insts.CoreCmpPartialEqPlace : core.cmp.PartialEq
   place.Place place.Place := {
@@ -2614,30 +2652,17 @@ impl_def place.Place.Insts.CoreCmpPartialEqPlace : core.cmp.PartialEq
     place.Place.Insts.CoreCmpPartialEqPlace
 }
 
-/-- Trait implementation: [commonty_storage_core::place::{impl core::marker::StructuralPartialEq for commonty_storage_core::place::Place}]
-    Source: 'core/src/place.rs', lines 7:29-7:38 -/
-@[reducible]
-def place.Place.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq place.Place := {
-}
-
-/-- [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Place}::assert_fields_are_eq]:
-    Source: 'core/src/place.rs', lines 7:40-7:42
-    Visibility: public -/
-def place.Place.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : place.Place) : Result Unit := do
-  ok ()
-
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Place}]
-    Source: 'core/src/place.rs', lines 7:40-7:42 -/
+    Source: 'core/src/place.rs', lines 28:0-28:20 -/
 @[reducible]
-def place.Place.Insts.CoreCmpEq : core.cmp.Eq place.Place := {
+impl_def place.Place.Insts.CoreCmpEq : core.cmp.Eq place.Place := {
   partialEqInst := place.Place.Insts.CoreCmpPartialEqPlace
-  assert_fields_are_eq := place.Place.Insts.CoreCmpEq.assert_fields_are_eq
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    place.Place.Insts.CoreCmpEq
 }
 
 /-- [commonty_storage_core::place::find_place]: loop 0:
-    Source: 'core/src/place.rs', lines 19:4-26:1
+    Source: 'core/src/place.rs', lines 32:4-39:1
     Visibility: public -/
 @[rust_loop]
 def place.find_place_loop
@@ -2656,7 +2681,7 @@ def place.find_place_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::find_place]:
-    Source: 'core/src/place.rs', lines 17:0-26:1
+    Source: 'core/src/place.rs', lines 30:0-39:1
     Visibility: public -/
 @[reducible]
 def place.find_place
@@ -2664,28 +2689,28 @@ def place.find_place
   place.find_place_loop places id 0#usize
 
 /-- [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Crowding}::clone]:
-    Source: 'core/src/place.rs', lines 31:9-31:14
+    Source: 'core/src/place.rs', lines 44:9-44:14
     Visibility: public -/
 def place.Crowding.Insts.CoreCloneClone.clone
   (self : place.Crowding) : Result place.Crowding := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Crowding}]
-    Source: 'core/src/place.rs', lines 31:9-31:14 -/
+    Source: 'core/src/place.rs', lines 44:9-44:14 -/
 @[reducible]
 def place.Crowding.Insts.CoreCloneClone : core.clone.Clone place.Crowding := {
   clone := place.Crowding.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::Copy for commonty_storage_core::place::Crowding}]
-    Source: 'core/src/place.rs', lines 31:16-31:20 -/
+    Source: 'core/src/place.rs', lines 44:16-44:20 -/
 @[reducible]
 def place.Crowding.Insts.CoreMarkerCopy : core.marker.Copy place.Crowding := {
   cloneInst := place.Crowding.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Crowding}::fmt]:
-    Source: 'core/src/place.rs', lines 31:22-31:27
+    Source: 'core/src/place.rs', lines 44:22-44:27
     Visibility: public -/
 def place.Crowding.Insts.CoreFmtDebug.fmt
   (self : place.Crowding) (f : core.fmt.Formatter) :
@@ -2703,14 +2728,14 @@ def place.Crowding.Insts.CoreFmtDebug.fmt
     "Crowding disk region home box_id free_left id") s
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Crowding}]
-    Source: 'core/src/place.rs', lines 31:22-31:27 -/
+    Source: 'core/src/place.rs', lines 44:22-44:27 -/
 @[reducible]
 def place.Crowding.Insts.CoreFmtDebug : core.fmt.Debug place.Crowding := {
   fmt := place.Crowding.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Crowding> for commonty_storage_core::place::Crowding}::eq]:
-    Source: 'core/src/place.rs', lines 31:29-31:38
+    Source: 'core/src/place.rs', lines 44:29-44:38
     Visibility: public -/
 def place.Crowding.Insts.CoreCmpPartialEqCrowding.eq
   (self : place.Crowding) (other : place.Crowding) : Result Bool := do
@@ -2731,7 +2756,7 @@ def place.Crowding.Insts.CoreCmpPartialEqCrowding.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Crowding> for commonty_storage_core::place::Crowding}]
-    Source: 'core/src/place.rs', lines 31:29-31:38 -/
+    Source: 'core/src/place.rs', lines 44:29-44:38 -/
 @[reducible]
 impl_def place.Crowding.Insts.CoreCmpPartialEqCrowding : core.cmp.PartialEq
   place.Crowding place.Crowding := {
@@ -2741,21 +2766,21 @@ impl_def place.Crowding.Insts.CoreCmpPartialEqCrowding : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::StructuralPartialEq for commonty_storage_core::place::Crowding}]
-    Source: 'core/src/place.rs', lines 31:29-31:38 -/
+    Source: 'core/src/place.rs', lines 44:29-44:38 -/
 @[reducible]
 def place.Crowding.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq place.Crowding := {
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Crowding}::assert_fields_are_eq]:
-    Source: 'core/src/place.rs', lines 31:40-31:42
+    Source: 'core/src/place.rs', lines 44:40-44:42
     Visibility: public -/
 def place.Crowding.Insts.CoreCmpEq.assert_fields_are_eq
   (self : place.Crowding) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Crowding}]
-    Source: 'core/src/place.rs', lines 31:40-31:42 -/
+    Source: 'core/src/place.rs', lines 44:40-44:42 -/
 @[reducible]
 def place.Crowding.Insts.CoreCmpEq : core.cmp.Eq place.Crowding := {
   partialEqInst := place.Crowding.Insts.CoreCmpPartialEqCrowding
@@ -2763,27 +2788,27 @@ def place.Crowding.Insts.CoreCmpEq : core.cmp.Eq place.Crowding := {
 }
 
 /-- [commonty_storage_core::place::less_crowded]:
-    Source: 'core/src/place.rs', lines 41:0-58:1 -/
+    Source: 'core/src/place.rs', lines 54:0-71:1 -/
 def place.less_crowded
   (a : place.Crowding) (b : place.Crowding) : Result Bool := do
-  if a.disk != b.disk
-  then ok (a.disk < b.disk)
+  if a.region != b.region
+  then ok (a.region < b.region)
   else
-    if a.region != b.region
-    then ok (a.region < b.region)
+    if a.home != b.home
+    then ok (a.home < b.home)
     else
-      if a.home != b.home
-      then ok (a.home < b.home)
+      if a.box_id != b.box_id
+      then ok (a.box_id < b.box_id)
       else
-        if a.box_id != b.box_id
-        then ok (a.box_id < b.box_id)
+        if a.disk != b.disk
+        then ok (a.disk < b.disk)
         else
           if a.free_left != b.free_left
           then ok (a.free_left > b.free_left)
           else ok (a.id < b.id)
 
 /-- [commonty_storage_core::place::crowding]: loop 0:
-    Source: 'core/src/place.rs', lines 75:4-90:5 -/
+    Source: 'core/src/place.rs', lines 88:4-103:5 -/
 @[rust_loop]
 def place.crowding_loop
   (used : Slice place.Place) (i : Std.U64) (i1 : Std.U64) (i2 : Std.U64)
@@ -2813,7 +2838,7 @@ def place.crowding_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::crowding]:
-    Source: 'core/src/place.rs', lines 60:0-92:1 -/
+    Source: 'core/src/place.rs', lines 73:0-105:1 -/
 def place.crowding
   (used : Slice place.Place) (p : place.Place) (taken : Std.U64)
   (size : Std.U64) :
@@ -2839,7 +2864,7 @@ def place.crowding
     }
 
 /-- [commonty_storage_core::place::has_room]:
-    Source: 'core/src/place.rs', lines 94:0-99:1
+    Source: 'core/src/place.rs', lines 107:0-112:1
     Visibility: public -/
 def place.has_room
   (free : Std.U64) (taken : Std.U64) (size : Std.U64) : Result Bool := do
@@ -2849,7 +2874,7 @@ def place.has_room
        ok (taken < i)
 
 /-- [commonty_storage_core::place::choose]: loop 0:
-    Source: 'core/src/place.rs', lines 110:4-115:5
+    Source: 'core/src/place.rs', lines 124:4-129:5
     Visibility: public -/
 @[rust_loop]
 def place.choose_loop0
@@ -2875,11 +2900,11 @@ def place.choose_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::choose]: loop 2:
-    Source: 'core/src/place.rs', lines 128:8-139:9
+    Source: 'core/src/place.rs', lines 142:8-158:9
     Visibility: public -/
 @[rust_loop]
 def place.choose_loop1_loop0
-  (places : Slice place.Place) (size : Std.U64)
+  (places : Slice place.Place) (existing : Slice Std.U64) (size : Std.U64)
   (used : alloc.vec.Vec place.Place) (chosen : alloc.vec.Vec Std.U64)
   (best : Option Std.Usize) (best_crowding : place.Crowding) (j : Std.Usize) :
   Result (Option Std.Usize)
@@ -2890,37 +2915,49 @@ def place.choose_loop1_loop0
     let p ← Slice.index_usize places j
     let s := alloc.vec.Vec.deref chosen
     let taken ← order.count_u64 s p.id
+    let b ← order.contains_u64 existing p.id
+    let used_here ← if b
+                      then ok true
+                      else ok (decide (taken > 0#u64))
     let (best1, best_crowding1) ←
       if p.up
       then
-        do
-        let b ← place.has_room p.free taken size
-        if b
-        then
-          let s1 := alloc.vec.Vec.deref used
-          let c ← place.crowding s1 p taken size
-          let b1 := core.option.Option.is_none best
+        if used_here
+        then ok (best, best_crowding)
+        else
+          do
+          let b1 ← place.has_room p.free taken size
           if b1
-          then ok (some j, c)
-          else
-            let b2 ← place.less_crowded c best_crowding
-            if b2
+          then
+            let s1 := alloc.vec.Vec.deref used
+            let c ← place.crowding s1 p taken size
+            let first ←
+              match best with
+              | none => ok true
+              | some _ => ok false
+            if first
             then ok (some j, c)
-            else ok (best, best_crowding)
-        else ok (best, best_crowding)
+            else
+              let b2 ← place.less_crowded c best_crowding
+              if b2
+              then ok (some j, c)
+              else ok (best, best_crowding)
+          else ok (best, best_crowding)
       else ok (best, best_crowding)
     let j1 ← j + 1#usize
-    place.choose_loop1_loop0 places size used chosen best1 best_crowding1 j1
+    place.choose_loop1_loop0 places existing size used chosen best1
+      best_crowding1 j1
   else ok best
 partial_fixpoint
 
 /-- [commonty_storage_core::place::choose]: loop 1:
-    Source: 'core/src/place.rs', lines 117:4-149:1
+    Source: 'core/src/place.rs', lines 131:4-168:1
     Visibility: public -/
 @[rust_loop]
 def place.choose_loop1
-  (places : Slice place.Place) (count : Std.U64) (size : Std.U64)
-  (used : alloc.vec.Vec place.Place) (chosen : alloc.vec.Vec Std.U64) :
+  (places : Slice place.Place) (existing : Slice Std.U64) (count : Std.U64)
+  (size : Std.U64) (used : alloc.vec.Vec place.Place)
+  (chosen : alloc.vec.Vec Std.U64) :
   Result (Option (alloc.vec.Vec Std.U64))
   := do
   let i := alloc.vec.Vec.len chosen
@@ -2928,7 +2965,7 @@ def place.choose_loop1
   if i1 < count
   then
     let best ←
-      place.choose_loop1_loop0 places size used chosen none
+      place.choose_loop1_loop0 places existing size used chosen none
         {
           disk := 0#u64,
           region := 0#u64,
@@ -2943,12 +2980,12 @@ def place.choose_loop1
       let p ← Slice.index_usize places j
       let chosen1 ← alloc.vec.Vec.push chosen p.id
       let used1 ← alloc.vec.Vec.push used p
-      place.choose_loop1 places count size used1 chosen1
+      place.choose_loop1 places existing count size used1 chosen1
   else ok (some chosen)
 partial_fixpoint
 
 /-- [commonty_storage_core::place::choose]:
-    Source: 'core/src/place.rs', lines 104:0-149:1
+    Source: 'core/src/place.rs', lines 118:0-168:1
     Visibility: public -/
 def place.choose
   (places : Slice place.Place) (existing : Slice Std.U64) (count : Std.U64)
@@ -2961,31 +2998,32 @@ def place.choose
     let used ←
       place.choose_loop0 places existing (alloc.vec.Vec.new place.Place)
         0#usize
-    place.choose_loop1 places count size used (alloc.vec.Vec.new Std.U64)
+    place.choose_loop1 places existing count size used (alloc.vec.Vec.new
+      Std.U64)
 
 /-- [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Spread}::clone]:
-    Source: 'core/src/place.rs', lines 153:9-153:14
+    Source: 'core/src/place.rs', lines 172:9-172:14
     Visibility: public -/
 def place.Spread.Insts.CoreCloneClone.clone
   (self : place.Spread) : Result place.Spread := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Spread}]
-    Source: 'core/src/place.rs', lines 153:9-153:14 -/
+    Source: 'core/src/place.rs', lines 172:9-172:14 -/
 @[reducible]
 def place.Spread.Insts.CoreCloneClone : core.clone.Clone place.Spread := {
   clone := place.Spread.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::Copy for commonty_storage_core::place::Spread}]
-    Source: 'core/src/place.rs', lines 153:16-153:20 -/
+    Source: 'core/src/place.rs', lines 172:16-172:20 -/
 @[reducible]
 def place.Spread.Insts.CoreMarkerCopy : core.marker.Copy place.Spread := {
   cloneInst := place.Spread.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Spread}::fmt]:
-    Source: 'core/src/place.rs', lines 153:22-153:27
+    Source: 'core/src/place.rs', lines 172:22-172:27
     Visibility: public -/
 def place.Spread.Insts.CoreFmtDebug.fmt
   (self : place.Spread) (f : core.fmt.Formatter) :
@@ -3011,14 +3049,14 @@ def place.Spread.Insts.CoreFmtDebug.fmt
     s
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Spread}]
-    Source: 'core/src/place.rs', lines 153:22-153:27 -/
+    Source: 'core/src/place.rs', lines 172:22-172:27 -/
 @[reducible]
 def place.Spread.Insts.CoreFmtDebug : core.fmt.Debug place.Spread := {
   fmt := place.Spread.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Spread> for commonty_storage_core::place::Spread}::eq]:
-    Source: 'core/src/place.rs', lines 153:29-153:38
+    Source: 'core/src/place.rs', lines 172:29-172:38
     Visibility: public -/
 def place.Spread.Insts.CoreCmpPartialEqSpread.eq
   (self : place.Spread) (other : place.Spread) : Result Bool := do
@@ -3048,7 +3086,7 @@ def place.Spread.Insts.CoreCmpPartialEqSpread.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Spread> for commonty_storage_core::place::Spread}]
-    Source: 'core/src/place.rs', lines 153:29-153:38 -/
+    Source: 'core/src/place.rs', lines 172:29-172:38 -/
 @[reducible]
 impl_def place.Spread.Insts.CoreCmpPartialEqSpread : core.cmp.PartialEq
   place.Spread place.Spread := {
@@ -3058,21 +3096,21 @@ impl_def place.Spread.Insts.CoreCmpPartialEqSpread : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::StructuralPartialEq for commonty_storage_core::place::Spread}]
-    Source: 'core/src/place.rs', lines 153:29-153:38 -/
+    Source: 'core/src/place.rs', lines 172:29-172:38 -/
 @[reducible]
 def place.Spread.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq place.Spread := {
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Spread}::assert_fields_are_eq]:
-    Source: 'core/src/place.rs', lines 153:40-153:42
+    Source: 'core/src/place.rs', lines 172:40-172:42
     Visibility: public -/
 def place.Spread.Insts.CoreCmpEq.assert_fields_are_eq
   (self : place.Spread) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Spread}]
-    Source: 'core/src/place.rs', lines 153:40-153:42 -/
+    Source: 'core/src/place.rs', lines 172:40-172:42 -/
 @[reducible]
 def place.Spread.Insts.CoreCmpEq : core.cmp.Eq place.Spread := {
   partialEqInst := place.Spread.Insts.CoreCmpPartialEqSpread
@@ -3080,23 +3118,23 @@ def place.Spread.Insts.CoreCmpEq : core.cmp.Eq place.Spread := {
 }
 
 /-- [commonty_storage_core::place::LEVEL_REGION]
-    Source: 'core/src/place.rs', lines 166:0-166:27 -/
+    Source: 'core/src/place.rs', lines 185:0-185:27 -/
 @[global_simps, irreducible] def place.LEVEL_REGION : Std.U8 := 0#u8
 
 /-- [commonty_storage_core::place::LEVEL_HOME]
-    Source: 'core/src/place.rs', lines 167:0-167:25 -/
+    Source: 'core/src/place.rs', lines 186:0-186:25 -/
 @[global_simps, irreducible] def place.LEVEL_HOME : Std.U8 := 1#u8
 
 /-- [commonty_storage_core::place::LEVEL_BOX]
-    Source: 'core/src/place.rs', lines 168:0-168:24 -/
+    Source: 'core/src/place.rs', lines 187:0-187:24 -/
 @[global_simps, irreducible] def place.LEVEL_BOX : Std.U8 := 2#u8
 
 /-- [commonty_storage_core::place::LEVEL_DISK]
-    Source: 'core/src/place.rs', lines 169:0-169:25 -/
+    Source: 'core/src/place.rs', lines 188:0-188:25 -/
 @[global_simps, irreducible] def place.LEVEL_DISK : Std.U8 := 3#u8
 
 /-- [commonty_storage_core::place::level_key]:
-    Source: 'core/src/place.rs', lines 171:0-181:1 -/
+    Source: 'core/src/place.rs', lines 190:0-200:1 -/
 def place.level_key (p : place.Place) (level : Std.U8) : Result Std.U64 := do
   if level = place.LEVEL_REGION
   then ok p.region
@@ -3108,7 +3146,7 @@ def place.level_key (p : place.Place) (level : Std.U8) : Result Std.U64 := do
          else ok p.id
 
 /-- [commonty_storage_core::place::group_sizes]: loop 1:
-    Source: 'core/src/place.rs', lines 192:8-198:9 -/
+    Source: 'core/src/place.rs', lines 211:8-217:9 -/
 @[rust_loop]
 def place.group_sizes_loop0_loop0
   (keys : alloc.vec.Vec Std.U64) (sizes : alloc.vec.Vec Std.U64)
@@ -3138,7 +3176,7 @@ def place.group_sizes_loop0_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::group_sizes]: loop 0:
-    Source: 'core/src/place.rs', lines 188:4-204:5 -/
+    Source: 'core/src/place.rs', lines 207:4-223:5 -/
 @[rust_loop]
 def place.group_sizes_loop0
   (used : Slice place.Place) (level : Std.U8) (keys : alloc.vec.Vec Std.U64)
@@ -3166,7 +3204,7 @@ def place.group_sizes_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::group_sizes]:
-    Source: 'core/src/place.rs', lines 184:0-207:1 -/
+    Source: 'core/src/place.rs', lines 203:0-226:1 -/
 def place.group_sizes
   (used : Slice place.Place) (level : Std.U8) :
   Result (alloc.vec.Vec Std.U64)
@@ -3179,7 +3217,7 @@ def place.group_sizes
   ok (deref_mut_back s1)
 
 /-- [commonty_storage_core::place::survivable]: loop 0:
-    Source: 'core/src/place.rs', lines 213:4-217:5
+    Source: 'core/src/place.rs', lines 232:4-236:5
     Visibility: public -/
 @[rust_loop]
 def place.survivable_loop
@@ -3205,7 +3243,7 @@ def place.survivable_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::survivable]:
-    Source: 'core/src/place.rs', lines 210:0-219:1
+    Source: 'core/src/place.rs', lines 229:0-238:1
     Visibility: public -/
 def place.survivable
   (sizes_descending : Slice Std.U64) (m : Std.U64) : Result Std.U64 := do
@@ -3213,7 +3251,7 @@ def place.survivable
   ok (UScalar.cast .U64 t)
 
 /-- [commonty_storage_core::place::spread]: loop 0:
-    Source: 'core/src/place.rs', lines 226:4-239:5
+    Source: 'core/src/place.rs', lines 245:4-258:5
     Visibility: public -/
 @[rust_loop]
 def place.spread_loop
@@ -3252,7 +3290,7 @@ def place.spread_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::spread]:
-    Source: 'core/src/place.rs', lines 223:0-255:1
+    Source: 'core/src/place.rs', lines 242:0-274:1
     Visibility: public -/
 def place.spread
   (places : Slice place.Place) (chosen : Slice Std.U64) (m : Std.U64) :
@@ -3300,7 +3338,7 @@ def place.spread
     }
 
 /-- [commonty_storage_core::place::up_disks]: loop 0:
-    Source: 'core/src/place.rs', lines 262:4-267:5
+    Source: 'core/src/place.rs', lines 281:4-286:5
     Visibility: public -/
 @[rust_loop]
 def place.up_disks_loop
@@ -3327,15 +3365,50 @@ def place.up_disks_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::up_disks]:
-    Source: 'core/src/place.rs', lines 259:0-269:1
+    Source: 'core/src/place.rs', lines 278:0-288:1
     Visibility: public -/
 def place.up_disks (places : Slice place.Place) : Result Std.U64 := do
   let ids ← place.up_disks_loop places (alloc.vec.Vec.new Std.U64) 0#usize
   let i := alloc.vec.Vec.len ids
   ok (UScalar.cast .U64 i)
 
+/-- [commonty_storage_core::place::up_regions]: loop 0:
+    Source: 'core/src/place.rs', lines 293:4-298:5
+    Visibility: public -/
+@[rust_loop]
+def place.up_regions_loop
+  (places : Slice place.Place) (ids : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let p ← Slice.index_usize places i
+    let ids1 ←
+      if p.up
+      then
+        do
+        let s := alloc.vec.Vec.deref ids
+        let b ← order.contains_u64 s p.region
+        if b
+        then ok ids
+        else alloc.vec.Vec.push ids p.region
+      else ok ids
+    let i2 ← i + 1#usize
+    place.up_regions_loop places ids1 i2
+  else ok ids
+partial_fixpoint
+
+/-- [commonty_storage_core::place::up_regions]:
+    Source: 'core/src/place.rs', lines 290:0-300:1
+    Visibility: public -/
+def place.up_regions (places : Slice place.Place) : Result Std.U64 := do
+  let ids ← place.up_regions_loop places (alloc.vec.Vec.new Std.U64) 0#usize
+  let i := alloc.vec.Vec.len ids
+  ok (UScalar.cast .U64 i)
+
 /-- [commonty_storage_core::place::up_boxes]: loop 0:
-    Source: 'core/src/place.rs', lines 274:4-279:5
+    Source: 'core/src/place.rs', lines 305:4-310:5
     Visibility: public -/
 @[rust_loop]
 def place.up_boxes_loop
@@ -3362,10 +3435,52 @@ def place.up_boxes_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::up_boxes]:
-    Source: 'core/src/place.rs', lines 271:0-281:1
+    Source: 'core/src/place.rs', lines 302:0-312:1
     Visibility: public -/
 def place.up_boxes (places : Slice place.Place) : Result Std.U64 := do
   let ids ← place.up_boxes_loop places (alloc.vec.Vec.new Std.U64) 0#usize
+  let i := alloc.vec.Vec.len ids
+  ok (UScalar.cast .U64 i)
+
+/-- [commonty_storage_core::place::roomy_disks]: loop 0:
+    Source: 'core/src/place.rs', lines 319:4-325:5
+    Visibility: public -/
+@[rust_loop]
+def place.roomy_disks_loop
+  (places : Slice place.Place) (size : Std.U64) (ids : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let p ← Slice.index_usize places i
+    let ids1 ←
+      if p.up
+      then
+        do
+        let b ← place.has_room p.free 0#u64 size
+        if b
+        then
+          let s := alloc.vec.Vec.deref ids
+          let b1 ← order.contains_u64 s p.id
+          if b1
+          then ok ids
+          else alloc.vec.Vec.push ids p.id
+        else ok ids
+      else ok ids
+    let i2 ← i + 1#usize
+    place.roomy_disks_loop places size ids1 i2
+  else ok ids
+partial_fixpoint
+
+/-- [commonty_storage_core::place::roomy_disks]:
+    Source: 'core/src/place.rs', lines 316:0-327:1
+    Visibility: public -/
+def place.roomy_disks
+  (places : Slice place.Place) (size : Std.U64) : Result Std.U64 := do
+  let ids ←
+    place.roomy_disks_loop places size (alloc.vec.Vec.new Std.U64) 0#usize
   let i := alloc.vec.Vec.len ids
   ok (UScalar.cast .U64 i)
 
@@ -3511,17 +3626,121 @@ def ratio.in_folder
     then ok false
     else ratio.in_folder_loop folder path 0#usize
 
+/-- [commonty_storage_core::ratio::deeper_rule]:
+    Source: 'core/src/ratio.rs', lines 50:0-54:1 -/
+def ratio.deeper_rule (a : ratio.Rule) (b : ratio.Rule) : Result Bool := do
+  let i := alloc.vec.Vec.len a.folder
+  let i1 := alloc.vec.Vec.len b.folder
+  if i > i1
+  then ok true
+  else
+    let i2 := alloc.vec.Vec.len a.folder
+    let i3 := alloc.vec.Vec.len b.folder
+    if i2 = i3
+    then
+      let s := alloc.vec.Vec.deref a.folder
+      let s1 := alloc.vec.Vec.deref b.folder
+      let o ← order.compare_bytes s s1
+      match o with
+      | Ordering.lt => ok true
+      | Ordering.eq => ok false
+      | Ordering.gt => ok false
+    else ok false
+
+/-- [commonty_storage_core::ratio::pick]:
+    Source: 'core/src/ratio.rs', lines 33:0-47:1 -/
+def ratio.pick
+  (rules : Slice ratio.Rule) (path : Slice Std.U8) (i : Std.Usize)
+  (best : Option Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let r ← Slice.index_usize rules i
+  let b ← ratio.valid_ratio r.k r.m
+  if b
+  then
+    let s := alloc.vec.Vec.deref r.folder
+    let b1 ← ratio.in_folder s path
+    if b1
+    then
+      match best with
+      | none => ok (some i)
+      | some b2 =>
+        let r1 ← Slice.index_usize rules b2
+        let b3 ← ratio.deeper_rule r r1
+        if b3
+        then ok (some i)
+        else ok best
+    else ok best
+  else ok best
+
+/-- [commonty_storage_core::ratio::ratio_for]: loop 0:
+    Source: 'core/src/ratio.rs', lines 60:4-63:5
+    Visibility: public -/
+@[rust_loop]
+def ratio.ratio_for_loop
+  (rules : Slice ratio.Rule) (path : Slice Std.U8) (best : Option Std.Usize)
+  (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len rules
+  if i < i1
+  then
+    let best1 ← ratio.pick rules path i best
+    let i2 ← i + 1#usize
+    ratio.ratio_for_loop rules path best1 i2
+  else ok best
+partial_fixpoint
+
 /-- [commonty_storage_core::ratio::ratio_for]:
-    Source: 'core/src/ratio.rs', lines 33:0-58:1
+    Source: 'core/src/ratio.rs', lines 57:0-68:1
     Visibility: public -/
 def ratio.ratio_for
   (rules : Slice ratio.Rule) (path : Slice Std.U8) :
   Result (Std.U64 × Std.U64)
   := do
-  sorry
+  let best ← ratio.ratio_for_loop rules path none 0#usize
+  match best with
+  | none => ok (ratio.DEFAULT_K, ratio.DEFAULT_M)
+  | some b => let r ← Slice.index_usize rules b
+              ok (r.k, r.m)
+
+/-- [commonty_storage_core::ratio::effective_ratio]:
+    Source: 'core/src/ratio.rs', lines 84:0-100:1
+    Visibility: public -/
+def ratio.effective_ratio
+  (k : Std.U64) (m : Std.U64) (disks : Std.U64) :
+  Result (Option (Std.U64 × Std.U64))
+  := do
+  let b ← ratio.valid_ratio k m
+  if b
+  then
+    if disks = 0#u64
+    then ok none
+    else
+      let n ← k + m
+      if disks >= n
+      then ok (some (k, m))
+      else
+        if disks >= k
+        then let i ← disks - k
+             ok (some (k, i))
+        else
+          let need ← disks * k
+          let i ← need / n
+          let i1 ← need % n
+          let i2 ← if i1 = 0#u64
+                     then ok 0#u64
+                     else ok 1#u64
+          let data ← i + i2
+          let data1 ← if data = 0#u64
+                        then ok 1#u64
+                        else ok data
+          let i3 ← disks - data1
+          ok (some (data1, i3))
+  else ok none
 
 /-- [commonty_storage_core::ratio::piece_len]:
-    Source: 'core/src/ratio.rs', lines 71:0-85:1
+    Source: 'core/src/ratio.rs', lines 105:0-119:1
     Visibility: public -/
 def ratio.piece_len
   (len : Std.U64) (k : Std.U64) : Result (Option Std.U64) := do
@@ -3555,7 +3774,7 @@ def ratio.piece_len
              ok (some i9)
 
 /-- [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Migration}::clone]:
-    Source: 'core/src/ratio.rs', lines 89:9-89:14
+    Source: 'core/src/ratio.rs', lines 123:9-123:14
     Visibility: public -/
 def ratio.Migration.Insts.CoreCloneClone.clone
   (self : ratio.Migration) : Result ratio.Migration := do
@@ -3576,7 +3795,7 @@ def ratio.Migration.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 89:9-89:14 -/
+    Source: 'core/src/ratio.rs', lines 123:9-123:14 -/
 @[reducible]
 def ratio.Migration.Insts.CoreCloneClone : core.clone.Clone ratio.Migration
   := {
@@ -3584,7 +3803,7 @@ def ratio.Migration.Insts.CoreCloneClone : core.clone.Clone ratio.Migration
 }
 
 /-- [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Migration}::fmt]:
-    Source: 'core/src/ratio.rs', lines 89:16-89:21
+    Source: 'core/src/ratio.rs', lines 123:16-123:21
     Visibility: public -/
 def ratio.Migration.Insts.CoreFmtDebug.fmt
   (self : ratio.Migration) (f : core.fmt.Formatter) :
@@ -3604,14 +3823,14 @@ def ratio.Migration.Insts.CoreFmtDebug.fmt
     "Migration old_k old_m new_k new_m old_have new_have") s
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 89:16-89:21 -/
+    Source: 'core/src/ratio.rs', lines 123:16-123:21 -/
 @[reducible]
 def ratio.Migration.Insts.CoreFmtDebug : core.fmt.Debug ratio.Migration := {
   fmt := ratio.Migration.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Migration> for commonty_storage_core::ratio::Migration}::eq]:
-    Source: 'core/src/ratio.rs', lines 89:23-89:32
+    Source: 'core/src/ratio.rs', lines 123:23-123:32
     Visibility: public -/
 def ratio.Migration.Insts.CoreCmpPartialEqMigration.eq
   (self : ratio.Migration) (other : ratio.Migration) : Result Bool := do
@@ -3637,7 +3856,7 @@ def ratio.Migration.Insts.CoreCmpPartialEqMigration.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Migration> for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 89:23-89:32 -/
+    Source: 'core/src/ratio.rs', lines 123:23-123:32 -/
 @[reducible]
 impl_def ratio.Migration.Insts.CoreCmpPartialEqMigration : core.cmp.PartialEq
   ratio.Migration ratio.Migration := {
@@ -3647,21 +3866,21 @@ impl_def ratio.Migration.Insts.CoreCmpPartialEqMigration : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::marker::StructuralPartialEq for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 89:23-89:32 -/
+    Source: 'core/src/ratio.rs', lines 123:23-123:32 -/
 @[reducible]
 def ratio.Migration.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq ratio.Migration := {
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Migration}::assert_fields_are_eq]:
-    Source: 'core/src/ratio.rs', lines 89:34-89:36
+    Source: 'core/src/ratio.rs', lines 123:34-123:36
     Visibility: public -/
 def ratio.Migration.Insts.CoreCmpEq.assert_fields_are_eq
   (self : ratio.Migration) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Migration}]
-    Source: 'core/src/ratio.rs', lines 89:34-89:36 -/
+    Source: 'core/src/ratio.rs', lines 123:34-123:36 -/
 @[reducible]
 def ratio.Migration.Insts.CoreCmpEq : core.cmp.Eq ratio.Migration := {
   partialEqInst := ratio.Migration.Insts.CoreCmpPartialEqMigration
@@ -3669,28 +3888,28 @@ def ratio.Migration.Insts.CoreCmpEq : core.cmp.Eq ratio.Migration := {
 }
 
 /-- [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Step}::clone]:
-    Source: 'core/src/ratio.rs', lines 99:9-99:14
+    Source: 'core/src/ratio.rs', lines 133:9-133:14
     Visibility: public -/
 def ratio.Step.Insts.CoreCloneClone.clone
   (self : ratio.Step) : Result ratio.Step := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::clone::Clone for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 99:9-99:14 -/
+    Source: 'core/src/ratio.rs', lines 133:9-133:14 -/
 @[reducible]
 def ratio.Step.Insts.CoreCloneClone : core.clone.Clone ratio.Step := {
   clone := ratio.Step.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::marker::Copy for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 99:16-99:20 -/
+    Source: 'core/src/ratio.rs', lines 133:16-133:20 -/
 @[reducible]
 def ratio.Step.Insts.CoreMarkerCopy : core.marker.Copy ratio.Step := {
   cloneInst := ratio.Step.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Step}::fmt]:
-    Source: 'core/src/ratio.rs', lines 99:22-99:27
+    Source: 'core/src/ratio.rs', lines 133:22-133:27
     Visibility: public -/
 def ratio.Step.Insts.CoreFmtDebug.fmt
   (self : ratio.Step) (f : core.fmt.Formatter) :
@@ -3707,14 +3926,14 @@ def ratio.Step.Insts.CoreFmtDebug.fmt
   | ratio.Step.Done => core.fmt.Formatter.write_str f (toStr "Done")
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::fmt::Debug for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 99:22-99:27 -/
+    Source: 'core/src/ratio.rs', lines 133:22-133:27 -/
 @[reducible]
 def ratio.Step.Insts.CoreFmtDebug : core.fmt.Debug ratio.Step := {
   fmt := ratio.Step.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Step> for commonty_storage_core::ratio::Step}::eq]:
-    Source: 'core/src/ratio.rs', lines 99:29-99:38
+    Source: 'core/src/ratio.rs', lines 133:29-133:38
     Visibility: public -/
 def ratio.Step.Insts.CoreCmpPartialEqStep.eq
   (self : ratio.Step) (other : ratio.Step) : Result Bool := do
@@ -3739,7 +3958,7 @@ def ratio.Step.Insts.CoreCmpPartialEqStep.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::PartialEq<commonty_storage_core::ratio::Step> for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 99:29-99:38 -/
+    Source: 'core/src/ratio.rs', lines 133:29-133:38 -/
 @[reducible]
 impl_def ratio.Step.Insts.CoreCmpPartialEqStep : core.cmp.PartialEq ratio.Step
   ratio.Step := {
@@ -3749,21 +3968,21 @@ impl_def ratio.Step.Insts.CoreCmpPartialEqStep : core.cmp.PartialEq ratio.Step
 }
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::marker::StructuralPartialEq for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 99:29-99:38 -/
+    Source: 'core/src/ratio.rs', lines 133:29-133:38 -/
 @[reducible]
 def ratio.Step.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq ratio.Step := {
 }
 
 /-- [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Step}::assert_fields_are_eq]:
-    Source: 'core/src/ratio.rs', lines 99:40-99:42
+    Source: 'core/src/ratio.rs', lines 133:40-133:42
     Visibility: public -/
 def ratio.Step.Insts.CoreCmpEq.assert_fields_are_eq
   (self : ratio.Step) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::ratio::{impl core::cmp::Eq for commonty_storage_core::ratio::Step}]
-    Source: 'core/src/ratio.rs', lines 99:40-99:42 -/
+    Source: 'core/src/ratio.rs', lines 133:40-133:42 -/
 @[reducible]
 def ratio.Step.Insts.CoreCmpEq : core.cmp.Eq ratio.Step := {
   partialEqInst := ratio.Step.Insts.CoreCmpPartialEqStep
@@ -3771,7 +3990,7 @@ def ratio.Step.Insts.CoreCmpEq : core.cmp.Eq ratio.Step := {
 }
 
 /-- [commonty_storage_core::ratio::filled]: loop 0:
-    Source: 'core/src/ratio.rs', lines 109:4-112:5 -/
+    Source: 'core/src/ratio.rs', lines 143:4-146:5 -/
 @[rust_loop]
 def ratio.filled_loop
   (n : Std.U64) (value : Bool) (v : alloc.vec.Vec Bool) (i : Std.U64) :
@@ -3786,14 +4005,14 @@ def ratio.filled_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::ratio::filled]:
-    Source: 'core/src/ratio.rs', lines 106:0-114:1 -/
+    Source: 'core/src/ratio.rs', lines 140:0-148:1 -/
 @[reducible]
 def ratio.filled
   (n : Std.U64) (value : Bool) : Result (alloc.vec.Vec Bool) := do
   ratio.filled_loop n value (alloc.vec.Vec.new Bool) 0#u64
 
 /-- [commonty_storage_core::ratio::count_true]: loop 0:
-    Source: 'core/src/ratio.rs', lines 119:4-124:5 -/
+    Source: 'core/src/ratio.rs', lines 153:4-158:5 -/
 @[rust_loop]
 def ratio.count_true_loop
   (v : Slice Bool) (n : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -3810,13 +4029,13 @@ def ratio.count_true_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::ratio::count_true]:
-    Source: 'core/src/ratio.rs', lines 116:0-126:1 -/
+    Source: 'core/src/ratio.rs', lines 150:0-160:1 -/
 @[reducible]
 def ratio.count_true (v : Slice Bool) : Result Std.U64 := do
   ratio.count_true_loop v 0#u64 0#usize
 
 /-- [commonty_storage_core::ratio::start]:
-    Source: 'core/src/ratio.rs', lines 129:0-141:1
+    Source: 'core/src/ratio.rs', lines 163:0-175:1
     Visibility: public -/
 def ratio.start
   (old_k : Std.U64) (old_m : Std.U64) (new_k : Std.U64) (new_m : Std.U64) :
@@ -3837,7 +4056,7 @@ def ratio.start
   else ok none
 
 /-- [commonty_storage_core::ratio::new_complete]:
-    Source: 'core/src/ratio.rs', lines 143:0-145:1
+    Source: 'core/src/ratio.rs', lines 177:0-179:1
     Visibility: public -/
 def ratio.new_complete (m : ratio.Migration) : Result Bool := do
   let s := alloc.vec.Vec.deref m.new_have
@@ -3846,8 +4065,49 @@ def ratio.new_complete (m : ratio.Migration) : Result Bool := do
   let i2 ← lift (UScalar.cast .U64 i1)
   ok (i = i2)
 
+/-- [commonty_storage_core::ratio::first_with]: loop 0:
+    Source: 'core/src/ratio.rs', lines 184:4-191:1 -/
+@[rust_loop]
+def ratio.first_with_loop
+  (v : Slice Bool) (value : Bool) (i : Std.Usize) : Result Std.Usize := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let b ← Slice.index_usize v i
+    if b = value
+    then ok i
+    else let i2 ← i + 1#usize
+         ratio.first_with_loop v value i2
+  else ok (Slice.len v)
+partial_fixpoint
+
+/-- [commonty_storage_core::ratio::first_with]:
+    Source: 'core/src/ratio.rs', lines 182:0-191:1 -/
+@[reducible]
+def ratio.first_with (v : Slice Bool) (value : Bool) : Result Std.Usize := do
+  ratio.first_with_loop v value 0#usize
+
+/-- [commonty_storage_core::ratio::next_step]:
+    Source: 'core/src/ratio.rs', lines 193:0-203:1
+    Visibility: public -/
+def ratio.next_step (m : ratio.Migration) : Result ratio.Step := do
+  let s := alloc.vec.Vec.deref m.new_have
+  let i ← ratio.first_with s false
+  let i1 := alloc.vec.Vec.len m.new_have
+  if i < i1
+  then let i2 ← lift (UScalar.cast .U64 i)
+       ok (ratio.Step.WriteNew i2)
+  else
+    let s1 := alloc.vec.Vec.deref m.old_have
+    let j ← ratio.first_with s1 true
+    let i2 := alloc.vec.Vec.len m.old_have
+    if j < i2
+    then let i3 ← lift (UScalar.cast .U64 j)
+         ok (ratio.Step.DropOld i3)
+    else ok ratio.Step.Done
+
 /-- [commonty_storage_core::ratio::apply]:
-    Source: 'core/src/ratio.rs', lines 167:0-183:1
+    Source: 'core/src/ratio.rs', lines 207:0-223:1
     Visibility: public -/
 def ratio.apply
   (m : ratio.Migration) (step : ratio.Step) : Result ratio.Migration := do
@@ -3884,7 +4144,7 @@ def ratio.apply
   | ratio.Step.Done => ok out
 
 /-- [commonty_storage_core::ratio::lose_new]:
-    Source: 'core/src/ratio.rs', lines 186:0-192:1
+    Source: 'core/src/ratio.rs', lines 226:0-232:1
     Visibility: public -/
 def ratio.lose_new
   (m : ratio.Migration) (i : Std.U64) : Result ratio.Migration := do
@@ -3902,7 +4162,7 @@ def ratio.lose_new
   else ok out
 
 /-- [commonty_storage_core::ratio::readable]:
-    Source: 'core/src/ratio.rs', lines 194:0-196:1
+    Source: 'core/src/ratio.rs', lines 234:0-236:1
     Visibility: public -/
 def ratio.readable (m : ratio.Migration) : Result Bool := do
   let s := alloc.vec.Vec.deref m.old_have
@@ -3915,7 +4175,7 @@ def ratio.readable (m : ratio.Migration) : Result Bool := do
     ok (i1 >= m.new_k)
 
 /-- [commonty_storage_core::ratio::current]:
-    Source: 'core/src/ratio.rs', lines 199:0-205:1
+    Source: 'core/src/ratio.rs', lines 239:0-245:1
     Visibility: public -/
 def ratio.current (m : ratio.Migration) : Result (Std.U64 × Std.U64) := do
   let b ← ratio.new_complete m
@@ -3977,51 +4237,6 @@ def repair.Report.Insts.CoreFmtDebug.fmt
 @[reducible]
 def repair.Report.Insts.CoreFmtDebug : core.fmt.Debug repair.Report := {
   fmt := repair.Report.Insts.CoreFmtDebug.fmt
-}
-
-/-- [commonty_storage_core::repair::{impl core::cmp::PartialEq<commonty_storage_core::repair::Report> for commonty_storage_core::repair::Report}::eq]:
-    Source: 'core/src/repair.rs', lines 14:29-14:38
-    Visibility: public -/
-def repair.Report.Insts.CoreCmpPartialEqReport.eq
-  (self : repair.Report) (other : repair.Report) : Result Bool := do
-  if self.alive = other.alive
-  then
-    if self.silent_for = other.silent_for
-    then
-      durable.Holder.Insts.CoreCmpPartialEqHolder.eq self.holder other.holder
-    else ok false
-  else ok false
-
-/-- Trait implementation: [commonty_storage_core::repair::{impl core::cmp::PartialEq<commonty_storage_core::repair::Report> for commonty_storage_core::repair::Report}]
-    Source: 'core/src/repair.rs', lines 14:29-14:38 -/
-@[reducible]
-impl_def repair.Report.Insts.CoreCmpPartialEqReport : core.cmp.PartialEq
-  repair.Report repair.Report := {
-  eq := repair.Report.Insts.CoreCmpPartialEqReport.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    repair.Report.Insts.CoreCmpPartialEqReport
-}
-
-/-- Trait implementation: [commonty_storage_core::repair::{impl core::marker::StructuralPartialEq for commonty_storage_core::repair::Report}]
-    Source: 'core/src/repair.rs', lines 14:29-14:38 -/
-@[reducible]
-def repair.Report.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq repair.Report := {
-}
-
-/-- [commonty_storage_core::repair::{impl core::cmp::Eq for commonty_storage_core::repair::Report}::assert_fields_are_eq]:
-    Source: 'core/src/repair.rs', lines 14:40-14:42
-    Visibility: public -/
-def repair.Report.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : repair.Report) : Result Unit := do
-  ok ()
-
-/-- Trait implementation: [commonty_storage_core::repair::{impl core::cmp::Eq for commonty_storage_core::repair::Report}]
-    Source: 'core/src/repair.rs', lines 14:40-14:42 -/
-@[reducible]
-def repair.Report.Insts.CoreCmpEq : core.cmp.Eq repair.Report := {
-  partialEqInst := repair.Report.Insts.CoreCmpPartialEqReport
-  assert_fields_are_eq := repair.Report.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
 /-- [commonty_storage_core::repair::{impl core::clone::Clone for commonty_storage_core::repair::Task}::clone]:
@@ -4170,68 +4385,6 @@ def repair.Plan.Insts.CoreFmtDebug : core.fmt.Debug repair.Plan := {
   fmt := repair.Plan.Insts.CoreFmtDebug.fmt
 }
 
-/-- [commonty_storage_core::repair::{impl core::cmp::PartialEq<commonty_storage_core::repair::Plan> for commonty_storage_core::repair::Plan}::eq]:
-    Source: 'core/src/repair.rs', lines 29:23-29:32
-    Visibility: public -/
-def repair.Plan.Insts.CoreCmpPartialEqPlan.eq
-  (self : repair.Plan) (other : repair.Plan) : Result Bool := do
-  if self.stuck = other.stuck
-  then
-    if self.no_room = other.no_room
-    then
-      if self.spare = other.spare
-      then
-        let b ←
-          alloc.vec.partial_eq.PartialEqVec.eq
-            repair.Task.Insts.CoreCmpPartialEqTask self.tasks other.tasks
-        if b
-        then
-          let b1 ←
-            alloc.vec.partial_eq.PartialEqVec.eq core.cmp.PartialEqU64
-              self.waiting other.waiting
-          if b1
-          then
-            alloc.vec.partial_eq.PartialEqVec.eq
-              durable.Holder.Insts.CoreCmpPartialEqHolder self.remove
-              other.remove
-          else ok false
-        else ok false
-      else ok false
-    else ok false
-  else ok false
-
-/-- Trait implementation: [commonty_storage_core::repair::{impl core::cmp::PartialEq<commonty_storage_core::repair::Plan> for commonty_storage_core::repair::Plan}]
-    Source: 'core/src/repair.rs', lines 29:23-29:32 -/
-@[reducible]
-impl_def repair.Plan.Insts.CoreCmpPartialEqPlan : core.cmp.PartialEq
-  repair.Plan repair.Plan := {
-  eq := repair.Plan.Insts.CoreCmpPartialEqPlan.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    repair.Plan.Insts.CoreCmpPartialEqPlan
-}
-
-/-- Trait implementation: [commonty_storage_core::repair::{impl core::marker::StructuralPartialEq for commonty_storage_core::repair::Plan}]
-    Source: 'core/src/repair.rs', lines 29:23-29:32 -/
-@[reducible]
-def repair.Plan.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq repair.Plan := {
-}
-
-/-- [commonty_storage_core::repair::{impl core::cmp::Eq for commonty_storage_core::repair::Plan}::assert_fields_are_eq]:
-    Source: 'core/src/repair.rs', lines 29:34-29:36
-    Visibility: public -/
-def repair.Plan.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : repair.Plan) : Result Unit := do
-  ok ()
-
-/-- Trait implementation: [commonty_storage_core::repair::{impl core::cmp::Eq for commonty_storage_core::repair::Plan}]
-    Source: 'core/src/repair.rs', lines 29:34-29:36 -/
-@[reducible]
-def repair.Plan.Insts.CoreCmpEq : core.cmp.Eq repair.Plan := {
-  partialEqInst := repair.Plan.Insts.CoreCmpPartialEqPlan
-  assert_fields_are_eq := repair.Plan.Insts.CoreCmpEq.assert_fields_are_eq
-}
-
 /-- [commonty_storage_core::repair::alive_places]: loop 0:
     Source: 'core/src/repair.rs', lines 46:4-52:5 -/
 @[rust_loop]
@@ -4358,8 +4511,41 @@ partial_fixpoint
 def repair.max_gen (reports : Slice repair.Report) : Result Std.U64 := do
   repair.max_gen_loop reports 0#u64 0#usize
 
+/-- [commonty_storage_core::repair::{impl core::cmp::PartialEq<commonty_storage_core::repair::Report> for commonty_storage_core::repair::Report}::eq]:
+    Source: 'core/src/repair.rs', lines 94:4-96:5
+    Visibility: public -/
+def repair.Report.Insts.CoreCmpPartialEqReport.eq
+  (self : repair.Report) (o : repair.Report) : Result Bool := do
+  let b ← durable.Holder.Insts.CoreCmpPartialEqHolder.eq self.holder o.holder
+  if b
+  then
+    let b1 ← order.same_bool self.alive o.alive
+    if b1
+    then ok (self.silent_for = o.silent_for)
+    else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_storage_core::repair::{impl core::cmp::PartialEq<commonty_storage_core::repair::Report> for commonty_storage_core::repair::Report}]
+    Source: 'core/src/repair.rs', lines 93:0-97:1 -/
+@[reducible]
+impl_def repair.Report.Insts.CoreCmpPartialEqReport : core.cmp.PartialEq
+  repair.Report repair.Report := {
+  eq := repair.Report.Insts.CoreCmpPartialEqReport.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    repair.Report.Insts.CoreCmpPartialEqReport
+}
+
+/-- Trait implementation: [commonty_storage_core::repair::{impl core::cmp::Eq for commonty_storage_core::repair::Report}]
+    Source: 'core/src/repair.rs', lines 99:0-99:21 -/
+@[reducible]
+impl_def repair.Report.Insts.CoreCmpEq : core.cmp.Eq repair.Report := {
+  partialEqInst := repair.Report.Insts.CoreCmpPartialEqReport
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    repair.Report.Insts.CoreCmpEq
+}
+
 /-- [commonty_storage_core::repair::threshold]:
-    Source: 'core/src/repair.rs', lines 93:0-99:1
+    Source: 'core/src/repair.rs', lines 101:0-107:1
     Visibility: public -/
 def repair.threshold (spare : Std.U64) : Result Std.U64 := do
   if spare = 0#u64
@@ -4367,7 +4553,7 @@ def repair.threshold (spare : Std.U64) : Result Std.U64 := do
   else ok repair.RELAXED_AFTER
 
 /-- [commonty_storage_core::repair::repairer]:
-    Source: 'core/src/repair.rs', lines 104:0-109:1
+    Source: 'core/src/repair.rs', lines 112:0-117:1
     Visibility: public -/
 def repair.repairer
   (alive : Slice Std.U64) (piece : Std.U64) : Result (Option Std.U64) := do
@@ -4383,7 +4569,7 @@ def repair.repairer
     ok (some i4)
 
 /-- [commonty_storage_core::repair::kept_copy]: loop 0:
-    Source: 'core/src/repair.rs', lines 115:4-130:5 -/
+    Source: 'core/src/repair.rs', lines 123:4-138:5 -/
 @[rust_loop]
 def repair.kept_copy_loop
   (reports : Slice repair.Report) (piece : Std.U64)
@@ -4422,7 +4608,7 @@ def repair.kept_copy_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::kept_copy]:
-    Source: 'core/src/repair.rs', lines 112:0-132:1 -/
+    Source: 'core/src/repair.rs', lines 120:0-140:1 -/
 @[reducible]
 def repair.kept_copy
   (reports : Slice repair.Report) (piece : Std.U64) :
@@ -4431,7 +4617,7 @@ def repair.kept_copy
   repair.kept_copy_loop reports piece none 0#usize
 
 /-- [commonty_storage_core::repair::contains_holder]: loop 0:
-    Source: 'core/src/repair.rs', lines 211:4-218:1 -/
+    Source: 'core/src/repair.rs', lines 237:4-244:1 -/
 @[rust_loop]
 def repair.contains_holder_loop
   (list : Slice durable.Holder) (h : durable.Holder) (i : Std.Usize) :
@@ -4450,24 +4636,214 @@ def repair.contains_holder_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::contains_holder]:
-    Source: 'core/src/repair.rs', lines 209:0-218:1 -/
+    Source: 'core/src/repair.rs', lines 235:0-244:1 -/
 @[reducible]
 def repair.contains_holder
   (list : Slice durable.Holder) (h : durable.Holder) : Result Bool := do
   repair.contains_holder_loop list h 0#usize
 
+/-- [commonty_storage_core::repair::plan]: loop 0:
+    Source: 'core/src/repair.rs', lines 161:4-168:5
+    Visibility: public -/
+@[rust_loop]
+def repair.plan_loop0
+  (reports : Slice repair.Report) (n : Std.U64) (surviving : Std.U64)
+  (missing : alloc.vec.Vec Std.U64) (p : Std.U64) :
+  Result (Std.U64 × (alloc.vec.Vec Std.U64))
+  := do
+  if p < n
+  then
+    let b ← repair.piece_alive reports p
+    let (surviving1, missing1) ←
+      if b
+      then do
+           let surviving2 ← surviving + 1#u64
+           ok (surviving2, missing)
+      else
+        do
+        let missing2 ← alloc.vec.Vec.push missing p
+        ok (surviving, missing2)
+    let p1 ← p + 1#u64
+    repair.plan_loop0 reports n surviving1 missing1 p1
+  else ok (surviving, missing)
+partial_fixpoint
+
+/-- [commonty_storage_core::repair::plan]: loop 1:
+    Source: 'core/src/repair.rs', lines 179:4-182:5
+    Visibility: public -/
+@[rust_loop]
+def repair.plan_loop1
+  (reserved : Slice Std.U64) (existing : alloc.vec.Vec Std.U64) (r : Std.Usize)
+  :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len reserved
+  if r < i
+  then
+    let i1 ← Slice.index_usize reserved r
+    let existing1 ← alloc.vec.Vec.push existing i1
+    let r1 ← r + 1#usize
+    repair.plan_loop1 reserved existing1 r1
+  else ok existing
+partial_fixpoint
+
+/-- [commonty_storage_core::repair::plan]: loop 2:
+    Source: 'core/src/repair.rs', lines 184:4-211:5
+    Visibility: public -/
+@[rust_loop]
+def repair.plan_loop2
+  (reports : Slice repair.Report) (places : Slice place.Place)
+  (piece_size : Std.U64) (alive : alloc.vec.Vec Std.U64)
+  (missing : alloc.vec.Vec Std.U64) (stuck : Bool) (wait : Std.U64)
+  (gen : Std.U64) (tasks : alloc.vec.Vec repair.Task)
+  (waiting : alloc.vec.Vec Std.U64) (no_room : Std.U64)
+  (existing : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result ((alloc.vec.Vec repair.Task) × (alloc.vec.Vec Std.U64) × Std.U64)
+  := do
+  let i1 := alloc.vec.Vec.len missing
+  if i < i1
+  then
+    let piece ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        missing i
+    let s := alloc.vec.Vec.deref alive
+    let «by» ← repair.repairer s piece
+    let no_repairer ←
+      match «by» with
+      | none => ok true
+      | some _ => ok false
+    let (tasks1, waiting1, no_room1, existing1) ←
+      if stuck
+      then
+        do
+        let waiting2 ← alloc.vec.Vec.push waiting piece
+        ok (tasks, waiting2, no_room, existing)
+      else
+        if no_repairer
+        then
+          do
+          let waiting2 ← alloc.vec.Vec.push waiting piece
+          ok (tasks, waiting2, no_room, existing)
+        else
+          do
+          let i2 ← repair.piece_silence reports piece
+          if i2 < wait
+          then
+            let waiting2 ← alloc.vec.Vec.push waiting piece
+            ok (tasks, waiting2, no_room, existing)
+          else
+            let s1 := alloc.vec.Vec.deref existing
+            let o ← place.choose places s1 1#u64 piece_size
+            match o with
+            | none =>
+              let waiting2 ← alloc.vec.Vec.push waiting piece
+              let no_room2 ← no_room + 1#u64
+              ok (tasks, waiting2, no_room2, existing)
+            | some target =>
+              match «by» with
+              | none =>
+                let waiting2 ← alloc.vec.Vec.push waiting piece
+                let no_room2 ← no_room + 1#u64
+                ok (tasks, waiting2, no_room2, existing)
+              | some by1 =>
+                let b ← alloc.vec.Vec.is_empty target
+                if b
+                then
+                  let waiting2 ← alloc.vec.Vec.push waiting piece
+                  let no_room2 ← no_room + 1#u64
+                  ok (tasks, waiting2, no_room2, existing)
+                else
+                  let i3 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U64) target 0#usize
+                  let tasks2 ←
+                    alloc.vec.Vec.push tasks
+                      ({ piece, repairer := by1, target := i3, gen } :
+                      repair.Task)
+                  let existing2 ← alloc.vec.Vec.push existing i3
+                  ok (tasks2, waiting, no_room, existing2)
+    let i2 ← i + 1#usize
+    repair.plan_loop2 reports places piece_size alive missing stuck wait gen
+      tasks1 waiting1 no_room1 existing1 i2
+  else ok (tasks, waiting, no_room)
+partial_fixpoint
+
+/-- [commonty_storage_core::repair::plan]: loop 3:
+    Source: 'core/src/repair.rs', lines 214:4-224:5
+    Visibility: public -/
+@[rust_loop]
+def repair.plan_loop3
+  (reports : Slice repair.Report) (n : Std.U64)
+  (remove : alloc.vec.Vec durable.Holder) (j : Std.Usize) :
+  Result (alloc.vec.Vec durable.Holder)
+  := do
+  let i := Slice.len reports
+  if j < i
+  then
+    let r ← Slice.index_usize reports j
+    let remove1 ←
+      if r.alive
+      then
+        if r.holder.piece < n
+        then
+          do
+          let o ← repair.kept_copy reports r.holder.piece
+          match o with
+          | none => ok remove
+          | some kept =>
+            if kept.place != r.holder.place
+            then
+              let s := alloc.vec.Vec.deref remove
+              let b ← repair.contains_holder s r.holder
+              if b
+              then ok remove
+              else alloc.vec.Vec.push remove r.holder
+            else ok remove
+        else ok remove
+      else ok remove
+    let j1 ← j + 1#usize
+    repair.plan_loop3 reports n remove1 j1
+  else ok remove
+partial_fixpoint
+
 /-- [commonty_storage_core::repair::plan]:
-    Source: 'core/src/repair.rs', lines 135:0-207:1
+    Source: 'core/src/repair.rs', lines 145:0-233:1
     Visibility: public -/
 def repair.plan
   (k : Std.U64) (m : Std.U64) (reports : Slice repair.Report)
-  (places : Slice place.Place) (piece_size : Std.U64) :
+  (places : Slice place.Place) (piece_size : Std.U64)
+  (reserved : Slice Std.U64) :
   Result (Option repair.Plan)
   := do
-  sorry
+  let b ← ratio.valid_ratio k m
+  if b
+  then
+    let n ← k + m
+    let alive ← repair.alive_places reports n
+    let (surviving, missing) ←
+      repair.plan_loop0 reports n 0#u64 (alloc.vec.Vec.new Std.U64) 0#u64
+    let spare ← if surviving < k
+                  then ok 0#u64
+                  else surviving - k
+    let wait ← repair.threshold spare
+    let top ← repair.max_gen reports
+    let gen ← if top = core.num.U64.MAX
+                then ok top
+                else top + 1#u64
+    let existing ← alloc.vec.CloneVec.clone core.clone.CloneU64 alive
+    let existing1 ← repair.plan_loop1 reserved existing 0#usize
+    let (tasks, waiting, no_room) ←
+      repair.plan_loop2 reports places piece_size alive missing (surviving < k)
+        wait gen (alloc.vec.Vec.new repair.Task) (alloc.vec.Vec.new Std.U64)
+        0#u64 existing1 0#usize
+    let remove ←
+      repair.plan_loop3 reports n (alloc.vec.Vec.new durable.Holder) 0#usize
+    ok (some
+      { tasks, waiting, remove, stuck := (surviving < k), no_room, spare })
+  else ok none
 
 /-- [commonty_storage_core::repair::tasks_for]: loop 0:
-    Source: 'core/src/repair.rs', lines 223:4-228:5
+    Source: 'core/src/repair.rs', lines 249:4-254:5
     Visibility: public -/
 @[rust_loop]
 def repair.tasks_for_loop
@@ -4491,7 +4867,7 @@ def repair.tasks_for_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::tasks_for]:
-    Source: 'core/src/repair.rs', lines 220:0-230:1
+    Source: 'core/src/repair.rs', lines 246:0-256:1
     Visibility: public -/
 @[reducible]
 def repair.tasks_for
@@ -4500,21 +4876,40 @@ def repair.tasks_for
   := do
   repair.tasks_for_loop plan place (alloc.vec.Vec.new repair.Task) 0#usize
 
+/-- [commonty_storage_core::repair::apply_task]: loop 0:
+    Source: 'core/src/repair.rs', lines 262:4-265:5
+    Visibility: public -/
+@[rust_loop]
+def repair.apply_task_loop
+  (holders : Slice durable.Holder) (out : alloc.vec.Vec durable.Holder)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec durable.Holder)
+  := do
+  let i1 := Slice.len holders
+  if i < i1
+  then
+    let h ← Slice.index_usize holders i
+    let out1 ← alloc.vec.Vec.push out h
+    let i2 ← i + 1#usize
+    repair.apply_task_loop holders out1 i2
+  else ok out
+partial_fixpoint
+
 /-- [commonty_storage_core::repair::apply_task]:
-    Source: 'core/src/repair.rs', lines 233:0-241:1
+    Source: 'core/src/repair.rs', lines 259:0-272:1
     Visibility: public -/
 def repair.apply_task
   (holders : Slice durable.Holder) (task : repair.Task) :
   Result (alloc.vec.Vec durable.Holder)
   := do
   let out ←
-    alloc.slice.Slice.to_vec durable.Holder.Insts.CoreCloneClone holders
+    repair.apply_task_loop holders (alloc.vec.Vec.new durable.Holder) 0#usize
   alloc.vec.Vec.push out
     ({ piece := task.piece, place := task.target, gen := task.gen } :
     durable.Holder)
 
 /-- [commonty_storage_core::repair::apply_remove]: loop 0:
-    Source: 'core/src/repair.rs', lines 247:4-252:5
+    Source: 'core/src/repair.rs', lines 278:4-283:5
     Visibility: public -/
 @[rust_loop]
 def repair.apply_remove_loop
@@ -4538,7 +4933,7 @@ def repair.apply_remove_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::repair::apply_remove]:
-    Source: 'core/src/repair.rs', lines 244:0-254:1
+    Source: 'core/src/repair.rs', lines 275:0-285:1
     Visibility: public -/
 @[reducible]
 def repair.apply_remove

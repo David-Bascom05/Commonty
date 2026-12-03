@@ -9,7 +9,7 @@ open StorageCore
 #print axioms index.merge_assoc
 #print axioms index.merge_idem
 #print axioms index.merge_union
-#print axioms place.choose_no_shared_disk
+#print axioms place.choose_never_reuses_disk
 #print axioms repair.repairer_spec
 #print axioms repair.apply_task_never_worse
 #print axioms repair.apply_remove_never_worse

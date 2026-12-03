@@ -67,14 +67,14 @@ structure index.Version where
   deleted : Bool
 
 /-- [commonty_storage_core::index::Index]
-    Source: 'core/src/index.rs', lines 28:0-31:1
+    Source: 'core/src/index.rs', lines 70:0-73:1
     Visibility: public -/
 structure index.Index where
   versions : alloc.vec.Vec index.Version
   forgotten : alloc.vec.Vec index.VersionId
 
 /-- [commonty_storage_core::index::Entry]
-    Source: 'core/src/index.rs', lines 284:0-287:1
+    Source: 'core/src/index.rs', lines 328:0-331:1
     Visibility: public -/
 structure index.Entry where
   «at» : Std.U64
@@ -92,7 +92,7 @@ structure place.Place where
   up : Bool
 
 /-- [commonty_storage_core::place::Crowding]
-    Source: 'core/src/place.rs', lines 32:0-39:1 -/
+    Source: 'core/src/place.rs', lines 45:0-52:1 -/
 structure place.Crowding where
   disk : Std.U64
   region : Std.U64
@@ -102,7 +102,7 @@ structure place.Crowding where
   id : Std.U64
 
 /-- [commonty_storage_core::place::Spread]
-    Source: 'core/src/place.rs', lines 154:0-164:1
+    Source: 'core/src/place.rs', lines 173:0-183:1
     Visibility: public -/
 structure place.Spread where
   pieces : Std.U64
@@ -124,7 +124,7 @@ structure ratio.Rule where
   m : Std.U64
 
 /-- [commonty_storage_core::ratio::Migration]
-    Source: 'core/src/ratio.rs', lines 90:0-97:1
+    Source: 'core/src/ratio.rs', lines 124:0-131:1
     Visibility: public -/
 structure ratio.Migration where
   old_k : Std.U64
@@ -135,7 +135,7 @@ structure ratio.Migration where
   new_have : alloc.vec.Vec Bool
 
 /-- [commonty_storage_core::ratio::Step]
-    Source: 'core/src/ratio.rs', lines 100:0-104:1
+    Source: 'core/src/ratio.rs', lines 134:0-138:1
     Visibility: public -/
 @[discriminant isize]
 inductive ratio.Step where

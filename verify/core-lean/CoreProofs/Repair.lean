@@ -45,6 +45,27 @@ theorem durable.Holder.eq_spec (a b : durable.Holder) :
   obtain ⟨p1, q1, g1⟩ := a; obtain ⟨p2, q2, g2⟩ := b
   split <;> (try split) <;> simp_all
 
+@[step]
+theorem repair.apply_task_loop_spec (holders : Slice durable.Holder)
+    (out : alloc.vec.Vec durable.Holder) (i : Usize) (hi : i.val ≤ holders.length)
+    (hcap : out.length + (holders.length - i.val) ≤ Usize.max) :
+    repair.apply_task_loop holders out i ⦃ r => r.val = out.val ++ holders.val.drop i.val ⦄ := by
+  unfold repair.apply_task_loop
+  simp only []
+  split
+  · step as ⟨ h, hh ⟩
+    have hd : holders.val.drop i.val = h :: holders.val.drop (i.val + 1) := by
+      rw [hh]; exact List.drop_eq_getElem_cons (by scalar_tac)
+    step as ⟨ out1, hout1 ⟩
+    step as ⟨ i2, hi2 ⟩
+    step as ⟨ r, hr ⟩
+    · simp [alloc.vec.Vec.length, hout1] at *; scalar_tac
+    · rw [hr, hout1, hd, hi2]; simp
+  · have : holders.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by holders.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
 /-- A rebuilt piece written: the sibling list gains exactly the new holder. -/
 @[step]
 theorem repair.apply_task_spec (holders : Slice durable.Holder) (task : repair.Task)
@@ -52,13 +73,9 @@ theorem repair.apply_task_spec (holders : Slice durable.Holder) (task : repair.T
     repair.apply_task holders task ⦃ out =>
       out.val = holders.val ++ [{ piece := task.piece, place := task.target, gen := task.gen }] ⦄ := by
   unfold repair.apply_task
-  have hv : alloc.slice.Slice.to_vec durable.Holder.Insts.CoreCloneClone holders ⦃ v =>
-      v.val = holders.val ⦄ := by
-    unfold alloc.slice.Slice.to_vec
-    apply WP.spec_bind (Slice.clone_spec (fun x _ => rfl))
-    intro s hs; subst hs; simp [alloc.vec.Vec.val]
-  step with hv as ⟨ v, hv' ⟩
-  step*
+  step as ⟨ out, hout ⟩
+  step as ⟨ r, hr ⟩
+  rw [hr, hout]; simp
 
 @[step]
 theorem repair.apply_remove_loop_spec (holders : Slice durable.Holder) (gone : durable.Holder)

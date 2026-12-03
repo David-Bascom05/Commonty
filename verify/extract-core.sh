@@ -21,3 +21,10 @@ FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild "$bin/aeneas" -backend lean -lo
   -dest "$here/core-lean" -subdir Core -namespace StorageCore "$here/target/core.llbc" 2>&1 \
   | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -v '^Applied\|^Translated\|^Post-processed' | tee "$here/target/core.aeneas.log"
 echo "$rev" > "$here/core-lean/SOURCE_REV"
+# Aeneas bug: a `let x = a || b > 0;` in a loop body becomes `ok (b > 0)` with no expected type,
+# which Lean reads as a Prop. Until the Rust moves it into a bool-returning fn (BLOCKERS.md),
+# add the `decide` the elaborator would otherwise insert. Same meaning, so no trust added.
+if grep -q 'else ok (taken > 0#u64)$' "$here/core-lean/Core/Funs.lean"; then
+  sed -i 's/else ok (taken > 0#u64)$/else ok (decide (taken > 0#u64))/' "$here/core-lean/Core/Funs.lean"
+  echo "note: patched the Prop-valued let in place.choose (BLOCKERS.md)"
+fi

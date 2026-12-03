@@ -208,19 +208,11 @@ theorem index.Version.clone_spec (v : index.Version) :
     unfold alloc.vec.CloneVec.clone
     apply WP.spec_bind (Slice.clone_spec (fun x _ => rfl))
     intro s hs; simp [← hs]
-  have hc : core.array.CloneArray.clone core.clone.CloneU8 content ⦃ c => c = content ⦄ := by
-    apply WP.spec_mono (core.array.CloneArray.clone_spec _ content (fun x _ => rfl))
-    intro c hc; exact hc.symm
-  have hq : core.option.Option.Insts.CoreCloneClone.clone index.VersionId.Insts.CoreCloneClone parent
-      ⦃ q => q = parent ⦄ := by
-    cases parent <;> simp [core.option.Option.Insts.CoreCloneClone.clone,
-      index.VersionId.Insts.CoreCloneClone, index.VersionId.Insts.CoreCloneClone.clone]
-  simp only [index.VersionId.Insts.CoreCloneClone.clone, Aeneas.Std.bind_tc_ok]
+  have hq : index.copy_parent parent ⦃ q => q = parent ⦄ := by
+    unfold index.copy_parent; cases parent <;> simp
   step with hp as ⟨ p, hp' ⟩
   step with hq as ⟨ q, hq' ⟩
-  step with hc as ⟨ c, hc' ⟩
-  simp [lift]
-  exact ⟨hp', hq', hc'⟩
+  simp [hp', hq']
 
 @[step]
 theorem index.merge_versions_loop0_spec (a b : Slice index.Version)
