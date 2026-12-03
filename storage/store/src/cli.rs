@@ -185,6 +185,7 @@ fn join_box(
     let access = Access {
         signer: Arc::new(ed25519_dalek::SigningKey::from_bytes(&seed)),
         owner: None,
+        account: None,
     };
     if let Some(found) = open(spec, access, Some(dir)) {
         let (place, store) = found?;

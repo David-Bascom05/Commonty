@@ -73,6 +73,13 @@ fn main() {
     c.sync().unwrap();
     c.revoke("phone").unwrap();
     let revoked = store.get(ACCOUNT).unwrap();
+    // a second owner's account
+    let other = Keys::from_master([8; 32]);
+    let mut o = Client::create(&dir.path().join("other"), "other", other.clone()).unwrap();
+    let ob = Arc::new(MemStore::new(1 << 40));
+    o.attach(1, "r", "h", "b", ob.clone());
+    o.sync().unwrap();
+    let other_account = ob.get(ACCOUNT).unwrap();
     let device_seed = |d: &str| {
         let secret: [u8; 32] = std::fs::read(dir.path().join(d).join("device-key"))
             .unwrap()
@@ -115,7 +122,9 @@ fn main() {
         "recovery": keys.recovery_key(),
         "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
         "account": { "two": hex(&two), "revoked": hex(&revoked),
-                     "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone") },
+                     "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
+                     "other_owner": hex(&other.owner()), "other": hex(&other_account),
+                     "other_seed": device_seed("other") },
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
                     "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st),
                     "spots": (0..spot::blocks_in(&st)).map(|l| hex(&spot_body(&spot::answer(store.as_ref(), &st, piece, l).unwrap()))).collect::<Vec<_>>() },

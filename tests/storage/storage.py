@@ -83,16 +83,20 @@ for name, m in named.items():
     m.wait_for_unit("test-pool.service")
     m.succeed("zfs get -H -o value encryption,mounted data/enc/data | grep -c 'aes-256-gcm\\|yes' | grep -q 2")
     tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
-# the admin gives the Worker the boxes' TPM keys (boxes/<name>.key)
-worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
-cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
-cloud.wait_for_open_port(8787)
-
 owner = str(nix["owner"])
 # a second owner, served by the same boxes (their allow-list names both)
 laptop.succeed("COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --name other")
 other = laptop.succeed("commonty-storage fleet owner --dir /tmp/other").strip()
 assert len(other) == 64 and other != owner, other
+
+# the admin gives the Worker the boxes' TPM keys (boxes/<name>.key), and the
+# owners the boxes serve
+worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(
+    f"(echo BOXES='{worker_boxes}'; echo OWNERS={other}) > /run/storage-worker.env",
+    "systemctl start storage-worker",
+)
+cloud.wait_for_open_port(8787)
 
 with subtest("the owners' keys are the box's secret, read when it starts, and in nothing built"):
     for m in named.values():

@@ -107,3 +107,15 @@ import Storage
 #print axioms Storage.WorkerAdversary.receipt_rule_loses_piece
 #print axioms Storage.WorkerAdversary.unordered_keeps_lose_piece
 #print axioms Storage.WorkerAdversary.ordered_refuses_the_second
+#print axioms Storage.Generations.revoked_learns_nothing_new
+#print axioms Storage.Generations.revoke_safe
+#print axioms Storage.Generations.honest_seals
+#print axioms Storage.Generations.device_reaches_older
+#print axioms Storage.Generations.recovery_reaches_all
+#print axioms Storage.AccountChain.run_valid
+#print axioms Storage.AccountChain.run_prefix
+#print axioms Storage.AccountChain.fork_by_root
+#print axioms Storage.AccountChain.readmit_needs_other
+#print axioms Storage.AccountChain.revoked_stays_out
+#print axioms Storage.Owners.isolated
+#print axioms Storage.Owners.other_owner_changes_nothing

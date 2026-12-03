@@ -4,7 +4,10 @@ use commonty_storage::client::{Access, Client};
 use commonty_storage::Error;
 use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::place_id;
-use commonty_storage_net::remote::{parse_spec, spec_tpm, Nearest, RemoteStore};
+use commonty_storage_net::remote::{parse_spec, spec_tpm, Nearest, RemoteStore, Route};
+
+static TOLD: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 use commonty_storage_net::tpm;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -98,6 +101,24 @@ fn main() -> ExitCode {
         &move |spec: &str, access: Access, adding: Option<&Path>| {
             let (key, routes) = parse_spec(spec)?;
             let place = place_id(&key);
+            // the relay takes a device's requests once the Worker has the
+            // account that lists it: given once per Worker, per run
+            if let Some(account) = &access.account {
+                for r in &routes {
+                    if let Route::Relay(base) = r {
+                        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+                        if told.insert(base.clone()) {
+                            if let Err(e) =
+                                Worker::new(base, access.signer.clone()).account(account)
+                            {
+                                eprintln!(
+                                    "commonty-storage: the Worker did not take the account: {e}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             let remote = RemoteStore::new(key, access.signer, routes);
             if let Some(dir) = adding {
                 if let Err(e) = bound(dir, spec, &key, &remote) {

@@ -596,3 +596,23 @@ test('devices count while the account lists them', async () => {
   assert.equal(await take(fixture.account.two), 409, 'the account before the revoke');
   assert.equal((await call(phone, 'status'))[0], 403);
 });
+
+// Another owner the boxes serve uses the relay with its own account; an
+// owner it does not serve is refused, and each account is kept apart.
+test('the relay takes the devices of every owner it serves', async () => {
+  const otherDevice = key(fixture.account.other_seed);
+  const take = async (env, h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  const signers = async (env) => new Set(await (await env.STORAGE.get(env.STORAGE.idFromName('fleet'))
+    .fetch('https://storage/internal/signers', { method: 'POST' })).json());
+  const { env: only } = await service();
+  assert.equal(await take(only, fixture.account.other), 403);
+  assert.equal((await signers(only)).has(otherDevice.pub), false);
+  const { env, call } = await service({ OWNERS: fixture.account.other_owner });
+  assert.equal(await take(env, fixture.account.other), 200);
+  assert.equal(await take(env, fixture.account.two), 200);
+  const all = await signers(env);
+  assert.equal(all.has(otherDevice.pub) && all.has(fixture.account.other_owner), true);
+  // it relays for the other owner, but its status is OWNER's alone
+  assert.equal((await call(otherDevice, 'status'))[0], 403);
+});

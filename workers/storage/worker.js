@@ -15,7 +15,9 @@
 //
 // Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
 // alerts service), OWNER (the owner's root storage key, hex: its account,
-// brought by a device or read from a box, says which devices sign), BOXES (JSON: box name
+// brought by a device or read from a box, says which devices sign; its files
+// are the ones checked), OWNERS (more owners whose devices may use the relay,
+// space-separated, as the boxes' allow-list), BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts and spot checks), FROM and TO (mail), CHECK_EVERY
 // and BEHIND (seconds, for tests).
@@ -633,7 +635,7 @@ export class Storage {
     }
     const url = new URL(request.url);
     if (url.pathname === '/internal/bound') return json(await this.boxes());
-    if (url.pathname === '/internal/signers') return json([...(await this.signers())]);
+    if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
     const path = url.pathname.replace(/^\/storage\//, '');
     let body;
     try {
@@ -697,12 +699,26 @@ export class Storage {
     return `o/${this.env.OWNER}/`;
   }
 
-  // who signs for the owner: its root, and the devices of the newest account
-  // this service has taken; a revoked device is refused once it takes the link
-  async signers() {
-    const out = new Set([this.env.OWNER]);
-    const stored = await this.storage.get('account');
+  // the owners whose boxes this service relays for: OWNER, whose files it
+  // checks and who may ask for status, and any in OWNERS (space-separated)
+  owners() {
+    return [...new Set([this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].filter((o) => HEX64.test(o)))];
+  }
+
+  // who signs for an owner (OWNER by default): its root, and the devices of
+  // the newest account taken for it; a revoked device is refused once the
+  // link is taken
+  async signers(owner = this.env.OWNER) {
+    const out = new Set([owner]);
+    const stored = await this.storage.get(owner === this.env.OWNER ? 'account' : `account:${owner}`);
     if (stored) for (const d of stored.devices) out.add(d);
+    return out;
+  }
+
+  // every served owner's signers: who may send through the relay
+  async allSigners() {
+    const out = new Set();
+    for (const o of this.owners()) for (const k of await this.signers(o)) out.add(k);
     return out;
   }
 
@@ -714,15 +730,18 @@ export class Storage {
     } catch {
       return text(400, 'not an account');
     }
-    const devices = await accountDevices(acc, this.env.OWNER);
+    const owner = hex(acc.owner);
+    if (!this.owners().includes(owner)) return text(403, 'not an owner this service serves');
+    const devices = await accountDevices(acc, owner);
     if (!devices) return text(403, 'not the owner\'s account');
-    const stored = await this.storage.get('account');
+    const row = owner === this.env.OWNER ? 'account' : `account:${owner}`;
+    const stored = await this.storage.get(row);
     if (stored) {
       const old = decodeAccount(unhex(stored.bytes));
       if (!replacesAccount(acc, old)) return text(409, 'not newer than the account here');
       if (acc.links.length === old.links.length) return json({ ok: true });
     }
-    await this.storage.put('account', { bytes: hex(unhex(String(h))), devices });
+    await this.storage.put(row, { bytes: hex(unhex(String(h))), devices });
     return json({ ok: true });
   }
 
@@ -1081,7 +1100,10 @@ export default {
       if (path.startsWith('/storage/')) {
         if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
         const store = object(env.STORAGE, 'fleet');
-        return store.fetch(`https://storage${path}`, { method: 'POST', body: await request.text() });
+        const answer = await store.fetch(`https://storage${path}`, { method: 'POST', body: await request.text() });
+        // a newer account changes who may send through the relay: asked anew
+        if (path === '/storage/account' && answer.status === 200) signerCaches.delete(env);
+        return answer;
       }
     } catch (error) {
       console.error(error.stack ?? String(error));

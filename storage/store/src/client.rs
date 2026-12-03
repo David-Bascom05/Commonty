@@ -177,6 +177,9 @@ pub struct Client {
 pub struct Access {
     pub signer: Arc<dyn KeySigner>,
     pub owner: Option<Key>,
+    // the owner's account, for whatever carries requests and must know which
+    // devices are the owner's (the storage Worker's relay)
+    pub account: Option<Vec<u8>>,
 }
 
 fn private_dir(dir: &Path) -> Result<(), Error> {
@@ -497,6 +500,7 @@ impl Client {
         Access {
             signer,
             owner: Some(self.account.owner),
+            account: (!self.account.links.is_empty()).then(|| self.account.encode()),
         }
     }
 
@@ -3211,6 +3215,7 @@ pub fn finish_join_with(
     let owned = reopen(Access {
         signer: key.clone(),
         owner: Some(owner),
+        account: None,
     })
     .unwrap_or_else(|| store.clone());
     let account = owned
