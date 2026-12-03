@@ -158,61 +158,65 @@ theorem gc.bundle_fate_loop1_spec (chunks live : Slice Hash) (any : Bool) (j : U
 termination_by chunks.length - j.val
 decreasing_by all_goals scalar_decr_tac
 
+/-- Saturating u128 addition. -/
+@[step]
+theorem gc.add_u128_spec (a b : U128) :
+    gc.add_u128 a b ⦃ r => r.val = min (a.val + b.val) U128.max ⦄ := by
+  unfold gc.add_u128
+  simp only [lift, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
+  have h := U128.checked_add_bv_spec a b
+  have hmx : (core.num.U128.MAX).val = U128.max := by
+    simp [core.num.U128.MAX]; simp [U128.rMax, U128.max, U128.numBits]
+  split at h <;> rename_i heq <;> rw [heq] <;> simp only [WP.spec_ok]
+  · rw [h.2.1]; omega
+  · rw [hmx]; omega
+
 @[step]
 theorem gc.bundle_fate_loop0_spec (chunks : Slice Hash) (sizes : Slice U64) (live : Slice Hash)
     (lb tot : U128) (i : Usize) (hl : HSorted live.val) (hi : i.val ≤ chunks.length)
-    (hlt : lb.val ≤ tot.val) (htot : tot.val ≤ i.val * 2 ^ 64) :
-    gc.bundle_fate_loop0 chunks sizes live lb tot i ⦃ a b =>
-      a.val ≤ b.val ∧ b.val ≤ chunks.length * 2 ^ 64 ⦄ := by
+    (hlt : lb.val ≤ tot.val) :
+    gc.bundle_fate_loop0 chunks sizes live lb tot i ⦃ a b => a.val ≤ b.val ⦄ := by
   unfold gc.bundle_fate_loop0
   simp only []
-  have hcl : chunks.length ≤ 2 ^ 64 := by have := chunks.property; have := Usize.bounds_eq; scalar_tac
   split
   · have hsz : (if i < sizes.len then do
           let i3 ← sizes.index_usize i
           ok (UScalar.cast UScalarTy.U128 i3)
-        else ok 0#u128) ⦃ s => s.val < 2 ^ 64 ⦄ := by
+        else ok 0#u128) ⦃ _ => True ⦄ := by
       split
-      · step as ⟨ x ⟩; rw [U64.cast_U128_val_eq]; scalar_tac
+      · step*
       · simp
-    step with hsz as ⟨ size, hsize ⟩
-    have : i.val * 2 ^ 64 + 2 ^ 64 ≤ 2 ^ 128 := by
-      have : i.val + 1 ≤ 2 ^ 64 := by scalar_tac
-      have := Nat.mul_le_mul_right (2 ^ 64) this
-      rw [Nat.add_mul, Nat.one_mul] at this; simpa using this
+    step with hsz as ⟨ size ⟩
     step as ⟨ tot1, htot1 ⟩
     step as ⟨ a, ha ⟩
     step as ⟨ b, hb ⟩
-    have hlbv : (if b = true then lb + size else ok lb) ⦃ x => x.val ≤ tot1.val ⦄ := by
+    have hlbv : (if b = true then gc.add_u128 lb size else ok lb) ⦃ x => x.val ≤ tot1.val ⦄ := by
       split
-      · step*
-      · simp; scalar_tac
+      · step as ⟨ y, hy ⟩; rw [hy, htot1]; omega
+      · rw [WP.spec_ok, htot1]; have := tot.hBounds; have : tot.val ≤ U128.max := by scalar_tac
+        omega
     step with hlbv as ⟨ lb1, hlb1 ⟩
     step as ⟨ i3, hi3 ⟩
     step
-    all_goals first | exact ⟨‹_›, ‹_›⟩ | (rw [hi3, htot1, Nat.add_mul, Nat.one_mul]; omega)
-  · rw [WP.spec_ok]; refine ⟨hlt, le_trans htot (Nat.mul_le_mul_right _ hi)⟩
+    all_goals first | assumption | omega
+  · rw [WP.spec_ok]; exact hlt
 termination_by chunks.length - i.val
 decreasing_by all_goals scalar_decr_tac
 
 /-- Property 5 for bundles: `bundle_fate` says Delete exactly when no chunk of the bundle is
-live (with `live` sorted, as `live_set` makes it). -/
+live (with `live` sorted, as `live_set` makes it), for any number and size of chunks. -/
 theorem gc.bundle_fate_delete_iff (chunks : Slice Hash) (sizes : Slice U64) (live : Slice Hash)
-    (hl : HSorted live.val) (hlen : chunks.length < 2 ^ 63) :
+    (hl : HSorted live.val) :
     gc.bundle_fate chunks sizes live ⦃ f =>
       (f = .Delete ↔ ∀ c ∈ chunks.val, c ∉ live.val) ⦄ := by
   unfold gc.bundle_fate
-  step as ⟨ lb, tot, hle, htot ⟩
+  step as ⟨ lb, tot, hle ⟩
   step as ⟨ any, hany ⟩
   simp only [Bool.false_eq_true, false_or, List.drop_zero] at hany
   split
   · rename_i ht
     obtain ⟨c, hc, hcl⟩ := hany.mp ht
     have : ¬ ∀ c ∈ chunks.val, c ∉ live.val := fun h => h c hc hcl
-    have : lb.val * 2 ≤ U128.max := by
-      have : chunks.length * 2 ^ 64 < 2 ^ 127 := by
-        have := Nat.mul_lt_mul_of_pos_right hlen (by norm_num : 0 < 2 ^ 64); simpa using this
-      scalar_tac
     step as ⟨ i, hi ⟩
     split <;> simp [*]
   · rename_i hf

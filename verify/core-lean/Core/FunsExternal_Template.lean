@@ -28,13 +28,6 @@ open StorageCore
 @[rust_fun "core::cmp::impls::{core::cmp::PartialEq<bool, bool>}::ne"]
 axiom Bool.Insts.CoreCmpPartialEqBool.ne : Bool → Bool → Result Bool
 
-/-- [core::num::{u64}::saturating_mul]:
-    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 2679:8-2679:60; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1331:4-1355:5
-    Name pattern: [core::num::{u64}::saturating_mul]
-    Visibility: public -/
-@[rust_fun "core::num::{u64}::saturating_mul"]
-axiom core.num.U64.saturating_mul : Std.U64 → Std.U64 → Result Std.U64
-
 /-- [core::option::{impl core::fmt::Debug for core::option::Option<T>}::fmt]:
     Source: '/rustc/library/core/src/option.rs', lines 592:15-592:20
     Name pattern: [core::option::{core::fmt::Debug<core::option::Option<@T>>}::fmt]

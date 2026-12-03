@@ -102,7 +102,7 @@ structure place.Crowding where
   id : Std.U64
 
 /-- [commonty_storage_core::place::Spread]
-    Source: 'core/src/place.rs', lines 173:0-183:1
+    Source: 'core/src/place.rs', lines 180:0-190:1
     Visibility: public -/
 structure place.Spread where
   pieces : Std.U64
@@ -124,7 +124,7 @@ structure ratio.Rule where
   m : Std.U64
 
 /-- [commonty_storage_core::ratio::Migration]
-    Source: 'core/src/ratio.rs', lines 124:0-131:1
+    Source: 'core/src/ratio.rs', lines 123:0-130:1
     Visibility: public -/
 structure ratio.Migration where
   old_k : Std.U64
@@ -135,7 +135,7 @@ structure ratio.Migration where
   new_have : alloc.vec.Vec Bool
 
 /-- [commonty_storage_core::ratio::Step]
-    Source: 'core/src/ratio.rs', lines 134:0-138:1
+    Source: 'core/src/ratio.rs', lines 133:0-137:1
     Visibility: public -/
 @[discriminant isize]
 inductive ratio.Step where

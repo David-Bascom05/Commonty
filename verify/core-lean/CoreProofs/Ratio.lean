@@ -1,4 +1,5 @@
 import CoreProofs.Durable
+import CoreProofs.ModelEffective
 open Aeneas Aeneas.Std Result
 
 namespace StorageCore
@@ -24,24 +25,16 @@ theorem ceil_div_le (x n D : ℕ) (hn : 0 < n) (hx : x ≤ D * n) :
     generalize q * n = qn at *
     omega
 
-/-- The proof model's effective ratio, copied from storage-proofs 2217a8b
-(`Storage.effective` in `proofs/storage/Storage/PlacementDistinct.lean`) on `ℕ`:
-with `s = min n D` disks used, `k' = min k s` and `m' = s - k'`. -/
-def modelEffective (k m D : ℕ) : ℕ × ℕ :=
-  (min k (min (k + m) D), min (k + m) D - min k (min (k + m) D))
-
-/-- `effective_ratio` refuses exactly invalid targets and zero disks. With at least `k`
-disks it is the model's `effective`. With fewer it keeps the fewest data pieces whose overhead
-stays within the target's: `ceil(D * k / n)` (at least 1) data pieces, the rest parity. -/
+/-- `effective_ratio` is the model's `effectiveProp` exactly (storage-proofs dbcfff3,
+`Storage/EffectiveRatio.lean`): none for an invalid target or no disks, otherwise
+`effectiveProp ⟨k, m⟩ D`. -/
 theorem ratio.effective_ratio_spec (k m D : U64) :
     ratio.effective_ratio k m D ⦃ r =>
       match r with
       | none => ¬ ValidRatio k.val m.val ∨ D.val = 0
       | some (k', m') => ValidRatio k.val m.val ∧ 0 < D.val ∧
-          (k.val ≤ D.val → (k'.val, m'.val) = modelEffective k.val m.val D.val) ∧
-          (D.val < k.val → k'.val = max 1 (D.val * k.val / (k.val + m.val) +
-              (if D.val * k.val % (k.val + m.val) = 0 then 0 else 1)) ∧
-            m'.val = D.val - k'.val) ⦄ := by
+          k'.val = (Storage.effectiveProp ⟨k.val, m.val⟩ D.val).k ∧
+          m'.val = (Storage.effectiveProp ⟨k.val, m.val⟩ D.val).m ⦄ := by
   unfold ratio.effective_ratio
   step as ⟨ b, hb ⟩
   split
@@ -53,79 +46,66 @@ theorem ratio.effective_ratio_spec (k m D : U64) :
     · have hD : 0 < D.val := by scalar_tac
       step as ⟨ n, hn ⟩
       split
-      · apply (WP.spec_ok _).mpr
-        simp only [modelEffective]
-        refine ⟨hv, hD, fun _ => ?_, fun h => ?_⟩
-        · simp only [Prod.mk.injEq]; constructor <;> scalar_tac
-        · scalar_tac
-      · split
-        · step as ⟨ i, hi ⟩
-          simp only [modelEffective]
-          refine ⟨hv, hD, fun _ => ?_, fun h => ?_⟩
-          · simp only [Prod.mk.injEq]; constructor <;> scalar_tac
-          · scalar_tac
-        · have hDk : D.val < k.val := by scalar_tac
-          step as ⟨ need, hneed ⟩
-          step as ⟨ q, hq ⟩
-          step as ⟨ r, hr ⟩
-          rw [hn] at hq hr
-          have hpos : 0 < k.val + m.val := by omega
-          have hle := ceil_div_le (D.val * k.val) (k.val + m.val) D.val hpos
-            (by rw [Nat.mul_comm D.val (k.val + m.val), Nat.mul_comm (k.val + m.val)]
-                exact Nat.mul_le_mul_left D.val (show k.val ≤ k.val + m.val by omega))
-          rw [hneed] at hq hr
-          have hqle : q.val ≤ D.val := by rw [hq]; split_ifs at hle <;> omega
+      · rw [WP.spec_ok]
+        have : (⟨k.val, m.val⟩ : Storage.Ratio).n ≤ D.val := by simp [Storage.Ratio.n]; scalar_tac
+        simp [Storage.effectiveProp, this, hv, hD]
+      · have hlt : ¬ (⟨k.val, m.val⟩ : Storage.Ratio).n ≤ D.val := by
+          simp [Storage.Ratio.n]; scalar_tac
+        have hle := Storage.lowData_le ⟨k.val, m.val⟩ D.val hD (by simp; omega)
+        step as ⟨ need, hneed ⟩
+        step as ⟨ q, hq ⟩
+        step as ⟨ r, hr ⟩
+        rw [hn] at hq hr
+        rw [hneed] at hq hr
+        set c := q.val + (if r.val = 0 then 0 else 1) with hcdef
+        have hc : Storage.ceilDiv (D.val * k.val) (k.val + m.val) = c := by
+          unfold Storage.ceilDiv; rw [hcdef, hq, hr]
+        have hL : Storage.lowData ⟨k.val, m.val⟩ D.val = if c = 0 then 1 else c := by
+          unfold Storage.lowData; rw [show (⟨k.val, m.val⟩ : Storage.Ratio).n = k.val + m.val from rfl, hc]
+        have hEk : (Storage.effectiveProp ⟨k.val, m.val⟩ D.val).k = if c = 0 then 1 else c := by
+          unfold Storage.effectiveProp; rw [if_neg hlt]; exact hL
+        have hEm : (Storage.effectiveProp ⟨k.val, m.val⟩ D.val).m = D.val - (if c = 0 then 1 else c) := by
+          unfold Storage.effectiveProp; rw [if_neg hlt]; simp only []; rw [hL]
+        rw [hL] at hle
+        have hstep : (if r = 0#u64 then ok 0#u64 else ok 1#u64) ⦃ x => x.val = (if r.val = 0 then 0 else 1) ⦄ := by
           by_cases hr0 : r = 0#u64
-          · have hr0' : D.val * k.val % (k.val + m.val) = 0 := by rw [← hr]; simp [hr0]
-            simp only [hr0, ↓reduceIte, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
-            step as ⟨ data, hdata ⟩
-            have hdv : data.val = q.val := by simp at hdata; exact hdata
-            by_cases hd0 : data = 0#u64
-            · simp only [hd0, ↓reduceIte, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
-              have : q.val = 0 := by rw [← hdv, hd0]; rfl
-              step as ⟨ i3, hi3 ⟩
-              refine ⟨hv, hD, fun h => absurd h (by omega), fun _ => ?_⟩
-              simp only [hr0', ↓reduceIte, ← hq, this]; simp_all
-            · simp only [hd0, ↓reduceIte, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
-              have : q.val ≠ 0 := by intro h; exact hd0 (UScalar.eq_of_val_eq (by rw [hdv, h]; rfl))
-              step as ⟨ i3, hi3 ⟩
-              refine ⟨hv, hD, fun h => absurd h (by omega), fun _ => ?_⟩
-              simp only [hr0', ↓reduceIte, ← hq]
-              constructor
-              · rw [hdv]; omega
-              · simp_all
-          · have hr0' : D.val * k.val % (k.val + m.val) ≠ 0 := by
-              intro h; apply hr0; apply UScalar.eq_of_val_eq; rw [hr, h]; rfl
-            simp only [hr0, ↓reduceIte, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
-            have hq1 : q.val + 1 ≤ D.val := by rw [hq]; simp only [hr0', ↓reduceIte] at hle; omega
-            step as ⟨ data, hdata ⟩
-            have hdv : data.val = q.val + 1 := by simp_all
-            have hd0 : data ≠ 0#u64 := by intro h; rw [h] at hdv; simp at hdv
-            simp only [hd0, ↓reduceIte, Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
-            step as ⟨ i3, hi3 ⟩
-            refine ⟨hv, hD, fun h => absurd h (by omega), fun _ => ?_⟩
-            simp only [hr0', ↓reduceIte, ← hq]
-            constructor
-            · rw [hdv]; omega
-            · simp_all
+          · rw [if_pos hr0, WP.spec_ok]; rw [if_pos (by rw [hr0]; rfl)]; rfl
+          · rw [if_neg hr0, WP.spec_ok]
+            rw [if_neg (fun h => hr0 (UScalar.eq_of_val_eq (by rw [h]; rfl)))]; rfl
+        step with hstep as ⟨ i2, hi2 ⟩
+        have hDs : D.val < 510 := by simp [Storage.Ratio.n] at hlt; omega
+        have hqb : q.val ≤ D.val * k.val := by rw [hq]; exact Nat.div_le_self _ _
+        have hDk : D.val * k.val ≤ 510 * 255 := Nat.mul_le_mul (by omega) (by omega)
+        have hi2b : i2.val ≤ 1 := by rw [hi2]; split <;> omega
+        step as ⟨ data, hdata ⟩
+        have hdv : data.val = c := by rw [hdata, hi2]
+        have hfin : (if data = 0#u64 then ok 1#u64 else ok data) ⦃ x => x.val = (if c = 0 then 1 else c) ⦄ := by
+          by_cases hd0 : data = 0#u64
+          · rw [if_pos hd0, WP.spec_ok]
+            have : c = 0 := by rw [← hdv, hd0]; rfl
+            rw [if_pos this]; rfl
+          · rw [if_neg hd0, WP.spec_ok]
+            have : c ≠ 0 := fun h => hd0 (UScalar.eq_of_val_eq (by rw [hdv, h]; rfl))
+            rw [if_neg this, hdv]
+        step with hfin as ⟨ d1, hd1 ⟩
+        step as ⟨ i3, hi3 ⟩
+        refine ⟨hv, hD, by rw [hd1, hEk], by rw [hi3, hd1, hEm]⟩
   · have : ¬ ValidRatio k.val m.val := fun h => ‹¬b = true› (hb.mpr h)
     simp [this]
 
-/-- Where code and model part: below `k` disks. Target 4+4 on 2 disks: the code stores 1+1
-(overhead 2, within the target's 2), the model 2+0 (no spare). -/
-theorem ratio.effective_ratio_below_k_differs :
-    ratio.effective_ratio 4#u64 4#u64 2#u64 ⦃ r =>
-      ∃ k' m' : U64, r = some (k', m') ∧ k'.val = 1 ∧ m'.val = 1 ⦄ ∧
-    modelEffective 4 4 2 = (2, 0) := by
-  refine ⟨?_, by decide⟩
-  apply WP.spec_mono (ratio.effective_ratio_spec 4#u64 4#u64 2#u64)
-  intro r hr
-  match r, hr with
-  | none, h => simp [ValidRatio] at h
-  | some (a, b), ⟨_, _, _, h⟩ =>
-    obtain ⟨ha, hb⟩ := h (by simp)
-    refine ⟨a, b, rfl, ?_, ?_⟩
-    · rw [ha]; decide
-    · rw [hb, ha]; decide
+/-- Spare pieces never drop as disks are added, for the extracted function: the model's
+`effectiveProp_spare_mono` applied through `effective_ratio_spec`. -/
+theorem ratio.effective_ratio_spare_mono (k m D1 D2 : U64) (h : D1.val ≤ D2.val) :
+    ratio.effective_ratio k m D1 ⦃ r1 => ratio.effective_ratio k m D2 ⦃ r2 =>
+      ∀ a1 b1 a2 b2, r1 = some (a1, b1) → r2 = some (a2, b2) → b1.val ≤ b2.val ⦄ ⦄ := by
+  apply WP.spec_mono (ratio.effective_ratio_spec k m D1); intro r1 h1
+  apply WP.spec_mono (ratio.effective_ratio_spec k m D2); intro r2 h2
+  intro a1 b1 a2 b2 e1 e2
+  subst e1; subst e2
+  obtain ⟨hv, hD, -, hb1⟩ := h1
+  obtain ⟨-, -, -, hb2⟩ := h2
+  rw [hb1, hb2]
+  unfold ValidRatio at hv
+  exact Storage.effectiveProp_spare_mono _ (by simp; omega) hD h
 
 end StorageCore

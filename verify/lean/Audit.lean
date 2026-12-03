@@ -14,7 +14,6 @@ open StorageCore
 #print axioms repair.apply_task_never_worse
 #print axioms repair.apply_remove_never_worse
 #print axioms ratio.effective_ratio_spec
-#print axioms ratio.effective_ratio_below_k_differs
 #print axioms ratio.apply_safe
 #print axioms ratio.lose_new_spec
 #print axioms ratio.next_step_spec
@@ -37,3 +36,5 @@ open StorageCore
 #print axioms index.forget_spec
 #print axioms index.heads_spec
 #print axioms index.contains_id_spec
+#print axioms ratio.effective_ratio_spare_mono
+#print axioms throttle_window_exact

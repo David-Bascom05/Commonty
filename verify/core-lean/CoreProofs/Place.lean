@@ -119,6 +119,18 @@ theorem place.less_crowded_spec (a b : place.Crowding) :
     have : a.region = b.region := UScalar.eq_of_val_eq (by simpa using h)
     split <;> (try split) <;> (try split) <;> (try split) <;> simp [this]
 
+/-- The disk already holds a piece of the stripe: stored, or chosen in this call. -/
+@[step]
+theorem place.disk_used_spec (existing : Slice U64) (taken id : U64) :
+    place.disk_used existing taken id ⦃ u => u = true ↔ (id ∈ existing.val ∨ taken.val ≠ 0) ⦄ := by
+  unfold place.disk_used
+  step as ⟨ b, hb ⟩
+  split
+  · simp_all
+  · rename_i hbf
+    have : id ∉ existing.val := fun h => hbf (hb.mpr h)
+    simp [this]; scalar_tac
+
 /-- A place can take the next piece: up, on a disk holding no piece of the stripe (neither a
 stored one nor one chosen in this call), and with room. -/
 def Cand (existing : List U64) (chosen : List U64) (size : ℕ) (p : place.Place) : Prop :=
@@ -201,15 +213,6 @@ theorem place.choose_loop1_loop0_spec (places : Slice place.Place) (existing : S
     step as ⟨ p, hp ⟩
     step as ⟨ taken, htaken ⟩
     simp only [Vec.deref_val] at htaken
-    step as ⟨ b, hb ⟩
-    have huh : (if b = true then ok true else ok (decide (taken > 0#u64))) ⦃ u =>
-        u = true ↔ (p.id ∈ existing.val ∨ chosen.val.count p.id ≠ 0) ⦄ := by
-      split
-      · simp_all
-      · rename_i hbf
-        have : p.id ∉ existing.val := fun h => hbf (hb.mpr h)
-        simp [this, ← htaken]; scalar_tac
-    step with huh as ⟨ uh, huh' ⟩
     have hskip : ∀ (hne : ¬ Cand existing.val chosen.val size.val places.val[j.val]),
         (do
           let (best1, best_crowding1) ← (ok (best, bc) : Result (Option Usize × place.Crowding))
@@ -223,6 +226,8 @@ theorem place.choose_loop1_loop0_spec (places : Slice place.Place) (existing : S
       · exact ⟨_, by assumption⟩
     split
     · rename_i hup
+      step with place.disk_used_spec existing taken p.id as ⟨ uh, huh' ⟩
+      rw [htaken] at huh'
       split
       · rename_i huht
         apply hskip
