@@ -2,7 +2,7 @@
 
 Status: the rules and the names Worker are built (`accounts/`), and items 1, 2,
 3, 7 and 8 below are proved, in the model and on the Rust; sign-in, passkeys,
-the extension and the Worker's deployment are not built.
+the app (app.md) and the Worker's deployment are not built.
 
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.
@@ -58,14 +58,13 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - A recovery key, saved by the person.
 - Signing in happens once a sitting, not once a service. The device's key is
   in its secure hardware and works only after Face ID, a fingerprint, Windows
-  Hello or the device's PIN. One unlock, when the extension or app is opened,
+  Hello or the device's PIN. One unlock, when the app is opened,
   signs in to every service.
-- It locks again when the browser or app closes, when the computer or phone
+- It locks again when the app closes, when the computer or phone
   locks, and after 30 minutes idle (changeable per device).
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
-- Keys are only unlocked by code installed on the device: the extension or
-  the app (git.md, Public and private).
+- Keys are only unlocked by the Commonty app (app.md).
 
 ## Losing things
 
