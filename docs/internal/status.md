@@ -84,6 +84,25 @@ Not done:
 - One owner per box; sharing; what a friend's box gives against what it gets;
   moving data from the old system.
 
+## Accounts (branch accounts, nothing deployed)
+
+Design in [../design/accounts.md](../design/accounts.md). Built: the pure rules
+(`accounts/core`) and the names Worker (`accounts/worker`); no sign-in yet.
+
+Proved in Lean, only Lean's three standard axioms (`proofs/storage/README.md`,
+Accounts; `verify/README.md`):
+
+- The design, items 1, 2, 3, 7 and 8 of "What is proved", against anyone
+  sending, replaying and a Worker reordering or dropping anything but unable to
+  sign for others' keys; plus the limits (6 names an account, 5 open invite
+  requests a member).
+- The code: every function of `accounts/core`, translated by Aeneas; the name
+  check decides the model's name rule.
+
+Tested (`nix build .#checks.x86_64-linux.accounts`): property tests of every
+rule, and the Worker's logic with real Ed25519 signatures. The wasm Worker
+builds (`nix build .#accounts-worker`) but has not run on Cloudflare.
+
 ## Not built yet
 
 - Rollout order between boxes.

@@ -1,6 +1,8 @@
 # Accounts
 
-Status: design, nothing built yet.
+Status: the rules and the names Worker are built (`accounts/`), and items 1, 2,
+3, 7 and 8 below are proved, in the model and on the Rust; sign-in, passkeys,
+the extension and the Worker's deployment are not built.
 
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.

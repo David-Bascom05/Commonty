@@ -18,9 +18,13 @@ Code, tests and OS use the same areas.
 - `fleet.json`: the fleet's public keys and where its services are.
 - `storage/`: the storage layer, three crates: `core` (pure, proved in
   `verify/`), `store` and `net`.
+- `accounts/`: accounts, two crates: `core` (pure rules: usernames, the names log,
+  organisations, storage limits; proved in `verify/` and modelled in
+  `proofs/storage/Accounts`) and `worker` (the names Worker, a Durable Object in
+  Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
 - Rust builds through crate2nix: every crate, each dependency included, is its
   own cached build, so a change rebuilds only the crates it touches.
-  `cli/Cargo.nix` and `storage/Cargo.nix` are generated from `Cargo.lock`:
+  `cli/Cargo.nix`, `storage/Cargo.nix` and `accounts/Cargo.nix` are generated from `Cargo.lock`:
   after changing dependencies, run `nix run .#cargo-nix` and commit them.
 - `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`, the
   machines, and `<name>.py`, what happens to them. Those that install a box share
@@ -48,6 +52,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `scripts`          | The shell scripts lint                        |
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
+| `accounts`         | Accounts: the rules' property tests, the Worker's logic |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `arm`              | An ARM box evaluates                          |
 

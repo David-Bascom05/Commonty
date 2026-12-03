@@ -319,7 +319,7 @@ every message carrying an honest key was signed by it.
 - Item 2, `Accounts.name_safe`: a `Name` (a byte list with a proof of `ValidName`) holds only
   `a-z`, `0-9`, `-`: no `/`, `\`, `.`, NUL or any other byte special to a path, a page, a URL
   or a shell, never empty, `.` or `..`, never starting with `-`. `ValidName` is the predicate
-  the extracted Rust `name::valid` is proved to decide. Passwords are not modelled yet (no
+  the extracted Rust `username::valid` is proved to decide. Passwords are not modelled yet (no
   sign-in).
 - Item 3, `Accounts.Log.worker_cannot_give_name`: an honest key's account holds a name only
   if that key signed a claim or rename of exactly it (`holds_signed` without the signature

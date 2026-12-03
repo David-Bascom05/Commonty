@@ -3,7 +3,7 @@ import Mathlib
 /-!
 accounts.md "What is proved", item 2: a name is only a name.
 
-`ValidName` is the username rule as `accounts-core`'s `name::valid` checks it (the Aeneas
+`ValidName` is the username rule as `accounts-core`'s `username::valid` checks it (the Aeneas
 proofs in `verify/accounts-lean` show the Rust function decides exactly this predicate, on the
 same byte list). A `Name` is a byte list with its proof; everything that puts a name into a
 path, a page or a command takes a `Name`, so nothing unchecked reaches them.
@@ -29,7 +29,7 @@ def WellFormed (s : List ℕ) : Prop :=
 
 instance (s : List ℕ) : Decidable (WellFormed s) := by unfold WellFormed; infer_instance
 
-/-- The reserved words, in `name::reserved_is` order. -/
+/-- The reserved words, in `username::reserved_is` order. -/
 def reservedStrings : List String :=
   ["admin", "administrator", "root", "system", "owner", "staff", "support", "help",
    "security", "abuse", "moderator", "postmaster", "hostmaster", "webmaster", "noreply", "no-reply",

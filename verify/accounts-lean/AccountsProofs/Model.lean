@@ -18,7 +18,7 @@ def WellFormed (s : List ℕ) : Prop :=
 
 instance (s : List ℕ) : Decidable (WellFormed s) := by unfold WellFormed; infer_instance
 
-/-- The reserved words, in `name::reserved_is` order. -/
+/-- The reserved words, in `username::reserved_is` order. -/
 def reservedStrings : List String :=
   ["admin", "administrator", "root", "system", "owner", "staff", "support", "help",
    "security", "abuse", "moderator", "postmaster", "hostmaster", "webmaster", "noreply", "no-reply",
