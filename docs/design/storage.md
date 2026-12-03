@@ -111,6 +111,50 @@ Each of these is a test the code must pass:
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |
 
+## What is proved
+
+Proving the code shows it does what it says. These show that what it says is
+right: properties of the whole system, modelled in Lean, with boxes failing,
+devices offline and messages late or out of order. 1, 3, 5 and 7 come first:
+they are where real systems have lost data.
+
+Nothing is lost:
+
+1. Durability: with pieces placed by the rules, losing any m places leaves
+   every file rebuildable.
+2. Repair never makes things worse: no step lowers a file's spare count, even
+   interrupted.
+3. Repair finishes: with enough healthy boxes, every missing piece is rebuilt,
+   by exactly one box, while boxes come and go.
+4. Changing the ratio is safe: old pieces stay until the new set is complete,
+   even if it stops halfway.
+5. Cleanup never removes what is still used, an upload in flight included.
+6. Thinning history never removes the newest version or anything in the 30-day
+   window.
+
+Devices agree:
+
+7. Syncing converges: devices that have seen the same changes end with the
+   same index, in whatever order they arrived.
+8. Keeping both never loses a version: every save from every device survives,
+   under its name or as a conflict.
+
+Only the owner reads, and nothing is faked:
+
+9. Boxes and the Worker learn sizes, counts and locations, and nothing else,
+   assuming the encryption library is sound.
+10. A changed piece is found before it is used.
+11. The recovery key alone recovers everything; without any key, nothing can be.
+12. A box missing part of its pieces passes N random checks only with a
+    probability that is provably small.
+
+Not proofs, and as important:
+
+- Deterministic simulation: thousands of boxes, failures, slow links and
+  crashes in one program, each failure replayable exactly.
+- Crashing a box at every point of a write, and checking nothing is corrupted.
+- The speed targets, on every change.
+
 ## Later
 
 - Sharing with other people.
