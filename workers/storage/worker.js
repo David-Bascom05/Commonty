@@ -380,7 +380,7 @@ export function placeId(keyHex) {
   const h = blake3(encoder.encode(`commonty box ${keyHex}`));
   return String(new DataView(h.buffer, h.byteOffset, 8).getBigUint64(0, true));
 }
-export const bindingMessage = (name, keyHex) => `commonty storage key v1\0${name}\0${keyHex}`;
+export const bindingMessage = (name, keyHex, at) => `commonty storage key v2\0${name}\0${keyHex}\0${at}`;
 
 // the bound boxes, as the Worker's front sees them: asked of the fleet's
 // object, kept a little while, asked again at once for a key not in it
@@ -538,7 +538,8 @@ export class Storage {
     return text(404, 'no such action');
   }
 
-  async signed({ key, message, sig }) {
+  // `allowed`: whether this key, for this message, may write a replay row
+  async signed({ key, message, sig }, allowed = async (k) => k === this.env.OWNER || (await this.knows(k))) {
     if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
       return [null, null, text(400, 'not a signed message')];
     }
@@ -552,7 +553,7 @@ export class Storage {
     const msg = JSON.parse(message);
     if (!fresh(msg.at) || typeof msg.nonce !== 'string' || msg.nonce.length > 64) return [null, null, text(403, 'stale')];
     // only the owner and the fleet's boxes get a row: a stranger writes nothing
-    if (key !== this.env.OWNER && !(await this.knows(key))) return [null, null, text(403, 'not a key this service knows')];
+    if (!(await allowed(key, msg))) return [null, null, text(403, 'not a key this service knows')];
     // Each key's messages only move forward, and survive the object being
     // evicted: kept is the newest second taken and the nonces taken in it.
     // One row per key, written with each message the key sends.
@@ -582,27 +583,25 @@ export class Storage {
   // A box says which network key is its own: signed by that key (it holds
   // it) and by its TPM key, as the admin listed it. Written only when the
   // key changes; a stranger writes nothing.
-  async bind({ key, message, sig }) {
-    if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') {
-      return text(400, 'not a signed message');
-    }
-    let good = false;
-    try {
-      good = await verify(unhex(key), encoder.encode(`commonty storage worker v1\n${message}`), unhex(sig));
-    } catch {
-      good = false;
-    }
-    if (!good) return text(403, 'not signed by that key');
-    const msg = JSON.parse(message);
-    const tpm = tpmKeys(this.env)[msg.name]?.tpm;
-    if (msg.op !== 'bind' || !fresh(msg.at) || typeof tpm !== 'string' || typeof msg.tpm_sig !== 'string') {
-      return text(403, 'not a box this service knows');
-    }
-    if (!(await signedByBox(tpm, bindingMessage(msg.name, key), msg.tpm_sig))) {
-      return text(403, 'not signed by that box\'s TPM key');
-    }
-    const old = await this.storage.get(`bind:${msg.name}`);
-    if (old?.key !== key) await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key) });
+  async bind(body) {
+    // the TPM's word first, then the same replay rule as every message
+    const vouched = async (key, msg) => {
+      const tpm = tpmKeys(this.env)[msg.name]?.tpm;
+      return msg.op === 'bind' && typeof tpm === 'string' && typeof msg.tpm_sig === 'string'
+        && Number.isSafeInteger(msg.tpm_at) && msg.tpm_at > 0
+        && signedByBox(tpm, bindingMessage(msg.name, key, msg.tpm_at), msg.tpm_sig);
+    };
+    const [msg, key, refused] = await this.signed(body, vouched);
+    if (refused) return refused;
+    // Bindings only move forward: the TPM signed when it vouched, a binding
+    // must be newer than the one kept, and a key once replaced is never
+    // taken again (a copied old binding cannot bring back a leaked key).
+    const old = (await this.storage.get(`bind:${msg.name}`)) ?? { key: null, at: 0, retired: [] };
+    if (old.retired.includes(key)) return text(403, 'that key was replaced');
+    if (old.key === key && msg.tpm_at === old.at) return json({ bound: true, place: placeId(key) });
+    if (msg.tpm_at <= old.at) return text(403, 'an older binding than the one kept');
+    const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
+    await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired });
     return json({ bound: true, place: placeId(key) });
   }
 

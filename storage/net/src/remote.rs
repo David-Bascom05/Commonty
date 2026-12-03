@@ -287,15 +287,16 @@ impl RemoteStore {
         Ok(part)
     }
 
-    // the box's name and its TPM key's signature over its network key
-    pub fn binding(&self) -> io::Result<(String, String)> {
+    // the box's name, when its TPM vouched, and its TPM key's signature
+    pub fn binding(&self) -> io::Result<(String, u64, String)> {
         let body = self.ok(Op::Binding, "", 0, 0, vec![])?;
-        let text = String::from_utf8(body)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad binding"))?;
-        let (name, sig) = text
-            .split_once('\n')
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad binding"))?;
-        Ok((name.to_string(), sig.to_string()))
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, "bad binding");
+        let text = String::from_utf8(body).map_err(|_| bad())?;
+        let mut parts = text.splitn(3, '\n');
+        let name = parts.next().ok_or_else(bad)?;
+        let at = parts.next().and_then(|a| a.parse().ok()).ok_or_else(bad)?;
+        let sig = parts.next().ok_or_else(bad)?;
+        Ok((name.to_string(), at, sig.to_string()))
     }
 
     // a spot check of one block of one piece, as the box answers it

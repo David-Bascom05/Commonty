@@ -41,15 +41,19 @@ fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), E
     Ok((Arc::new(DirStore::create(&cfg.data)?), key))
 }
 
-// the TPM's signature over this box's key, written beside it before the
+// when the TPM vouched for this box's key, and its signature, written beside it before the
 // server starts (nix/storage/bind.sh); without one, owners and the Worker
 // do not take this box
-fn tpm_binding(cfg: &BoxConfig) -> Option<String> {
+fn tpm_binding(cfg: &BoxConfig) -> Option<(u64, String)> {
     let mut path = cfg.key_file.clone().into_os_string();
     path.push(".tpm");
-    match std::fs::read_to_string(&path) {
-        Ok(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        _ => {
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let parsed = text
+        .split_once(' ')
+        .and_then(|(at, sig)| Some((at.parse().ok()?, sig.trim().to_string())));
+    match parsed {
+        Some(b) => Some(b),
+        None => {
             eprintln!(
                 "no TPM signature over this box's key at {}",
                 PathBuf::from(path).display()
@@ -98,7 +102,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     None => s,
                 };
                 Arc::new(match tpm_binding(&cfg) {
-                    Some(sig) => s.with_binding(&cfg.name, &sig),
+                    Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,
                 })
             };

@@ -70,8 +70,11 @@ impl Worker {
     }
 
     // this box's network key, vouched for by its TPM key (tpm.rs)
-    pub fn bind(&self, name: &str, tpm_sig: &str) -> Result<Value, String> {
-        self.call("bind", json!({ "name": name, "tpm_sig": tpm_sig }))
+    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str) -> Result<Value, String> {
+        self.call(
+            "bind",
+            json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig }),
+        )
     }
 
     pub fn report(&self, r: &Report) -> Result<Value, String> {

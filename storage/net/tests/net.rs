@@ -911,7 +911,7 @@ fn a_box_says_who_it_is_with_its_tpm_key() {
             .as_bytes(),
     );
     let pk = w.boxes[0].key.verifying_key().to_bytes();
-    let sig: p256::ecdsa::Signature = tpm_key.sign(&tpm::message("box0", &pk));
+    let sig: p256::ecdsa::Signature = tpm_key.sign(&tpm::message("box0", &pk, 1_000));
     let sig = URL_SAFE_NO_PAD.encode(sig.to_bytes());
     // box 0 restarts with its binding; box 1 has none
     w.stop(0);
@@ -925,18 +925,19 @@ fn a_box_says_who_it_is_with_its_tpm_key() {
             &[],
             1 << 20,
         )
-        .with_binding("box0", &sig),
+        .with_binding("box0", 1_000, &sig),
     );
     w.start(0);
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let owner = owner_signer(&w.keys);
-    let (name, got) = w.remote(0, &owner).binding().unwrap();
-    assert_eq!(name, "box0");
-    assert!(tpm::verify(&spki, &name, &pk, &got));
-    // the same signature does not vouch for another box's key
+    let (name, at, got) = w.remote(0, &owner).binding().unwrap();
+    assert_eq!((name.as_str(), at), ("box0", 1_000));
+    assert!(tpm::verify(&spki, &name, &pk, at, &got));
+    // the same signature does not vouch for another box's key, or another time
     let other = w.boxes[1].key.verifying_key().to_bytes();
-    assert!(!tpm::verify(&spki, &name, &other, &got));
+    assert!(!tpm::verify(&spki, &name, &other, at, &got));
+    assert!(!tpm::verify(&spki, &name, &pk, at + 1, &got));
     assert!(w.remote(1, &owner).binding().is_err());
     // anyone may ask, as a new device does before it has the owner's key
-    assert_eq!(w.remote(0, &key(77)).binding().unwrap().1, got);
+    assert_eq!(w.remote(0, &key(77)).binding().unwrap().2, got);
 }

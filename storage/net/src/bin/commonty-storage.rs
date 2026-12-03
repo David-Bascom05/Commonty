@@ -6,7 +6,7 @@ use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::{owner_signer, place_id};
 use commonty_storage_net::remote::{parse_spec, spec_tpm, Nearest, RemoteStore};
 use commonty_storage_net::tpm;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -49,19 +49,30 @@ fn fleet(args: &[String]) -> Result<(), String> {
 }
 
 // A box is taken only when its TPM key, as the admin has it in
-// boxes/<name>.key and the spec carries it, signed the network key it answers with.
-fn bound(spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result<(), String> {
+// boxes/<name>.key and the spec carries it, signed the network key it
+// answers with. Bindings only move forward, as the Worker takes them: what
+// this device has taken is kept beside its catalog.
+fn bound(dir: &Path, spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result<(), String> {
     let tpm =
         spec_tpm(spec).ok_or("the box's TPM key is missing: add tpm=<boxes/<name>.key> to it")?;
-    let (name, sig) = remote
+    let (name, at, sig) = remote
         .binding()
         .map_err(|e| format!("the box did not say who it is: {e}"))?;
-    if !tpm::verify(&tpm, &name, key, &sig) {
+    if !tpm::verify(&tpm, &name, key, at, &sig) {
         return Err(format!(
             "{name}: its network key is not signed by that TPM key"
         ));
     }
-    Ok(())
+    let file = dir.join("bindings.json");
+    let mut kept: tpm::Bindings = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    tpm::take(&mut kept, &name, key, at)?;
+    let bytes = serde_json::to_vec_pretty(&kept).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(dir, "bindings.json", &bytes, None)
+        .map_err(|e| e.to_string())
 }
 
 // The owner's command: boxes may be directories or, written
@@ -81,12 +92,12 @@ fn main() -> ExitCode {
     let nearest = Arc::new(Nearest::default());
     let ranker = nearest.clone();
     main_with(
-        &move |spec: &str, keys: &Keys, adding: bool| {
+        &move |spec: &str, keys: &Keys, adding: Option<&Path>| {
             let (key, routes) = parse_spec(spec)?;
             let place = place_id(&key);
             let remote = RemoteStore::new(key, owner_signer(keys), routes);
-            if adding {
-                if let Err(e) = bound(spec, &key, &remote) {
+            if let Some(dir) = adding {
+                if let Err(e) = bound(dir, spec, &key, &remote) {
                     return Some(Err(Error::Refused(e)));
                 }
             }

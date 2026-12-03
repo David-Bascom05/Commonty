@@ -81,7 +81,9 @@ cloud.wait_for_open_port(8787)
 for m in named.values():
     m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)
-    m.succeed("test -s /var/lib/storage-key/box.key.tpm")
+    if m.execute("test -s /var/lib/storage-key/box.key.tpm")[0] != 0:
+        print(m.execute("journalctl -u commonty-storage --no-pager | tail -40")[1])
+        raise Exception("the box's key has no TPM signature")
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
 
 with subtest("a box is taken only with its network key signed by its own TPM key"):

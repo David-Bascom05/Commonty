@@ -49,7 +49,7 @@ pub struct PieceServer {
     // the key repair receipts are signed with (the storage Worker's)
     arbiter: Option<Key>,
     // the box's name and its TPM key's signature over this key (tpm.rs)
-    binding: Option<(String, String)>,
+    binding: Option<(String, u64, String)>,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -156,8 +156,8 @@ impl PieceServer {
         }
     }
 
-    pub fn with_binding(mut self, name: &str, tpm_sig: &str) -> PieceServer {
-        self.binding = Some((name.to_string(), tpm_sig.to_string()));
+    pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer {
+        self.binding = Some((name.to_string(), at, tpm_sig.to_string()));
         self
     }
 
@@ -217,7 +217,7 @@ impl PieceServer {
         }
         if req.op == Op::Binding {
             return match &self.binding {
-                Some((name, sig)) => Answer::ok(format!("{name}\n{sig}").into_bytes()),
+                Some((name, at, sig)) => Answer::ok(format!("{name}\n{at}\n{sig}").into_bytes()),
                 None => Answer::status(Status::NotFound, "this box has no TPM binding"),
             };
         }

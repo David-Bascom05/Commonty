@@ -123,7 +123,7 @@ pub struct Repairer {
     pub throttle: Throttle,
     started: u64,
     // the TPM's signature over this box's key, given to the Worker until taken
-    pub binding: Option<String>,
+    pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
     seen: Mutex<HashMap<u64, u64>>,
 }
@@ -206,13 +206,13 @@ impl Repairer {
     // tells the Worker which network key is this box's, once it takes it
     pub fn bind(&self) {
         use std::sync::atomic::Ordering;
-        let (Some(w), Some(sig)) = (&self.worker, &self.binding) else {
+        let (Some(w), Some((at, sig))) = (&self.worker, &self.binding) else {
             return;
         };
         if self.bound.load(Ordering::Relaxed) {
             return;
         }
-        match w.bind(&self.cfg.name, sig) {
+        match w.bind(&self.cfg.name, *at, sig) {
             Ok(_) => self.bound.store(true, Ordering::Relaxed),
             Err(e) => eprintln!("bind: not taken: {e}"),
         }

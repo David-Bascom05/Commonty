@@ -9,11 +9,13 @@ if [ ! -s "$TPM_KEY.priv" ]; then
   exit 0
 fi
 key=$(COMMONTY_STORAGE_BOX_CONFIG=$CONFIG commonty-storage-box key)
-printf 'commonty storage key v1\0%s\0%s' "$BOX" "$key" >"$work/message"
+# when the TPM vouched: a newer binding replaces an older one, never back
+at=$(date +%s)
+printf 'commonty storage key v2\0%s\0%s\0%s' "$BOX" "$key" "$at" >"$work/message"
 if ! sign "$TPM_KEY"; then
   say "the TPM would not sign this box's storage key"
   exit 0
 fi
-base64 -w0 <"$work/signature" | tr '+/' '-_' | tr -d '=' >"$KEY_FILE.tpm.new"
+printf '%s %s\n' "$at" "$(base64 -w0 <"$work/signature" | tr '+/' '-_' | tr -d '=')" >"$KEY_FILE.tpm.new"
 chmod 644 "$KEY_FILE.tpm.new"
 mv "$KEY_FILE.tpm.new" "$KEY_FILE.tpm"

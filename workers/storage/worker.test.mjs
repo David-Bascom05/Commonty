@@ -78,7 +78,7 @@ async function service({ only = ['a', 'b'], ...more } = {}) {
   };
   const net = { a: boxA, b: boxB };
   for (const n of only) {
-    const [status] = await call(net[n], 'bind', { name: n, tpm_sig: tpms[n].sign(bindingMessage(n, net[n].pub)) });
+    const [status] = await call(net[n], 'bind', { name: n, tpm_at: now(), tpm_sig: tpms[n].sign(bindingMessage(n, net[n].pub, now())) });
     assert.equal(status, 200);
   }
   return { env, mail, call };
@@ -436,17 +436,18 @@ test('a box serving a record must prove each piece it answers for, and at least 
 test('a stranger\'s signed messages write nothing, and old rows go', async () => {
   const { env, call } = await service();
   const store = env.STORAGE.get('fleet');
+  const before = [...store.kept.keys()].sort().join(' ');
   for (let i = 0; i < 5; i += 1) {
     assert.equal((await call(key(seed(100 + i)), 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
     assert.equal((await call(key(seed(110 + i)), 'status'))[0], 403);
+    assert.equal((await call(key(seed(120 + i)), 'bind', { name: 'a', tpm_at: now(), tpm_sig: 'AAAA' }))[0], 403);
   }
-  const rows = () => [...store.kept.keys()].filter((k) => !k.startsWith('bind:'));
-  assert.equal(rows().length, 0, rows().join(' '));
+  assert.equal([...store.kept.keys()].sort().join(' '), before);
   assert.equal((await call(owner, 'status'))[0], 200);
   assert.equal(store.kept.has(`hw:${owner.pub}`), true);
   later(200);
   await store.ring();
-  assert.equal(store.kept.has(`hw:${owner.pub}`), false);
+  assert.equal([...store.kept.keys()].filter((k) => k.startsWith('hw:')).length, 0);
 });
 
 test('a box counts only with its network key signed by its TPM key', async () => {
@@ -455,7 +456,7 @@ test('a box counts only with its network key signed by its TPM key', async () =>
   // not yet bound: a cannot claim, connect, or be sent to
   assert.equal((await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
   // signed by the wrong TPM, for the wrong name, for another key, by a stranger
-  const bind = (who, name, tpm, keyHex = who.pub) => call(who, 'bind', { name, tpm_sig: tpm.sign(bindingMessage(name, keyHex)) });
+  const bind = (who, name, tpm, keyHex = who.pub, at = now()) => call(who, 'bind', { name, tpm_at: at, tpm_sig: tpm.sign(bindingMessage(name, keyHex, at)) });
   assert.equal((await bind(boxA, 'a', tpmB))[0], 403);
   assert.equal((await bind(boxA, 'b', tpmA))[0], 403);
   assert.equal((await bind(boxA, 'a', tpmA, boxB.pub))[0], 403);
@@ -469,9 +470,20 @@ test('a box counts only with its network key signed by its TPM key', async () =>
   await bind(boxA, 'a', tpmA);
   assert.equal(store.kept.size, rows);
   assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
-  // a new key for a, bound by the same TPM, replaces the old one
+  // a new key for a, bound later by the same TPM, replaces the old one
+  const oldBinding = { name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', boxA.pub, now())) };
+  later(10);
   assert.equal((await bind(boxB, 'a', tpmA))[0], 200);
   assert.equal((await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 403);
+  // the old binding, replayed (freshly wrapped by the old key): refused
+  later(1);
+  assert.equal((await call(boxA, 'bind', oldBinding))[0], 403);
+  // even newly signed by the TPM, a replaced key is not taken back
+  later(1);
+  assert.equal((await bind(boxA, 'a', tpmA))[0], 403);
+  // and an older binding of the current key is refused too
+  assert.equal((await bind(boxB, 'a', tpmA, boxB.pub, now() - 100))[0], 403);
+  assert.equal((await call(boxB, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }))[0], 200);
 });
 
 test('places are counted as the boxes count them', () => {

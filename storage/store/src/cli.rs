@@ -12,9 +12,11 @@ use std::sync::Arc;
 
 // A box that is not a directory, named by text the caller understands (a box
 // on the network, say): its place and a way to reach it, or None when the
-// text is not one of its names. `adding` is true when the owner names the box
-// for the first time: then the caller checks it is the box it says it is.
-pub type Opener = dyn Fn(&str, &Keys, bool) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
+// text is not one of its names. `adding` is the device's directory when the
+// owner names the box: then the caller checks it is the box it says it is,
+// and may keep what it took there.
+pub type Opener =
+    dyn Fn(&str, &Keys, Option<&Path>) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
 
 #[derive(Parser)]
 #[command(
@@ -171,7 +173,7 @@ fn join_box(
             seed
         }
     };
-    if let Some(found) = open(spec, &Keys::from_master(seed), true) {
+    if let Some(found) = open(spec, &Keys::from_master(seed), Some(dir)) {
         let (place, store) = found?;
         return Ok((place, store, spec.to_string()));
     }
@@ -233,7 +235,7 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
         let box_dir = r.string()?;
         let (_, store, _) = join_box(&dir, &box_dir, open)?;
         let reopen = |keys: &Keys| {
-            open(&box_dir, keys, false)
+            open(&box_dir, keys, None)
                 .and_then(Result::ok)
                 .map(|(_, s)| s)
         };
@@ -271,7 +273,7 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
         e => e,
     })?;
     for b in c.cat.boxes.clone() {
-        if let Some(Ok((place, store))) = open(&b.path, c.keys(), false) {
+        if let Some(Ok((place, store))) = open(&b.path, c.keys(), None) {
             if place == b.place {
                 c.attach(place, &b.region, &b.home, &b.name, store);
             }
@@ -367,7 +369,7 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
             }) => {
                 let name = name.unwrap_or_else(|| bdir.to_string_lossy().into_owned());
                 let spec = bdir.to_string_lossy().into_owned();
-                match open(&spec, c.keys(), true) {
+                match open(&spec, c.keys(), Some(&dir)) {
                     Some(found) => {
                         let (place, store) = found?;
                         c.attach(place, &region, &home, &name, store);
