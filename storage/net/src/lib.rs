@@ -1,0 +1,14 @@
+//! Commonty storage over the network (docs/design/storage.md, Repair): a
+//! box serves its piece store to signed requests, straight on a shared
+//! network or through a relay it dials out to; the owner's devices and other
+//! boxes reach it as a remote PieceStore; the storage Worker grants repair
+//! leases and spot-checks boxes.
+
+pub mod arbiter;
+pub mod config;
+pub mod noise;
+pub mod remote;
+pub mod server;
+pub mod service;
+pub mod tpm;
+pub mod wire;

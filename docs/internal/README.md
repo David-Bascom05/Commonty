@@ -12,6 +12,7 @@ Code, tests and OS use the same areas.
   releases on a box; `shared/` is what both use.
 - `workers/alerts/`: the alerts service; it uses the unlock service's signature
   checks.
+- `workers/storage/`: the storage service: relay, repair leases, spot checks.
 - `workers/unlock/`: the unlock service, one file on Cloudflare with no
   libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
 - `fleet.json`: the fleet's public keys and where its services are.
@@ -30,6 +31,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `install`          | An empty disk becomes a box                   |
 | `enrolled`         | A box installed and enrolled, kept for reuse  |
 | `alerts`           | What a box reports, and the mails sent        |
+| `storage-boxes`    | Boxes in two homes keep, repair and prove files |
 | `unlock`           | Opening the disks, and refusing to            |
 | `secrets`          | A box opens its own secrets and no other      |
 | `worker`           | The unlock service, with real SSH signatures  |

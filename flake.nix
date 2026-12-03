@@ -50,6 +50,8 @@
 
       packages = forSystems (system: rec {
         commonty = nixpkgs.legacyPackages.${system}.callPackage ./cli/package.nix { };
+        # the storage layer and its demo command (docs/design/storage.md)
+        storage = nixpkgs.legacyPackages.${system}.callPackage ./storage/package.nix { };
         default = commonty;
         # the stick `commonty stick` writes
         installer =

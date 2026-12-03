@@ -1,0 +1,576 @@
+use crate::boxes::{DirStore, PieceStore};
+use crate::catalog::BoxRec;
+use crate::client::{finish_join_with, parse_version, request_join, show_version, Client, Ranker};
+use crate::keys::Keys;
+use crate::Error;
+use clap::{Parser, Subcommand};
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+// A box that is not a directory, named by text the caller understands (a box
+// on the network, say): its place and a way to reach it, or None when the
+// text is not one of its names. `adding` is the device's directory when the
+// owner names the box: then the caller checks it is the box it says it is,
+// and may keep what it took there.
+pub type Opener =
+    dyn Fn(&str, &Keys, Option<&Path>) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
+
+#[derive(Parser)]
+#[command(
+    name = "commonty-storage",
+    about = "Commonty storage, for trying it out"
+)]
+pub struct Cli {
+    // where this device keeps its key, catalog and cache
+    #[arg(long, env = "COMMONTY_STORAGE_DIR")]
+    dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Set up this device: a new owner key, or an existing one from its recovery key
+    Init {
+        #[arg(long, default_value = "this device")]
+        name: String,
+        #[arg(long)]
+        recover: Option<String>,
+    },
+    /// Save a local file (or stdin with "-") under a path
+    Put {
+        file: PathBuf,
+        path: Option<String>,
+        /// keep it on this device only until the next sync or upload
+        #[arg(long)]
+        no_upload: bool,
+    },
+    /// Write a file's current version to a local file, or stdout
+    Get {
+        path: String,
+        out: Option<PathBuf>,
+    },
+    Ls,
+    Rm {
+        path: String,
+    },
+    History {
+        path: String,
+    },
+    /// Make an old version current again (versions as `history` shows them)
+    Restore {
+        path: String,
+        version: String,
+    },
+    /// Delete every version of a path for good; type the path twice
+    Purge {
+        path: String,
+        confirm: String,
+    },
+    Boxes {
+        #[command(subcommand)]
+        command: Option<BoxCommand>,
+    },
+    /// The owner's devices: list, join a new one, approve it, retire one
+    Devices {
+        #[command(subcommand)]
+        command: Option<DeviceCommand>,
+    },
+    /// Bytes per second repair may move (0: no limit)
+    RepairRate {
+        bytes_per_second: u64,
+    },
+    /// Set a folder's ratio: k data pieces and m spare pieces ("/" for everything)
+    Ratio {
+        folder: String,
+        k: u64,
+        m: u64,
+    },
+    /// Upload what is saved here and apply ratio changes
+    Upload,
+    /// Exchange catalogs with the owner's other devices, through the boxes
+    Sync,
+    /// Rebuild missing pieces; --assume-lost treats unreachable boxes as gone now
+    Repair {
+        #[arg(long)]
+        assume_lost: bool,
+    },
+    /// Thin history by each folder's rules and clean up what nothing uses
+    Clean,
+    Status,
+}
+
+#[derive(Subcommand)]
+enum DeviceCommand {
+    /// On a new device: ask to join through one box; shows a code to approve
+    Request {
+        #[arg(long)]
+        name: String,
+        #[arg(long = "box")]
+        box_dir: PathBuf,
+        #[arg(long)]
+        region: String,
+        #[arg(long)]
+        home: String,
+    },
+    /// On a device already set up: approve the code a new device shows
+    Approve { code: String },
+    /// On the new device, once approved: take the key and sync
+    Finish,
+    /// A device gone for good: cleanup stops waiting for it
+    Retire { name: String },
+}
+
+#[derive(Subcommand)]
+enum BoxCommand {
+    Add {
+        dir: PathBuf,
+        #[arg(long)]
+        region: String,
+        #[arg(long)]
+        home: String,
+        /// disks of one box share a name; default: the directory
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
+
+fn default_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".local/share/commonty-storage")
+}
+
+fn size(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n;
+    let mut u = 0;
+    while v >= 10_000 && u < UNITS.len() - 1 {
+        v /= 1000;
+        u += 1;
+    }
+    format!("{v} {}", UNITS[u])
+}
+
+// The box a joining device asks through, before it has the owner's key: one
+// the opener knows (reached with a key of the device's own, kept until it
+// has joined), or a directory.
+fn join_box(
+    dir: &Path,
+    spec: &str,
+    open: &Opener,
+) -> Result<(u64, Arc<dyn PieceStore>, String), Error> {
+    let seed: [u8; 32] = match std::fs::read(dir.join("join-key")) {
+        Ok(b) => b.try_into().map_err(|_| Error::Corrupt("join key"))?,
+        Err(_) => {
+            let seed = crate::crypto::random_bytes::<32>()?;
+            std::fs::create_dir_all(dir)?;
+            crate::boxes::atomic_write(dir, "join-key", &seed, None)?;
+            seed
+        }
+    };
+    if let Some(found) = open(spec, &Keys::from_master(seed), Some(dir)) {
+        let (place, store) = found?;
+        return Ok((place, store, spec.to_string()));
+    }
+    let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(Path::new(spec))?);
+    let path = std::fs::canonicalize(spec)?.to_string_lossy().into_owned();
+    let place = u64::from_le_bytes(
+        blake3::hash(path.as_bytes()).as_bytes()[..8]
+            .try_into()
+            .unwrap_or_default(),
+    );
+    Ok((place, store, path))
+}
+
+pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(), Error> {
+    let dir = cli.dir.unwrap_or_else(default_dir);
+    let out = io::stdout();
+    let mut out = out.lock();
+    let w = |o: &mut io::StdoutLock, s: String| -> Result<(), Error> {
+        writeln!(o, "{s}")?;
+        Ok(())
+    };
+    if let Command::Devices {
+        command:
+            Some(DeviceCommand::Request {
+                name,
+                box_dir,
+                region,
+                home,
+            }),
+    } = &cli.command
+    {
+        let (place, store, path) = join_box(&dir, &box_dir.to_string_lossy(), open)?;
+        let rec = BoxRec {
+            place,
+            path: path.clone(),
+            region: region.clone(),
+            home: home.clone(),
+            name: path,
+        };
+        let code = request_join(&dir, name, store, &rec)?;
+        w(&mut out, format!("Asked to join. On a device already set up, run:\n  commonty-storage devices approve {code}"))?;
+        w(
+            &mut out,
+            "then here: commonty-storage devices finish".into(),
+        )?;
+        return Ok(());
+    }
+    if let Command::Devices {
+        command: Some(DeviceCommand::Finish),
+    } = &cli.command
+    {
+        let state = std::fs::read(dir.join("joining")).map_err(|_| {
+            Error::Refused("no join request here: run `devices request` first".into())
+        })?;
+        let mut r = crate::codec::Reader::new(&state);
+        r.u64()?;
+        r.string()?;
+        r.u64()?;
+        let box_dir = r.string()?;
+        let (_, store, _) = join_box(&dir, &box_dir, open)?;
+        let reopen = |keys: &Keys| {
+            open(&box_dir, keys, None)
+                .and_then(Result::ok)
+                .map(|(_, s)| s)
+        };
+        let (_, fingerprint) = finish_join_with(&dir, store, &reopen)?;
+        let _ = std::fs::remove_file(dir.join("join-key"));
+        w(&mut out, format!("Joined. Owner fingerprint {fingerprint}: it must match the one the approving device showed."))?;
+        return Ok(());
+    }
+    if let Command::Init { name, recover } = &cli.command {
+        match recover {
+            Some(key) => {
+                Client::recover(&dir, name, key)?;
+                w(
+                    &mut out,
+                    format!(
+                        "Set up {} from the recovery key. Add the boxes, then sync.",
+                        dir.display()
+                    ),
+                )?;
+            }
+            None => {
+                let (_, key) = Client::init(&dir, name)?;
+                w(&mut out, format!("Set up {}.", dir.display()))?;
+                w(&mut out, "Recovery key (keep it somewhere safe; without it and this device the files are gone):".into())?;
+                w(&mut out, format!("  {key}"))?;
+            }
+        }
+        return Ok(());
+    }
+    let mut c = Client::open(&dir).map_err(|e| match e {
+        Error::Io(ref io) if io.kind() == io::ErrorKind::NotFound => Error::Refused(format!(
+            "{} is not set up: run `commonty-storage init` first",
+            dir.display()
+        )),
+        e => e,
+    })?;
+    for b in c.cat.boxes.clone() {
+        if let Some(Ok((place, store))) = open(&b.path, c.keys(), None) {
+            if place == b.place {
+                c.attach(place, &b.region, &b.home, &b.name, store);
+            }
+        }
+    }
+    if let Some(r) = ranker {
+        c.ranker = r;
+    }
+    match cli.command {
+        Command::Init { .. } => {}
+        Command::Put {
+            file,
+            path,
+            no_upload,
+        } => {
+            let path = match path {
+                Some(p) => p,
+                None => file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .ok_or_else(|| Error::Refused("give a path to save under".into()))?,
+            };
+            let v = if file == Path::new("-") {
+                c.put_reader(&path, io::stdin().lock())?
+            } else {
+                c.put_reader(&path, File::open(&file)?)?
+            };
+            w(
+                &mut out,
+                format!("saved {path} as version {}", show_version(&v)),
+            )?;
+            if !no_upload {
+                let r = c.flush()?;
+                for warning in r.warnings.iter().collect::<std::collections::BTreeSet<_>>() {
+                    w(&mut out, format!("warning: {warning}"))?;
+                }
+            }
+        }
+        Command::Get { path, out: file } => {
+            let mut reader = c.reader(&path)?;
+            match file {
+                Some(f) if f != Path::new("-") => {
+                    io::copy(&mut reader, &mut BufWriter::new(File::create(f)?))?;
+                }
+                _ => {
+                    io::copy(&mut reader, &mut out)?;
+                }
+            }
+        }
+        Command::Ls => {
+            for l in c.list() {
+                w(&mut out, format!("{:>10}  {}", size(l.size), l.name))?;
+            }
+        }
+        Command::Rm { path } => c.delete(&path)?,
+        Command::History { path } => {
+            for h in c.history(&path)? {
+                w(
+                    &mut out,
+                    format!(
+                        "{:<20} {:>12} {:>10}  {}{}",
+                        show_version(&h.version),
+                        h.time,
+                        size(h.size),
+                        h.device,
+                        if h.deleted { "  (deleted)" } else { "" }
+                    ),
+                )?;
+            }
+        }
+        Command::Restore { path, version } => {
+            let v = parse_version(&version)
+                .ok_or_else(|| Error::Refused(format!("not a version: {version}")))?;
+            let new = c.restore(&path, v)?;
+            w(
+                &mut out,
+                format!("restored {path} as version {}", show_version(&new)),
+            )?;
+        }
+        Command::Purge { path, confirm } => {
+            let n = c.purge(&path, &confirm)?;
+            w(
+                &mut out,
+                format!("forgot {n} version(s) of {path}; `clean` frees the space"),
+            )?;
+        }
+        Command::Boxes { command } => match command {
+            Some(BoxCommand::Add {
+                dir: bdir,
+                region,
+                home,
+                name,
+            }) => {
+                let name = name.unwrap_or_else(|| bdir.to_string_lossy().into_owned());
+                let spec = bdir.to_string_lossy().into_owned();
+                match open(&spec, c.keys(), Some(&dir)) {
+                    Some(found) => {
+                        let (place, store) = found?;
+                        c.attach(place, &region, &home, &name, store);
+                        if let Some(rec) = c.cat.boxes.iter_mut().find(|b| b.place == place) {
+                            rec.path = spec;
+                        }
+                        c.save()?;
+                    }
+                    None => {
+                        c.add_box(&bdir, &region, &home, &name)?;
+                    }
+                }
+                w(
+                    &mut out,
+                    format!("added {} ({region} / {home} / {name})", bdir.display()),
+                )?;
+            }
+            None => {
+                for b in c.status().boxes {
+                    w(
+                        &mut out,
+                        format!(
+                            "{}  {} / {} / {}  {}",
+                            b.rec.path,
+                            b.rec.region,
+                            b.rec.home,
+                            b.rec.name,
+                            if b.up {
+                                format!("{} free", size(b.free))
+                            } else {
+                                "UNREACHABLE".into()
+                            }
+                        ),
+                    )?;
+                }
+            }
+        },
+        Command::Devices { command } => match command {
+            Some(DeviceCommand::Approve { code }) => {
+                let (name, fingerprint) = c.approve(&code)?;
+                w(&mut out, format!("Approved {name}. Owner fingerprint {fingerprint}: check the new device shows the same."))?;
+            }
+            Some(DeviceCommand::Retire { name }) => {
+                let d = c.retire(&name)?;
+                w(&mut out, format!("Retired {name} ({d:x}): cleanup no longer waits for it; anything it never synced is lost."))?;
+            }
+            Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}
+            None => {
+                for (d, name, retired, me) in c.devices() {
+                    let tag = if me {
+                        "  (this device)"
+                    } else if retired {
+                        "  (retired)"
+                    } else {
+                        ""
+                    };
+                    w(&mut out, format!("{d:016x}  {name}{tag}"))?;
+                }
+            }
+        },
+        Command::RepairRate { bytes_per_second } => {
+            c.set_repair_rate(bytes_per_second)?;
+            w(
+                &mut out,
+                format!("repair may move {bytes_per_second} bytes a second (0: no limit)"),
+            )?;
+        }
+        Command::Ratio { folder, k, m } => {
+            c.set_ratio(&folder, k, m)?;
+            let r = c.flush()?;
+            w(
+                &mut out,
+                format!(
+                    "{folder} is now {k}+{m}; {} bundle(s) re-encoded",
+                    r.migrated
+                ),
+            )?;
+        }
+        Command::Upload => {
+            let r = c.flush()?;
+            w(
+                &mut out,
+                format!(
+                    "uploaded {} bundle(s), re-encoded {}",
+                    r.uploaded, r.migrated
+                ),
+            )?;
+            for warning in r.warnings.iter().collect::<std::collections::BTreeSet<_>>() {
+                w(&mut out, format!("warning: {warning}"))?;
+            }
+        }
+        Command::Sync => {
+            let r = c.sync()?;
+            w(
+                &mut out,
+                format!(
+                    "merged {} other device(s); published to {} box(es)",
+                    r.devices, r.published
+                ),
+            )?;
+            if let Some(e) = r.flush {
+                w(&mut out, format!("warning: upload failed: {e}"))?;
+            }
+        }
+        Command::Repair { assume_lost } => {
+            let r = c.repair(assume_lost)?;
+            w(
+                &mut out,
+                format!(
+                    "checked {} stripe record(s): rebuilt {}, removed {} duplicate(s), {} bad piece(s); {} waiting, {} stuck, {} without room",
+                    r.stripes, r.rebuilt, r.removed, r.bad_pieces, r.waiting, r.stuck, r.no_room
+                ),
+            )?;
+        }
+        Command::Clean => {
+            let thinned = c.thin_history()?;
+            let g = c.gc()?;
+            w(
+                &mut out,
+                format!(
+                    "thinned {thinned} version(s); repacked {} bundle(s); {} bundle(s) newly unused, {} deleted, {} waiting for other devices to sync; {} stray piece(s) removed",
+                    g.repacked, g.condemned, g.deleted, g.waiting_for_devices, g.strays
+                ),
+            )?;
+        }
+        Command::Status => {
+            let s = c.status();
+            w(
+                &mut out,
+                format!(
+                    "{} file(s), {} bundle(s) stored, {} waiting to upload",
+                    s.files, s.stored_bundles, s.pending_bundles
+                ),
+            )?;
+            for b in &s.boxes {
+                w(
+                    &mut out,
+                    format!(
+                        "  box {} ({} / {}): {}",
+                        b.rec.name,
+                        b.rec.region,
+                        b.rec.home,
+                        if b.up {
+                            format!("up, {} free", size(b.free))
+                        } else {
+                            "UNREACHABLE".into()
+                        }
+                    ),
+                )?;
+            }
+            if let Some(sp) = s.worst {
+                w(
+                    &mut out,
+                    format!(
+                        "spread (weakest file): {} region(s), {} home(s), {} box(es), {} disk(s); survives losing {} region(s), {} home(s), {} box(es), {} disk(s)",
+                        sp.regions, sp.homes, sp.boxes, sp.disks, sp.region_failures, sp.home_failures, sp.box_failures, sp.disk_failures
+                    ),
+                )?;
+            }
+            w(
+                &mut out,
+                format!(
+                    "history: {} old version(s) use {} beyond the {} the current files use",
+                    s.history.old_versions,
+                    size(s.history.history_bytes),
+                    size(s.history.current_bytes)
+                ),
+            )?;
+            for r in &s.ratios {
+                let eff: Vec<String> = r
+                    .effective
+                    .iter()
+                    .map(|((k, m), n)| format!("{k}+{m} ({n} bundle(s))"))
+                    .collect();
+                w(
+                    &mut out,
+                    format!(
+                        "ratio {}: target {}+{}, stored at {}",
+                        r.folders.join(", "),
+                        r.target.0,
+                        r.target.1,
+                        eff.join(", ")
+                    ),
+                )?;
+            }
+            for warning in &s.warnings {
+                w(&mut out, format!("WARNING: {warning}"))?;
+            }
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
+// the whole program, for a binary that knows which other boxes there are
+pub fn main_with(open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> ExitCode {
+    match run(Cli::parse(), open, ranker) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("commonty-storage: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

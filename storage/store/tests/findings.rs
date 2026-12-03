@@ -1,0 +1,654 @@
+// Each finding of the security review and of the Lean proofs, reproduced and
+// shown fixed.
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::Client;
+use commonty_storage::keys::Keys;
+use commonty_storage::piece;
+use commonty_storage::repair::{
+    receipt_name, run_box, Arbiter, Helpers, Lease, LocalArbiter, NoArbiter, Throttle,
+};
+use commonty_storage::spot;
+use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
+use commonty_storage_core::durable::Holder;
+use commonty_storage_core::repair::LOST;
+use std::io;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+fn data(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn client(dir: &TempDir, name: &str, keys: Option<&Keys>) -> Client {
+    let path = dir.path().join(name);
+    let mut c = match keys {
+        Some(k) => Client::create(&path, name, k.clone()).unwrap(),
+        None => Client::init(&path, name).unwrap().0,
+    };
+    c.clock = Some(1_000_000);
+    c
+}
+
+fn attach(c: &mut Client, boxes: &[Arc<dyn PieceStore>]) {
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(
+            i as u64 + 1,
+            &format!("r{i}"),
+            &format!("h{i}"),
+            &format!("b{i}"),
+            b.clone(),
+        );
+    }
+}
+
+fn mem(n: usize) -> (Vec<Arc<MemStore>>, Vec<Arc<dyn PieceStore>>) {
+    let m: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    let d = m.iter().map(|b| b.clone() as Arc<dyn PieceStore>).collect();
+    (m, d)
+}
+
+fn reads_back(dir: &TempDir, keys: &Keys, boxes: &[Arc<dyn PieceStore>], files: &[(&str, &[u8])]) {
+    let name = format!("reader{}", crate_random());
+    let mut r = client(dir, &name, Some(keys));
+    attach(&mut r, boxes);
+    r.sync().unwrap();
+    for (n, d) in files {
+        assert_eq!(&r.get(n).unwrap(), d, "{n}");
+    }
+}
+
+fn crate_random() -> u64 {
+    u64::from_le_bytes(commonty_storage::crypto::random_bytes::<8>().unwrap())
+}
+
+// Security 1: the key is never readable by anyone else, not even for a moment
+#[cfg(unix)]
+#[test]
+fn state_directory_and_key_are_private_from_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let c = client(&dir, "dev", None);
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir.path().join("dev")), 0o700);
+    assert_eq!(mode(&dir.path().join("dev/key")), 0o600);
+    assert_eq!(mode(&dir.path().join("dev/catalog")), 0o600);
+    assert_eq!(mode(&dir.path().join("dev/tmp")), 0o700);
+    drop(c);
+}
+
+// A box that lies: says yes to every question, answers reads with garbage,
+// and writes forged records naming itself as holder of every piece.
+struct Liar {
+    inner: MemStore,
+}
+
+impl PieceStore for Liar {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        match self.inner.get(name) {
+            Ok(b) if !name.starts_with("pieces/") => Ok(b),
+            _ => Ok(vec![0x5a; 4096]),
+        }
+    }
+    fn get_range(&self, name: &str, _offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        let _ = name;
+        Ok(vec![0x5a; len.min(1 << 20) as usize])
+    }
+    fn exists(&self, _: &str) -> io::Result<bool> {
+        Ok(true)
+    }
+    fn delete(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        Ok(1 << 40)
+    }
+}
+
+// Security 2: a lying box cannot make an honest box delete its pieces, and no
+// file is lost
+#[test]
+fn a_lying_box_makes_no_honest_box_delete_anything() {
+    let dir = TempDir::new().unwrap();
+    let (honest, mut stores) = mem(4);
+    let liar = Arc::new(Liar {
+        inner: MemStore::new(1 << 40),
+    });
+    let liar_place = 5u64;
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let files: Vec<(String, Vec<u8>)> = (0..5)
+        .map(|i| (format!("f{i}"), data(400_000 + i * 200_000, i as u64)))
+        .collect();
+    for (n, d) in &files {
+        c.put(n, d).unwrap();
+    }
+    c.sync().unwrap();
+    // now the liar joins and forges every record it can find
+    c.attach(liar_place, "r9", "h9", "b9", liar.clone());
+    stores.push(liar.clone());
+    for b in &honest {
+        for name in b.list("stripes/").unwrap() {
+            let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
+            st.holders = (0..st.n() as u64)
+                .map(|piece| Holder {
+                    piece,
+                    place: liar_place,
+                    gen: 99,
+                })
+                .collect();
+            st.rev = 999;
+            b.put(&name, &st.encode()).unwrap();
+            liar.put(&name, &st.encode()).unwrap();
+        }
+    }
+    let before: Vec<usize> = honest
+        .iter()
+        .map(|b| b.list("pieces/").unwrap().len())
+        .collect();
+    for step in 0..6 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    for (b, n) in honest.iter().zip(&before) {
+        assert_eq!(
+            b.piece_deletes.load(Ordering::SeqCst),
+            0,
+            "an honest box deleted a piece"
+        );
+        assert!(b.list("pieces/").unwrap().len() >= *n);
+    }
+    let named: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    reads_back(&dir, &c.keys().clone(), &stores, &named);
+}
+
+// Lean finding 3 (RepairCleanup): holder lists and revisions are unsigned, so
+// a box that really holds a copy can forge a list saying its copy is the newer
+// one. Copies are dropped only for a receipt the arbiter signed: a forged list
+// and a forged revision, with a whole copy behind them, delete nothing.
+#[test]
+fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
+    let dir = TempDir::new().unwrap();
+    let (honest, mut stores) = mem(4);
+    let liar = Arc::new(MemStore::new(1 << 40));
+    let liar_place = 5u64;
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let files: Vec<(String, Vec<u8>)> = (0..4)
+        .map(|i| (format!("f{i}"), data(300_000 + i * 100_000, 40 + i as u64)))
+        .collect();
+    for (n, d) in &files {
+        c.put(n, d).unwrap();
+    }
+    c.sync().unwrap();
+    c.attach(liar_place, "r9", "h9", "b9", liar.clone());
+    stores.push(liar.clone());
+    // the liar copies every piece (boxes may read each other's) and writes a
+    // record saying its copies are the newest generation
+    for b in &honest {
+        for name in b.list("stripes/").unwrap() {
+            let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
+            let mut holders = st.holders.clone();
+            for h in &mut holders {
+                h.gen = 0;
+            }
+            for piece in 0..st.n() {
+                let pname = piece_name(&st.bundle, st.k, st.m, piece);
+                if let Some(file) = honest.iter().find_map(|h| h.get(&pname).ok()) {
+                    liar.put(&pname, &file).unwrap();
+                    holders.push(Holder {
+                        piece: piece as u64,
+                        place: liar_place,
+                        gen: 7,
+                    });
+                }
+            }
+            st.holders = holders;
+            st.rev = 999;
+            for target in honest
+                .iter()
+                .map(|h| h.as_ref() as &dyn PieceStore)
+                .chain([liar.as_ref() as &dyn PieceStore])
+            {
+                target.put(&name, &st.encode()).unwrap();
+            }
+        }
+    }
+    for step in 0..6 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    for b in &honest {
+        assert_eq!(
+            b.piece_deletes.load(Ordering::SeqCst),
+            0,
+            "an honest box deleted a piece on a forged list"
+        );
+    }
+    // the liar then throws its copies away: nothing is lost
+    liar.wipe();
+    let named: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    reads_back(&dir, &c.keys().clone(), &stores, &named);
+}
+
+// every whole piece on the given boxes, checked against the owner's records
+fn good_pieces(boxes: &[Arc<MemStore>], owner: &[u8; 32]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (i, b) in boxes.iter().enumerate() {
+        for name in b.list("stripes/").unwrap() {
+            let Ok(st) = Stripe::decode(&b.get(&name).unwrap()) else {
+                continue;
+            };
+            if !st.valid(owner) {
+                continue;
+            }
+            for piece in 0..st.n() {
+                let pname = piece_name(&st.bundle, st.k, st.m, piece);
+                let whole = b
+                    .get(&pname)
+                    .ok()
+                    .is_some_and(|f| piece::verify(&f, &st.fingerprints[piece as usize]).is_ok());
+                if whole {
+                    out.push((i, pname));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+// Security review of the receipts: a lying box that holds a lease can get
+// nothing signed for its own place, nor a generation it chose; a receipt for
+// an honest place, plus a forged list and a damaged copy there, deletes
+// nothing whole.
+#[test]
+fn a_lying_lease_holder_gets_no_whole_piece_deleted() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let files: Vec<(String, Vec<u8>)> = (0..3)
+        .map(|i| (format!("f{i}"), data(300_000 + i * 50_000, 60 + i as u64)))
+        .collect();
+    for (n, d) in &files {
+        c.put(n, d).unwrap();
+    }
+    c.sync().unwrap();
+    let owner = c.keys().owner();
+    let liar_place = 9u64;
+    let before = good_pieces(&honest, &owner);
+    let names: std::collections::BTreeSet<String> = honest
+        .iter()
+        .flat_map(|b| b.list("stripes/").unwrap())
+        .collect();
+    for name in names {
+        {
+            let b = honest.iter().find(|b| b.exists(&name).unwrap()).unwrap();
+            let mut st = Stripe::decode(&b.get(&name).unwrap()).unwrap();
+            let a = st.holders[0];
+            let lease = Lease {
+                bundle: st.bundle,
+                k: st.k,
+                m: st.m,
+                piece: a.piece,
+            };
+            // its own place is refused, whatever generation it claims to have seen
+            assert!(!c
+                .arbiter
+                .claim(&lease, liar_place, liar_place, 999, 1_000_000));
+            // an honest place holding nothing of the stripe gets a damaged copy
+            // that still has a good header, and a receipt naming it
+            let h = (0..5u64)
+                .map(|i| i + 1)
+                .find(|p| !st.holders.iter().any(|x| x.place == *p))
+                .unwrap();
+            assert!(c.arbiter.claim(&lease, liar_place, h, 999, 1_000_000));
+            let receipt = c.arbiter.commit(&lease, liar_place, 1_000_000).unwrap();
+            assert_eq!((receipt.place, receipt.gen), (h, 1), "the arbiter chose");
+            let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+            let mut copy = stores[a.place as usize - 1].get(&pname).unwrap();
+            let last = copy.len() - 1;
+            copy[last] ^= 1;
+            honest[h as usize - 1].put(&pname, &copy).unwrap();
+            let rname = receipt_name(&st.bundle, st.k, st.m, a.piece);
+            for x in &honest {
+                x.put(&rname, &receipt.encode()).unwrap();
+            }
+            st.holders.push(Holder {
+                piece: a.piece,
+                place: h,
+                gen: 999,
+            });
+            st.rev = 999;
+            for x in &honest {
+                x.put(&name, &st.encode()).unwrap();
+            }
+        }
+    }
+    for step in 0..6 {
+        c.clock = Some(1_000_000 + step * 100_000);
+        c.repair(false).unwrap();
+    }
+    let after = good_pieces(&honest, &owner);
+    for p in &before {
+        assert!(after.contains(p), "whole piece {p:?} deleted");
+    }
+    let named: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    reads_back(&dir, &c.keys().clone(), &stores, &named);
+}
+
+// Security 3: a record filed under another stripe's name is ignored
+#[test]
+fn a_record_under_the_wrong_name_is_ignored() {
+    let dir = TempDir::new().unwrap();
+    let (boxes, stores) = mem(3);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.put("a", &data(300_000, 1)).unwrap();
+    c.put("b", &data(300_000, 2)).unwrap();
+    c.flush().unwrap();
+    let names = boxes[0].list("stripes/").unwrap();
+    let real = Stripe::decode(&boxes[0].get(&names[0]).unwrap()).unwrap();
+    // filed under a made-up bundle's name, with a piece of that name missing
+    let fake_name = stripe_name(&[7u8; 32], real.k, real.m);
+    boxes[0].put(&fake_name, &real.encode()).unwrap();
+    let r = c.repair(true).unwrap();
+    assert_eq!(r.rebuilt, 0);
+    assert!(boxes.iter().all(|b| !b
+        .exists(&piece_name(&[7u8; 32], real.k, real.m, 0))
+        .unwrap()));
+    let st = c.freshest_stripe(&real);
+    assert_eq!(st.bundle, real.bundle);
+}
+
+// Proof finding 1: boxes with diverging views each pick themselves; only the
+// lease holder commits a rebuild
+#[test]
+fn diverging_views_never_commit_two_rebuilds() {
+    for (arbiter, expect) in [
+        (
+            Arc::new(LocalArbiter::new().unwrap()) as Arc<dyn Arbiter>,
+            1usize,
+        ),
+        (Arc::new(NoArbiter), 2),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let (boxes, stores) = mem(6);
+        let mut c = client(&dir, "laptop", None);
+        attach(&mut c, &stores);
+        c.set_ratio("/", 2, 2).unwrap();
+        c.put("f", &data(500_000, 3)).unwrap();
+        c.flush().unwrap();
+        let st = c
+            .cat
+            .bundles
+            .values()
+            .next()
+            .unwrap()
+            .stripe
+            .clone()
+            .unwrap();
+        let place_of = |piece: u64| st.holders.iter().find(|h| h.piece == piece).unwrap().place;
+        // piece 0's box falls silent; the others hold pieces 1, 2, 3
+        let silent = place_of(0);
+        boxes[(silent - 1) as usize]
+            .offline
+            .store(true, Ordering::SeqCst);
+        let mut others: Vec<u64> = (1..4).map(place_of).collect();
+        others.sort();
+        let (a, b) = (others[0], others[1]);
+        // a sees everyone; b believes a is silent too, so in b's view b is the repairer
+        let full = c.fleet();
+        let mut view_b = c.fleet();
+        for p in &mut view_b.places {
+            if p.id == a || p.id == silent {
+                p.up = false;
+            }
+        }
+        let idx = |f: &commonty_storage::repair::Fleet, p: u64| {
+            f.places.iter().position(|x| x.id == p).unwrap()
+        };
+        let owner = c.keys().owner();
+        let lost = |_: u64| LOST;
+        // b read its record before a's update reached it: they run at once
+        let b_store = &boxes[(b - 1) as usize];
+        let rec_name = stripe_name(&st.bundle, st.k, st.m);
+        let b_record = b_store.get(&rec_name).unwrap();
+        let ra = run_box(
+            &full,
+            idx(&full, a),
+            &owner,
+            &lost,
+            &Helpers {
+                arbiter: arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now: 2_000_000,
+            },
+        );
+        b_store.put(&rec_name, &b_record).unwrap();
+        let rb = run_box(
+            &view_b,
+            idx(&view_b, b),
+            &owner,
+            &lost,
+            &Helpers {
+                arbiter: arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now: 2_000_000,
+            },
+        );
+        assert_eq!(ra.rebuilt + rb.rebuilt, expect, "{ra:?} {rb:?}");
+        let copies = boxes
+            .iter()
+            .filter(|x| {
+                x.exists(&piece_name(&st.bundle, st.k, st.m, 0))
+                    .unwrap_or(false)
+            })
+            .count();
+        // both views happen to pick the same free box, so one file either way;
+        // what the lease prevents is the second committed rebuild above
+        assert!(copies >= 1);
+    }
+}
+
+// Proof finding 2: a piece rebuilt away and later back onto a box; the box's
+// remembered stale copy has the live copy's name and must not be removed
+#[test]
+fn a_piece_rebuilt_back_is_not_removed_as_stale() {
+    let dir = TempDir::new().unwrap();
+    let (boxes, stores) = mem(4);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let f = data(500_000, 4);
+    c.put("f", &f).unwrap();
+    c.flush().unwrap();
+    let mut st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let home = st.holders[2].place;
+    let spare_place = (1..=4)
+        .find(|p| !st.holders.iter().any(|h| h.place == *p))
+        .unwrap();
+    // the list remembers: piece 2 at home (gen 0), moved to spare (gen 1), back home (gen 2)
+    let file = boxes[(home - 1) as usize]
+        .get(&piece_name(&st.bundle, st.k, st.m, 2))
+        .unwrap();
+    boxes[(spare_place - 1) as usize]
+        .put(&piece_name(&st.bundle, st.k, st.m, 2), &file)
+        .unwrap();
+    st.holders.push(Holder {
+        piece: 2,
+        place: spare_place,
+        gen: 1,
+    });
+    st.holders.push(Holder {
+        piece: 2,
+        place: home,
+        gen: 2,
+    });
+    st.rev += 1;
+    for b in &boxes {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode())
+            .unwrap();
+    }
+    c.repair(false).unwrap();
+    c.sync().unwrap();
+    assert!(
+        boxes[(home - 1) as usize]
+            .exists(&piece_name(&st.bundle, st.k, st.m, 2))
+            .unwrap(),
+        "the live copy was removed"
+    );
+    reads_back(&dir, &c.keys().clone(), &stores, &[("f", &f)]);
+}
+
+// Proof finding 3: an upload reuses a chunk while cleanup runs; the pin taken
+// before the dedup check keeps cleanup off it
+#[test]
+fn cleanup_spares_a_chunk_an_upload_has_pinned() {
+    let dir = TempDir::new().unwrap();
+    let (_boxes, stores) = mem(3);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    let shared = data(600_000, 5);
+    c.put("a", &shared).unwrap();
+    c.sync().unwrap();
+    let ids: Vec<[u8; 32]> = c.cat.chunks.keys().copied().collect();
+    // a save of the same bytes has pinned its chunks and passed its dedup check...
+    c.pin(&ids);
+    // ...when the only other use goes and cleanup runs
+    c.purge("a", "a").unwrap();
+    let g = c.gc().unwrap();
+    assert_eq!(g.deleted, 0, "cleanup took a pinned chunk");
+    // the save completes against the chunk it found
+    c.put("b", &shared).unwrap();
+    c.unpin(&ids);
+    assert_eq!(c.gc().unwrap().deleted, 0);
+    reads_back(&dir, &c.keys().clone(), &stores, &[("b", &shared)]);
+    // without the pin the same order loses the file: the race the proofs found
+    let dir2 = TempDir::new().unwrap();
+    let (_b2, stores2) = mem(3);
+    let mut d = client(&dir2, "laptop", None);
+    attach(&mut d, &stores2);
+    d.put("a", &shared).unwrap();
+    d.sync().unwrap();
+    d.purge("a", "a").unwrap();
+    assert_eq!(d.gc().unwrap().deleted, 1);
+}
+
+// Proof finding 4: a spot check needs the block's bytes
+#[test]
+fn spot_checks_need_the_bytes() {
+    let dir = TempDir::new().unwrap();
+    let (boxes, stores) = mem(3);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.put("f", &data(3_000_000, 6)).unwrap();
+    c.flush().unwrap();
+    let st = c
+        .cat
+        .bundles
+        .values()
+        .next()
+        .unwrap()
+        .stripe
+        .clone()
+        .unwrap();
+    let h = st.holders[0];
+    let store = &boxes[(h.place - 1) as usize];
+    let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+    for r in 0..spot::blocks_in(&st) {
+        assert!(spot::challenge(store.as_ref(), &st, h.piece as u32, r));
+    }
+    // a box that kept the header (every block hash) but not the data
+    let file = store.get(&name).unwrap();
+    let hsize = commonty_storage::piece::header_size_for(st.piece_len);
+    let cheat = MemStore::new(1 << 40);
+    cheat.put(&name, &file[..hsize]).unwrap();
+    let passed = (0..spot::blocks_in(&st))
+        .filter(|r| spot::challenge(&cheat, &st, h.piece as u32, *r))
+        .count();
+    assert_eq!(passed, 0);
+    // one changed byte fails the check of its block
+    let mut bad = file.clone();
+    bad[hsize + 70_000] ^= 1;
+    let changed = MemStore::new(1 << 40);
+    changed.put(&name, &bad).unwrap();
+    assert!(!spot::challenge(&changed, &st, h.piece as u32, 1));
+    assert!(spot::challenge(&changed, &st, h.piece as u32, 0));
+}
+
+// Proof finding 5: every key comes from the master key
+#[test]
+fn every_key_is_derived_from_the_master_key() {
+    let a = Keys::generate().unwrap();
+    let b = Keys::from_recovery(&a.recovery_key()).unwrap();
+    assert_eq!(
+        (a.chunk_id, a.data, a.index, a.owner()),
+        (b.chunk_id, b.data, b.index, b.owner())
+    );
+    let dir = TempDir::new().unwrap();
+    let c1 = client(&dir, "one", Some(&a));
+    let c2 = client(&dir, "two", Some(&a));
+    assert_eq!(c1.keys().owner(), c2.keys().owner());
+    assert_eq!(c1.keys().data, c2.keys().data);
+}
+
+// Proof finding 6: deleting for good is a grow-only set; a device that never
+// heard of it cannot bring the version back
+#[test]
+fn deleting_for_good_survives_merging_with_another_device() {
+    let dir = TempDir::new().unwrap();
+    let (_boxes, stores) = mem(3);
+    let mut a = client(&dir, "laptop", None);
+    attach(&mut a, &stores);
+    a.put("secret", b"gone for good").unwrap();
+    a.put("kept", b"stays").unwrap();
+    a.sync().unwrap();
+    let keys = a.keys().clone();
+    let mut b = client(&dir, "phone", Some(&keys));
+    attach(&mut b, &stores);
+    b.sync().unwrap();
+    assert!(b.get("secret").is_ok());
+    a.purge("secret", "secret").unwrap();
+    a.sync().unwrap();
+    // the phone still has the version and publishes it again
+    b.sync().unwrap();
+    a.sync().unwrap();
+    assert!(a.get("secret").is_err());
+    assert!(b.get("secret").is_err());
+    assert!(a.history("secret").is_err());
+    assert_eq!(b.get("kept").unwrap(), b"stays");
+}

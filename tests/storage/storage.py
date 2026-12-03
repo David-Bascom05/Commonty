@@ -1,0 +1,214 @@
+# Files from a laptop over four boxes in two homes, at 2+1: read back, a box
+# lost and repaired around, its stale copies removed when it returns, and a
+# box with damaged or missing data caught by the Worker's checks, losing nothing.
+import json
+import time
+from typing import Any, cast
+
+# `machines` is the driver's own list: these are the boxes by name
+named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
+boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
+relay = str(nix["relay"])
+
+
+tpm: dict[str, str] = {}
+
+
+def spec(name, tpm_of=None):
+    b = boxes[name]
+    direct = f"direct=http://{b['ip']}:7480&" if b["home"] == 1 else ""
+    vouch = tpm[tpm_of or name].replace("+", "-").replace("/", "_").rstrip("=")
+    return f"'net:{b['key']}?{direct}relay={relay}&tpm={vouch}'"
+
+
+def device(d):
+    env = f"COMMONTY_STORAGE_DIR={d}"
+    laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']}")
+    for name, b in boxes.items():
+        laptop.succeed(
+            f"{env} commonty-storage boxes add {spec(name)} "
+            f"--region {b['region']} --home {b['homeName']} --name {name}"
+        )
+    return env
+
+
+readers = 0
+
+
+# devices with nothing cached, set up while every box answers (a box is added
+# only when it proves who it is): every byte they read comes from the boxes
+def prepare_readers(n):
+    for i in range(1, n + 1):
+        device(f"/tmp/reader{i}")
+
+
+def fresh_read():
+    global readers
+    readers += 1
+    env = f"COMMONTY_STORAGE_DIR=/tmp/reader{readers}"
+    laptop.succeed(f"{env} commonty-storage sync")
+    for f in files:
+        laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}")
+        laptop.succeed(f"cmp /tmp/{f} /tmp/out-{f}")
+
+
+def pieces(name):
+    m = named[name]
+    if m.execute("systemctl is-active commonty-storage")[0] != 0:
+        return set()
+    out = m.succeed("cd /data/storage && find pieces -type f 2>/dev/null || true")
+    return set(out.split())
+
+
+def fleet(what, extra=""):
+    return json.loads(laptop.succeed(f"commonty-storage fleet {what} --worker {relay} {extra}"))
+
+
+def until(what, check, timeout=240):
+    end = time.time() + timeout
+    while time.time() < end:
+        if check():
+            return
+        time.sleep(3)
+    raise Exception(f"timed out: {what}")
+
+
+start_all()
+# each box has its TPM key, as enrolment leaves it, and its data pool
+for name, m in named.items():
+    m.wait_for_unit("test-tpm-key.service")
+    m.wait_for_unit("test-pool.service")
+    m.succeed("zfs get -H -o value encryption,mounted data/enc/data | grep -c 'aes-256-gcm\\|yes' | grep -q 2")
+    tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+# the admin gives the Worker the boxes' TPM keys (boxes/<name>.key)
+worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
+cloud.wait_for_open_port(8787)
+for m in named.values():
+    m.succeed("systemctl start commonty-storage")
+    m.wait_for_open_port(7480)
+    if m.execute("test -s /var/lib/storage-key/box.key.tpm")[0] != 0:
+        print(m.execute("journalctl -u commonty-storage --no-pager | tail -40")[1])
+        raise Exception("the box's key has no TPM signature")
+    # a TPM's signature comes as r and s, or in DER: both are taken
+    print(m.succeed("cut -d' ' -f2 /var/lib/storage-key/box.key.tpm | tr -- '-_' '+/' | base64 -d 2>/dev/null | od -An -tx1 | head -2"))
+cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+
+with subtest("a box is taken only with its network key signed by its own TPM key"):
+    probe = "COMMONTY_STORAGE_DIR=/tmp/probe"
+    laptop.succeed(f"{probe} commonty-storage init --recover {nix['recovery']} --name probe")
+    unvouched = f"'net:{boxes['a1']['key']}?direct=http://{boxes['a1']['ip']}:7480'"
+    laptop.fail(f"{probe} commonty-storage boxes add {unvouched} --region r --home h --name a1")
+    laptop.fail(f"{probe} commonty-storage boxes add {spec('a1', tpm_of='a2')} --region r --home h --name a1")
+    laptop.fail(f"{probe} commonty-storage boxes add {spec('b1', tpm_of='a1')} --region r --home h --name b1")
+    laptop.succeed(f"{probe} commonty-storage boxes add {spec('b1')} --region r --home h --name b1")
+
+with subtest("files go from the laptop to the boxes at 2+1, and read back"):
+    files = ["movie", "photo", "note"]
+    laptop.succeed(
+        "head -c 20000000 /dev/urandom > /tmp/movie",
+        "head -c 3000000 /dev/urandom > /tmp/photo",
+        "echo 'a note' > /tmp/note",
+    )
+    device("/root/.local/share/commonty-storage")
+    prepare_readers(8)
+    for f in files:
+        laptop.succeed(f"commonty-storage put /tmp/{f} {f}")
+    laptop.succeed("commonty-storage sync")
+    held = {n: pieces(n) for n in named}
+    total = sum(len(p) for p in held.values())
+    assert total >= 6 and total % 3 == 0, held
+    # every box holds a piece of some stripe: the spread used both homes
+    assert sum(1 for p in held.values() if p) >= 3, held
+    fresh_read()
+
+with subtest("a box goes away: files still read, and its pieces are rebuilt once"):
+    victim = max(["b1", "b2"], key=lambda n: len(held[n]))
+    lost = held[victim]
+    assert lost, held
+    named[victim].succeed("systemctl stop commonty-storage")
+    fresh_read()
+    rest = [n for n in named if n != victim]
+
+    def rebuilt():
+        now_held = set().union(*(pieces(n) for n in rest))
+        return lost <= now_held
+
+    until("repair onto the remaining boxes", rebuilt)
+    fresh_read()
+    status = fleet("status")
+    leases = status["leases"]
+    assert len(leases) == len(lost), (leases, lost)
+    for name, lease in leases.items():
+        assert len(lease["grants"]) == 1, (name, lease)
+        assert lease["gen"] == 1, (name, lease)
+
+with subtest("it comes back: its stale copies go once the new ones are proven"):
+    named[victim].succeed("systemctl start commonty-storage")
+    named[victim].wait_for_open_port(7480)
+    until("stale copies removed", lambda: not (pieces(victim) & lost))
+    # each removal had a receipt from the Worker beside the new copy
+    for n in rest:
+        receipts = named[n].succeed("{ ls /data/storage/receipts 2>/dev/null || true; } | wc -l").strip()
+        if pieces(n) & lost:
+            assert int(receipts) >= 1, n
+    total_now = sum(len(pieces(n)) for n in named)
+    assert total_now == total, (total_now, total)
+    fresh_read()
+
+with subtest("a box with changed and missing data fails its checks and loses nothing"):
+    liar = max(rest, key=lambda n: len(pieces(n)))
+    m = named[liar]
+    # half its pieces get changed bytes, the other half keep only the header
+    m.succeed(
+        "systemctl stop commonty-storage",
+        """python3 - <<'EOF'
+import os, struct
+names = sorted(os.path.join(d, f) for d, _, fs in os.walk('/data/storage/pieces') for f in fs)
+for i, p in enumerate(names):
+    b = bytearray(open(p, 'rb').read())
+    n = struct.unpack_from('<Q', b, 52)[0]
+    head = 64 + 32 * ((n + 65535) // 65536)
+    if i % 2 == 0:
+        for j in range(head, len(b), 997):
+            b[j] ^= 0xFF
+    else:
+        b = b[:head]
+    open(p, 'wb').write(bytes(b))
+EOF""",
+    )
+    tampered = set(m.succeed("cd /data/storage && find pieces -type f -exec sha256sum {} + | cut -d' ' -f1").split())
+    # it serves as before, but never repairs or cleans: it only lies
+    m.succeed(
+        "python3 -c \"import json; c = json.load(open('/etc/commonty-storage/box.json')); "
+        "c['repair_every'] = 1000000; json.dump(c, open('/tmp/liar.json', 'w'))\"",
+        "systemd-run --unit liar commonty-storage-box --config /tmp/liar.json serve",
+    )
+    m.wait_for_open_port(7480)
+    cloud.wait_until_succeeds(
+        f"test $(journalctl -u storage-worker | grep -c 'connected {boxes[liar]['key'][:12]}') -ge 2"
+    )
+
+    def caught():
+        fleet("check", "--count 10")
+        key = boxes[liar]["key"]
+        return fleet("status")["boxes"][key]["fail"] > 0
+
+    until("the Worker's checks catch it", caught, timeout=120)
+    cloud.succeed(f"grep -q '{liar} failed a storage check' /tmp/mailbox")
+    # honest boxes are not blamed
+    for n in named:
+        if n != liar:
+            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, n
+    fresh_read()
+
+    # it turns honest: its own round throws the damaged pieces away, and the
+    # others rebuild them
+    m.succeed("systemctl stop liar", "systemctl start commonty-storage")
+
+    def whole_again():
+        now = set(m.succeed("cd /data/storage && find pieces -type f -exec sha256sum {} + | cut -d' ' -f1").split())
+        return not (now & tampered) and sum(len(pieces(n)) for n in named) == total
+
+    until("repair puts every piece back", whole_again)
+    fresh_read()

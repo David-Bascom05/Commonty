@@ -1,0 +1,65 @@
+//! Commonty storage: the owner's files cut into chunks, sealed, packed into
+//! bundles, split into pieces and spread over boxes that cannot read them
+//! (docs/design/storage.md). The rules come from `commonty-storage-core`.
+
+pub mod boxes;
+pub mod catalog;
+pub mod cli;
+pub mod client;
+pub mod codec;
+pub mod crypto;
+pub mod erasure;
+pub mod keys;
+pub mod piece;
+pub mod pipeline;
+pub mod reader;
+pub mod repair;
+pub mod spot;
+pub mod stripe;
+
+pub use client::Client;
+
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    Crypto,
+    Tampered(&'static str),
+    Corrupt(&'static str),
+    BadRecoveryKey,
+    BadRatio,
+    NotEnoughPieces { have: usize, need: usize },
+    NoRoom { pieces: u64 },
+    NotFound(String),
+    NotUploaded(String),
+    Refused(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Crypto => write!(f, "encryption failed"),
+            Error::Tampered(what) => write!(f, "tampered data: {what}"),
+            Error::Corrupt(what) => write!(f, "corrupt file: {what}"),
+            Error::BadRecoveryKey => write!(f, "that is not a valid recovery key"),
+            Error::BadRatio => write!(f, "a ratio needs k >= 1 and k + m <= 255"),
+            Error::NotEnoughPieces { have, need } => {
+                write!(f, "only {have} pieces could be read, {need} are needed")
+            }
+            Error::NoRoom { pieces } => write!(f, "no room on the boxes for {pieces} pieces"),
+            Error::NotFound(p) => write!(f, "no such file: {p}"),
+            Error::NotUploaded(p) => {
+                write!(f, "{p} is saved on another device and not uploaded yet")
+            }
+            Error::Refused(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Error {
+        Error::Io(e)
+    }
+}

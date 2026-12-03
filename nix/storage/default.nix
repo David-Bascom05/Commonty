@@ -1,0 +1,233 @@
+# A box's share of the owner's storage (docs/design/storage.md): the piece
+# server over a directory of the encrypted data dataset, its relay leg and its
+# repair round. Off until the fleet names the owner and the box's place.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.commonty.storage;
+  peer = lib.types.submodule {
+    options = {
+      key = lib.mkOption {
+        type = lib.types.strMatching "[0-9a-f]{64}";
+        description = "The other box's storage key (commonty-storage-box key).";
+      };
+      region = lib.mkOption { type = lib.types.str; };
+      home = lib.mkOption { type = lib.types.str; };
+      name = lib.mkOption { type = lib.types.str; };
+      addrs = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Addresses on a network both boxes share, tried before the relay.";
+      };
+    };
+  };
+  settings = {
+    inherit (cfg)
+      owner
+      region
+      home
+      name
+      peers
+      checkers
+      relay
+      worker
+      ;
+    listen = "${cfg.address}:${toString cfg.port}";
+    data = cfg.dataDir;
+    key_file = cfg.keyFile;
+    worker_key = cfg.workerKey;
+    repair_every = cfg.repairEvery;
+    repair_rate = cfg.repairRate;
+    time_scale = cfg.timeScale;
+  };
+  file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
+  bind = pkgs.writeShellApplication {
+    name = "commonty-storage-bind";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.openssl
+      pkgs.tpm2-tools
+      cfg.package
+    ];
+    runtimeEnv = {
+      BOX = cfg.name;
+      KEY_FILE = cfg.keyFile;
+      TPM_KEY = cfg.tpmKey;
+      PCR_BANK = cfg.pcrBank;
+      CONFIG = "${file}";
+    };
+    text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./bind.sh;
+  };
+in
+{
+  options.commonty.storage = {
+    enable = lib.mkEnableOption "the piece server";
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../storage/package.nix { };
+    };
+    owner = lib.mkOption {
+      type = lib.types.strMatching "[0-9a-f]{64}";
+      description = "The owner's storage key: whose signed records this box keeps.";
+    };
+    region = lib.mkOption { type = lib.types.str; };
+    home = lib.mkOption { type = lib.types.str; };
+    name = lib.mkOption {
+      type = lib.types.str;
+      default = config.networking.hostName;
+    };
+    address = lib.mkOption {
+      type = lib.types.str;
+      default = "0.0.0.0";
+    };
+    port = lib.mkOption {
+      type = lib.types.port;
+      default = 7480;
+    };
+    # the house network only: the relay reaches the box from elsewhere
+    openFirewall = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+    };
+    dataDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/data/storage";
+      description = "The piece store, on the encrypted data dataset.";
+    };
+    keyFile = lib.mkOption {
+      type = lib.types.str;
+      default = "/data/storage-key/box.key";
+      description = "The box's storage key, made on first start; encrypted at rest with the dataset.";
+    };
+    peers = lib.mkOption {
+      type = lib.types.listOf peer;
+      default = [ ];
+    };
+    checkers = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
+      default = lib.optional (cfg.workerKey != null) cfg.workerKey;
+      description = "Keys allowed to spot-check this box: the storage Worker's.";
+    };
+    relay = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = cfg.worker;
+    };
+    worker = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The storage Worker: repair leases and reports.";
+    };
+    workerKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The Worker's public key, which signs repair receipts.";
+    };
+    repairEvery = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 300;
+    };
+    repairRate = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 0;
+      description = "Bytes a second repair may use; 0 for no limit.";
+    };
+    tpmKey = lib.mkOption {
+      type = lib.types.str;
+      default = "/boot/commonty/unlock/sig";
+      description = "The TPM key files (.pub, .priv) the box signs with for unlock and alerts.";
+    };
+    pcrBank = lib.mkOption {
+      type = lib.types.str;
+      default = lib.attrByPath [ "commonty" "unlock" "pcrBank" ] "sha256" config;
+    };
+    # tests only: silence counts this many times faster
+    timeScale = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.worker == null || cfg.workerKey != null;
+        message = "commonty.storage.worker needs workerKey, to trust its receipts";
+      }
+    ];
+    users.users.commonty-storage = {
+      isSystemUser = true;
+      group = "commonty-storage";
+    };
+    users.groups.commonty-storage = { };
+    systemd.tmpfiles.settings.commonty-storage = {
+      ${cfg.dataDir}.d = {
+        user = "commonty-storage";
+        group = "commonty-storage";
+        mode = "0700";
+      };
+      ${dirOf cfg.keyFile}.d = {
+        user = "commonty-storage";
+        group = "commonty-storage";
+        mode = "0700";
+      };
+    };
+    networking.firewall.allowedTCPPorts = lib.optional cfg.openFirewall cfg.port;
+    environment.systemPackages = [ cfg.package ];
+    environment.etc."commonty-storage/box.json".source = file;
+    systemd.services.commonty-storage = {
+      description = "The piece server";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+        "systemd-tmpfiles-setup.service"
+      ];
+      unitConfig.RequiresMountsFor = [
+        cfg.dataDir
+        (dirOf cfg.keyFile)
+      ];
+      environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
+      serviceConfig = {
+        ExecStartPre = [
+          # the key is made by the server's own user, then vouched for by the TPM
+          "${cfg.package}/bin/commonty-storage-box key"
+          "+${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe bind}"
+        ];
+        ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
+        User = "commonty-storage";
+        Group = "commonty-storage";
+        Restart = "always";
+        RestartSec = 5;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ReadWritePaths = [
+          cfg.dataDir
+          (dirOf cfg.keyFile)
+        ];
+        PrivateTmp = true;
+        PrivateDevices = true;
+        # the vouching step before the server (with full privileges, outside the
+        # private /dev) still needs the unit's device policy to let it at the TPM
+        DeviceAllow = [ "/dev/tpmrm0 rw" ];
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+        CapabilityBoundingSet = "";
+      };
+    };
+  };
+}

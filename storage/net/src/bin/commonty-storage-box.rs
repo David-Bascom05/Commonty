@@ -1,0 +1,153 @@
+use clap::{Parser, Subcommand};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::Error;
+use commonty_storage_net::config::{load_or_make_key, BoxConfig};
+use commonty_storage_net::server::PieceServer;
+use commonty_storage_net::service::{describe, direct, relay, Repairer};
+use commonty_storage_net::wire::{hex, unhex32};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Parser)]
+#[command(
+    name = "commonty-storage-box",
+    about = "A box's piece server and its repair"
+)]
+struct Cli {
+    #[arg(
+        long,
+        env = "COMMONTY_STORAGE_BOX_CONFIG",
+        default_value = "/etc/commonty-storage/box.json"
+    )]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print this box's public key, making the key on first use
+    Key,
+    /// Serve the piece store, keep the relay open and repair on a timer
+    Serve,
+    /// One repair round now
+    Repair,
+}
+
+fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
+    let key = load_or_make_key(&cfg.key_file)?;
+    Ok((Arc::new(DirStore::create(&cfg.data)?), key))
+}
+
+// when the TPM vouched for this box's key, and its signature, written beside it before the
+// server starts (nix/storage/bind.sh); without one, owners and the Worker
+// do not take this box
+fn tpm_binding(cfg: &BoxConfig) -> Option<(u64, String)> {
+    let mut path = cfg.key_file.clone().into_os_string();
+    path.push(".tpm");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let parsed = text
+        .split_once(' ')
+        .and_then(|(at, sig)| Some((at.parse().ok()?, sig.trim().to_string())));
+    match parsed {
+        Some(b) => Some(b),
+        None => {
+            eprintln!(
+                "no TPM signature over this box's key at {}",
+                PathBuf::from(path).display()
+            );
+            None
+        }
+    }
+}
+
+fn keys(list: &[String]) -> Result<Vec<[u8; 32]>, Error> {
+    list.iter()
+        .map(|k| unhex32(k).ok_or_else(|| Error::Refused(format!("not a key: {k}"))))
+        .collect()
+}
+
+fn run(cli: Cli) -> Result<(), Error> {
+    let cfg = BoxConfig::load(&cli.config)?;
+    match cli.command {
+        Command::Key => {
+            let key = load_or_make_key(&cfg.key_file)?;
+            println!("{}", hex(&key.verifying_key().to_bytes()));
+        }
+        Command::Repair => {
+            let (store, key) = open(&cfg)?;
+            let r = Repairer::new(&cfg, &key, store)?;
+            println!("{}", describe(&r.round()));
+        }
+        Command::Serve => {
+            let (store, key) = open(&cfg)?;
+            let peers: Vec<[u8; 32]> = cfg
+                .peers
+                .iter()
+                .map(|p| p.key())
+                .collect::<Result<_, _>>()?;
+            let server = {
+                let s = PieceServer::new(
+                    store.clone(),
+                    key.clone(),
+                    cfg.owner_key()?,
+                    &peers,
+                    &keys(&cfg.checkers)?,
+                    cfg.staged_limit,
+                );
+                let s = match cfg.worker_key()? {
+                    Some(k) => s.with_arbiter(k),
+                    None => s,
+                };
+                Arc::new(match tpm_binding(&cfg) {
+                    Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
+                    None => s,
+                })
+            };
+            let mut repairer = Repairer::new(&cfg, &key, store.clone() as Arc<dyn PieceStore>)?;
+            repairer.binding = tpm_binding(&cfg);
+            let repairer = Arc::new(repairer);
+            let first = repairer.clone();
+            std::thread::spawn(move || first.bind());
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
+                eprintln!("serving {} as {}", cfg.data.display(), hex(&server.key()));
+                if let Some(base) = cfg.relay.clone() {
+                    tokio::spawn(relay(server.clone(), key.clone(), base));
+                }
+                let every = Duration::from_secs(cfg.repair_every.max(1));
+                let s = server.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(every).await;
+                        let (r, s) = (repairer.clone(), s.clone());
+                        let done = tokio::task::spawn_blocking(move || {
+                            s.expire_staged();
+                            r.round()
+                        })
+                        .await;
+                        if let Ok(report) = done {
+                            eprintln!("repair: {}", describe(&report));
+                        }
+                    }
+                });
+                direct(listener, server, key).await
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("commonty-storage-box: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

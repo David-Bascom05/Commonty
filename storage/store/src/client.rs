@@ -1,0 +1,2604 @@
+use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
+use crate::catalog::{
+    log_header, log_record, read_log, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
+    DeviceKey, Entry, Setting, Stray,
+};
+use crate::codec::Writer;
+use crate::crypto::{self, chunk_id, open, random_bytes, seal};
+use crate::erasure;
+use crate::keys::Keys;
+use crate::piece::{self, Header};
+use crate::pipeline::{self, BUNDLE_TARGET};
+use crate::repair::{self, Fleet};
+use crate::stripe::{hex, parse_stripe_name, piece_name, stripe_name, Stripe};
+use crate::Error;
+use commonty_storage_core::durable::Holder;
+use commonty_storage_core::gc::{bundle_fate, BundleFate};
+use commonty_storage_core::history::{thin, Policy, DEFAULT_THIN};
+use commonty_storage_core::index::{
+    compare_version, conflict_name, contains_id, forget, listing, Version, VersionId,
+};
+use commonty_storage_core::nearest::{by_distance, nearest};
+use commonty_storage_core::order::{compare_bytes, Hash};
+use commonty_storage_core::place::{
+    choose, roomy_disks, spread, up_boxes, up_disks, up_regions, Place, Spread,
+};
+use commonty_storage_core::ratio::{
+    self, effective_ratio, in_folder, ratio_for, valid_ratio, Step,
+};
+use rayon::prelude::*;
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+// files above this size thin their history by default (docs/design/storage.md)
+pub const LARGE_FILE: u64 = 8 * 1024 * 1024;
+// how long a pin holds if its save never finishes (a crash)
+pub const PIN_FOR: u64 = 86_400;
+// the log is folded into a fresh catalog once it grows past this
+pub const LOG_LIMIT: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    // the name to show and to ask for: the path, or its conflict name
+    pub name: String,
+    pub path: String,
+    pub version: VersionId,
+    pub size: u64,
+    pub time: u64,
+    pub conflict: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub version: VersionId,
+    pub time: u64,
+    pub size: u64,
+    pub deleted: bool,
+    pub device: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FlushReport {
+    pub uploaded: usize,
+    pub migrated: usize,
+    // pieces earlier attempts left behind, now deleted
+    pub strays: usize,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SyncReport {
+    pub devices: usize,
+    pub published: usize,
+    pub flush: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GcReport {
+    // mostly-unused bundles whose live chunks moved to a new bundle
+    pub repacked: usize,
+    // pieces earlier upload attempts left behind, now deleted
+    pub strays: usize,
+    pub condemned: usize,
+    pub deleted: usize,
+    pub waiting_for_devices: usize,
+    pub worth_repacking: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct BoxStatus {
+    pub rec: BoxRec,
+    pub up: bool,
+    pub free: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Status {
+    pub boxes: Vec<BoxStatus>,
+    pub files: usize,
+    pub stored_bundles: usize,
+    pub pending_bundles: usize,
+    // the weakest stripe's spread: what the owner can count on
+    pub worst: Option<Spread>,
+    pub ratios: Vec<RatioLine>,
+    pub history: HistoryUse,
+    pub warnings: Vec<String>,
+}
+
+// What history costs: bytes only old versions (and deleted files) still use,
+// beside what the current files use. Shared chunks count as current.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryUse {
+    pub current_bytes: u64,
+    pub history_bytes: u64,
+    pub old_versions: u64,
+}
+
+// the history alert: old versions using at least this much, and at least this
+// share of everything stored
+pub const HISTORY_ALERT_BYTES: u64 = 1_000_000_000;
+pub const HISTORY_ALERT_PERCENT: u64 = 50;
+
+// a target ratio, the folders that ask for it, and how many bundles are
+// stored at which effective ratio
+#[derive(Clone, Debug)]
+pub struct RatioLine {
+    pub folders: Vec<String>,
+    pub target: (u64, u64),
+    pub effective: Vec<((u64, u64), usize)>,
+}
+
+pub struct Client {
+    dir: PathBuf,
+    keys: Keys,
+    pub cat: Catalog,
+    stores: HashMap<u64, Arc<dyn PieceStore>>,
+    parents: BTreeSet<VersionId>,
+    headers: Mutex<HashMap<Hash, Arc<Header>>>,
+    // fixed time for tests and the simulation; otherwise the clock
+    pub clock: Option<u64>,
+    // injected crashes for the device's own files
+    pub faults: Option<Arc<Faults>>,
+    // who may rebuild which piece (the Worker's job in the fleet)
+    pub arbiter: Arc<dyn repair::Arbiter>,
+    // how near each box is, nearest read first (the network layer feeds it)
+    pub ranker: Arc<dyn Ranker>,
+    // repair's bytes-per-second budget, from the catalog's repair_rate
+    pub throttle: Arc<repair::Throttle>,
+    // changes since the last save, waiting for the next log record
+    pending: Vec<Entry>,
+    // bytes in the log file
+    log_len: u64,
+}
+
+fn private_dir(dir: &Path) -> Result<(), Error> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        b.mode(0o700);
+        b.create(dir)?;
+        // an existing directory is tightened too
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    b.create(dir)?;
+    Ok(())
+}
+
+// the stand-in for the Worker when a device repairs on its own: its receipts
+// must still be trusted after the device restarts
+fn local_arbiter(keys: &Keys) -> repair::LocalArbiter {
+    repair::LocalArbiter::from_seed(blake3::derive_key(
+        "commonty storage 2026-12 local arbiter",
+        keys.master(),
+    ))
+}
+
+fn hash64(s: &str) -> u64 {
+    let h = blake3::hash(s.as_bytes());
+    u64::from_le_bytes(h.as_bytes()[..8].try_into().unwrap_or_default())
+}
+
+fn clean_path(path: &str) -> Result<String, Error> {
+    let p: Vec<&str> = path
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if p.is_empty() || p.contains(&"..") {
+        return Err(Error::Refused(format!("not a usable path: {path:?}")));
+    }
+    Ok(p.join("/"))
+}
+
+fn stronger(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
+    // more parity first, then the smaller k (a larger share of spare)
+    if (a.1, u64::MAX - a.0) >= (b.1, u64::MAX - b.0) {
+        a
+    } else {
+        b
+    }
+}
+
+impl Client {
+    pub fn init(dir: &Path, device_name: &str) -> Result<(Client, String), Error> {
+        let keys = Keys::generate()?;
+        let recovery = keys.recovery_key();
+        Ok((Client::create(dir, device_name, keys)?, recovery))
+    }
+
+    // a new device from the recovery key alone; add boxes and sync to get the files back
+    pub fn recover(dir: &Path, device_name: &str, recovery: &str) -> Result<Client, Error> {
+        Client::create(dir, device_name, Keys::from_recovery(recovery)?)
+    }
+
+    // a second device of the same owner (approval by an existing device is later work)
+    pub fn create(dir: &Path, device_name: &str, keys: Keys) -> Result<Client, Error> {
+        if dir.join("key").exists() {
+            return Err(Error::Refused(format!(
+                "{} is already set up",
+                dir.display()
+            )));
+        }
+        // only the owner may look inside: made private before the key exists
+        private_dir(dir)?;
+        private_dir(&dir.join("cache"))?;
+        atomic_write(dir, "key", keys.master(), None)?;
+        let mut cat = Catalog {
+            device: u64::from_le_bytes(random_bytes::<8>()?),
+            device_name: device_name.to_string(),
+            ..Catalog::default()
+        };
+        cat.devices.insert(cat.device, device_name.to_string());
+        let c = Client {
+            dir: dir.to_path_buf(),
+            arbiter: Arc::new(local_arbiter(&keys)),
+            keys,
+            cat,
+            stores: HashMap::new(),
+            parents: BTreeSet::new(),
+            headers: Mutex::new(HashMap::new()),
+            clock: None,
+            faults: None,
+            pending: Vec::new(),
+            log_len: 0,
+            ranker: Arc::new(Flat),
+            throttle: Arc::new(repair::Throttle::new(0)),
+        };
+        let mut c = c;
+        c.make_device_key()?;
+        c.save()?;
+        Ok(c)
+    }
+
+    fn bare(dir: &Path, keys: Keys, cat: Catalog) -> Client {
+        Client {
+            dir: dir.to_path_buf(),
+            arbiter: Arc::new(local_arbiter(&keys)),
+            keys,
+            cat,
+            stores: HashMap::new(),
+            parents: BTreeSet::new(),
+            headers: Mutex::new(HashMap::new()),
+            clock: None,
+            faults: None,
+            pending: Vec::new(),
+            log_len: 0,
+            ranker: Arc::new(Flat),
+            throttle: Arc::new(repair::Throttle::new(0)),
+        }
+    }
+
+    // boxes another device added, reachable as directories here
+    fn attach_known_boxes(&mut self) {
+        for b in self.cat.boxes.clone() {
+            if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
+                if let Ok(s) = DirStore::open(Path::new(&b.path)) {
+                    self.stores.insert(b.place, Arc::new(s));
+                }
+            }
+        }
+    }
+
+    pub fn open(dir: &Path) -> Result<Client, Error> {
+        let master: [u8; 32] = fs::read(dir.join("key"))?
+            .try_into()
+            .map_err(|_| Error::Corrupt("key file"))?;
+        let cat = Catalog::decode(&fs::read(dir.join("catalog"))?)?;
+        let mut c = Client {
+            dir: dir.to_path_buf(),
+            arbiter: Arc::new(local_arbiter(&Keys::from_master(master))),
+            keys: Keys::from_master(master),
+            cat,
+            stores: HashMap::new(),
+            parents: BTreeSet::new(),
+            headers: Mutex::new(HashMap::new()),
+            clock: None,
+            faults: None,
+            pending: Vec::new(),
+            log_len: 0,
+            ranker: Arc::new(Flat),
+            throttle: Arc::new(repair::Throttle::new(0)),
+        };
+        // the saves since the catalog was last written whole
+        let log = fs::read(dir.join("log")).unwrap_or_default();
+        let (records, valid) = read_log(&log, c.cat.snapshot);
+        for r in records {
+            for e in r {
+                c.cat.apply(e);
+            }
+        }
+        if valid == 0 {
+            c.save()?;
+        } else {
+            if log.len() > valid {
+                // a record a crash cut short: never applied, so dropped
+                OpenOptions::new()
+                    .write(true)
+                    .open(dir.join("log"))?
+                    .set_len(valid as u64)?;
+            }
+            c.log_len = valid as u64;
+        }
+        for b in c.cat.boxes.clone() {
+            if let Ok(s) = DirStore::open(Path::new(&b.path)) {
+                c.stores.insert(b.place, Arc::new(s));
+            }
+        }
+        // bytes appended to an open bundle after the last save belong to nothing
+        for b in c.cat.bundles.values() {
+            if b.state != BundleState::Stored {
+                let p = c.cache_path(&b.id);
+                if fs::metadata(&p).map(|m| m.len() > b.len).unwrap_or(false) {
+                    OpenOptions::new().write(true).open(&p)?.set_len(b.len)?;
+                }
+            }
+        }
+        c.throttle = Arc::new(repair::Throttle::new(c.cat.repair_rate));
+        c.rebuild_parents();
+        if !c.dir.join("device-key").exists() {
+            c.make_device_key()?;
+            c.save()?;
+        }
+        Ok(c)
+    }
+
+    // Devices
+
+    // this device's own key: kept on the device, and sealed under a key from
+    // the master key in the catalog, so the recovery key recovers it too
+    fn make_device_key(&mut self) -> Result<(), Error> {
+        let secret: [u8; 32] = random_bytes()?;
+        atomic_write(&self.dir, "device-key", &secret, None)?;
+        self.register_device_key(&secret)
+    }
+
+    fn register_device_key(&mut self, secret: &[u8; 32]) -> Result<(), Error> {
+        let public = crypto_box::SecretKey::from_bytes(*secret)
+            .public_key()
+            .to_bytes();
+        let aad = device_key_aad(self.cat.device);
+        let sealed = seal(&self.keys.device_wrap, &aad, secret)?;
+        self.cat
+            .device_keys
+            .insert(self.cat.device, DeviceKey { public, sealed });
+        Ok(())
+    }
+
+    // any device's key, from the master key alone (what recovery relies on)
+    pub fn recover_device_key(&self, device: u64) -> Result<[u8; 32], Error> {
+        let k = self
+            .cat
+            .device_keys
+            .get(&device)
+            .ok_or_else(|| Error::NotFound(format!("device {device:x}")))?;
+        let plain = open(&self.keys.device_wrap, &device_key_aad(device), &k.sealed)?;
+        let secret: [u8; 32] = plain.try_into().map_err(|_| Error::Corrupt("device key"))?;
+        if crypto_box::SecretKey::from_bytes(secret)
+            .public_key()
+            .to_bytes()
+            != k.public
+        {
+            return Err(Error::Tampered("device key does not match its public half"));
+        }
+        Ok(secret)
+    }
+
+    // (id, name, retired, this device)
+    pub fn devices(&self) -> Vec<(u64, String, bool, bool)> {
+        self.cat
+            .devices
+            .iter()
+            .map(|(d, n)| {
+                (
+                    *d,
+                    n.clone(),
+                    self.cat.retired.contains(d),
+                    *d == self.cat.device,
+                )
+            })
+            .collect()
+    }
+
+    fn find_device(&self, name: &str) -> Result<u64, Error> {
+        let hits: Vec<u64> = self
+            .cat
+            .devices
+            .iter()
+            .filter(|(d, n)| n.as_str() == name || format!("{d:x}") == name)
+            .map(|(d, _)| *d)
+            .collect();
+        match hits.as_slice() {
+            [d] => Ok(*d),
+            [] => Err(Error::NotFound(format!("device {name}"))),
+            _ => Err(Error::Refused(format!(
+                "{name} names several devices: use its id"
+            ))),
+        }
+    }
+
+    // A device that is gone for good: cleanup stops waiting for it to sync,
+    // and its catalog is no longer taken in. What it saved and never synced is lost.
+    pub fn retire(&mut self, name: &str) -> Result<u64, Error> {
+        let d = self.find_device(name)?;
+        if d == self.cat.device {
+            return Err(Error::Refused("a device cannot retire itself".into()));
+        }
+        self.cat.retired.insert(d);
+        self.save()?;
+        Ok(d)
+    }
+
+    // The owner's other devices: approve a new one. The code the new device
+    // shows holds a one-time secret the box never sees. It finds the request
+    // (by a tag), proves the request's key is the new device's (a MAC), and
+    // authenticates the answer: the master key sealed to that key, bound to
+    // the device and the owner fingerprint.
+    pub fn approve(&mut self, code: &str) -> Result<(String, String), Error> {
+        let secret = parse_join_code(code)?;
+        let tag = join_key(&secret, JOIN_TAG);
+        for store in self.stores.values() {
+            for name in store.list("join/").unwrap_or_default() {
+                if name.ends_with(".answer") {
+                    continue;
+                }
+                let Ok(bytes) = store.get(&name) else {
+                    continue;
+                };
+                let Ok(req) = JoinRequest::decode(&bytes) else {
+                    continue;
+                };
+                if req.tag != tag[..16] {
+                    continue;
+                }
+                if !req.mac_ok(&secret) {
+                    return Err(Error::Tampered(
+                        "the join request was changed on its way: approve nothing, ask again",
+                    ));
+                }
+                let mut payload = self.keys.master().to_vec();
+                payload.extend_from_slice(&req.device.to_le_bytes());
+                let sealed = crypto_box::PublicKey::from_bytes(req.public)
+                    .seal(&mut crypto_box::aead::OsRng, &payload)
+                    .map_err(|_| Error::Crypto)?;
+                let fp = self.keys.fingerprint_bytes();
+                let mac = answer_mac(&secret, &req, &fp, &sealed);
+                let mut answer = mac.to_vec();
+                answer.extend_from_slice(&fp);
+                answer.extend_from_slice(&sealed);
+                store.put(&format!("join/{:016x}.answer", req.device), &answer)?;
+                self.cat.devices.insert(req.device, req.name.clone());
+                self.save()?;
+                return Ok((req.name, self.keys.fingerprint()));
+            }
+        }
+        Err(Error::NotFound("a join request for that code".into()))
+    }
+
+    pub fn keys(&self) -> &Keys {
+        &self.keys
+    }
+
+    pub fn now(&self) -> u64 {
+        self.clock.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        })
+    }
+
+    // The whole catalog written anew, and an empty log begun after it. Saves in
+    // between only append to the log (`commit_log`).
+    pub fn save(&mut self) -> Result<(), Error> {
+        self.pending.clear();
+        self.cat.snapshot += 1;
+        atomic_write(
+            &self.dir,
+            "catalog",
+            &self.cat.encode(false),
+            self.faults.as_deref(),
+        )?;
+        let head = log_header(self.cat.snapshot);
+        atomic_write(&self.dir, "log", &head, self.faults.as_deref())?;
+        self.log_len = head.len() as u64;
+        Ok(())
+    }
+
+    // One save's changes as one log record: written, flushed to disk, done.
+    // A crash part way leaves a record that fails its checksum on reopening.
+    fn commit_log(&mut self) -> Result<(), Error> {
+        let entries = std::mem::take(&mut self.pending);
+        if self.log_len == 0 || self.log_len > LOG_LIMIT {
+            return self.save();
+        }
+        let rec = log_record(&entries);
+        let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
+        step(self.faults.as_deref())?;
+        let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
+        let half = rec.len() / 2;
+        f.write_all(&rec[..half])?;
+        step(self.faults.as_deref())?;
+        f.write_all(&rec[half..])?;
+        step(self.faults.as_deref())?;
+        f.sync_all()?;
+        self.log_len += rec.len() as u64;
+        Ok(())
+    }
+
+    fn rebuild_parents(&mut self) {
+        self.parents = self
+            .cat
+            .index
+            .versions
+            .iter()
+            .filter_map(|v| v.parent)
+            .collect();
+    }
+
+    fn cache_path(&self, bundle: &Hash) -> PathBuf {
+        self.dir.join("cache").join(hex(bundle))
+    }
+
+    // Boxes
+
+    pub fn add_box(
+        &mut self,
+        path: &Path,
+        region: &str,
+        home: &str,
+        name: &str,
+    ) -> Result<u64, Error> {
+        let store = DirStore::create(path)?;
+        let path = fs::canonicalize(path)?.to_string_lossy().into_owned();
+        let place = hash64(&path);
+        self.register(place, &path, region, home, name, Arc::new(store));
+        self.save()?;
+        Ok(place)
+    }
+
+    // a box that is not a directory (tests and the simulation use memory)
+    pub fn attach(
+        &mut self,
+        place: u64,
+        region: &str,
+        home: &str,
+        name: &str,
+        store: Arc<dyn PieceStore>,
+    ) {
+        self.register(place, &format!("mem:{place}"), region, home, name, store);
+    }
+
+    fn register(
+        &mut self,
+        place: u64,
+        path: &str,
+        region: &str,
+        home: &str,
+        name: &str,
+        store: Arc<dyn PieceStore>,
+    ) {
+        if !self.cat.boxes.iter().any(|b| b.place == place) {
+            self.cat.boxes.push(BoxRec {
+                place,
+                path: path.to_string(),
+                region: region.to_string(),
+                home: home.to_string(),
+                name: name.to_string(),
+            });
+        }
+        self.stores.insert(place, store);
+    }
+
+    pub fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> {
+        self.stores.get(&place)
+    }
+
+    pub fn places(&self) -> Vec<Place> {
+        self.cat
+            .boxes
+            .par_iter()
+            .map(|b| {
+                let free = self.stores.get(&b.place).map(|s| s.free());
+                Place {
+                    id: b.place,
+                    region: hash64(&b.region),
+                    home: hash64(&format!("{}\n{}", b.region, b.home)),
+                    box_id: hash64(&format!("{}\n{}\n{}", b.region, b.home, b.name)),
+                    free: free.as_ref().map_or(0, |f| *f.as_ref().unwrap_or(&0)),
+                    up: matches!(free, Some(Ok(_))),
+                }
+            })
+            .collect()
+    }
+
+    // Saving
+
+    pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
+        let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(&self.keys, data, &cuts);
+        // pinned before the dedup check: cleanup cannot take a chunk this save reuses
+        self.pin(&ids);
+        let prepared = {
+            let known = |id: &Hash| self.has_chunk(id);
+            pipeline::prepare(&self.keys, data, &cuts, &ids, &known)?
+        };
+        let refs = self.append_chunks(prepared)?;
+        let v = self.commit(&path, refs, data.len() as u64, false);
+        self.unpin(&ids);
+        v
+    }
+
+    // a reader is taken in segments, so a file larger than memory can be saved
+    pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
+        let mut refs = Vec::new();
+        let mut size = 0u64;
+        let mut pinned = Vec::new();
+        let mut buf = vec![0u8; pipeline::SEGMENT];
+        loop {
+            let mut filled = 0;
+            while filled < buf.len() {
+                let n = reader.read(&mut buf[filled..])?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            if filled == 0 {
+                break;
+            }
+            let data = &buf[..filled];
+            let cuts = pipeline::cut(data);
+            let ids = pipeline::name_chunks(&self.keys, data, &cuts);
+            self.pin(&ids);
+            pinned.extend_from_slice(&ids);
+            let prepared = {
+                let known = |id: &Hash| self.has_chunk(id);
+                pipeline::prepare(&self.keys, data, &cuts, &ids, &known)?
+            };
+            refs.extend(self.append_chunks(prepared)?);
+            size += filled as u64;
+            if filled < buf.len() {
+                break;
+            }
+        }
+        let v = self.commit(&path, refs, size, false);
+        self.unpin(&pinned);
+        v
+    }
+
+    // Pins: chunks a save in progress uses. Cleanup treats them as used, so a
+    // chunk found by the dedup check cannot go before its version is saved.
+    pub fn pin(&mut self, ids: &[Hash]) {
+        let until = self.now() + PIN_FOR;
+        for id in ids {
+            self.cat.pins.insert(*id, until);
+        }
+    }
+
+    pub fn unpin(&mut self, ids: &[Hash]) {
+        for id in ids {
+            self.cat.pins.remove(id);
+        }
+    }
+
+    // a chunk counts as stored unless its bundle is marked for cleanup
+    fn has_chunk(&self, id: &Hash) -> bool {
+        match self.cat.chunks.get(id) {
+            Some(loc) => {
+                self.cat.bundles.contains_key(&loc.bundle)
+                    && !self.cat.condemned.contains_key(&loc.bundle)
+            }
+            None => false,
+        }
+    }
+
+    fn open_bundle(&mut self) -> Result<Hash, Error> {
+        if let Some(b) = self
+            .cat
+            .bundles
+            .values()
+            .find(|b| b.state == BundleState::Open)
+        {
+            return Ok(b.id);
+        }
+        let id: Hash = random_bytes()?;
+        self.cat.bundles.insert(
+            id,
+            BundleRec {
+                id,
+                len: 0,
+                state: BundleState::Open,
+                chunks: vec![],
+                stripe: None,
+                old: None,
+            },
+        );
+        Ok(id)
+    }
+
+    fn append_chunks(&mut self, prepared: Vec<pipeline::Prepared>) -> Result<Vec<ChunkRef>, Error> {
+        let mut refs = Vec::with_capacity(prepared.len());
+        let mut file: Option<(Hash, File)> = None;
+        let mut touched: Vec<File> = Vec::new();
+        let mut bundles_touched: Vec<Hash> = Vec::new();
+        for p in prepared {
+            refs.push(ChunkRef {
+                id: p.id,
+                len: p.len as u64,
+            });
+            let Some(sealed) = p.sealed else { continue };
+            if self.has_chunk(&p.id) {
+                continue;
+            }
+            let bundle = self.open_bundle()?;
+            if file.as_ref().map(|f| f.0) != Some(bundle) {
+                if let Some((_, f)) = file.take() {
+                    touched.push(f);
+                }
+                let f = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(self.cache_path(&bundle))?;
+                file = Some((bundle, f));
+            }
+            if let Some((_, f)) = file.as_mut() {
+                f.write_all(&sealed)?;
+            }
+            let rec = self
+                .cat
+                .bundles
+                .get_mut(&bundle)
+                .ok_or(Error::Corrupt("open bundle"))?;
+            self.cat.chunks.insert(
+                p.id,
+                ChunkLoc {
+                    bundle,
+                    offset: rec.len,
+                    sealed: sealed.len() as u32,
+                    plain: p.len as u32,
+                },
+            );
+            rec.len += sealed.len() as u64;
+            rec.chunks.push(ChunkRef {
+                id: p.id,
+                len: sealed.len() as u64,
+            });
+            if rec.len >= BUNDLE_TARGET {
+                rec.state = BundleState::Sealed;
+            }
+            if let Some(loc) = self.cat.chunks.get(&p.id) {
+                self.pending.push(Entry::Chunk(p.id, *loc));
+            }
+            if !bundles_touched.contains(&bundle) {
+                bundles_touched.push(bundle);
+            }
+        }
+        for b in bundles_touched {
+            if let Some(rec) = self.cat.bundles.get(&b) {
+                self.pending.push(Entry::Bundle(Box::new(rec.clone())));
+            }
+        }
+        if let Some((_, f)) = file {
+            touched.push(f);
+        }
+        for f in touched {
+            f.sync_all()?;
+        }
+        Ok(refs)
+    }
+
+    fn manifest_hash(&self, refs: &[ChunkRef]) -> Hash {
+        let mut w = Writer::default();
+        w.raw(b"manifest");
+        for r in refs {
+            w.raw(&r.id);
+            w.u64(r.len);
+        }
+        chunk_id(&self.keys.chunk_id, &w.buf)
+    }
+
+    fn path_range(&self, path: &str) -> std::ops::Range<usize> {
+        let v = &self.cat.index.versions;
+        let p = path.as_bytes();
+        let start = v.partition_point(|x| compare_bytes(&x.path, p) == Ordering::Less);
+        let end = v.partition_point(|x| compare_bytes(&x.path, p) != Ordering::Greater);
+        start..end
+    }
+
+    // the version holding the name at `path`, deleted ones last
+    fn head_of(&self, path: &str) -> Option<&Version> {
+        let mut best: Option<&Version> = None;
+        for v in &self.cat.index.versions[self.path_range(path)] {
+            if self.parents.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+                continue;
+            }
+            best = match best {
+                None => Some(v),
+                Some(b) => {
+                    let better = (!v.deleted, v.time, v.id.device, v.id.seq)
+                        > (!b.deleted, b.time, b.id.device, b.id.seq);
+                    Some(if better { v } else { b })
+                }
+            };
+        }
+        best
+    }
+
+    fn commit(
+        &mut self,
+        path: &str,
+        refs: Vec<ChunkRef>,
+        size: u64,
+        deleted: bool,
+    ) -> Result<VersionId, Error> {
+        let content = self.manifest_hash(&refs);
+        self.pending.push(Entry::Manifest(content, refs.clone()));
+        self.cat.manifests.insert(content, refs);
+        let parent = self.head_of(path).map(|v| v.id);
+        let id = self.cat.next_id();
+        let v = Version {
+            id,
+            path: path.as_bytes().to_vec(),
+            parent,
+            content,
+            size,
+            time: self.now(),
+            deleted,
+        };
+        self.pending.push(Entry::Version(v.clone()));
+        self.pending.push(Entry::Seq(self.cat.seq));
+        self.insert_version(v);
+        self.commit_log()?;
+        Ok(id)
+    }
+
+    // the core's insert, done in place: the same canonical order without a copy
+    fn insert_version(&mut self, v: Version) {
+        let vs = &mut self.cat.index.versions;
+        let at = vs.partition_point(|x| compare_version(x, &v) == Ordering::Less);
+        if vs.get(at).is_some_and(|x| *x == v) {
+            return;
+        }
+        if let Some(p) = v.parent {
+            self.parents.insert(p);
+        }
+        vs.insert(at, v);
+    }
+
+    pub fn delete(&mut self, name: &str) -> Result<(), Error> {
+        let v = self.resolve(name)?.clone();
+        let refs = vec![];
+        let content = self.manifest_hash(&refs);
+        self.pending.push(Entry::Manifest(content, refs.clone()));
+        self.cat.manifests.insert(content, refs);
+        let id = self.cat.next_id();
+        let gone = Version {
+            id,
+            path: v.path.clone(),
+            parent: Some(v.id),
+            content,
+            size: 0,
+            time: self.now(),
+            deleted: true,
+        };
+        self.pending.push(Entry::Version(gone.clone()));
+        self.pending.push(Entry::Seq(self.cat.seq));
+        self.insert_version(gone);
+        self.commit_log()
+    }
+
+    pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
+        let old = self
+            .cat
+            .index
+            .versions
+            .iter()
+            .find(|v| v.id == version && !contains_id(&self.cat.index.forgotten, &v.id))
+            .cloned()
+            .ok_or_else(|| {
+                Error::NotFound(format!("version {}:{}", version.device, version.seq))
+            })?;
+        let refs = self
+            .cat
+            .manifests
+            .get(&old.content)
+            .cloned()
+            .ok_or(Error::Corrupt("manifest"))?;
+        self.commit(&path, refs, old.size, false)
+    }
+
+    // Reading
+
+    pub fn list(&self) -> Vec<Listed> {
+        let idx = &self.cat.index;
+        listing(idx)
+            .into_iter()
+            .map(|e| {
+                let v = &idx.versions[e.at as usize];
+                let path = String::from_utf8_lossy(&v.path).into_owned();
+                let name = if e.conflict {
+                    let device = self
+                        .cat
+                        .devices
+                        .get(&v.id.device)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{:x}", v.id.device));
+                    String::from_utf8_lossy(&conflict_name(&v.path, device.as_bytes())).into_owned()
+                } else {
+                    path.clone()
+                };
+                Listed {
+                    name,
+                    path,
+                    version: v.id,
+                    size: v.size,
+                    time: v.time,
+                    conflict: e.conflict,
+                }
+            })
+            .collect()
+    }
+
+    // a listed name to its version: a path's current version, or a conflict copy
+    pub fn resolve(&self, name: &str) -> Result<&Version, Error> {
+        let path = clean_path(name)?;
+        if let Some(v) = self.head_of(&path) {
+            if !v.deleted {
+                return Ok(v);
+            }
+        }
+        for l in self.list() {
+            if l.name == path {
+                if let Some(v) = self.cat.index.versions.iter().find(|v| v.id == l.version) {
+                    return Ok(v);
+                }
+            }
+        }
+        Err(Error::NotFound(name.to_string()))
+    }
+
+    pub fn get(&self, name: &str) -> Result<Vec<u8>, Error> {
+        let v = self.resolve(name)?;
+        self.read_version(v)
+    }
+
+    pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
+        let refs = self
+            .cat
+            .manifests
+            .get(&v.content)
+            .ok_or(Error::Corrupt("manifest"))?;
+        let total: u64 = refs.iter().map(|r| r.len).sum();
+        if total != v.size {
+            return Err(Error::Corrupt("file size does not match its record"));
+        }
+        // each chunk decrypted straight into its own part of the file
+        let mut out = vec![0u8; total as usize];
+        let mut slots: Vec<&mut [u8]> = Vec::with_capacity(refs.len());
+        let mut rest: &mut [u8] = &mut out;
+        for r in refs {
+            let (slot, tail) = rest.split_at_mut(r.len as usize);
+            slots.push(slot);
+            rest = tail;
+        }
+        slots
+            .into_par_iter()
+            .zip(refs.par_iter())
+            .try_for_each(|(slot, r)| self.read_chunk_into(r, slot))?;
+        Ok(out)
+    }
+
+    // a chunk into `out` (its exact length): from the device's cache with no
+    // copy, else through read_chunk
+    pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
+        let loc = self
+            .cat
+            .chunks
+            .get(&r.id)
+            .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
+        if out.len() as u64 != r.len || loc.sealed as u64 != r.len + crypto::OVERHEAD as u64 {
+            return Err(Error::Tampered("chunk length"));
+        }
+        #[cfg(unix)]
+        if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
+            use std::os::unix::fs::FileExt;
+            if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
+                let mut nonce = [0u8; crypto::NONCE];
+                let mut tag = [0u8; crypto::TAG];
+                f.read_exact_at(&mut nonce, loc.offset)?;
+                f.read_exact_at(out, loc.offset + crypto::NONCE as u64)?;
+                f.read_exact_at(&mut tag, loc.offset + crypto::NONCE as u64 + r.len)?;
+                return crypto::open_in_place(&self.keys.data, &r.id, &nonce, out, &tag);
+            }
+        }
+        out.copy_from_slice(&self.read_chunk(r)?);
+        Ok(())
+    }
+
+    pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
+        self.cat
+            .manifests
+            .get(&v.content)
+            .map(|m| m.as_slice())
+            .ok_or(Error::Corrupt("manifest"))
+    }
+
+    pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error> {
+        let loc = self
+            .cat
+            .chunks
+            .get(&r.id)
+            .ok_or_else(|| Error::NotUploaded(hex(&r.id)[..12].to_string()))?;
+        let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+        let plain = open(&self.keys.data, &r.id, &sealed)?;
+        if plain.len() as u64 != r.len {
+            return Err(Error::Tampered("chunk length"));
+        }
+        Ok(plain)
+    }
+
+    fn read_sealed(&self, bundle: &Hash, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let rec = self
+            .cat
+            .bundles
+            .get(bundle)
+            .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
+        let cache = self.cache_path(bundle);
+        if let Ok(mut f) = File::open(&cache) {
+            if f.metadata()?.len() >= offset + len {
+                f.seek(SeekFrom::Start(offset))?;
+                let mut out = vec![0u8; len as usize];
+                f.read_exact(&mut out)?;
+                return Ok(out);
+            }
+        }
+        let stripe = rec
+            .stripe
+            .as_ref()
+            .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
+        if let Ok(b) = self.fetch_range(stripe, offset, len) {
+            return Ok(b);
+        }
+        // a data piece is missing or bad: rebuild the bundle from any k and keep it
+        let stripe = self.freshest_stripe(stripe);
+        let whole = self.fetch_bundle(&stripe)?;
+        let _ = atomic_write(&self.dir, &format!("cache/{}", hex(bundle)), &whole, None);
+        let end = (offset + len) as usize;
+        whole
+            .get(offset as usize..end)
+            .map(|s| s.to_vec())
+            .ok_or(Error::Corrupt("chunk beyond its bundle"))
+    }
+
+    // The stripe as all reachable boxes describe it. Only the owner-signed part
+    // is trusted; the holder lists are hints from boxes, so they are joined,
+    // never taken from whoever claims the highest revision.
+    pub fn freshest_stripe(&self, known: &Stripe) -> Stripe {
+        let mut best = known.clone();
+        let name = stripe_name(&known.bundle, known.k, known.m);
+        for s in self.stores.values() {
+            let Ok(bytes) = s.get(&name) else { continue };
+            let Ok(st) = Stripe::decode(&bytes) else {
+                continue;
+            };
+            let same = (st.bundle, st.k, st.m) == (known.bundle, known.k, known.m)
+                && st.fingerprints == known.fingerprints
+                && st.piece_len == known.piece_len
+                && st.len == known.len;
+            if !same || !st.valid(&self.keys.owner()) {
+                continue;
+            }
+            for &h in &st.holders {
+                if h.piece < st.n() as u64 && !best.holders.contains(&h) {
+                    best.holders.push(h);
+                }
+            }
+            best.rev = best.rev.max(st.rev);
+        }
+        best
+    }
+
+    fn holders_of(&self, stripe: &Stripe, piece: u32) -> Vec<Holder> {
+        let mut hs: Vec<Holder> = stripe
+            .holders
+            .iter()
+            .filter(|h| h.piece == piece as u64)
+            .copied()
+            .collect();
+        hs.sort_by_key(|h| (self.ranker.distance(h.place), std::cmp::Reverse(h.gen)));
+        hs
+    }
+
+    fn header(
+        &self,
+        store: &dyn PieceStore,
+        name: &str,
+        stripe: &Stripe,
+        piece: u32,
+    ) -> Result<Arc<Header>, Error> {
+        let fp = stripe
+            .fingerprints
+            .get(piece as usize)
+            .ok_or(Error::Corrupt("piece index"))?;
+        if let Some(h) = self
+            .headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(fp)
+        {
+            return Ok(h.clone());
+        }
+        let size = piece::header_size_for(stripe.piece_len);
+        let bytes = store.get_range(name, 0, size as u64)?;
+        let h = piece::parse_header(&bytes, fp)?;
+        if h.len != stripe.piece_len || h.index != piece || h.bundle != stripe.bundle {
+            return Err(Error::Tampered("piece header names another piece"));
+        }
+        let h = Arc::new(h);
+        self.headers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(*fp, h.clone());
+        Ok(h)
+    }
+
+    // part of one piece's data, checked block by block
+    fn read_piece_range(
+        &self,
+        stripe: &Stripe,
+        piece: u32,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let mut last = Error::NotEnoughPieces { have: 0, need: 1 };
+        for h in self.holders_of(stripe, piece) {
+            let Some(store) = self.stores.get(&h.place) else {
+                continue;
+            };
+            let name = piece_name(&stripe.bundle, stripe.k, stripe.m, piece);
+            let attempt = (|| {
+                let head = self.header(store.as_ref(), &name, stripe, piece)?;
+                let (first, start, span) = piece::block_span(&head, offset, len);
+                let bytes = store.get_range(&name, head.size() as u64 + start, span)?;
+                if bytes.len() as u64 != span {
+                    return Err(Error::Tampered("piece shorter than its header says"));
+                }
+                piece::check_blocks(&head, first, &bytes)?;
+                let from = (offset - start) as usize;
+                Ok(bytes[from..from + len as usize].to_vec())
+            })();
+            match attempt {
+                Ok(b) => return Ok(b),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    // A byte range of a bundle straight from its data pieces: the code is
+    // systematic, so the data pieces are the bundle itself, and a read touches
+    // only the pieces and blocks it needs.
+    pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        let plen = stripe.piece_len;
+        let mut parts = Vec::new();
+        let mut pos = offset;
+        let end = offset + len;
+        while pos < end {
+            let piece = (pos / plen) as u32;
+            let within = pos % plen;
+            let take = (end - pos).min(plen - within);
+            parts.push((piece, within, take));
+            pos += take;
+        }
+        let read: Vec<Vec<u8>> = parts
+            .par_iter()
+            .map(|&(p, o, l)| self.read_piece_range(stripe, p, o, l))
+            .collect::<Result<_, _>>()?;
+        Ok(read.concat())
+    }
+
+    fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
+        let fp = stripe.fingerprints.get(piece as usize)?;
+        for h in self.holders_of(stripe, piece) {
+            let Some(store) = self.stores.get(&h.place) else {
+                continue;
+            };
+            if let Ok(file) = store.get(&piece_name(&stripe.bundle, stripe.k, stripe.m, piece)) {
+                if let Ok((head, data)) = piece::verify(&file, fp) {
+                    if head.len == stripe.piece_len {
+                        return Some(data.to_vec());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    // the whole bundle from any k good pieces, data pieces tried first
+    // how far the nearest holder of each piece is, for the core's pick
+    fn piece_distances(&self, stripe: &Stripe) -> Vec<u64> {
+        (0..stripe.n())
+            .map(|i| {
+                stripe
+                    .holders
+                    .iter()
+                    .filter(|h| h.piece == i as u64 && self.stores.contains_key(&h.place))
+                    .map(|h| self.ranker.distance(h.place))
+                    .min()
+                    .unwrap_or(u64::MAX)
+            })
+            .collect()
+    }
+
+    // the whole bundle from any k good pieces, the nearest first
+    pub fn fetch_bundle(&self, stripe: &Stripe) -> Result<Vec<u8>, Error> {
+        let (k, m) = (stripe.k as usize, stripe.m as usize);
+        let distance = self.piece_distances(stripe);
+        let first = nearest(&distance, k as u64);
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; k + m];
+        let got: Vec<(u64, Option<Vec<u8>>)> = first
+            .par_iter()
+            .map(|&i| (i, self.fetch_piece(stripe, i as u32)))
+            .collect();
+        for (i, p) in got {
+            pieces[i as usize] = p;
+        }
+        // any that failed: the rest, nearest first
+        for i in by_distance(&distance) {
+            if pieces.iter().flatten().count() >= k {
+                break;
+            }
+            if pieces[i as usize].is_none() && !first.contains(&i) {
+                pieces[i as usize] = self.fetch_piece(stripe, i as u32);
+            }
+        }
+        let all = erasure::restore(&pieces, k, m, stripe.piece_len as usize)?;
+        Ok(erasure::join(&all, k, stripe.len as usize))
+    }
+
+    pub fn reader(&self, name: &str) -> Result<crate::reader::FileReader<'_>, Error> {
+        let v = self.resolve(name)?;
+        crate::reader::FileReader::new(self, v)
+    }
+
+    // History
+
+    pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
+        let path = clean_path(name)?;
+        let mut out: Vec<HistoryEntry> = self.cat.index.versions[self.path_range(&path)]
+            .iter()
+            .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
+            .map(|v| HistoryEntry {
+                version: v.id,
+                time: v.time,
+                size: v.size,
+                deleted: v.deleted,
+                device: self
+                    .cat
+                    .devices
+                    .get(&v.id.device)
+                    .cloned()
+                    .unwrap_or_default(),
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            (b.time, b.version.device, b.version.seq).cmp(&(
+                a.time,
+                a.version.device,
+                a.version.seq,
+            ))
+        });
+        if out.is_empty() {
+            return Err(Error::NotFound(name.to_string()));
+        }
+        Ok(out)
+    }
+
+    pub fn set_keep(&mut self, folder: &str, policy: Policy) -> Result<(), Error> {
+        let folder = if folder.trim_matches('/').is_empty() {
+            String::new()
+        } else {
+            clean_path(folder)?
+        };
+        let s = Setting {
+            folder,
+            value: policy,
+            time: self.now(),
+            device: self.cat.device,
+        };
+        self.cat.keep.retain(|x| x.folder != s.folder);
+        self.cat.keep.push(s);
+        self.save()
+    }
+
+    fn policy_for(&self, path: &[u8], largest: u64) -> Policy {
+        let mut best: Option<&Setting<Policy>> = None;
+        for s in &self.cat.keep {
+            if in_folder(s.folder.as_bytes(), path)
+                && best.is_none_or(|b| s.folder.len() > b.folder.len())
+            {
+                best = Some(s);
+            }
+        }
+        match best {
+            Some(s) => s.value,
+            None if largest >= LARGE_FILE => DEFAULT_THIN,
+            None => Policy::Forever,
+        }
+    }
+
+    // forgets the versions the history rules no longer keep; returns how many
+    pub fn thin_history(&mut self) -> Result<usize, Error> {
+        let now = self.now();
+        let vs = &self.cat.index.versions;
+        let mut gone = Vec::new();
+        let mut start = 0;
+        while start < vs.len() {
+            let mut end = start + 1;
+            while end < vs.len() && vs[end].path == vs[start].path {
+                end += 1;
+            }
+            let live: Vec<&Version> = vs[start..end]
+                .iter()
+                .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
+                .collect();
+            let largest = live.iter().map(|v| v.size).max().unwrap_or(0);
+            let policy = self.policy_for(&vs[start].path, largest);
+            let times: Vec<u64> = live.iter().map(|v| v.time).collect();
+            let heads: Vec<bool> = live.iter().map(|v| !self.parents.contains(&v.id)).collect();
+            let keep = thin(&times, &heads, now, &policy);
+            for (v, k) in live.iter().zip(keep) {
+                if !k {
+                    gone.push(v.id);
+                }
+            }
+            start = end;
+        }
+        let n = gone.len();
+        if n > 0 {
+            self.cat.index = forget(&self.cat.index, &gone);
+            self.save()?;
+        }
+        Ok(n)
+    }
+
+    // deleting for good, which needs the path typed again
+    pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error> {
+        let path = clean_path(name)?;
+        if clean_path(confirm).ok().as_deref() != Some(path.as_str()) {
+            return Err(Error::Refused(
+                "purging needs the path typed again to confirm".into(),
+            ));
+        }
+        let ids: Vec<VersionId> = self.cat.index.versions[self.path_range(&path)]
+            .iter()
+            .map(|v| v.id)
+            .collect();
+        if ids.is_empty() {
+            return Err(Error::NotFound(name.to_string()));
+        }
+        self.cat.index = forget(&self.cat.index, &ids);
+        self.save()?;
+        Ok(ids.len())
+    }
+
+    // Ratios and uploading
+
+    // bytes per second repair may move from this device's boxes; 0 for no limit
+    pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error> {
+        self.cat.repair_rate = rate;
+        self.throttle = Arc::new(repair::Throttle::new(rate));
+        self.save()
+    }
+
+    pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
+        if !valid_ratio(k, m) {
+            return Err(Error::BadRatio);
+        }
+        let folder = if folder.trim_matches('/').is_empty() {
+            String::new()
+        } else {
+            clean_path(folder)?
+        };
+        let s = Setting {
+            folder,
+            value: (k, m),
+            time: self.now(),
+            device: self.cat.device,
+        };
+        self.cat.ratios.retain(|x| x.folder != s.folder);
+        self.cat.ratios.push(s);
+        self.save()
+    }
+
+    // each bundle's ratio: the strongest any kept version using it asks for
+    pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)> {
+        let rules = self.cat.rules();
+        let mut out: HashMap<Hash, (u64, u64)> = HashMap::new();
+        let mut by_bundle_default = |b: Hash, r: (u64, u64)| {
+            let e = out.entry(b).or_insert(r);
+            *e = stronger(*e, r);
+        };
+        for v in &self.cat.index.versions {
+            if contains_id(&self.cat.index.forgotten, &v.id) {
+                continue;
+            }
+            let r = ratio_for(&rules, &v.path);
+            if let Some(refs) = self.cat.manifests.get(&v.content) {
+                for c in refs {
+                    if let Some(loc) = self.cat.chunks.get(&c.id) {
+                        by_bundle_default(loc.bundle, r);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    // The ratio a bundle of `len` bytes can have now: its target, or less when
+    // there are fewer disks with room than pieces (one piece per disk, ever).
+    pub fn effective_for(
+        &self,
+        places: &[Place],
+        target: (u64, u64),
+        len: u64,
+    ) -> Option<(u64, u64)> {
+        let mut disks = places.iter().filter(|p| p.up).count() as u64;
+        loop {
+            let (k, m) = effective_ratio(target.0, target.1, disks)?;
+            let plen = ratio::piece_len(len, k)?;
+            let size = piece::header_size_for(plen) as u64 + plen;
+            let roomy = roomy_disks(places, size);
+            if roomy >= k + m {
+                return Some((k, m));
+            }
+            if roomy >= disks {
+                return None;
+            }
+            disks = roomy;
+        }
+    }
+
+    pub fn flush(&mut self) -> Result<FlushReport, Error> {
+        let mut report = FlushReport::default();
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+            }
+        }
+        let wanted = self.wanted_ratios();
+        let default = ratio_for(&self.cat.rules(), b"");
+        let places = self.places();
+        let sealed: Vec<Hash> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Sealed)
+            .map(|b| b.id)
+            .collect();
+        for id in sealed {
+            let target = wanted.get(&id).copied().unwrap_or(default);
+            let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
+            let eff = self
+                .effective_for(&places, target, len)
+                .ok_or(Error::NoRoom {
+                    pieces: target.0 + target.1,
+                })?;
+            if eff != target {
+                report.warnings.push(shortfall(eff, target));
+            }
+            let warning = self.upload(&id, eff)?;
+            report.warnings.extend(warning);
+            report.uploaded += 1;
+            self.save()?;
+        }
+        let stored: Vec<Hash> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored)
+            .map(|b| b.id)
+            .collect();
+        for id in stored {
+            let Some(rec) = self.cat.bundles.get(&id) else {
+                continue;
+            };
+            let Some(cur) = rec.stripe.as_ref().map(|s| (s.k as u64, s.m as u64)) else {
+                continue;
+            };
+            if rec.old.is_some() {
+                self.migrate(&id, cur)?;
+                report.migrated += 1;
+                continue;
+            }
+            let target = wanted.get(&id).copied().unwrap_or(cur);
+            let Some(eff) = self.effective_for(&places, target, rec.len) else {
+                continue;
+            };
+            // A new target re-encodes; the same target only grows with the
+            // disks. A box that is away for a while never shrinks a stripe.
+            let on_path = (1..=target.0 + target.1)
+                .any(|d| effective_ratio(target.0, target.1, d) == Some(cur));
+            let grows = eff.0 + eff.1 > cur.0 + cur.1;
+            if eff != cur && (!on_path || grows) {
+                self.migrate(&id, eff)?;
+                report.migrated += 1;
+            }
+        }
+        if !self.cat.strays.is_empty() {
+            report.strays = self.clean_strays();
+            self.save()?;
+        }
+        Ok(report)
+    }
+
+    fn bundle_bytes(&self, rec: &BundleRec) -> Result<Vec<u8>, Error> {
+        if let Ok(b) = fs::read(self.cache_path(&rec.id)) {
+            if b.len() as u64 >= rec.len {
+                return Ok(b[..rec.len as usize].to_vec());
+            }
+        }
+        match &rec.stripe {
+            Some(s) => self.fetch_bundle(&self.freshest_stripe(s)),
+            None => Err(Error::Corrupt("bundle missing from the cache")),
+        }
+    }
+
+    // pieces made, signed, placed and written; the stripe record beside them
+    fn write_stripe(
+        &mut self,
+        rec: &BundleRec,
+        k: u64,
+        m: u64,
+        rev: u64,
+    ) -> Result<(Stripe, Vec<String>), Error> {
+        let bytes = self.bundle_bytes(rec)?;
+        let (plen, files) = pipeline::pieces(&rec.id, &bytes, k as usize, m as usize)?;
+        let mut st = Stripe {
+            bundle: rec.id,
+            k: k as u32,
+            m: m as u32,
+            piece_len: plen,
+            len: rec.len,
+            fingerprints: files.iter().map(|f| f.fingerprint).collect(),
+            roots: files.iter().map(|f| f.root).collect(),
+            owner: [0; 32],
+            signature: [0; 64],
+            rev,
+            holders: vec![],
+        };
+        st.sign(&self.keys);
+        let places = self.places();
+        let size = files.first().map_or(0, |f| f.file.len() as u64);
+        let chosen = choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
+        st.holders = chosen
+            .iter()
+            .enumerate()
+            .map(|(i, &place)| Holder {
+                piece: i as u64,
+                place,
+                gen: 0,
+            })
+            .collect();
+        // where this attempt writes, on disk before it writes: a retry that
+        // picks other places leaves these behind, and clean_strays finds them
+        for (i, &place) in chosen.iter().enumerate() {
+            self.cat.strays.push(Stray {
+                bundle: rec.id,
+                k: k as u32,
+                m: m as u32,
+                piece: i as u32,
+                place,
+            });
+        }
+        self.save()?;
+        files
+            .par_iter()
+            .zip(chosen.par_iter())
+            .enumerate()
+            .try_for_each(|(i, (f, place))| -> Result<(), Error> {
+                let file = &f.file;
+                let store = self
+                    .stores
+                    .get(place)
+                    .ok_or(Error::Corrupt("place without a store"))?;
+                store.put(&piece_name(&rec.id, k as u32, m as u32, i as u32), file)?;
+                Ok(())
+            })?;
+        self.put_stripe_records(&st)?;
+        // the pieces of this attempt are where they belong now
+        self.cat.strays.retain(|x| {
+            !(x.bundle == rec.id
+                && x.k == k as u32
+                && x.m == m as u32
+                && chosen.get(x.piece as usize) == Some(&x.place))
+        });
+        Ok((st.clone(), self.spread_warnings(&places, &chosen, m)))
+    }
+
+    // Deletes pieces earlier upload attempts left where no stripe record puts
+    // them; those on unreachable boxes wait for the next try. Returns how many went.
+    pub fn clean_strays(&mut self) -> usize {
+        let mut left = Vec::new();
+        let mut gone = 0;
+        for x in std::mem::take(&mut self.cat.strays) {
+            let Some(store) = self.stores.get(&x.place).cloned() else {
+                left.push(x);
+                continue;
+            };
+            if store.free().is_err() {
+                left.push(x);
+                continue;
+            }
+            // still listed (repair may have put a piece back there): it stays
+            let listed = self.cat.bundles.get(&x.bundle).is_some_and(|b| {
+                [&b.stripe, &b.old].into_iter().flatten().any(|st| {
+                    st.k == x.k
+                        && st.m == x.m
+                        && self
+                            .freshest_stripe(st)
+                            .holders
+                            .iter()
+                            .any(|h| h.piece == x.piece as u64 && h.place == x.place)
+                })
+            });
+            if !listed
+                && store
+                    .delete(&piece_name(&x.bundle, x.k, x.m, x.piece))
+                    .is_ok()
+            {
+                gone += 1;
+            } else if !listed {
+                left.push(x);
+            }
+        }
+        self.cat.strays = left;
+        gone
+    }
+
+    fn put_stripe_records(&self, st: &Stripe) -> Result<(), Error> {
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        let bytes = st.encode();
+        for p in places {
+            if let Some(s) = self.stores.get(&p) {
+                s.put(&stripe_name(&st.bundle, st.k, st.m), &bytes)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
+        let rec = self
+            .cat
+            .bundles
+            .get(id)
+            .cloned()
+            .ok_or(Error::Corrupt("bundle"))?;
+        let (st, warnings) = self.write_stripe(&rec, k, m, 1)?;
+        if let Some(r) = self.cat.bundles.get_mut(id) {
+            r.stripe = Some(st);
+            r.state = BundleState::Stored;
+        }
+        Ok(warnings)
+    }
+
+    fn drop_stripe(&self, st: &Stripe) {
+        for h in &st.holders {
+            if let Some(s) = self.stores.get(&h.place) {
+                let _ = s.delete(&piece_name(&st.bundle, st.k, st.m, h.piece as u32));
+                let _ = s.delete(&stripe_name(&st.bundle, st.k, st.m));
+            }
+        }
+    }
+
+    // A ratio change, step by step as the core's migration says: the new set
+    // written in full and recorded before any old piece goes.
+    fn migrate(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<(), Error> {
+        let rec = self
+            .cat
+            .bundles
+            .get(id)
+            .cloned()
+            .ok_or(Error::Corrupt("bundle"))?;
+        let Some(cur) = rec.stripe.clone() else {
+            return Ok(());
+        };
+        let (old, new) = match rec.old.clone() {
+            // a migration that stopped after the switch: only the dropping is left
+            Some(old) => (old, cur),
+            None => {
+                if (cur.k as u64, cur.m as u64) == (k, m) {
+                    return Ok(());
+                }
+                let mut mig =
+                    ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
+                let (new, _) = self.write_stripe(&rec, k, m, cur.rev + 1)?;
+                while let Step::WriteNew(i) = ratio::next_step(&mig) {
+                    mig = ratio::apply(&mig, Step::WriteNew(i));
+                }
+                debug_assert_eq!(ratio::current(&mig), (k, m));
+                if let Some(r) = self.cat.bundles.get_mut(id) {
+                    r.old = Some(cur.clone());
+                    r.stripe = Some(new.clone());
+                }
+                self.save()?;
+                (cur, new)
+            }
+        };
+        debug_assert!(new.k != old.k || new.m != old.m);
+        self.drop_stripe(&self.freshest_stripe(&old));
+        if let Some(r) = self.cat.bundles.get_mut(id) {
+            r.old = None;
+        }
+        self.save()
+    }
+
+    fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
+        let s = spread(places, chosen, m);
+        let mut w = Vec::new();
+        if m > 0 && s.box_failures == 0 {
+            w.push("losing a single box can lose files: add boxes".into());
+        } else if m > 0 && s.home_failures == 0 {
+            w.push("every piece is in one home: a fire or theft there loses files".into());
+        }
+        w
+    }
+
+    // Devices
+
+    pub fn sync(&mut self) -> Result<SyncReport, Error> {
+        let mut report = SyncReport::default();
+        if let Err(e) = self.flush() {
+            report.flush = Some(e.to_string());
+        }
+        let mine = format!("index/{:016x}", self.cat.device);
+        // Published before taking anything in: a device must be known to the
+        // others before it can reuse their chunks, or cleanup would not wait for it.
+        let first = seal(&self.keys.index, mine.as_bytes(), &self.cat.encode(true))?;
+        let mut reached = 0;
+        for s in self.stores.values() {
+            if s.put(&mine, &first).is_ok() {
+                reached += 1;
+            }
+        }
+        if reached == 0 {
+            return Ok(report);
+        }
+        let mut theirs: HashMap<u64, Catalog> = HashMap::new();
+        for s in self.stores.values() {
+            let Ok(names) = s.list("index/") else {
+                continue;
+            };
+            for name in names {
+                if name == mine {
+                    continue;
+                }
+                let Ok(sealed) = s.get(&name) else { continue };
+                let Ok(plain) = crypto::open(&self.keys.index, name.as_bytes(), &sealed) else {
+                    continue;
+                };
+                let Ok(c) = Catalog::decode(&plain) else {
+                    continue;
+                };
+                if theirs.get(&c.device).is_none_or(|old| old.seq < c.seq) {
+                    theirs.insert(c.device, c);
+                }
+            }
+        }
+        // a retired device's catalog is not taken in any more
+        for c in theirs.values() {
+            if !self.cat.retired.contains(&c.device) {
+                self.cat.absorb(c);
+            }
+        }
+        self.attach_known_boxes();
+        report.devices = theirs.len();
+        let me = self.cat.device;
+        self.cat.devices.insert(me, self.cat.device_name.clone());
+        for seen_by in self.cat.condemned.values_mut() {
+            seen_by.insert(me);
+        }
+        for (place, store) in &self.stores {
+            if store.free().is_ok() {
+                self.cat.seen.insert(*place, self.now());
+            }
+        }
+        self.rebuild_parents();
+        self.save()?;
+        report.published = self.publish()?;
+        Ok(report)
+    }
+
+    // this device's catalog, sealed, on every reachable box; how many took it
+    pub fn publish(&self) -> Result<usize, Error> {
+        let name = format!("index/{:016x}", self.cat.device);
+        let sealed = seal(&self.keys.index, name.as_bytes(), &self.cat.encode(true))?;
+        Ok(self
+            .stores
+            .values()
+            .filter(|s| s.put(&name, &sealed).is_ok())
+            .count())
+    }
+
+    // Cleanup
+
+    // Two rounds: a bundle nothing uses is first marked, and deleted only once
+    // every device has published a catalog that saw the mark, because a device
+    // stops reusing a marked bundle's chunks once it has seen the mark.
+    // chunks any kept version uses, and chunks pinned by saves in progress
+    fn live_chunks(&self) -> Vec<Hash> {
+        let mut live: Vec<Hash> = Vec::new();
+        for v in &self.cat.index.versions {
+            if contains_id(&self.cat.index.forgotten, &v.id) {
+                continue;
+            }
+            if let Some(refs) = self.cat.manifests.get(&v.content) {
+                live.extend(refs.iter().map(|r| r.id));
+            }
+        }
+        let now = self.now();
+        live.extend(
+            self.cat
+                .pins
+                .iter()
+                .filter(|(_, until)| **until > now)
+                .map(|(id, _)| *id),
+        );
+        live.sort_unstable();
+        live.dedup();
+        live
+    }
+
+    // A bundle's fate by the core's rule, counting only the live chunks that
+    // still live in it (a repacked chunk lives in its new bundle). Also the
+    // live chunks it holds.
+    fn fate_of(&self, b: &BundleRec, live: &[Hash]) -> (BundleFate, Vec<Hash>) {
+        let ids: Vec<Hash> = b.chunks.iter().map(|c| c.id).collect();
+        let sizes: Vec<u64> = b.chunks.iter().map(|c| c.len).collect();
+        let mut here: Vec<Hash> = ids
+            .iter()
+            .filter(|id| {
+                live.binary_search(id).is_ok()
+                    && self.cat.chunks.get(*id).is_some_and(|l| l.bundle == b.id)
+            })
+            .copied()
+            .collect();
+        here.sort_unstable();
+        here.dedup();
+        (bundle_fate(&ids, &sizes, &here), here)
+    }
+
+    // a sealed chunk copied as it is into the open bundle: its new home
+    fn move_chunk(&mut self, id: &Hash, sealed: &[u8], plain: u32) -> Result<(), Error> {
+        let bundle = self.open_bundle()?;
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.cache_path(&bundle))?;
+        f.write_all(sealed)?;
+        f.sync_all()?;
+        let rec = self
+            .cat
+            .bundles
+            .get_mut(&bundle)
+            .ok_or(Error::Corrupt("open bundle"))?;
+        self.cat.chunks.insert(
+            *id,
+            ChunkLoc {
+                bundle,
+                offset: rec.len,
+                sealed: sealed.len() as u32,
+                plain,
+            },
+        );
+        rec.len += sealed.len() as u64;
+        rec.chunks.push(ChunkRef {
+            id: *id,
+            len: sealed.len() as u64,
+        });
+        if rec.len >= BUNDLE_TARGET {
+            rec.state = BundleState::Sealed;
+        }
+        Ok(())
+    }
+
+    // Two rounds: a bundle nothing uses is first marked, and deleted only once
+    // every device that is not retired has published a catalog that saw the
+    // mark, because a device stops reusing a marked bundle's chunks once it has
+    // seen the mark. A bundle mostly unused is repacked first: its live chunks,
+    // pinned like a save's, are copied into a new bundle and uploaded, and then
+    // the old one is unused.
+    pub fn gc(&mut self) -> Result<GcReport, Error> {
+        // the newest catalog of every device that could still be using a bundle
+        self.sync()?;
+        let mut report = GcReport::default();
+        let live = self.live_chunks();
+        let repack: Vec<(BundleRec, Vec<Hash>)> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
+            .filter_map(|b| match self.fate_of(b, &live) {
+                (BundleFate::Repack, here) => Some((b.clone(), here)),
+                _ => None,
+            })
+            .collect();
+        if !repack.is_empty() {
+            let mut moved = Vec::new();
+            for (b, here) in &repack {
+                self.pin(here);
+                for id in here {
+                    let Some(loc) = self.cat.chunks.get(id).copied() else {
+                        continue;
+                    };
+                    let sealed = self.read_sealed(&b.id, loc.offset, loc.sealed as u64)?;
+                    self.move_chunk(id, &sealed, loc.plain)?;
+                    moved.push(*id);
+                }
+                report.repacked += 1;
+            }
+            // on the boxes before the old bundles can go; a failure stops here
+            self.flush()?;
+            self.unpin(&moved);
+        }
+        let live = self.live_chunks();
+        // every device that could still reuse a chunk, retired ones aside
+        let devices: BTreeSet<u64> = self
+            .cat
+            .devices
+            .keys()
+            .copied()
+            .chain([self.cat.device])
+            .filter(|d| !self.cat.retired.contains(d))
+            .collect();
+        let me = self.cat.device;
+        let stored: Vec<BundleRec> = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored)
+            .cloned()
+            .collect();
+        for b in stored {
+            match self.fate_of(&b, &live).0 {
+                BundleFate::Delete => {
+                    let seen = self.cat.condemned.entry(b.id).or_default();
+                    if seen.is_empty() {
+                        report.condemned += 1;
+                    }
+                    seen.insert(me);
+                    if devices.is_subset(seen) {
+                        for st in [&b.stripe, &b.old].into_iter().flatten() {
+                            self.drop_stripe(&self.freshest_stripe(st));
+                        }
+                        self.cat.bundles.remove(&b.id);
+                        self.cat.condemned.remove(&b.id);
+                        self.cat.gone.insert(b.id);
+                        self.cat.chunks.retain(|_, l| l.bundle != b.id);
+                        let _ = fs::remove_file(self.cache_path(&b.id));
+                        report.deleted += 1;
+                    } else {
+                        report.waiting_for_devices += 1;
+                    }
+                }
+                BundleFate::Repack => report.worth_repacking += 1,
+                BundleFate::Keep => {}
+            }
+        }
+        report.strays = self.clean_strays();
+        self.save()?;
+        // the marks made here reach the other devices at their next sync
+        self.publish()?;
+        Ok(report)
+    }
+
+    // Repair and status
+
+    pub fn history_use(&self) -> HistoryUse {
+        let idx = &self.cat.index;
+        let listed: BTreeSet<VersionId> = listing(idx)
+            .iter()
+            .map(|e| idx.versions[e.at as usize].id)
+            .collect();
+        let mut current: HashMap<Hash, u64> = HashMap::new();
+        let mut old: HashMap<Hash, u64> = HashMap::new();
+        let mut old_versions = 0;
+        for v in &idx.versions {
+            if contains_id(&idx.forgotten, &v.id) {
+                continue;
+            }
+            let into = if listed.contains(&v.id) {
+                &mut current
+            } else {
+                old_versions += 1;
+                &mut old
+            };
+            if let Some(refs) = self.cat.manifests.get(&v.content) {
+                for r in refs {
+                    into.insert(r.id, r.len);
+                }
+            }
+        }
+        HistoryUse {
+            current_bytes: current.values().sum(),
+            history_bytes: old
+                .iter()
+                .filter(|(id, _)| !current.contains_key(*id))
+                .map(|(_, l)| l)
+                .sum(),
+            old_versions,
+        }
+    }
+
+    pub fn history_alert(h: &HistoryUse, min_bytes: u64, percent: u64) -> Option<String> {
+        let total = h.current_bytes.saturating_add(h.history_bytes);
+        let share = if total == 0 {
+            0
+        } else {
+            (h.history_bytes as u128 * 100 / total as u128) as u64
+        };
+        if h.history_bytes >= min_bytes && share >= percent {
+            Some(format!(
+                "HISTORY TAKES A LOT OF ROOM: {} old version(s) use {} bytes, {share}% of everything; thin history or purge what is not needed",
+                h.old_versions, h.history_bytes
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub fn fleet(&self) -> Fleet {
+        let places = self.places();
+        let stores = places
+            .iter()
+            .map(|p| self.stores.get(&p.id).cloned())
+            .collect();
+        Fleet { places, stores }
+    }
+
+    // Runs every reachable box's own repair round (in the fleet each box does
+    // this alone, with no keys), then takes in the stripe records they left.
+    pub fn repair(&mut self, assume_lost: bool) -> Result<repair::Report, Error> {
+        let now = self.now();
+        let fleet = self.fleet();
+        for p in &fleet.places {
+            if p.up {
+                self.cat.seen.insert(p.id, now);
+            }
+        }
+        let seen = self.cat.seen.clone();
+        let silence = |place: u64| -> u64 {
+            if assume_lost {
+                return commonty_storage_core::repair::LOST;
+            }
+            match seen.get(&place) {
+                Some(t) => now.saturating_sub(*t),
+                None => commonty_storage_core::repair::LOST,
+            }
+        };
+        let owner = self.keys.owner();
+        let mut total = repair::Report::default();
+        // rounds until quiet: a returning box learns in one round what it missed,
+        // and drops its stale copies in the next
+        for _ in 0..4 {
+            let mut round = repair::Report::default();
+            for i in 0..fleet.places.len() {
+                if fleet.places[i].up {
+                    round.add(&repair::run_box(
+                        &fleet,
+                        i,
+                        &owner,
+                        &silence,
+                        &repair::Helpers {
+                            arbiter: self.arbiter.as_ref(),
+                            throttle: self.throttle.as_ref(),
+                            now,
+                        },
+                    ));
+                }
+            }
+            let changed = round.changed();
+            if total.stripes == 0 {
+                total = round;
+            } else {
+                total.rebuilt += round.rebuilt;
+                total.removed += round.removed;
+                total.bad_pieces += round.bad_pieces;
+                total.records_sent += round.records_sent;
+                total.lease_refused += round.lease_refused;
+                total.throttled = round.throttled;
+                total.waiting = round.waiting;
+                total.stuck = round.stuck;
+                total.no_room = round.no_room;
+            }
+            if !changed {
+                break;
+            }
+        }
+        // a rebuild no box asked for this time is done or no longer due
+        self.throttle.forget_unasked(now);
+        self.refresh_stripes();
+        self.save()?;
+        Ok(total)
+    }
+
+    // the catalog's stripe records brought up to date from the boxes
+    pub fn refresh_stripes(&mut self) {
+        let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
+        for id in ids {
+            let Some(st) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
+                continue;
+            };
+            let fresh = self.freshest_stripe(&st);
+            if fresh.rev > st.rev || fresh.holders != st.holders {
+                if let Some(b) = self.cat.bundles.get_mut(&id) {
+                    b.stripe = Some(fresh);
+                }
+            }
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        let places = self.places();
+        let boxes: Vec<BoxStatus> = self
+            .cat
+            .boxes
+            .iter()
+            .zip(&places)
+            .map(|(b, p)| BoxStatus {
+                rec: b.clone(),
+                up: p.up,
+                free: p.free,
+            })
+            .collect();
+        let mut worst: Option<Spread> = None;
+        let mut stored = 0;
+        let mut pending = 0;
+        for b in self.cat.bundles.values() {
+            match (&b.state, &b.stripe) {
+                (BundleState::Stored, Some(st)) => {
+                    stored += 1;
+                    let chosen: Vec<u64> = (0..st.n() as u64)
+                        .map(|i| {
+                            st.holders
+                                .iter()
+                                .filter(|h| h.piece == i)
+                                .map(|h| h.place)
+                                .next()
+                                .unwrap_or(u64::MAX)
+                        })
+                        .collect();
+                    let s = spread(&places, &chosen, st.m as u64);
+                    worst = Some(match worst {
+                        None => s,
+                        Some(w) => Spread {
+                            pieces: w.pieces.max(s.pieces),
+                            regions: w.regions.min(s.regions),
+                            homes: w.homes.min(s.homes),
+                            boxes: w.boxes.min(s.boxes),
+                            disks: w.disks.min(s.disks),
+                            region_failures: w.region_failures.min(s.region_failures),
+                            home_failures: w.home_failures.min(s.home_failures),
+                            box_failures: w.box_failures.min(s.box_failures),
+                            disk_failures: w.disk_failures.min(s.disk_failures),
+                        },
+                    });
+                }
+                (BundleState::Stored, None) => {}
+                _ if b.len > 0 => pending += 1,
+                _ => {}
+            }
+        }
+        let mut warnings = Vec::new();
+        let (k, m) = ratio_for(&self.cat.rules(), b"");
+        let disks = up_disks(&places);
+        let nboxes = up_boxes(&places);
+        if self.cat.boxes.is_empty() {
+            warnings.push("NO BOXES: files are only on this device".to_string());
+        } else {
+            if nboxes <= 1 {
+                warnings.push(format!(
+                    "ONE BOX: the {k}+{m} ratio only protects against a disk failing; losing the box loses everything"
+                ));
+            }
+            if disks < k + m {
+                warnings.push(format!(
+                    "FEWER DISKS THAN PIECES: {} ({disks} disk(s), {} region(s) for {} pieces)",
+                    shortfall(effective_ratio(k, m, disks).unwrap_or((0, 0)), (k, m)),
+                    up_regions(&places),
+                    k + m
+                ));
+            }
+            let down = places.iter().filter(|p| !p.up).count();
+            if down > 0 {
+                warnings.push(format!("{down} box(es) cannot be reached"));
+            }
+        }
+        if let Some(w) = &worst {
+            if w.box_failures == 0 && m > 0 {
+                warnings.push("some files do not survive losing one box".into());
+            }
+        }
+        if pending > 0 {
+            warnings.push(format!(
+                "{pending} bundle(s) saved here but not uploaded yet"
+            ));
+        }
+        // target against effective ratio, per target, with the folders asking for it
+        let wanted = self.wanted_ratios();
+        let mut ratios: Vec<RatioLine> = Vec::new();
+        for b in self.cat.bundles.values() {
+            let Some(st) = &b.stripe else { continue };
+            let target = wanted.get(&b.id).copied().unwrap_or((k, m));
+            let eff = (st.k as u64, st.m as u64);
+            let line = match ratios.iter_mut().position(|l| l.target == target) {
+                Some(i) => &mut ratios[i],
+                None => {
+                    let mut folders: Vec<String> = self
+                        .cat
+                        .ratios
+                        .iter()
+                        .filter(|r| r.value == target)
+                        .map(|r| {
+                            if r.folder.is_empty() {
+                                "/".to_string()
+                            } else {
+                                r.folder.clone()
+                            }
+                        })
+                        .collect();
+                    if target == (k, m) && !folders.contains(&"/".to_string()) {
+                        folders.insert(0, "/".to_string());
+                    }
+                    ratios.push(RatioLine {
+                        folders,
+                        target,
+                        effective: vec![],
+                    });
+                    let at = ratios.len() - 1;
+                    &mut ratios[at]
+                }
+            };
+            match line.effective.iter_mut().find(|e| e.0 == eff) {
+                Some(e) => e.1 += 1,
+                None => line.effective.push((eff, 1)),
+            }
+            if eff != target {
+                let w = shortfall(eff, target);
+                if !warnings.iter().any(|x| x.contains(&w)) {
+                    warnings.push(w);
+                }
+            }
+        }
+        ratios.sort_by_key(|r| r.target);
+        let history = self.history_use();
+        if let Some(w) = Client::history_alert(&history, HISTORY_ALERT_BYTES, HISTORY_ALERT_PERCENT)
+        {
+            warnings.push(w);
+        }
+        Status {
+            history,
+            ratios,
+            boxes,
+            files: listing(&self.cat.index).len(),
+            stored_bundles: stored,
+            pending_bundles: pending,
+            worst,
+            warnings,
+        }
+    }
+}
+
+// How far a box is: lower is nearer. The network layer will feed this with
+// measured latency; until then every box is as near as any other.
+pub trait Ranker: Send + Sync {
+    fn distance(&self, place: u64) -> u64;
+}
+
+pub struct Flat;
+
+impl Ranker for Flat {
+    fn distance(&self, _: u64) -> u64 {
+        0
+    }
+}
+
+fn device_key_aad(device: u64) -> Vec<u8> {
+    let mut a = b"commonty device key ".to_vec();
+    a.extend_from_slice(&device.to_le_bytes());
+    a
+}
+
+const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
+const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
+const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
+
+fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
+    blake3::derive_key(context, secret)
+}
+
+// The code a new device shows and the approving device types in full: a
+// 128-bit one-time secret and one check byte, in Crockford base32 groups.
+pub fn join_code(secret: &[u8; 16]) -> String {
+    let mut b = secret.to_vec();
+    b.push(blake3::hash(secret).as_bytes()[0]);
+    crate::keys::grouped(&crate::keys::base32(&b))
+}
+
+pub fn parse_join_code(code: &str) -> Result<[u8; 16], Error> {
+    let clean: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let bytes = crate::keys::unbase32(&clean)
+        .ok_or_else(|| Error::Refused("that code has a letter it cannot have".into()))?;
+    if bytes.len() != 17 {
+        return Err(Error::Refused(
+            "that code is the wrong length: type all of it".into(),
+        ));
+    }
+    let mut secret = [0u8; 16];
+    secret.copy_from_slice(&bytes[..16]);
+    if blake3::hash(&secret).as_bytes()[0] != bytes[16] {
+        return Err(Error::Refused("that code has a typo".into()));
+    }
+    Ok(secret)
+}
+
+// What a new device posts on a box, asking to join. The box sees the key, the
+// name and a tag, never the secret, and cannot change them unnoticed.
+pub struct JoinRequest {
+    pub device: u64,
+    pub name: String,
+    pub public: [u8; 32],
+    pub tag: [u8; 16],
+    pub mac: [u8; 32],
+}
+
+impl JoinRequest {
+    fn mac_for(secret: &[u8; 16], device: u64, name: &str, public: &[u8; 32]) -> [u8; 32] {
+        let mut w = Writer::default();
+        w.u64(device);
+        w.str(name);
+        w.raw(public);
+        *blake3::keyed_hash(&join_key(secret, JOIN_REQUEST), &w.buf).as_bytes()
+    }
+
+    fn mac_ok(&self, secret: &[u8; 16]) -> bool {
+        // compared as BLAKE3 outputs: Hash's == is constant-time
+        blake3::Hash::from(JoinRequest::mac_for(
+            secret,
+            self.device,
+            &self.name,
+            &self.public,
+        )) == blake3::Hash::from(self.mac)
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(b"CTYJOIN2");
+        w.u64(self.device);
+        w.str(&self.name);
+        w.raw(&self.public);
+        w.raw(&self.tag);
+        w.raw(&self.mac);
+        w.buf
+    }
+
+    fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
+        let mut r = crate::codec::Reader::new(b);
+        if r.raw(8)? != b"CTYJOIN2" {
+            return Err(Error::Corrupt("join request"));
+        }
+        Ok(JoinRequest {
+            device: r.u64()?,
+            name: r.string()?,
+            public: r.hash()?,
+            tag: r
+                .raw(16)?
+                .try_into()
+                .map_err(|_| Error::Corrupt("join tag"))?,
+            mac: r.hash()?,
+        })
+    }
+}
+
+// binds the answer to the new device's key, its id, the owner fingerprint
+// and the sealed master key itself
+fn answer_mac(secret: &[u8; 16], req: &JoinRequest, fp: &[u8; 16], sealed: &[u8]) -> [u8; 32] {
+    let mut w = Writer::default();
+    w.raw(&req.public);
+    w.u64(req.device);
+    w.raw(fp);
+    w.bytes(sealed);
+    *blake3::keyed_hash(&join_key(secret, JOIN_ANSWER), &w.buf).as_bytes()
+}
+
+// The new device's half of joining, before it has the master key: a device
+// key of its own, a one-time secret, a request on one box. Returns the code to
+// type on a device already set up.
+pub fn request_join(
+    dir: &Path,
+    name: &str,
+    store: Arc<dyn PieceStore>,
+    boxrec: &BoxRec,
+) -> Result<String, Error> {
+    if dir.join("key").exists() {
+        return Err(Error::Refused(format!(
+            "{} is already set up",
+            dir.display()
+        )));
+    }
+    private_dir(dir)?;
+    let device_secret: [u8; 32] = random_bytes()?;
+    let secret: [u8; 16] = random_bytes()?;
+    atomic_write(dir, "device-key", &device_secret, None)?;
+    let device = u64::from_le_bytes(random_bytes::<8>()?);
+    let public = crypto_box::SecretKey::from_bytes(device_secret)
+        .public_key()
+        .to_bytes();
+    let mut tag = [0u8; 16];
+    tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
+    let req = JoinRequest {
+        device,
+        name: name.to_string(),
+        public,
+        tag,
+        mac: JoinRequest::mac_for(&secret, device, name, &public),
+    };
+    let mut w = Writer::default();
+    w.u64(req.device);
+    w.str(name);
+    w.u64(boxrec.place);
+    w.str(&boxrec.path);
+    w.str(&boxrec.region);
+    w.str(&boxrec.home);
+    w.str(&boxrec.name);
+    w.raw(&secret);
+    atomic_write(dir, "joining", &w.buf, None)?;
+    store.put(&format!("join/{:016x}", req.device), &req.encode())?;
+    Ok(join_code(&secret))
+}
+
+// Once approved: the answer checked against the one-time secret before
+// anything is written, then the master key opened with this device's key,
+// the device set up as the owner's, and synced. The fingerprint returned
+// matches the one the approving device showed.
+pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error> {
+    finish_join_with(dir, store, &|_| None)
+}
+
+// The same, for a box the new device could only ask as a stranger: once the
+// key is in hand, `reopen` reaches the box as the owner's device.
+pub fn finish_join_with(
+    dir: &Path,
+    store: Arc<dyn PieceStore>,
+    reopen: &dyn Fn(&Keys) -> Option<Arc<dyn PieceStore>>,
+) -> Result<(Client, String), Error> {
+    let state = fs::read(dir.join("joining"))?;
+    let mut r = crate::codec::Reader::new(&state);
+    let device = r.u64()?;
+    let name = r.string()?;
+    let boxrec = BoxRec {
+        place: r.u64()?,
+        path: r.string()?,
+        region: r.string()?,
+        home: r.string()?,
+        name: r.string()?,
+    };
+    let secret: [u8; 16] = r
+        .raw(16)?
+        .try_into()
+        .map_err(|_| Error::Corrupt("join secret"))?;
+    let device_secret: [u8; 32] = fs::read(dir.join("device-key"))?
+        .try_into()
+        .map_err(|_| Error::Corrupt("device key"))?;
+    let public = crypto_box::SecretKey::from_bytes(device_secret)
+        .public_key()
+        .to_bytes();
+    let answer = store
+        .get(&format!("join/{device:016x}.answer"))
+        .map_err(|_| {
+            Error::Refused("not approved yet: approve the code on a device that is set up".into())
+        })?;
+    if answer.len() < 48 {
+        return Err(Error::Tampered("the approval is cut short"));
+    }
+    let mac: [u8; 32] = answer[..32]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join answer"))?;
+    let fp: [u8; 16] = answer[32..48]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join answer"))?;
+    let sealed = &answer[48..];
+    let req = JoinRequest {
+        device,
+        name: name.clone(),
+        public,
+        tag: [0; 16],
+        mac: [0; 32],
+    };
+    if blake3::Hash::from(answer_mac(&secret, &req, &fp, sealed)) != blake3::Hash::from(mac) {
+        return Err(Error::Tampered(
+            "the approval did not come from a device that saw this code: refused",
+        ));
+    }
+    let payload = crypto_box::SecretKey::from_bytes(device_secret)
+        .unseal(sealed)
+        .map_err(|_| Error::Tampered("the approval does not open with this device's key"))?;
+    if payload.len() != 40 || payload[32..] != device.to_le_bytes() {
+        return Err(Error::Tampered("the approval names another device"));
+    }
+    let mut master = [0u8; 32];
+    master.copy_from_slice(&payload[..32]);
+    let keys = Keys::from_master(master);
+    if keys.fingerprint_bytes() != fp {
+        return Err(Error::Tampered(
+            "the master key does not match the approver's fingerprint",
+        ));
+    }
+    atomic_write(dir, "key", keys.master(), None)?;
+    let mut cat = Catalog {
+        device,
+        device_name: name.clone(),
+        ..Catalog::default()
+    };
+    cat.devices.insert(device, name);
+    let owned = reopen(&keys).unwrap_or_else(|| store.clone());
+    let mut c = Client::bare(dir, keys, cat);
+    c.register_device_key(&device_secret)?;
+    c.register(
+        boxrec.place,
+        &boxrec.path,
+        &boxrec.region,
+        &boxrec.home,
+        &boxrec.name,
+        owned,
+    );
+    c.save()?;
+    let _ = store.delete(&format!("join/{device:016x}"));
+    let _ = store.delete(&format!("join/{device:016x}.answer"));
+    let _ = fs::remove_file(dir.join("joining"));
+    c.sync()?;
+    let fp = c.keys.fingerprint();
+    Ok((c, fp))
+}
+
+pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String {
+    format!(
+        "only {} of {} pieces stored ({}+{} instead of {}+{}): not enough disks/boxes/homes/regions; add more",
+        eff.0 + eff.1,
+        target.0 + target.1,
+        eff.0,
+        eff.1,
+        target.0,
+        target.1
+    )
+}
+
+pub fn parse_version(s: &str) -> Option<VersionId> {
+    let (d, q) = s.split_once(':')?;
+    Some(VersionId {
+        device: u64::from_str_radix(d, 16).ok()?,
+        seq: q.parse().ok()?,
+    })
+}
+
+pub fn show_version(v: &VersionId) -> String {
+    format!("{:x}:{}", v.device, v.seq)
+}
+
+pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32, u32)> {
+    store
+        .list("stripes/")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|n| parse_stripe_name(n))
+        .collect()
+}

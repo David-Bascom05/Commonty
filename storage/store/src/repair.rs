@@ -1,0 +1,892 @@
+use crate::boxes::PieceStore;
+use crate::codec::{Reader, Writer};
+use crate::erasure;
+use crate::keys::verify;
+use crate::piece;
+use crate::stripe::{hex, parse_stripe_name, piece_name, stripe_name, Stripe};
+use crate::Error;
+use commonty_storage_core::durable::Holder;
+use commonty_storage_core::order::Hash;
+use commonty_storage_core::place::Place;
+use commonty_storage_core::repair::{plan, tasks_for, Report as Seen, LOST};
+use commonty_storage_core::throttle::{take, Bucket};
+use ed25519_dalek::{Signer, SigningKey};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+// One rebuild of one piece. The fixed rule picks a repairer from what each box
+// sees; boxes that see different silences can each pick themselves, so a box
+// must also hold the lease for the piece before it writes the rebuilt copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Lease {
+    pub bundle: Hash,
+    pub k: u32,
+    pub m: u32,
+    pub piece: u64,
+}
+
+pub const LEASE_FOR: u64 = 600;
+
+// What the arbiter signs when a rebuild is committed: piece `lease.piece` of
+// the stripe now lives at `place`, generation `gen`. Holder lists are written
+// by boxes and prove nothing; a receipt does. A box drops its own copy only
+// for a newer receipt naming a place whose copy it has checked in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub lease: Lease,
+    pub place: u64,
+    pub gen: u64,
+    pub by: [u8; 32],
+    pub sig: [u8; 64],
+}
+
+impl Receipt {
+    pub fn message(lease: &Lease, place: u64, gen: u64) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(b"commonty storage receipt v1\0");
+        w.raw(&lease.bundle);
+        w.u32(lease.k);
+        w.u32(lease.m);
+        w.u64(lease.piece);
+        w.u64(place);
+        w.u64(gen);
+        w.buf
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut b = Receipt::message(&self.lease, self.place, self.gen);
+        b.extend_from_slice(&self.by);
+        b.extend_from_slice(&self.sig);
+        b
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Receipt, Error> {
+        let mut r = Reader::new(bytes);
+        if r.raw(28)? != b"commonty storage receipt v1\0" {
+            return Err(Error::Corrupt("not a receipt"));
+        }
+        let lease = Lease {
+            bundle: r.hash()?,
+            k: r.u32()?,
+            m: r.u32()?,
+            piece: r.u64()?,
+        };
+        let place = r.u64()?;
+        let gen = r.u64()?;
+        let by = r.hash()?;
+        let sig: [u8; 64] = r.raw(64)?.try_into().map_err(|_| Error::Corrupt("sig"))?;
+        if !r.done() {
+            return Err(Error::Corrupt("receipt"));
+        }
+        Ok(Receipt {
+            lease,
+            place,
+            gen,
+            by,
+            sig,
+        })
+    }
+
+    pub fn signed_by(&self, key: &[u8; 32]) -> bool {
+        &self.by == key
+            && verify(
+                key,
+                &Receipt::message(&self.lease, self.place, self.gen),
+                &self.sig,
+            )
+    }
+}
+
+// where the newest receipt for a piece is kept, beside the piece
+pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String {
+    format!("receipts/{}.{}-{}.{}", hex(bundle), k, m, piece)
+}
+
+// Who settles which box rebuilds: a Cloudflare Worker in the fleet, a local
+// table here. `seen_gen` is the newest generation of the piece the claimant
+// knows of; a claim from a box that has not seen the last committed rebuild
+// is refused, so a stale view cannot rebuild the same loss twice.
+//
+// The arbiter signs only what it decided itself: the target is bound when the
+// lease is granted (never the claimant's own place: a repairer holds a
+// sibling, and a place holding a sibling is never a target), and the
+// generation is the last committed one plus one, whatever the claimant says.
+pub trait Arbiter: Send + Sync {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool;
+    // the rebuilt copy is written to the target bound at the claim: the
+    // signed receipt, or None if the lease was lost
+    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>;
+    // a receipt this arbiter signed
+    fn trusts(&self, r: &Receipt) -> bool;
+}
+
+// the lease of one piece: who holds it, until when, for which target, and
+// the newest generation committed
+#[derive(Clone, Copy, Debug)]
+struct LeaseState {
+    holder: u64,
+    until: u64,
+    target: u64,
+    gen: Option<u64>,
+}
+
+pub struct LocalArbiter {
+    table: Mutex<BTreeMap<Lease, LeaseState>>,
+    key: SigningKey,
+}
+
+impl LocalArbiter {
+    // a new key; no randomness, no arbiter
+    pub fn new() -> Result<LocalArbiter, Error> {
+        Ok(LocalArbiter::from_seed(crate::crypto::random_bytes()?))
+    }
+
+    // the same key every time, from a secret the caller keeps
+    pub fn from_seed(seed: [u8; 32]) -> LocalArbiter {
+        LocalArbiter {
+            table: Mutex::new(BTreeMap::new()),
+            key: SigningKey::from_bytes(&seed),
+        }
+    }
+
+    pub fn key(&self) -> [u8; 32] {
+        self.key.verifying_key().to_bytes()
+    }
+}
+
+impl Arbiter for LocalArbiter {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool {
+        if target == by {
+            return false;
+        }
+        let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        let e = t.entry(*lease).or_insert(LeaseState {
+            holder: by,
+            until: 0,
+            target,
+            gen: None,
+        });
+        if e.gen.is_some_and(|g| g > seen_gen) {
+            return false;
+        }
+        if e.holder != by && now < e.until {
+            return false;
+        }
+        e.holder = by;
+        e.until = now + LEASE_FOR;
+        e.target = target;
+        true
+    }
+
+    fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt> {
+        let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        let e = t.get_mut(lease)?;
+        if e.holder != by || now >= e.until {
+            return None;
+        }
+        let gen = e.gen.map_or(1, |g| g.saturating_add(1));
+        e.until = 0;
+        e.gen = Some(gen);
+        let place = e.target;
+        Some(Receipt {
+            lease: *lease,
+            place,
+            gen,
+            by: self.key(),
+            sig: self
+                .key
+                .sign(&Receipt::message(lease, place, gen))
+                .to_bytes(),
+        })
+    }
+
+    fn trusts(&self, r: &Receipt) -> bool {
+        r.signed_by(&self.key())
+    }
+}
+
+// no arbiter: what the naive rule does, kept to show the race in tests. It
+// grants everything and signs nothing anyone trusts.
+pub struct NoArbiter;
+
+static NO_ARBITER_TARGETS: Mutex<BTreeMap<(Lease, u64), u64>> = Mutex::new(BTreeMap::new());
+
+impl Arbiter for NoArbiter {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, _: u64, _: u64) -> bool {
+        NO_ARBITER_TARGETS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((*lease, by), target);
+        true
+    }
+    fn commit(&self, lease: &Lease, by: u64, _: u64) -> Option<Receipt> {
+        let place = *NO_ARBITER_TARGETS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(*lease, by))?;
+        Some(Receipt {
+            lease: *lease,
+            place,
+            gen: 1,
+            by: [0; 32],
+            sig: [0; 64],
+        })
+    }
+    fn trusts(&self, _: &Receipt) -> bool {
+        false
+    }
+}
+
+// The boxes as one box sees them: where each is, and a way to reach it (the
+// relay, in the fleet). `stores[i]` belongs to `places[i]`.
+pub struct Fleet {
+    pub places: Vec<Place>,
+    pub stores: Vec<Option<Arc<dyn PieceStore>>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub stripes: usize,
+    pub rebuilt: usize,
+    pub removed: usize,
+    pub bad_pieces: usize,
+    pub waiting: usize,
+    pub stuck: usize,
+    pub no_room: usize,
+    // newer stripe records handed to siblings that had missed them
+    pub records_sent: usize,
+    // rebuilds this box was due to do but another box held the lease for
+    pub lease_refused: usize,
+    // rebuilds put off because the repair budget was spent
+    pub throttled: usize,
+}
+
+impl Report {
+    pub fn changed(&self) -> bool {
+        self.rebuilt + self.removed + self.bad_pieces + self.records_sent > 0
+    }
+
+    pub fn add(&mut self, o: &Report) {
+        self.stripes += o.stripes;
+        self.rebuilt += o.rebuilt;
+        self.removed += o.removed;
+        self.bad_pieces += o.bad_pieces;
+        self.waiting += o.waiting;
+        self.stuck += o.stuck;
+        self.no_room += o.no_room;
+        self.records_sent += o.records_sent;
+        self.lease_refused += o.lease_refused;
+        self.throttled += o.throttled;
+    }
+}
+
+impl Fleet {
+    fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> {
+        let i = self.places.iter().position(|p| p.id == place)?;
+        if !self.places[i].up {
+            return None;
+        }
+        self.stores[i].as_ref()
+    }
+}
+
+// a piece checked whole against the signed fingerprint
+fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>> {
+    let fp = st.fingerprints.get(piece as usize)?;
+    let file = store.get(&piece_name(&st.bundle, st.k, st.m, piece)).ok()?;
+    let (head, data) = piece::verify(&file, fp).ok()?;
+    if head.len != st.piece_len || head.index != piece || head.bundle != st.bundle {
+        return None;
+    }
+    Some(data.to_vec())
+}
+
+// A cheap sign that a sibling holds a piece: its header, checked against the
+// signed fingerprint. A box answering "yes" proves nothing; this costs a few
+// kilobytes, and the Worker's spot checks cover the data behind it.
+fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
+    let Some(fp) = st.fingerprints.get(piece as usize) else {
+        return false;
+    };
+    let size = piece::header_size_for(st.piece_len) as u64;
+    let Ok(bytes) = store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) else {
+        return false;
+    };
+    match piece::parse_header(&bytes, fp) {
+        Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
+        Err(_) => false,
+    }
+}
+
+// a place for each piece, no place used twice (augmenting paths; n is small)
+fn distinct_places(choices: &[Vec<u64>]) -> bool {
+    fn assign(
+        i: usize,
+        choices: &[Vec<u64>],
+        owner: &mut Vec<(u64, usize)>,
+        seen: &mut BTreeSet<u64>,
+    ) -> bool {
+        for &p in &choices[i] {
+            if !seen.insert(p) {
+                continue;
+            }
+            match owner.iter().position(|o| o.0 == p) {
+                None => {
+                    owner.push((p, i));
+                    return true;
+                }
+                Some(at) => {
+                    let other = owner[at].1;
+                    if assign(other, choices, owner, seen) {
+                        owner[at] = (p, i);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    let mut owner: Vec<(u64, usize)> = Vec::new();
+    for i in 0..choices.len() {
+        if !assign(i, choices, &mut owner, &mut BTreeSet::new()) {
+            return false;
+        }
+    }
+    true
+}
+
+// Holder lists and revisions are written by boxes, so they are hints, never
+// proof. A box drops its own copy of `piece` only when, without it, every
+// piece of the stripe is verified in full on a different place: then a lying
+// or failing place can cost the stripe at most the one piece it holds.
+fn safe_to_drop(fleet: &Fleet, st: &Stripe, my_place: u64, piece: u64) -> bool {
+    let mut choices: Vec<Vec<u64>> = vec![Vec::new(); st.n() as usize];
+    for h in &st.holders {
+        if h.piece >= st.n() as u64 || (h.piece == piece && h.place == my_place) {
+            continue;
+        }
+        let slot = &mut choices[h.piece as usize];
+        if slot.contains(&h.place) {
+            continue;
+        }
+        if let Some(s) = fleet.store(h.place) {
+            if good_piece(s.as_ref(), st, h.piece as u32).is_some() {
+                slot.push(h.place);
+            }
+        }
+    }
+    choices.iter().all(|c| !c.is_empty()) && distinct_places(&choices)
+}
+
+// The newest trusted receipt for `mine.piece`, from this box's own store or
+// any listed holder's, must name another place, newer than any receipt this
+// box has for its own copy (none: the upload, generation 0), and that place's
+// copy must check out in full. The generations in holder lists are never
+// used: lists only point at where to look.
+fn newer_elsewhere(
+    fleet: &Fleet,
+    st: &Stripe,
+    me: usize,
+    mine: &Holder,
+    arbiter: &dyn Arbiter,
+) -> bool {
+    let my_place = fleet.places[me].id;
+    let rname = receipt_name(&st.bundle, st.k, st.m, mine.piece);
+    let lease = Lease {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        piece: mine.piece,
+    };
+    let mut places: BTreeSet<u64> = st
+        .holders
+        .iter()
+        .filter(|h| h.piece == mine.piece)
+        .map(|h| h.place)
+        .collect();
+    places.insert(my_place);
+    let newest = places
+        .into_iter()
+        .filter_map(|p| {
+            if p == my_place {
+                fleet.stores[me].as_ref()
+            } else {
+                fleet.store(p)
+            }
+        })
+        .filter_map(|s| s.get(&rname).ok())
+        .filter_map(|b| Receipt::decode(&b).ok())
+        .filter(|r| r.lease == lease && arbiter.trusts(r))
+        // on equal generations this box's own copy wins
+        .max_by_key(|r| (r.gen, r.place == my_place));
+    match newest {
+        Some(r) if r.place != my_place => fleet
+            .store(r.place)
+            .is_some_and(|s| good_piece(s.as_ref(), st, mine.piece as u32).is_some()),
+        _ => false,
+    }
+}
+
+// One box's round: for each stripe it holds a piece of, ask the siblings,
+// let the core plan, and do the part the plan gives this box. It reads and
+// writes only encrypted pieces and signed records; it holds no key.
+// what a round needs besides the boxes: who settles leases, the repair
+// budget, and the time
+pub struct Helpers<'a> {
+    pub arbiter: &'a dyn Arbiter,
+    pub throttle: &'a Throttle,
+    pub now: u64,
+}
+
+// Repair's bytes-per-second budget: a token bucket from the core, a minute of
+// traffic saved up at most. A rebuild costs the k pieces read and the one
+// written, paid in parts no larger than the bucket (the core refuses more).
+// Rebuilds waiting for budget queue in the order they first asked, and new
+// tokens pay the oldest first; what a rebuild has paid stays with that
+// rebuild. So no rebuild starves: one waits at most for the bytes queued
+// before it, its own and nothing after, at `rate`, less what the bucket holds.
+// Entries nobody asked about for STALE_AFTER seconds are dropped.
+pub struct Throttle {
+    pub rate: u64,
+    pub burst: u64,
+    state: Mutex<ThrottleState>,
+}
+
+pub const STALE_AFTER: u64 = 3600;
+
+struct Waiting {
+    rebuild: Lease,
+    bytes: u64,
+    paid: u64,
+    asked: u64,
+}
+
+struct ThrottleState {
+    bucket: Option<Bucket>,
+    queue: Vec<Waiting>,
+}
+
+impl Throttle {
+    pub fn new(rate: u64) -> Throttle {
+        let burst = rate.saturating_mul(60).max(1);
+        Throttle {
+            rate,
+            burst,
+            state: Mutex::new(ThrottleState {
+                bucket: None,
+                queue: Vec::new(),
+            }),
+        }
+    }
+
+    // May `rebuild` (costing `bytes`) go ahead now? True once it is paid in full.
+    pub fn take(&self, rebuild: &Lease, bytes: u64, now: u64) -> bool {
+        if self.rate == 0 {
+            return true;
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.queue.retain(|w| {
+            w.rebuild == *rebuild || w.paid >= w.bytes || now.saturating_sub(w.asked) < STALE_AFTER
+        });
+        match st.queue.iter_mut().find(|w| w.rebuild == *rebuild) {
+            Some(w) => {
+                w.asked = now;
+                // the same rebuild asking again with another size starts over
+                if w.bytes != bytes {
+                    w.bytes = bytes;
+                    w.paid = w.paid.min(bytes);
+                }
+            }
+            None => st.queue.push(Waiting {
+                rebuild: *rebuild,
+                bytes,
+                paid: 0,
+                asked: now,
+            }),
+        }
+        let mut b = st.bucket.unwrap_or(Bucket {
+            tokens: self.burst,
+            last: now,
+        });
+        // pay the oldest first; stop at the first that cannot be paid in full
+        'queue: for w in st.queue.iter_mut() {
+            while w.paid < w.bytes {
+                let part = (w.bytes - w.paid).min(self.burst);
+                let (ok, next) = take(b, now, self.rate, self.burst, part);
+                b = next;
+                if !ok {
+                    break 'queue;
+                }
+                w.paid += part;
+            }
+        }
+        st.bucket = Some(b);
+        let at = st.queue.iter().position(|w| w.rebuild == *rebuild);
+        match at {
+            Some(i) if st.queue[i].paid >= st.queue[i].bytes => {
+                st.queue.remove(i);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    // a rebuild that will not happen (another box did it): its place goes
+    pub fn abandon(&self, rebuild: &Lease) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.queue.retain(|w| w.rebuild != *rebuild);
+    }
+
+    // after a round: rebuilds nobody asked about at `now` are no longer due
+    pub fn forget_unasked(&self, now: u64) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.queue.retain(|w| w.asked >= now);
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .queue
+            .len()
+    }
+}
+
+pub fn run_box(
+    fleet: &Fleet,
+    me: usize,
+    owner: &[u8; 32],
+    silence: &dyn Fn(u64) -> u64,
+    h: &Helpers,
+) -> Report {
+    let (arbiter, now) = (h.arbiter, h.now);
+    let mut report = Report::default();
+    let Some(mine) = fleet.stores[me].clone() else {
+        return report;
+    };
+    let my_place = fleet.places[me].id;
+    for listed in mine.list("stripes/").unwrap_or_default() {
+        let Some(named) = parse_stripe_name(&listed) else {
+            continue;
+        };
+        let Ok(bytes) = mine.get(&listed) else {
+            continue;
+        };
+        let Ok(mut st) = Stripe::decode(&bytes) else {
+            continue;
+        };
+        // the record must be the owner's, and filed under its own name
+        if !st.valid(owner) || named != (st.bundle, st.k, st.m) {
+            continue;
+        }
+        let name = stripe_name(&st.bundle, st.k, st.m);
+        report.stripes += 1;
+        let mut changed = false;
+        // my own copies are checked in full; a bad one is thrown away, a good
+        // one the record forgot is put back in it
+        for i in 0..st.n() {
+            let pname = piece_name(&st.bundle, st.k, st.m, i);
+            if !mine.exists(&pname).unwrap_or(false) {
+                continue;
+            }
+            if good_piece(mine.as_ref(), &st, i).is_none() {
+                report.bad_pieces += 1;
+                let _ = mine.delete(&pname);
+            } else if !st
+                .holders
+                .iter()
+                .any(|h| h.piece == i as u64 && h.place == my_place)
+            {
+                st.holders.push(Holder {
+                    piece: i as u64,
+                    place: my_place,
+                    gen: 0,
+                });
+                changed = true;
+            }
+        }
+        // a box holding nothing of the stripe (its copies went bad, or were
+        // moved) has only an old record: it drops it and leaves the stripe to
+        // the boxes that hold pieces
+        let holds_any = (0..st.n()).any(|i| {
+            mine.exists(&piece_name(&st.bundle, st.k, st.m, i))
+                .unwrap_or(false)
+        });
+        if !holds_any {
+            let _ = mine.delete(&name);
+            report.stripes -= 1;
+            continue;
+        }
+        let mut seen: Vec<Seen> = Vec::new();
+        for h in &st.holders {
+            let report_for = match fleet.store(h.place) {
+                Some(s) => {
+                    let present = if h.place == my_place {
+                        good_piece(s.as_ref(), &st, h.piece as u32).is_some()
+                    } else {
+                        header_ok(s.as_ref(), &st, h.piece as u32)
+                    };
+                    Seen {
+                        holder: *h,
+                        alive: present,
+                        silent_for: if present { 0 } else { LOST },
+                    }
+                }
+                None => Seen {
+                    holder: *h,
+                    alive: false,
+                    silent_for: silence(h.place),
+                },
+            };
+            seen.push(report_for);
+        }
+        let size = (piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len);
+        let Some(p) = plan(st.k as u64, st.m as u64, &seen, &fleet.places, size, &[]) else {
+            continue;
+        };
+        report.waiting += p.waiting.len();
+        report.no_room += p.no_room as usize;
+        if p.stuck {
+            report.stuck += 1;
+        }
+        let tasks = tasks_for(&p, my_place);
+        if !tasks.is_empty() {
+            if let Some(all) = gather(fleet, &st, &seen) {
+                for t in tasks {
+                    let data = &all[t.piece as usize];
+                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
+                    if st.fingerprints.get(t.piece as usize) != Some(&fp) {
+                        continue;
+                    }
+                    let Some(target) = fleet.store(t.target) else {
+                        continue;
+                    };
+                    let lease = Lease {
+                        bundle: st.bundle,
+                        k: st.k,
+                        m: st.m,
+                        piece: t.piece,
+                    };
+                    let cost = st.piece_len.saturating_mul(st.k as u64 + 1);
+                    if !h.throttle.take(&lease, cost, now) {
+                        report.throttled += 1;
+                        continue;
+                    }
+                    let seen_gen = st
+                        .holders
+                        .iter()
+                        .filter(|h| h.piece == t.piece)
+                        .map(|h| h.gen)
+                        .max()
+                        .unwrap_or(0);
+                    if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
+                        report.lease_refused += 1;
+                        continue;
+                    }
+                    let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
+                    let had = target.exists(&pname).unwrap_or(true);
+                    if target.put(&pname, &file).is_err() {
+                        continue;
+                    }
+                    let committed = arbiter
+                        .commit(&lease, my_place, now)
+                        .filter(|r| r.place == t.target);
+                    if let Some(receipt) = committed {
+                        // the receipt goes beside the new copy, and here
+                        let rname = receipt_name(&st.bundle, st.k, st.m, t.piece);
+                        let _ = target.put(&rname, &receipt.encode());
+                        let _ = mine.put(&rname, &receipt.encode());
+                        st.holders.push(Holder {
+                            piece: t.piece,
+                            place: t.target,
+                            gen: receipt.gen,
+                        });
+                        report.rebuilt += 1;
+                        changed = true;
+                    } else if !had {
+                        // the lease ran out under us: the copy is not ours to keep
+                        let _ = target.delete(&pname);
+                    }
+                }
+            }
+        }
+        // a copy rebuilt elsewhere while this box was away goes, once the
+        // rest is proven to stand without it
+        for r in &p.remove {
+            // the list may also say this box holds the piece's newest copy
+            // (rebuilt away and back again): then the file is the live one
+            let still_mine = st
+                .holders
+                .iter()
+                .any(|h| h.piece == r.piece && h.place == my_place && h != r);
+            if r.place == my_place
+                && !still_mine
+                && safe_to_drop(fleet, &st, my_place, r.piece)
+                && newer_elsewhere(fleet, &st, me, r, arbiter)
+            {
+                let _ = mine.delete(&piece_name(&st.bundle, st.k, st.m, r.piece as u32));
+                st.holders.retain(|h| h != r);
+                report.removed += 1;
+                changed = true;
+            }
+        }
+        // holders that answered without their piece, once it lives elsewhere
+        let before = st.holders.len();
+        let lost: Vec<Holder> = seen
+            .iter()
+            .filter(|s| !s.alive && s.silent_for == LOST && fleet.store(s.holder.place).is_some())
+            .map(|s| s.holder)
+            .collect();
+        let alive_pieces: BTreeSet<u64> = seen
+            .iter()
+            .filter(|s| s.alive)
+            .map(|s| s.holder.piece)
+            .collect();
+        let all = st.holders.clone();
+        st.holders.retain(|h| {
+            let replaced = alive_pieces.contains(&h.piece)
+                || all.iter().any(|o| o.piece == h.piece && o.gen > h.gen);
+            !(lost.contains(h) && replaced)
+        });
+        changed |= st.holders.len() != before;
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        if changed {
+            st.rev += 1;
+            let bytes = st.encode();
+            for place in places {
+                if let Some(s) = fleet.store(place) {
+                    let _ = s.put(&name, &bytes);
+                }
+            }
+            if !st.holders.iter().any(|h| h.place == my_place) {
+                let _ = mine.delete(&name);
+            }
+        } else {
+            // a sibling that was away has an older record: give it this one
+            for place in places.into_iter().filter(|p| *p != my_place) {
+                let Some(s) = fleet.store(place) else {
+                    continue;
+                };
+                let theirs = s.get(&name).ok().and_then(|b| Stripe::decode(&b).ok());
+                if theirs.is_none_or(|t| t.rev < st.rev) && s.put(&name, &st.encode()).is_ok() {
+                    report.records_sent += 1;
+                }
+            }
+        }
+    }
+    report
+}
+
+// every piece of a stripe, rebuilt from any k good ones the siblings hold
+fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
+    let (k, m) = (st.k as usize, st.m as usize);
+    let mut pieces: Vec<Option<Vec<u8>>> = vec![None; k + m];
+    let mut have = 0;
+    for s in seen.iter().filter(|s| s.alive) {
+        let i = s.holder.piece as usize;
+        if i >= k + m || pieces[i].is_some() {
+            continue;
+        }
+        if let Some(store) = fleet.store(s.holder.place) {
+            if let Some(data) = good_piece(store.as_ref(), st, i as u32) {
+                pieces[i] = Some(data);
+                have += 1;
+                if have == k {
+                    break;
+                }
+            }
+        }
+    }
+    erasure::restore(&pieces, k, m, st.piece_len as usize).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{distinct_places, Lease, Throttle};
+
+    fn rebuild(n: u8) -> Lease {
+        Lease {
+            bundle: [n; 32],
+            k: 2,
+            m: 1,
+            piece: 0,
+        }
+    }
+
+    // a rebuild bigger than the bucket is paid in parts and goes through
+    // once enough time has passed, never sooner
+    #[test]
+    fn a_big_rebuild_is_paid_in_parts() {
+        let t = Throttle::new(100);
+        assert_eq!(t.burst, 6000);
+        let at = (0..400u64)
+            .find(|now| t.take(&rebuild(1), 20_000, *now))
+            .expect("never went through");
+        // 6000 saved up, the other 14000 at 100 a second
+        assert_eq!(at, 140);
+        assert!(!t.take(&rebuild(2), 7000, at), "the bucket is empty");
+        assert_eq!(t.waiting(), 1);
+        t.abandon(&rebuild(2));
+        assert_eq!(t.waiting(), 0);
+    }
+
+    // Small rebuilds asking every second, before and after a big one, cannot
+    // take what the big one paid: it finishes when the bytes queued before it
+    // and its own are paid, and over every window no more than the budget goes.
+    #[test]
+    fn small_rebuilds_do_not_starve_a_big_one() {
+        for smalls_first in [0u8, 5] {
+            let t = Throttle::new(100);
+            let mut next_small = 10u8;
+            let mut waiting_small: Vec<u8> = vec![];
+            let mut grants: Vec<(u64, u64)> = vec![];
+            for _ in 0..smalls_first {
+                if t.take(&rebuild(next_small), 1000, 0) {
+                    grants.push((0, 1000));
+                } else {
+                    waiting_small.push(next_small);
+                }
+                next_small += 1;
+            }
+            let mut big_done = None;
+            for now in 0..600u64 {
+                if big_done.is_none() && t.take(&rebuild(1), 20_000, now) {
+                    big_done = Some(now);
+                    grants.push((now, 20_000));
+                }
+                // a new small one each second, and every waiting one asks again
+                waiting_small.push(next_small);
+                next_small = next_small.wrapping_add(1).max(10);
+                waiting_small.retain(|n| {
+                    if t.take(&rebuild(*n), 1000, now) {
+                        grants.push((now, 1000));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            // the bound: everything queued before it and itself, less the saved-up minute
+            let ahead = smalls_first as u64 * 1000;
+            let bound = (ahead + 20_000 - 6000) / 100;
+            let done = big_done.expect("the big rebuild starved");
+            assert!(done <= bound, "done at {done}, bound {bound}");
+            // bytes are paid as tokens arrive and handed over when the rebuild
+            // asks again, so what has gone by any moment is within the budget
+            let mut sum = 0;
+            for g in &grants {
+                sum += g.1;
+                assert!(sum <= 6000 + 100 * g.0, "budget broken at {}: {sum}", g.0);
+            }
+        }
+    }
+
+    #[test]
+    fn distinct_places_needs_a_place_per_piece() {
+        assert!(distinct_places(&[vec![1, 2], vec![1]]));
+        assert!(!distinct_places(&[vec![1], vec![1]]));
+        assert!(distinct_places(&[vec![1, 2, 3], vec![1, 2], vec![2]]));
+        assert!(!distinct_places(&[vec![1, 2], vec![1, 2], vec![2, 1]]));
+        assert!(distinct_places(&[]));
+    }
+}
