@@ -41,6 +41,12 @@ OS (os.md): each box gives it room on its ZFS data pool.
   its files in the background; old pieces stay until the new ones are all in
   place.
 - The default ratio is 2+1, changed per folder.
+- Never two pieces of a bundle on one disk. With fewer disks than pieces, only
+  as many pieces are stored as there are disks, and an alert says how many are
+  missing. With fewer disks than are needed to rebuild, the bundle is kept at a
+  smaller ratio that fits (on one disk, one whole encrypted copy). The folder's
+  ratio is kept as the target, and bundles are re-encoded up to it as places
+  are added.
 
 ## Devices
 
@@ -53,6 +59,8 @@ OS (os.md): each box gives it room on its ZFS data pool.
 
 - Only the owner's devices hold the keys to their files.
 - A new device is approved by one the owner already has.
+- Every key is derived from the owner's master key, or stored encrypted under
+  it, so the recovery key recovers everything.
 - One recovery key, downloaded when the owner starts. Losing it and every
   device loses the files: nobody can reset it. Emailing a locked copy may come
   later.
@@ -64,7 +72,11 @@ OS (os.md): each box gives it room on its ZFS data pool.
   often: every version for 30 days, then one a day for a year, then one a
   month. Deleted files are kept the same way.
 - Deleting something for good is possible, and needs a deliberate
-  confirmation, so a bad sync or ransomware cannot do it quietly.
+  confirmation, so a bad sync or ransomware cannot do it quietly. It is
+  recorded as a deletion that syncs like everything else, so another device
+  cannot bring the file back.
+- Cleaning up chunks no version uses has a write barrier: an upload pins a
+  chunk before it relies on one already stored.
 - An alert says when history takes a lot of room.
 
 ## Placement
@@ -74,15 +86,19 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - A box's region is where Cloudflare sees its internet address. A box cannot
   set it.
 - Reads come from the nearest pieces.
-- With fewer places than pieces, pieces share boxes or disks, and an alert
-  says so until there are enough. On one box, the ratio only protects against a
-  disk failing.
+- With fewer places than pieces, pieces share regions, homes or boxes, never a
+  disk, and an alert says what is missing until there are enough. On one box,
+  the ratio only protects against a disk failing.
 
 ## Repair
 
-- Each piece carries a signed list of where its siblings are. Each box checks
-  the siblings of the pieces it holds. A fixed rule picks one surviving holder
-  to rebuild a missing piece, so it is done once.
+- Each piece carries a list of where its siblings are, signed with a key
+  derived from the owner's. Each box checks the siblings of the pieces it holds.
+  A fixed rule picks one surviving holder to rebuild a missing piece, and the
+  rebuilt piece is only kept under a lease for that piece, so two boxes that see
+  different silences never both rebuild it.
+- A box removes a piece it no longer should hold only after checking the
+  current signed list, never from memory or another box's word.
 - Rebuilding is arithmetic on encrypted pieces: the box doing it reads nothing.
   It learns where an owner's pieces are and how large, not what is in them.
 - Boxes send each other encrypted pieces, through a relay, to signed requests
@@ -92,9 +108,10 @@ OS (os.md): each box gives it room on its ZFS data pool.
   were rebuilt elsewhere are removed.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
-  boxes to prove they hold random pieces, settles disagreements over who
-  repairs, and raises an alert when a box fails its checks or repair falls
-  behind. It can read nothing.
+  boxes to prove they hold random pieces, grants the repair leases, and raises
+  an alert when a box fails its checks or repair falls behind. It can read
+  nothing. A check is answered with a random part of the piece and its path to
+  the piece's Merkle root, so a box that kept only fingerprints fails.
 
 ## Speed
 
@@ -113,7 +130,8 @@ Each of these is a test the code must pass:
 
 ## What is proved
 
-Proving the code shows it does what it says. These show that what it says is
+Every change to these rules is proved safe before it is relied on. Proving
+the code shows it does what it says. These show that what it says is
 right: properties of the whole system, modelled in Lean, with boxes failing,
 devices offline and messages late or out of order. 1, 3, 5 and 7 come first:
 they are where real systems have lost data.
