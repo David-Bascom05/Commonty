@@ -26,3 +26,5 @@ import CoreProofs.RatioFor
 import CoreProofs.PieceLen
 import CoreProofs.SpotDistinct
 import CoreProofs.SortVersions
+import CoreProofs.Listing
+import CoreProofs.ConflictName
