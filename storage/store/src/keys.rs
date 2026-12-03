@@ -55,8 +55,15 @@ impl Keys {
     // a short form of the owner key, shown on both devices when one approves
     // the other, so a box swapping in another owner's answer is noticed
     pub fn fingerprint(&self) -> String {
+        show_fingerprint(&self.fingerprint_bytes())
+    }
+
+    // 128 bits of the owner key's hash: what the fingerprint shows
+    pub fn fingerprint_bytes(&self) -> [u8; 16] {
         let h = blake3::hash(&self.owner());
-        base32(&h.as_bytes()[..5])
+        let mut out = [0u8; 16];
+        out.copy_from_slice(&h.as_bytes()[..16]);
+        out
     }
 
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {
@@ -107,7 +114,22 @@ pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
     }
 }
 
-fn base32(bytes: &[u8]) -> String {
+pub fn show_fingerprint(fp: &[u8; 16]) -> String {
+    grouped(&base32(fp))
+}
+
+pub(crate) fn grouped(text: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in text.chars().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            out.push('-');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub(crate) fn base32(bytes: &[u8]) -> String {
     let mut out = String::new();
     let mut acc: u32 = 0;
     let mut bits = 0;
@@ -125,7 +147,7 @@ fn base32(bytes: &[u8]) -> String {
     out
 }
 
-fn unbase32(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase32(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut acc: u32 = 0;
     let mut bits = 0;
