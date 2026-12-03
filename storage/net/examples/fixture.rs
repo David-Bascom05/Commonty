@@ -75,6 +75,7 @@ fn main() {
     let out = json!({
         "blake3": vectors,
         "owner": hex(&keys.owner()),
+        "recovery": keys.recovery_key(),
         "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
                     "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st),
