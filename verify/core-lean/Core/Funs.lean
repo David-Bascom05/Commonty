@@ -2392,6 +2392,131 @@ def index.conflict_name
   let out3 ← alloc.vec.Vec.push out2 41#u8
   index.conflict_name_loop5 path out3 dot1
 
+/-- [commonty_storage_core::nearest::nearer]:
+    Source: 'core/src/nearest.rs', lines 6:0-13:1 -/
+def nearest.nearer
+  (distance : Slice Std.U64) (a : Std.U64) (b : Std.U64) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize a)
+  let da ← Slice.index_usize distance i
+  let i1 ← lift (UScalar.cast .Usize b)
+  let db ← Slice.index_usize distance i1
+  if da != db
+  then ok (da < db)
+  else ok (a < b)
+
+/-- [commonty_storage_core::nearest::by_distance]: loop 0:
+    Source: 'core/src/nearest.rs', lines 19:4-22:5
+    Visibility: public -/
+@[rust_loop]
+def nearest.by_distance_loop0
+  (distance : Slice Std.U64) (order : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len distance
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .U64 i)
+    let order1 ← alloc.vec.Vec.push order i2
+    let i3 ← i + 1#usize
+    nearest.by_distance_loop0 distance order1 i3
+  else ok order
+partial_fixpoint
+
+/-- [commonty_storage_core::nearest::by_distance]: loop 2:
+    Source: 'core/src/nearest.rs', lines 26:8-29:9
+    Visibility: public -/
+@[rust_loop]
+def nearest.by_distance_loop1_loop0
+  (distance : Slice Std.U64) (order : alloc.vec.Vec Std.U64) (h : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  if h > 0#usize
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) order
+        h
+    let i1 ← h - 1#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) order
+        i1
+    let b ← nearest.nearer distance i i2
+    if b
+    then
+      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut order)
+      let s1 ← core.slice.Slice.swap s i1 h
+      let order1 := deref_mut_back s1
+      nearest.by_distance_loop1_loop0 distance order1 i1
+    else ok order
+  else ok order
+partial_fixpoint
+
+/-- [commonty_storage_core::nearest::by_distance]: loop 1:
+    Source: 'core/src/nearest.rs', lines 24:4-31:5
+    Visibility: public -/
+@[rust_loop]
+def nearest.by_distance_loop1
+  (distance : Slice Std.U64) (order : alloc.vec.Vec Std.U64) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := alloc.vec.Vec.len order
+  if j < i
+  then
+    let order1 ← nearest.by_distance_loop1_loop0 distance order j
+    let j1 ← j + 1#usize
+    nearest.by_distance_loop1 distance order1 j1
+  else ok order
+partial_fixpoint
+
+/-- [commonty_storage_core::nearest::by_distance]:
+    Source: 'core/src/nearest.rs', lines 16:0-33:1
+    Visibility: public -/
+def nearest.by_distance
+  (distance : Slice Std.U64) : Result (alloc.vec.Vec Std.U64) := do
+  let order ←
+    nearest.by_distance_loop0 distance (alloc.vec.Vec.new Std.U64) 0#usize
+  nearest.by_distance_loop1 distance order 1#usize
+
+/-- [commonty_storage_core::nearest::nearest]: loop 0:
+    Source: 'core/src/nearest.rs', lines 40:4-45:5
+    Visibility: public -/
+@[rust_loop]
+def nearest.nearest_loop
+  (distance : Slice Std.U64) (k : Std.U64) (order : alloc.vec.Vec Std.U64)
+  (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := alloc.vec.Vec.len order
+  if i < i1
+  then
+    let i2 := alloc.vec.Vec.len out
+    let i3 ← lift (UScalar.cast .U64 i2)
+    if i3 < k
+    then
+      let i4 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+          order i
+      let i5 ← lift (UScalar.cast .Usize i4)
+      let i6 ← Slice.index_usize distance i5
+      let out1 ←
+        if i6 != core.num.U64.MAX
+        then alloc.vec.Vec.push out i4
+        else ok out
+      let i7 ← i + 1#usize
+      nearest.nearest_loop distance k order out1 i7
+    else ok out
+  else ok out
+partial_fixpoint
+
+/-- [commonty_storage_core::nearest::nearest]:
+    Source: 'core/src/nearest.rs', lines 36:0-47:1
+    Visibility: public -/
+def nearest.nearest
+  (distance : Slice Std.U64) (k : Std.U64) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let order ← nearest.by_distance distance
+  nearest.nearest_loop distance k order (alloc.vec.Vec.new Std.U64) 0#usize
+
 /-- [commonty_storage_core::order::same_bool]:
     Source: 'core/src/order.rs', lines 4:0-10:1
     Visibility: public -/
@@ -5107,5 +5232,101 @@ def spot.pass_chance_distinct
   Result (Option (Std.U128 × Std.U128))
   := do
   spot.pass_chance_distinct_loop held total checks 1#u128 1#u128 0#u64
+
+/-- [commonty_storage_core::throttle::{impl core::clone::Clone for commonty_storage_core::throttle::Bucket}::clone]:
+    Source: 'core/src/throttle.rs', lines 4:9-4:14
+    Visibility: public -/
+def throttle.Bucket.Insts.CoreCloneClone.clone
+  (self : throttle.Bucket) : Result throttle.Bucket := do
+  ok self
+
+/-- Trait implementation: [commonty_storage_core::throttle::{impl core::clone::Clone for commonty_storage_core::throttle::Bucket}]
+    Source: 'core/src/throttle.rs', lines 4:9-4:14 -/
+@[reducible]
+def throttle.Bucket.Insts.CoreCloneClone : core.clone.Clone throttle.Bucket
+  := {
+  clone := throttle.Bucket.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_storage_core::throttle::{impl core::marker::Copy for commonty_storage_core::throttle::Bucket}]
+    Source: 'core/src/throttle.rs', lines 4:16-4:20 -/
+@[reducible]
+def throttle.Bucket.Insts.CoreMarkerCopy : core.marker.Copy throttle.Bucket
+  := {
+  cloneInst := throttle.Bucket.Insts.CoreCloneClone
+}
+
+/-- [commonty_storage_core::throttle::{impl core::fmt::Debug for commonty_storage_core::throttle::Bucket}::fmt]:
+    Source: 'core/src/throttle.rs', lines 4:22-4:27
+    Visibility: public -/
+def throttle.Bucket.Insts.CoreFmtDebug.fmt
+  (self : throttle.Bucket) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.tokens
+  let dyn1 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.last
+  core.fmt.Formatter.debug_struct_field2_finish f (toStr "Bucket tokens last")
+    dyn dyn1
+
+/-- Trait implementation: [commonty_storage_core::throttle::{impl core::fmt::Debug for commonty_storage_core::throttle::Bucket}]
+    Source: 'core/src/throttle.rs', lines 4:22-4:27 -/
+@[reducible]
+def throttle.Bucket.Insts.CoreFmtDebug : core.fmt.Debug throttle.Bucket := {
+  fmt := throttle.Bucket.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_storage_core::throttle::add_capped]:
+    Source: 'core/src/throttle.rs', lines 10:0-17:1 -/
+def throttle.add_capped
+  (a : Std.U64) (b : Std.U64) (cap : Std.U64) : Result Std.U64 := do
+  let s ← lift (core.num.U64.saturating_add a b)
+  if s > cap
+  then ok cap
+  else ok s
+
+/-- [commonty_storage_core::throttle::times]:
+    Source: 'core/src/throttle.rs', lines 19:0-21:1 -/
+def throttle.times (a : Std.U64) (b : Std.U64) : Result Std.U64 := do
+  core.num.U64.saturating_mul a b
+
+/-- [commonty_storage_core::throttle::refill]:
+    Source: 'core/src/throttle.rs', lines 24:0-35:1
+    Visibility: public -/
+def throttle.refill
+  (b : throttle.Bucket) (now : Std.U64) (rate : Std.U64) (burst : Std.U64) :
+  Result throttle.Bucket
+  := do
+  if now <= b.last
+  then if b.tokens > burst
+       then ok { b with tokens := burst }
+       else ok b
+  else
+    let i ← now - b.last
+    let i1 ← throttle.times i rate
+    let i2 ← throttle.add_capped b.tokens i1 burst
+    ok { tokens := i2, last := now }
+
+/-- [commonty_storage_core::throttle::take]:
+    Source: 'core/src/throttle.rs', lines 40:0-64:1
+    Visibility: public -/
+def throttle.take
+  (b : throttle.Bucket) (now : Std.U64) (rate : Std.U64) (burst : Std.U64)
+  (want : Std.U64) :
+  Result (Bool × throttle.Bucket)
+  := do
+  if rate = 0#u64
+  then ok (true, b)
+  else
+    let r ← throttle.refill b now rate burst
+    if r.tokens >= want
+    then let i ← r.tokens - want
+         ok (true, { r with tokens := i })
+    else
+      if want > burst
+      then
+        if r.tokens = burst
+        then ok (true, { r with tokens := 0#u64 })
+        else ok (false, r)
+      else ok (false, r)
 
 end StorageCore

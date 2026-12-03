@@ -171,4 +171,11 @@ structure repair.Plan where
   no_room : Std.U64
   spare : Std.U64
 
+/-- [commonty_storage_core::throttle::Bucket]
+    Source: 'core/src/throttle.rs', lines 5:0-8:1
+    Visibility: public -/
+structure throttle.Bucket where
+  tokens : Std.U64
+  last : Std.U64
+
 end StorageCore
