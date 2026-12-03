@@ -55,8 +55,9 @@ outside addresses later.
   address; Cloudflare sends its own confirmation, and once clicked the address
   is the member's confirmed email. Invites start the same way: Cloudflare's
   confirmation, then Commonty's invite.
-- After that, notices (invites, security alerts, shares, box alerts) go to that
-  address through Cloudflare, free, from commonty.org.
+- After that, Commonty emails that address about two things only, through
+  Cloudflare, free, from commonty.org: invites, and signing in (a new device
+  added to the account). Nothing else for now.
 - Cloudflare allows 200 verified addresses per account. Cloudflare holds the
   list of members' outside addresses: the one exception to email staying
   private.
@@ -86,5 +87,4 @@ no reverse DNS, residential blocklists). The options, for when it is decided:
 
 ## Open
 
-- Which notices are emailed, and whether each can be turned off.
 - Organisation addresses.
