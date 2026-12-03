@@ -478,7 +478,6 @@ export class Storage {
   constructor(ctx, env) {
     this.storage = ctx.storage;
     this.env = env;
-    this.nonces = new Map();
   }
 
   async fetch(request) {
@@ -525,12 +524,16 @@ export class Storage {
     }
     if (!good) return [null, null, text(403, 'not signed by that key')];
     const msg = JSON.parse(message);
-    if (!fresh(msg.at) || typeof msg.nonce !== 'string') return [null, null, text(403, 'stale')];
-    // a nonce is remembered as long as its message is fresh
-    const seen = `${key}:${msg.nonce}`;
-    for (const [n, at] of this.nonces) if (Math.abs(now() - at) > SKEW) this.nonces.delete(n);
-    if (this.nonces.has(seen)) return [null, null, text(403, 'repeated')];
-    this.nonces.set(seen, msg.at);
+    if (!fresh(msg.at) || typeof msg.nonce !== 'string' || msg.nonce.length > 64) return [null, null, text(403, 'stale')];
+    // Each key's messages only move forward, and survive the object being
+    // evicted: kept is the newest second taken and the nonces taken in it.
+    // One row per key, written with each message the key sends.
+    const hw = (await this.storage.get(`hw:${key}`)) ?? { at: 0, nonces: [] };
+    if (msg.at < hw.at || (msg.at === hw.at && (hw.nonces.includes(msg.nonce) || hw.nonces.length >= 64))) {
+      return [null, null, text(403, 'repeated or older than the last')];
+    }
+    const next = msg.at === hw.at ? { at: hw.at, nonces: [...hw.nonces, msg.nonce] } : { at: msg.at, nonces: [msg.nonce] };
+    await this.storage.put(`hw:${key}`, next);
     return [msg, key, null];
   }
 

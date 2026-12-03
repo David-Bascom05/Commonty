@@ -100,6 +100,8 @@ impl World {
             });
             w.start(i);
         }
+        // a box takes nothing signed in the second it started
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         w
     }
 
@@ -261,7 +263,7 @@ fn requests_must_be_signed_fresh_once_and_for_this_box() {
     let me = s.key();
     let owner = owner_signer(&w.keys);
     let put = |name: &str| Request::new(Op::Put, name, 0, 0, me, b"x".to_vec());
-    let (a, frame) = ask(s, &owner, put("index/1"), now());
+    let (a, frame) = ask(s, &owner, put("index/1"), now() + 1);
     assert_eq!(a.status, Status::Ok);
     // the same frame again
     let again = s.handle(&frame);
@@ -275,17 +277,23 @@ fn requests_must_be_signed_fresh_once_and_for_this_box() {
         Status::Stale
     );
     assert_eq!(
-        ask(s, &key(50), put("index/3"), now()).0.status,
+        ask(s, &key(50), put("index/3"), now() + 1).0.status,
         Status::Refused
     );
     let mut elsewhere = put("index/4");
     elsewhere.to = [1; 32];
-    assert_eq!(ask(s, &owner, elsewhere, now()).0.status, Status::Refused);
-    assert_eq!(ask(s, &owner, put("tmp/x"), now()).0.status, Status::Bad);
-    assert_eq!(ask(s, &owner, put("../x"), now()).0.status, Status::Bad);
+    assert_eq!(
+        ask(s, &owner, elsewhere, now() + 1).0.status,
+        Status::Refused
+    );
+    assert_eq!(
+        ask(s, &owner, put("tmp/x"), now() + 1).0.status,
+        Status::Bad
+    );
+    assert_eq!(ask(s, &owner, put("../x"), now() + 1).0.status, Status::Bad);
     // a changed byte: the box answers, unsigned to any request
     let mut req = put("index/5");
-    let mut bad = req.seal(&owner, now()).unwrap();
+    let mut bad = req.seal(&owner, now() + 1).unwrap();
     let last = bad.len() - 1;
     bad[last] ^= 1;
     let ans = Answer::open(&s.handle(&bad), &me, &[0; 32]).unwrap();
@@ -415,7 +423,7 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
             &server,
             &b0.key,
             Request::new(Op::Put, name, 0, 0, newkey.verifying_key().to_bytes(), body),
-            now(),
+            now() + 1,
         )
         .0
     };
@@ -589,12 +597,12 @@ fn names_that_leave_the_box_are_refused() {
             Op::Spot,
         ] {
             assert_eq!(
-                ask(s, &owner, req(op, name), now()).0.status,
+                ask(s, &owner, req(op, name), now() + 1).0.status,
                 Status::Bad,
                 "{op:?} {name:?}"
             );
             assert_eq!(
-                ask(s, peer, req(op, name), now()).0.status,
+                ask(s, peer, req(op, name), now() + 1).0.status,
                 Status::Bad,
                 "{op:?} {name:?}"
             );
@@ -610,27 +618,27 @@ fn names_that_leave_the_box_are_refused() {
         "a\\b/",
     ] {
         assert_eq!(
-            ask(s, &owner, req(Op::List, prefix), now()).0.status,
+            ask(s, &owner, req(Op::List, prefix), now() + 1).0.status,
             Status::Bad,
             "{prefix:?}"
         );
         assert_eq!(
-            ask(s, peer, req(Op::List, prefix), now()).0.status,
+            ask(s, peer, req(Op::List, prefix), now() + 1).0.status,
             Status::Bad,
             "{prefix:?}"
         );
     }
     // the right ones still work
     assert_eq!(
-        ask(s, peer, req(Op::List, "stripes/"), now()).0.status,
+        ask(s, peer, req(Op::List, "stripes/"), now() + 1).0.status,
         Status::Ok
     );
     assert_eq!(
-        ask(s, peer, req(Op::List, "index/"), now()).0.status,
+        ask(s, peer, req(Op::List, "index/"), now() + 1).0.status,
         Status::Refused
     );
     assert_eq!(
-        ask(s, &owner, req(Op::List, ""), now()).0.status,
+        ask(s, &owner, req(Op::List, ""), now() + 1).0.status,
         Status::Ok
     );
     // and the store itself refuses to list outside its directory
@@ -785,4 +793,27 @@ fn reads_rank_boxes_by_measured_round_trips() {
         n.latency.note(1, 1_000_000);
     }
     assert!(n.distance(2) < n.distance(1));
+}
+
+#[test]
+fn a_request_is_taken_once_even_across_a_restart() {
+    let w = World::new(1);
+    let b = &w.boxes[0];
+    let owner = owner_signer(&w.keys);
+    let put = Request::new(Op::Put, "index/r", 0, 0, b.server.key(), b"x".to_vec());
+    let (a, frame) = ask(&b.server, &owner, put, now() + 1);
+    assert_eq!(a.status, Status::Ok);
+    // the box restarts: the nonces it had seen are gone, the request is not new
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let restarted = PieceServer::new(
+        b.store.clone(),
+        b.key.clone(),
+        w.keys.owner(),
+        &[],
+        &[],
+        1 << 20,
+    );
+    let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+    let again = Answer::open(&restarted.handle(&frame), &restarted.key(), &id).unwrap();
+    assert_eq!(again.status, Status::Stale);
 }

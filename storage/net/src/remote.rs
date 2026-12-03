@@ -228,7 +228,13 @@ impl RemoteStore {
     }
 
     fn ok(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Vec<u8>> {
-        let ans = self.call(op, name, a, b, body)?;
+        let mut ans = self.call(op, name, a, b, body.clone())?;
+        // a box takes nothing signed in or before the second it started: once
+        // more, a second later
+        if ans.status == Status::Stale {
+            std::thread::sleep(Duration::from_millis(1100));
+            ans = self.call(op, name, a, b, body)?;
+        }
         let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
             Status::Ok => Ok(ans.body),

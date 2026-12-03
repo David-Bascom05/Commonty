@@ -136,7 +136,7 @@ test('one lease per piece, a receipt only for the holder, signed as the Rust arb
   assert.equal(gen, 2n);
   const status = await call(owner, 'status');
   assert.equal(status[1].leases[LEASE].grants.length, 2);
-  assert.equal(env.STORAGE.get('fleet').kept.size, 1, 'one lease kept, nothing else written');
+  assert.equal([...env.STORAGE.get('fleet').kept.keys()].filter((k) => !k.startsWith('hw:')).length, 1, 'one lease kept, nothing else written');
 });
 
 test('a lease never names the claimant itself, and runs out', async () => {
@@ -249,7 +249,7 @@ test('spot checks: a box that holds its piece passes, one that does not fails an
   const store = env.STORAGE.get('fleet');
   const put = store.kept.set.bind(store.kept);
   store.kept.set = (k, v) => {
-    writes.push(k);
+    if (!k.startsWith('hw:')) writes.push(k);
     return put(k, v);
   };
   const [, bad] = await call(owner, 'check', { count: 4 });
@@ -273,7 +273,7 @@ test('repair falling behind, stuck or out of room is mailed once; quiet reports 
   let writes = 0;
   const put = store.kept.set.bind(store.kept);
   store.kept.set = (k, v) => {
-    writes += 1;
+    if (!k.startsWith('hw:')) writes += 1;
     return put(k, v);
   };
   await call(boxA, 'report', { report: quiet });
@@ -360,4 +360,16 @@ test('a box is charged only for pieces it claimed itself or that were committed 
   assert.equal(askedB, 0, JSON.stringify(results));
   const [, status] = await call(owner, 'status');
   assert.equal(status.boxes[boxB.pub].fail, 0);
+});
+
+test('a signed message is taken once, even after the object restarts', async () => {
+  const { env, call } = service();
+  const fixed = { nonce: 'bb'.repeat(16), at: now() };
+  assert.equal((await call(owner, 'status', {}, fixed))[0], 200);
+  env.STORAGE.get('fleet').restart();
+  assert.equal((await call(owner, 'status', {}, fixed))[0], 403, 'the same message after a restart');
+  assert.equal((await call(owner, 'status', {}, { at: now() - 5 }))[0], 403, 'an older one');
+  assert.equal((await call(owner, 'status', {}, { at: now() }))[0], 200, 'a new one in the same second');
+  later(1);
+  assert.equal((await call(owner, 'status'))[0], 200);
 });

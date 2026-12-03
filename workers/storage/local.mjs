@@ -46,7 +46,11 @@ export function local(settings, { timers = true } = {}) {
           };
         },
       };
-      const instance = new Kind(ctx, env);
+      let instance = new Kind(ctx, env);
+      // what Cloudflare does when an object is evicted: a new instance, the same storage
+      object.restart = () => {
+        instance = new Kind(ctx, env);
+      };
       object.ring = async () => {
         alarm = null;
         await instance.alarm();

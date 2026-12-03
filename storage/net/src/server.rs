@@ -42,6 +42,9 @@ pub struct PieceServer {
     owner: Key,
     roles: HashMap<Key, Role>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
+    // the nonces seen before this server started are gone: nothing signed
+    // at or before its first second is taken
+    started: u64,
     staged_limit: u64,
     // the key repair receipts are signed with (the storage Worker's)
     arbiter: Option<Key>,
@@ -144,6 +147,7 @@ impl PieceServer {
             owner,
             roles,
             nonces: Mutex::new(HashMap::new()),
+            started: now(),
             staged_limit,
             arbiter: None,
         }
@@ -172,7 +176,7 @@ impl PieceServer {
 
     fn fresh(&self, req: &Request) -> bool {
         let t = now();
-        if req.time.abs_diff(t) > SKEW {
+        if req.time.abs_diff(t) > SKEW || req.time <= self.started {
             return false;
         }
         let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
