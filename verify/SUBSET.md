@@ -45,6 +45,10 @@ Hard errors (the function body is dropped):
   `Self` in trait impls instantiated with `&mut`: Aeneas emits it, the Lean
   does not compile.
 
+- A `bool` `let` built from a comparison inside a loop, e.g.
+  `let used = a || n > 0;`: Aeneas emits `ok (n > 0)` untyped, which Lean takes
+  as a `Prop` (the file does not build). Put it in a `fn ... -> bool`.
+
 Translate but break the build of the whole Lean file (avoid entirely):
 
 - Iterator adapters: `.filter(..)`, `.map(..)` on iterators, `.any`,
@@ -64,6 +68,7 @@ Axioms (no model, no proofs):
   Use sorted `Vec`s (or `Vec<(K, V)>`) with our own lookup.
 - `String` methods (even `len`). Keep names/paths out of the pure core;
   use ids (`u64`, `[u8; 32]`).
+- `u64::saturating_mul` (`saturating_add` is fine). Use `checked_mul` and match.
 - Anything in `std::` beyond the above: time, I/O, threads, randomness.
 
 ## How to write the pure core so the proofs are cheap
