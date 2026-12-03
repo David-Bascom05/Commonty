@@ -530,3 +530,140 @@ fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
         Some(&Route::Direct(format!("http://{target}")))
     );
 }
+
+#[test]
+fn names_that_leave_the_box_are_refused() {
+    let w = World::new(2);
+    let s = &w.boxes[0].server;
+    let me = s.key();
+    let owner = owner_signer(&w.keys);
+    let peer = &w.boxes[1].key;
+    let req = |op: Op, name: &str| Request::new(op, name, 0, 1 << 20, me, b"x".to_vec());
+    for name in [
+        "pieces/../x",
+        "pieces/../../etc/passwd",
+        "stripes/./a",
+        "pieces//a",
+        "/etc/passwd",
+        "pieces/a\\..\\b",
+        "pieces/a\0b",
+        "pieces/a/",
+        "",
+    ] {
+        for op in [
+            Op::Put,
+            Op::Get,
+            Op::Range,
+            Op::Exists,
+            Op::Delete,
+            Op::Spot,
+        ] {
+            assert_eq!(
+                ask(s, &owner, req(op, name), now()).0.status,
+                Status::Bad,
+                "{op:?} {name:?}"
+            );
+            assert_eq!(
+                ask(s, peer, req(op, name), now()).0.status,
+                Status::Bad,
+                "{op:?} {name:?}"
+            );
+        }
+    }
+    for prefix in [
+        "../",
+        "pieces/../",
+        "pieces",
+        "/",
+        "pieces/..",
+        "stripes/../../",
+        "a\\b/",
+    ] {
+        assert_eq!(
+            ask(s, &owner, req(Op::List, prefix), now()).0.status,
+            Status::Bad,
+            "{prefix:?}"
+        );
+        assert_eq!(
+            ask(s, peer, req(Op::List, prefix), now()).0.status,
+            Status::Bad,
+            "{prefix:?}"
+        );
+    }
+    // the right ones still work
+    assert_eq!(
+        ask(s, peer, req(Op::List, "stripes/"), now()).0.status,
+        Status::Ok
+    );
+    assert_eq!(
+        ask(s, peer, req(Op::List, "index/"), now()).0.status,
+        Status::Refused
+    );
+    assert_eq!(
+        ask(s, &owner, req(Op::List, ""), now()).0.status,
+        Status::Ok
+    );
+    // and the store itself refuses to list outside its directory
+    let store = &w.boxes[0].store;
+    for prefix in ["../", "pieces/../../", "/etc/", "a\\b/"] {
+        assert!(store.list(prefix).is_err(), "{prefix:?}");
+    }
+}
+
+// a box that answers every read with a full part, signed with its own key
+fn hostile_box(w: &World, first: Vec<u8>) -> SocketAddr {
+    let key = w.boxes[0].key.clone();
+    let listener =
+        w.rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = axum::Router::new().route(
+        "/v1",
+        axum::routing::post(move |body: axum::body::Bytes| {
+            let key = key.clone();
+            let first = first.clone();
+            async move {
+                let (req, id) = Request::open(&body).unwrap();
+                let mut part = if req.a == 0 { first } else { Vec::new() };
+                // more than asked for when the first part says so, else exactly
+                let len = (req.b as usize).max(part.len());
+                part.resize(len, 7);
+                Answer::ok(part).seal(&key, &id)
+            }
+        }),
+    );
+    w.rt.spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    addr
+}
+
+#[test]
+fn a_box_cannot_make_a_reader_take_more_than_the_blob() {
+    let w = World::new(1);
+    let owner = owner_signer(&w.keys);
+    let remote = |addr: SocketAddr| {
+        RemoteStore::new(
+            w.boxes[0].key.verifying_key().to_bytes(),
+            owner.clone(),
+            vec![Route::Direct(format!("http://{addr}"))],
+        )
+    };
+    // a piece whose header says 100 bytes, followed by an endless stream
+    let (small, _) = commonty_storage::piece::make(&[1; 32], 0, 2, 1, &[5; 100]);
+    let header = small[..commonty_storage::piece::header_size_for(100)].to_vec();
+    let name = piece_name(&[1; 32], 2, 1, 0);
+    let e = remote(hostile_box(&w, header)).get(&name).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    // a header claiming a size no bundle has
+    let mut huge = small[..commonty_storage::piece::fixed_size()].to_vec();
+    let at = commonty_storage::piece::fixed_size() - 12;
+    huge[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let e = remote(hostile_box(&w, huge)).get(&name).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    // a part larger than was asked for
+    let e = remote(hostile_box(&w, vec![0; 2000]))
+        .get_range("index/x", 0, 1000)
+        .unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+}

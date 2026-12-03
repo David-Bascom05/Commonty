@@ -23,6 +23,7 @@ pub trait PieceStore: Send + Sync {
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
         && !name.starts_with('/')
+        && !name.contains(['\\', '\0'])
         && name
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..");
@@ -222,6 +223,10 @@ impl PieceStore for DirStore {
         }
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        // a directory under the box, or the whole box: never outside it
+        if !prefix.is_empty() {
+            check_name(prefix.strip_suffix('/').unwrap_or(""))?;
+        }
         self.up()?;
         let mut out = Vec::new();
         let base = self.root.join(prefix);

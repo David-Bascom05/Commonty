@@ -1,12 +1,29 @@
 use crate::server::spot_answer;
 use crate::wire::{hex, names_of, now, request_id, Answer, Key, Op, Request, Status, MOST_FRAME};
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::spot;
+use commonty_storage::{piece, spot};
 use ed25519_dalek::SigningKey;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+// the largest blob a box can hold for anyone: a piece of the largest bundle
+// with k = 1, with room to spare, or a sealed index
+pub const MOST_BLOB: u64 = 256 << 20;
+
+fn hostile(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why.to_string())
+}
+
+// the whole size of a piece from its header's fixed part
+fn blob_size(fixed: &[u8]) -> io::Result<u64> {
+    let len = piece::announced_len(fixed).map_err(|_| hostile("not a piece header"))?;
+    if len > MOST_BLOB {
+        return Err(hostile("a piece larger than any bundle"));
+    }
+    Ok(piece::header_size_for(len) as u64 + len)
+}
 
 // reads are asked for in parts no larger than this: a part is one message
 // through the relay
@@ -184,6 +201,15 @@ impl RemoteStore {
         }
     }
 
+    // one part of a blob: never more than asked for
+    fn part(&self, name: &str, offset: u64, want: u64) -> io::Result<Vec<u8>> {
+        let part = self.ok(Op::Range, name, offset, want, vec![])?;
+        if part.len() as u64 > want {
+            return Err(hostile("the box sent more than was asked for"));
+        }
+        Ok(part)
+    }
+
     // a spot check of one block of one piece, as the box answers it
     pub fn spot(&self, stripe: &str, piece: u32, leaf: u64) -> io::Result<spot::Answer> {
         let body = self.ok(Op::Spot, stripe, piece as u64, leaf, vec![])?;
@@ -199,10 +225,20 @@ impl PieceStore for RemoteStore {
 
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
+        let mut cap = MOST_BLOB;
+        let mut sized = !name.starts_with("pieces/");
         loop {
-            let part = self.ok(Op::Range, name, out.len() as u64, PART, vec![])?;
+            let part = self.part(name, out.len() as u64, PART)?;
             let short = (part.len() as u64) < PART;
             out.extend_from_slice(&part);
+            // a piece says its own size in its header: no more is taken
+            if !sized && out.len() >= piece::fixed_size() {
+                cap = blob_size(&out[..piece::fixed_size()])?;
+                sized = true;
+            }
+            if out.len() as u64 > cap {
+                return Err(hostile("the box sent more than the blob can hold"));
+            }
             if short {
                 return Ok(out);
             }
@@ -213,7 +249,7 @@ impl PieceStore for RemoteStore {
         let mut out = Vec::new();
         while (out.len() as u64) < len {
             let want = (len - out.len() as u64).min(PART);
-            let part = self.ok(Op::Range, name, offset + out.len() as u64, want, vec![])?;
+            let part = self.part(name, offset + out.len() as u64, want)?;
             let short = (part.len() as u64) < want;
             out.extend_from_slice(&part);
             if short {

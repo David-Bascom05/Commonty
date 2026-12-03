@@ -68,8 +68,40 @@ fn staged_name(name: &str) -> String {
     format!("{STAGED}{}", name.replace('/', "_"))
 }
 
+// a box's own name for a blob: plain segments of letters, digits, '.', '-'
+// and '_', none of them "." or "..", no empty ones, nothing leading or
+// trailing; a list prefix is the same with a trailing '/', or nothing
+fn segment_ok(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != "."
+        && seg != ".."
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+pub fn name_ok(name: &str) -> bool {
+    name.len() <= crate::wire::MOST_NAME && name.split('/').all(segment_ok)
+}
+
+pub fn prefix_ok(prefix: &str) -> bool {
+    prefix.is_empty() || prefix.strip_suffix('/').is_some_and(name_ok)
+}
+
+fn shape_ok(req: &Request) -> bool {
+    match req.op {
+        Op::Free => req.name.is_empty(),
+        Op::List => prefix_ok(&req.name),
+        _ => name_ok(&req.name),
+    }
+}
+
+fn top(name: &str) -> &str {
+    name.split('/').next().unwrap_or("")
+}
+
 fn reserved(name: &str) -> bool {
-    name.starts_with("tmp/") || name.starts_with(STAGED) || name == "commonty-box"
+    matches!(top(name), "tmp" | "incoming") || name == "commonty-box"
 }
 
 fn io_answer(e: io::Error) -> Answer {
@@ -146,6 +178,9 @@ impl PieceServer {
         // checked after the signature and the key, so strangers cannot fill the table
         if !self.fresh(req) {
             return Answer::status(Status::Stale, "stale or repeated request");
+        }
+        if !shape_ok(req) {
+            return Answer::status(Status::Bad, "not a usable name");
         }
         if reserved(&req.name) {
             return Answer::status(Status::Bad, "reserved name");
@@ -292,12 +327,15 @@ impl PieceServer {
 }
 
 fn allowed(role: Role, req: &Request) -> bool {
-    let data = req.name.starts_with("pieces/") || req.name.starts_with("stripes/");
+    // names here have passed shape_ok: the first segment is the whole story
+    let under = |dir: &str| top(&req.name) == dir && req.name.len() > dir.len();
+    let data = under("pieces") || under("stripes");
     match (role, req.op) {
         (Role::Owner, _) => true,
-        (_, Op::Free | Op::Spot) => true,
+        (_, Op::Free) => true,
+        (_, Op::Spot) => under("stripes"),
         (Role::Peer, Op::Get | Op::Range | Op::Exists | Op::List | Op::Put) => data,
-        (Role::Checker, Op::Get | Op::List | Op::Exists) => req.name.starts_with("stripes/"),
+        (Role::Checker, Op::Get | Op::List | Op::Exists) => under("stripes"),
         _ => false,
     }
 }
