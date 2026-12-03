@@ -45,9 +45,46 @@ by either admin key and refuses others.
 - Signing with a key held in a laptop's TPM.
 - Report storage and mail fit within Cloudflare's free limits.
 
+## Storage (branch storage, not on any box yet)
+
+Design in [../design/storage.md](../design/storage.md). Off on every box until
+turned on; home1's system is unchanged by it.
+
+Proved in Lean, with no gaps and only Lean's three standard axioms
+(`proofs/storage/README.md`, `verify/README.md`):
+
+- The design: all 12 properties of "What is proved", and every rule the proofs
+  corrected: one piece per disk, a proportional ratio below the target that
+  never loses safety as disks are added, leased repair, re-checking before
+  removal, the cleanup write barrier, spot checks that need the bytes, keys
+  derived from the master key, deletions that stay deleted.
+- The code: every function of `storage/core` (Rust), translated by Aeneas and
+  proved; re-translating the code on this branch gives the same Lean.
+  `verify/check.sh` rebuilds and audits it.
+
+Tested (`nix build .#checks.x86_64-linux.storage` and `storage-boxes`):
+
+- 95 Rust test groups across core, store and net: property tests, a crash at
+  each of 90 write steps, seeded simulations of thousands of fleet steps, and a
+  test reproducing every security and proof finding.
+- Four boxes in two homes with ZFS and software TPMs: files at 2+1, a box lost
+  and its pieces rebuilt once, its return, a lying box caught with nothing lost.
+- The storage Worker's relay, leases and spot checks with node.
+
+Speed, on this laptop (`storage/BENCHMARKS.md`): encrypting and splitting
+1.2-1.4 GB/s, listing 10,000 files 0.7 ms, a movie's first bytes under 1 ms
+from local boxes, house-network transfer 250 MB/s up and 680 MB/s down.
+
+Not done:
+
+- Nothing has run on real boxes or real Cloudflare; the storage Worker is not
+  deployed.
+- The relay fits about 1 TB a day on the free plan: enough for normal repair,
+  not for rebuilding a whole multi-terabyte box through it.
+- One owner per box; sharing; what a friend's box gives against what it gets;
+  moving data from the old system.
+
 ## Not built yet
 
-- No release is published yet: `home1` does not update itself until one is and
-  it has been given the configuration that looks for it.
-- Reports and alerts, rollout order between boxes, and the Cloudflare tunnel.
+- Rollout order between boxes.
 - The graphical installer.
