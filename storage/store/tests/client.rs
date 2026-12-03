@@ -1,0 +1,451 @@
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::Client;
+use commonty_storage::keys::Keys;
+use commonty_storage::stripe::piece_name;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+struct World {
+    _dir: TempDir,
+    c: Client,
+    boxes: Vec<Arc<MemStore>>,
+}
+
+// deterministic bytes that do not compress or repeat
+fn data(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn attach(c: &mut Client, boxes: &[Arc<MemStore>]) {
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(
+            100 + i as u64,
+            &format!("region{}", i % 3),
+            &format!("home{i}"),
+            &format!("box{i}"),
+            b.clone(),
+        );
+    }
+}
+
+fn world(n: usize) -> World {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    attach(&mut c, &boxes);
+    World {
+        _dir: dir,
+        c,
+        boxes,
+    }
+}
+
+fn other_device(w: &World, name: &str) -> (TempDir, Client) {
+    let dir = TempDir::new().unwrap();
+    let mut c = Client::create(
+        &dir.path().join("dev"),
+        name,
+        Keys::from_master(*w.c.keys().master()),
+    )
+    .unwrap();
+    c.clock = w.c.clock;
+    attach(&mut c, &w.boxes);
+    (dir, c)
+}
+
+// a device with no cache: every read goes to the boxes
+fn fresh_reader(w: &mut World) -> (TempDir, Client) {
+    w.c.sync().unwrap();
+    let (d, mut c) = other_device(w, "reader");
+    c.sync().unwrap();
+    (d, c)
+}
+
+#[test]
+fn put_get_list_delete_history_restore() {
+    let mut w = world(3);
+    let small = b"hello".to_vec();
+    let big = data(9_000_000, 1);
+    w.c.put("docs/a.txt", &small).unwrap();
+    w.c.put("/movies//b.bin", &big).unwrap();
+    w.c.put("empty", b"").unwrap();
+    assert_eq!(w.c.get("docs/a.txt").unwrap(), small);
+    assert_eq!(w.c.get("movies/b.bin").unwrap(), big);
+    assert_eq!(w.c.get("empty").unwrap(), b"");
+    let names: Vec<String> = w.c.list().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, vec!["docs/a.txt", "empty", "movies/b.bin"]);
+    w.c.flush().unwrap();
+    // from the boxes alone, on a device that never saw the files
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("movies/b.bin").unwrap(), big);
+    assert_eq!(r.get("docs/a.txt").unwrap(), small);
+
+    w.c.clock = Some(1_000_100);
+    w.c.put("docs/a.txt", b"second").unwrap();
+    w.c.clock = Some(1_000_200);
+    w.c.delete("docs/a.txt").unwrap();
+    assert!(w.c.get("docs/a.txt").is_err());
+    let h = w.c.history("docs/a.txt").unwrap();
+    assert_eq!(h.len(), 3);
+    assert!(h[0].deleted);
+    w.c.restore("docs/a.txt", h[2].version).unwrap();
+    assert_eq!(w.c.get("docs/a.txt").unwrap(), small);
+}
+
+#[test]
+fn identical_chunks_are_stored_once() {
+    let mut w = world(3);
+    let big = data(6_000_000, 2);
+    w.c.put("a", &big).unwrap();
+    let chunks = w.c.cat.chunks.len();
+    let bytes: u64 = w.c.cat.bundles.values().map(|b| b.len).sum();
+    w.c.put("copy of a", &big).unwrap();
+    let mut edited = big.clone();
+    edited[3_000_000] ^= 1;
+    w.c.put("a", &edited).unwrap();
+    // one edited byte costs about one chunk, not the file
+    let added: u64 = w.c.cat.bundles.values().map(|b| b.len).sum::<u64>() - bytes;
+    assert!(w.c.cat.chunks.len() <= chunks + 2);
+    assert!(added < 4_300_000, "{added}");
+    assert_eq!(w.c.get("a").unwrap(), edited);
+    assert_eq!(w.c.get("copy of a").unwrap(), big);
+}
+
+#[test]
+fn a_changed_piece_is_found_before_use() {
+    let mut w = world(3);
+    let big = data(3_000_000, 3);
+    w.c.put("f", &big).unwrap();
+    w.c.flush().unwrap();
+    // change a byte deep in every piece on box 0
+    let names = w.boxes[0].list("pieces/").unwrap();
+    assert!(!names.is_empty());
+    for n in &names {
+        assert!(w.boxes[0].tamper(n, 200_000));
+    }
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("f").unwrap(), big);
+    // the box's own check finds it, throws it away, and the piece is rebuilt
+    let rep = w.c.repair(false).unwrap();
+    assert_eq!(rep.bad_pieces, names.len());
+    assert_eq!(rep.rebuilt, names.len());
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("f").unwrap(), big);
+}
+
+#[test]
+fn losing_m_boxes_loses_nothing_and_repair_restores_the_spare() {
+    let mut w = world(5);
+    w.c.set_ratio("/", 3, 2).unwrap();
+    let files: Vec<Vec<u8>> = (0..6)
+        .map(|i| data(500_000 + i * 300_000, 10 + i as u64))
+        .collect();
+    for (i, f) in files.iter().enumerate() {
+        w.c.put(&format!("f{i}"), f).unwrap();
+    }
+    w.c.flush().unwrap();
+    // five boxes, five pieces: two lost for good
+    w.boxes[1].wipe();
+    w.boxes[3].offline.store(true, Ordering::SeqCst);
+    let (_d, r) = fresh_reader(&mut w);
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(&r.get(&format!("f{i}")).unwrap(), f);
+    }
+    // a wiped box answers without its pieces: rebuilt at once
+    let rep = w.c.repair(false).unwrap();
+    assert!(rep.rebuilt > 0);
+    assert_eq!(rep.stuck, 0);
+    // the silent box waits; after ten minutes with no spare it would go, with
+    // one spare left (3+2 lost one) it waits about a day
+    w.boxes[3].offline.store(false, Ordering::SeqCst);
+    w.boxes[1].wipe();
+    w.boxes[4].wipe();
+    let rep = w.c.repair(false).unwrap();
+    assert_eq!(rep.stuck, 0);
+    let (_d, r) = fresh_reader(&mut w);
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(&r.get(&format!("f{i}")).unwrap(), f);
+    }
+}
+
+#[test]
+fn a_silent_box_is_repaired_by_the_rules_and_its_copies_dropped_when_back() {
+    let mut w = world(4);
+    let f = data(2_000_000, 20);
+    w.c.put("f", &f).unwrap();
+    w.c.flush().unwrap();
+    w.c.repair(false).unwrap();
+    // which box holds a piece? silence one of them
+    let st =
+        w.c.cat
+            .bundles
+            .values()
+            .next()
+            .unwrap()
+            .stripe
+            .clone()
+            .unwrap();
+    let silent = st.holders[0].place;
+    let silent_box = w.boxes[(silent - 100) as usize].clone();
+    silent_box.offline.store(true, Ordering::SeqCst);
+    // 2+1 with one silent: no spare left, so ten minutes
+    w.c.clock = Some(1_000_000 + 599);
+    assert_eq!(w.c.repair(false).unwrap().rebuilt, 0);
+    w.c.clock = Some(1_000_000 + 601);
+    let rep = w.c.repair(false).unwrap();
+    assert_eq!(rep.rebuilt, 1, "{rep:?}");
+    silent_box.offline.store(false, Ordering::SeqCst);
+    let rep = w.c.repair(false).unwrap();
+    assert_eq!(rep.removed, 1);
+    assert!(silent_box.list("pieces/").unwrap().is_empty());
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("f").unwrap(), f);
+}
+
+#[test]
+fn the_recovery_key_alone_recovers_everything() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, key) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    attach(&mut c, &boxes);
+    let files: Vec<Vec<u8>> = (0..5)
+        .map(|i| data(100_000 * (i + 1), 30 + i as u64))
+        .collect();
+    for (i, f) in files.iter().enumerate() {
+        c.put(&format!("dir/f{i}"), f).unwrap();
+    }
+    c.sync().unwrap();
+    drop(c);
+    // the laptop is gone; a new device has the key on paper and the boxes
+    let mut r = Client::recover(&dir.path().join("new"), "phone", &key).unwrap();
+    attach(&mut r, &boxes);
+    r.sync().unwrap();
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(&r.get(&format!("dir/f{i}")).unwrap(), f);
+    }
+    // any other key gets nothing
+    let (mut stranger, _) = Client::init(&dir.path().join("stranger"), "x").unwrap();
+    attach(&mut stranger, &boxes);
+    stranger.sync().unwrap();
+    assert!(stranger.list().is_empty());
+}
+
+#[test]
+fn offline_devices_keep_both_edits_and_agree() {
+    let mut w = world(3);
+    w.c.put("notes.txt", b"v1").unwrap();
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    assert_eq!(phone.get("notes.txt").unwrap(), b"v1");
+    // both edit while apart
+    w.c.clock = Some(1_000_010);
+    w.c.put("notes.txt", b"laptop edit").unwrap();
+    phone.clock = Some(1_000_020);
+    phone.put("notes.txt", b"phone edit").unwrap();
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    phone.sync().unwrap();
+    let a = w.c.list();
+    let b = phone.list();
+    assert_eq!(a, b);
+    let names: Vec<&str> = a.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, vec!["notes.txt", "notes (conflict from laptop).txt"]);
+    assert_eq!(w.c.get("notes.txt").unwrap(), b"phone edit");
+    assert_eq!(
+        w.c.get("notes (conflict from laptop).txt").unwrap(),
+        b"laptop edit"
+    );
+    assert_eq!(
+        phone.get("notes (conflict from laptop).txt").unwrap(),
+        b"laptop edit"
+    );
+}
+
+#[test]
+fn changing_the_ratio_moves_pieces_and_keeps_the_file() {
+    let mut w = world(6);
+    let f = data(1_500_000, 40);
+    w.c.put("photos/x.jpg", &f).unwrap();
+    w.c.put("other", b"stays 2+1").unwrap();
+    w.c.flush().unwrap();
+    let before: usize = w
+        .boxes
+        .iter()
+        .map(|b| b.list("pieces/").unwrap().len())
+        .sum();
+    assert_eq!(before, 3);
+    w.c.set_ratio("photos", 4, 2).unwrap();
+    let r = w.c.flush().unwrap();
+    assert_eq!(r.migrated, 1);
+    let names: Vec<String> = w
+        .boxes
+        .iter()
+        .flat_map(|b| b.list("pieces/").unwrap())
+        .collect();
+    assert_eq!(names.len(), 6, "{names:?}");
+    assert!(names.iter().all(|n| n.contains(".4-2.")));
+    let (_d, rd) = fresh_reader(&mut w);
+    assert_eq!(rd.get("photos/x.jpg").unwrap(), f);
+    assert_eq!(rd.get("other").unwrap(), b"stays 2+1");
+    // nothing more to do the second time
+    assert_eq!(w.c.flush().unwrap().migrated, 0);
+}
+
+#[test]
+fn cleanup_frees_what_nothing_uses_and_nothing_else() {
+    let mut w = world(3);
+    let keep = data(700_000, 50);
+    let gone = data(900_000, 51);
+    w.c.put("keep", &keep).unwrap();
+    w.c.flush().unwrap();
+    w.c.put("gone", &gone).unwrap();
+    w.c.flush().unwrap();
+    let pieces = |w: &World| {
+        w.boxes
+            .iter()
+            .map(|b| b.list("pieces/").unwrap().len())
+            .sum::<usize>()
+    };
+    assert_eq!(pieces(&w), 6);
+    w.c.delete("gone").unwrap();
+    // deleted files keep their history: nothing to free yet
+    assert_eq!(w.c.gc().unwrap().deleted, 0);
+    let n = w.c.purge("gone", "gone").unwrap();
+    assert_eq!(n, 2);
+    let g = w.c.gc().unwrap();
+    assert_eq!((g.condemned, g.deleted), (1, 1));
+    assert_eq!(pieces(&w), 3);
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("keep").unwrap(), keep);
+    assert!(w.c.purge("keep", "kep").is_err());
+}
+
+#[test]
+fn cleanup_waits_for_a_device_that_reused_a_chunk_offline() {
+    let mut w = world(3);
+    let shared = data(600_000, 60);
+    w.c.put("a", &shared).unwrap();
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "phone");
+    phone.sync().unwrap();
+    // the phone, offline, saves the same bytes again: dedup points at the bundle
+    phone.put("phone copy", &shared).unwrap();
+    // the laptop purges its only use and cleans up
+    w.c.purge("a", "a").unwrap();
+    let g = w.c.gc().unwrap();
+    assert_eq!((g.condemned, g.deleted, g.waiting_for_devices), (1, 0, 1));
+    assert_eq!(w.c.gc().unwrap().deleted, 0);
+    // the phone comes back: its catalog shows the bundle is used again
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    assert_eq!(w.c.gc().unwrap().deleted, 0);
+    let (_d2, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("phone copy").unwrap(), shared);
+}
+
+#[test]
+fn random_access_reads_only_what_it_needs() {
+    let mut w = world(3);
+    let movie = data(64_000_000, 70);
+    w.c.put("movie.mkv", &movie).unwrap();
+    w.c.flush().unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    for b in &w.boxes {
+        b.read_bytes.store(0, Ordering::SeqCst);
+    }
+    let start = std::time::Instant::now();
+    let mut f = r.reader("movie.mkv").unwrap();
+    f.seek(SeekFrom::Start(40_000_000)).unwrap();
+    let mut buf = vec![0u8; 100_000];
+    f.read_exact(&mut buf).unwrap();
+    let first_byte = start.elapsed();
+    assert_eq!(&buf[..], &movie[40_000_000..40_100_000]);
+    let fetched: u64 = w
+        .boxes
+        .iter()
+        .map(|b| b.read_bytes.load(Ordering::SeqCst))
+        .sum();
+    // one chunk (at most 4 MB) and its block hashes, not the 64 MB file
+    assert!(fetched < 5_000_000, "fetched {fetched}");
+    assert!(first_byte.as_millis() < 1000, "{first_byte:?}");
+    let mut rest = Vec::new();
+    f.seek(SeekFrom::Start(63_000_000)).unwrap();
+    f.read_to_end(&mut rest).unwrap();
+    assert_eq!(&rest[..], &movie[63_000_000..]);
+}
+
+#[test]
+fn one_box_says_so_loudly() {
+    let mut w = world(1);
+    w.c.put("a", b"x").unwrap();
+    let r = w.c.flush().unwrap();
+    assert!(!r.warnings.is_empty());
+    let s = w.c.status();
+    assert!(
+        s.warnings.iter().any(|w| w.starts_with("ONE BOX")),
+        "{:?}",
+        s.warnings
+    );
+    assert!(s
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("FEWER PLACES THAN PIECES")));
+    let none = world(0);
+    assert!(none
+        .c
+        .status()
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("NO BOXES")));
+}
+
+#[test]
+fn history_thins_by_the_rules() {
+    let mut w = world(3);
+    let day = 86_400;
+    let t0 = 10_000 * day;
+    // a large file saved three times a day for 60 days
+    let base = data(9_000_000, 80);
+    for i in 0..180u64 {
+        w.c.clock = Some(t0 + i * day / 3);
+        let mut v = base.clone();
+        v[0] = i as u8;
+        w.c.put("big.bin", &v).unwrap();
+        w.c.put("small.txt", format!("{i}").as_bytes()).unwrap();
+    }
+    w.c.clock = Some(t0 + 60 * day);
+    let gone = w.c.thin_history().unwrap();
+    let big = w.c.history("big.bin").unwrap();
+    // the last 30 days whole (90 saves), one a day before that (30)
+    assert_eq!(big.len(), 90 + 30, "forgot {gone}");
+    assert_eq!(w.c.history("small.txt").unwrap().len(), 180);
+    assert!(w.c.get("big.bin").unwrap()[0] == 179);
+}
+
+#[test]
+fn catalog_survives_reopening() {
+    let mut w = world(3);
+    w.c.put("a", b"1").unwrap();
+    w.c.set_ratio("x", 3, 1).unwrap();
+    w.c.flush().unwrap();
+    let dir = w._dir.path().join("dev");
+    let mut again = Client::open(&dir).unwrap();
+    attach(&mut again, &w.boxes);
+    assert_eq!(again.list(), w.c.list());
+    assert_eq!(again.get("a").unwrap(), b"1");
+    assert_eq!(again.cat.rules(), w.c.cat.rules());
+    let _ = piece_name;
+}
