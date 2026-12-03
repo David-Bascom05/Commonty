@@ -75,6 +75,42 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - So each device gets its own keys, not the owner's master key (storage
   changes this).
 
+## Organisations
+
+- An organisation is an account made of accounts: a name in the same space as
+  usernames, a profile, and members with roles. It owns things from every
+  service (folders, repositories, albums, what comes later), not whoever made
+  them.
+- Everything it owns is shared with all its members. Narrower teams inside it
+  come later.
+- Roles:
+  - Owner: deletes the organisation and manages members; there may be
+    several. Pays for its storage where the organisation is owner-paid.
+  - Admin: changes members, roles and settings, owners included, and is never
+    responsible for its storage.
+  - Member: reads and writes everything it owns.
+  - Guest: reads what it owns and changes nothing. Guests hold read keys only
+    and add nothing to storage.
+- It has its own keys, shared with its members' devices through MLS (RFC
+  9420). When someone leaves or loses a device the keys change, and new data
+  uses keys they never had, as for a stolen device.
+- Storage is paid one of two ways:
+  - Owner-paid: everything counts against the owner's limit.
+  - Shared: usage is split equally across the members' limits. If one member
+    is full, the organisation takes no more until there is room, and everyone
+    is told.
+- There is one kind of organisation. Family and work are starting settings,
+  each changeable later:
+
+  | Setting | Family | Work |
+  | --- | --- | --- |
+  | Storage | Shared | Owner-paid |
+  | A leaving member's things | Go with them | Stay |
+  | Who can remove a member | Owners, or themselves | Owners and admins |
+  | Sharing | Everything with everyone | Everything with everyone |
+
+- No caps on size, for now.
+
 ## Closing an account
 
 - The account's files and repositories are kept 30 days, then deleted for
@@ -133,9 +169,12 @@ Nobody should be able to put an account, a box and a place together.
 6. What anyone but a box's owner sees is the same whichever account owns
    which box.
 7. No account stores more than its limit.
+8. A guest can read and never change anything; someone who left an
+   organisation cannot open what it writes after they left.
 
 ## Later
 
 - Joining by bringing a box.
 - Going above the storage limit.
-- Organisations.
+- Who may create an organisation.
+- Teams inside an organisation.
