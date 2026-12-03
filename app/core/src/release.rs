@@ -104,7 +104,7 @@ pub fn of_kind(list: &[Listed], kind: Kind) -> Vec<(Version, &Listed)> {
         .filter(|r| !r.draft && !r.prerelease)
         .filter_map(|r| Some((kind.version_of(&r.tag_name)?, r)))
         .collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.sort_by_key(|r| std::cmp::Reverse(r.0));
     out.dedup_by_key(|r| r.0);
     out
 }
@@ -120,6 +120,16 @@ pub fn valid_repo(repo: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
     matches!(repo.split_once('/'), Some((o, r)) if ok(o) && ok(r))
+}
+
+/// owner/repo of a GitHub releases address, as fleet.json's releaseSources
+/// write it: `https://github.com/<owner>/<repo>/releases`
+pub fn github_repo(source: &str) -> Option<String> {
+    let rest = source.strip_prefix("https://github.com/")?;
+    let repo = rest
+        .strip_suffix("/releases")
+        .or_else(|| rest.strip_suffix("/releases/"))?;
+    valid_repo(repo).then(|| repo.to_string())
 }
 
 pub fn list_url(repo: &str) -> String {
@@ -249,6 +259,20 @@ mod tests {
             assert_eq!(app_offer(&list, bad, v("0.1")), None);
         }
         assert!(valid_repo("David-Bascom05/Commonty"));
+    }
+
+    #[test]
+    fn the_repo_comes_from_a_releases_address() {
+        assert_eq!(github_repo("https://github.com/a/b/releases").as_deref(), Some("a/b"));
+        for other in [
+            "https://github.com/a/b/releases/latest/download",
+            "https://github.com/a/b",
+            "https://example.com/a/b/releases",
+            "https://github.com/a/b/c/releases",
+            "http://github.com/a/b/releases",
+        ] {
+            assert_eq!(github_repo(other), None, "{other}");
+        }
     }
 
     #[test]

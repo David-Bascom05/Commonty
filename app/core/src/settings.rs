@@ -58,7 +58,7 @@ mod tests {
         let d = Settings::default();
         assert!(d.background && d.autostart && d.idle_minutes == 30);
         assert_eq!(Settings::parse(b"not json"), d);
-        assert_eq!(Settings::parse(br#"{"background":false}"#).background, false);
+        assert!(!Settings::parse(br#"{"background":false}"#).background);
         assert_eq!(Settings::parse(br#"{"background":false}"#).idle_minutes, 30);
     }
 

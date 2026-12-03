@@ -1,4 +1,79 @@
-//! Running in the background and starting with the computer
+//! Running in the background and starting with the computer, each a
+//! setting (docs/design/app.md, Using it). Desktop only: phones run apps
+//! their own way
+use crate::device::Device;
+use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
+use tauri::{AppHandle, Manager, Runtime};
 
-pub fn apply(_app: &tauri::AppHandle, _settings: &Settings) {}
+/// What the app is started with by the computer: no window until asked
+pub const BACKGROUND_ARG: &str = "--background";
+
+#[cfg(desktop)]
+pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
+    b.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec![BACKGROUND_ARG]),
+    ))
+}
+
+#[cfg(mobile)]
+pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R> {
+    b
+}
+
+/// Make the system's start-at-login match the setting
+pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        let auto = app.autolaunch();
+        let now = auto.is_enabled().unwrap_or(false);
+        let done = match (settings.autostart, now) {
+            (true, false) => auto.enable(),
+            (false, true) => auto.disable(),
+            _ => Ok(()),
+        };
+        if let Err(e) = done {
+            eprintln!("start with the computer: {e}");
+        }
+    }
+    #[cfg(mobile)]
+    let _ = (app, settings);
+}
+
+/// The tray icon: open, lock, quit
+#[cfg(desktop)]
+pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::TrayIconBuilder;
+    let open = MenuItem::with_id(app, "open", "Open Commonty", true, None::<&str>)?;
+    let lock = MenuItem::with_id(app, "lock", "Lock", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &lock, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Commonty")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show(app),
+            "lock" => app.state::<Device>().lock(Why::Asked),
+            "quit" => {
+                app.state::<Device>().lock(Why::WindowClosed);
+                app.exit(0)
+            }
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+pub fn show<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}

@@ -10,6 +10,24 @@ use zeroize::Zeroizing;
 
 mod file;
 pub use file::FileStore;
+#[cfg(target_os = "linux")]
+mod secret;
+#[cfg(target_os = "linux")]
+mod tpm;
+#[cfg(target_os = "linux")]
+pub use {secret::SecretStore, tpm::TpmStore};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{DpapiStore, PlatformStore};
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::KeychainStore;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::AndroidStore;
 
 pub type Secret = Zeroizing<Vec<u8>>;
 
@@ -43,6 +61,8 @@ impl From<std::io::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub trait KeyStore: Send + Sync {
+    /// how `open` names it in the file that says which store this device uses
+    fn id(&self) -> &'static str;
     /// where the secrets are, in words a person reads
     fn kind(&self) -> &'static str;
     /// whether `put` and `get` want the device PIN
@@ -100,14 +120,106 @@ pub(crate) fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// The best store this device has. `dir` is the app's own data folder
+/// A store by its id, if this device can use it
+fn by_id(id: &str, keys: &Path) -> Option<Box<dyn KeyStore>> {
+    let _ = keys;
+    match id {
+        "file" => Some(Box::new(FileStore::new(keys.to_path_buf()))),
+        #[cfg(target_os = "linux")]
+        "tpm" => Some(Box::new(TpmStore::open(keys.to_path_buf())?)),
+        #[cfg(target_os = "linux")]
+        "secret-service" => Some(Box::new(SecretStore::open()?)),
+        #[cfg(windows)]
+        "platform" => Some(Box::new(PlatformStore::open(keys.to_path_buf())?)),
+        #[cfg(windows)]
+        "dpapi" => Some(Box::new(DpapiStore::new(keys.to_path_buf()))),
+        #[cfg(target_os = "macos")]
+        "keychain" => Some(Box::new(KeychainStore)),
+        #[cfg(target_os = "android")]
+        "android" => Some(Box::new(AndroidStore::new(keys.to_path_buf()))),
+        _ => None,
+    }
+}
+
+/// Best first, for this system (docs/design/app.md)
+pub const PREFERRED: &[&str] = if cfg!(target_os = "linux") {
+    &["tpm", "secret-service", "file"]
+} else if cfg!(windows) {
+    &["platform", "dpapi"]
+} else if cfg!(target_os = "macos") {
+    &["keychain"]
+} else if cfg!(target_os = "android") {
+    &["android"]
+} else {
+    &["file"]
+};
+
+/// What `open` gives when the store this device chose cannot be reached:
+/// never a fresh store, which would make a new key beside the old one
+struct Missing(String);
+
+impl KeyStore for Missing {
+    fn id(&self) -> &'static str {
+        "missing"
+    }
+    fn kind(&self) -> &'static str {
+        "a key store this device cannot reach now"
+    }
+    fn needs_pin(&self) -> bool {
+        false
+    }
+    fn put(&self, _: &str, _: &[u8], _: Option<&str>) -> Result<()> {
+        Err(Error::Failed(format!("the key store this device chose ({}) cannot be reached", self.0)))
+    }
+    fn get(&self, _: &str, _: Option<&str>) -> Result<Option<Secret>> {
+        self.put("", &[], None).map(|()| None)
+    }
+}
+
+/// The store this device keeps its keys in. `dir` is the app's own data
+/// folder. The first open picks the best this system has and writes down
+/// which; every later open uses that one or none, as a key sealed by one
+/// store does not open in another
 pub fn open(dir: &Path) -> Box<dyn KeyStore> {
-    Box::new(FileStore::new(dir.join("keys")))
+    open_from(dir, PREFERRED)
+}
+
+fn open_from(dir: &Path, preferred: &[&str]) -> Box<dyn KeyStore> {
+    let keys = dir.join("keys");
+    let chosen = keys.join("store");
+    if let Ok(Some(id)) = read_if_there(&chosen) {
+        let id = String::from_utf8_lossy(&id).trim().to_string();
+        return by_id(&id, &keys).unwrap_or_else(|| Box::new(Missing(id)));
+    }
+    for id in preferred {
+        if let Some(store) = by_id(id, &keys) {
+            if write_private(&chosen, id.as_bytes()).is_err() {
+                return Box::new(Missing(id.to_string()));
+            }
+            return store;
+        }
+    }
+    Box::new(Missing("none".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_choice_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = open_from(dir.path(), &["nothing-here", "file"]);
+        assert_eq!(s.id(), "file");
+        assert_eq!(std::fs::read(dir.path().join("keys/store")).unwrap(), b"file");
+        // later, with a better store about, the device keeps its own
+        assert_eq!(open_from(dir.path(), &["file"]).id(), "file");
+        std::fs::write(dir.path().join("keys/store"), "tpm-that-left").unwrap();
+        let gone = open_from(dir.path(), &["file"]);
+        assert_eq!(gone.id(), "missing");
+        assert!(gone.get("device-key", Some("1")).is_err());
+        assert!(gone.put("device-key", b"x", Some("1")).is_err());
+    }
 
     #[test]
     fn names_are_plain() {

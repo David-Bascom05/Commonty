@@ -48,6 +48,10 @@ impl FileStore {
 }
 
 impl KeyStore for FileStore {
+    fn id(&self) -> &'static str {
+        "file"
+    }
+
     fn kind(&self) -> &'static str {
         "a file sealed with the device PIN"
     }

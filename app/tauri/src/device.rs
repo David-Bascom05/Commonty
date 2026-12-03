@@ -182,6 +182,17 @@ impl Device {
         })
     }
 
+    /// Saving while locked (docs/design/app.md, Using it): a new file is
+    /// sealed to the account's public key, which needs no secret, and
+    /// nothing is read until unlocked. For synced folders and photo backup;
+    /// never a window command. TODO(storage-keys): its account chain gives
+    /// the public key, and its client the sealing
+    #[allow(dead_code)]
+    pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let _ = (path, bytes);
+        Err("saving while locked waits on per-device keys (storage-keys)".into())
+    }
+
     pub fn sign_in(&self, way: &commands::SignIn) -> Result<(), String> {
         signin::run(self.sign_in.as_ref(), way)
     }
