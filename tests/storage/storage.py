@@ -35,11 +35,17 @@ def device(d):
 readers = 0
 
 
+# devices with nothing cached, set up while every box answers (a box is added
+# only when it proves who it is): every byte they read comes from the boxes
+def prepare_readers(n):
+    for i in range(1, n + 1):
+        device(f"/tmp/reader{i}")
+
+
 def fresh_read():
-    # a device with nothing cached: every byte comes from the boxes
     global readers
     readers += 1
-    env = device(f"/tmp/reader{readers}")
+    env = f"COMMONTY_STORAGE_DIR=/tmp/reader{readers}"
     laptop.succeed(f"{env} commonty-storage sync")
     for f in files:
         laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}")
@@ -105,6 +111,7 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
         "echo 'a note' > /tmp/note",
     )
     device("/root/.local/share/commonty-storage")
+    prepare_readers(8)
     for f in files:
         laptop.succeed(f"commonty-storage put /tmp/{f} {f}")
     laptop.succeed("commonty-storage sync")
