@@ -6,6 +6,7 @@
 
 pub mod arbiter;
 pub mod config;
+pub mod noise;
 pub mod remote;
 pub mod server;
 pub mod service;

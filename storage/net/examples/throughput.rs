@@ -6,7 +6,7 @@ use commonty_storage::keys::Keys;
 use commonty_storage_net::config::owner_signer;
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::{http, relay};
+use commonty_storage_net::service::{direct, relay};
 use commonty_storage_net::wire::hex;
 use ed25519_dalek::SigningKey;
 use std::sync::Arc;
@@ -40,8 +40,7 @@ fn main() {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = http(server.clone());
-    rt.spawn(async move { axum::serve(listener, app).await });
+    rt.spawn(direct(listener, server.clone(), boxkey.clone()));
     rt.spawn(relay(server, boxkey.clone(), relay_url.clone()));
     std::thread::sleep(Duration::from_secs(2));
     let pk = boxkey.verifying_key().to_bytes();

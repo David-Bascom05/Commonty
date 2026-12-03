@@ -3,10 +3,6 @@ use crate::config::{place_for, place_id, BoxConfig};
 use crate::remote::{RemoteStore, Route};
 use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::routing::{get, post};
-use axum::Router;
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
 use ed25519_dalek::{Signer, SigningKey};
@@ -18,24 +14,19 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const RELAY_CONTEXT: &str = "commonty relay connect v1\n";
 
-pub fn http(server: Arc<PieceServer>) -> Router {
-    Router::new()
-        .route(
-            "/v1",
-            post(
-                |State(s): State<Arc<PieceServer>>, body: Bytes| async move {
-                    tokio::task::spawn_blocking(move || s.handle(&body))
-                        .await
-                        .unwrap_or_default()
-                },
-            ),
-        )
-        .route(
-            "/v1/key",
-            get(|State(s): State<Arc<PieceServer>>| async move { hex(&s.key()) }),
-        )
-        .layer(DefaultBodyLimit::max(MOST_FRAME))
-        .with_state(server)
+// The box on the house network: Noise over TCP (noise.rs), one frame in and
+// one signed answer out at a time, as many connections as callers.
+pub async fn direct(
+    listener: tokio::net::TcpListener,
+    server: Arc<PieceServer>,
+    key: SigningKey,
+) -> std::io::Result<()> {
+    crate::noise::serve(
+        listener,
+        key,
+        Arc::new(move |frame: &[u8]| server.handle(frame)),
+    )
+    .await
 }
 
 // The relay leg: the box dials out (it is behind a home router), proves its

@@ -3,7 +3,7 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::Error;
 use commonty_storage_net::config::{load_or_make_key, BoxConfig};
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::{describe, http, relay, Repairer};
+use commonty_storage_net::service::{describe, direct, relay, Repairer};
 use commonty_storage_net::wire::{hex, unhex32};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -108,7 +108,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                     }
                 });
-                axum::serve(listener, http(server)).await
+                direct(listener, server, key).await
             })?;
         }
     }

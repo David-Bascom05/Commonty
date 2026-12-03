@@ -116,6 +116,8 @@ pub struct RemoteStore {
     preferred: AtomicUsize,
     agent: ureq::Agent,
     latency: Option<(u64, Arc<Latency>)>,
+    // a Noise connection per direct route, kept while it works
+    direct: Mutex<HashMap<usize, crate::noise::Client>>,
 }
 
 fn other(e: impl std::fmt::Display) -> io::Error {
@@ -137,6 +139,7 @@ impl RemoteStore {
             preferred: AtomicUsize::new(0),
             agent,
             latency: None,
+            direct: Mutex::new(HashMap::new()),
         }
     }
 
@@ -163,7 +166,36 @@ impl RemoteStore {
         self.routes.get(self.preferred.load(Ordering::Relaxed))
     }
 
-    fn send(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
+    fn send(&self, at: usize, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let route = &self.routes[at];
+        let Route::Direct(url) = route else {
+            return self.send_relay(route, frame);
+        };
+        let kept = self
+            .direct
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&at);
+        // a kept connection may have been closed: then one new try
+        let (mut c, fresh) = match kept {
+            Some(c) => (c, false),
+            None => (crate::noise::Client::connect(url, &self.key)?, true),
+        };
+        let answer = match c.exchange(frame) {
+            Err(_) if !fresh => {
+                c = crate::noise::Client::connect(url, &self.key)?;
+                c.exchange(frame)?
+            }
+            r => r?,
+        };
+        self.direct
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(at, c);
+        Ok(answer)
+    }
+
+    fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
         let mut resp = self
             .agent
             .post(&route.url(&self.key))
@@ -207,7 +239,7 @@ impl RemoteStore {
             let frame = req.seal(&self.signer, now()).map_err(other)?;
             let id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
-            match self.send(&self.routes[at], &frame) {
+            match self.send(at, &frame) {
                 Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);

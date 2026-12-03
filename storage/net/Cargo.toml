@@ -9,8 +9,9 @@ rust-version.workspace = true
 [dependencies]
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 blake3 = "1"
+curve25519-dalek = "4"
+snow = "0.9"
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

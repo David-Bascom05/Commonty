@@ -7,9 +7,10 @@ use commonty_storage::repair::{
 use commonty_storage::spot;
 use commonty_storage::stripe::{parse_stripe_name, piece_name, Stripe};
 use commonty_storage_net::config::{owner_signer, place_for, place_id};
+use commonty_storage_net::noise;
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::http;
+use commonty_storage_net::service::direct;
 use commonty_storage_net::wire::{now, Answer, Op, Request, Status};
 use ed25519_dalek::SigningKey;
 use std::net::SocketAddr;
@@ -114,13 +115,12 @@ impl World {
             .unwrap();
         b.addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let app = http(b.server.clone());
+        let serving = direct(listener, b.server.clone(), b.key.clone());
         b.done = Some(self.rt.spawn(async move {
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async move {
-                    let _ = rx.await;
-                })
-                .await;
+            tokio::select! {
+                _ = serving => {}
+                _ = rx => {}
+            }
         }));
         b.stop = Some(tx);
     }
@@ -519,31 +519,12 @@ fn a_box_with_damaged_pieces_fails_its_checks_and_loses_nothing() {
 fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
     let w = World::new(1);
     let rt = &w.rt;
-    // a route that flips one byte of every answer
+    // a route that passes the bytes on, flipping one on the way back
     let target = w.boxes[0].addr;
-    let liar = rt
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .unwrap();
-    let liar_addr = liar.local_addr().unwrap();
-    let app = axum::Router::new().route(
-        "/v1",
-        axum::routing::post(move |body: axum::body::Bytes| async move {
-            let r = tokio::task::spawn_blocking(move || {
-                let mut resp = ureq::post(format!("http://{target}/v1"))
-                    .send(&body[..])
-                    .unwrap();
-                resp.body_mut().read_to_vec().unwrap()
-            })
-            .await
-            .unwrap();
-            let mut r = r;
-            let at = r.len() / 2;
-            r[at] ^= 1;
-            r
-        }),
-    );
-    rt.spawn(async move {
-        let _ = axum::serve(liar, app).await;
+    let liar_addr = proxy(rt, target, |from_box: &mut Vec<u8>, _: &mut Vec<u8>| {
+        if from_box.len() > 40 {
+            from_box[40] ^= 1;
+        }
     });
     let b = &w.boxes[0];
     let owner = owner_signer(&w.keys);
@@ -552,8 +533,13 @@ fn an_answer_changed_on_the_way_is_refused_and_the_next_route_used() {
         owner.clone(),
         vec![Route::Direct(format!("http://{liar_addr}"))],
     );
-    let e = only_liar.put("index/x", b"hello").unwrap_err();
-    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+    assert!(only_liar.put("index/x", b"hello").is_err());
+    let straight = RemoteStore::new(
+        b.key.verifying_key().to_bytes(),
+        owner.clone(),
+        vec![Route::Direct(format!("http://{target}"))],
+    );
+    straight.put("index/x", b"hello").unwrap();
     let both = RemoteStore::new(
         b.key.verifying_key().to_bytes(),
         owner,
@@ -655,25 +641,115 @@ fn hostile_box(w: &World, first: Vec<u8>) -> SocketAddr {
         w.rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
             .unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = axum::Router::new().route(
-        "/v1",
-        axum::routing::post(move |body: axum::body::Bytes| {
-            let key = key.clone();
-            let first = first.clone();
-            async move {
-                let (req, id) = Request::open(&body).unwrap();
-                let mut part = if req.a == 0 { first } else { Vec::new() };
-                // more than asked for when the first part says so, else exactly
-                let len = (req.b as usize).max(part.len());
-                part.resize(len, 7);
-                Answer::ok(part).seal(&key, &id)
+    let k = key.clone();
+    let handle = Arc::new(move |body: &[u8]| {
+        let (req, id) = Request::open(body).unwrap();
+        let mut part = if req.a == 0 {
+            first.clone()
+        } else {
+            Vec::new()
+        };
+        // more than asked for when the first part says so, else exactly
+        let len = (req.b as usize).max(part.len());
+        part.resize(len, 7);
+        Answer::ok(part).seal(&k, &id)
+    });
+    w.rt.spawn(noise::serve(listener, key, handle));
+    addr
+}
+
+// a TCP middle that can look at and change what passes, each read as it comes
+type Tamper = fn(&mut Vec<u8>, &mut Vec<u8>);
+fn proxy(rt: &tokio::runtime::Runtime, target: SocketAddr, tamper: Tamper) -> SocketAddr {
+    proxy_seen(
+        rt,
+        target,
+        tamper,
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+    )
+}
+
+fn proxy_seen(
+    rt: &tokio::runtime::Runtime,
+    target: SocketAddr,
+    tamper: Tamper,
+    seen: Arc<std::sync::Mutex<Vec<u8>>>,
+) -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let _guard = rt.enter();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let Ok(upstream) = std::net::TcpStream::connect(target) else {
+                continue;
+            };
+            let pairs = [
+                (
+                    conn.try_clone().unwrap(),
+                    upstream.try_clone().unwrap(),
+                    false,
+                ),
+                (upstream, conn, true),
+            ];
+            for (mut from, mut to, back) in pairs {
+                let seen = seen.clone();
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    let mut buf = vec![0u8; 1 << 16];
+                    loop {
+                        let n = match from.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        let mut chunk = buf[..n].to_vec();
+                        if back {
+                            tamper(&mut chunk, &mut Vec::new());
+                        }
+                        seen.lock().unwrap().extend_from_slice(&chunk);
+                        if to.write_all(&chunk).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = to.shutdown(std::net::Shutdown::Both);
+                });
             }
-        }),
-    );
-    w.rt.spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        }
     });
     addr
+}
+
+#[test]
+fn the_house_network_sees_neither_names_nor_bytes_and_only_the_box_answers() {
+    let w = World::new(2);
+    let owner = owner_signer(&w.keys);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let middle = proxy_seen(&w.rt, w.boxes[0].addr, |_, _| {}, seen.clone());
+    let pk = w.boxes[0].key.verifying_key().to_bytes();
+    let r = RemoteStore::new(
+        pk,
+        owner.clone(),
+        vec![Route::Direct(format!("http://{middle}"))],
+    );
+    let secret = b"a recognisable secret payload, sent many times over".repeat(200);
+    r.put("index/a-recognisable-name", &secret).unwrap();
+    assert_eq!(r.get("index/a-recognisable-name").unwrap(), secret);
+    let wire = seen.lock().unwrap().clone();
+    assert!(wire.len() > secret.len());
+    let find = |needle: &[u8]| wire.windows(needle.len()).any(|x| x == needle);
+    assert!(!find(b"a-recognisable-name"), "a name crossed in the clear");
+    assert!(!find(b"recognisable secret"), "bytes crossed in the clear");
+    assert!(
+        !find(b"CSQ1") && !find(b"CSA1"),
+        "frames crossed in the clear"
+    );
+    // another box at the expected address cannot answer for this one
+    let other = RemoteStore::new(
+        pk,
+        owner,
+        vec![Route::Direct(format!("http://{}", w.boxes[1].addr))],
+    );
+    let e = other.exists("index/a-recognisable-name").unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
 }
 
 #[test]
