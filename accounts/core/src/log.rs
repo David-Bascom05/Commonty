@@ -4,10 +4,20 @@
 // `apply` runs in the Worker and in every client that replays the log, so a
 // Worker that lies can drop, delay or reorder entries but never make one that
 // gives a name to a key that did not sign for it.
+//
+// Limits keep the log small and stop squatting: an account renames at most
+// once per 30 days of log time and keeps at most 5 earlier names (then renames
+// are refused, never freed: a freed name could be taken to impersonate), and a
+// member has at most 5 invite requests open.
 
 use crate::name::{same, valid, Name};
 
 pub type Key = [u8; 32];
+
+pub const MAX_OLD_NAMES: usize = 5;
+pub const MAX_OPEN_REQUESTS: usize = 5;
+// seconds of log time between two renames of one account
+pub const RENAME_GAP: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Debug)]
 pub struct Account {
@@ -17,6 +27,8 @@ pub struct Account {
     // can take them
     pub old: Vec<Name>,
     pub admin: bool,
+    // log time of the last rename (meaningful once `old` is not empty)
+    pub renamed_at: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +54,8 @@ pub struct Names {
     pub proposed: Vec<Key>,
     // the highest sequence number each key has used
     pub counters: Vec<Counter>,
+    // log time of the latest entry
+    pub now: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +72,8 @@ pub enum Action {
     ProposeAdmin(Key),
     // the fleet's owner approves a proposed admin
     ApproveAdmin(Key),
+    // an admin declines the open requests to invite this key
+    DeclineRequest(Key),
 }
 
 #[derive(Clone, Debug)]
@@ -65,6 +81,11 @@ pub struct Entry {
     pub signer: Key,
     pub seq: u64,
     pub action: Action,
+    // Log time in seconds, stamped by the Worker when it takes the entry in
+    // (not signed: the signer cannot know it). Untrusted but monotone: an entry
+    // earlier than the one before is refused, so a lying Worker can at most
+    // let one account's own signed renames come sooner.
+    pub at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +104,15 @@ pub enum Refused {
     AlreadyInvited,
     AlreadyRequested,
     SameName,
+    // log time went backwards
+    Stale,
+    // renamed less than RENAME_GAP ago
+    TooSoon,
+    // already MAX_OLD_NAMES earlier names
+    TooManyNames,
+    // already MAX_OPEN_REQUESTS open requests
+    TooManyRequests,
+    NotRequested,
 }
 
 pub fn new_names(owner: Key) -> Names {
@@ -93,6 +123,7 @@ pub fn new_names(owner: Key) -> Names {
         requests: Vec::new(),
         proposed: Vec::new(),
         counters: Vec::new(),
+        now: 0,
     }
 }
 
@@ -168,6 +199,32 @@ pub fn last_seq(counters: &[Counter], k: &Key) -> u64 {
     0
 }
 
+// open requests made by `by`
+pub fn open_requests(v: &[Request], by: &Key) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < v.len() {
+        if same_key(&v[i].by, by) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// the requests that do not name `k`, in order
+fn without_requests(v: &[Request], k: &Key) -> Vec<Request> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        if !same_key(&v[i].key, k) {
+            out.push(v[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
 fn requested(v: &[Request], k: &Key) -> bool {
     let mut i = 0;
     while i < v.len() {
@@ -206,7 +263,25 @@ fn check_claim(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
     Ok(())
 }
 
-fn check_rename(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
+// whether account `a` may rename at time `at`
+fn rename_allowed(a: &Account, at: u64) -> Result<(), Refused> {
+    if a.old.len() >= MAX_OLD_NAMES {
+        return Err(Refused::TooManyNames);
+    }
+    if a.old.len() > 0 {
+        match a.renamed_at.checked_add(RENAME_GAP) {
+            Some(t) => {
+                if at < t {
+                    return Err(Refused::TooSoon);
+                }
+            }
+            None => return Err(Refused::TooSoon),
+        }
+    }
+    Ok(())
+}
+
+fn check_rename(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refused> {
     if !valid(n.bytes()) {
         return Err(Refused::BadName);
     }
@@ -217,6 +292,7 @@ fn check_rename(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
     if same(s.accounts[a].name.bytes(), n.bytes()) {
         return Err(Refused::SameName);
     }
+    rename_allowed(&s.accounts[a], at)?;
     match holder(&s.accounts, n.bytes()) {
         Some(h) => {
             if h != a {
@@ -253,6 +329,19 @@ fn check_request(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     }
     if requested(&s.requests, k) {
         return Err(Refused::AlreadyRequested);
+    }
+    if open_requests(&s.requests, signer) >= MAX_OPEN_REQUESTS {
+        return Err(Refused::TooManyRequests);
+    }
+    Ok(())
+}
+
+fn check_decline(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
+    if !is_admin(s, signer) {
+        return Err(Refused::NotAdmin);
+    }
+    if !requested(&s.requests, k) {
+        return Err(Refused::NotRequested);
     }
     Ok(())
 }
@@ -291,18 +380,22 @@ fn check_approve(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     Ok(())
 }
 
-// whether the entry may be applied: replay first, then the action's own rules
+// whether the entry may be applied: replay and time first, then the action's own rules
 pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
     if e.seq <= last_seq(&s.counters, &e.signer) {
         return Err(Refused::Replayed);
     }
+    if e.at < s.now {
+        return Err(Refused::Stale);
+    }
     match &e.action {
         Action::Claim(n) => check_claim(s, &e.signer, n),
-        Action::Rename(n) => check_rename(s, &e.signer, n),
+        Action::Rename(n) => check_rename(s, &e.signer, n, e.at),
         Action::Invite(k) => check_invite(s, &e.signer, k),
         Action::RequestInvite(k) => check_request(s, &e.signer, k),
         Action::ProposeAdmin(k) => check_propose(s, &e.signer, k),
         Action::ApproveAdmin(k) => check_approve(s, &e.signer, k),
+        Action::DeclineRequest(k) => check_decline(s, &e.signer, k),
     }
 }
 
@@ -318,11 +411,12 @@ fn set_seq(counters: &mut Vec<Counter>, k: &Key, seq: u64) {
     counters.push(Counter { key: *k, last: seq });
 }
 
-fn rename_account(accounts: &mut Vec<Account>, a: usize, n: &Name) {
+fn rename_account(accounts: &mut Vec<Account>, a: usize, n: &Name, at: u64) {
     if a < accounts.len() {
         let was = accounts[a].name.clone();
         accounts[a].old.push(was);
         accounts[a].name = n.clone();
+        accounts[a].renamed_at = at;
     }
 }
 
@@ -342,13 +436,18 @@ fn effect(s: &mut Names, e: &Entry) {
                 name: n.clone(),
                 old: Vec::new(),
                 admin,
+                renamed_at: 0,
             });
         }
         Action::Rename(n) => match account_of(&s.accounts, &e.signer) {
-            Some(a) => rename_account(&mut s.accounts, a, n),
+            Some(a) => rename_account(&mut s.accounts, a, n, e.at),
             None => {}
         },
-        Action::Invite(k) => s.invited.push(*k),
+        Action::Invite(k) => {
+            s.invited.push(*k);
+            // the invite answers any requests for this key
+            s.requests = without_requests(&s.requests, k);
+        }
         Action::RequestInvite(k) => s.requests.push(Request {
             by: e.signer,
             key: *k,
@@ -358,6 +457,7 @@ fn effect(s: &mut Names, e: &Entry) {
             Some(a) => make_admin(&mut s.accounts, a),
             None => {}
         },
+        Action::DeclineRequest(k) => s.requests = without_requests(&s.requests, k),
     }
 }
 
@@ -366,6 +466,7 @@ pub fn apply(s: &mut Names, e: &Entry) -> Result<(), Refused> {
     check(s, e)?;
     effect(s, e);
     set_seq(&mut s.counters, &e.signer, e.seq);
+    s.now = e.at;
     Ok(())
 }
 

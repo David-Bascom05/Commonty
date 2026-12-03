@@ -90,8 +90,10 @@ impl Service {
         self.records.is_empty()
     }
 
-    pub fn prepare(&self, kind: Kind, body: &[u8]) -> Result<Prepared, Failure> {
-        let (_, p) = parse(kind, body).map_err(Failure::Malformed)?;
+    // `now`: the Worker's clock in seconds; the log's time never goes back
+    pub fn prepare(&self, kind: Kind, body: &[u8], now: u64) -> Result<Prepared, Failure> {
+        let at = now.max(self.names.now);
+        let (_, p) = parse(kind, body, at).map_err(Failure::Malformed)?;
         if !verify(&self.owner, &p.entry, &p.signature) {
             return Err(Failure::BadSignature);
         }
@@ -100,12 +102,14 @@ impl Service {
         let head = chain(
             &self.head,
             index,
+            at,
             &signed_bytes(&self.owner, &p.entry),
             &p.signature,
         );
         Ok(Prepared {
             record: Record {
                 index,
+                at,
                 signed: request(&p.entry, &p.signature),
                 hash: hex::encode(head),
             },
@@ -125,8 +129,8 @@ impl Service {
         Ok(())
     }
 
-    pub fn submit(&mut self, kind: Kind, body: &[u8]) -> Result<Record, Failure> {
-        let p = self.prepare(kind, body)?;
+    pub fn submit(&mut self, kind: Kind, body: &[u8], now: u64) -> Result<Record, Failure> {
+        let p = self.prepare(kind, body, now)?;
         let r = p.record.clone();
         self.commit(p)?;
         Ok(r)
@@ -140,8 +144,14 @@ impl Service {
         for r in records {
             let i = r.index;
             let kind = Kind::from_path(&r.signed.action).ok_or(Failure::Corrupt(i))?;
-            let p = to_entry(kind, &r.signed).map_err(|_| Failure::Corrupt(i))?;
-            let head = chain(&s.head, i, &signed_bytes(&owner, &p.entry), &p.signature);
+            let p = to_entry(kind, &r.signed, r.at).map_err(|_| Failure::Corrupt(i))?;
+            let head = chain(
+                &s.head,
+                i,
+                r.at,
+                &signed_bytes(&owner, &p.entry),
+                &p.signature,
+            );
             if i != s.len() || hex::encode(head) != r.hash {
                 return Err(Failure::Corrupt(i));
             }
@@ -171,11 +181,17 @@ pub fn check_log(owner: Key, records: &[Record]) -> Result<Names, Failure> {
     for (i, r) in records.iter().enumerate() {
         let i = i as u64;
         let kind = Kind::from_path(&r.signed.action).ok_or(Failure::Corrupt(i))?;
-        let p = to_entry(kind, &r.signed).map_err(Failure::Malformed)?;
+        let p = to_entry(kind, &r.signed, r.at).map_err(Failure::Malformed)?;
         if !verify(&owner, &p.entry, &p.signature) {
             return Err(Failure::BadSignature);
         }
-        head = chain(&head, i, &signed_bytes(&owner, &p.entry), &p.signature);
+        head = chain(
+            &head,
+            i,
+            r.at,
+            &signed_bytes(&owner, &p.entry),
+            &p.signature,
+        );
         if r.index != i || hex::encode(head) != r.hash {
             return Err(Failure::Corrupt(i));
         }

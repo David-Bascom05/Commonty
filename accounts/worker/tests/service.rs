@@ -20,6 +20,7 @@ fn body(owner: &Key, by: u8, seq: u64, action: Action) -> (Kind, Vec<u8>) {
         signer: public(by),
         seq,
         action,
+        at: 0,
     };
     let sig = signing(by).sign(&signed_bytes(owner, &e)).to_bytes();
     (
@@ -34,7 +35,7 @@ fn name(s: &str) -> Name {
 
 fn submit(s: &mut Service, by: u8, seq: u64, action: Action) -> Result<Record, Failure> {
     let (k, b) = body(&public(OWNER), by, seq, action);
-    s.submit(k, &b)
+    s.submit(k, &b, 0)
 }
 
 #[test]
@@ -67,7 +68,10 @@ fn signed_requests_build_a_checkable_log() {
         submit(&mut s, 2, 2, Action::Rename(name("ann"))),
         Err(Failure::Refused(Refused::NameHeld))
     );
-    assert_eq!(s.len(), 9);
+    // an admin declines a request; the Worker's time stamp is in the chain
+    submit(&mut s, 1, 7, Action::RequestInvite(public(5))).unwrap();
+    submit(&mut s, OWNER, 5, Action::DeclineRequest(public(5))).unwrap();
+    assert_eq!(s.len(), 11);
 
     let page = s.page(0, 100);
     let json = serde_json::to_string(&page).unwrap();
@@ -85,6 +89,9 @@ fn signed_requests_build_a_checkable_log() {
     let mut tampered = records.clone();
     tampered[2].signed.name = Some("anne".into());
     assert!(check_log(owner, &tampered).is_err());
+    let mut retimed = records.clone();
+    retimed[3].at += 1;
+    assert!(check_log(owner, &retimed).is_err());
     let mut dropped = records.clone();
     dropped.remove(1);
     assert!(check_log(owner, &dropped).is_err());
@@ -100,10 +107,10 @@ fn replays_and_forgeries_are_refused() {
     let owner = public(OWNER);
     let mut s = Service::new(owner);
     let (k, claim) = body(&owner, OWNER, 1, Action::Claim(name("david")));
-    s.submit(k, &claim).unwrap();
+    s.submit(k, &claim, 0).unwrap();
     // the same signed request again
     assert_eq!(
-        s.submit(k, &claim),
+        s.submit(k, &claim, 0),
         Err(Failure::Refused(Refused::Replayed))
     );
     // signed by someone else than it says
@@ -111,23 +118,27 @@ fn replays_and_forgeries_are_refused() {
         signer: owner,
         seq: 2,
         action: Action::Invite(public(3)),
+        at: 0,
     };
     let sig = signing(3).sign(&signed_bytes(&owner, &e)).to_bytes();
     let forged = serde_json::to_vec(&request(&e, &sig)).unwrap();
-    assert_eq!(s.submit(Kind::Invite, &forged), Err(Failure::BadSignature));
+    assert_eq!(
+        s.submit(Kind::Invite, &forged, 0),
+        Err(Failure::BadSignature)
+    );
     // signed for another fleet
     let (k, other) = body(&public(9), OWNER, 2, Action::Invite(public(3)));
-    assert_eq!(s.submit(k, &other), Err(Failure::BadSignature));
+    assert_eq!(s.submit(k, &other, 0), Err(Failure::BadSignature));
     // sent to the wrong endpoint
     let (_, invite) = body(&owner, OWNER, 2, Action::Invite(public(3)));
     assert!(matches!(
-        s.submit(Kind::ProposeAdmin, &invite),
+        s.submit(Kind::ProposeAdmin, &invite, 0),
         Err(Failure::Malformed(_))
     ));
     // an unchecked name never gets in
     let bad = br#"{"action":"claim","signer":"00","seq":1,"name":"Admin/../x","signature":"00"}"#;
     assert!(matches!(
-        s.submit(Kind::Claim, bad),
+        s.submit(Kind::Claim, bad, 0),
         Err(Failure::Malformed(_))
     ));
     assert_eq!(s.len(), 1);
@@ -178,11 +189,13 @@ fn a_request_is_cheap() {
             signer: k.verifying_key().to_bytes(),
             seq: 1,
             action: Action::Claim(name(&format!("user-{i}"))),
+            at: 0,
         };
         let sig = k.sign(&signed_bytes(&owner, &e)).to_bytes();
         s.submit(
             Kind::Claim,
             &serde_json::to_vec(&request(&e, &sig)).unwrap(),
+            0,
         )
         .unwrap();
     }
@@ -191,12 +204,13 @@ fn a_request_is_cheap() {
         signer: k.verifying_key().to_bytes(),
         seq: 2,
         action: Action::Rename(name("user-new")),
+        at: 0,
     };
     let sig = k.sign(&signed_bytes(&owner, &e)).to_bytes();
     let b = serde_json::to_vec(&request(&e, &sig)).unwrap();
     let t = std::time::Instant::now();
     for _ in 0..20 {
-        s.prepare(Kind::Rename, &b).unwrap();
+        s.prepare(Kind::Rename, &b, 0).unwrap();
     }
     let each = t.elapsed() / 20;
     // native, debug-ish build: generous next to wasm's cost, still well under 10 ms
@@ -224,7 +238,7 @@ proptest! {
         ];
         let mut s = Service::new(owner);
         for i in order {
-            let _ = s.submit(made[i].0, &made[i].1);
+            let _ = s.submit(made[i].0, &made[i].1, 0);
         }
         let records = s.page(0, 500).entries.to_vec();
         let names = check_log(owner, &records).unwrap();

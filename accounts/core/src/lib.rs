@@ -22,7 +22,8 @@
     clippy::collapsible_match,
     clippy::vec_init_then_push,
     clippy::manual_filter,
-    clippy::manual_unwrap_or
+    clippy::manual_unwrap_or,
+    clippy::len_zero
 )]
 
 pub mod log;

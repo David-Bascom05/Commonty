@@ -67,7 +67,7 @@ impl Names {
             let s = slot
                 .as_ref()
                 .ok_or_else(|| Error::RustError("not loaded".into()))?;
-            s.prepare(kind, &body)
+            s.prepare(kind, &body, Date::now().as_millis() / 1000)
         };
         let p = match prepared {
             Ok(p) => p,

@@ -21,6 +21,7 @@ pub enum Kind {
     RequestInvite,
     ProposeAdmin,
     ApproveAdmin,
+    DeclineRequest,
 }
 
 impl Kind {
@@ -32,6 +33,7 @@ impl Kind {
             "request-invite" => Kind::RequestInvite,
             "propose-admin" => Kind::ProposeAdmin,
             "approve-admin" => Kind::ApproveAdmin,
+            "decline-request" => Kind::DeclineRequest,
             _ => return None,
         })
     }
@@ -44,6 +46,7 @@ impl Kind {
             Kind::RequestInvite => "request-invite",
             Kind::ProposeAdmin => "propose-admin",
             Kind::ApproveAdmin => "approve-admin",
+            Kind::DeclineRequest => "decline-request",
         }
     }
 
@@ -55,6 +58,7 @@ impl Kind {
             Kind::RequestInvite => 4,
             Kind::ProposeAdmin => 5,
             Kind::ApproveAdmin => 6,
+            Kind::DeclineRequest => 7,
         }
     }
 
@@ -66,6 +70,7 @@ impl Kind {
             Action::RequestInvite(_) => Kind::RequestInvite,
             Action::ProposeAdmin(_) => Kind::ProposeAdmin,
             Action::ApproveAdmin(_) => Kind::ApproveAdmin,
+            Action::DeclineRequest(_) => Kind::DeclineRequest,
         }
     }
 
@@ -107,13 +112,14 @@ pub struct Parsed {
     pub signature: Signature,
 }
 
-pub fn parse(kind: Kind, body: &[u8]) -> Result<(Signed, Parsed), Malformed> {
+// a request body; `at` is the log time the Worker stamps on it
+pub fn parse(kind: Kind, body: &[u8], at: u64) -> Result<(Signed, Parsed), Malformed> {
     let s: Signed = serde_json::from_slice(body).map_err(|_| Malformed::Json)?;
-    let p = to_entry(kind, &s)?;
+    let p = to_entry(kind, &s, at)?;
     Ok((s, p))
 }
 
-pub fn to_entry(kind: Kind, s: &Signed) -> Result<Parsed, Malformed> {
+pub fn to_entry(kind: Kind, s: &Signed, at: u64) -> Result<Parsed, Malformed> {
     if Kind::from_path(&s.action) != Some(kind) {
         return Err(Malformed::Action);
     }
@@ -140,7 +146,8 @@ pub fn to_entry(kind: Kind, s: &Signed) -> Result<Parsed, Malformed> {
             Kind::Invite => Action::Invite(k),
             Kind::RequestInvite => Action::RequestInvite(k),
             Kind::ProposeAdmin => Action::ProposeAdmin(k),
-            _ => Action::ApproveAdmin(k),
+            Kind::ApproveAdmin => Action::ApproveAdmin(k),
+            _ => Action::DeclineRequest(k),
         }
     };
     Ok(Parsed {
@@ -148,6 +155,7 @@ pub fn to_entry(kind: Kind, s: &Signed) -> Result<Parsed, Malformed> {
             signer,
             seq: s.seq,
             action,
+            at,
         },
         signature,
     })
@@ -170,18 +178,21 @@ pub fn signed_bytes(owner: &Key, e: &Entry) -> Vec<u8> {
         Action::Invite(k)
         | Action::RequestInvite(k)
         | Action::ProposeAdmin(k)
-        | Action::ApproveAdmin(k) => b.extend_from_slice(k),
+        | Action::ApproveAdmin(k)
+        | Action::DeclineRequest(k) => b.extend_from_slice(k),
     }
     b
 }
 
 // each record's hash covers the one before it, so a client that holds a
-// head can tell whether a later log extends it
-pub fn chain(prev: &Hash, index: u64, signed: &[u8], signature: &Signature) -> Hash {
+// head can tell whether a later log extends it; it covers the Worker's time
+// stamp too, which the signature cannot
+pub fn chain(prev: &Hash, index: u64, at: u64, signed: &[u8], signature: &Signature) -> Hash {
     let mut h = Sha256::new();
     h.update(CHAIN_DOMAIN);
     h.update(prev);
     h.update(index.to_be_bytes());
+    h.update(at.to_be_bytes());
     h.update(signed);
     h.update(signature);
     h.finalize().into()
@@ -195,7 +206,8 @@ pub fn request(e: &Entry, signature: &Signature) -> Signed {
         Action::Invite(k)
         | Action::RequestInvite(k)
         | Action::ProposeAdmin(k)
-        | Action::ApproveAdmin(k) => (None, Some(hex::encode(k))),
+        | Action::ApproveAdmin(k)
+        | Action::DeclineRequest(k) => (None, Some(hex::encode(k))),
     };
     Signed {
         action: Kind::of(&e.action).path().to_string(),
@@ -210,6 +222,8 @@ pub fn request(e: &Entry, signature: &Signature) -> Signed {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Record {
     pub index: u64,
+    // log time, stamped by the Worker
+    pub at: u64,
     #[serde(flatten)]
     pub signed: Signed,
     pub hash: String,
