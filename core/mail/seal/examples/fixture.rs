@@ -4,8 +4,8 @@
 // the Worker's copy of them must answer the same.
 //   cargo run -p commonty-mail --example fixture > workers/mail/fixture.json
 use commonty_mail::member::{hex, seal_for_member};
-use commonty_mail::sealed::{public_of, seal};
-use commonty_mail::summary::Summary;
+use commonty_mail::sealed::public_of;
+use commonty_mail::summary::{seal_from_hold, Summary};
 use commonty_mail_core::address::{kind, Kind};
 use commonty_mail_core::directory::*;
 use ed25519_dalek::SigningKey;
@@ -60,11 +60,10 @@ fn err(r: Result<(), Refused>) -> Value {
 fn main() {
     let secret = [0x42u8; 32];
     let public = public_of(&secret).expect("key");
-    let raw: Vec<u8> = (0..(2 * 1024 * 1024 + 99))
-        .map(|i: u32| (i % 251) as u8)
-        .collect();
-    let summary = br#"{"subject":"from rust"}"#;
-    let sealed = seal(&public, 3, summary, &raw).expect("seal");
+    let raw: Vec<u8> = (0..3000u32).map(|i| (i % 251) as u8).collect();
+    let hold = SigningKey::from_bytes(&[0x33; 32]);
+    let summary = Summary { to: "ann".into(), subject: "from rust".into(), ..Default::default() };
+    let sealed = seal_from_hold(&public, 3, &summary, &raw, &hold).expect("seal");
     let device = SigningKey::from_bytes(&[0x17; 32]);
     let s = Summary {
         to: "bob".into(),
@@ -93,7 +92,7 @@ fn main() {
 
     let mut rng = Lcg(7);
     let mut runs = vec![];
-    for _ in 0..60 {
+    for _ in 0..40 {
         let mut d = new_directory();
         let mut steps = vec![];
         for _ in 0..30 {
@@ -116,26 +115,26 @@ fn main() {
                             .collect(),
                     );
                     (
-                        json!({"names": names.iter().map(|(n, a)| json!([n, hex(&[*a; 32])])).collect::<Vec<_>>()}),
+                        json!({"names": names.iter().map(|(n, a)| json!([n, a])).collect::<Vec<_>>()}),
                         r,
                     )
                 }
                 1 | 2 => {
                     let day = rng.next(2);
                     let r = make_alias(&mut d, &[a; 32], w.as_bytes(), day);
-                    (json!({"make": w, "account": hex(&[a; 32]), "day": day}), r)
+                    (json!({"make": w, "account": a, "day": day}), r)
                 }
                 _ => {
                     let on = rng.next(2) == 1;
                     let r = switch_alias(&mut d, &[a; 32], w.as_bytes(), on);
-                    (json!({"switch": w, "account": hex(&[a; 32]), "on": on}), r)
+                    (json!({"switch": w, "account": a, "on": on}), r)
                 }
             };
             let deliver: Vec<Value> = WORDS
                 .iter()
                 .map(
                     |w| match commonty_mail_core::directory::deliver(&d, w.as_bytes()) {
-                        Some(k) => json!(hex(&k)),
+                        Some(k) => json!(k[0]),
                         None => Value::Null,
                     },
                 )
@@ -145,13 +144,19 @@ fn main() {
         runs.push(json!(steps));
     }
 
+    let nonces: Vec<Value> = [(0u64, false), (1, false), (1, true), (25, true), (0x0102030405060708, false)]
+        .iter()
+        .map(|&(i, l)| json!([i.to_string(), l, hex(&commonty_mail_core::stream::nonce(i, l))]))
+        .collect();
     let out = json!({
         "secret": hex(&secret),
         "public": hex(&public),
         "raw_len": raw.len(),
-        "summary": String::from_utf8_lossy(summary),
+        "summary": String::from_utf8_lossy(&summary.encode()),
+        "hold": hex(&hold.verifying_key().to_bytes()),
         "sealed": hex(&sealed.encode()),
         "member": {"sealed": hex(&member.encode()), "device": hex(&device.verifying_key().to_bytes())},
+        "nonces": nonces,
         "words": WORDS,
         "kinds": kinds,
         "runs": runs,

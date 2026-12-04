@@ -228,7 +228,8 @@ in
     builtins.unsafeDiscardStringContext (evaluates "aarch64-linux")
   );
 
-  # the unlock service, with signatures made by ssh-keygen itself
+  # the unlock service, with signatures made by ssh-keygen itself; the
+  # storage, alerts and mail services
   worker =
     pkgs.runCommand "unlock-worker-test"
       {
@@ -238,7 +239,11 @@ in
         ];
       }
       ''
-        mkdir unlock alerts storage
+        mkdir unlock alerts storage mail
+        cp ${../workers/mail/worker.js} mail/worker.js
+        cp ${../workers/mail/local.mjs} mail/local.mjs
+        cp ${../workers/mail/fixture.json} mail/fixture.json
+        cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
@@ -248,7 +253,7 @@ in
         cp ${../workers/alerts/worker.js} alerts/worker.js
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
-        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs
+        HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs
         touch $out
       '';
 
