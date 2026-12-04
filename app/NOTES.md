@@ -189,6 +189,17 @@ Not done: showing a box that is away.
   `audit::audit_page` (run by `--audit` and `core/tests/config.rs`) fails
   on a looser frame, another frame, or page code that makes frames,
   touches the sandbox or writes markup.
+- The frame in the real engine: `--frame-test` (`tauri/src/frametest.rs`,
+  run by the app check under Xvfb with WebKitGTK, Mesa in software) puts
+  hostile HTML in the page's frame, raw and as the inbox cleans it, every
+  remote load, script and link pointed at loopback listeners, and clicks
+  the links with xdotool (a control click beside the frame proves the
+  clicks are real). No script runs, the page never moves, nothing asks
+  for anything. One finding, on the raw document only: clicking a
+  `target="_blank"` link makes WebKit open a TCP connection to the target
+  (nothing sent) before the sandbox refuses the window. A sender could see
+  that click; the inbox never gives the frame a link target (placeholders
+  only), and the cleaned document caused no connection.
 - Files to attach and where to save an attachment are picked in the
   system's dialog (tauri-plugin-dialog, called from Rust; no capability
   grants the window it); the picked files are held in memory as the draft
