@@ -37,7 +37,10 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
 
 - One OS definition for every box.
 - A small facts file per box: disks, unlock, network.
-- No services in the OS.
+- Services are NixOS modules beside the OS, in the same system and released,
+  rolled out and rolled back with it, each turned on per box: by its facts
+  now, by placement later. What every box shares is the base: boot, disks,
+  unlock, access, updates, alerts.
 - Adding a box changes no code.
 
 ## Disks
