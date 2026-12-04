@@ -235,7 +235,10 @@ EOF""".replace("OWNER", owner),
     m.succeed(
         "python3 -c \"import json; c = json.load(open('/etc/commonty-storage/box.json')); "
         "c['repair_every'] = 1000000; json.dump(c, open('/tmp/liar.json', 'w'))\"",
-        "systemd-run --unit liar commonty-storage-box --config /tmp/liar.json serve",
+        # as the service's own user: a file it writes as root (the account a new
+        # device puts meanwhile) the real server could no longer read
+        "systemd-run --unit liar --uid commonty-storage --gid commonty-storage "
+        "commonty-storage-box --config /tmp/liar.json serve",
     )
     m.wait_for_open_port(7480)
     cloud.wait_until_succeeds(
@@ -257,7 +260,9 @@ EOF""".replace("OWNER", owner),
 
     # it turns honest: its own round throws the damaged pieces away, and the
     # others rebuild them
-    m.succeed("systemctl stop liar", "systemctl start commonty-storage")
+    m.succeed("systemctl stop liar")
+    m.fail("find /data/storage ! -user commonty-storage | grep .")
+    m.succeed("systemctl start commonty-storage")
 
     def whole_again():
         now = set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())
