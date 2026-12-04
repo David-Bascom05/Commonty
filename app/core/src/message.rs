@@ -45,6 +45,8 @@ pub struct Part {
     pub name: String,
     pub mime: String,
     pub size: u64,
+    /// the name's real extension, shown on its own so a name cannot hide it
+    pub ext: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -101,7 +103,7 @@ pub fn display_name(from: &str) -> String {
         .and_then(Address::first)
         .and_then(|a| a.name())
         .map(str::to_string);
-    name.unwrap_or_default().trim().to_string()
+    plain(&name.unwrap_or_default()).trim().to_string()
 }
 
 fn looks_like_address(s: &str) -> Option<String> {
@@ -129,12 +131,37 @@ fn attachment_name(part: &mail_parser::MessagePart, index: usize) -> String {
     safe_file_name(&name.unwrap_or_else(|| format!("attachment-{}", index + 1)))
 }
 
-/// A name a file can be saved under: no folders, no control characters
+// Unicode's format characters (category Cf): bidi overrides and isolates,
+// zero-width characters and the like, which make a name read otherwise
+// than it is ("invoice\u{202e}fdp.exe" shows as "invoiceexe.pdf")
+fn is_format(c: char) -> bool {
+    matches!(c as u32,
+        0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x890..=0x891 | 0x8E2 | 0x180E
+        | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF
+        | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3
+        | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// A name as shown: no control or format characters
+pub fn plain(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control() && !is_format(*c)).collect()
+}
+
+/// The extension a file name really ends in, lower case; empty when none
+pub fn extension(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() && ext.len() <= 16 => ext.to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// A name a file can be saved under: no folders, no control or format
+/// characters
 pub fn safe_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let clean: String = base
+    let clean: String = plain(base)
         .chars()
-        .filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c))
+        .filter(|c| !"<>:\"|?*".contains(*c))
         .take(120)
         .collect();
     let clean = clean.trim().trim_start_matches('.').to_string();
@@ -389,9 +416,11 @@ pub fn show(raw: &[u8]) -> Shown {
         if part.content_id().is_some_and(|c| used.contains(&cid_key(c))) {
             continue;
         }
+        let name = attachment_name(part, index);
         shown.attachments.push(Part {
             index,
-            name: attachment_name(part, index),
+            ext: extension(&name),
+            name,
             mime: mime_of(part),
             size: part.contents().len() as u64,
         });
@@ -444,7 +473,13 @@ pub struct Attached {
 
 impl Attached {
     pub fn view(&self, index: usize) -> Part {
-        Part { index, name: self.name.clone(), mime: self.mime.clone(), size: self.bytes.len() as u64 }
+        Part {
+            index,
+            name: self.name.clone(),
+            mime: self.mime.clone(),
+            size: self.bytes.len() as u64,
+            ext: extension(&self.name),
+        }
     }
 }
 

@@ -408,11 +408,15 @@ async function openMail(id, li) {
       const li = document.createElement("li");
       const name = document.createElement("span");
       name.textContent = `${a.name} (${a.mime}, ${size(a.size)})`;
+      // the real extension on its own: a name cannot hide it
+      const ext = document.createElement("span");
+      ext.className = "badge";
+      ext.textContent = a.ext ? a.ext.toUpperCase() : "no extension";
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = "Save";
       b.addEventListener("click", () => mailCall({ do: "save", id, index: a.index }));
-      li.append(name, b);
+      li.append(ext, name, b);
       return li;
     }));
     show("mail-files", m.attachments.length > 0);

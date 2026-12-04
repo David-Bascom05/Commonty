@@ -151,6 +151,24 @@ fn file_names_stay_in_their_folder() {
     assert_eq!(safe_file_name(&"a".repeat(500)).len(), 120);
 }
 
+#[test]
+fn names_cannot_hide_their_extension() {
+    // a right-to-left override shows "invoice\u{202e}fdp.exe" as "invoiceexe.pdf"
+    assert_eq!(safe_file_name("invoice\u{202e}fdp.exe"), "invoicefdp.exe");
+    assert_eq!(extension(&safe_file_name("invoice\u{202e}fdp.exe")), "exe");
+    for c in ['\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202d}', '\u{2066}', '\u{2069}', '\u{feff}', '\u{ad}'] {
+        assert_eq!(safe_file_name(&format!("a{c}b.txt")), "ab.txt", "{:x}", c as u32);
+    }
+    assert_eq!(safe_file_name("résumé 履歴書.pdf"), "résumé 履歴書.pdf");
+    assert_eq!((extension("archive.tar.gz"), extension(".bashrc"), extension("noext")), ("gz".into(), String::new(), String::new()));
+    // as an attachment the real extension is listed apart from the name
+    let raw = "From: a@b.example\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhi\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename*=utf-8''invoice%E2%80%AEfdp.exe\r\n\r\nMZ\r\n--x--\r\n";
+    let s = show(raw.as_bytes());
+    assert_eq!((s.attachments[0].name.as_str(), s.attachments[0].ext.as_str()), ("invoicefdp.exe", "exe"));
+    assert_eq!(attachment(raw.as_bytes(), 0).unwrap().0, "invoicefdp.exe");
+    assert_eq!(display_name("\"Bank\u{202e}\" <a@b.example>"), "Bank");
+}
+
 fn nested(depth: usize) -> Vec<u8> {
     let mut m = String::from("From: a@b.example\r\nSubject: deep\r\nMIME-Version: 1.0\r\n");
     for i in 0..depth {
