@@ -30,6 +30,8 @@
 // links must start with it), CF_ACCOUNT and CF_API_TOKEN (Email Routing
 // destination addresses: read and write), CF_API (tests).
 
+import { RelaxedBody, bodyStart, dnsKey, senderChecks } from './arc.js';
+
 const SKEW = 120;
 const HEX64 = /^[0-9a-f]{64}$/;
 export const PIECE = 1024 * 1024;
@@ -46,12 +48,6 @@ const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
 // how far into a message its header block is looked for
 const HEAD_MOST = 64 * 1024;
-const headerEnd = (b) => {
-  for (let i = 0; i + 1 < b.length; i += 1) {
-    if (b[i] === 10 && (b[i + 1] === 10 || (b[i + 1] === 13 && b[i + 2] === 10))) return true;
-  }
-  return false;
-};
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -728,32 +724,43 @@ export class Hold {
       await this.storage.put(`p:${id}:${meta.pieces}`, piece);
       meta.pieces += 1;
     };
-    // the header block, kept in memory only until the summary is sealed
+    // the header block, kept in memory only, and the body's relaxed hash:
+    // what the sender checks need, read as the message passes
     let head = [];
     let headLength = 0;
-    const sealHead = async () => {
-      const bytes = join(...head);
-      summary.checks = await senderChecks(bytes, (selector) => this.arcKey(selector));
-      await s.summarize(encoder.encode(JSON.stringify(summary)), await signer(this.env));
-      await this.storage.put(`h:${id}`, s.head);
-      for (const chunk of head) for (const piece of await s.push(chunk)) await store(piece);
-      head = null;
-    };
+    let body = null;
     try {
       const reader = request.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (head) {
+        for (const piece of await s.push(value)) await store(piece);
+        if (body) body.update(value);
+        else if (head) {
           head.push(value);
           headLength += value.length;
           const sofar = join(...head);
-          if (headLength >= HEAD_MOST || headerEnd(sofar)) await sealHead();
-        } else {
-          for (const piece of await s.push(value)) await store(piece);
+          const at = bodyStart(sofar);
+          if (at >= 0) {
+            head = sofar.subarray(0, at);
+            body = new RelaxedBody();
+            body.update(sofar.subarray(at));
+          } else if (headLength > HEAD_MOST) head = null;
         }
       }
-      if (head) await sealHead();
+      if (Array.isArray(head)) {
+        head = join(...head);
+        body = new RelaxedBody();
+      }
+      summary.checks = await senderChecks({
+        head: head ?? new Uint8Array(0),
+        bodyHash: body ? body.digest() : null,
+        sender: summary.sender,
+        now: now(),
+        keyFor: (selector) => this.arcKey(selector),
+      });
+      await s.summarize(encoder.encode(JSON.stringify(summary)), await signer(this.env));
+      await this.storage.put(`h:${id}`, s.head);
       await store(await s.finish());
     } catch (e) {
       await this.storage.put(`m:${id}`, meta);
@@ -850,175 +857,6 @@ export class Hold {
 
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
-
-// Cloudflare's sender checks, as labels, believed only under Cloudflare's
-// own signature. Email Routing seals what its MX found (SPF, DKIM, DMARC)
-// into an ARC set (RFC 8617): ARC-Authentication-Results, signed by its
-// ARC-Seal with the key of ARC_DOMAIN (email.cloudflare.net), published in
-// DNS. Only the newest set, sealed by that domain and verified here, counts;
-// anything a sender wrote, any other header, any set that does not verify,
-// leaves every check "unverified", never "pass".
-export const ARC_DOMAIN = 'email.cloudflare.net';
-export const TRUSTED_AUTHSERV = 'mx.cloudflare.net';
-const UNVERIFIED = { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' };
-const ARC_NAMES = ['arc-authentication-results', 'arc-message-signature', 'arc-seal'];
-const MOST_ARC = 50;
-
-// the header fields of a raw message head, unfolded, topmost first, names as written
-export function headerFields(head) {
-  const lines = decoder.decode(head).split(/\r?\n/);
-  const out = [];
-  for (const line of lines) {
-    if (line === '') break;
-    if (/^[ \t]/.test(line)) {
-      if (out.length) out[out.length - 1][1] += ` ${line}`;
-    } else {
-      const at = line.indexOf(':');
-      if (at > 0) out.push([line.slice(0, at), line.slice(at + 1)]);
-    }
-  }
-  return out;
-}
-
-// DKIM's relaxed header canonicalization (RFC 6376 3.4.2)
-export const relaxed = (name, value) => `${name.trim().toLowerCase()}:${value.replace(/[ \t\r\n]+/g, ' ').trim()}`;
-
-// a DKIM tag list: tag to value, folding whitespace removed from b, bh and p
-export function tagList(value) {
-  const out = new Map();
-  for (const part of value.split(';')) {
-    const at = part.indexOf('=');
-    if (at < 0) {
-      if (part.trim()) return null;
-      continue;
-    }
-    const tag = part.slice(0, at).trim();
-    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(tag) || out.has(tag)) return null;
-    let v = part.slice(at + 1).trim();
-    if (['b', 'bh', 'p'].includes(tag)) v = v.replace(/[ \t\r\n]+/g, '');
-    out.set(tag, v);
-  }
-  return out;
-}
-
-// The ARC sets of a message, by instance: null when any is malformed,
-// repeated, or missing a part, or the instances are not 1..N
-export function arcSets(fields) {
-  const sets = new Map();
-  for (const [name, value] of fields) {
-    const n = name.trim().toLowerCase();
-    if (!ARC_NAMES.includes(n)) continue;
-    const i = /^\s*i\s*=\s*([1-9]\d?)\s*;/.exec(value);
-    if (!i) return null;
-    const set = sets.get(Number(i[1])) ?? {};
-    if (set[n]) return null;
-    set[n] = [name, value];
-    sets.set(Number(i[1]), set);
-  }
-  const top = sets.size;
-  if (top === 0 || top > MOST_ARC) return null;
-  for (let i = 1; i <= top; i += 1) {
-    const set = sets.get(i);
-    if (!set || ARC_NAMES.some((n) => !set[n])) return null;
-  }
-  return { top, sets };
-}
-
-// what the newest ARC-Seal signs (RFC 8617 5.1.1): every set in order, its
-// results, message signature and seal, the newest seal last with b= empty
-export function arcSealInput({ top, sets }) {
-  const lines = [];
-  for (let i = 1; i <= top; i += 1) {
-    const set = sets.get(i);
-    for (const n of ARC_NAMES) {
-      let line = relaxed(...set[n]);
-      if (i === top && n === 'arc-seal') line = line.replace(/(^arc-seal:|;)(\s*b\s*=)[^;]*/i, '$1$2').trimEnd();
-      lines.push(line);
-    }
-  }
-  return lines.join('\r\n');
-}
-
-const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-
-// The newest ARC set's results when its seal verifies under ARC_DOMAIN's
-// key; null otherwise. keyFor(selector) gives the key's DER (SPKI) or null.
-export async function sealedResults(head, keyFor) {
-  const arc = arcSets(headerFields(head));
-  if (!arc) return null;
-  const set = arc.sets.get(arc.top);
-  const seal = tagList(set['arc-seal'][1]);
-  if (!seal || seal.get('a') !== 'rsa-sha256' || (seal.get('d') ?? '').toLowerCase() !== ARC_DOMAIN) return null;
-  if (!/^[A-Za-z0-9._-]{1,63}$/.test(seal.get('s') ?? '') || !(arc.top === 1 ? seal.get('cv') === 'none' : seal.get('cv') === 'pass')) return null;
-  try {
-    const der = await keyFor(seal.get('s'));
-    if (!der) return null;
-    const key = await crypto.subtle.importKey('spki', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-    if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64(seal.get('b')), encoder.encode(arcSealInput(arc))))) return null;
-  } catch {
-    return null;
-  }
-  return set['arc-authentication-results'][1].replace(/^\s*i\s*=\s*\d+\s*;/, '');
-}
-
-// RFC 8601's resinfo list: comments dropped, split on ';' outside quoted strings
-export function resinfos(value) {
-  const parts = [''];
-  let depth = 0;
-  let quoted = false;
-  for (let i = 0; i < value.length; i += 1) {
-    const c = value[i];
-    if (c === '\\' && (quoted || depth > 0)) {
-      if (!depth) parts[parts.length - 1] += c + (value[i + 1] ?? '');
-      i += 1;
-    } else if (quoted) {
-      parts[parts.length - 1] += c;
-      if (c === '"') quoted = false;
-    } else if (c === '(') depth += 1;
-    else if (c === ')') depth = Math.max(0, depth - 1);
-    else if (depth > 0) continue;
-    else if (c === '"') {
-      quoted = true;
-      parts[parts.length - 1] += c;
-    } else if (c === ';') parts.push('');
-    else parts[parts.length - 1] += c;
-  }
-  if (quoted || depth > 0) return null;
-  return parts.map((p) => p.replace(/\s+/g, ' ').trim());
-}
-
-// The labels from verified results: each method's result at the start of
-// its resinfo. SPF is the envelope sender's (smtp.mailfrom) when there is a
-// HELO check beside it; a method given twice otherwise is "unverified".
-export function readResults(value) {
-  const parts = value === null ? null : resinfos(value);
-  if (!parts || (parts.shift() ?? '').split(' ')[0].toLowerCase() !== TRUSTED_AUTHSERV) return { ...UNVERIFIED };
-  const found = { spf: [], dkim: [], dmarc: [] };
-  for (const p of parts) {
-    const m = /^([A-Za-z0-9_-]+)(?:\/\d+)?\s*=\s*([A-Za-z]+)(?:\s|$)/.exec(p);
-    if (m && Object.hasOwn(found, m[1].toLowerCase())) found[m[1].toLowerCase()].push({ result: m[2].toLowerCase(), rest: p });
-  }
-  const pick = (list) => (list.length === 0 ? 'none' : list.length === 1 ? list[0].result : 'unverified');
-  const mailfrom = found.spf.filter((r) => /\bsmtp\.mailfrom\s*=/i.test(r.rest));
-  return { spf: found.spf.length > 1 ? pick(mailfrom) : pick(found.spf), dkim: pick(found.dkim), dmarc: pick(found.dmarc) };
-}
-
-// ARC_DOMAIN's key for a selector, from DNS over HTTPS, answered with DNSSEC
-export async function dnsKey(env, selector) {
-  const url = `${env.DOH ?? 'https://cloudflare-dns.com/dns-query'}?name=${selector}._domainkey.${ARC_DOMAIN}&type=TXT`;
-  const answer = await fetch(url, { headers: { accept: 'application/dns-json' } });
-  const body = await answer.json();
-  if (!answer.ok || body.Status !== 0 || body.AD !== true) return null;
-  const records = (body.Answer ?? []).filter((a) => a.type === 16).map((a) => String(a.data).replace(/"\s*"/g, '').replace(/"/g, ''));
-  if (records.length !== 1) return null;
-  const tags = tagList(records[0]);
-  if (!tags || (tags.get('k') ?? 'rsa') !== 'rsa' || !tags.get('p')) return null;
-  return b64(tags.get('p'));
-}
-
-export async function senderChecks(head, keyFor) {
-  return readResults(await sealedResults(head, keyFor));
-}
 
 const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
 

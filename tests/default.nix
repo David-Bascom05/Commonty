@@ -241,6 +241,7 @@ in
       ''
         mkdir unlock alerts storage mail
         cp ${../workers/mail/worker.js} mail/worker.js
+        cp ${../workers/mail/arc.js} mail/arc.js
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
