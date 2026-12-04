@@ -68,6 +68,11 @@
       default = null;
       description = "The mail service's public key: devices believe sender checks only under it.";
     };
+    usersOwner = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The fleet's key, which owns the users service (the app's, not a box's).";
+    };
     adminKeys = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
       description = "SSH public keys that log in as admin: the laptop's TPM key and the offline spare.";
