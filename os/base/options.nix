@@ -58,6 +58,16 @@
       default = null;
       description = "The storage service's public key, which signs repair receipts and spot checks.";
     };
+    mailUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The mail service: the hold boxes take members' sealed mail from.";
+    };
+    mailWorkerKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The mail service's public key: devices believe sender checks only under it.";
+    };
     adminKeys = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
       description = "SSH public keys that log in as admin: the laptop's TPM key and the offline spare.";

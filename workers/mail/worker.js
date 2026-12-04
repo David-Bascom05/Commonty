@@ -694,7 +694,8 @@ export class Hold {
   async arcKey(selector) {
     const kept = await this.storage.get(`arckey:${selector}`);
     if (kept && now() - kept.at < DAY) return kept.der;
-    const der = await dnsKey(this.env, selector);
+    // DNS out of reach leaves the checks unverified, never the message refused
+    const der = await dnsKey(this.env, selector).catch(() => null);
     if (der) await this.storage.put(`arckey:${selector}`, { der, at: now() });
     return der;
   }

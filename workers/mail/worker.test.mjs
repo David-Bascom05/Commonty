@@ -681,6 +681,19 @@ test('Cloudflare\'s key comes from DNS answered with DNSSEC, or not at all', asy
   assert.match(asked[0], /name=cf2024-1\._domainkey\.email\.cloudflare\.net&type=TXT$/);
   fakeDns({ ad: false });
   assert.equal(await dnsKey({}, 'cf2024-1'), null);
+  // DNS down: mail still arrives, its checks unverified
+  globalThis.fetch = async () => {
+    throw new Error('no network');
+  };
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const m = incoming('ann@commonty.org', sealArc(HEAD, 'body', CF_RESULTS));
+  await worker.email(m, env);
+  assert.equal(m.rejected, null);
+  const [, [held]] = await call(env, annPhone, 'list', { account: ANN });
+  const parts = await messageOf(env, ANN, held.id);
+  const opened = await openSealed(annMail.secret, encodeSealed(parts.head, parts.pieces));
+  assert.deepEqual(JSON.parse(decoder.decode(opened.json)).checks, U);
 });
 
 test('a forged result in a message from outside reaches the inbox as unverified', async () => {

@@ -212,6 +212,34 @@ in
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
     pkgs.writeText "storage-config" "ok";
 
+  # a box takes members' mail only once it stores, the fleet has the mail
+  # service and its secrets say whose; the list is read from the secret
+  mail-config =
+    let
+      service = {
+        storageUrl = "https://storage.invalid";
+        storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+        mailUrl = "https://mail.invalid";
+      };
+      place.storage = {
+        region = "us-east";
+        home = "house";
+      };
+      both = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nmail-accounts: ENC[AES256_GCM,data:y,type:str]\nsops:\n    age: []\n";
+      storesOnly = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place both;
+      settings = builtins.fromJSON box.environment.etc."commonty-mail/box.json".source.text;
+    in
+    assert box.commonty.mail.enable;
+    assert !(storageOf (removeAttrs service [ "mailUrl" ]) place both).commonty.mail.enable;
+    assert !(storageOf service place storesOnly).commonty.mail.enable;
+    assert !(storageOf service { } both).commonty.mail.enable;
+    assert settings.accounts_file == box.sops.secrets.mail-accounts.path;
+    assert box.sops.secrets.mail-accounts.owner == "commonty-storage";
+    assert settings.worker == "https://mail.invalid" && settings.data == "/data/storage";
+    assert box.systemd.services.commonty-mail.serviceConfig.User == "commonty-storage";
+    pkgs.writeText "mail-config" "ok";
+
   # the installer's look for newer firmware, against a stand-in for fwupd
   firmware =
     pkgs.runCommand "firmware-check"
@@ -326,6 +354,9 @@ in
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)
   storage-speed-net = vm "storage" "speed-net" { timeout = 1200; };
+
+  # a message into the hold, sealed, taken by a box, opened by the member
+  mail-vm = vm "mail" "mail-vm" { };
 
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
