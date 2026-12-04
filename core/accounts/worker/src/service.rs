@@ -771,6 +771,7 @@ impl Service {
         w
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn handle<R: RngCore + CryptoRng>(
         &mut self,
         method: &str,
