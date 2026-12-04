@@ -4,7 +4,7 @@ description = "The Commonty app: the only way to open private things (docs/desig
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+rust-version = "1.90"
 default-run = "commonty-app"
 
 [lib]

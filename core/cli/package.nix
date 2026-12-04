@@ -22,23 +22,27 @@
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
-  crates = rust.workspace ./Cargo.nix {
+  crates = rust.workspace {
     commonty = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.unions [
         ./Cargo.toml
-        ./Cargo.lock
         ./src
       ];
     };
   };
-  member = crates.rootCrate;
+  member = crates.workspaceMembers.commonty;
   build = member.build;
 in
 # the check: the unit tests' log
 if runTests then
   # the release tests sign and check with ssh-keygen, and download with curl
-  ((rust.tested member).override { testInputs = [ curl openssh ]; }).test
+  ((rust.tested member).override {
+    testInputs = [
+      curl
+      openssh
+    ];
+  }).test
 else if agentOnly then
   # copied, so a box's closure holds the agent and not the admin's tool
   runCommand "commonty-agent-0.1.0" { meta.mainProgram = "commonty-agent"; } ''

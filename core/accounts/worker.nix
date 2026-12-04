@@ -1,9 +1,10 @@
 # The names Worker as Cloudflare runs it. crate2nix builds natively only, so
-# this one build goes through cargo with the locked crates vendored from
-# Cargo.lock (nothing fetched at build time), and worker-build makes the wasm
-# and its JavaScript shim. Tests stay in package.nix.
+# this one build goes through cargo with the locked crates vendored from the
+# root Cargo.lock (nothing fetched at build time), and worker-build makes the
+# wasm and its JavaScript shim. Tests stay in package.nix.
 {
   lib,
+  pkgs,
   stdenv,
   rustPlatform,
   cargo,
@@ -17,18 +18,9 @@
 stdenv.mkDerivation {
   pname = "commonty-accounts-worker-wasm";
   version = "0.1.0";
-  src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./core/Cargo.toml
-      ./core/src
-      ./worker/Cargo.toml
-      ./worker/src
-    ];
-  };
-  cargoDeps = rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+  # Cargo loads the whole workspace, so every member's manifest and sources
+  src = (import ../rust.nix { inherit pkgs lib; }).cargoSource [ ];
+  cargoDeps = rustPlatform.importCargoLock { lockFile = ../../Cargo.lock; };
   nativeBuildInputs = [
     rustPlatform.cargoSetupHook
     cargo
@@ -48,8 +40,8 @@ stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export HOME=$TMPDIR
-    cd worker
-    worker-build --release
+    cd core/accounts/worker
+    worker-build --profile release-worker
     runHook postBuild
   '';
   installPhase = ''

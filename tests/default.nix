@@ -167,6 +167,11 @@ in
     else
       pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
 
+  # every relative link in the docs and READMEs resolves
+  docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    python3 ${./docs-links.py} ${self} > $out
+  '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
@@ -245,18 +250,14 @@ in
   # the app's crates' tests on Linux, and its configuration audit
   app = pkgs.callPackage ../app/package.nix { runTests = true; };
 
-  # Cargo.nix matches Cargo.lock in every workspace (else: nix run .#cargo-nix)
+  # Cargo.nix matches Cargo.lock (else: nix run .#cargo-nix)
   cargo-nix =
     let
       rust = import ../core/rust.nix {
         inherit pkgs;
         inherit (pkgs) lib;
       };
-      stale =
-        rust.stale ../core/cli/Cargo.nix ../core/cli/Cargo.lock
-        ++ rust.stale ../core/storage/Cargo.nix ../core/storage/Cargo.lock
-        ++ rust.stale ../core/accounts/Cargo.nix ../core/accounts/Cargo.lock
-        ++ rust.stale ../app/Cargo.nix ../app/Cargo.lock;
+      stale = rust.stale ../Cargo.nix ../Cargo.lock;
     in
     if stale == [ ] then
       pkgs.runCommand "cargo-nix-current" { } "touch $out"

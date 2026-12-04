@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/storage/core",
+    "core/storage/store",
+    "core/storage/net",
+    "core/accounts/core",
+    "core/accounts/worker",
+    "core/cli",
+    "app/core",
+    "app/keystore",
+    "app/tauri",
+]
+# the proofs' toy crates, each its own workspace
+exclude = ["proofs/code/example", "proofs/code/probe"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+rust-version = "1.85"
+
+[profile.release]
+debug = 1
+
+[profile.test]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# the app as it ships: cargo build --profile release-app
+[profile.release-app]
+inherits = "release"
+debug = 0
+lto = true
+codegen-units = 1
+strip = true
+
+# the names Worker's wasm: worker-build --profile release-worker
+[profile.release-worker]
+inherits = "release"
+debug = 0
+opt-level = "s"
+lto = true
+codegen-units = 1

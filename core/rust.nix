@@ -1,19 +1,21 @@
 # Rust through crate2nix: every crate, dependencies included, is its own
 # derivation, so a change rebuilds only the crates it touches and the rest
-# comes from the cache. Cargo.nix is generated from Cargo.lock: after changing
-# dependencies run `nix run .#cargo-nix` (the cargo-nix check fails until then).
+# comes from the cache. The one Cargo.nix, at the root, is generated from the
+# one Cargo.lock: after changing dependencies run `nix run .#cargo-nix` (the
+# cargo-nix check fails until then).
 { pkgs, lib }:
+let
+  members = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.members;
+in
 {
-  # cargoNix: the workspace's generated Cargo.nix
-  # sources: crate name -> its source, so files beside the crate (package.nix,
-  # Cargo.nix) do not rebuild it
+  # the workspace's members, each crate name -> its source, so files beside a
+  # crate (package.nix) do not rebuild it
   workspace =
-    cargoNix: sources:
-    import cargoNix {
+    sources:
+    import ../Cargo.nix {
       inherit pkgs;
       defaultCrateOverrides =
-        pkgs.defaultCrateOverrides
-        // lib.mapAttrs (_: src: _: { inherit src; }) sources;
+        pkgs.defaultCrateOverrides // lib.mapAttrs (_: src: _: { inherit src; }) sources;
     };
 
   # a member with its unit and integration tests run; pipefail, as crate2nix
@@ -25,13 +27,35 @@
       testPreRun = "set -o pipefail";
     };
 
+  # the workspace as Cargo itself needs it, for the builds that go through
+  # Cargo (the wasm Worker, the app's window): the manifests, the lock, every
+  # member's sources, and `extra`
+  cargoSource =
+    extra:
+    lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions (
+        [
+          ../Cargo.toml
+          ../Cargo.lock
+        ]
+        ++ lib.concatMap (m: [
+          (../. + "/${m}/Cargo.toml")
+          (../. + "/${m}/src")
+        ]) members
+        ++ extra
+      );
+    };
+
   # the crates Cargo.lock names that Cargo.nix does not have at the same
   # version and checksum, and the other way round: empty when Cargo.nix is current
   stale =
     cargoNix: lockFile:
     let
       lock = (builtins.fromTOML (builtins.readFile lockFile)).package;
-      key = name: version: hash: "${name} ${version} ${hash}";
+      key =
+        name: version: hash:
+        "${name} ${version} ${hash}";
       fromLock = map (
         p:
         key p.name p.version (
@@ -45,9 +69,9 @@
             "local"
         )
       ) lock;
-      fromNix = lib.mapAttrsToList (_: c: key c.crateName c.version (c.sha256 or "local")) (
-        import cargoNix { inherit pkgs; }
-      ).internal.crates;
+      fromNix =
+        lib.mapAttrsToList (_: c: key c.crateName c.version (c.sha256 or "local"))
+          (import cargoNix { inherit pkgs; }).internal.crates;
     in
     lib.subtractLists fromNix fromLock ++ lib.subtractLists fromLock fromNix;
 }

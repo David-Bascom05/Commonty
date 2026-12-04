@@ -1,6 +1,6 @@
 # The app for Linux. Other systems are built on GitHub's runners
 # (.github/workflows/app.yml). `core` and `keystore` build per crate through
-# crate2nix like the other workspaces (core/rust.nix). The window's crate builds
+# crate2nix like the rest of the workspace (core/rust.nix). The window's crate builds
 # with Cargo in one derivation: Tauri's build scripts hand each other paths
 # inside their own build folders, which per-crate builds do not keep.
 {
@@ -32,7 +32,7 @@ let
       ];
     };
   pure =
-    (import ./Cargo.nix {
+    (import ../Cargo.nix {
       inherit pkgs;
       defaultCrateOverrides = pkgs.defaultCrateOverrides // {
         commonty-app-core = _: { src = crate ./core; };
@@ -44,39 +44,24 @@ let
       };
     }).workspaceMembers;
 
-  # the workspace, its pages and isolation frame, fleet.json, and the storage
-  # crates it uses
-  src = lib.fileset.toSource {
-    root = ../.;
-    fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./core/Cargo.toml
-      ./core/src
-      ./keystore/Cargo.toml
-      ./keystore/src
-      ./tauri/Cargo.toml
-      ./tauri/build.rs
-      ./tauri/src
-      ./tauri/tauri.conf.json
-      ./tauri/capabilities
-      ./tauri/icons
-      ./web
-      ./isolation
-      ../fleet/fleet.json
-      ../core/storage/Cargo.toml
-      ../core/storage/core
-      ../core/storage/store
-      ../core/storage/net/Cargo.toml
-    ];
-  };
+  # the workspace, the window's build script, configuration and icons, its
+  # pages and isolation frame, and fleet.json
+  src = rust.cargoSource [
+    ./tauri/build.rs
+    ./tauri/tauri.conf.json
+    ./tauri/capabilities
+    ./tauri/icons
+    ./web
+    ./isolation
+    ../fleet/fleet.json
+  ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
     version = "0.1.0";
     inherit src;
-    cargoRoot = "app";
-    buildAndTestSubdir = "app";
-    cargoLock.lockFile = ./Cargo.lock;
+    cargoLock.lockFile = ../Cargo.lock;
+    # lto, one codegen unit, stripped
+    buildType = "release-app";
     cargoBuildFlags = [
       "-p"
       "commonty-app"

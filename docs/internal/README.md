@@ -2,41 +2,53 @@
 
 Code, tests and OS use the same areas.
 
-- `os/`: the OS. `box.nix` makes one box from the fleet's settings and the box's
-  facts file (`options.nix`). Its parts: `system/` (the machine and how it
-  boots), `access/` (logins and secrets), `disks/` (layout and unlocking),
-  `updates/` (taking releases). `installer/` is the stick.
-- `core/cli/src/`: `commonty`, which the admin runs: `install/` (`stick`, `probe`,
-  `install`, `finish`, `enrol`, `recover`), `releases/` (`release`, `manifest`,
-  `approve`) and `fleet/` (`unlock`, `secrets`). `bin/commonty-agent.rs` takes
-  releases on a box; `shared/` is what both use.
-- `workers/alerts/`: the alerts service; it uses the unlock service's signature
-  checks.
-- `workers/storage/`: the storage service: relay, repair leases, spot checks.
-- `workers/unlock/`: the unlock service, one file on Cloudflare with no
-  libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
-- `fleet.json`: the fleet's public keys and where its services are.
-- `core/storage/`: the storage layer, three crates: `core` (pure, proved in
-  `proofs/code/`), `store` and `net`.
-- `core/accounts/`: accounts, two crates: `core` (pure rules: usernames, the names log,
-  organisations, storage limits; proved in `proofs/code/` and modelled in
-  `proofs/model/Accounts`) and `worker` (the names Worker, a Durable Object in
-  Rust; `core/accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
-- `app/`: the app (Tauri 2), three crates: `core` (pure: releases, locking, the
-  window's commands, the config audit), `keystore` (where the device key is
-  kept on each system) and `tauri` (the window and the rest); `web/` is its
-  page and `isolation/` the frame its calls pass. `nix build .#commonty-app`
-  makes it for Linux (the window's crate with Cargo in one derivation: Tauri's
-  build scripts do not survive per-crate builds); `.github/workflows/app.yml` tests it on Windows, Mac and
-  Linux, compiles it for Android, and builds the installers for a release
-  ([releases](releases.md)).
+- `core/`: the system's own Rust, one Cargo workspace (the root `Cargo.toml`).
+  - `cli/src/`: `commonty`, which the admin runs: `install/` (`stick`,
+    `probe`, `install`, `finish`, `enrol`, `recover`), `releases/` (`release`,
+    `manifest`, `approve`) and `fleet/` (`unlock`, `secrets`, `alerts`,
+    `storage`, `tunnel`). `bin/commonty-agent.rs` takes releases on a box;
+    `shared/` is what both use.
+  - `storage/`: the storage layer, three crates: `core` (pure, proved in
+    `proofs/code/`), `store` and `net`.
+  - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
+    organisations, storage limits; proved in `proofs/code/` and modelled in
+    `proofs/model/Accounts`) and `worker` (the names Worker, a Durable Object
+    in Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
+  - `rust.nix`: how Nix builds the workspace.
+- `app/`: the app (Tauri 2), three crates in the same workspace: `core` (pure:
+  releases, locking, the window's commands, the config audit), `keystore`
+  (where the device key is kept on each system) and `tauri` (the window and the
+  rest); `web/` is its page and `isolation/` the frame its calls pass.
+  `nix build .#commonty-app` makes it for Linux (the window's crate with Cargo
+  in one derivation: Tauri's build scripts do not survive per-crate builds);
+  `.github/workflows/app.yml` tests it on Windows, Mac and Linux, compiles it
+  for Android, and builds the installers for a release ([releases](releases.md)).
+- `os/`: the NixOS system.
+  - `base/`: what every box runs. `box.nix` makes one box from the fleet's
+    settings and the box's facts file (`options.nix`). Its parts: `system/`
+    (the machine and how it boots), `access/` (logins, secrets, the tunnel),
+    `disks/` (layout, and `unlock/`), `updates/` (taking releases), `alerts/`.
+  - `services/`: what a box runs when the fleet turns it on: `storage/`.
+  - `installer/`: the stick.
+- `workers/`: the Cloudflare Workers, JavaScript. `unlock/`: the unlock
+  service, one file with no libraries; `serve.mjs` runs the same code on an
+  ordinary machine for tests. `alerts/`: the alerts service; it uses the unlock
+  service's signature checks. `storage/`: the storage service: relay, repair
+  leases, spot checks.
+- `proofs/`: Lean. `model/`: the storage and accounts models. `code/`: the Rust
+  of `core/storage/core` and `core/accounts/core`, translated by Aeneas and
+  proved.
+- `fleet/`: this fleet's data. `fleet.json`: its public keys and where its
+  services are; `boxes/`: each box's facts and public keys; `secrets/`: each
+  box's sops file; `recovery/`: each box's sealed recovery copy.
 - Rust builds through crate2nix: every crate, each dependency included, is its
   own cached build, so a change rebuilds only the crates it touches.
-  `core/cli/Cargo.nix`, `core/storage/Cargo.nix`, `core/accounts/Cargo.nix` and `app/Cargo.nix` are generated from `Cargo.lock`:
-  after changing dependencies, run `nix run .#cargo-nix` and commit them.
-- `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`, the
-  machines, and `<name>.py`, what happens to them. Those that install a box share
-  `lib/installed.nix` and `lib/installed.py`.
+  `Cargo.nix` is generated from `Cargo.lock`: after changing dependencies, run
+  `nix run .#cargo-nix` and commit it. Cargo's own release builds use the
+  `release-app` and `release-worker` profiles.
+- `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`,
+  the machines, and `<name>.py`, what happens to them. Those that install a box
+  share `lib/installed.nix` and `lib/installed.py`.
 
 ## Tests
 
@@ -65,6 +77,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
 | `public-facts`     | No public file names a person or a place      |
+| `docs-links`       | Every relative link in the docs resolves      |
 | `arm`              | An ARM box evaluates                          |
 
 The tests that need an enrolled box start from the one `enrolled` leaves, so it

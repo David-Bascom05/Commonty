@@ -10,14 +10,24 @@ let
     dir: extra:
     lib.fileset.toSource {
       root = dir;
-      fileset = lib.fileset.unions ([ (dir + "/Cargo.toml") (dir + "/src") ] ++ extra);
+      fileset = lib.fileset.unions (
+        [
+          (dir + "/Cargo.toml")
+          (dir + "/src")
+        ]
+        ++ extra
+      );
     };
-  crates = rust.workspace ./Cargo.nix {
-    commonty-storage-core = crate ./core [ ./core/tests ];
-    commonty-storage = crate ./store [ ./store/tests ./store/benches ];
-    commonty-storage-net = crate ./net [ ./net/tests ];
-  };
-  members = crates.workspaceMembers;
+  members =
+    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-net" ]
+      (rust.workspace {
+        commonty-storage-core = crate ./core [ ./core/tests ];
+        commonty-storage = crate ./store [
+          ./store/tests
+          ./store/benches
+        ];
+        commonty-storage-net = crate ./net [ ./net/tests ];
+      }).workspaceMembers;
   net = members.commonty-storage-net;
 in
 if runTests then
@@ -28,4 +38,9 @@ if runTests then
     }) members
   )
 else
-  net.build // { meta = (net.build.meta or { }) // { mainProgram = "commonty-storage"; }; }
+  net.build
+  // {
+    meta = (net.build.meta or { }) // {
+      mainProgram = "commonty-storage";
+    };
+  }

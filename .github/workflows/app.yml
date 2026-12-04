@@ -6,10 +6,10 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "core/storage/**", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
     tags: ["app-v*"]
   pull_request:
-    paths: ["app/**", "core/storage/**", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,18 +41,16 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app --all-targets -- -D warnings
       - name: Tests
         if: runner.os != 'Linux'
-        run: cargo test --workspace
+        run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app
       - name: Tests, the key store's against a software TPM and a private keyring
         if: runner.os == 'Linux'
         run: |
@@ -67,7 +65,7 @@ jobs:
           cargo build -p commonty-app
           home=$(mktemp -d)
           HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data \
-            timeout 180 xvfb-run -a dbus-run-session -- target/debug/commonty-app --smoke
+            timeout 180 xvfb-run -a dbus-run-session -- ../target/debug/commonty-app --smoke
 
   android:
     runs-on: ubuntu-24.04
@@ -81,8 +79,6 @@ jobs:
           targets: aarch64-linux-android
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
       - name: The key store and the logic, for Android
         run: >-
           cargo clippy --target aarch64-linux-android
@@ -112,8 +108,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -128,11 +122,11 @@ jobs:
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build
-          find target/release/bundle -name '*.sig' -delete
+            cargo tauri build -- --profile release-app
+          find ../target/release-app/bundle -name '*.sig' -delete
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.platform }}
           path: |
-            app/target/release/bundle/**/*
+            target/release-app/bundle/**/*
           if-no-files-found: error

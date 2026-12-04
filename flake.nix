@@ -36,7 +36,8 @@
                 inherit name;
                 fleet = nixpkgs.lib.importJSON ./fleet/fleet.json;
                 facts = nixpkgs.lib.importJSON ./fleet/boxes/${file};
-                secrets = if builtins.pathExists ./fleet/secrets/${name}.yaml then ./fleet/secrets/${name}.yaml else null;
+                secrets =
+                  if builtins.pathExists ./fleet/secrets/${name}.yaml then ./fleet/secrets/${name}.yaml else null;
                 # a box can say which commit it runs (nixos-version --json)
                 modules = [ { system.configurationRevision = self.rev or null; } ];
               }
@@ -67,7 +68,7 @@
           }).config.system.build.isoImage;
       });
 
-      # regenerate each workspace's Cargo.nix after changing its Cargo.lock
+      # regenerate Cargo.nix after changing Cargo.lock
       apps = forSystems (
         system:
         let
@@ -84,8 +85,7 @@
                   pkgs.cargo
                 ];
                 text = ''
-                  root=$(git rev-parse --show-toplevel)
-                  for ws in cli storage accounts app; do (cd "$root/$ws" && crate2nix generate); done
+                  cd "$(git rev-parse --show-toplevel)" && crate2nix generate
                 '';
               }
             );

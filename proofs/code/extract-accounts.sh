@@ -10,10 +10,10 @@ rev=$(git -C "$repo" rev-parse "${2:-HEAD}")
 bin=$here/result-tools/bin
 work=$here/target/src/accounts-$(echo "$rev" | cut -c1-12)
 mkdir -p "$work"
-git -C "$repo" archive "$rev" core/accounts/Cargo.toml core/accounts/Cargo.lock core/accounts/core | tar -x -C "$work"
-# the core alone: the Worker is not needed
-sed -i 's/^members = .*/members = ["core"]/' "$work/accounts/Cargo.toml"
-cd "$work/accounts/core"
+git -C "$repo" archive "$rev" Cargo.toml Cargo.lock core/accounts/core | tar -x -C "$work"
+# the core alone: the rest of the workspace is not needed
+sed -i '/^members = \[/,/^\]/c\members = ["core/accounts/core"]' "$work/Cargo.toml"
+cd "$work/core/accounts/core"
 CARGO_TARGET_DIR=$here/target/cargo-accounts FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild \
   "$bin/charon" cargo --preset=aeneas --dest-file="$here/target/accounts.llbc"
 cd "$here"

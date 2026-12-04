@@ -18,11 +18,12 @@ let
         ++ extra
       );
     };
-  crates = rust.workspace ./Cargo.nix {
-    commonty-accounts-core = crate ./core [ ./core/tests ];
-    commonty-accounts-worker = crate ./worker [ ./worker/tests ];
-  };
-  members = crates.workspaceMembers;
+  members =
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" ]
+      (rust.workspace {
+        commonty-accounts-core = crate ./core [ ./core/tests ];
+        commonty-accounts-worker = crate ./worker [ ./worker/tests ];
+      }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-accounts-tests" (
