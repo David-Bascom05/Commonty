@@ -1,0 +1,139 @@
+# Mail: deploying, and the interfaces
+
+The design is [../design/email.md](../design/email.md). Nothing here is deployed yet.
+
+## The pieces
+
+- `workers/mail/worker.js` (with `arc.js`): the mail Worker. `email()` takes
+  Email Routing's messages; `fetch()` serves the hold, the directory and
+  notices. Two Durable Object classes: `Directory` (one object, `directory`)
+  and `Hold` (one object per account, named by its account key).
+- `core/mail/core`: the rules, proved (`proofs/model/Mail`,
+  `proofs/code/mail-lean`). `core/mail/seal` (`commonty-mail`): the sealed
+  format, opening, member-to-member mail, the inbox index. `core/mail/box`
+  (`commonty-mail-box`): the box's fetcher.
+- `os/services/mail`: the fetcher on a box, as the storage server's user.
+
+## Cloudflare
+
+Worker `commonty-mail`, main `workers/mail/worker.js` (it imports `arc.js`).
+A `wrangler.toml` along these lines:
+
+```toml
+name = "commonty-mail"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "HOLD"
+class_name = "Hold"
+
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hold", "Directory"]
+
+# notices: no destination_address, so any verified address
+[[send_email]]
+name = "NOTICE"
+
+[vars]
+DOMAIN = "commonty.org"
+NOTICE_FROM = "notices@commonty.org"
+LINK_ORIGIN = "https://commonty.org"
+WORKER_KEY = "<hex Ed25519 public key of WORKER_SEED>"
+NAMES_KEY = "<hex: the key the users Worker signs the names table with>"
+USERS_KEY = "<hex: the key the users Worker signs notice requests with>"
+CF_ACCOUNT = "<account id>"
+```
+
+Secrets (`wrangler secret put`): `WORKER_SEED` (32 random bytes, hex: the
+hold signs summaries with it), `CF_API_TOKEN` (Email Routing Addresses: Read
+and Edit, this account only).
+
+Email Routing on `commonty.org`: enable it, then one catch-all rule, action
+"Send to a Worker", `commonty-mail`. No per-address rules: the Worker decides
+and bounces (`setReject`) what nobody holds. Email sending for notices: the
+`send_email` binding, from `NOTICE_FROM` on the same domain.
+
+Free plan: Durable Objects must be SQLite-backed (the migration above). A
+stored piece is 1 MiB + 16 bytes, under SQLite-backed storage's 2 MB value
+limit. Measured 2026-12-03: a Durable Object sealed 24 MB in 8 of 8 runs.
+
+## The fleet and boxes
+
+- `fleet/fleet.json`: `mailUrl` (the Worker's URL) and `mailWorkerKey`
+  (`WORKER_KEY`): devices believe sender checks only under that key.
+- A box that stores takes mail once the fleet has `mailUrl` and its sops file
+  has `mail-accounts`: one line per member, `<account hex> <storage space hex>
+  [mail budget in bytes]`. The `mail-config` check covers the wiring.
+- The box's fetching key is its storage key (`commonty-mail-box key` prints
+  it); a member's device names it in their hold's fetchers.
+
+## Check at deploy
+
+- Send a message from an outside account with DKIM and DMARC: its summary
+  should carry real checks. If it shows `unverified`, Email Routing did not
+  hand the Worker an ARC set sealed by `email.cloudflare.net` (selector in
+  DNS, e.g. `cf2024-1._domainkey.email.cloudflare.net`, answered with DNSSEC):
+  mail still arrives, the labels stay unverified. Never pass.
+- A 24 MB message arrives and lists with 25 pieces.
+- An unknown address and a switched-off alias bounce.
+
+## Interfaces
+
+All signed requests are `POST`, JSON `{key, message, sig}`: `message` is a
+JSON string with `op`, `at` (seconds, within 2 minutes) and a `nonce`; `sig`
+is Ed25519 over `"commonty mail worker v1\n" + message`. Each key's requests
+only move forward in time (replays refused).
+
+The users Worker:
+
+- `POST /directory/publish` `{table, sig}`: the names table, `sig` by
+  `NAMES_KEY` over `"commonty mail names v1\n" + table`, where `table` is
+  `{"seq": n, "accounts": [{"account": hex, "names": [current, old...],
+  "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null}]}`.
+  Taken only when `seq` grows and every name held before is still held by the
+  same account. `mail.key` is `commonty_mail::keys::mail_public` of the
+  account's current generation; an account without one receives nothing yet.
+  Publish again whenever a device is added or removed, or the generation moves.
+- `POST /notice`, signed by `USERS_KEY`:
+  - `{op: "verify", email}`: adds the outside address to Cloudflare; Cloudflare
+    mails its confirmation.
+  - `{op: "status", email}` → `{confirmed}`.
+  - `{op: "invite", email, by, link}`: `by` the inviter's username, `link`
+    under `LINK_ORIGIN`. Sent only to a confirmed address.
+  - `{op: "device", email, username, device, when}`: a new device was added.
+  - Anything else is refused.
+
+A member's devices (any device the table lists for `account`):
+
+- `aliases`, `alias-make {name}`, `alias-switch {name, on}`, each with
+  `account`. Refusals answer 409 with the rule's name (`TooManyToday`,
+  `TooMany`, `Taken`, `NotAnAlias`, `NotYours`, `NoSuchAlias`).
+- `fetchers {account, keys}`: the boxes allowed to fetch and acknowledge.
+- `lookup {address}` (any member's device): `{account, mail}` to seal to.
+- `deliver`: mail to a member, sealed by the sender's app
+  (`commonty_mail::member::seal_for_member`). Body: the sealed bytes
+  (`Sealed::encode`), with `content-length`; the signed request in the
+  `x-commonty-signed` header, `message` holding `to` (the address) and
+  `sha256` (hex of the body).
+
+A member's devices and the boxes it named:
+
+- `list {account}` → `[{id, gen, size, pieces, at, from}]`.
+- `get {account, id, part}`: `-1` the head, `0..` the pieces, as bytes.
+- `ack {account, id}`: a box has it (dropped once two have, one if only one is
+  named), or a device took it in (dropped at once).
+
+The app (after sign-in): boxes keep each message as `o/<space>/mail/<id>.<length>`
+(`Sealed::encode`). Unlocked, the app lists them with its storage requests,
+opens each with `commonty_mail::open::open_mail` (the secret from
+`keys::secret_for(ring, head.gen)`, its own mail key and addresses, the
+`mailWorkerKey`, and the table's devices for member mail), keeps the message as
+a file of its own, adds `index::Entry::new` to its `Index`, and deletes the
+box copy. `Opened::can_reply` is false for mail from outside: Reply greys out
+with `summary::NO_REPLY`.

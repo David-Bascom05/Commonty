@@ -492,3 +492,29 @@ That a revoked device's cached keys open nothing written later is storage's Revo
 
 Not modelled: the epoch counter's overflow (`org::act` refuses with `Exhausted`), and that
 an organisation always keeps an owner (tested in `core/accounts/core/tests/org.rs`).
+
+# Mail proofs (`Mail/`)
+
+docs/design/email.md, What is proved. `lake env lean Axioms.lean` prints what each rests on:
+Lean's standard axioms only.
+
+- Item 1, `Mail.Directory.delivers_to_one_account`: whatever steps happen between two
+  deliveries to one address (names tables, aliases made, switched off and on, in any order
+  and number, with any arguments), both go to one account. `holds_unique` (every reachable
+  directory gives an address at most one holder: a name has no dot, an alias has one, each is
+  held once), `holds_mono` (no step takes an address from its holder: a table must keep every
+  name for its account, an alias is made only for an address nobody holds, a switch changes
+  only `on`).
+- Item 2, `Mail.Sealed.stored_sealed`, `never_plain`: every write the hold, the boxes and the
+  member's app make (a piece or summary sealed from memory, a member's delivery, a box's copy,
+  a drop, the app taking mail in as its own sealed file, a crash) leaves only sealed blobs in
+  the hold, on boxes and in storage; plain bytes exist only in the hold's memory. Not modelled:
+  that a member's app seals what it delivers (its own choice) and the bytes-level check the
+  Worker's and box's tests make (no stored byte string holds the message's text).
+- Item 3, `Mail.Stream.open_exact`: with an ideal AEAD (opens exactly what was sealed under the
+  same key, nonce and data; no two sealings collide) and a fresh key per message, pieces taken
+  from anywhere among every message's pieces open under a message's key only when they are
+  exactly that message's pieces, all of them, in order. `open_seal` (an honest message
+  opens to itself), `open_is_sealing` (whatever opens is the honest sealing of what it opened
+  to). The nonce is modelled as the pair (index, last); `MailCore.stream.nonce_inj` proves the
+  Rust's 12 bytes are injective in it.

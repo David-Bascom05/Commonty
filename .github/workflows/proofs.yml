@@ -10,12 +10,14 @@ on:
       - "proofs/**"
       - "core/storage/core/**"
       - "core/accounts/core/**"
+      - "core/mail/core/**"
       - ".github/workflows/proofs.yml"
   pull_request:
     paths:
       - "proofs/**"
       - "core/storage/core/**"
       - "core/accounts/core/**"
+      - "core/mail/core/**"
       - ".github/workflows/proofs.yml"
   workflow_dispatch:
 
@@ -45,7 +47,7 @@ jobs:
       - name: The extracted Lean is of the Rust in this tree
         run: |
           stale=0
-          for pair in core-lean:core/storage/core/src accounts-lean:core/accounts/core/src; do
+          for pair in core-lean:core/storage/core/src accounts-lean:core/accounts/core/src mail-lean:core/mail/core/src; do
             lean=proofs/code/${pair%%:*}
             src=${pair#*:}
             rev=$(cat "$lean/SOURCE_REV")

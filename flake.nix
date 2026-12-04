@@ -55,6 +55,8 @@
         storage = nixpkgs.legacyPackages.${system}.callPackage ./core/storage/package.nix { };
         # accounts: the core rules, the users Worker and the client, natively built (docs/design/accounts.md)
         accounts = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/package.nix { };
+        # mail: the rules, the sealed format, the box's fetcher (docs/design/email.md)
+        mail = nixpkgs.legacyPackages.${system}.callPackage ./core/mail/package.nix { };
         # the users Worker as Cloudflare runs it: wasm and its JavaScript shim
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub

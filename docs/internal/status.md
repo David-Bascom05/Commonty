@@ -113,6 +113,26 @@ Tested (`nix build .#checks.x86_64-linux.accounts`): property tests of every
 rule, and the Worker's logic with real Ed25519 signatures. The wasm Worker
 builds (`nix build .#accounts-worker`) but has not run on Cloudflare.
 
+## Mail (branch email, nothing deployed)
+
+Design in [../design/email.md](../design/email.md), deploying in [mail.md](mail.md).
+Built: the mail Worker (receiving into a sealing hold, the directory and
+aliases, fetching and acknowledging, mail between members, notices), the
+Rust core and sealed format, the box's fetcher and its NixOS service. Not the
+app's inbox (after sign-in).
+
+Proved in Lean, standard axioms only: the three items of email.md's "What is
+proved" in the model (`proofs/model/Mail`), and the directory's steps, the
+hold's drop rule and the pieces' order and nonces on the Rust
+(`proofs/code/mail-lean`).
+
+Tested: `mail` (property tests, a 24 MB message, pieces moved, dropped, cut
+or swapped, member mail and its signatures), `worker` (the Worker with a
+24 MB stream, nothing plain stored, bounces, alias limits, signed fetch and
+ack, ARC sender checks against forgeries, notices), `mail-config`, and
+`mail-vm` (a message through the Worker under node, a box taking it, the
+member opening it).
+
 ## Not built yet
 
 - The graphical installer. The rest is listed in
