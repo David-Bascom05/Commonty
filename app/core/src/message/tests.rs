@@ -147,7 +147,19 @@ fn file_names_stay_in_their_folder() {
     assert_eq!(safe_file_name("a\u{0}b\r\n.txt"), "ab.txt");
     assert_eq!(safe_file_name(".."), "attachment");
     assert_eq!(safe_file_name(""), "attachment");
-    assert_eq!(safe_file_name("con?:*.txt"), "con.txt");
+    assert_eq!(safe_file_name("con?:*.txt"), "_con.txt");
+    // what Windows would save under another name
+    assert_eq!(safe_file_name("a.exe."), "a.exe");
+    assert_eq!(safe_file_name("a.exe "), "a.exe");
+    assert_eq!(safe_file_name("a.exe . . "), "a.exe");
+    assert_eq!(extension(&safe_file_name("a.exe.")), "exe");
+    for (n, want) in [("CON.txt", "_CON.txt"), ("nul", "_nul"), ("Com1.log", "_Com1.log"), ("LPT9", "_LPT9"), ("aux .tar.gz", "_aux .tar.gz")] {
+        assert_eq!(safe_file_name(n), want);
+    }
+    for n in ["COM0.txt", "COM10", "console.txt", "LPT.txt"] {
+        assert_eq!(safe_file_name(n), n);
+    }
+    assert_eq!(safe_file_name(". . ."), "attachment");
     assert_eq!(safe_file_name(&"a".repeat(500)).len(), 120);
 }
 

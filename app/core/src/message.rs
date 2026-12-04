@@ -156,7 +156,8 @@ pub fn extension(name: &str) -> String {
 }
 
 /// A name a file can be saved under: no folders, no control or format
-/// characters
+/// characters, nothing a system would save under another name. What is
+/// shown, its extension and where it is saved all come from this one name
 pub fn safe_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = plain(base)
@@ -164,9 +165,25 @@ pub fn safe_file_name(name: &str) -> String {
         .filter(|c| !"<>:\"|?*".contains(*c))
         .take(120)
         .collect();
-    let clean = clean.trim().trim_start_matches('.').to_string();
+    // as Windows would save it: no trailing dots or spaces (it drops them,
+    // so "x.exe." is saved as x.exe), no leading dots
+    let clean = clean
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
     if clean.is_empty() {
-        "attachment".into()
+        return "attachment".into();
+    }
+    // Windows' device names, with any extension, name no file
+    let stem = clean.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    if device {
+        format!("_{clean}")
     } else {
         clean
     }
