@@ -3202,6 +3202,10 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
           }
