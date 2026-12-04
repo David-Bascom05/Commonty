@@ -92,20 +92,29 @@ size = 256 * MB
 laptop.succeed(f"head -c {size} /dev/urandom > /tmp/movie")
 
 with subtest("the yardstick: plain TCP from a box in the house"):
+    # it sends to a caller that asks with "go" (a port probe asks nothing)
+    a1.succeed(
+        "systemd-run --unit yardstick $(command -v python3) -c 'import socket\n"
+        "s = socket.create_server((\"0.0.0.0\", 7499))\n"
+        "while True:\n"
+        "    c, _ = s.accept()\n"
+        "    if c.recv(2) == b\"go\":\n"
+        "        b = bytes(1 << 20)\n"
+        "        for _ in range(%d): c.sendall(b)\n"
+        "    c.close()'" % (size // (1 << 20))
+    )
+    a1.wait_for_open_port(7499)
     for i in range(3):
-        a1.succeed(
-            "systemd-run --unit yardstick-%d $(command -v python3) -c 'import socket; "
-            "s = socket.create_server((\"0.0.0.0\", 7499)); c, _ = s.accept(); "
-            "b = bytes(1 << 20); [c.sendall(b) for _ in range(%d)]; c.close()'" % (i, size // (1 << 20))
-        )
-        a1.wait_for_open_port(7499)
         secs = float(laptop.succeed(
-            "python3 -c 'import socket, time; s = socket.create_connection((\"%s\", 7499)); "
-            "t = time.monotonic(); n = 0\nwhile True:\n    b = s.recv(1 << 20)\n    if not b: break\n    n += len(b)\n"
+            "python3 -c 'import socket, time\n"
+            "s = socket.create_connection((\"%s\", 7499))\n"
+            "t = time.monotonic()\n"
+            "s.sendall(b\"go\")\n"
+            "while s.recv(1 << 20): pass\n"
             "print(time.monotonic() - t)'" % boxes["a1"]["ip"]
         ).strip())
         note("plain TCP from a box in the house, MB/s", (size // (1 << 20)) * (1 << 20) / MB / secs)
-        a1.wait_until_fails("ss -ltn | grep -q ':7499 '")
+    a1.succeed("systemctl stop yardstick")
 
 with subtest("files in the house: saved to the two boxes there, read by devices that never saw them"):
     house = device("/tmp/house", ["a1", "a2"])
