@@ -38,8 +38,9 @@ a trial, "a release can still be fetched" means that release's own
 ## App releases
 
 The app's update key is a minisign key (Tauri's), kept offline. It is not the
-SSH release key. Its public half goes in `app/tauri/tauri.conf.json`,
-`plugins.updater.pubkey`; until then the app does not look for updates.
+SSH release key. It was made on the admin's laptop (2026-12-03) and is kept
+with the release spare, in `~/.config/commonty-os/keys/app-update`; its public
+half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 1. Set the version, `0.N.0`, in `app/tauri/Cargo.toml` and
    `app/tauri/tauri.conf.json`.
