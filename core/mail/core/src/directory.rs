@@ -107,8 +107,8 @@ pub fn holder(d: &Directory, s: &[u8]) -> Option<Key> {
 
 // Where mail to an address goes: its holder's account, or nowhere (a bounce)
 // when nobody holds it or the alias is switched off.
-pub fn deliver(d: &Directory, address: &[u8]) -> Option<Key> {
-    let s = lower(address);
+pub fn deliver(d: &Directory, to: &[u8]) -> Option<Key> {
+    let s = lower(to);
     match kind(&s) {
         Kind::Username => match name_at(&d.names, &s) {
             Some(i) => Some(d.names[i].account),
@@ -297,7 +297,7 @@ fn alias_seen_before(aliases: &[Alias], i: usize) -> bool {
     false
 }
 
-fn ok(r: Result<(), Refused>) -> bool {
+fn passed(r: Result<(), Refused>) -> bool {
     match r {
         Ok(()) => true,
         Err(_) => false,
@@ -305,7 +305,7 @@ fn ok(r: Result<(), Refused>) -> bool {
 }
 
 pub fn well_kept(d: &Directory) -> bool {
-    if !ok(names_shaped(&d.names)) || !ok(names_once(&d.names)) {
+    if !passed(names_shaped(&d.names)) || !passed(names_once(&d.names)) {
         return false;
     }
     let mut i = 0;

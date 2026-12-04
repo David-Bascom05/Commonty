@@ -902,27 +902,90 @@ def directory.take_names
     ok (core.result.Result.Ok (), { d with names := new })
   | core.result.Result.Err _ => ok (r, d)
 
-/-- [commonty_mail_core::directory::aliases_of]:
-    Source: 'core/mail/core/src/directory.rs', lines 205:0-215:1
+/-- [commonty_mail_core::directory::alias_of]:
+    Source: 'core/mail/core/src/directory.rs', lines 205:0-207:1 -/
+def directory.alias_of
+  (a : directory.Alias) (account : Array Std.U8 32#usize) : Result Bool := do
+  directory.same_key a.account account
+
+/-- [commonty_mail_core::directory::alias_made]:
+    Source: 'core/mail/core/src/directory.rs', lines 209:0-211:1 -/
+def directory.alias_made
+  (a : directory.Alias) (account : Array Std.U8 32#usize) (day : Std.U64) :
+  Result Bool
+  := do
+  let b ← directory.same_key a.account account
+  if b
+  then ok (a.day = day)
+  else ok false
+
+/-- [commonty_mail_core::directory::aliases_of]: loop 0:
+    Source: 'core/mail/core/src/directory.rs', lines 216:4-221:5
     Visibility: public -/
+@[rust_loop]
+def directory.aliases_of_loop
+  (aliases : Slice directory.Alias) (account : Array Std.U8 32#usize)
+  (n : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  let i1 := Slice.len aliases
+  if i < i1
+  then
+    let a ← Slice.index_usize aliases i
+    let b ← directory.alias_of a account
+    let n1 ← if b
+               then n + 1#u64
+               else ok n
+    let i2 ← i + 1#usize
+    directory.aliases_of_loop aliases account n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_mail_core::directory::aliases_of]:
+    Source: 'core/mail/core/src/directory.rs', lines 213:0-223:1
+    Visibility: public -/
+@[reducible]
 def directory.aliases_of
   (aliases : Slice directory.Alias) (account : Array Std.U8 32#usize) :
   Result Std.U64
   := do
-  sorry
+  directory.aliases_of_loop aliases account 0#u64 0#usize
+
+/-- [commonty_mail_core::directory::made_on]: loop 0:
+    Source: 'core/mail/core/src/directory.rs', lines 228:4-233:5
+    Visibility: public -/
+@[rust_loop]
+def directory.made_on_loop
+  (aliases : Slice directory.Alias) (account : Array Std.U8 32#usize)
+  (day : Std.U64) (n : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  let i1 := Slice.len aliases
+  if i < i1
+  then
+    let a ← Slice.index_usize aliases i
+    let b ← directory.alias_made a account day
+    let n1 ← if b
+               then n + 1#u64
+               else ok n
+    let i2 ← i + 1#usize
+    directory.made_on_loop aliases account day n1 i2
+  else ok n
+partial_fixpoint
 
 /-- [commonty_mail_core::directory::made_on]:
-    Source: 'core/mail/core/src/directory.rs', lines 217:0-227:1
+    Source: 'core/mail/core/src/directory.rs', lines 225:0-235:1
     Visibility: public -/
+@[reducible]
 def directory.made_on
   (aliases : Slice directory.Alias) (account : Array Std.U8 32#usize)
   (day : Std.U64) :
   Result Std.U64
   := do
-  sorry
+  directory.made_on_loop aliases account day 0#u64 0#usize
 
 /-- [commonty_mail_core::directory::make_alias]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 247:4-250:5
+    Source: 'core/mail/core/src/directory.rs', lines 255:4-258:5
     Visibility: public -/
 @[rust_loop]
 def directory.make_alias_loop
@@ -940,7 +1003,7 @@ def directory.make_alias_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::make_alias]:
-    Source: 'core/mail/core/src/directory.rs', lines 231:0-258:1
+    Source: 'core/mail/core/src/directory.rs', lines 239:0-266:1
     Visibility: public -/
 def directory.make_alias
   (d : directory.Directory) (account : Array Std.U8 32#usize)
@@ -975,7 +1038,7 @@ def directory.make_alias
   else ok (core.result.Result.Err directory.Refused.NotAnAlias, d)
 
 /-- [commonty_mail_core::directory::switch_alias]:
-    Source: 'core/mail/core/src/directory.rs', lines 261:0-277:1
+    Source: 'core/mail/core/src/directory.rs', lines 269:0-285:1
     Visibility: public -/
 def directory.switch_alias
   (d : directory.Directory) (account : Array Std.U8 32#usize)
@@ -1001,7 +1064,7 @@ def directory.switch_alias
     else ok (core.result.Result.Err directory.Refused.NotYours, d)
 
 /-- [commonty_mail_core::directory::alias_seen_before]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 283:4-290:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 291:4-298:1 -/
 @[rust_loop]
 def directory.alias_seen_before_loop
   (aliases : Slice directory.Alias) (i : Std.Usize) (j : Std.Usize) :
@@ -1022,14 +1085,14 @@ def directory.alias_seen_before_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::alias_seen_before]:
-    Source: 'core/mail/core/src/directory.rs', lines 281:0-290:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 289:0-298:1 -/
 @[reducible]
 def directory.alias_seen_before
   (aliases : Slice directory.Alias) (i : Std.Usize) : Result Bool := do
   directory.alias_seen_before_loop aliases i 0#usize
 
 /-- [commonty_mail_core::directory::ok]:
-    Source: 'core/mail/core/src/directory.rs', lines 292:0-297:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 300:0-305:1 -/
 def directory.ok
   (r : core.result.Result Unit directory.Refused) : Result Bool := do
   match r with
@@ -1037,7 +1100,7 @@ def directory.ok
   | core.result.Result.Err _ => ok false
 
 /-- [commonty_mail_core::directory::well_kept]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 304:4-311:1
+    Source: 'core/mail/core/src/directory.rs', lines 312:4-319:1
     Visibility: public -/
 @[rust_loop]
 def directory.well_kept_loop
@@ -1063,7 +1126,7 @@ def directory.well_kept_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::well_kept]:
-    Source: 'core/mail/core/src/directory.rs', lines 299:0-311:1
+    Source: 'core/mail/core/src/directory.rs', lines 307:0-319:1
     Visibility: public -/
 def directory.well_kept (d : directory.Directory) : Result Bool := do
   let s := alloc.vec.Vec.deref d.names
