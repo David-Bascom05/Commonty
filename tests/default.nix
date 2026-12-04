@@ -297,6 +297,7 @@ in
       stale = builtins.filter (c: c.now != c.then') [
         (listed "core-lean" "core/storage/core/src")
         (listed "accounts-lean" "core/accounts/core/src")
+        (listed "mail-lean" "core/mail/core/src")
       ];
     in
     if stale == [ ] then

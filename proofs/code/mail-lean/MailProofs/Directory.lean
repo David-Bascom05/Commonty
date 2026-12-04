@@ -221,3 +221,207 @@ theorem directory.holder_spec (d : directory.Directory) (s : Slice U8) :
     · rw [hn]; simpa using he
 
 end MailCore
+
+namespace MailCore
+
+-- ---- totality of the small helpers the steps call
+
+@[step]
+theorem address.letter_or_digit_spec (b : U8) : address.letter_or_digit b ⦃ _ => True ⦄ := by
+  unfold address.letter_or_digit
+  split <;> (try split) <;> (try split) <;> simp
+
+@[step]
+theorem address.address_byte_spec (b : U8) : address.address_byte b ⦃ _ => True ⦄ := by
+  unfold address.address_byte
+  step*
+
+@[step]
+theorem address.bytes_ok_loop_spec (s : Slice U8) (i : Usize) (hi : i.val ≤ s.length) :
+    address.bytes_ok_loop s i ⦃ _ => True ⦄ := by
+  unfold address.bytes_ok_loop
+  simp only []
+  split
+  · step*
+  · simp
+termination_by s.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- An alias always holds a dot. -/
+theorem address.alias_ok_dot (s : Slice U8) :
+    address.alias_ok s ⦃ r => r = true → 46 ∈ bv s ⦄ := by
+  unfold address.alias_ok
+  simp only [address.MIN_ALIAS, address.MAX_ALIAS]
+  split
+  · split
+    · step as ⟨ x, hx ⟩
+      step as ⟨ b, hb ⟩
+      split
+      · step as ⟨ m, hm ⟩
+        step as ⟨ y, hy ⟩
+        step as ⟨ c, hc ⟩
+        split
+        · step with address.has_dot_spec as ⟨ d, hd ⟩
+          split
+          · step as ⟨ e, he ⟩
+            exact hd.1 ‹_›
+          · simp
+        · simp
+      · simp
+    · simp
+  · simp
+
+/-- A username never holds one. -/
+theorem address.username_ok_no_dot (s : Slice U8) :
+    address.username_ok s ⦃ r => r = true → 46 ∉ bv s ⦄ := by
+  unfold address.username_ok
+  simp only [address.MIN_NAME, address.MAX_NAME]
+  split
+  · split
+    · step as ⟨ x, hx ⟩
+      step as ⟨ b, hb ⟩
+      split
+      · step as ⟨ m, hm ⟩
+        step as ⟨ y, hy ⟩
+        step as ⟨ c, hc ⟩
+        split
+        · step with address.has_dot_spec as ⟨ d, hd ⟩
+          split
+          · simp
+          · step as ⟨ e, he ⟩
+            exact fun h => ‹¬ d = true› (hd.2 h)
+        · simp
+      · simp
+    · simp
+  · simp
+
+/-- A count of a slice's elements never overflows a u64. -/
+theorem count_fits {α} (l : Slice α) (n : U64) (i : Usize) (hn : n.val ≤ i.val)
+    (hlt : i.val < l.length) : n.val + 1 ≤ U64.max := by
+  have h1 := l.property
+  rcases Usize.bounds_eq with h | h <;> simp only [Slice.length] at hlt <;>
+    simp [U32.max, U64.max, U32.numBits, U64.numBits] at h ⊢ <;> omega
+
+@[step]
+theorem directory.aliases_of_loop_spec (l : Slice directory.Alias) (k : Key) (n : U64)
+    (i : Usize) (hi : i.val ≤ l.length) (hn : n.val ≤ i.val) :
+    directory.aliases_of_loop l k n i ⦃ _ => True ⦄ := by
+  unfold directory.aliases_of_loop directory.alias_of
+  simp only []
+  split
+  · step as ⟨ a, ha ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · have := count_fits l n i hn (by scalar_tac)
+      step as ⟨ n1, hn1 ⟩
+      step as ⟨ i2, hi2 ⟩
+      exact directory.aliases_of_loop_spec l k n1 i2 (by scalar_tac) (by scalar_tac)
+    · step as ⟨ i2, hi2 ⟩
+      exact directory.aliases_of_loop_spec l k n i2 (by scalar_tac) (by scalar_tac)
+  · simp
+termination_by l.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem directory.alias_made_spec (a : directory.Alias) (k : Key) (day : U64) :
+    directory.alias_made a k day ⦃ _ => True ⦄ := by
+  unfold directory.alias_made
+  step as ⟨ b, hb ⟩
+  split <;> simp
+
+@[step]
+theorem directory.made_on_loop_spec (l : Slice directory.Alias) (k : Key) (day n : U64)
+    (i : Usize) (hi : i.val ≤ l.length) (hn : n.val ≤ i.val) :
+    directory.made_on_loop l k day n i ⦃ _ => True ⦄ := by
+  unfold directory.made_on_loop
+  simp only []
+  split
+  · step as ⟨ a, ha ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · have := count_fits l n i hn (by scalar_tac)
+      step as ⟨ n1, hn1 ⟩
+      step as ⟨ i2, hi2 ⟩
+      exact directory.made_on_loop_spec l k day n1 i2 (by scalar_tac) (by scalar_tac)
+    · step as ⟨ i2, hi2 ⟩
+      exact directory.made_on_loop_spec l k day n i2 (by scalar_tac) (by scalar_tac)
+  · simp
+termination_by l.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem directory.make_alias_loop_spec (s : Slice U8) (copy : alloc.vec.Vec U8) (i : Usize)
+    (hi : i.val ≤ s.length) (hc : copy.length = i.val) :
+    directory.make_alias_loop s copy i ⦃ v => v.val = copy.val ++ s.val.drop i.val ⦄ := by
+  unfold directory.make_alias_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    step as ⟨ c1, hc1 ⟩
+    step as ⟨ j, hj ⟩
+    apply WP.spec_mono (directory.make_alias_loop_spec s c1 j (by scalar_tac) (by simp [hc1, hc, hj]))
+    intro v hv
+    rw [hv, hc1, hj, hx]
+    simp only [List.append_assoc, List.singleton_append]
+    congr 1
+    exact (List.drop_eq_getElem_cons (by scalar_tac)).symm
+  · have : s.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by s.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+-- ---- the steps
+
+/-- `make_alias`: made only for an address nobody holds, with a dot; appended, on, for the
+account asking; names untouched. Refused: the directory is as it was. -/
+theorem directory.make_alias_spec (d : directory.Directory) (k : Key) (s : Slice U8) (day : U64)
+    (hcap : d.aliases.length < Usize.max) :
+    directory.make_alias d k s day ⦃ p =>
+      (p.1 = .Ok () → Free d s.val ∧ 46 ∈ bv s ∧ p.2.names = d.names ∧
+        ∃ a : directory.Alias, p.2.aliases.val = d.aliases.val ++ [a] ∧
+          a.name.val = s.val ∧ a.account = k ∧ a.on = true) ∧
+      (p.1 ≠ .Ok () → p.2 = d) ⦄ := by
+  unfold directory.make_alias directory.aliases_of directory.made_on
+  step with address.alias_ok_dot as ⟨ b, hb ⟩
+  split
+  · step with directory.holder_spec as ⟨ o, ho ⟩
+    rcases o with _ | x
+    · simp only []
+      step as ⟨ n, hn ⟩
+      split
+      · simp
+      · step as ⟨ m, hm ⟩
+        split
+        · simp
+        · step as ⟨ c, hc ⟩
+          step as ⟨ v, hv ⟩
+          exact ⟨fun _ => ⟨ho, hb ‹_›, _, hv, by simp [hc], rfl, rfl⟩, by simp⟩
+    · simp
+  · simp
+
+/-- `switch_alias`: only an alias's `on` changes, never a name or an account. Refused: the
+directory is as it was. -/
+theorem directory.switch_alias_spec (d : directory.Directory) (k : Key) (s : Slice U8) (on : Bool) :
+    directory.switch_alias d k s on ⦃ p =>
+      p.2.names = d.names ∧
+      p.2.aliases.val.map (fun a => (a.name, a.account)) = d.aliases.val.map (fun a => (a.name, a.account)) ∧
+      (p.1 ≠ .Ok () → p.2 = d) ⦄ := by
+  unfold directory.switch_alias directory.alias_at
+  step as ⟨ o, ho ⟩
+  rcases o with _ | j
+  · simp
+  · obtain ⟨hj, -⟩ := ho
+    have hj' : j.val < d.aliases.length := by simpa [alloc.vec.Vec.deref, Slice.length] using hj
+    step as ⟨ a, ha ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · step as ⟨ a1, back, h1, h2 ⟩
+      refine ⟨?_, by simp⟩
+      subst h1 h2
+      simp only [alloc.vec.Vec.set_val_eq, List.map_set]
+      have hl : j.val < (d.aliases.val.map (fun a : directory.Alias => (a.name, a.account))).length := by
+        simpa using hj'
+      have := List.set_getElem_self hl
+      simpa using this
+    · simp
+end MailCore
