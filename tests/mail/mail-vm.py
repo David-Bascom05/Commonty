@@ -40,10 +40,10 @@ assert name.startswith(held[0]["id"] + "."), name
 box.fail("grep -r -a -l VM-PLAINTEXT-MARKER /var/lib/box")
 
 # the member's key opens it, whole, with the hold's signature on the summary
-# (machines share /tmp/shared, where the driver copies through)
 box.copy_from_machine(f"/var/lib/box/store/o/{nix['space']}/mail/{name}")
+cloud.copy_from_host(str(box.out_dir / name), "/tmp/kept")
 size = int(cloud.succeed("stat -c %s /tmp/msg.eml"))
-opened = json.loads(cloud.succeed(f"{helper} open /tmp/shared/{name}"))
+opened = json.loads(cloud.succeed(f"{helper} open /tmp/kept"))
 assert opened["marker"] and opened["length"] == size, (opened, size)
 assert opened["proof"] == 1 and opened["summary"]["subject"] == "Your order", opened
 assert opened["summary"]["checks"]["dkim"] == "unverified", opened
