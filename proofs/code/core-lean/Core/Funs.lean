@@ -1153,7 +1153,7 @@ def history.thin
     0#usize
 
 /-- [commonty_storage_core::history::LARGE_FILE]
-    Source: 'core/src/history.rs', lines 114:0-114:44
+    Source: 'core/storage/core/src/history.rs', lines 114:0-114:44
     Visibility: public -/
 @[global_simps, irreducible]
 def history.LARGE_FILE : Result Std.U64 := do
@@ -1161,13 +1161,13 @@ def history.LARGE_FILE : Result Std.U64 := do
   i * 1024#u64
 
 /-- [commonty_storage_core::history::WEEK]
-    Source: 'core/src/history.rs', lines 115:0-115:30
+    Source: 'core/storage/core/src/history.rs', lines 115:0-115:30
     Visibility: public -/
 @[global_simps, irreducible]
 def history.WEEK : Result Std.U64 := 7#u64 * history.DAY
 
 /-- [commonty_storage_core::history::RATE_WINDOW]
-    Source: 'core/src/history.rs', lines 116:0-116:39
+    Source: 'core/storage/core/src/history.rs', lines 116:0-116:39
     Visibility: public -/
 @[global_simps, irreducible]
 def history.RATE_WINDOW : Result Std.U64 := do
@@ -1175,12 +1175,12 @@ def history.RATE_WINDOW : Result Std.U64 := do
   13#u64 * i
 
 /-- [commonty_storage_core::history::OFTEN_PER_WEEK]
-    Source: 'core/src/history.rs', lines 117:0-117:34
+    Source: 'core/storage/core/src/history.rs', lines 117:0-117:34
     Visibility: public -/
 @[global_simps, irreducible] def history.OFTEN_PER_WEEK : Std.U64 := 1#u64
 
 /-- [commonty_storage_core::history::count_since]: loop 0:
-    Source: 'core/src/history.rs', lines 123:4-128:5
+    Source: 'core/storage/core/src/history.rs', lines 123:4-128:5
     Visibility: public -/
 @[rust_loop]
 def history.count_since_loop
@@ -1200,7 +1200,7 @@ def history.count_since_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::history::count_since]:
-    Source: 'core/src/history.rs', lines 120:0-130:1
+    Source: 'core/storage/core/src/history.rs', lines 120:0-130:1
     Visibility: public -/
 @[reducible]
 def history.count_since
@@ -1208,7 +1208,7 @@ def history.count_since
   history.count_since_loop times since 0#u64 0#usize
 
 /-- [commonty_storage_core::history::changes_often]:
-    Source: 'core/src/history.rs', lines 133:0-141:1
+    Source: 'core/storage/core/src/history.rs', lines 133:0-141:1
     Visibility: public -/
 def history.changes_often
   (times : Slice Std.U64) (now : Std.U64) : Result Bool := do
@@ -1227,7 +1227,7 @@ def history.changes_often
   ok (i4 >= i7)
 
 /-- [commonty_storage_core::history::default_policy]:
-    Source: 'core/src/history.rs', lines 145:0-151:1
+    Source: 'core/storage/core/src/history.rs', lines 145:0-151:1
     Visibility: public -/
 def history.default_policy
   (largest : Std.U64) (times : Slice Std.U64) (now : Std.U64) :
@@ -1243,7 +1243,7 @@ def history.default_policy
   else ok history.Policy.Forever
 
 /-- [commonty_storage_core::inbox::seal_gen]:
-    Source: 'core/src/inbox.rs', lines 9:0-15:1
+    Source: 'core/storage/core/src/inbox.rs', lines 9:0-15:1
     Visibility: public -/
 def inbox.seal_gen
   (inbox : Std.U64) (account : Std.U64) : Result (Option Std.U64) := do
@@ -1252,7 +1252,7 @@ def inbox.seal_gen
   else ok none
 
 /-- [commonty_storage_core::inbox::takes]:
-    Source: 'core/src/inbox.rs', lines 19:0-21:1
+    Source: 'core/storage/core/src/inbox.rs', lines 19:0-21:1
     Visibility: public -/
 def inbox.takes (held_newest : Std.U64) (item : Std.U64) : Result Bool := do
   ok (item <= held_newest)
@@ -4009,7 +4009,7 @@ def place.roomy_disks
   ok (UScalar.cast .U64 i)
 
 /-- [commonty_storage_core::place::LOCAL_FILE]
-    Source: 'core/src/place.rs', lines 338:0-338:45
+    Source: 'core/storage/core/src/place.rs', lines 338:0-338:45
     Visibility: public -/
 @[global_simps, irreducible]
 def place.LOCAL_FILE : Result Std.U64 := do
@@ -4017,12 +4017,12 @@ def place.LOCAL_FILE : Result Std.U64 := do
   i * 1024#u64
 
 /-- [commonty_storage_core::place::FILL_LIMIT_PERCENT]
-    Source: 'core/src/place.rs', lines 340:0-340:39
+    Source: 'core/storage/core/src/place.rs', lines 340:0-340:39
     Visibility: public -/
 @[global_simps, irreducible] def place.FILL_LIMIT_PERCENT : Std.U64 := 90#u64
 
 /-- [commonty_storage_core::place::may_take_local]:
-    Source: 'core/src/place.rs', lines 345:0-355:1
+    Source: 'core/storage/core/src/place.rs', lines 345:0-355:1
     Visibility: public -/
 def place.may_take_local
   (used : Std.U64) (total : Std.U64) (fleet_used : Std.U64)
@@ -4047,7 +4047,7 @@ def place.may_take_local
       ok (i4 <= i6)
 
 /-- [commonty_storage_core::place::no_worse]:
-    Source: 'core/src/place.rs', lines 359:0-369:1
+    Source: 'core/storage/core/src/place.rs', lines 359:0-369:1
     Visibility: public -/
 def place.no_worse (a : place.Spread) (b : place.Spread) : Result Bool := do
   if a.pieces = b.pieces
@@ -4076,7 +4076,7 @@ def place.no_worse (a : place.Spread) (b : place.Spread) : Result Bool := do
   else ok false
 
 /-- [commonty_storage_core::place::copy_ids]: loop 0:
-    Source: 'core/src/place.rs', lines 374:4-377:5 -/
+    Source: 'core/storage/core/src/place.rs', lines 374:4-377:5 -/
 @[rust_loop]
 def place.copy_ids_loop
   (xs : Slice Std.U64) (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
@@ -4093,13 +4093,13 @@ def place.copy_ids_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::copy_ids]:
-    Source: 'core/src/place.rs', lines 371:0-379:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 371:0-379:1 -/
 @[reducible]
 def place.copy_ids (xs : Slice Std.U64) : Result (alloc.vec.Vec Std.U64) := do
   place.copy_ids_loop xs (alloc.vec.Vec.new Std.U64) 0#usize
 
 /-- [commonty_storage_core::place::local_data]: loop 0:
-    Source: 'core/src/place.rs', lines 384:4-391:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 384:4-391:1 -/
 @[rust_loop]
 def place.local_data_loop
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64)
@@ -4123,7 +4123,7 @@ def place.local_data_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::local_data]:
-    Source: 'core/src/place.rs', lines 382:0-391:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 382:0-391:1 -/
 @[reducible]
 def place.local_data
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64) :
@@ -4132,7 +4132,7 @@ def place.local_data
   place.local_data_loop chosen k «local» 0#usize
 
 /-- [commonty_storage_core::place::local_parity]: loop 0:
-    Source: 'core/src/place.rs', lines 396:4-403:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 396:4-403:1 -/
 @[rust_loop]
 def place.local_parity_loop
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64)
@@ -4157,7 +4157,7 @@ def place.local_parity_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::local_parity]:
-    Source: 'core/src/place.rs', lines 394:0-403:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 394:0-403:1 -/
 @[reducible]
 def place.local_parity
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64) :
@@ -4166,7 +4166,7 @@ def place.local_parity
   place.local_parity_loop chosen k «local» 0#usize
 
 /-- [commonty_storage_core::place::fits_local]:
-    Source: 'core/src/place.rs', lines 406:0-411:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 406:0-411:1 -/
 def place.fits_local
   (p : place.Place) (existing : Slice Std.U64) (chosen : Slice Std.U64)
   (size : Std.U64) («local» : Slice Std.U64) :
@@ -4190,7 +4190,7 @@ def place.fits_local
   else ok false
 
 /-- [commonty_storage_core::place::try_slots]: loop 0:
-    Source: 'core/src/place.rs', lines 424:4-437:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 424:4-437:1 -/
 @[rust_loop]
 def place.try_slots_loop
   (places : Slice place.Place) (chosen : Slice Std.U64) (k : Std.U64)
@@ -4226,7 +4226,7 @@ def place.try_slots_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::try_slots]:
-    Source: 'core/src/place.rs', lines 415:0-437:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 415:0-437:1 -/
 @[reducible]
 def place.try_slots
   (places : Slice place.Place) (chosen : Slice Std.U64) (k : Std.U64)
@@ -4236,7 +4236,7 @@ def place.try_slots
   place.try_slots_loop places chosen k m id base 0#usize
 
 /-- [commonty_storage_core::place::try_places]: loop 0:
-    Source: 'core/src/place.rs', lines 450:4-460:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 450:4-460:1 -/
 @[rust_loop]
 def place.try_places_loop
   (places : Slice place.Place) (existing : Slice Std.U64)
@@ -4264,7 +4264,7 @@ def place.try_places_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::try_places]:
-    Source: 'core/src/place.rs', lines 439:0-460:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 439:0-460:1 -/
 @[reducible]
 def place.try_places
   (places : Slice place.Place) (existing : Slice Std.U64)
@@ -4275,7 +4275,7 @@ def place.try_places
   place.try_places_loop places existing chosen k m size «local» base 0#usize
 
 /-- [commonty_storage_core::place::local_first]:
-    Source: 'core/src/place.rs', lines 469:0-497:1
+    Source: 'core/storage/core/src/place.rs', lines 469:0-497:1
     Visibility: public -/
 def place.local_first
   (places : Slice place.Place) (existing : Slice Std.U64)
