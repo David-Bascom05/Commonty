@@ -72,7 +72,8 @@ with subtest("the alerts service watches the box and first"):
 
 with subtest("the box waits until first has been healthy on the release a while"):
     n = publish("good", whole=with_first)
-    assert laptop.succeed("jq -c .order /tmp/release/release.json").strip() == '["first","box"]'
+    signed = json.loads(laptop.succeed("cat /tmp/release/release.json"))
+    assert signed["order"] == ["first", "box"], signed
     assert update() == 0
     said(f"release {n} waits: waiting for first")
     assert running() == installed
