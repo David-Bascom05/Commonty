@@ -64,7 +64,7 @@ with subtest("the alerts service watches the box and first"):
     )
     key = laptop.succeed("cat /tmp/fleet/boxes/box.key").strip()
     worker.succeed(f"echo {shlex.quote(key)} > /tmp/af/boxes/box.key")
-    worker.succeed(f"commonty alerts publish --repo /tmp/af --key /tmp/admin-key")
+    worker.succeed("commonty alerts publish --repo /tmp/af --key /tmp/admin-key")
     # first is the least important box: it goes first
     laptop.succeed("echo '{\"importance\": -1}' > /tmp/fleet/boxes/first.json")
     report()
