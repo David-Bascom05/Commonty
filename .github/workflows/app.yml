@@ -23,7 +23,7 @@ env:
   CARGO_TERM_COLOR: always
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-    libtss2-dev libssl-dev patchelf
+    libtss2-dev libssl-dev libudev-dev patchelf
 
 jobs:
   test:
@@ -47,14 +47,14 @@ jobs:
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
-      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app --all-targets -- -D warnings
+      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app --all-targets -- -D warnings
       - name: Tests
         if: runner.os != 'Linux'
-        run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app
+        run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
       - name: Tests, the key store's against a software TPM and a private keyring
         if: runner.os == 'Linux'
         run: |
-          cargo test -p commonty-app-core -p commonty-app
+          cargo test -p commonty-app-core -p commonty-app-authn -p commonty-app
           sh keystore/test-session.sh cargo test -p commonty-app-keystore
       - name: The configuration audit
         shell: bash
@@ -82,7 +82,7 @@ jobs:
       - name: The key store and the logic, for Android
         run: >-
           cargo clippy --target aarch64-linux-android
-          -p commonty-app-keystore -p commonty-app-core -- -D warnings
+          -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
 
   bundle:
     if: startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch'

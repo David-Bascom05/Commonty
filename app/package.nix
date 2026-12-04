@@ -11,6 +11,8 @@
   pkg-config,
   openssl,
   tpm2-tss,
+  # libudev: security keys over USB HID (app/authn, hidapi)
+  udev,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -83,6 +85,7 @@ let
     buildInputs = [
       openssl
       tpm2-tss
+      udev
       webkitgtk_4_1
       libsoup_3
       gtk3

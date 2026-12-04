@@ -10,6 +10,7 @@ members = [
     "core/cli",
     "app/core",
     "app/keystore",
+    "app/authn",
     "app/tauri",
 ]
 # the proofs' toy crates, each its own workspace
