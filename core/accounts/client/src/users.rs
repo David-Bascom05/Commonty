@@ -136,7 +136,7 @@ impl Users {
         let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
         for (k, s, g) in seen {
             let e = m.entry(*k).or_insert((*s, *g));
-            *e = ((*e).0.max(*s), (*e).1.max(*g));
+            *e = (e.0.max(*s), e.1.max(*g));
         }
     }
 
