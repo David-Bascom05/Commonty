@@ -6,6 +6,8 @@ members = [
     "core/storage/net",
     "core/accounts/core",
     "core/accounts/worker",
+    "core/mail/core",
+    "core/mail/seal",
     "core/cli",
     "app/core",
     "app/keystore",
