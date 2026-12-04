@@ -14,8 +14,12 @@ def update_now():
     )
 
 
-def update_now_ended():
-    laptop.wait_until_succeeds("test -s /tmp/now.done", timeout=900)
+def update_now_ended(timeout=900):
+    try:
+        laptop.wait_until_succeeds("test -s /tmp/now.done", timeout=timeout)
+    except Exception:
+        print(laptop.execute("cat /tmp/now.log; ps -ef")[1])
+        raise
     code = int(laptop.succeed("cat /tmp/now.done"))
     return code, laptop.succeed("cat /tmp/now.log")
 
@@ -41,7 +45,7 @@ with subtest("a box after others in the order is not hurried past them"):
     n = publish("restart-broken", whole=with_first)
     before = boot_id()
     update_now()
-    code, log = update_now_ended()
+    code, log = update_now_ended(timeout=120)
     assert code != 0, log
     assert f"release {n} waits: cannot tell how the boxes before this one are" in log, log
     assert "commonty release --urgent" in log, log
