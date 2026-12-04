@@ -1,6 +1,6 @@
 [package]
 name = "commonty-accounts-worker"
-description = "The names Worker: a Durable Object that keeps the names log and applies commonty-accounts-core"
+description = "The users Worker: a Durable Object that keeps the log of names and ways in, applying commonty-accounts-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,11 +16,25 @@ sha2 = "0.10"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# the admins' SSH signatures: Ed25519 and P-256 (the TPM's)
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+opaque-ke = { version = "4", default-features = false, features = ["ristretto255", "argon2", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+base64 = "0.22"
+argon2 = "0.5"
+
+# the local service's way to the mail Worker (tests, a service not deployed)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false }
 
 # the Cloudflare glue, only in the wasm build; the logic above is tested natively
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = "=0.8.3"
 wasm-bindgen = "=0.2.121"
+# randomness from the Worker's crypto.getRandomValues
+getrandom = { version = "0.2", features = ["js"] }
 
 [dev-dependencies]
 proptest = "1"
+# the mail Worker's username rule, checked to be the names log's
+commonty-mail-core = { path = "../../mail/core" }

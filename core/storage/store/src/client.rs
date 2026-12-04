@@ -396,6 +396,88 @@ impl Client {
         Ok(c)
     }
 
+    // A new owner whose device key is held elsewhere (the app's key store):
+    // nothing secret is written to `dir`, the catalog is sealed at rest from
+    // the start, and the recovery key is returned to be shown once.
+    pub fn init_with(
+        dir: &Path,
+        device_name: &str,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<(Client, String), Error> {
+        let keys = Keys::generate()?;
+        let recovery = keys.recovery_key();
+        Ok((Client::init_keys_with(dir, device_name, &keys, device)?, recovery))
+    }
+
+    // the same with the root made by the caller (who signs with it first)
+    pub fn init_keys_with(
+        dir: &Path,
+        device_name: &str,
+        keys: &Keys,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<Client, Error> {
+        let mut c = Client::make_held(dir, device_name, keys.owner(), device)?;
+        c.ring.gens.insert(0, keys.gen0());
+        let me = c.member();
+        c.account.append(
+            keys.signer(),
+            0,
+            keys.recovery_public(),
+            vec![me],
+            &keys.gen0(),
+            None,
+            &[],
+        )?;
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        c.save_keys()?;
+        c.save()?;
+        Ok(c)
+    }
+
+    // A device set up from the recovery key with its own key held elsewhere:
+    // the root stays in memory only and adds this device to the account, with
+    // a link it signs, at the first sync that reaches a box.
+    pub fn create_with(
+        dir: &Path,
+        device_name: &str,
+        keys: Keys,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<Client, Error> {
+        let mut c = Client::make_held(dir, device_name, keys.owner(), device)?;
+        c.ring.gens.insert(0, keys.gen0());
+        c.root = Some(keys);
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        c.save()?;
+        Ok(c)
+    }
+
+    fn make_held(
+        dir: &Path,
+        device_name: &str,
+        owner: Key,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<Client, Error> {
+        if set_up(dir) {
+            return Err(Error::Refused(format!(
+                "{} is already set up",
+                dir.display()
+            )));
+        }
+        private_dir(dir)?;
+        private_dir(&dir.join("cache"))?;
+        let local = local_key(dir, device.as_ref())?;
+        let mut cat = Catalog {
+            device: u64::from_le_bytes(random_bytes::<8>()?),
+            device_name: device_name.to_string(),
+            ..Catalog::default()
+        };
+        cat.devices.insert(cat.device, device_name.to_string());
+        let mut c = Client::bare(dir, device, owner, cat);
+        c.held = true;
+        c.local = Some(local);
+        Ok(c)
+    }
+
     fn make(dir: &Path, device_name: &str, owner: Key) -> Result<Client, Error> {
         if set_up(dir) {
             return Err(Error::Refused(format!(
@@ -1234,11 +1316,26 @@ impl Client {
     // adds the device to the account, and answers with the current
     // generation sealed to that key, bound to the device and the owner.
     pub fn approve(&mut self, code: &str) -> Result<(String, String), Error> {
+        self.approve_in(code, None).map(|a| (a.name, a.fingerprint))
+    }
+
+    // The same, also looking in a mailbox (the users Worker's): the request
+    // may wait there instead of on a box, and the answer goes back where the
+    // request was, with this device's boxes sealed to the new device and
+    // MACed with the one-time secret, so a device that knows no box finds them.
+    pub fn approve_in(
+        &mut self,
+        code: &str,
+        mailbox: Option<Arc<dyn PieceStore>>,
+    ) -> Result<Approved, Error> {
         let secret = parse_join_code(code)?;
         self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
         let name = join_name(&tag);
-        for store in self.stores.values().cloned().collect::<Vec<_>>() {
+        let mut places: Vec<(bool, Arc<dyn PieceStore>)> =
+            mailbox.into_iter().map(|m| (true, m)).collect();
+        places.extend(self.stores.values().cloned().map(|s| (false, s)));
+        for (in_mailbox, store) in places {
             {
                 let Ok(bytes) = store.get(&name) else {
                     continue;
@@ -1252,6 +1349,19 @@ impl Client {
                 if !req.mac_ok(&secret) {
                     return Err(Error::Tampered(
                         "the join request was changed on its way: approve nothing, ask again",
+                    ));
+                }
+                // a key once removed from the account never comes back: an
+                // old request seen again cannot re-admit a revoked device
+                if self.account.member(&req.sign).is_some()
+                    || self
+                        .account
+                        .links
+                        .iter()
+                        .any(|l| l.devices.iter().any(|m| m.sign == req.sign || m.seal == req.public))
+                {
+                    return Err(Error::Refused(
+                        "that device was in this account before: it joins again with a new key".into(),
                     ));
                 }
                 let (g, keys) = self.ring.current();
@@ -1288,13 +1398,68 @@ impl Client {
                 let mut answer = mac.to_vec();
                 answer.extend_from_slice(&owner);
                 answer.extend_from_slice(&sealed);
+                if in_mailbox {
+                    let mut w = Writer::default();
+                    for b in &self.cat.boxes {
+                        w.u64(b.place);
+                        w.str(&b.path);
+                        w.str(&b.region);
+                        w.str(&b.home);
+                        w.str(&b.name);
+                    }
+                    let sealed = seal_to(&req.public, &w.buf)?;
+                    let mut boxes = boxes_mac(&secret, &req, &sealed).to_vec();
+                    boxes.extend_from_slice(&sealed);
+                    store.put(&format!("{name}.boxes"), &boxes)?;
+                }
                 store.put(&format!("{name}.answer"), &answer)?;
                 self.cat.devices.insert(req.device, req.name.clone());
                 self.save()?;
-                return Ok((req.name, self.fingerprint()));
+                return Ok(Approved {
+                    name: req.name,
+                    fingerprint: self.fingerprint(),
+                    sign: req.sign,
+                    seal: req.public,
+                    device: req.device,
+                });
             }
         }
         Err(Error::NotFound("a join request for that code".into()))
+    }
+
+    // A way in that is not a device (a security key, a passkey, a password):
+    // its key pair, derived from what it unlocks with, joins the account like
+    // a device, so the generation is sealed to it and it can approve this
+    // account's next device itself. Pushed to the boxes; refused when none took it.
+    pub fn add_member(&mut self, name: &str, sign: Key, seal: Key) -> Result<u64, Error> {
+        self.refresh_account()?;
+        if self.account.member(&sign).is_some() {
+            return Err(Error::Refused("that key is already in the account".into()));
+        }
+        let id = u64::from_le_bytes(random_bytes::<8>()?);
+        let (g, keys) = self.ring.current();
+        let (g, keys) = (g, keys.clone());
+        let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
+        let mut devices = self.account.devices().to_vec();
+        devices.push(Member {
+            id,
+            name: name.to_string(),
+            sign,
+            seal,
+        });
+        let before = self.account.clone();
+        self.account
+            .append(self.device.as_ref(), g, recovery, devices, &keys, None, &[seal])?;
+        if self.push_account() == 0 {
+            self.account = before;
+            return Err(Error::Refused("no box took the new way in".into()));
+        }
+        self.save_keys()?;
+        self.cat.devices.insert(id, name.to_string());
+        // it never writes: cleanup does not wait for it to sync
+        self.cat.retired.insert(id);
+        self.save()?;
+        Ok(id)
     }
 
     pub fn now(&self) -> u64 {
@@ -3672,6 +3837,7 @@ impl Ranker for Flat {
 const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
 const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
 const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
+const JOIN_BOXES: &str = "commonty storage 2026-12 join boxes mac";
 
 fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
     blake3::derive_key(context, secret)
@@ -3770,6 +3936,26 @@ impl JoinRequest {
             mac: r.hash()?,
         })
     }
+}
+
+// what approving added: the new device's name, the owner's fingerprint to
+// compare on both screens, and its keys
+#[derive(Clone, Debug)]
+pub struct Approved {
+    pub name: String,
+    pub fingerprint: String,
+    pub sign: Key,
+    pub seal: Key,
+    pub device: u64,
+}
+
+fn boxes_mac(secret: &[u8; 16], req: &JoinRequest, sealed: &[u8]) -> [u8; 32] {
+    let mut w = Writer::default();
+    w.raw(&req.public);
+    w.raw(&req.sign);
+    w.u64(req.device);
+    w.bytes(sealed);
+    *blake3::keyed_hash(&join_key(secret, JOIN_BOXES), &w.buf).as_bytes()
 }
 
 // binds the answer to the new device's keys, its id, the owner key and the
@@ -3952,6 +4138,258 @@ pub fn finish_join_with(
     c.sync()?;
     let fp = c.fingerprint();
     Ok((c, fp))
+}
+
+// how a joining device reaches one of the boxes it was given
+pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>> + 'a;
+
+// A new device asking through a mailbox rather than a box, with its key held
+// elsewhere (the app's key store): nothing secret is written to `dir`, only
+// what it asked with (its id, name and the one-time secret, in `joining`).
+pub fn request_join_in(
+    dir: &Path,
+    name: &str,
+    key: &dyn DeviceKey,
+    mailbox: &dyn PieceStore,
+) -> Result<String, Error> {
+    if set_up(dir) {
+        return Err(Error::Refused(format!(
+            "{} is already set up",
+            dir.display()
+        )));
+    }
+    private_dir(dir)?;
+    let secret: [u8; 16] = random_bytes()?;
+    let device = u64::from_le_bytes(random_bytes::<8>()?);
+    let (public, sign) = (key.seal_public(), key.public());
+    let mut tag = [0u8; 16];
+    tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
+    let req = JoinRequest {
+        device,
+        name: name.to_string(),
+        public,
+        sign,
+        tag,
+        mac: JoinRequest::mac_for(&secret, device, name, &public, &sign),
+    };
+    let mut w = Writer::default();
+    w.u64(device);
+    w.str(name);
+    w.raw(&secret);
+    atomic_write(dir, "joining", &w.buf, None)?;
+    mailbox.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
+    Ok(join_code(&secret))
+}
+
+// where in the mailbox this device's request is, by the code it showed
+pub fn join_mailbox_name(dir: &Path) -> Result<String, Error> {
+    let state = fs::read(dir.join("joining"))?;
+    let mut r = crate::codec::Reader::new(&state);
+    r.u64()?;
+    r.string()?;
+    let secret: [u8; 16] = r.raw(16)?.try_into().map_err(|_| Error::Corrupt("join secret"))?;
+    Ok(join_name(&join_key(&secret, JOIN_TAG)))
+}
+
+// Once approved through a mailbox: the answer and the box list checked
+// against the one-time secret before anything is used, the generation
+// opened with this device's key, the boxes reached through `connect` as the
+// owner's device, the account taken from them and checked to list this
+// device, then set up and synced. Not approved yet: Refused, and nothing changes.
+pub fn finish_join_in(
+    dir: &Path,
+    key: Arc<dyn DeviceKey>,
+    mailbox: &dyn PieceStore,
+    connect: &Connect<'_>,
+) -> Result<(Client, String), Error> {
+    let state = fs::read(dir.join("joining"))?;
+    let mut r = crate::codec::Reader::new(&state);
+    let device = r.u64()?;
+    let name = r.string()?;
+    let secret: [u8; 16] = r
+        .raw(16)?
+        .try_into()
+        .map_err(|_| Error::Corrupt("join secret"))?;
+    let jname = join_name(&join_key(&secret, JOIN_TAG));
+    let answer = mailbox.get(&format!("{jname}.answer")).map_err(|_| {
+        Error::Refused("not approved yet: approve the code on a device that is set up".into())
+    })?;
+    let boxes = mailbox
+        .get(&format!("{jname}.boxes"))
+        .map_err(|_| Error::Tampered("the approval came without the boxes"))?;
+    if answer.len() < 64 || boxes.len() < 32 {
+        return Err(Error::Tampered("the approval is cut short"));
+    }
+    let mac: [u8; 32] = answer[..32].try_into().map_err(|_| Error::Corrupt("join answer"))?;
+    let owner: Key = answer[32..64].try_into().map_err(|_| Error::Corrupt("join answer"))?;
+    let sealed = &answer[64..];
+    let req = JoinRequest {
+        device,
+        name: name.clone(),
+        public: key.seal_public(),
+        sign: key.public(),
+        tag: [0; 16],
+        mac: [0; 32],
+    };
+    if blake3::Hash::from(answer_mac(&secret, &req, &owner, sealed)) != blake3::Hash::from(mac) {
+        return Err(Error::Tampered(
+            "the approval did not come from a device that saw this code: refused",
+        ));
+    }
+    let bmac: [u8; 32] = boxes[..32].try_into().map_err(|_| Error::Corrupt("join boxes"))?;
+    if blake3::Hash::from(boxes_mac(&secret, &req, &boxes[32..])) != blake3::Hash::from(bmac) {
+        return Err(Error::Tampered("the box list was changed on its way: refused"));
+    }
+    let payload = key
+        .unseal(sealed)
+        .map_err(|_| Error::Tampered("the approval does not open with this device's key"))?;
+    if payload.len() != 112 || payload[104..] != device.to_le_bytes() {
+        return Err(Error::Tampered("the approval names another device"));
+    }
+    let keys = GenKeys::from_bytes(&payload[..96])?;
+    let gen = u64::from_le_bytes(payload[96..104].try_into().unwrap_or_default());
+    let list = key
+        .unseal(&boxes[32..])
+        .map_err(|_| Error::Tampered("the box list does not open with this device's key"))?;
+    let mut r = crate::codec::Reader::new(&list);
+    let mut recs = Vec::new();
+    while !r.done() {
+        recs.push(BoxRec {
+            place: r.u64()?,
+            path: r.string()?,
+            region: r.string()?,
+            home: r.string()?,
+            name: r.string()?,
+        });
+    }
+    let access = Access {
+        signer: key.clone(),
+        owner: Some(owner),
+        account: None,
+    };
+    let reached: Vec<(BoxRec, Arc<dyn PieceStore>)> = recs
+        .into_iter()
+        .filter_map(|b| connect(&b, access.clone()).map(|s| (b, s)))
+        .collect();
+    let account = reached
+        .iter()
+        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
+        .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
+        .max_by_key(|a| a.links.len())
+        .ok_or(Error::Tampered(
+            "no box reached has an account of that owner listing this device",
+        ))?;
+    let dev = key.clone();
+    let ring = account.ring(&dev.seal_public(), &|b| dev.unseal(b));
+    if ring.gens.get(&gen) != Some(&keys) {
+        return Err(Error::Tampered(
+            "the approval's keys are not the account's: refused",
+        ));
+    }
+    let mut cat = Catalog {
+        device,
+        device_name: name.clone(),
+        ..Catalog::default()
+    };
+    cat.devices.insert(device, name);
+    private_dir(&dir.join("cache"))?;
+    let local = local_key(dir, key.as_ref())?;
+    let mut c = Client::bare(dir, key, owner, cat);
+    c.held = true;
+    c.local = Some(local);
+    c.account = account;
+    c.ring = ring;
+    c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+    c.save_keys()?;
+    for (b, s) in reached {
+        c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);
+    }
+    c.save()?;
+    // the one-time request and answer are spent: cleared from the mailbox
+    for n in [format!("{jname}.answer"), format!("{jname}.boxes"), jname.clone()] {
+        let _ = mailbox.delete(&n);
+    }
+    let _ = fs::remove_file(dir.join("joining"));
+    if let Err(e) = c.sync() {
+        eprintln!("first sync: {e}");
+    }
+    let fp = c.fingerprint();
+    Ok((c, fp))
+}
+
+// where in the mailbox the request for this code is
+pub fn join_mailbox_name_for(code: &str) -> Result<String, Error> {
+    Ok(join_name(&join_key(&parse_join_code(code)?, JOIN_TAG)))
+}
+
+// A new device signed in with a way that is not a device (a security key, a
+// passkey, a password): the way's key, a member of the account, opens the
+// generation from the account the boxes hold and adds this device with a
+// link it signs; the device is then set up with its own key, held elsewhere.
+pub fn join_with_way(
+    dir: &Path,
+    device_name: &str,
+    way: Arc<dyn DeviceKey>,
+    device: Arc<dyn DeviceKey>,
+    owner: Key,
+    boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
+) -> Result<Client, Error> {
+    let account = boxes
+        .iter()
+        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
+        .filter(|a| a.owner == owner && a.valid() && a.member(&way.public()).is_some())
+        .max_by_key(|a| a.links.len())
+        .ok_or(Error::Refused(
+            "no box reached has this account listing that way in".into(),
+        ))?;
+    let w = way.clone();
+    let ring = account.ring(&w.seal_public(), &|b| w.unseal(b));
+    let (g, keys) = ring.current();
+    let (g, keys) = (g, keys.clone());
+    if ring.gens.is_empty() || g != account.gen() {
+        return Err(Error::Refused(
+            "that way in does not open the account's current keys".into(),
+        ));
+    }
+    // the folder is the device's (its local key sealed to it); the way signs
+    // the one link that adds it
+    let mut c = Client::make_held(dir, device_name, owner, device.clone())?;
+    c.device = way;
+    c.account = account;
+    c.ring = ring;
+    c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+    for (b, s) in boxes {
+        c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);
+    }
+    let me = Member {
+        id: c.cat.device,
+        name: device_name.to_string(),
+        sign: device.public(),
+        seal: device.seal_public(),
+    };
+    let recovery = c.account.last().map_or([0; 32], |l| l.recovery);
+    let mut devices = c.account.devices().to_vec();
+    devices.push(me);
+    c.account.append(
+        c.device.as_ref(),
+        g,
+        recovery,
+        devices,
+        &keys,
+        None,
+        &[device.seal_public()],
+    )?;
+    if c.push_account() == 0 {
+        return Err(Error::Refused("no box took this device".into()));
+    }
+    // from here on the device's own key
+    c.device = device;
+    c.save_keys()?;
+    c.save()?;
+    if let Err(e) = c.sync() {
+        eprintln!("first sync: {e}");
+    }
+    Ok(c)
 }
 
 pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String {

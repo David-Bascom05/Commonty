@@ -398,7 +398,48 @@ usage     charge                  proved  Some (used+add) exactly when it fits t
           limit, release,
           ceil_div, all_fit,
           add_each                spec    max, truncated sub, ceiling, loops                usage.*_spec
+hold      may_claim, held_by_other proved  true <-> no other invite's live hold on the name  hold.may_claim_spec, hold.held_by_other_spec
+          check_hold              proved  Ok <-> the model's HoldOK                         hold.check_hold_spec
+          release                 proved  = the live holds of other invites, in order       hold.release_spec
+          place                   proved  refused as check_hold refuses; else the released  hold.place_spec
+                                          holds and one of the invite's: its live hold on
+                                          this name kept, or a new one ending now + 30 min
+                                  proved  afterwards every hold on the name is the invite's  hold.place_exclusive
+                                  proved  no hold ends past now + 30 min                    hold.place_short
+                                  proved  holding again keeps the hold, unchanged           hold.place_no_extension
+          live, by, on, hold_of,
+          other_live_on, kept,
+          may_hold, HOLD_SECS     spec    comparisons, first match, filter step             hold.*_spec
+signin    speaker_ok              proved  the model's SpeakerOk: a registered account's     signin.speaker_ok_spec
+                                          root or listed ways, else its own key
+          check                   proved  Ok <-> the model's register/add/remove rules      signin.check_spec
+                                  proved  a revoke is never refused for room (g)            signin.check_remove_ok
+                                  proved  an added key co-signed and is nobody's (h)        signin.check_adds_proven
+                                  proved  a passing step is signed by the account's key     signin.check_speaker
+                                          (registering) or its root or a listed way
+          check_entry             proved  Ok only when the signer speaks for the entry      signin.check_entry_speaker
+          remove_way              proved  the way off the list, kept as removed, only that  signin.remove_way_spec
+                                          registration changed
+          apply                   proved  Ok <-> check allows; refused changes nothing      signin.apply_spec
+          check_register,
+          check_add, check_remove,
+          taken, uses, speaks,
+          find, listed, named,
+          asked_for, has_account,
+          free_way, fresh,
+          without                 spec    the rules as predicates, loops                    signin.*_spec
+guess     may_guess               proved  the model's MayGuess                              guess.may_guess_spec
+          lock_for                proved  = the model's lockFor: 0, then an hour doubling,  guess.lock_for_spec
+                                          at most a week; no overflow
+          guessed                 proved  the model's guessed (no saturation below max)     guess.guessed_spec
 ```
+
+Not proved in `signin`/`guess`: `effect`, `add_way` and the derives beyond what `apply_spec`
+needs (`apply_spec` takes that `effect` returns, i.e. no list at `usize::MAX`), `ways_in`,
+`reminder`, `count_ways`, `finished`, `find` of `guess` (no property depends on them). The
+lifetime properties (a revoked way never speaks again, one key one account) are the model's
+(`proofs/model/Accounts/SignIn.lean`), whose rules `check_spec` shows the Rust decides.
+`WaysCaps` (no removed list within 32 of `usize::MAX`) joins `Caps` as an assumption.
 
 Assumptions in the statements: inputs fit in memory (`Caps`: every list of the state below
 `usize::MAX`; `replay` needs none, since a state grows by at most one per entry), and for

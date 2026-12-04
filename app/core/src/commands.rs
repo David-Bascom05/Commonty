@@ -3,6 +3,7 @@
 //! of one thing it shows
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// Every command the window can call. The capability file allows exactly
 /// these and the audit holds it to that
@@ -14,6 +15,8 @@ pub const COMMANDS: &[&str] = &[
     "lock",
     "activity",
     "sign_in",
+    "manage",
+    "mail",
     "set_setting",
 ];
 
@@ -36,6 +39,67 @@ pub struct Status {
     /// the ways in this device offers besides approval (docs/design/accounts.md)
     pub sign_in: Vec<String>,
     pub settings: Settings,
+    /// the account, once this device belongs to one and is unlocked
+    pub account: Option<AccountView>,
+    /// a name held at sign-up, and until when (seconds since 1970)
+    pub holding: Option<Holding>,
+    /// this device asked to join and waits for a device already in
+    pub joining: Option<Joining>,
+    /// the recovery key was shown and is not confirmed yet
+    pub confirm_recovery: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    pub username: String,
+    pub ways: Vec<WayView>,
+    /// down to one way in besides the recovery key: add a second device or a security key
+    pub reminder: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WayView {
+    /// the way's key, hex: what `manage` names it by
+    pub key: String,
+    /// "device", "security key", "passkey", "password"
+    pub kind: String,
+    pub name: String,
+    pub this_device: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Holding {
+    pub name: String,
+    pub until: u64,
+}
+
+/// What a new device shows for a device already in to approve: the code to
+/// type, and the same as a QR code (rows of dark and light modules)
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Joining {
+    pub name: String,
+    pub code: String,
+    pub qr: Vec<String>,
+}
+
+/// What a sign-in step gives back to show
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    /// the recovery key, this once: written down, then confirmed
+    pub recovery: Option<String>,
+    /// which groups of it to type back (counting from 1)
+    pub confirm: Vec<usize>,
+    pub holding: Option<Holding>,
+    pub joining: Option<Joining>,
+    /// signed in: the device is set up and unlocked
+    pub done: bool,
+    /// what `commonty account create-owner --device` takes, on the owner's first device
+    pub owner_code: Option<String>,
+    /// the fingerprint both devices show when one approves the other
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -72,14 +136,125 @@ pub fn view(name: &str, bytes: &[u8]) -> View {
 }
 
 /// How a device joins or opens an account (docs/design/accounts.md, Signing
-/// in). Passkey and security-key steps run in the app, never in the window
+/// in). Passkey and security-key steps run in the app, never in the window.
+/// `pin` is the device PIN where the key store wants one (as for unlock)
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(tag = "way", rename_all = "camelCase")]
+#[serde(tag = "way", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SignIn {
-    /// approved by a device already in: the code it shows, typed or scanned
+    /// sign-up, first: the invite's code and the username, held 30 minutes
+    Hold { invite: String, name: String },
+    /// sign-up, then: this device and a recovery key become the ways in
+    Create { pin: Option<Zeroizing<String>> },
+    /// the groups of the recovery key asked for, typed back
+    ConfirmRecovery { groups: Vec<String> },
+    /// a new device of an account: a code (and QR code) for a device already in
+    Join { name: String, pin: Option<Zeroizing<String>> },
+    /// whether the device already in approved it yet
+    Poll { pin: Option<Zeroizing<String>> },
+    /// everything else lost: the recovery key alone
+    Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
+    NativePasskey { name: String, pin: Option<Zeroizing<String>> },
+    Password { name: String, password: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+}
+
+/// What a signed-in, unlocked device does to its account. Those that take
+/// `pin` ask again even while unlocked (accounts.md: revoking a device,
+/// changing passkeys and security keys): the key store's own check runs again
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Manage {
+    /// a new device's code, typed or scanned: the decision is made here
     Approve { code: String },
-    SecurityKey,
-    NativePasskey,
+    /// a lost or stolen device or way in, cut off at the boxes and the users service
+    Revoke { key: String, pin: Option<Zeroizing<String>> },
+    AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
+    AddPasskey { pin: Option<Zeroizing<String>> },
+    SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// the code `commonty account create-owner --device` takes
+    OwnerCode,
+}
+
+/// The inbox (docs/design/email.md, Reading): one list with filters, a
+/// message, marks that train the spam filter, member mail, aliases. Mail is
+/// opened in the app; the window gets what it shows
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Mail {
+    /// what the boxes hold is taken in first, then the list
+    List { filter: MailFilter },
+    Open { id: String },
+    Mark { id: String, read: Option<bool>, spam: Option<bool> },
+    Label { id: String, label: String, on: bool },
+    /// to a member: sealed for them on this device. To an alias, only once
+    /// the person confirms the username it reaches (`confirm`): the mail
+    /// service alone says whose an alias is
+    Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String> },
+    Aliases,
+    MakeAlias { name: String },
+    SwitchAlias { name: String, on: bool },
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MailFilter {
+    pub unread: bool,
+    pub members_only: bool,
+    pub label: Option<String>,
+    /// one of the member's addresses
+    pub to: Option<String>,
+    /// the spam view instead of the inbox
+    pub spam: bool,
+    /// searched on the device, in the summaries and the messages themselves
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailEntry {
+    pub id: String,
+    /// a member's username (end to end), or the From header of outside mail
+    pub from: String,
+    pub from_address: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub received: u64,
+    pub size: u64,
+    /// from a member, its signature checked: end to end
+    pub member: bool,
+    /// outside mail: "verified" when the sender passed DMARC as Cloudflare
+    /// saw it, else "unverified"; empty for member mail
+    pub label: String,
+    pub read: bool,
+    pub spam: bool,
+    pub labels: Vec<String>,
+    /// Reply works for member mail only
+    pub can_reply: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailList {
+    pub entries: Vec<MailEntry>,
+    pub unread: usize,
+    /// the member's addresses: username, earlier names, aliases
+    pub addresses: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMessage {
+    pub entry: MailEntry,
+    pub text: String,
+    /// the tooltip on the greyed-out Reply of outside mail
+    pub no_reply: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Alias {
+    pub name: String,
+    pub on: bool,
 }
 
 #[cfg(test)]
@@ -89,7 +264,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 8);
+        assert_eq!(COMMANDS.len(), 10);
     }
 
     #[test]
@@ -104,8 +279,17 @@ mod tests {
 
     #[test]
     fn sign_in_ways_parse() {
-        let a: SignIn = serde_json::from_str(r#"{"way":"approve","code":"12-34"}"#).unwrap();
-        assert_eq!(a, SignIn::Approve { code: "12-34".into() });
+        let a: SignIn = serde_json::from_str(r#"{"way":"hold","invite":"AB-CD","name":"ann"}"#).unwrap();
+        assert_eq!(a, SignIn::Hold { invite: "AB-CD".into(), name: "ann".into() });
+        let k: SignIn =
+            serde_json::from_str(r#"{"way":"securityKey","name":"ann","pin":null,"keyPin":"1234"}"#).unwrap();
+        assert!(matches!(k, SignIn::SecurityKey { key_pin: Some(p), .. } if p.as_str() == "1234"));
         assert!(serde_json::from_str::<SignIn>(r#"{"way":"password"}"#).is_err());
+        assert!(serde_json::from_str::<SignIn>(r#"{"way":"approve","code":"x"}"#).is_err());
+        let m: Manage = serde_json::from_str(r#"{"do":"revoke","key":"ab","pin":"1"}"#).unwrap();
+        assert!(matches!(m, Manage::Revoke { .. }));
+        let l: Mail = serde_json::from_str(r#"{"do":"list","filter":{"membersOnly":true,"text":"x"}}"#).unwrap();
+        assert!(matches!(l, Mail::List { filter } if filter.members_only && filter.text.as_deref() == Some("x")));
+        assert!(serde_json::from_str::<Mail>(r#"{"do":"delete","id":"x"}"#).is_err());
     }
 }

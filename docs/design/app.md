@@ -86,12 +86,20 @@ Built (`app/NOTES.md` has where it differs from this page):
 - The signed updater, with the release key.
 - The signed release index (`app.json`).
 - Tests on GitHub's Windows, Mac and Linux runners, and an Android compile.
+- Signing in (accounts.md, Signing in): sign-up with an invite, joining by
+  code with the approval on a device already in, security keys, passkeys
+  (Windows, Android), a password, the recovery key, revoking, and the
+  account's ways in on the home screen. The window gained one command,
+  `manage`, for what an unlocked device does to its account.
+- The inbox (email.md, Reading), through one more command, `mail`.
 
 Not yet:
 
-- Sign-in and joining with an invite (accounts.md, Signing in).
+- Scanning a new device's QR code with the camera: the window shows the
+  code as a QR code and the approving device types it.
+- Security keys and passkeys on real hardware (stand-in key in the tests).
 - The Android app: compiled, never built into an app or run.
 - The download page on commonty.org.
 - Showing a box that is away.
-- Synced folders, photo backup, the services: with the services.
+- Synced folders, photo backup, the other services: with the services.
 - The iPhone app: later.

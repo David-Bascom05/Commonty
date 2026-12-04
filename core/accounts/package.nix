@@ -19,17 +19,28 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" ]
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" "commonty-accounts" ]
       (rust.workspace {
         commonty-accounts-core = crate ./core [ ./core/tests ];
         commonty-accounts-worker = crate ./worker [ ./worker/tests ];
+        commonty-accounts = crate ./client [ ./client/tests ];
       }).workspaceMembers;
 in
 if runTests then
   pkgs.linkFarm "commonty-accounts-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test;
+      path =
+        if name == "commonty-accounts" then
+          # tests/mail.rs runs the mail Worker beside the users Worker
+          ((rust.tested m).override {
+            testPreRun = ''
+              set -o pipefail
+              export NODE=${pkgs.nodejs}/bin/node COMMONTY_MAIL_WORKER=${../../workers/mail}
+            '';
+          }).test
+        else
+          (rust.tested m).test;
     }) members
   )
 else

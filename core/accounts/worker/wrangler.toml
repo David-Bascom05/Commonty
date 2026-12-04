@@ -1,0 +1,41 @@
+# The users Worker at users.commonty.org (docs/design/accounts.md, Names and
+# Signing in). Build: `nix build .#accounts-worker` (core/accounts/worker.nix),
+# then deploy from that output with this file beside it:
+#   wrangler deploy --config core/accounts/worker/wrangler.toml
+# Before the first deploy set FLEET_OWNER to the fleet owner's storage owner
+# key (`commonty-storage fleet owner`; it becomes the owner's account key),
+# and the secrets, two Ed25519 seeds (64 hex digits each; their public halves
+# are the mail Worker's NAMES_KEY and USERS_KEY):
+#   wrangler secret put NAMES_SEED   (signs the names table the mail Worker routes by)
+#   wrangler secret put USERS_SEED   (signs notice requests: invites, new devices, address changes)
+name = "commonty-users"
+main = "build/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [{ pattern = "users.commonty.org", custom_domain = true }]
+
+[durable_objects]
+bindings = [{ name = "USERS", class_name = "Users" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Users"]
+
+[vars]
+# 64 lowercase hex digits; empty refuses every request until set
+FLEET_OWNER = ""
+# fleet/fleet.json adminKeys, one per line: they sign the owner's bootstrap and invites
+ADMIN_KEYS = """
+ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare
+"""
+
+# where invite links point (the mail Worker's LINK_ORIGIN)
+LINK_ORIGIN = "https://commonty.org"
+
+# The mail Worker (docs/internal/mail.md): the names table is published to it
+# and notices asked of it, after each request and at the object's alarm
+[[services]]
+binding = "MAIL"
+service = "commonty-mail"

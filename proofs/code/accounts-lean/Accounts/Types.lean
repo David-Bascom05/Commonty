@@ -20,11 +20,53 @@ set_option maxRecDepth 2048
 
 namespace AccountsCore
 
+/-- [commonty_accounts_core::guess::Guesses]
+    Source: 'core/accounts/core/src/guess.rs', lines 15:0-21:1
+    Visibility: public -/
+structure guess.Guesses where
+  account : Array Std.U8 32#usize
+  spent : Std.U64
+  locked_until : Std.U64
+
 /-- [commonty_accounts_core::username::Name]
     Source: 'core/accounts/core/src/username.rs', lines 168:0-170:1
     Visibility: public -/
 structure username.Name where
   bytes : alloc.vec.Vec Std.U8
+
+/-- [commonty_accounts_core::hold::Hold]
+    Source: 'core/accounts/core/src/hold.rs', lines 14:0-19:1
+    Visibility: public -/
+structure hold.Hold where
+  invite : Array Std.U8 32#usize
+  «name» : username.Name
+  «until» : Std.U64
+
+/-- [commonty_accounts_core::hold::HoldRefused]
+    Source: 'core/accounts/core/src/hold.rs', lines 22:0-32:1
+    Visibility: public -/
+@[discriminant isize]
+inductive hold.HoldRefused where
+| BadName : hold.HoldRefused
+| NotInvited : hold.HoldRefused
+| HasAccount : hold.HoldRefused
+| NameHeld : hold.HoldRefused
+| HeldByOther : hold.HoldRefused
+| Clock : hold.HoldRefused
+
+/-- [commonty_accounts_core::log::Request]
+    Source: 'core/accounts/core/src/log.rs', lines 46:0-49:1
+    Visibility: public -/
+structure log.Request where
+  «by» : Array Std.U8 32#usize
+  key : Array Std.U8 32#usize
+
+/-- [commonty_accounts_core::log::Counter]
+    Source: 'core/accounts/core/src/log.rs', lines 39:0-42:1
+    Visibility: public -/
+structure log.Counter where
+  key : Array Std.U8 32#usize
+  last : Std.U64
 
 /-- [commonty_accounts_core::log::Account]
     Source: 'core/accounts/core/src/log.rs', lines 25:0-36:1
@@ -36,20 +78,6 @@ structure log.Account where
   admin : Bool
   renamed_at : Std.U64
   seen : Std.U64
-
-/-- [commonty_accounts_core::log::Counter]
-    Source: 'core/accounts/core/src/log.rs', lines 39:0-42:1
-    Visibility: public -/
-structure log.Counter where
-  key : Array Std.U8 32#usize
-  last : Std.U64
-
-/-- [commonty_accounts_core::log::Request]
-    Source: 'core/accounts/core/src/log.rs', lines 46:0-49:1
-    Visibility: public -/
-structure log.Request where
-  «by» : Array Std.U8 32#usize
-  key : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::log::Names]
     Source: 'core/accounts/core/src/log.rs', lines 52:0-63:1
@@ -192,5 +220,64 @@ inductive org.Refused where
 | LastOwner : org.Refused
 | Exhausted : org.Refused
 | NoSuccessor : org.Refused
+
+/-- [commonty_accounts_core::signin::Way]
+    Source: 'core/accounts/core/src/signin.rs', lines 28:0-31:1
+    Visibility: public -/
+structure signin.Way where
+  key : Array Std.U8 32#usize
+  kind : Std.U8
+
+/-- [commonty_accounts_core::signin::Ways]
+    Source: 'core/accounts/core/src/signin.rs', lines 34:0-43:1
+    Visibility: public -/
+structure signin.Ways where
+  account : Array Std.U8 32#usize
+  root : Array Std.U8 32#usize
+  ways : alloc.vec.Vec signin.Way
+  removed : alloc.vec.Vec (Array Std.U8 32#usize)
+  last : Std.U64
+
+/-- [commonty_accounts_core::signin::SignIn]
+    Source: 'core/accounts/core/src/signin.rs', lines 46:0-48:1
+    Visibility: public -/
+structure signin.SignIn where
+  accounts : alloc.vec.Vec signin.Ways
+
+/-- [commonty_accounts_core::signin::Change]
+    Source: 'core/accounts/core/src/signin.rs', lines 51:0-56:1
+    Visibility: public -/
+@[discriminant isize]
+inductive signin.Change where
+| Register : Array Std.U8 32#usize → signin.Way → signin.Change
+| Add : signin.Way → signin.Change
+| Remove : Array Std.U8 32#usize → signin.Change
+
+/-- [commonty_accounts_core::signin::Step]
+    Source: 'core/accounts/core/src/signin.rs', lines 59:0-67:1
+    Visibility: public -/
+structure signin.Step where
+  account : Array Std.U8 32#usize
+  «by» : Array Std.U8 32#usize
+  seq : Std.U64
+  change : signin.Change
+  proven : Bool
+
+/-- [commonty_accounts_core::signin::SignInRefused]
+    Source: 'core/accounts/core/src/signin.rs', lines 70:0-86:1
+    Visibility: public -/
+@[discriminant isize]
+inductive signin.SignInRefused where
+| Replayed : signin.SignInRefused
+| NoAccount : signin.SignInRefused
+| Registered : signin.SignInRefused
+| NotRegistered : signin.SignInRefused
+| NotSpeaker : signin.SignInRefused
+| Taken : signin.SignInRefused
+| NotListed : signin.SignInRefused
+| Itself : signin.SignInRefused
+| BadKind : signin.SignInRefused
+| TooManyWays : signin.SignInRefused
+| NotProven : signin.SignInRefused
 
 end AccountsCore

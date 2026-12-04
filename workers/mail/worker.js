@@ -15,7 +15,7 @@
 // - The directory: which account each address is. Usernames, old ones
 //   included, come from the names table the users Worker signs (NAMES_KEY);
 //   aliases are made and switched off here by the account's devices.
-// - Notices to members' outside addresses: invites and new devices only,
+// - Notices to members' outside addresses: invites, new devices and address changes only,
 //   asked for by the users Worker (USERS_KEY), sent through Cloudflare to
 //   addresses Cloudflare has verified.
 //
@@ -535,8 +535,10 @@ export class Directory {
     }
     const old = await this.table();
     if (next.seq <= old.seq) return text(409, 'not newer than the table held');
+    // 409 is "not newer" alone (the users Worker publishes past it); a table
+    // this Worker will not take is 422, which the users Worker never skips
     const refused = checkNames(old.names, next.names);
-    if (refused) return text(409, refused);
+    if (refused) return text(422, refused);
     await this.storage.put('table', next);
     return json({ seq: next.seq });
   }
@@ -564,7 +566,7 @@ export class Directory {
   }
 
   // Notices (docs/design/email.md, Notices to members' own inboxes): the
-  // users Worker asks, signed; invites and new devices only.
+  // users Worker asks, signed; invites, new devices and address changes only.
   async notice(body) {
     if (!HEX64.test(this.env.USERS_KEY ?? '')) return text(503, 'no users key set');
     const [msg, refused] = await checkSigned(this.storage, body, async (key) => key === this.env.USERS_KEY);
@@ -627,8 +629,17 @@ export async function sendNotice(env, msg) {
       '',
       'If it was not you, open Commonty on one of your devices and remove it.',
     ];
+  } else if (msg.op === 'address-changed') {
+    // to the address it was changed from
+    if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.when)) return text(400, 'address-changed: username and when');
+    subject = 'The email address of your Commonty account was changed';
+    lines = [
+      `The email address of the account ${msg.username} was changed from this one, at ${new Date(msg.when * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC.`,
+      '',
+      'If it was not you, open Commonty on one of your devices: remove any device you do not know, and set the address back.',
+    ];
   } else {
-    return text(400, 'only invites and new devices are sent');
+    return text(400, 'only invites, new devices and address changes are sent');
   }
   if (!(await confirmed(env, to))) return text(409, 'that address is not confirmed yet');
   await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n` });

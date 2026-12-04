@@ -11,6 +11,8 @@
   pkg-config,
   openssl,
   tpm2-tss,
+  # libudev: security keys over USB HID (app/authn, hidapi)
+  udev,
   webkitgtk_4_1,
   libsoup_3,
   gtk3,
@@ -19,6 +21,10 @@
   cacert,
   # the check: every crate's tests, and the configuration audit
   runTests ? false,
+  # the admin's command, for the sign-in test from end to end
+  commonty ? null,
+  openssh,
+  nodejs,
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
@@ -75,7 +81,16 @@ let
     # tests' local server
     preCheck = ''
       export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
+    ''
+    + lib.optionalString (commonty != null) ''
+      export COMMONTY_CLI=${commonty}/bin/commonty
+    ''
+    # the inbox test runs the mail Worker beside the app's devices
+    + ''
+      export NODE=${nodejs}/bin/node COMMONTY_MAIL_WORKER=${../workers/mail}
     '';
+    # ssh-keygen makes the test's admin key
+    nativeCheckInputs = [ openssh ];
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
@@ -83,6 +98,7 @@ let
     buildInputs = [
       openssl
       tpm2-tss
+      udev
       webkitgtk_4_1
       libsoup_3
       gtk3

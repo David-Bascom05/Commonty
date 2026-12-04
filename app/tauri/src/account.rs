@@ -1,0 +1,805 @@
+//! Signing in and looking after the account's ways in, on this device
+//! (docs/design/accounts.md, Signing in and Losing things). Each way in is a
+//! key pair: a device's is in its key store; a security key's, a passkey's
+//! or a password's is made from what that way gives back, only while it is
+//! used. Each speaks for the account at the users service and opens its
+//! files at the boxes; revoking one cuts it off at both.
+use crate::device::{now, Device};
+use crate::devkey::HeldKey;
+use crate::signin::{self, owner_key, read_bound, write_bound, Bound, Mailbox, Speak, Users};
+use commonty_accounts::codes::{invite_key, parse_invite_code};
+use commonty_accounts::ways::{salt, way_secret};
+use commonty_accounts::{strength, Speaker};
+use commonty_accounts_core::log::{contains_key, Key};
+use commonty_accounts_core::signin::{
+    self as rules, Way, DEVICE, PASSKEY, PASSWORD, SECURITY_KEY,
+};
+use commonty_accounts_worker::service::{way_name, State};
+use commonty_accounts_worker::wire::way_bytes;
+use commonty_app_core::commands::{AccountView, Holding, Joining, Manage, SignIn, Step, WayView};
+use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
+use commonty_storage::catalog::BoxRec;
+use commonty_storage::client::{
+    finish_join_in, join_mailbox_name, join_mailbox_name_for, join_with_way, request_join_in,
+    Access, Client,
+};
+use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner, Keys};
+use commonty_storage_net::remote::{parse_spec, RemoteStore};
+use std::path::Path;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+/// A sign-in step under way, in memory only
+pub enum Pending {
+    None,
+    /// a name held with the invite's key
+    Hold {
+        secret: Zeroizing<[u8; 16]>,
+        name: String,
+        until: u64,
+    },
+    /// the recovery key was shown; these groups are to be typed back
+    Recovery {
+        key: Zeroizing<String>,
+        groups: Vec<usize>,
+    },
+    Joining {
+        name: String,
+        code: String,
+    },
+}
+
+fn pin(p: &Option<Zeroizing<String>>) -> Option<&str> {
+    p.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty())
+}
+
+fn hex_key(s: &str) -> Result<Key, String> {
+    commonty_accounts::users::hex32(s)
+}
+
+/// a box the device was told of: over the network when its name is a
+/// network address, else a folder (tests, boxes in a folder)
+fn reach(b: &BoxRec, access: &Access) -> Option<Arc<dyn PieceStore>> {
+    if let Some((key, routes)) = parse_spec(&b.path) {
+        let remote: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, access.signer.clone(), routes));
+        return Some(match access.owner {
+            Some(owner) => Arc::new(Scoped::new(remote, &owner)),
+            None => remote,
+        });
+    }
+    DirStore::open(Path::new(&b.path))
+        .ok()
+        .map(|d| Arc::new(d) as Arc<dyn PieceStore>)
+}
+
+impl Device {
+    pub(crate) fn users(&self) -> Result<Arc<Users>, String> {
+        let mut slot = self.users.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(u) = slot.as_ref() {
+            return Ok(u.clone());
+        }
+        let owner = owner_key(&self.cfg)?;
+        let u = Arc::new(Users::new(
+            Box::new(self.cfg.transport.clone()),
+            owner,
+            self.cfg.admins.clone(),
+        ));
+        *slot = Some(u.clone());
+        Ok(u)
+    }
+
+    /// the users log, fetched and checked, kept for what status shows
+    pub(crate) fn fresh_state(&self) -> Result<State, String> {
+        let st = self.users()?.state()?;
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
+        Ok(st)
+    }
+
+    pub(crate) fn bound(&self) -> Option<Bound> {
+        read_bound(&self.dir)
+    }
+
+    /// The ways in this device offers to sign in with, besides approval
+    pub(crate) fn ways(&self) -> Vec<String> {
+        let mut w = vec!["recovery".to_string(), "password".to_string()];
+        if self.security.as_ref().is_some_and(|a| a.available()) {
+            w.push("securityKey".into());
+        }
+        if self.passkey.as_ref().is_some_and(|a| a.available()) {
+            w.push("nativePasskey".into());
+        }
+        w
+    }
+
+    pub(crate) fn pending_view(&self) -> (Option<Holding>, Option<Joining>, Vec<usize>) {
+        match &*self.pending.lock().unwrap_or_else(|e| e.into_inner()) {
+            Pending::Hold { name, until, .. } if *until > now() => (
+                Some(Holding {
+                    name: name.clone(),
+                    until: *until,
+                }),
+                None,
+                vec![],
+            ),
+            Pending::Recovery { groups, .. } => (None, None, groups.clone()),
+            Pending::Joining { name, code } => (
+                None,
+                Some(Joining {
+                    name: name.clone(),
+                    code: code.clone(),
+                    qr: signin::qr(code),
+                }),
+                vec![],
+            ),
+            _ => (None, None, vec![]),
+        }
+    }
+
+    /// The account as the checked log last showed it, for the window
+    pub(crate) fn account_view(&self) -> Option<AccountView> {
+        let b = self.bound().filter(|b| !b.joining)?;
+        let account = b.key()?;
+        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let i = rules::find(&st.signin, &account)?;
+        let me = self
+            .with_client(|c| Ok(c.device_key().public()))
+            .ok();
+        let names = self
+            .with_client(|c| {
+                Ok(c.account()
+                    .devices()
+                    .iter()
+                    .map(|m| (m.sign, m.name.clone()))
+                    .collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        let ways = st.signin.accounts[i]
+            .ways
+            .iter()
+            .map(|w| WayView {
+                key: hex::encode(w.key),
+                kind: way_name(w.kind).to_string(),
+                name: names
+                    .iter()
+                    .find(|(k, _)| *k == w.key)
+                    .map(|(_, n)| n.clone())
+                    .unwrap_or_else(|| way_name(w.kind).to_string()),
+                this_device: Some(w.key) == me,
+            })
+            .collect();
+        Some(AccountView {
+            username: st.username(&account).unwrap_or(b.username),
+            ways,
+            reminder: rules::reminder(&st.signin, &account),
+        })
+    }
+
+    /// After an unlock: still one of the account's ways at the users
+    /// service (a revoke there locks it too), and a sign-in recorded at most
+    /// once a day. Not reaching the service is not an error
+    pub(crate) fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String> {
+        let Some(b) = self.bound().filter(|b| !b.joining) else {
+            return Ok(());
+        };
+        let Some(account) = b.key() else {
+            return Ok(());
+        };
+        let st = match self.fresh_state() {
+            Ok(st) => st,
+            Err(e) => {
+                eprintln!("the users service: {e}");
+                return Ok(());
+            }
+        };
+        if rules::find(&st.signin, &account).is_some()
+            && !rules::speaker_ok(&st.signin, &account, &key.public())
+        {
+            return Err("this device was removed from the account".into());
+        }
+        if let Ok(u) = self.users() {
+            if let Err(e) = u.heartbeat_if_due(&account, &Speak(key), now()) {
+                eprintln!("signed in today, not recorded: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    fn device_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
+        HeldKey::load(self.store.as_ref(), pin(p))
+    }
+
+    /// set up and unlocked with this client
+    fn signed_in(&self, client: Client, b: Bound) -> Result<(), String> {
+        write_bound(&self.dir, &b)?;
+        let mut client = client;
+        self.net.connect(&mut client);
+        self.publish_mail_key(&client);
+        let ticket = self.inner().lock.begin_unlock();
+        let mut inner = self.inner();
+        if !inner.lock.finish_unlock(ticket, now()) {
+            return Err("locked again while signing in".into());
+        }
+        inner.client = Some(client);
+        inner.synced = now();
+        drop(inner);
+        let _ = self.fresh_state();
+        Ok(())
+    }
+
+    fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
+        self.cfg
+            .boxes
+            .iter()
+            .filter_map(|b| reach(b, access).map(|s| (b.clone(), s)))
+            .collect()
+    }
+
+    pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
+        if self.set_up() && !matches!(way, SignIn::ConfirmRecovery { .. }) {
+            return Err("this device is already signed in".into());
+        }
+        match way {
+            SignIn::Hold { invite, name } => self.hold(invite, name),
+            SignIn::Create { pin } => self.create(pin),
+            SignIn::ConfirmRecovery { groups } => self.confirm(groups),
+            SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
+            SignIn::SecurityKey { name, pin, key_pin } => {
+                let a = self.security.as_ref().ok_or("no security key here")?;
+                let out = a.unlock(&salt(&self.users()?.owner(), SECURITY_KEY), key_pin.as_ref().map(|p| p.as_str()))?;
+                self.through_way(name, way_secret(SECURITY_KEY, out.secret.as_ref()), pin)
+            }
+            SignIn::NativePasskey { name, pin } => {
+                let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
+                let out = a.unlock(&salt(&self.users()?.owner(), PASSKEY), None)?;
+                self.through_way(name, way_secret(PASSKEY, out.secret.as_ref()), pin)
+            }
+            SignIn::Password {
+                name,
+                password,
+                pin,
+            } => {
+                let (_, secret) = self.users()?.password_login(name, password)?;
+                self.through_way(name, secret, pin)
+            }
+        }
+    }
+
+    // sign-up, first: the invite's code and the name, held 30 minutes
+    fn hold(&self, invite: &str, name: &str) -> Result<Step, String> {
+        let secret = parse_invite_code(invite)?;
+        let ik = invite_key(&secret);
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        let ikp = Speaker::public(&ik);
+        if !contains_key(&st.names.invited, &ikp)
+            || commonty_accounts_core::log::account_of(&st.names.accounts, &ikp).is_some()
+        {
+            return Err("that invite is not open: it was used, or it is from another fleet".into());
+        }
+        let until = users.hold(&ik, name)?;
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Hold {
+            secret,
+            name: name.to_string(),
+            until,
+        };
+        Ok(Step {
+            holding: Some(Holding {
+                name: name.to_string(),
+                until,
+            }),
+            ..Step::default()
+        })
+    }
+
+    // sign-up, then: the account with this device and a recovery key
+    fn create(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
+        let (secret, name) = match &*self.pending.lock().unwrap_or_else(|e| e.into_inner()) {
+            Pending::Hold {
+                secret,
+                name,
+                until,
+            } if *until > now() => (secret.clone(), name.clone()),
+            _ => return Err("pick a username first: the hold ran out or was never made".into()),
+        };
+        let ik = invite_key(&secret);
+        let device = self.device_key(p)?;
+        let root = Keys::generate().map_err(|e| e.to_string())?;
+        let recovery = Zeroizing::new(root.recovery_key());
+        let users = self.users()?;
+        let account = users.sign_up(&ik, &name, root.signer(), &Speak(&device), None)?;
+        let client = Client::init_keys_with(
+            &self.storage_dir(),
+            &signin::device_name(),
+            &root,
+            Arc::new(device),
+        )
+        .map_err(|e| e.to_string())?;
+        self.signed_in(
+            client,
+            Bound {
+                username: name,
+                account: hex::encode(account),
+                joining: false,
+            },
+        )?;
+        let groups = signin::pick_groups(&recovery);
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Recovery {
+            key: recovery.clone(),
+            groups: groups.clone(),
+        };
+        Ok(Step {
+            recovery: Some(recovery.to_string()),
+            confirm: groups,
+            done: true,
+            ..Step::default()
+        })
+    }
+
+    fn confirm(&self, typed: &[String]) -> Result<Step, String> {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        match &*pending {
+            Pending::Recovery { key, groups } => {
+                if !signin::groups_match(key, groups, typed) {
+                    return Err("those are not the groups of the recovery key: look again".into());
+                }
+                *pending = Pending::None;
+                Ok(Step {
+                    done: true,
+                    ..Step::default()
+                })
+            }
+            _ => Err("there is no recovery key to confirm".into()),
+        }
+    }
+
+    // a new device of an account: its request in the mailbox, a code to show
+    fn join(&self, name: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        let account = st
+            .account_named(name)
+            .ok_or("there is no account by that name")?;
+        let device = self.device_key(p)?;
+        let mailbox = Mailbox(users.clone());
+        let dir = self.storage_dir();
+        let code = request_join_in(&dir, &signin::device_name(), &device, &mailbox)
+            .map_err(|e| e.to_string())?;
+        // this device's co-signature, for the approving device to send
+        let w = Way {
+            key: device.public(),
+            kind: DEVICE,
+        };
+        let jname = join_mailbox_name(&dir).map_err(|e| e.to_string())?;
+        let proof = device.sign(&way_bytes(&users.owner(), &account, &w));
+        mailbox
+            .put(&format!("{jname}.way"), &proof)
+            .map_err(|e| e.to_string())?;
+        write_bound(
+            &self.dir,
+            &Bound {
+                username: name.to_string(),
+                account: hex::encode(account),
+                joining: true,
+            },
+        )?;
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining {
+            name: name.to_string(),
+            code: code.clone(),
+        };
+        Ok(Step {
+            joining: Some(Joining {
+                name: name.to_string(),
+                qr: signin::qr(&code),
+                code,
+            }),
+            ..Step::default()
+        })
+    }
+
+    // whether a device already in approved it: if so, signed in
+    fn poll(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
+        let b = self.bound().filter(|b| b.joining).ok_or("this device is not joining")?;
+        let users = self.users()?;
+        let device = self.device_key(p)?;
+        let mailbox = Mailbox(users);
+        let connect = |r: &BoxRec, a: Access| reach(r, &a);
+        match finish_join_in(&self.storage_dir(), Arc::new(device), &mailbox, &connect) {
+            Ok((client, fingerprint)) => {
+                self.signed_in(
+                    client,
+                    Bound {
+                        joining: false,
+                        ..b
+                    },
+                )?;
+                *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
+                Ok(Step {
+                    done: true,
+                    fingerprint: Some(fingerprint),
+                    ..Step::default()
+                })
+            }
+            Err(commonty_storage::Error::Refused(_)) => {
+                let (_, joining, _) = self.pending_view();
+                Ok(Step {
+                    joining,
+                    ..Step::default()
+                })
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    // everything lost but the recovery key
+    fn recover(&self, name: &str, key: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
+        let root = Keys::from_recovery(key).map_err(|e| e.to_string())?;
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        let account = st.account_named(name).ok_or("there is no account by that name")?;
+        let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+        if st.signin.accounts[i].root != root.owner() {
+            return Err("that recovery key is not this account's".into());
+        }
+        let device = Arc::new(self.device_key(p)?);
+        let dir = self.storage_dir();
+        let mut client = Client::create_with(&dir, &signin::device_name(), root.clone(), device.clone())
+            .map_err(|e| e.to_string())?;
+        for (b, s) in self.known_boxes(&client.access()) {
+            client.attach(b.place, &b.region, &b.home, &b.name, s);
+        }
+        self.net.connect(&mut client);
+        self.net.locate(&mut client);
+        client.sync().map_err(|e| e.to_string())?;
+        if client.account().member(&device.public()).is_none() {
+            return Err("no box was reached: the files come back once one is".into());
+        }
+        users.add_way(&account, root.signer(), &Speak(device.as_ref()), DEVICE, None)?;
+        self.signed_in(
+            client,
+            Bound {
+                username: name.to_string(),
+                account: hex::encode(account),
+                joining: false,
+            },
+        )?;
+        Ok(Step {
+            done: true,
+            ..Step::default()
+        })
+    }
+
+    // a security key, a passkey or a password on a new device: its key
+    // pair opens the account and adds this device
+    fn through_way(
+        &self,
+        name: &str,
+        secret: Zeroizing<[u8; 32]>,
+        p: &Option<Zeroizing<String>>,
+    ) -> Result<Step, String> {
+        let way = Arc::new(FileDeviceKey::from_secret(*secret));
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        let account = st.account_named(name).ok_or("there is no account by that name")?;
+        let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+        if !rules::listed(&st.signin.accounts[i].ways, &way.public()) {
+            return Err("that is not one of this account's ways in".into());
+        }
+        let root = st.signin.accounts[i].root;
+        let device = Arc::new(self.device_key(p)?);
+        let access = Access {
+            signer: way.clone(),
+            owner: Some(root),
+            account: None,
+        };
+        let boxes = self.known_boxes(&access);
+        let client = join_with_way(
+            &self.storage_dir(),
+            &signin::device_name(),
+            way.clone(),
+            device.clone(),
+            root,
+            boxes,
+        )
+        .map_err(|e| e.to_string())?;
+        users.add_way(&account, &Speak(way.as_ref()), &Speak(device.as_ref()), DEVICE, None)?;
+        self.signed_in(
+            client,
+            Bound {
+                username: name.to_string(),
+                account: hex::encode(account),
+                joining: false,
+            },
+        )?;
+        Ok(Step {
+            done: true,
+            ..Step::default()
+        })
+    }
+
+    /// The device key again, through the key store's own check, for what
+    /// asks again even while unlocked; it must be the key in use
+    fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String> {
+        let again = self.device_key(p)?;
+        let me = self.with_client(|c| Ok(c.device_key().public()))?;
+        if again.public() != me {
+            return Err("that is not this device's key".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let mut inner = self.inner();
+        let unlocked = inner.lock.is_unlocked();
+        match inner.client.as_mut() {
+            Some(c) if unlocked => f(c),
+            _ => Err("locked".into()),
+        }
+    }
+
+    pub fn manage(&self, m: &Manage) -> Result<Step, String> {
+        if let Manage::OwnerCode = m {
+            return self.owner_code();
+        }
+        let b = self
+            .bound()
+            .filter(|b| !b.joining)
+            .ok_or("this device is not signed in to an account")?;
+        let account = b.key().ok_or("account.json is damaged")?;
+        let users = self.users()?;
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        let step = match m {
+            Manage::Approve { code } => {
+                let mailbox: Arc<dyn PieceStore> = Arc::new(Mailbox(users.clone()));
+                let jname = join_mailbox_name_for(code).map_err(|e| e.to_string())?;
+                let proof = mailbox
+                    .get(&format!("{jname}.way"))
+                    .map_err(|_| "no device is waiting with that code")?;
+                let approved = self.with_client_mut(|c| {
+                    c.approve_in(code, Some(mailbox.clone())).map_err(|e| e.to_string())
+                })?;
+                users
+                    .add_way_proven(
+                        &account,
+                        &Speak(me.as_ref()),
+                        Way {
+                            key: approved.sign,
+                            kind: DEVICE,
+                        },
+                        hex::encode(proof),
+                    )
+                    .map_err(|e| format!("{} can open the files, but the users service did not take it: {e}", approved.name))?;
+                Step {
+                    fingerprint: Some(approved.fingerprint),
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::Revoke { key, pin } => {
+                self.ask_again(pin)?;
+                let key = hex_key(key)?;
+                if key == me.public() {
+                    return Err("a device does not revoke itself: do it from another".into());
+                }
+                // cut off at the users service first: from then on it is refused there
+                users.remove_way(&account, &Speak(me.as_ref()), &key)?;
+                let report = self.with_client_mut(|c| {
+                    let name = c
+                        .account()
+                        .devices()
+                        .iter()
+                        .find(|d| d.sign == key)
+                        .map(|d| format!("{:x}", d.id));
+                    match name {
+                        Some(n) => c.revoke(&n).map(Some).map_err(|e| e.to_string()),
+                        None => Ok(None),
+                    }
+                })?;
+                // the generation moved: the account's mail key with it
+                let _ = self.with_client(|c| {
+                    self.publish_mail_key(c);
+                    Ok(())
+                });
+                if let Some(r) = report {
+                    if !r.pending.is_empty() {
+                        eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
+                    }
+                }
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::AddSecurityKey { pin, key_pin } => {
+                self.ask_again(pin)?;
+                let a = self.security.as_ref().ok_or("no security key here")?;
+                let out = a.enroll(&account, &b.username, &salt(&users.owner(), SECURITY_KEY), key_pin.as_ref().map(|p| p.as_str()))?;
+                self.add_way(&users, &account, me.as_ref(), SECURITY_KEY, way_secret(SECURITY_KEY, out.secret.as_ref()), None)?
+            }
+            Manage::AddPasskey { pin } => {
+                self.ask_again(pin)?;
+                let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
+                let out = a.enroll(&account, &b.username, &salt(&users.owner(), PASSKEY), None)?;
+                self.add_way(&users, &account, me.as_ref(), PASSKEY, way_secret(PASSKEY, out.secret.as_ref()), None)?
+            }
+            Manage::SetPassword { password, pin } => {
+                self.ask_again(pin)?;
+                strength::check(password, &[&b.username]).map_err(|w| w.say().to_string())?;
+                // one password at a time: the old one goes
+                let st = self.fresh_state()?;
+                if let Some(i) = rules::find(&st.signin, &account) {
+                    for w in st.signin.accounts[i].ways.iter().filter(|w| w.kind == PASSWORD) {
+                        users.remove_way(&account, &Speak(me.as_ref()), &w.key)?;
+                        let _ = self.with_client_mut(|c| {
+                            let id = c.account().devices().iter().find(|d| d.sign == w.key).map(|d| format!("{:x}", d.id));
+                            match id {
+                                Some(id) => c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()),
+                                None => Ok(()),
+                            }
+                        });
+                    }
+                }
+                let (upload, secret) = users.password_register(&account, password)?;
+                self.add_way(&users, &account, me.as_ref(), PASSWORD, secret, Some(&upload))?
+            }
+            Manage::OwnerCode => return self.owner_code(),
+        };
+        let _ = self.fresh_state();
+        Ok(step)
+    }
+
+    // The code `commonty account create-owner --device` takes: this
+    // device's key and its signature as a way in of the owner's account.
+    // Only on the device whose storage is the fleet owner's
+    fn owner_code(&self) -> Result<Step, String> {
+        let owner = self.users()?.owner();
+        let (mine, me) = self.with_client(|c| Ok((c.owner(), c.device_key())))?;
+        if mine != owner {
+            return Err("this device's storage is not the fleet owner's".into());
+        }
+        let w = Way {
+            key: me.public(),
+            kind: DEVICE,
+        };
+        let sig = me.sign(&way_bytes(&owner, &owner, &w));
+        Ok(Step {
+            owner_code: Some(format!("{}:{}", hex::encode(me.public()), hex::encode(sig))),
+            ..Step::default()
+        })
+    }
+
+    // a way that is not a device: a member at the boxes, then a way at the users service
+    fn add_way(
+        &self,
+        users: &Users,
+        account: &Key,
+        me: &dyn DeviceKey,
+        kind: u8,
+        secret: Zeroizing<[u8; 32]>,
+        upload: Option<&[u8]>,
+    ) -> Result<Step, String> {
+        let way = FileDeviceKey::from_secret(*secret);
+        self.with_client_mut(|c| {
+            c.add_member(way_name(kind), way.public(), way.seal_public())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })?;
+        users.add_way(account, &Speak(me), &Speak(&way), kind, upload)?;
+        Ok(Step {
+            done: true,
+            ..Step::default()
+        })
+    }
+}
+
+/// The owner's first device, set up before accounts by the storage command,
+/// is bound to the owner's account once `commonty account create-owner`
+/// made it: the account is its storage key, and its device is listed
+pub(crate) fn bind_owner(device: &Device) -> Result<(), String> {
+    if device.bound().is_some() {
+        return Ok(());
+    }
+    let users = device.users()?;
+    let owner = users.owner();
+    let me = device.with_client(|c| Ok((c.owner(), c.device_key().public())))?;
+    if me.0 != owner {
+        return Ok(());
+    }
+    let st = device.fresh_state()?;
+    if rules::speaker_ok(&st.signin, &owner, &me.1) && rules::find(&st.signin, &owner).is_some() {
+        write_bound(
+            &device.dir,
+            &Bound {
+                username: st.username(&owner).unwrap_or_default(),
+                account: hex::encode(owner),
+                joining: false,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+impl Device {
+    pub(crate) fn test_add_box(&self, path: &Path) -> Result<(), String> {
+        self.with_client_mut(|c| {
+            c.add_box(path, "r", "h", "box").map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())?;
+            c.sync().map(|_| ()).map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) fn test_boxes(&self) -> Vec<BoxRec> {
+        self.with_client(|c| Ok(c.cat.boxes.clone())).unwrap_or_default()
+    }
+
+    /// the account's mail key and generation, and its storage owner
+    pub(crate) fn test_mail_key(&self) -> ([u8; 32], u64, String) {
+        self.with_client(|c| {
+            let (g, k) = c.ring().current();
+            Ok((commonty_mail::keys::mail_public(k).unwrap(), g, hex::encode(c.owner())))
+        })
+        .unwrap()
+    }
+
+    /// a mail key published as this device would after the generation moved
+    pub(crate) fn test_publish_mail_key(&self, gen: u64, key: [u8; 32]) {
+        let account = self.bound().and_then(|b| b.key()).unwrap();
+        let me = self.with_client(|c| Ok(c.device_key())).unwrap();
+        self.users().unwrap().publish_mail_key(&account, &Speak(me.as_ref()), gen, &key).unwrap();
+    }
+
+    pub(crate) fn test_device_key(&self) -> String {
+        self.with_client(|c| Ok(hex::encode(c.device_key().public())))
+            .unwrap_or_default()
+    }
+
+    /// what a box does for this account: its hold's mail kept in the
+    /// account's space on the box at `dir`
+    pub(crate) fn test_box_fetch(&self, dir: &Path) -> usize {
+        let account = self.bound().and_then(|b| b.key()).unwrap();
+        let (owner, key) = self.with_client(|c| Ok((c.owner(), c.device_key()))).unwrap();
+        struct K(Arc<dyn DeviceKey>);
+        impl KeySigner for K {
+            fn public(&self) -> Key {
+                self.0.public()
+            }
+            fn sign(&self, m: &[u8]) -> [u8; 64] {
+                self.0.sign(m)
+            }
+        }
+        // a box keeps each owner's blobs under o/<owner>/; this test's boxes
+        // are folders the devices use as that owner's space directly
+        struct Space(DirStore, String);
+        impl PieceStore for Space {
+            fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+                self.0.put(n.strip_prefix(&self.1).unwrap_or(n), b)
+            }
+            fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+                self.0.get(n.strip_prefix(&self.1).unwrap_or(n))
+            }
+            fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
+                self.0.get_range(n.strip_prefix(&self.1).unwrap_or(n), o, l)
+            }
+            fn exists(&self, n: &str) -> std::io::Result<bool> {
+                self.0.exists(n.strip_prefix(&self.1).unwrap_or(n))
+            }
+            fn delete(&self, n: &str) -> std::io::Result<()> {
+                self.0.delete(n.strip_prefix(&self.1).unwrap_or(n))
+            }
+            fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
+                let inner = p.strip_prefix(&self.1).unwrap_or(p);
+                Ok(self.0.list(inner)?.into_iter().map(|n| format!("{}{n}", self.1)).collect())
+            }
+            fn free(&self) -> std::io::Result<u64> {
+                self.0.free()
+            }
+        }
+        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), Box::new(K(key)));
+        let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
+        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None)
+            .unwrap()
+            .stored
+    }
+}

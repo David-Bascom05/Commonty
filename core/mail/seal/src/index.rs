@@ -36,6 +36,10 @@ pub struct Entry {
     pub spam: Option<bool>,
     #[serde(default)]
     pub labels: Vec<String>,
+    // blake3 of the message as opened, hex: where the device keeps it, so a
+    // later message reusing the id can never stand in for this one
+    #[serde(default)]
+    pub hash: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -80,6 +84,7 @@ impl Entry {
             read: false,
             spam: None,
             labels: vec![],
+            hash: blake3::hash(&o.raw).to_hex().to_string(),
         }
     }
 

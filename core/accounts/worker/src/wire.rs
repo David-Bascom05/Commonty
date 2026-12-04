@@ -1,14 +1,26 @@
 // What clients send and sign, and what the log records. Requests are JSON;
 // the signature covers fixed bytes (`signed_bytes`), never the JSON, so any
-// client can rebuild them exactly.
+// client can rebuild them exactly. A record is either a names-log entry
+// (accounts-core's log) or a sign-in step (accounts-core's signin). Each is
+// signed by `by`: the account's key itself, its root, or one of its ways in.
+// The fleet's admin keys (fleet.json, SSH keys) sign for the fleet owner's
+// key instead, with an SSH signature (`ssh`).
 
+use crate::sshsig;
 use commonty_accounts_core::log::{Action, Entry, Key};
+use commonty_accounts_core::signin::{Change, Step, Way};
 use commonty_accounts_core::username::Name;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const SIGN_DOMAIN: &[u8] = b"commonty-accounts/v1\0";
 pub const CHAIN_DOMAIN: &[u8] = b"commonty-accounts-log/v1\0";
+pub const HOLD_DOMAIN: &[u8] = b"commonty-accounts-hold/v1\0";
+// what a key signs to become one of an account's ways in, or its root
+pub const WAY_DOMAIN: &[u8] = b"commonty-accounts-way/v1\0";
+pub const ROOT_DOMAIN: &[u8] = b"commonty-accounts-root/v1\0";
+// what the admin's ssh-keygen -Y sign is told
+pub const SSH_NAMESPACE: &str = "commonty-users";
 
 pub type Hash = [u8; 32];
 pub type Signature = [u8; 64];
@@ -23,21 +35,28 @@ pub enum Kind {
     ApproveAdmin,
     DeclineRequest,
     Heartbeat,
+    Register,
+    AddWay,
+    RemoveWay,
 }
+
+pub const KINDS: &[Kind] = &[
+    Kind::Claim,
+    Kind::Rename,
+    Kind::Invite,
+    Kind::RequestInvite,
+    Kind::ProposeAdmin,
+    Kind::ApproveAdmin,
+    Kind::DeclineRequest,
+    Kind::Heartbeat,
+    Kind::Register,
+    Kind::AddWay,
+    Kind::RemoveWay,
+];
 
 impl Kind {
     pub fn from_path(p: &str) -> Option<Kind> {
-        Some(match p {
-            "claim" => Kind::Claim,
-            "rename" => Kind::Rename,
-            "invite" => Kind::Invite,
-            "request-invite" => Kind::RequestInvite,
-            "propose-admin" => Kind::ProposeAdmin,
-            "approve-admin" => Kind::ApproveAdmin,
-            "decline-request" => Kind::DeclineRequest,
-            "heartbeat" => Kind::Heartbeat,
-            _ => return None,
-        })
+        KINDS.iter().copied().find(|k| k.path() == p)
     }
 
     pub fn path(self) -> &'static str {
@@ -50,6 +69,9 @@ impl Kind {
             Kind::ApproveAdmin => "approve-admin",
             Kind::DeclineRequest => "decline-request",
             Kind::Heartbeat => "heartbeat",
+            Kind::Register => "register",
+            Kind::AddWay => "add-way",
+            Kind::RemoveWay => "remove-way",
         }
     }
 
@@ -63,29 +85,59 @@ impl Kind {
             Kind::ApproveAdmin => 6,
             Kind::DeclineRequest => 7,
             Kind::Heartbeat => 8,
+            Kind::Register => 9,
+            Kind::AddWay => 10,
+            Kind::RemoveWay => 11,
         }
     }
 
-    pub fn of(a: &Action) -> Kind {
+    pub fn of(a: &Act) -> Kind {
         match a {
-            Action::Claim(_) => Kind::Claim,
-            Action::Rename(_) => Kind::Rename,
-            Action::Invite(_) => Kind::Invite,
-            Action::RequestInvite(_) => Kind::RequestInvite,
-            Action::ProposeAdmin(_) => Kind::ProposeAdmin,
-            Action::ApproveAdmin(_) => Kind::ApproveAdmin,
-            Action::DeclineRequest(_) => Kind::DeclineRequest,
-            Action::Heartbeat => Kind::Heartbeat,
+            Act::Names(e) => match &e.action {
+                Action::Claim(_) => Kind::Claim,
+                Action::Rename(_) => Kind::Rename,
+                Action::Invite(_) => Kind::Invite,
+                Action::RequestInvite(_) => Kind::RequestInvite,
+                Action::ProposeAdmin(_) => Kind::ProposeAdmin,
+                Action::ApproveAdmin(_) => Kind::ApproveAdmin,
+                Action::DeclineRequest(_) => Kind::DeclineRequest,
+                Action::Heartbeat => Kind::Heartbeat,
+            },
+            Act::SignIn(s) => match s.change {
+                Change::Register(..) => Kind::Register,
+                Change::Add(_) => Kind::AddWay,
+                Change::Remove(_) => Kind::RemoveWay,
+            },
+        }
+    }
+}
+
+// one record's content: a names-log entry or a sign-in step
+#[derive(Clone, Debug)]
+pub enum Act {
+    Names(Entry),
+    SignIn(Step),
+}
+
+impl Act {
+    // the names-log key the record is about
+    pub fn signer(&self) -> Key {
+        match self {
+            Act::Names(e) => e.signer,
+            Act::SignIn(s) => s.account,
         }
     }
 
-    fn takes_name(self) -> bool {
-        matches!(self, Kind::Claim | Kind::Rename)
+    pub fn seq(&self) -> u64 {
+        match self {
+            Act::Names(e) => e.seq,
+            Act::SignIn(s) => s.seq,
+        }
     }
 }
 
 // a request body, and a log record (with `index` and `hash` filled in)
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Signed {
     pub action: String,
     pub signer: String,
@@ -94,6 +146,25 @@ pub struct Signed {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    // the storage owner key, for register
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    // the kind of way in, for register and add-way
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<u8>,
+    // who signed, when not the signer itself
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    // an admin's SSH signature (armoured), in place of `signature`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
+    // the added way's own signature of way_bytes: it is that key's holder's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+    // the root's signature of root_bytes, when the root is not the account's key
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_proof: Option<String>,
+    #[serde(default)]
     pub signature: String,
 }
 
@@ -106,99 +177,299 @@ pub enum Malformed {
     Name,
 }
 
-fn hex32(s: &str) -> Result<[u8; 32], Malformed> {
+pub fn hex32(s: &str) -> Result<[u8; 32], Malformed> {
     let mut out = [0u8; 32];
     hex::decode_to_slice(s, &mut out).map_err(|_| Malformed::Key)?;
     Ok(out)
 }
 
-pub struct Parsed {
-    pub entry: Entry,
-    pub signature: Signature,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sig {
+    Ed(Signature),
+    // an armoured SSH signature by one of the fleet's admin keys
+    Ssh(String),
 }
 
-// a request body; `at` is the log time the Worker stamps on it
-pub fn parse(kind: Kind, body: &[u8], at: u64) -> Result<(Signed, Parsed), Malformed> {
+impl Sig {
+    pub fn bytes(&self) -> Vec<u8> {
+        match self {
+            Sig::Ed(s) => s.to_vec(),
+            Sig::Ssh(s) => s.as_bytes().to_vec(),
+        }
+    }
+}
+
+pub struct Parsed {
+    pub act: Act,
+    // the co-signatures of the keys the record adds, by key and signed bytes
+    pub proofs: Vec<(Key, Vec<u8>, Signature)>,
+    // the key that signed; for an SSH signature, the fleet owner's key it speaks for
+    pub by: Key,
+    pub sig: Sig,
+}
+
+pub fn parse(owner: &Key, body: &[u8], at: u64) -> Result<(Signed, Parsed), Malformed> {
     let s: Signed = serde_json::from_slice(body).map_err(|_| Malformed::Json)?;
-    let p = to_entry(kind, &s, at)?;
+    let kind = Kind::from_path(&s.action).ok_or(Malformed::Action)?;
+    let p = to_entry(owner, kind, &s, at)?;
     Ok((s, p))
 }
 
-pub fn to_entry(kind: Kind, s: &Signed, at: u64) -> Result<Parsed, Malformed> {
+fn none(o: &Option<impl Sized>) -> Result<(), Malformed> {
+    if o.is_some() {
+        return Err(Malformed::Action);
+    }
+    Ok(())
+}
+
+pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, Malformed> {
     if Kind::from_path(&s.action) != Some(kind) {
         return Err(Malformed::Action);
     }
     let signer = hex32(&s.signer)?;
-    let mut signature = [0u8; 64];
-    hex::decode_to_slice(&s.signature, &mut signature).map_err(|_| Malformed::Signature)?;
-    let action = if kind == Kind::Heartbeat {
-        if s.name.is_some() || s.key.is_some() {
-            return Err(Malformed::Action);
+    let sig = match &s.ssh {
+        Some(armour) => {
+            if !s.signature.is_empty() || s.by.is_some() {
+                return Err(Malformed::Signature);
+            }
+            Sig::Ssh(armour.clone())
         }
-        Action::Heartbeat
-    } else if kind.takes_name() {
-        if s.key.is_some() {
-            return Err(Malformed::Action);
-        }
-        let raw = s.name.as_deref().ok_or(Malformed::Name)?;
-        // the one place a name enters: checked before anything else sees it
-        let n = Name::new(raw.as_bytes()).ok_or(Malformed::Name)?;
-        match kind {
-            Kind::Claim => Action::Claim(n),
-            _ => Action::Rename(n),
-        }
-    } else {
-        if s.name.is_some() {
-            return Err(Malformed::Action);
-        }
-        let k = hex32(s.key.as_deref().ok_or(Malformed::Key)?)?;
-        match kind {
-            Kind::Invite => Action::Invite(k),
-            Kind::RequestInvite => Action::RequestInvite(k),
-            Kind::ProposeAdmin => Action::ProposeAdmin(k),
-            Kind::ApproveAdmin => Action::ApproveAdmin(k),
-            _ => Action::DeclineRequest(k),
+        None => {
+            let mut signature = [0u8; 64];
+            hex::decode_to_slice(&s.signature, &mut signature).map_err(|_| Malformed::Signature)?;
+            Sig::Ed(signature)
         }
     };
+    let by = match &s.by {
+        Some(b) => hex32(b)?,
+        None => signer,
+    };
+    let key = |o: &Option<String>| -> Result<Key, Malformed> {
+        hex32(o.as_deref().ok_or(Malformed::Key)?)
+    };
+    let way_kind = || s.way.ok_or(Malformed::Action);
+    let sig64 = |o: &Option<String>| -> Result<Option<Signature>, Malformed> {
+        match o {
+            None => Ok(None),
+            Some(h) => {
+                let mut out = [0u8; 64];
+                hex::decode_to_slice(h, &mut out).map_err(|_| Malformed::Signature)?;
+                Ok(Some(out))
+            }
+        }
+    };
+    let way_proof = sig64(&s.proof)?;
+    let root_proof = sig64(&s.root_proof)?;
+    let mut proofs = Vec::new();
+    let mut proven = true;
+    let act = match kind {
+        Kind::Heartbeat => {
+            none(&s.name)?;
+            none(&s.key)?;
+            Act::Names(Entry {
+                signer,
+                seq: s.seq,
+                action: Action::Heartbeat,
+                at,
+            })
+        }
+        Kind::Claim | Kind::Rename => {
+            none(&s.key)?;
+            let raw = s.name.as_deref().ok_or(Malformed::Name)?;
+            // the one place a name enters: checked before anything else sees it
+            let n = Name::new(raw.as_bytes()).ok_or(Malformed::Name)?;
+            let action = if kind == Kind::Claim {
+                Action::Claim(n)
+            } else {
+                Action::Rename(n)
+            };
+            Act::Names(Entry {
+                signer,
+                seq: s.seq,
+                action,
+                at,
+            })
+        }
+        Kind::Register => {
+            none(&s.name)?;
+            let root = key(&s.root)?;
+            let w = Way {
+                key: key(&s.key)?,
+                kind: way_kind()?,
+            };
+            match way_proof {
+                Some(p) => proofs.push((w.key, way_bytes(owner, &signer, &w), p)),
+                None => proven = false,
+            }
+            if root != signer {
+                match root_proof {
+                    Some(p) => proofs.push((root, root_bytes(owner, &signer, &root), p)),
+                    None => proven = false,
+                }
+            } else {
+                none(&root_proof)?;
+            }
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Register(root, w),
+                proven,
+            })
+        }
+        Kind::AddWay => {
+            none(&s.name)?;
+            none(&s.root)?;
+            none(&root_proof)?;
+            let w = Way {
+                key: key(&s.key)?,
+                kind: way_kind()?,
+            };
+            match way_proof {
+                Some(p) => proofs.push((w.key, way_bytes(owner, &signer, &w), p)),
+                None => proven = false,
+            }
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Add(w),
+                proven,
+            })
+        }
+        Kind::RemoveWay => {
+            none(&s.name)?;
+            none(&s.root)?;
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Remove(key(&s.key)?),
+                proven: true,
+            })
+        }
+        _ => {
+            none(&s.name)?;
+            let k = key(&s.key)?;
+            let action = match kind {
+                Kind::Invite => Action::Invite(k),
+                Kind::RequestInvite => Action::RequestInvite(k),
+                Kind::ProposeAdmin => Action::ProposeAdmin(k),
+                Kind::ApproveAdmin => Action::ApproveAdmin(k),
+                _ => Action::DeclineRequest(k),
+            };
+            Act::Names(Entry {
+                signer,
+                seq: s.seq,
+                action,
+                at,
+            })
+        }
+    };
+    if !matches!(kind, Kind::Register | Kind::AddWay) {
+        none(&s.way)?;
+    }
+    if kind != Kind::Register {
+        none(&s.root)?;
+        none(&s.root_proof)?;
+    }
+    if !matches!(kind, Kind::Register | Kind::AddWay) {
+        none(&s.proof)?;
+    }
     Ok(Parsed {
-        entry: Entry {
-            signer,
-            seq: s.seq,
-            action,
-            at,
-        },
-        signature,
+        act,
+        proofs,
+        by,
+        sig,
     })
 }
 
-// the bytes a key signs: bound to this fleet (its owner key), the signer, the
-// sequence number and the action
-pub fn signed_bytes(owner: &Key, e: &Entry) -> Vec<u8> {
-    let mut b = Vec::with_capacity(SIGN_DOMAIN.len() + 32 + 32 + 8 + 1 + 1 + 39);
+// The bytes a key signs: bound to this fleet (its owner key), the record's
+// account, who signs, the sequence number and the action.
+pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
+    let mut b = Vec::with_capacity(SIGN_DOMAIN.len() + 32 * 4 + 8 + 2 + 39);
     b.extend_from_slice(SIGN_DOMAIN);
     b.extend_from_slice(owner);
-    b.extend_from_slice(&e.signer);
-    b.extend_from_slice(&e.seq.to_be_bytes());
-    b.push(Kind::of(&e.action).tag());
-    match &e.action {
-        Action::Claim(n) | Action::Rename(n) => {
-            b.push(n.bytes().len() as u8);
-            b.extend_from_slice(n.bytes());
-        }
-        Action::Invite(k)
-        | Action::RequestInvite(k)
-        | Action::ProposeAdmin(k)
-        | Action::ApproveAdmin(k)
-        | Action::DeclineRequest(k) => b.extend_from_slice(k),
-        Action::Heartbeat => {}
+    b.extend_from_slice(&act.signer());
+    b.extend_from_slice(by);
+    b.extend_from_slice(&act.seq().to_be_bytes());
+    b.push(Kind::of(act).tag());
+    match act {
+        Act::Names(e) => match &e.action {
+            Action::Claim(n) | Action::Rename(n) => {
+                b.push(n.bytes().len() as u8);
+                b.extend_from_slice(n.bytes());
+            }
+            Action::Invite(k)
+            | Action::RequestInvite(k)
+            | Action::ProposeAdmin(k)
+            | Action::ApproveAdmin(k)
+            | Action::DeclineRequest(k) => b.extend_from_slice(k),
+            Action::Heartbeat => {}
+        },
+        Act::SignIn(s) => match &s.change {
+            Change::Register(root, w) => {
+                b.extend_from_slice(root);
+                b.push(w.kind);
+                b.extend_from_slice(&w.key);
+            }
+            Change::Add(w) => {
+                b.push(w.kind);
+                b.extend_from_slice(&w.key);
+            }
+            Change::Remove(k) => b.extend_from_slice(k),
+        },
     }
     b
 }
 
-// each record's hash covers the one before it, so a client that holds a
+// What a key signs to be listed as a way in of `account` in this fleet: its
+// co-signature on the step. Not bound to the step's sequence number, so it
+// can be made before; a key is listed at most once ever, so it is good once.
+pub fn way_bytes(owner: &Key, account: &Key, w: &Way) -> Vec<u8> {
+    let mut b = WAY_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.push(w.kind);
+    b.extend_from_slice(&w.key);
+    b
+}
+
+pub fn root_bytes(owner: &Key, account: &Key, root: &Key) -> Vec<u8> {
+    let mut b = ROOT_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(root);
+    b
+}
+
+pub const EMAIL_DOMAIN: &[u8] = b"commonty-accounts-email/v1\0";
+
+// what a way signs to change its account's outside address
+pub fn email_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, email: &str) -> Vec<u8> {
+    let mut b = EMAIL_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(&seq.to_be_bytes());
+    b.extend_from_slice(email.as_bytes());
+    b
+}
+
+// what an invite's key signs to hold a name for 30 minutes
+pub fn hold_bytes(owner: &Key, invite: &Key, name: &[u8]) -> Vec<u8> {
+    let mut b = HOLD_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(invite);
+    b.push(name.len() as u8);
+    b.extend_from_slice(name);
+    b
+}
+
+// Each record's hash covers the one before it, so a client that holds a
 // head can tell whether a later log extends it; it covers the Worker's time
-// stamp too, which the signature cannot
-pub fn chain(prev: &Hash, index: u64, at: u64, signed: &[u8], signature: &Signature) -> Hash {
+// stamp too, which the signature cannot.
+pub fn chain(prev: &Hash, index: u64, at: u64, signed: &[u8], signature: &[u8]) -> Hash {
     let mut h = Sha256::new();
     h.update(CHAIN_DOMAIN);
     h.update(prev);
@@ -209,25 +480,75 @@ pub fn chain(prev: &Hash, index: u64, at: u64, signed: &[u8], signature: &Signat
     h.finalize().into()
 }
 
-pub fn request(e: &Entry, signature: &Signature) -> Signed {
-    let (name, key) = match &e.action {
-        Action::Claim(n) | Action::Rename(n) => {
-            (Some(String::from_utf8_lossy(n.bytes()).into_owned()), None)
-        }
-        Action::Invite(k)
-        | Action::RequestInvite(k)
-        | Action::ProposeAdmin(k)
-        | Action::ApproveAdmin(k)
-        | Action::DeclineRequest(k) => (None, Some(hex::encode(k))),
-        Action::Heartbeat => (None, None),
+pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
+    let mut s = Signed {
+        action: Kind::of(act).path().to_string(),
+        signer: hex::encode(act.signer()),
+        seq: act.seq(),
+        ..Signed::default()
     };
-    Signed {
-        action: Kind::of(&e.action).path().to_string(),
-        signer: hex::encode(e.signer),
-        seq: e.seq,
-        name,
-        key,
-        signature: hex::encode(signature),
+    match act {
+        Act::Names(e) => match &e.action {
+            Action::Claim(n) | Action::Rename(n) => {
+                s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned())
+            }
+            Action::Invite(k)
+            | Action::RequestInvite(k)
+            | Action::ProposeAdmin(k)
+            | Action::ApproveAdmin(k)
+            | Action::DeclineRequest(k) => s.key = Some(hex::encode(k)),
+            Action::Heartbeat => {}
+        },
+        Act::SignIn(st) => match &st.change {
+            Change::Register(root, w) => {
+                s.root = Some(hex::encode(root));
+                s.key = Some(hex::encode(w.key));
+                s.way = Some(w.kind);
+            }
+            Change::Add(w) => {
+                s.key = Some(hex::encode(w.key));
+                s.way = Some(w.kind);
+            }
+            Change::Remove(k) => s.key = Some(hex::encode(k)),
+        },
+    }
+    match sig {
+        Sig::Ed(sig) => {
+            s.signature = hex::encode(sig);
+            if *by != act.signer() {
+                s.by = Some(hex::encode(by));
+            }
+        }
+        Sig::Ssh(armour) => s.ssh = Some(armour.clone()),
+    }
+    s
+}
+
+// Whether `sig` is good: an Ed25519 signature by `by`, or an SSH signature
+// by one of `admins` (fleet.json's adminKeys lines) for the owner's key.
+fn ed_ok(key: &Key, msg: &[u8], sig: &Signature) -> bool {
+    match ed25519_dalek::VerifyingKey::from_bytes(key) {
+        Ok(k) => k
+            .verify_strict(msg, &ed25519_dalek::Signature::from_bytes(sig))
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
+    for (k, msg, sig) in &p.proofs {
+        if !ed_ok(k, msg, sig) {
+            return false;
+        }
+    }
+    let msg = signed_bytes(owner, &p.act, &p.by);
+    match &p.sig {
+        Sig::Ed(signature) => ed_ok(&p.by, &msg, signature),
+        Sig::Ssh(armour) => {
+            p.by == *owner
+                && p.act.signer() == *owner
+                && sshsig::verify(admins, SSH_NAMESPACE, &msg, armour)
+        }
     }
 }
 
@@ -239,4 +560,40 @@ pub struct Record {
     #[serde(flatten)]
     pub signed: Signed,
     pub hash: String,
+}
+
+// An invite's code, exactly as `commonty account invite` makes it
+// (commonty-accounts' codes::invite_code): 128 random bits and a check byte
+// in Crockford base32, upper case, in groups of five; and the invite key it
+// gives. Anything else is refused, so an invite email carries nothing else.
+const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub const INVITE_KEY_DOMAIN: &[u8] = b"commonty-invite-key/v1\0";
+
+pub fn invite_code_key(code: &str) -> Option<Key> {
+    let groups: Vec<&str> = code.split('-').collect();
+    let lens: Vec<usize> = groups.iter().map(|g| g.len()).collect();
+    if lens != [5, 5, 5, 5, 5, 3] {
+        return None;
+    }
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    let mut bytes = Vec::with_capacity(17);
+    for c in groups.concat().bytes() {
+        let v = CROCKFORD.iter().position(|&a| a == c)? as u32;
+        acc = (acc << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    if bytes.len() != 17 || Sha256::digest(&bytes[..16])[0] != bytes[16] {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(INVITE_KEY_DOMAIN);
+    h.update(&bytes[..16]);
+    let seed: [u8; 32] = h.finalize().into();
+    Some(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes())
 }

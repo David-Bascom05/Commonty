@@ -9,6 +9,8 @@ const allowed = new Set([
   "lock",
   "activity",
   "sign_in",
+  "manage",
+  "mail",
   "set_setting",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {

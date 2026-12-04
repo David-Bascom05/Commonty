@@ -1,0 +1,32 @@
+[package]
+name = "commonty-accounts"
+description = "Signing in and talking to the users Worker: the log checked, holds, sign-up, ways in, passwords"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts-core = { path = "../core" }
+commonty-accounts-worker = { path = "../worker" }
+ed25519-dalek = "2"
+sha2 = "0.10"
+hkdf = "0.12"
+hex = "0.4"
+base64 = "0.22"
+getrandom = "0.2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+zxcvbn = "3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+# the users Worker and the mail Worker together (tests/mail.rs)
+commonty-mail = { path = "../../mail/seal" }
+commonty-mail-box = { path = "../../mail/box" }
+commonty-storage = { path = "../../storage/store" }
+

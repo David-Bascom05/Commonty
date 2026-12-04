@@ -6,12 +6,14 @@ members = [
     "core/storage/net",
     "core/accounts/core",
     "core/accounts/worker",
+    "core/accounts/client",
     "core/mail/core",
     "core/mail/seal",
     "core/mail/box",
     "core/cli",
     "app/core",
     "app/keystore",
+    "app/authn",
     "app/tauri",
 ]
 # the proofs' toy crates, each its own workspace

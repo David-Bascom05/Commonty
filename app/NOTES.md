@@ -106,3 +106,69 @@ fails at once meanwhile, so away boxes cost one connect timeout (3 s) per
 sync together, not one per box and call; a new network tries them all again
 (`core::sync`, `net::Reach`). The window's commands wait while a sync runs.
 Not done: showing a box that is away.
+
+## Signing in
+
+- The window's `sign_in` takes the steps (hold, create, confirm the recovery
+  key, join, poll, recovery key, security key, passkey, password) and returns
+  what to show (`commands::Step`); `manage` approves a new device, revokes a
+  device or way, adds a security key or passkey, sets the password, and on
+  the fleet owner's first device makes the code `commonty account
+  create-owner --device` takes. Revokes and changes to the ways in ask
+  again: the key store's own check runs again (`HeldKey::load`).
+- The page reads every secret field (PINs, the password, the recovery key)
+  through `take()`, which empties it as it reads, straight into the call
+  (checked by `core/tests/config.rs`). The recovery key is the one secret
+  sent to the window, once, to be written down; then two groups of it are
+  typed back.
+- The users service's address and the owner's key are fleet.json's
+  `usersUrl` and `usersOwner`, built in; a build without `usersOwner` cannot
+  sign in. The account this device belongs to is `account.json` in the app's
+  data folder (public: the username and the account key).
+- A new device asks through the users Worker's mailbox, not a box: its join
+  request, its co-signature as a way in, and the approval with the boxes
+  sealed to it (storage's `request_join_in`, `approve_in`, `finish_join_in`).
+  A device waiting for approval asks every 3 seconds; with a key store that
+  wants the PIN it asks when the person presses again with the PIN.
+- A security key, a passkey and a password are key pairs made from what
+  they give back (`commonty-accounts::ways`); each is a member of the storage
+  account (never synced, so cleanup never waits for it) and a way at the
+  users service. Signing in with one on a new device adds the device with a
+  link that way signs (storage's `join_with_way`). The boxes come from the
+  storage Worker, else none (tests give them).
+- The owner's device set up before accounts finds its account at the first
+  unlock after `create-owner` (its storage key is the account's).
+- Each unlock checks the device is still a way of the account at the users
+  service (a revoke there locks it) and records a sign-in at most once a day.
+
+## The inbox
+
+- `mail` lists (taking in what the boxes keep first), opens, marks, labels,
+  sends member mail and makes and switches aliases. The window gets only
+  what it shows: summaries, the message's text, Reply's tooltip.
+- Taken in: each `mail/<id>.<length>` in this account's space on each box,
+  opened with the generation it names; the message kept as `mail/<id>.eml`
+  and its entry in `mail/index.json` (the account's own sealed files,
+  synced); then the box's copy deleted. Those files are left out of the home
+  screen's list.
+- Spam: `mail/filter.json`, naive Bayes trained only by the member's marks
+  (`core/src/spam.rs`); filtered mail is marked spam with the label
+  `filtered`, which a mark of the member's replaces. Member mail is never
+  filtered. Two devices' training is merged by keeping the larger counts.
+- Search: the summaries, then each message's text, on the device.
+- Member mail: the recipient's account from this device's own checked users
+  log, and its mail key as one of its devices signed it (checked against
+  that log; never older than one seen before, kept in
+  `mail-keys-seen.json`); the mail Worker's `lookup` only routes, and a send
+  stops if it routes a username elsewhere or holds another key. To an alias,
+  whose owner only the mail service knows, the person confirms the username
+  it reaches before anything is sealed. Sealed here (`seal_for_member`),
+  handed to `/mail/deliver`. Not kept on the sender's devices yet. Cost: the
+  sender cannot see the recipient's storage chain, so the generation is the
+  one the recipient's device signed, not checked against their boxes.
+- A message taken in is kept as `mail/<id>.<hash>.eml`; an id already in the
+  index is dropped unread from the box, so nothing replaces a message taken in.
+- The account's mail key is published to the users Worker at each unlock and
+  after a revoke (the generation moved); the names table carries it.
+- fleet.json's `mailUrl` and `mailWorkerKey` are built in; without them the
+  inbox says the mail service is unknown.

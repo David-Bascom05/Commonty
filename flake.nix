@@ -53,11 +53,11 @@
         commonty = nixpkgs.legacyPackages.${system}.callPackage ./core/cli/package.nix { };
         # the storage layer and its demo command (docs/design/storage.md)
         storage = nixpkgs.legacyPackages.${system}.callPackage ./core/storage/package.nix { };
-        # accounts: the core rules and the names Worker, natively built (docs/design/accounts.md)
+        # accounts: the core rules, the users Worker and the client, natively built (docs/design/accounts.md)
         accounts = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/package.nix { };
         # mail: the rules, the sealed format, the box's fetcher (docs/design/email.md)
         mail = nixpkgs.legacyPackages.${system}.callPackage ./core/mail/package.nix { };
-        # the names Worker as Cloudflare runs it: wasm and its JavaScript shim
+        # the users Worker as Cloudflare runs it: wasm and its JavaScript shim
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub
         commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };

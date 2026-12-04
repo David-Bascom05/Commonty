@@ -1,11 +1,17 @@
-//! The names Worker (docs/design/accounts.md, Names): one Durable Object holds
-//! the names log and applies `commonty-accounts-core` to each signed request,
+//! The users Worker (docs/design/accounts.md, Names and Signing in), at
+//! users.commonty.org: one Durable Object holds
+//! the log of names and ways in and applies `commonty-accounts-core` to each signed request,
 //! one at a time. `service` is the whole logic and runs anywhere; `glue` is
 //! the Cloudflare part, built only for wasm32.
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local;
+pub mod mailside;
+pub mod password;
 pub mod service;
+pub mod sshsig;
 pub mod wire;
 
 #[cfg(target_arch = "wasm32")]

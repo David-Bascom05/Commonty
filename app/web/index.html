@@ -15,13 +15,63 @@
 
   <main>
     <section id="join" hidden>
-      <h2>Sign in or join with an invite</h2>
-      <form id="approve">
-        <label for="code">Code from a device already signed in, or from your invite</label>
-        <input id="code" autocomplete="off" spellcheck="false" required>
-        <button>Continue</button>
-      </form>
-      <div id="ways"></div>
+      <div class="split">
+        <div class="pane">
+          <h2>Join with an invite</h2>
+          <form id="hold">
+            <label for="invite">Invite code</label>
+            <input id="invite" autocomplete="off" spellcheck="false" required>
+            <label for="new-name">Username</label>
+            <input id="new-name" autocomplete="off" spellcheck="false" required>
+            <button>Hold this name</button>
+          </form>
+          <div id="create-step" hidden>
+            <p id="held"></p>
+            <form id="create">
+              <label for="create-pin" class="needs-pin">Device PIN</label>
+              <input id="create-pin" class="needs-pin" type="password" inputmode="numeric" autocomplete="off">
+              <button>Create the account</button>
+            </form>
+          </div>
+          <div id="recovery-step" hidden>
+            <h2>Your recovery key</h2>
+            <pre id="recovery-key"></pre>
+            <p>Write it down and keep it apart from your devices. With your devices gone, it is the only way back in; nobody can reset it.</p>
+            <form id="confirm"><div id="confirm-groups"></div><button>Done</button></form>
+          </div>
+        </div>
+        <div class="pane">
+          <h2>Sign in on this device</h2>
+          <form id="signin">
+            <label for="name">Username</label>
+            <input id="name" autocomplete="username" spellcheck="false" required>
+            <label for="signin-pin" class="needs-pin">Device PIN</label>
+            <input id="signin-pin" class="needs-pin" type="password" inputmode="numeric" autocomplete="off">
+            <button data-way="join">Approve from a device already in</button>
+          </form>
+          <div id="ways"></div>
+          <form id="password-form" hidden>
+            <label for="password">Password</label>
+            <input id="password" type="password" autocomplete="current-password">
+            <button>Sign in</button>
+          </form>
+          <form id="recovery-form" hidden>
+            <label for="recovery">Recovery key</label>
+            <input id="recovery" autocomplete="off" spellcheck="false">
+            <button>Sign in</button>
+          </form>
+          <form id="key-pin-form" hidden>
+            <label for="key-pin">Security key PIN</label>
+            <input id="key-pin" type="password" autocomplete="off">
+            <button>Sign in</button>
+          </form>
+          <div id="joining" hidden>
+            <p>On a device already signed in, open the account and approve this one: scan the code, or type it.</p>
+            <canvas id="qr" width="220" height="220"></canvas>
+            <pre id="join-code"></pre>
+          </div>
+        </div>
+      </div>
       <p class="error" id="join-error"></p>
     </section>
 
@@ -50,11 +100,86 @@
       </div>
     </section>
 
+    <section id="inbox" hidden>
+      <div class="bar">
+        <h2>Mail</h2>
+        <select id="mail-view">
+          <option value="all">Inbox</option>
+          <option value="unread">Unread</option>
+          <option value="members">From members</option>
+          <option value="spam">Spam</option>
+        </select>
+        <select id="mail-to"><option value="">Every address</option></select>
+        <input id="mail-label" placeholder="Label" autocomplete="off" spellcheck="false">
+        <input id="mail-search" type="search" placeholder="Search" autocomplete="off">
+        <button type="button" id="mail-compose">Write</button>
+        <button type="button" id="mail-aliases-open">Aliases</button>
+      </div>
+      <div class="split">
+        <div class="pane"><ul id="mail-list"></ul><p id="mail-empty" hidden>No mail.</p></div>
+        <div class="pane" id="mail-read">
+          <h2 id="mail-subject"></h2>
+          <p id="mail-from"></p>
+          <div class="bar">
+            <button type="button" id="mail-reply" hidden>Reply</button>
+            <button type="button" id="mail-spam" hidden>Spam</button>
+            <button type="button" id="mail-not-spam" hidden>Not spam</button>
+            <input id="mail-add-label" placeholder="Add a label" autocomplete="off" hidden>
+          </div>
+          <pre id="mail-text"></pre>
+          <form id="mail-write" hidden>
+            <label for="mail-to-addr">To (a member)</label>
+            <input id="mail-to-addr" autocomplete="off" spellcheck="false" required>
+            <label for="mail-subj">Subject</label>
+            <input id="mail-subj" autocomplete="off">
+            <textarea id="mail-body" rows="10"></textarea>
+            <button>Send</button>
+          </form>
+          <div id="mail-aliases" hidden>
+            <h2>Aliases</h2>
+            <ul id="alias-list"></ul>
+            <form id="alias-make">
+              <label for="alias-name">New alias (with a dot, as shop.x7f2)</label>
+              <input id="alias-name" autocomplete="off" spellcheck="false" required>
+              <button>Make it</button>
+            </form>
+          </div>
+          <p class="error" id="mail-error"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="account" hidden>
+      <h2 id="account-name"></h2>
+      <p class="warn" id="reminder" hidden>Only one device and the recovery key can open this account. Add a second device or a security key.</p>
+      <ul id="way-list"></ul>
+      <form id="approve">
+        <label for="approve-code">A new device's code</label>
+        <input id="approve-code" autocomplete="off" spellcheck="false" required>
+        <button>Approve</button>
+      </form>
+      <p id="approved"></p>
+      <form id="again-form">
+        <label for="again" class="needs-pin">Device PIN, asked again for the changes below</label>
+        <input id="again" class="needs-pin" type="password" inputmode="numeric" autocomplete="off">
+        <label for="manage-key-pin">Security key PIN</label>
+        <input id="manage-key-pin" type="password" autocomplete="off">
+        <button type="button" id="add-key">Add a security key</button>
+        <button type="button" id="add-passkey" hidden>Add a passkey</button>
+        <label for="new-password">Password (optional, 12 characters or more)</label>
+        <input id="new-password" type="password" autocomplete="new-password">
+        <button type="button" id="set-password">Set the password</button>
+      </form>
+      <p class="error" id="account-error"></p>
+    </section>
+
     <section id="settings" hidden>
       <h2>This device</h2>
       <label><input type="checkbox" id="background"> Keep running in the tray</label>
       <label><input type="checkbox" id="autostart"> Start with the computer</label>
       <label>Lock after <input type="number" id="idle" min="1" max="1440"> minutes idle</label>
+      <button type="button" id="owner-code-button" hidden>Code for the fleet owner's account</button>
+      <pre id="owner-code"></pre>
       <p class="quiet" id="about"></p>
       <p class="error" id="settings-error"></p>
     </section>

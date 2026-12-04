@@ -95,7 +95,9 @@ Not done:
 ## Accounts (branch accounts, nothing deployed)
 
 Design in [../design/accounts.md](../design/accounts.md). Built: the pure rules
-(`core/accounts/core`) and the names Worker (`core/accounts/worker`); no sign-in yet.
+(`core/accounts/core`), the users Worker (`core/accounts/worker`, for
+`users.commonty.org`), the client (`core/accounts/client`), `commonty account`,
+and signing in in the app (branch signin); not deployed.
 
 Proved in Lean, only Lean's three standard axioms (`proofs/model/README.md`,
 Accounts; `proofs/code/README.md`):

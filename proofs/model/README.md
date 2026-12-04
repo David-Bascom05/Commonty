@@ -412,8 +412,8 @@ Smaller notes:
 ## Accounts (`Accounts/`, docs/design/accounts.md "What is proved")
 
 Same project, library `Accounts`; `Axioms.lean` lists its theorems too (all on `propext`,
-`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 7 and 8 are modelled here; 4 to 6 wait
-on sign-in and storage keys. The model follows `core/accounts/core` rule for rule; the Aeneas
+`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 7 and 8 are modelled here, and the
+sign-in parts of 3 and 5 (holds, ways in, revokes, password guesses, below); 4 and 6 are not. The model follows `core/accounts/core` rule for rule; the Aeneas
 proofs in `proofs/code/accounts-lean` are about the Rust itself.
 
 Adversary, in every theorem below: any party submits any message, replays any old one, and
@@ -460,6 +460,35 @@ every message carrying an honest key was signed by it.
 - Succession (`Accounts/Succession.lean`): `successor_spec`, `successor_eq_iff` (the computed
   successor is exactly the rule's), `successor_unique` (deterministic), `successor_not_guest`,
   `successor_active`, `successor_prefers_admin`.
+
+- Name holds at sign-up (`Accounts/Holds.lean`): the Worker's state is the names log, its holds
+  and its clock; events are holds, log messages and time, in any order.
+  `held_never_taken`: while invite `i`'s hold on a name is live, no claim or rename of it signed
+  by another key changes the log; `held_never_held_by_other`: nor can another invite hold it.
+  `hold_stays`: a live hold stays until it ends or its own invite moves or claims.
+  `one_hold_each`: in every reachable state at most one live hold per name and per invite.
+  `hold_short`, `hold_ends`: every hold ends exactly 30 minutes after it was placed and is not
+  live after. `hold_again_no_extension`: holding the same name again keeps the hold unchanged.
+  `holds_not_logged`: a hold never writes the log. The model checks holds on renames as well as
+  claims (the Worker must too).
+- Ways in (`Accounts/SignIn.lean`; item 3 and the Worker half of item 5): the names log is
+  abstracted to the keys it names and its accounts. `speaks_for_one_reachable`: every key speaks
+  for at most one account. `removed_never_speaks`, `revoked_entries_refused`: a revoked way never
+  speaks for its account again, so nothing it signs is taken in. `invite_key_silent_forever`:
+  once registered with a root other than its own key, the account's key (the emailed invite's)
+  never speaks for it. `revoke_succeeds`: a revoke of a listed way by the root or another listed
+  way, with a fresh sequence number, is always taken, whatever the account's size.
+  `added_keys_proven`: a key becomes a way only through a step it co-signed (`proven`, the
+  unforgeability hypothesis), and only if no account uses it and the names log does not name
+  it. `only_own_ways_change`: an account's ways change only through its own key (registering)
+  or its root or a listed way.
+- Password guesses (`Accounts/Guess.lean`): `no_guess_while_locked`; `lock_after_free` (every
+  guess from the fifth locks for at least an hour); `at_most_free_per_hour` (any 6 guesses taken
+  span at least an hour, however the attempts are timed).
+
+Not proved for sign-in: item 4 (no admin, box, Worker or Cloudflare reaches an account's files
+without one of its ways in) rests on key wrapping and is not modelled; item 6 is not modelled.
+That a revoked device's cached keys open nothing written later is storage's Revoke proof.
 
 Not modelled: the epoch counter's overflow (`org::act` refuses with `Exhausted`), and that
 an organisation always keeps an owner (tested in `core/accounts/core/tests/org.rs`).

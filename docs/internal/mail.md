@@ -90,13 +90,30 @@ JSON string with `op`, `at` (seconds, within 2 minutes) and a `nonce`; `sig`
 is Ed25519 over `"commonty mail worker v1\n" + message`. Each key's requests
 only move forward in time (replays refused).
 
-The users Worker:
+The users Worker (`core/accounts/worker`, `mailside.rs`) reaches the mail
+Worker through its `MAIL` service binding. It keeps what is to be asked in
+its outbox and asks after each request and at its alarm: the table again
+whenever a name, a way in or a mail key changed; `verify` for every new
+outside address (an invite's, a new account's, a changed one); an invite once
+its address is confirmed (409 until then: asked again every 10 minutes, given
+up after 14 days); `device` for each new way in, to the address on file
+before it; `address-changed` to the old address. Accounts publish their mail
+key to the users Worker (`POST /v1/mail-key`, signed by one of their devices
+or the root, its sequence one up, its generation the same or the next; the
+app does it at unlock; a key goes when the device that published it is
+removed); the table carries it. Invite codes are checked to be the code of
+the invite they come with before they go into a link. The seeds of NAMES_KEY and
+USERS_KEY are the users Worker's secrets NAMES_SEED and USERS_SEED.
+`core/accounts/client/tests/mail.rs` runs both Workers under their local
+harnesses (`serve.mjs` with `FAKE_CF=1`, Cloudflare's address list in memory).
 
 - `POST /directory/publish` `{table, sig}`: the names table, `sig` by
   `NAMES_KEY` over `"commonty mail names v1\n" + table`, where `table` is
   `{"seq": n, "accounts": [{"account": hex, "names": [current, old...],
   "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null}]}`.
-  Taken only when `seq` grows and every name held before is still held by the
+  Not newer than the table held: 409 (the users Worker publishes again with a
+  later `seq`). A name refused or moved: 422, which the users Worker never
+  skips (it asks again every 10 minutes). Taken only when `seq` grows and every name held before is still held by the
   same account. `mail.key` is `commonty_mail::keys::mail_public` of the
   account's current generation; an account without one receives nothing yet.
   Publish again whenever a device is added or removed, or the generation moves.
@@ -107,6 +124,8 @@ The users Worker:
   - `{op: "invite", email, by, link}`: `by` the inviter's username, `link`
     under `LINK_ORIGIN`. Sent only to a confirmed address.
   - `{op: "device", email, username, device, when}`: a new device was added.
+  - `{op: "address-changed", email, username, when}`: to the address the
+    account's was changed from.
   - Anything else is refused.
 
 A member's devices (any device the table lists for `account`):

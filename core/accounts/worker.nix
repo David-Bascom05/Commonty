@@ -1,4 +1,4 @@
-# The names Worker as Cloudflare runs it. crate2nix builds natively only, so
+# The users Worker as Cloudflare runs it. crate2nix builds natively only, so
 # this one build goes through cargo with the locked crates vendored from the
 # root Cargo.lock (nothing fetched at build time), and worker-build makes the
 # wasm and its JavaScript shim. Tests stay in package.nix.

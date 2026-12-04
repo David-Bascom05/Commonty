@@ -14,8 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::devkey::HeldKey;
 use commonty_app_core::sync::sync_due;
+use crate::account::Pending;
 use crate::net::Net;
-use crate::signin::{self, SignIn};
+use crate::signin::{Config, Users};
+use commonty_accounts_worker::service::State;
+use commonty_app_authn::Authenticator;
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -24,21 +27,27 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-struct Inner {
-    lock: Lock,
-    client: Option<Client>,
+pub(crate) struct Inner {
+    pub(crate) lock: Lock,
+    pub(crate) client: Option<Client>,
     settings: Settings,
     // when the client last synced, and the network it was on then
-    synced: u64,
+    pub(crate) synced: u64,
     network: Option<String>,
 }
 
 pub struct Device {
-    dir: PathBuf,
-    store: Box<dyn KeyStore>,
-    sign_in: Box<dyn SignIn>,
-    net: Net,
+    pub(crate) dir: PathBuf,
+    pub(crate) store: Box<dyn KeyStore>,
+    pub(crate) net: Net,
     inner: Mutex<Inner>,
+    pub(crate) cfg: Config,
+    pub(crate) users: Mutex<Option<Arc<Users>>>,
+    pub(crate) pending: Mutex<Pending>,
+    // the users log as last checked
+    pub(crate) seen: Mutex<Option<State>>,
+    pub(crate) security: Option<Box<dyn Authenticator>>,
+    pub(crate) passkey: Option<Box<dyn Authenticator>>,
 }
 
 impl Inner {
@@ -56,6 +65,22 @@ impl Device {
     }
 
     pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device {
+        Device::with_parts(
+            dir,
+            store,
+            Config::from_fleet(),
+            commonty_app_authn::security_key(),
+            commonty_app_authn::native_passkey(),
+        )
+    }
+
+    pub fn with_parts(
+        dir: &Path,
+        store: Box<dyn KeyStore>,
+        cfg: Config,
+        security: Option<Box<dyn Authenticator>>,
+        passkey: Option<Box<dyn Authenticator>>,
+    ) -> Device {
         move_storage(dir);
         let settings = fs::read(dir.join("settings.json"))
             .map(|b| Settings::parse(&b))
@@ -63,7 +88,6 @@ impl Device {
         Device {
             dir: dir.to_path_buf(),
             store,
-            sign_in: Box::new(signin::NotYet),
             net: Net::default(),
             inner: Mutex::new(Inner {
                 lock: Lock::new(settings.idle_minutes),
@@ -72,21 +96,27 @@ impl Device {
                 synced: 0,
                 network: None,
             }),
+            cfg,
+            users: Mutex::new(None),
+            pending: Mutex::new(Pending::None),
+            seen: Mutex::new(None),
+            security,
+            passkey,
         }
     }
 
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+    pub(crate) fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         // a panic elsewhere leaves the state as it was; keep going
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn storage_dir(&self) -> PathBuf {
+    pub(crate) fn storage_dir(&self) -> PathBuf {
         self.dir.join(STORAGE)
     }
 
-    /// This device belongs to an account. TODO(sign-in): set by approval
-    /// from a device already in; until then a storage client set up here
-    /// (an account, or a master-key file from before per-device keys)
+    /// This device belongs to an account: signed up, approved, or set up
+    /// before sign-in by the storage command (an account, or a master-key
+    /// file from before per-device keys)
     pub fn set_up(&self) -> bool {
         let d = self.storage_dir();
         d.join("account").exists() || d.join("key").exists()
@@ -97,17 +127,25 @@ impl Device {
     }
 
     pub fn status(&self) -> Status {
-        let mut inner = self.inner();
-        let why = inner.lock.tick(now());
-        inner.locked(why);
+        let (unlocked, settings) = {
+            let mut inner = self.inner();
+            let why = inner.lock.tick(now());
+            inner.locked(why);
+            (inner.lock.is_unlocked(), inner.settings.clone())
+        };
+        let (holding, joining, confirm_recovery) = self.pending_view();
         Status {
             set_up: self.set_up(),
-            unlocked: inner.lock.is_unlocked(),
+            unlocked,
             needs_pin: self.store.needs_pin(),
             key_store: self.store.kind().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            sign_in: self.sign_in.ways(),
-            settings: inner.settings.clone(),
+            sign_in: self.ways(),
+            settings,
+            account: if unlocked { self.account_view() } else { None },
+            holding,
+            joining,
+            confirm_recovery,
         }
     }
 
@@ -130,6 +168,8 @@ impl Device {
         }
         let network = crate::net::network_now();
         self.sync_client(&mut client)?;
+        self.check_standing(client.device_key().as_ref())?;
+        self.publish_mail_key(&client);
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -138,6 +178,11 @@ impl Device {
         inner.client = Some(client);
         inner.synced = now();
         inner.network = network;
+        drop(inner);
+        // the owner's device from before accounts finds its account
+        if let Err(e) = crate::account::bind_owner(self) {
+            eprintln!("the owner's account: {e}");
+        }
         Ok(())
     }
 
@@ -227,7 +272,7 @@ impl Device {
         why.is_some()
     }
 
-    fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
         inner.locked(why);
@@ -241,6 +286,8 @@ impl Device {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
+                // the inbox's own files show in the inbox
+                .filter(|l| !l.name.starts_with("mail/"))
                 .map(|l| Thing {
                     name: l.name,
                     size: l.size,
@@ -276,10 +323,6 @@ impl Device {
         inbox::save_locked(&self.storage_dir(), path, bytes, now())
             .map(|_| ())
             .map_err(|e| e.to_string())
-    }
-
-    pub fn sign_in(&self, way: &commands::SignIn) -> Result<(), String> {
-        signin::run(self.sign_in.as_ref(), way)
     }
 
     pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String> {
