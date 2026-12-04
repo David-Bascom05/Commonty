@@ -18,6 +18,10 @@ pub const COMMANDS: &[&str] = &[
     "manage",
     "mail",
     "set_setting",
+    "my_boxes",
+    "rename_box",
+    "remove_box",
+    "storage_usage",
 ];
 
 /// The permission that lets the window call a command
@@ -115,6 +119,30 @@ pub struct View {
     pub size: u64,
     /// the text, when it is text
     pub text: Option<String>,
+}
+
+/// One of the member's own boxes, for Settings, Hardware
+/// (docs/design/accounts.md, Privacy: "this box is mine")
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxView {
+    /// the box's name in the fleet: what `rename_box` and `remove_box` take
+    pub id: String,
+    /// the member's own name for it
+    pub name: String,
+    /// seconds since 1970
+    pub added: u64,
+    /// answering this device now
+    pub up: bool,
+}
+
+/// The account's storage, as one "X of Y" (docs/design/accounts.md, Storage
+/// limits): every piece stored counts, spares included
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub used: u64,
+    pub limit: u64,
 }
 
 /// Larger things are not sent whole to the window
@@ -286,7 +314,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 10);
+        assert_eq!(COMMANDS.len(), 14);
     }
 
     #[test]

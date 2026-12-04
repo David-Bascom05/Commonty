@@ -183,7 +183,7 @@ enum BoxCommand {
     },
 }
 
-fn default_dir() -> PathBuf {
+pub fn default_dir() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -235,6 +235,25 @@ fn join_box(
             .unwrap_or_default(),
     );
     Ok((place, store, path))
+}
+
+// The device's client, with every box in its catalog the opener reaches
+pub fn open_connected(dir: &Path, open: &Opener) -> Result<Client, Error> {
+    let mut c = Client::open(dir).map_err(|e| match e {
+        Error::Io(ref io) if io.kind() == io::ErrorKind::NotFound => Error::Refused(format!(
+            "{} is not set up: run `commonty-storage init` first",
+            dir.display()
+        )),
+        e => e,
+    })?;
+    for b in c.cat.boxes.clone() {
+        if let Some(Ok((place, store))) = open(&b.path, c.access(), None) {
+            if place == b.place {
+                c.attach(place, &b.region, &b.home, &b.name, store);
+            }
+        }
+    }
+    Ok(c)
 }
 
 pub fn run(
@@ -321,20 +340,7 @@ pub fn run(
         }
         return Ok(());
     }
-    let mut c = Client::open(&dir).map_err(|e| match e {
-        Error::Io(ref io) if io.kind() == io::ErrorKind::NotFound => Error::Refused(format!(
-            "{} is not set up: run `commonty-storage init` first",
-            dir.display()
-        )),
-        e => e,
-    })?;
-    for b in c.cat.boxes.clone() {
-        if let Some(Ok((place, store))) = open(&b.path, c.access(), None) {
-            if place == b.place {
-                c.attach(place, &b.region, &b.home, &b.name, store);
-            }
-        }
-    }
+    let mut c = open_connected(&dir, open)?;
     if let Some(r) = ranker {
         c.ranker = r;
     }

@@ -246,7 +246,10 @@ in
     laptop = {
       imports = [ (address "10.1.0.20" 1) ];
       virtualisation.memorySize = 1024;
-      environment.systemPackages = [ package ];
+      environment.systemPackages = [
+        package
+        pkgs.curl
+      ];
     };
   };
   passthru.scriptEnv = {

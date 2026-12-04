@@ -1,0 +1,553 @@
+// "This box is mine": removing a box from the account drains this owner's
+// pieces off it (docs/design/storage.md, Removing a box), losing nothing.
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::{finish_join, request_join, Client, Drain};
+use commonty_storage::keys::{Key, Keys};
+use commonty_storage::mine::{
+    self, add_box, my_boxes, remove_box, rename_box, settle, MyBox, Slots, SEALED_LEN,
+};
+use ed25519_dalek::SigningKey;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::Mutex;
+use tempfile::TempDir;
+
+struct World {
+    dir: TempDir,
+    c: Client,
+    boxes: Vec<Arc<MemStore>>,
+    master: [u8; 32],
+}
+
+fn data(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn attach(c: &mut Client, boxes: &[Arc<MemStore>]) {
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(
+            100 + i as u64,
+            &format!("region{}", i % 3),
+            &format!("home{i}"),
+            &format!("box{i}"),
+            b.clone(),
+        );
+    }
+}
+
+fn world(n: usize) -> World {
+    let dir = TempDir::new().unwrap();
+    let (mut c, rk) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    let master = *Keys::from_recovery(&rk).unwrap().master();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    attach(&mut c, &boxes);
+    World {
+        dir,
+        c,
+        boxes,
+        master,
+    }
+}
+
+// a device with nothing cached: every byte it reads comes from the boxes
+fn fresh(w: &mut World) -> (TempDir, Client) {
+    w.c.sync().unwrap();
+    let dir = TempDir::new().unwrap();
+    let mut c = Client::create(
+        &dir.path().join("dev"),
+        "reader",
+        Keys::from_master(w.master),
+    )
+    .unwrap();
+    c.clock = w.c.clock;
+    attach(&mut c, &w.boxes);
+    c.sync().unwrap();
+    (dir, c)
+}
+
+fn files() -> Vec<(String, Vec<u8>)> {
+    (0..6)
+        .map(|i| (format!("f{i}"), data(300_000 + i * 700_000, 40 + i as u64)))
+        .collect()
+}
+
+fn pieces(b: &MemStore) -> usize {
+    b.list("pieces/").unwrap().len()
+}
+
+fn reads_all(w: &mut World, fs: &[(String, Vec<u8>)]) {
+    let (_d, r) = fresh(w);
+    for (name, f) in fs {
+        assert_eq!(&r.get(name).unwrap(), f, "{name}");
+    }
+}
+
+#[test]
+fn removing_a_box_moves_its_pieces_and_keeps_the_ratio() {
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let place = 100 + x as u64;
+    let held = pieces(&w.boxes[x]) as u64;
+    assert!(held > 0);
+    let used = w.c.stored_bytes();
+
+    w.c.set_drained(BTreeSet::from([place])).unwrap();
+    let d = w.c.drain(place).unwrap();
+    assert_eq!(
+        d,
+        Drain {
+            moved: held,
+            waiting: 0,
+            no_room: 0
+        }
+    );
+    // nothing of this owner is left on it, records included
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    assert!(w.boxes[x].list("stripes/").unwrap().is_empty());
+    assert!(w.boxes[x].list("keep/").unwrap().is_empty());
+    assert_eq!(w.c.held_at(place), 0);
+    // the same pieces, elsewhere: usage is what it was
+    assert_eq!(w.c.stored_bytes(), used);
+    // every stripe still has all its pieces, each on a box of its own
+    for b in w.c.cat.bundles.values() {
+        let st = b.stripe.as_ref().unwrap();
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        let indices: BTreeSet<u64> = st.holders.iter().map(|h| h.piece).collect();
+        assert_eq!(places.len(), st.n() as usize);
+        assert_eq!(indices.len(), st.n() as usize);
+        assert!(!places.contains(&place));
+    }
+    reads_all(&mut w, &fs);
+    // the spare still counts: any one other box lost, everything reads
+    for other in (0..5).filter(|i| *i != x) {
+        w.boxes[other].offline.store(true, Ordering::SeqCst);
+        reads_all(&mut w, &fs);
+        w.boxes[other].offline.store(false, Ordering::SeqCst);
+    }
+    // repair puts nothing back, and a new file goes elsewhere
+    w.c.repair(false).unwrap();
+    w.c.put("later", &data(900_000, 99)).unwrap();
+    w.c.flush().unwrap();
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    // a second run has nothing to do
+    assert_eq!(w.c.drain(place).unwrap(), Drain::default());
+    // and placement leaves it out after the device opens again
+    let dir = w.dir.path().join("dev");
+    let mut again = Client::open(&dir).unwrap();
+    assert!(again.drained.contains(&place));
+    again.clock = w.c.clock;
+    attach(&mut again, &w.boxes);
+    again.put("after reopening", &data(800_000, 98)).unwrap();
+    again.flush().unwrap();
+    assert_eq!(pieces(&w.boxes[x]), 0);
+}
+
+#[test]
+fn with_nowhere_to_go_the_pieces_stay() {
+    // three boxes at 2+1: every other box already holds a piece of each stripe
+    let mut w = world(3);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let before: Vec<usize> = w.boxes.iter().map(|b| pieces(b)).collect();
+    w.c.set_drained(BTreeSet::from([100])).unwrap();
+    let d = w.c.drain(100).unwrap();
+    assert_eq!(d.moved, 0);
+    assert_eq!(d.no_room, before[0] as u64);
+    let after: Vec<usize> = w.boxes.iter().map(|b| pieces(b)).collect();
+    assert_eq!(before, after);
+    reads_all(&mut w, &fs);
+    // a fourth box comes: the next run moves them there
+    let more = Arc::new(MemStore::new(1 << 40));
+    w.boxes.push(more.clone());
+    w.c.attach(103, "region0", "home3", "box3", more.clone());
+    let d = w.c.drain(100).unwrap();
+    assert_eq!(d.moved, before[0] as u64);
+    assert_eq!(pieces(&w.boxes[0]), 0);
+    assert_eq!(pieces(&more), before[0]);
+    reads_all(&mut w, &fs);
+}
+
+#[test]
+fn a_box_away_or_a_bad_copy_loses_nothing() {
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let place = 100 + x as u64;
+    let held = pieces(&w.boxes[x]) as u64;
+    w.c.set_drained(BTreeSet::from([place])).unwrap();
+
+    // away: nothing moves, nothing goes
+    w.boxes[x].offline.store(true, Ordering::SeqCst);
+    let d = w.c.drain(place).unwrap();
+    assert_eq!((d.moved, d.waiting), (0, held));
+    w.boxes[x].offline.store(false, Ordering::SeqCst);
+    assert_eq!(pieces(&w.boxes[x]) as u64, held);
+
+    // a changed copy is not copied, and stays until it can be rebuilt
+    let names = w.boxes[x].list("pieces/").unwrap();
+    assert!(w.boxes[x].tamper(&names[0], 200));
+    let d = w.c.drain(place).unwrap();
+    assert_eq!(d.moved, held - 1);
+    assert_eq!(d.waiting, 1);
+    assert_eq!(pieces(&w.boxes[x]), 1);
+    reads_all(&mut w, &fs);
+    // the box's own check throws it away and repair rebuilds it elsewhere
+    w.c.repair(false).unwrap();
+    w.c.drain(place).unwrap();
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    reads_all(&mut w, &fs);
+}
+
+#[test]
+fn usage_counts_every_piece_spares_included() {
+    let mut w = world(4);
+    w.c.put("f", &data(2_000_000, 7)).unwrap();
+    w.c.flush().unwrap();
+    let st =
+        w.c.cat
+            .bundles
+            .values()
+            .next()
+            .unwrap()
+            .stripe
+            .clone()
+            .unwrap();
+    assert_eq!(w.c.stored_bytes(), st.piece_len * 3);
+    let on_boxes: u64 = w.boxes.iter().map(|b| b.used()).sum();
+    assert!(w.c.stored_bytes() <= on_boxes);
+}
+
+// The storage Worker's slots, by its rules (workers/storage/worker.js,
+// minePut): a new slot signed by the key it names, a slot changed only by
+// the key it holds, one length only
+#[derive(Default)]
+struct Board {
+    rows: Mutex<BTreeMap<Key, (Key, Vec<u8>)>>,
+}
+
+impl Slots for Board {
+    fn list(&self) -> Result<Vec<(Key, Vec<u8>)>, String> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, (_, s))| (*id, s.clone()))
+            .collect())
+    }
+    fn put(
+        &self,
+        by: SigningKey,
+        id: &Key,
+        slot: &Key,
+        sealed: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let by = by.verifying_key().to_bytes();
+        let mut rows = self.rows.lock().unwrap();
+        let ok = match rows.get(id) {
+            Some((held, _)) => *held == by,
+            None => sealed.is_some() && by == *slot,
+        };
+        if !ok || sealed.is_some_and(|s| s.len() != SEALED_LEN) {
+            return Err("403".into());
+        }
+        match sealed {
+            Some(s) => rows.insert(*id, (*slot, s.to_vec())),
+            None => rows.remove(id),
+        };
+        Ok(())
+    }
+}
+
+fn my_boxes_only(c: &Client, board: &Board) -> Vec<MyBox> {
+    mine::list_boxes(c, board).unwrap()
+}
+
+fn names(boxes: &[MyBox]) -> Vec<(String, String)> {
+    boxes
+        .iter()
+        .map(|b| (b.id.clone(), b.name.clone()))
+        .collect()
+}
+
+#[test]
+fn a_member_sees_exactly_their_boxes_and_others_see_nothing_of_it() {
+    let board = Board::default();
+    let mut a = world(4);
+    let mut b = world(4);
+    // what B sees, as bytes: before A has any box
+    let seen = |b: &mut World| format!("{:?}", my_boxes(&mut b.c, &board).unwrap());
+    let before = seen(&mut b);
+    assert_eq!(
+        before,
+        format!("{:?}", (Vec::<MyBox>::new(), Drain::default()))
+    );
+
+    add_box(&a.c, &board, "box0", "attic").unwrap();
+    a.c.clock = Some(1_000_001);
+    add_box(&a.c, &board, "box1", "Garage, left shelf").unwrap();
+    assert!(
+        add_box(&a.c, &board, "box1", "again").is_err(),
+        "one record per box"
+    );
+    let (mine, _) = my_boxes(&mut a.c, &board).unwrap();
+    assert_eq!(
+        names(&mine),
+        vec![
+            ("box0".into(), "attic".into()),
+            ("box1".into(), "Garage, left shelf".into())
+        ]
+    );
+    assert_eq!(mine[0].place, Some(100));
+    // B sees the very same bytes whether A owns boxes or not
+    assert_eq!(seen(&mut b), before);
+
+    // B's own box: each sees exactly its own
+    add_box(&b.c, &board, "box2", "cupboard").unwrap();
+    assert_eq!(
+        names(&my_boxes(&mut b.c, &board).unwrap().0),
+        vec![("box2".into(), "cupboard".into())]
+    );
+    assert_eq!(my_boxes(&mut a.c, &board).unwrap().0.len(), 2);
+    // and A's second device, from the same account, sees A's
+    let dir = TempDir::new().unwrap();
+    let mut a2 = Client::create(
+        &dir.path().join("dev"),
+        "second",
+        Keys::from_master(a.master),
+    )
+    .unwrap();
+    a2.clock = a.c.clock;
+    attach(&mut a2, &a.boxes);
+    a.c.sync().unwrap();
+    a2.sync().unwrap();
+    assert_eq!(names(&my_boxes(&mut a2, &board).unwrap().0), names(&mine));
+
+    // what anyone sees at the Worker: one length, random ids, no name, no key
+    let listed = board.list().unwrap();
+    assert_eq!(listed.len(), 3);
+    let raw: Vec<u8> = listed
+        .iter()
+        .flat_map(|(id, s)| [id.as_slice(), s].concat())
+        .collect();
+    assert!(listed.iter().all(|(_, s)| s.len() == SEALED_LEN));
+    for needle in [
+        a.c.owner().to_vec(),
+        b.c.owner().to_vec(),
+        a.c.device_key().public().to_vec(),
+        b"box0".to_vec(),
+        b"attic".to_vec(),
+    ] {
+        assert!(!raw.windows(needle.len()).any(|w| w == needle.as_slice()));
+    }
+    // nothing ties two of A's slots together: their keys are unrelated
+    let rows = board.rows.lock().unwrap();
+    let slots: BTreeSet<Key> = rows.values().map(|(k, _)| *k).collect();
+    assert_eq!(slots.len(), 3);
+}
+
+#[test]
+fn renaming_replaces_the_record_and_nothing_else() {
+    let board = Board::default();
+    let mut a = world(3);
+    let mut b = world(3);
+    add_box(&a.c, &board, "box0", "attic").unwrap();
+    add_box(&b.c, &board, "box1", "cupboard").unwrap();
+    let ids: BTreeSet<Key> = board.list().unwrap().iter().map(|(id, _)| *id).collect();
+    let theirs = board.list().unwrap();
+    a.c.clock = Some(1_000_050);
+    let renamed = rename_box(&a.c, &board, "box0", "loft").unwrap();
+    assert_eq!((renamed.name.as_str(), renamed.added), ("loft", 1_000_000));
+    assert_eq!(
+        names(&my_boxes(&mut a.c, &board).unwrap().0),
+        vec![("box0".into(), "loft".into())]
+    );
+    // the same slots; A's sealed anew, B's untouched
+    let after = board.list().unwrap();
+    assert_eq!(
+        after.iter().map(|(id, _)| *id).collect::<BTreeSet<_>>(),
+        ids
+    );
+    let changed = after.iter().zip(&theirs).filter(|(x, y)| x != y).count();
+    assert_eq!(changed, 1);
+    assert_eq!(
+        names(&my_boxes(&mut b.c, &board).unwrap().0),
+        vec![("box1".into(), "cupboard".into())]
+    );
+    // a name too long, or a box not on the account, is refused
+    assert!(rename_box(&a.c, &board, "box0", &"x".repeat(65)).is_err());
+    assert!(rename_box(&a.c, &board, "box1", "mine now").is_err());
+    // B cannot change A's slot: it holds no key for it
+    let (id, _) = board
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _)| ids.contains(id))
+        .unwrap();
+    let forged = SigningKey::from_bytes(&[9; 32]);
+    let k = forged.verifying_key().to_bytes();
+    assert!(board.put(forged, &id, &k, None).is_err());
+}
+
+#[test]
+fn removing_drains_the_box_and_keeps_it_out() {
+    let board = Board::default();
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let id = format!("box{x}");
+    let held = pieces(&w.boxes[x]) as u64;
+    add_box(&w.c, &board, &id, "old one").unwrap();
+    add_box(&w.c, &board, if x == 0 { "box1" } else { "box0" }, "keeper").unwrap();
+    assert_eq!(board.list().unwrap().len(), 2);
+
+    remove_box(&mut w.c, &board, &id).unwrap();
+    // off the list at once; its pieces move at the next settle (each sync)
+    assert_eq!(my_boxes_only(&w.c, &board).len(), 1);
+    assert_eq!(pieces(&w.boxes[x]) as u64, held);
+    let d = settle(&mut w.c, &board).unwrap();
+    assert_eq!(
+        d,
+        Drain {
+            moved: held,
+            waiting: 0,
+            no_room: 0
+        }
+    );
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    // the record stays, marked removed: off the list, and out of placement
+    assert_eq!(board.list().unwrap().len(), 2);
+    let (left, _) = my_boxes(&mut w.c, &board).unwrap();
+    assert_eq!(
+        left.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+        vec!["keeper"]
+    );
+    reads_all(&mut w, &fs);
+    assert!(remove_box(&mut w.c, &board, &id).is_err());
+}
+
+#[test]
+fn removing_a_box_that_is_away_waits_and_loses_nothing() {
+    let board = Board::default();
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let id = format!("box{x}");
+    let held = pieces(&w.boxes[x]) as u64;
+    add_box(&w.c, &board, &id, "away").unwrap();
+    w.boxes[x].offline.store(true, Ordering::SeqCst);
+    remove_box(&mut w.c, &board, &id).unwrap();
+    let d = settle(&mut w.c, &board).unwrap();
+    assert_eq!((d.moved, d.waiting), (0, held));
+    // off the list at once, its record kept (sealed, as any)
+    assert!(my_boxes(&mut w.c, &board).unwrap().0.is_empty());
+    assert_eq!(board.list().unwrap().len(), 1);
+    // nothing new goes there meanwhile
+    w.boxes[x].offline.store(false, Ordering::SeqCst);
+    w.c.put("new", &data(700_000, 77)).unwrap();
+    w.c.flush().unwrap();
+    assert_eq!(pieces(&w.boxes[x]) as u64, held);
+    // back: the next look drains it
+    let (_, d) = my_boxes(&mut w.c, &board).unwrap();
+    assert_eq!(d.moved, held);
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    assert_eq!(board.list().unwrap().len(), 1);
+    reads_all(&mut w, &fs);
+    // and stays out of placement at every later look, on every device
+    for i in 0..3 {
+        my_boxes(&mut w.c, &board).unwrap();
+        w.c.put(&format!("later{i}"), &data(700_000, 80 + i))
+            .unwrap();
+        w.c.flush().unwrap();
+    }
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    let dir = TempDir::new().unwrap();
+    let mut second = Client::create(
+        &dir.path().join("dev"),
+        "second",
+        Keys::from_master(w.master),
+    )
+    .unwrap();
+    second.clock = w.c.clock;
+    attach(&mut second, &w.boxes);
+    w.c.sync().unwrap();
+    second.sync().unwrap();
+    my_boxes(&mut second, &board).unwrap();
+    second.put("from the second", &data(900_000, 90)).unwrap();
+    second.flush().unwrap();
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    // and it can be added back
+    add_box(&w.c, &board, &id, "back").unwrap();
+    assert_eq!(
+        names(&my_boxes(&mut w.c, &board).unwrap().0),
+        vec![(id, "back".into())]
+    );
+}
+
+#[test]
+fn after_a_revoke_records_move_to_the_new_generation() {
+    let board = Board::default();
+    let dir = TempDir::new().unwrap();
+    let mut w = world(3);
+    let d = dir.path().join("phone");
+    let code = request_join(&d, "phone", w.boxes[0].clone(), &w.c.cat.boxes[0].clone()).unwrap();
+    w.c.approve(&code).unwrap();
+    let (mut phone, _) = finish_join(&d, w.boxes[0].clone()).unwrap();
+    phone.clock = w.c.clock;
+    attach(&mut phone, &w.boxes);
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    // the phone added it, under generation 0
+    add_box(&phone, &board, "box0", "attic").unwrap();
+    let before = board.list().unwrap();
+    let stolen = phone.ring().clone();
+    w.c.revoke("phone").unwrap();
+    assert_eq!(w.c.ring().current().0, 1);
+    // the laptop still sees it, and seals it again under generation 1
+    let (mine, _) = my_boxes(&mut w.c, &board).unwrap();
+    assert_eq!(names(&mine), vec![("box0".into(), "attic".into())]);
+    let after = board.list().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_ne!(after, before);
+    let o = mine::open_every(w.c.ring(), w.c.account(), &after);
+    assert_eq!(
+        (o[0].gen, o[0].stale, o[0].rec.signer),
+        (1, false, w.c.device_key().public())
+    );
+    // the phone's keys neither open it nor change it any more
+    assert!(mine::open_every(&stolen, phone.account(), &after).is_empty());
+    let old = mine::slot_key(&stolen.gens[&0], &after[0].0);
+    let k = old.verifying_key().to_bytes();
+    assert!(board.put(old, &after[0].0, &k, None).is_err());
+}

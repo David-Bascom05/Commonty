@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod account;
 mod background;
+mod boxes;
 mod commands;
 mod device;
 mod devkey;
@@ -106,6 +107,10 @@ pub fn run() {
             commands::manage,
             commands::mail,
             commands::set_setting,
+            commands::my_boxes,
+            commands::rename_box,
+            commands::remove_box,
+            commands::storage_usage,
         ])
         .run(context)
         .expect("the app could not start");

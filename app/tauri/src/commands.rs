@@ -1,7 +1,7 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
 use crate::device::Device;
-use commonty_app_core::commands::{Mail, Manage, SignIn, Status, Step, Thing, View};
+use commonty_app_core::commands::{BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::State;
@@ -99,4 +99,33 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
         }
         _ => device.mail(&action),
     }
+}
+
+/// Settings, Hardware: the member's own boxes ("this box is mine"), each
+/// up or down as this device last reached it
+#[tauri::command(async)]
+pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> {
+    device.activity();
+    device.my_boxes()
+}
+
+/// The member's own name for one of its boxes
+#[tauri::command(async)]
+pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String> {
+    device.activity();
+    device.rename_box(&id, &name)
+}
+
+/// A box taken off the account: nothing new of the member's goes there, and
+/// its pieces on it move to other boxes over the next syncs
+#[tauri::command(async)]
+pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String> {
+    device.activity();
+    device.remove_box(&id)
+}
+
+/// What the account stores, spares included, against its limit
+#[tauri::command(async)]
+pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> {
+    device.storage_usage()
 }

@@ -149,6 +149,25 @@
   Worker's `OWNER`, the rest `OWNERS`), writes the boxes' allow-list one key
   per line; with one owner the secret is that key, as before.
 
+- **This box is mine** (2026-12-04, `mine.rs`): a member's record of a box
+  of theirs, 219 bytes (box name, their name for it, added, written, removed,
+  signer, signature), sealed under a key derived from the current generation
+  to 259 bytes, in a slot at the storage Worker with a random id. The slot's
+  key is derived from the generation and the id: the Worker takes a new slot
+  signed by the key it names (while there are fewer than 64 plus four per
+  box) and a change signed by the key it holds, so no device signs anything
+  about a record. A device lists them all and opens what it can; a record
+  under an older generation, or signed by a device that has left, is sealed
+  and signed again at once. `commonty-storage mine [add|rename|remove]`.
+  Removing marks the record; `settle` (each sync, and `mine`) keeps the box
+  out of placement (`drained` beside the catalog), drains this owner's
+  pieces off it (`Client::drain`). The record stays, marked removed, so
+  every device of the account keeps the box out of placement; to anyone
+  else it is a record like any other.
+  Costs: claims are not checked against enrolment (any member may add any
+  box); anyone may fill the slots up to the cap; a draining box and its
+  neighbours see whose space empties.
+
 ## Measured targets that are not met, or only just
 
 - Encrypting and splitting: 1.2-1.4 GB/s on the laptop, above the 1 GB/s

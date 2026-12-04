@@ -3,6 +3,8 @@
 # lost and repaired around, one copy of each rebuilt piece removed when it
 # returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
+# Last, "this box is mine": each member sees only their own boxes, renames one,
+# and removes one, whose pieces of theirs move to the other boxes.
 import json
 import time
 from typing import Any, cast
@@ -301,3 +303,72 @@ EOF""".replace("OWNER", owner),
 
     until("repair puts every piece back", whole_again)
     fresh_read()
+
+with subtest("this box is mine: each member sees their own boxes, renames one, removes one and loses nothing"):
+    theirs = "COMMONTY_STORAGE_DIR=/tmp/other"
+    # two more devices with nothing cached, set up while every box answers
+    for i in (9, 10):
+        device(f"/tmp/reader{i}")
+
+    def mine(env=""):
+        return json.loads(laptop.succeed(f"{env} commonty-storage mine --json"))
+
+    def named_boxes(env=""):
+        return [(b["id"], b["name"]) for b in mine(env)["boxes"]]
+
+    def listed():
+        out = laptop.succeed(f"curl -sf -X POST -d '{{}}' {relay}/storage/mine-list")
+        return json.loads(out)["records"]
+
+    assert named_boxes() == [] and named_boxes(theirs) == [] and listed() == []
+    laptop.succeed(f"{theirs} commonty-storage mine add b1 cupboard")
+    # what the other member sees, as bytes, before and after the first adds boxes
+    before = laptop.succeed(f"{theirs} commonty-storage mine --json")
+    laptop.succeed("commonty-storage mine add a1 attic")
+    laptop.succeed("commonty-storage mine add b2 garage")
+    laptop.fail("commonty-storage mine add b2 again")
+    assert named_boxes() == [("a1", "attic"), ("b2", "garage")], mine()
+    assert all(b["up"] for b in mine()["boxes"]), mine()
+    assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
+    assert named_boxes(theirs) == [("b1", "cupboard")]
+
+    # anyone may read the Worker's list: one length, no owner, no device, no box
+    records = listed()
+    assert len(records) == 3, records
+    assert all(len(r["sealed"]) == 518 for r in records), records
+    said = json.dumps(records)
+    for secret in [owner, other, "attic", "garage", "cupboard", *(boxes[n]["key"] for n in named)]:
+        assert secret not in said, secret
+
+    laptop.succeed("commonty-storage mine rename a1 loft")
+    assert named_boxes() == [("a1", "loft"), ("b2", "garage")]
+    assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
+    assert len(listed()) == 3
+
+    # removing b2: this owner's pieces move off it, the other owner's stay
+    others_on_b2 = space("b2", other)
+    on_b2 = pieces("b2")
+    assert on_b2, "b2 holds pieces of the first owner"
+    print(laptop.succeed("commonty-storage mine remove b2"))
+    assert named_boxes() == [("a1", "loft")]
+
+    def drained():
+        laptop.succeed("commonty-storage mine")
+        return not pieces("b2")
+
+    until("the first owner's pieces off b2", drained)
+    assert space("b2", other) == others_on_b2
+    # every stripe still has all its pieces, on the other boxes
+    assert sum(len(pieces(n)) for n in named) == total, {n: len(pieces(n)) for n in named}
+    fresh_read()
+    # its record stays, marked removed and sealed like any: nothing new goes there
+    assert len(listed()) == 3
+    laptop.succeed("commonty-storage mine")
+    laptop.succeed("head -c 3000000 /dev/urandom > /tmp/later", "commonty-storage put /tmp/later later")
+    laptop.succeed("commonty-storage sync", "commonty-storage mine")
+    assert not pieces("b2")
+    # the spare still counts: a box lost, everything reads
+    a1.succeed("systemctl stop commonty-storage")
+    files.append("later")
+    fresh_read()
+    a1.succeed("systemctl start commonty-storage")

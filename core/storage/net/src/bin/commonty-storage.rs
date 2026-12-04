@@ -110,42 +110,48 @@ fn main() -> ExitCode {
     }
     let nearest = Arc::new(Nearest::default());
     let ranker = nearest.clone();
-    main_with(
-        &move |spec: &str, access: Access, adding: Option<&Path>| {
-            let (key, routes) = parse_spec(spec)?;
-            let place = place_id(&key);
-            // the relay takes a device's requests once the Worker has the
-            // account that lists it: given once per Worker, per run
-            if let Some(account) = &access.account {
-                for r in &routes {
-                    if let Route::Relay(base) = r {
-                        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
-                        if told.insert(base.clone()) {
-                            if let Err(e) =
-                                Worker::new(base, access.signer.clone()).account(account)
-                            {
-                                eprintln!(
-                                    "commonty-storage: the Worker did not take the account: {e}"
-                                );
-                            }
+    let open = move |spec: &str, access: Access, adding: Option<&Path>| {
+        let (key, routes) = parse_spec(spec)?;
+        let place = place_id(&key);
+        // the relay takes a device's requests once the Worker has the
+        // account that lists it: given once per Worker, per run
+        if let Some(account) = &access.account {
+            for r in &routes {
+                if let Route::Relay(base) = r {
+                    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+                    if told.insert(base.clone()) {
+                        if let Err(e) = Worker::new(base, access.signer.clone()).account(account) {
+                            eprintln!("commonty-storage: the Worker did not take the account: {e}");
                         }
                     }
                 }
             }
-            let remote = RemoteStore::new(key, access.signer, routes);
-            if let Some(dir) = adding {
-                if let Err(e) = bound(dir, spec, &key, &remote) {
-                    return Some(Err(Error::Refused(e)));
-                }
+        }
+        let remote = RemoteStore::new(key, access.signer, routes);
+        if let Some(dir) = adding {
+            if let Err(e) = bound(dir, spec, &key, &remote) {
+                return Some(Err(Error::Refused(e)));
             }
-            let store: Arc<dyn PieceStore> = Arc::new(nearest.track(place, remote));
-            // boxes keep each owner's blobs in its own space
-            let store: Arc<dyn PieceStore> = match access.owner {
-                Some(owner) => Arc::new(Scoped::new(store, &owner)),
-                None => store,
-            };
-            Some(Ok((place, store)))
-        },
+        }
+        let store: Arc<dyn PieceStore> = Arc::new(nearest.track(place, remote));
+        // boxes keep each owner's blobs in its own space
+        let store: Arc<dyn PieceStore> = match access.owner {
+            Some(owner) => Arc::new(Scoped::new(store, &owner)),
+            None => store,
+        };
+        Some(Ok((place, store)))
+    };
+    if args.first().map(String::as_str) == Some("mine") {
+        return match mine(&args, &open) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("commonty-storage: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    main_with(
+        &open,
         Some(ranker),
         Some(&|c: &Client| {
             // the Worker the boxes' relay is: it saw them connect
@@ -177,6 +183,82 @@ fn main() -> ExitCode {
             )
         }),
     )
+}
+
+// `commonty-storage mine [--json]`: the owner's own boxes, and whether each
+// answers. `mine add|rename <box> <name>`, `mine remove <box>`: "this box is
+// mine" at the storage Worker (commonty_storage_net::mine); removing drains
+// this owner's pieces off the box. `--worker <url>` where the boxes' relay
+// is not the Worker to ask
+fn mine(args: &[String], open: &commonty_storage::cli::Opener) -> Result<(), String> {
+    use commonty_storage_net::mine as m;
+    let mut worker = None;
+    let mut json = false;
+    let mut rest = Vec::new();
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--worker" => worker = Some(it.next().cloned().ok_or("--worker needs a value")?),
+            "--json" => json = true,
+            _ => rest.push(a.clone()),
+        }
+    }
+    let dir = std::env::var_os("COMMONTY_STORAGE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(commonty_storage::cli::default_dir);
+    let mut c = commonty_storage::cli::open_connected(&dir, open).map_err(|e| e.to_string())?;
+    let base = worker
+        .or_else(|| relay_of(&c))
+        .ok_or("no storage Worker: add a box reached through the relay, or give --worker <url>")?;
+    let base = m::WorkerSlots::new(&base, c.device_key());
+    fn show<'a>(c: &Client, b: &'a m::MyBox) -> (&'a m::MyBox, bool) {
+        let up = b
+            .place
+            .and_then(|p| c.store(p))
+            .is_some_and(|s| s.free().is_ok());
+        (b, up)
+    }
+    let drained = |d: commonty_storage::client::Drain| {
+        format!(
+            "{} piece(s) moved off; {} waiting for the box, {} with no room elsewhere",
+            d.moved, d.waiting, d.no_room
+        )
+    };
+    match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {
+            let (boxes, d) = m::my_boxes(&mut c, &base)?;
+            if json {
+                let list: Vec<_> = boxes
+                    .iter()
+                    .map(|b| show(&c, b))
+                    .map(|(b, up)| serde_json::json!({ "id": b.id, "name": b.name, "added": b.added, "up": up }))
+                    .collect();
+                println!("{}", serde_json::json!({ "boxes": list, "drained": { "moved": d.moved, "waiting": d.waiting, "no_room": d.no_room } }));
+            } else {
+                for (b, up) in boxes.iter().map(|b| show(&c, b)) {
+                    println!("{}  {}  {}", b.id, b.name, if up { "up" } else { "down" });
+                }
+                if d != commonty_storage::client::Drain::default() {
+                    println!("Removed boxes: {}", drained(d));
+                }
+            }
+        }
+        ["add", id, name] => {
+            m::add_box(&c, &base, id, name)?;
+            println!("{id} is on this account as {name:?}.");
+        }
+        ["rename", id, name] => {
+            m::rename_box(&c, &base, id, name)?;
+            println!("{id} is now {name:?}.");
+        }
+        ["remove", id] => {
+            m::remove_box(&mut c, &base, id)?;
+            let d = m::settle(&mut c, &base)?;
+            println!("{id} is off this account: {}.", drained(d));
+        }
+        _ => return Err("mine [--json] | mine add <box> <name> | mine rename <box> <name> | mine remove <box> [--worker <url>]".into()),
+    }
+    Ok(())
 }
 
 // the Worker the boxes' relay is

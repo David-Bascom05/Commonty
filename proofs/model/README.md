@@ -472,12 +472,20 @@ every message carrying an honest key was signed by it.
   or members see. `worker_view_when_granted`: nor what the Worker sees while grants cover what
   boxes give. Finding, `worker_sees_contribution`: otherwise moving a box changes the limit the
   Worker sees, so the Worker learns how much an account's boxes give.
+  `slots_independent`: the storage Worker's list as built (`mine-list`,
+  core/storage/store/src/mine.rs), each owned box's sealed record in the order of random slot
+  ids and nothing beside them, is the same whoever owns which box.
   The view is what the module defines it to be, and the theorem says no more: facts carry no
   owner by construction (the `public-facts` check holds the real files to it). Not covered,
   and not true as things are built: large files put one data piece in the owner's home, named
   by one of the owner's boxes (`place::local_first`), so boxes and the repair Worker, which see
-  where an account's pieces are, can see them gather in that home. Nor is which device reaches
-  which box (the relay, a house network) modelled.
+  where an account's pieces are, can see them gather in that home. Removing a box drains its
+  owner's pieces off it (docs/design/storage.md, Removing a box): boxes keep pieces by owner
+  space, so the removed box, and boxes the pieces go to, see whose pieces leave it. Nor is
+  which device reaches which box (the relay, a house network) modelled, nor time: a slot is
+  written from a device's address, and an account's slots are all sealed again together after
+  a revoke, which links them. And the model gives every box an owner: as built, only boxes a
+  member added have a record, so the list's length says how many boxes are on accounts.
 - Item 7, `Accounts.Limits.never_above_limit`: with anonymous one-unit upload tokens issued
   only within the limit and taken once each by boxes, what boxes hold for an account plus
   its unspent tokens never exceeds its limit, whatever is replayed. `stored_ge` (usage counts

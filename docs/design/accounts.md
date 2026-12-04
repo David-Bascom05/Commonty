@@ -201,6 +201,13 @@ Nobody should be able to put an account, a box and a place together.
 - "This box is mine" is a record the owner signs, encrypted to the owner's own
   devices. A member sees their boxes and no one else's. Admins see boxes, how
   they are and what is wrong, never whose they are.
+- The records are kept by the storage Worker, where anyone can list them.
+  Each holds the box's name in the fleet, the owner's name for it and when it
+  was added, signed by one of the owner's devices, all of it one length and
+  sealed under the account's current key generation. Each sits in a slot with
+  a random id, changed only by a key made from the generation and that id, so
+  no request about it is signed by a device and nothing ties two slots of one
+  owner together. A revoke moves them to the new generation at the next look.
 - Email and photo are private by default and never tied to a box.
 - Later, a box will vouch that its owner may join with a ring signature: one
   of the fleet's qualifying boxes vouches, without saying which.
@@ -210,7 +217,8 @@ Nobody should be able to put an account, a box and a place together.
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails
   on them. The storage owners' keys are in each storing box's sealed secrets. The
-  owner's own name for a box comes with accounts, seen only by them.
+  owner's own name for a box is in their "this box is mine" record, seen only
+  by them.
 
 ## Storage limits
 
@@ -262,6 +270,12 @@ Built:
   new-way emails for the mail side (`core/accounts/NOTES.md`).
 - Clients check the whole log (`core/accounts/client`), and take the fleet's
   key only from fleet.json or the admin.
+- "This box is mine" (`core/storage/store/src/mine.rs`, the storage Worker's
+  `mine-list` and `mine-put`): a member adds a box with `commonty-storage mine
+  add`; the app lists their boxes, up or down, renames and removes them
+  (removing drains the member's pieces off the box, storage.md, Removing a
+  box), and shows what the account stores against its limit
+  (app/NOTES.md, Hardware).
 - `commonty account first-invite` and `list`. Later invites come from admins'
   devices (`Users::invite`); the app has no page for them yet.
 - Signing in, in the app: sign-up with an invite and a held name, the
@@ -280,9 +294,12 @@ Built:
   files) and 6, for everyone but the users Worker: the upload tokens it
   gives follow each account's limit, which is never below what the
   account's boxes give, so it learns how much they give. The proof covers
-  public facts, the sealed "this box is mine" records and limits; not
-  where pieces go: large files keep one data piece in the owner's home,
-  named by one of their boxes, which boxes and the repair Worker can see
+  public facts, the sealed "this box is mine" records as the storage Worker
+  lists them, and limits; not where pieces go: large files keep one data
+  piece in the owner's home, named by one of their boxes, and removing a box
+  drains the owner's pieces off it, both of which boxes and the repair
+  Worker can see. Nor time: a member's records are written from their
+  device's address, and all sealed again together after a revoke
   (proofs/model/README.md).
 - Proofs of items 1, 2, 3, 7 and 8, and of the sign-in rules: a held name is
   never taken by another while held and no hold outlives 30 minutes, a key
@@ -309,6 +326,16 @@ Not yet:
 - Closing an account.
 - Organisations' MLS keys, and teams.
 - Upload tokens; boxes serve a list of owners meanwhile (storage.md).
+- Who may say a box is theirs: any member's device may add any box of the
+  fleet to its account, and anyone may take a slot at the storage Worker
+  while there is room (four per box and 64 more). Until upload tokens, the
+  limit a member's boxes give is counted on their device and enforced
+  nowhere. The admin's enrolment does not write the record: it holds no
+  owner's key; the owner adds the box from a device.
+- Adding a box in the app: the command is built (`commonty-storage mine
+  add`); the app's Hardware tab lists, renames and removes only.
+- A storage limit granted beyond what an account's boxes give: none is kept
+  anywhere yet, so the limit shown is what the boxes give.
 - Redirects from old names; the names stay reserved already.
 - Item 5 is proved for storage's keys only (`proofs/model/README.md`,
   Revoke).

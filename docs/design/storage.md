@@ -156,6 +156,33 @@ OS (os.md): each box gives it room on its ZFS data pool.
   record each owner's device signs at every sync; nothing names an owner or a
   file.
 
+## Removing a box
+
+- A member takes one of their boxes off their account from a device of
+  theirs (the app's Hardware tab). Its "this box is mine" record says so at
+  once (accounts.md, Privacy), so none of the member's devices puts a new
+  piece of theirs there.
+- At each sync, a device of the member moves the member's pieces off it:
+  each piece is read from the box and checked whole, written where
+  placement picks (never a disk that holds another piece of the stripe,
+  never a removed box) and checked whole there. Only then are the stripe's
+  records written without the box and its copy there deleted. The record
+  stays, marked removed, so no device of theirs puts a piece there again;
+  adding the box back replaces it.
+- Nothing is deleted that is not whole somewhere else. A box that is away, a
+  copy that does not check out, or no room elsewhere (three boxes at 2+1,
+  say) leaves the piece where it is; repair throws away a bad copy and
+  rebuilds it as before, and the next sync tries again. What the member
+  uses does not change: the same pieces, elsewhere.
+- It stops storing that member's pieces only. Other members' pieces stay:
+  only their owners decide where their copies go, and their devices are not
+  told the box was removed, which would say whose it was. If the box then
+  leaves the fleet, repair rebuilds their pieces as for any box that fails,
+  within their ratio.
+- It is not private from boxes: a box keeps each owner's pieces apart, so
+  the removed box, and the boxes the pieces go to, see that one owner's
+  pieces leave it (accounts.md, What is proved).
+
 ## Repair
 
 - Each piece's stripe record carries a list of where its siblings are. What
@@ -293,6 +320,8 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - The relay, signed requests between boxes, and the storage Worker's spot
   checks, leases and where boxes are.
 - Several owners per box, from a list in its secrets.
+- Removing a box from an account: the member's pieces drained off it, losing
+  nothing (`Client::drain`, `mine::settle`).
 - The history warning in the device's status; box alerts as JSON
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,

@@ -22,7 +22,13 @@
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
 // (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
-// hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests).
+// hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
+// MINE_MOST (how many "this box is mine" slots, for tests).
+//
+// "This box is mine" (docs/design/accounts.md, Privacy): members' records of
+// their own boxes, each sealed to its owner's devices and one length, kept in
+// slots by random id. Anyone may list them; nothing here says whose they are
+// or which box each names.
 //
 // Where boxes are (docs/design/storage.md, Placement): a box's region is where
 // Cloudflare sees its address, and boxes seen at one address are one home.
@@ -44,6 +50,9 @@ const WAIT = 60_000;
 const BLOCK = 64 * 1024;
 const MOST_FRAME = 30 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
+// a sealed "this box is mine" record, hex (storage/store/src/mine.rs, SEALED_LEN)
+const MINE_SEALED = /^[0-9a-f]{518}$/;
+const MINE_SPARE = 64;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -656,6 +665,10 @@ export class Storage {
       return text(400, 'not json');
     }
     if (path === 'bind') return this.bind(body);
+    // "this box is mine" (storage/store/src/mine.rs): anyone reads the sealed
+    // records, only a slot's own key writes one, and no request names an owner
+    if (path === 'mine-list') return json(await this.mineList());
+    if (path === 'mine-put') return this.minePut(body);
     // the owner's account proves itself: anyone may bring a newer one
     if (path === 'account') return this.takeAccount(body.account);
     const [msg, key, refused] = await this.signed(body);
@@ -776,6 +789,40 @@ export class Storage {
       if (acc.links.length === old.links.length) return json({ ok: true });
     }
     await this.storage.put(row, { bytes: hex(unhex(String(h))), devices });
+    return json({ ok: true });
+  }
+
+  // Each record is fixed-length and sealed to its owner's devices; a slot is
+  // a random id and the public half of a key derived from the owner's
+  // generation and that id. Listed in id order, nothing else beside them.
+  async mineList() {
+    const records = [];
+    for (const [k, r] of await this.storage.list({ prefix: 'mine:' })) records.push({ id: k.slice(5), sealed: r.sealed });
+    return { records };
+  }
+
+  // how many slots there may be: room for every box the admin named, and more
+  mineMost() {
+    return Number(this.env.MINE_MOST ?? MINE_SPARE + 4 * Object.keys(tpmKeys(this.env)).length);
+  }
+
+  // A new slot, signed by the key it names, while there is room; a slot's
+  // record replaced (a new name, a new generation's key) or removed (sealed
+  // empty), signed by the key the slot holds now
+  async minePut(body) {
+    const shaped = (msg) => msg.op === 'mine-put' && HEX64.test(msg.id ?? '') && HEX64.test(msg.slot ?? '')
+      && (msg.sealed === '' || (typeof msg.sealed === 'string' && MINE_SEALED.test(msg.sealed)));
+    const allowed = async (key, msg) => {
+      if (!shaped(msg)) return false;
+      const row = await this.storage.get(`mine:${msg.id}`);
+      if (row) return row.slot === key;
+      if (msg.sealed === '' || msg.slot !== key) return false;
+      return (await this.storage.list({ prefix: 'mine:' })).size < this.mineMost();
+    };
+    const [msg, , refused] = await this.signed(body, allowed);
+    if (refused) return refused;
+    if (msg.sealed === '') await this.storage.delete(`mine:${msg.id}`);
+    else await this.storage.put(`mine:${msg.id}`, { slot: msg.slot, sealed: msg.sealed });
     return json({ ok: true });
   }
 

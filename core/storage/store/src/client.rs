@@ -130,6 +130,16 @@ pub struct HistoryUse {
     pub old_versions: u64,
 }
 
+// What draining a box did: pieces moved off it, and pieces still on it
+// because their box did not answer or a copy did not check out (`waiting`),
+// or no other place had room (`no_room`)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drain {
+    pub moved: u64,
+    pub waiting: u64,
+    pub no_room: u64,
+}
+
 // the history alert: old versions using at least this much, and at least this
 // share of everything stored
 pub const HISTORY_ALERT_BYTES: u64 = 1_000_000_000;
@@ -184,6 +194,10 @@ pub struct Client {
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
+    // boxes taken off the account (mine.rs): no new piece of this owner goes
+    // there, and `drain` moves those it holds elsewhere (`drained` beside the
+    // catalog, by place)
+    pub drained: BTreeSet<u64>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -523,6 +537,7 @@ impl Client {
             seen: Vec::new(),
             named: Vec::new(),
             own_home: None,
+            drained: BTreeSet::new(),
             account_service: None,
         }
     }
@@ -705,6 +720,11 @@ impl Client {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        c.drained = fs::read_to_string(dir.join("drained"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|p| p.parse().ok())
+            .collect();
         if let Some((seen, named)) = fs::read(dir.join("where"))
             .ok()
             .and_then(|b| locate::decode(&b).ok())
@@ -1702,6 +1722,180 @@ impl Client {
             }
         }
         Ok(())
+    }
+
+    // Boxes taken off the account: kept beside the catalog, so placement
+    // leaves them out from now on
+    pub fn set_drained(&mut self, places: BTreeSet<u64>) -> Result<(), Error> {
+        if places != self.drained {
+            let text: String = places.iter().map(|p| format!("{p}\n")).collect();
+            atomic_write(&self.dir, "drained", text.as_bytes(), None)?;
+            self.drained = places;
+        }
+        Ok(())
+    }
+
+    // the places as placement sees them: a drained box takes nothing new
+    fn without_drained(&self, mut places: Vec<Place>) -> Vec<Place> {
+        for p in &mut places {
+            if self.drained.contains(&p.id) {
+                p.up = false;
+            }
+        }
+        places
+    }
+
+    // What this owner's pieces take on the boxes, spares included
+    // (docs/design/accounts.md, Storage limits): each piece kept once, at
+    // its stripe's piece length, however many copies repair left meanwhile
+    pub fn stored_bytes(&self) -> u64 {
+        let mut total: u64 = 0;
+        for b in self.cat.bundles.values() {
+            for st in [&b.stripe, &b.old].into_iter().flatten() {
+                let pieces: BTreeSet<u64> = st.holders.iter().map(|h| h.piece).collect();
+                total = total.saturating_add(st.piece_len.saturating_mul(pieces.len() as u64));
+            }
+        }
+        total
+    }
+
+    // Moves this owner's pieces off `place` (a box taken off the account,
+    // docs/design/storage.md, Removing a box). Each piece there is read from
+    // it and checked whole, written to a place placement picks among the
+    // others (never a disk holding another piece of the stripe, never a
+    // drained box), and checked whole there. Only then are the stripe
+    // record and a new keep record written without `place`, and the copy on
+    // it deleted with the stripe's records there. A piece that cannot move
+    // (the box away, no room elsewhere, a copy that does not check out) stays
+    // where it is: nothing is deleted that is not whole somewhere else.
+    pub fn drain(&mut self, place: u64) -> Result<Drain, Error> {
+        let mut out = Drain::default();
+        let Some(from) = self.stores.get(&place).cloned() else {
+            out.waiting = self.held_at(place);
+            return Ok(out);
+        };
+        // asked once: each box's free space, as placement weighs it
+        let places = self.without_drained(self.places());
+        let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
+        for id in ids {
+            let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
+                continue;
+            };
+            // the catalog's lists, brought up to date at each sync, say where to look
+            if !known.holders.iter().any(|h| h.place == place) {
+                continue;
+            }
+            let mut st = self.freshest_stripe(&known);
+            if !st.holders.iter().any(|h| h.place == place) {
+                continue;
+            }
+            let mut moved_all = true;
+            let at_place: Vec<u64> = st
+                .holders
+                .iter()
+                .filter(|h| h.place == place)
+                .map(|h| h.piece)
+                .collect();
+            let mut added: Vec<Holder> = Vec::new();
+            for i in at_place {
+                // already whole elsewhere: nothing to copy
+                let elsewhere = st.holders.iter().chain(&added).any(|h| {
+                    h.piece == i
+                        && h.place != place
+                        && self.stores.get(&h.place).is_some_and(|s| {
+                            repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                        })
+                });
+                if elsewhere {
+                    continue;
+                }
+                let name = piece_name(&st.bundle, st.k, st.m, i as u32);
+                let file = match from.get(&name) {
+                    Ok(f) if repair::good_piece(from.as_ref(), &st, i as u32).is_some() => f,
+                    _ => {
+                        out.waiting += 1;
+                        moved_all = false;
+                        continue;
+                    }
+                };
+                let existing: Vec<u64> = st
+                    .holders
+                    .iter()
+                    .chain(&added)
+                    .map(|h| h.place)
+                    .filter(|p| *p != place)
+                    .collect();
+                let Some(to) = choose(&places, &existing, 1, file.len() as u64)
+                    .and_then(|c| c.first().copied())
+                else {
+                    out.no_room += 1;
+                    moved_all = false;
+                    continue;
+                };
+                let Some(target) = self.stores.get(&to).cloned() else {
+                    out.waiting += 1;
+                    moved_all = false;
+                    continue;
+                };
+                if target.put(&name, &file).is_err()
+                    || repair::good_piece(target.as_ref(), &st, i as u32).is_none()
+                {
+                    out.waiting += 1;
+                    moved_all = false;
+                    continue;
+                }
+                added.push(Holder {
+                    piece: i,
+                    place: to,
+                    gen: 0,
+                });
+                out.moved += 1;
+            }
+            if !moved_all {
+                // what was copied stays listed beside the old copy
+                if !added.is_empty() {
+                    st.holders.extend(added);
+                    st.rev += 1;
+                    self.put_stripe_records(&st)?;
+                    self.set_stripe(&id, st);
+                }
+                continue;
+            }
+            st.holders.extend(added);
+            st.holders.retain(|h| h.place != place);
+            st.rev += 1;
+            self.put_stripe_records(&st)?;
+            let (last, top) = self.last_keep(&st);
+            let seen = last
+                .map(|k| k.seen)
+                .filter(|s| s.len() == st.n() as usize)
+                .unwrap_or_else(|| vec![0; st.n() as usize]);
+            self.put_keep(&st, &st.holders.clone(), top.saturating_add(1), seen);
+            self.set_stripe(&id, st.clone());
+            for i in 0..st.n() {
+                let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
+            }
+            let _ = from.delete(&stripe_name(&st.bundle, st.k, st.m));
+            let _ = from.delete(&keep_name(&st.bundle, st.k, st.m));
+        }
+        self.save()?;
+        Ok(out)
+    }
+
+    fn set_stripe(&mut self, id: &Hash, st: Stripe) {
+        if let Some(b) = self.cat.bundles.get_mut(id) {
+            b.stripe = Some(st);
+        }
+    }
+
+    // pieces of this owner the catalog still puts at `place`
+    pub fn held_at(&self, place: u64) -> u64 {
+        self.cat
+            .bundles
+            .values()
+            .filter_map(|b| b.stripe.as_ref())
+            .map(|st| st.holders.iter().filter(|h| h.place == place).count() as u64)
+            .sum()
     }
 
     // The places in the owner's own home that may take a large file's local
@@ -2767,6 +2961,7 @@ impl Client {
         };
         st.sign(self.device.as_ref());
         let (places, totals) = self.places_and_totals();
+        let places = self.without_drained(places);
         let size = files.first().map_or(0, |f| f.file.len() as u64);
         let mut chosen =
             choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;

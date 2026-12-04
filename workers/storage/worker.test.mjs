@@ -988,3 +988,48 @@ test('the newest account, for the owner and its devices only', async () => {
   assert.equal((await call(boxA, 'account-now'))[0], 403, 'a box is not an owner');
   assert.equal((await call(key('77'.repeat(32)), 'account-now'))[0], 403, 'a stranger');
 });
+
+// "this box is mine" (storage/store/src/mine.rs): slots by random id, each
+// written only by its own key, read by anyone, naming no owner
+test('a box record is anyone\'s to read and only its slot\'s to change', async () => {
+  const { call, env } = await service({ MINE_MOST: '3' });
+  const list = async () => {
+    const answer = await worker.fetch(new Request('https://storage/storage/mine-list', { method: 'POST', body: '{}' }), env);
+    assert.equal(answer.status, 200);
+    return (await answer.json()).records;
+  };
+  const sealed = (n) => n.toString(16).padStart(2, '0').repeat(259);
+  const slotA = key(seed(0x21));
+  const slotB = key(seed(0x22));
+  const idA = 'a1'.repeat(32);
+  const idB = 'b2'.repeat(32);
+  assert.deepEqual(await list(), []);
+  // a new slot is signed by the key it names
+  assert.equal((await call(slotA, 'mine-put', { id: idA, slot: slotB.pub, sealed: sealed(1) }))[0], 403);
+  assert.equal((await call(slotA, 'mine-put', { id: idA, slot: slotA.pub, sealed: sealed(1) }))[0], 200);
+  // one length only
+  assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: 'ab'.repeat(258) }))[0], 403);
+  assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: sealed(2) }))[0], 200);
+  assert.deepEqual(await list(), [{ id: idA, sealed: sealed(1) }, { id: idB, sealed: sealed(2) }]);
+  // nobody else replaces or removes it, an owner's device included
+  assert.equal((await call(slotB, 'mine-put', { id: idA, slot: slotB.pub, sealed: sealed(3) }))[0], 403);
+  assert.equal((await call(owner, 'mine-put', { id: idA, slot: owner.pub, sealed: '' }))[0], 403);
+  // its own key renames it, and hands it to a new key (a new generation)
+  const next = key(seed(0x23));
+  assert.equal((await call(slotA, 'mine-put', { id: idA, slot: next.pub, sealed: sealed(4) }))[0], 200);
+  assert.equal((await call(slotA, 'mine-put', { id: idA, slot: slotA.pub, sealed: sealed(5) }))[0], 403);
+  assert.deepEqual((await list())[0], { id: idA, sealed: sealed(4) });
+  // the listing carries only ids and sealed bytes: no key, no time, no box
+  assert.ok(!JSON.stringify(await list()).includes(next.pub));
+  // there is room for so many slots, and a removed one frees its room
+  assert.equal((await call(stranger, 'mine-put', { id: 'c3'.repeat(32), slot: stranger.pub, sealed: sealed(6) }))[0], 200);
+  const fourth = key(seed(0x24));
+  assert.equal((await call(fourth, 'mine-put', { id: 'd4'.repeat(32), slot: fourth.pub, sealed: sealed(7) }))[0], 403);
+  assert.equal((await call(next, 'mine-put', { id: idA, slot: next.pub, sealed: '' }))[0], 200);
+  assert.equal((await call(fourth, 'mine-put', { id: 'd4'.repeat(32), slot: fourth.pub, sealed: sealed(7) }))[0], 200);
+  assert.deepEqual((await list()).map((r) => r.id), [idB, 'c3'.repeat(32), 'd4'.repeat(32)]);
+  // a message is taken once
+  const fixed = { nonce: 'ee'.repeat(16) };
+  assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: sealed(8) }, fixed))[0], 200);
+  assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: sealed(9) }, fixed))[0], 403);
+});

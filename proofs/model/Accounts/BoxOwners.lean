@@ -19,8 +19,12 @@ owns. An admin who is a member sees as that member.
 Not in the view, so not covered: what boxes and the repair Worker see of stored pieces
 (`Storage.BoxView`). Placement mostly ignores ownership, but large files put one data piece in
 the owner's own home, named by one of the owner's boxes (`place::local_first`), so where an
-account's large-file pieces gather follows which boxes it owns. Also not covered: which device
-reaches which box, as the relay or a house network sees it.
+account's large-file pieces gather follows which boxes it owns. Removing a box from an account
+drains that account's pieces off it (docs/design/storage.md, Removing a box): a box sees its
+pieces by owner space, so the removed box, and any box watching, sees whose space empties. Also
+not covered: which device reaches which box, as the relay or a house network sees it; and time:
+when records are written (a slot written from a device's address, an account's slots all sealed
+again after a revoke) links them to each other and to that device. This is a snapshot.
 
 The encryption assumption, as `Storage.BoxView.Hiding`: what an observer sees of a sealed
 record depends on the plaintext only through its length, never on the key or the plaintext
@@ -31,6 +35,10 @@ signature, fixed width).
   boxes the observer owns and, for the Worker, give every account the same limit.
 * `swap_invisible`: so permuting owners among accounts, the observer's own account left in
   place, changes nothing an outsider or member sees.
+* `slots_independent`: the list the storage Worker serves as built (`mine-list`,
+  core/storage/store/src/mine.rs): each owned box's record sealed, in the order of random slot
+  ids that do not follow the boxes or their owners, and nothing beside them, is the same
+  whoever owns which box.
 * `worker_view_when_granted`: the Worker's view is unchanged too when what every account was
   granted covers what its boxes give, both before and after.
 * `worker_sees_contribution`: and only then: moving a box whose capacity is above its owner's
@@ -138,6 +146,15 @@ theorem swap_invisible (S : Sealing K Pt C) (H : Hiding S ObsC) (Fl : Fleet A B 
     simp only [Function.comp] at e
     rw [← h] at e
     exact σ.injective e
+
+omit [DecidableEq A] in
+/-- The storage Worker's list of records as built: the owned boxes' records sealed, in an order
+(`owned`, by random slot id) that does not depend on who owns which box. -/
+theorem slots_independent (S : Sealing K Pt C) (H : Hiding S ObsC) (Fl : Fleet A B K Pt F)
+    (hlen : FixedLen S Fl) (owned : List B) (own₁ own₂ : B → A) :
+    owned.map (fun β => H.obs (S.wrap (Fl.keyOf (own₁ β)) (Fl.record β (own₁ β)))) =
+      owned.map (fun β => H.obs (S.wrap (Fl.keyOf (own₂ β)) (Fl.record β (own₂ β)))) :=
+  List.map_congr_left fun β _ => H.hides _ _ _ _ (hlen β (own₁ β) (own₂ β))
 
 /-- The Worker's view is unchanged when every account's grant covers what its boxes give, before
 and after. -/

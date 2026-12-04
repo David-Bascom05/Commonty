@@ -110,6 +110,9 @@ impl PieceStore for Reach {
     fn free(&self) -> io::Result<u64> {
         self.call(|s| s.free())
     }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.call(|s| s.space())
+    }
 }
 
 type Reached = (Option<Key>, BTreeMap<u64, Arc<Reach>>);
@@ -200,6 +203,11 @@ impl Net {
         })
     }
 
+    /// Whether the box at `place` answered this device when last tried
+    pub fn answering(&self, place: u64) -> bool {
+        self.reached().1.get(&place).is_some_and(|r| !r.is_away())
+    }
+
     pub fn reset(&self) {
         for r in self.reached().1.values() {
             r.reset();
@@ -239,7 +247,7 @@ pub fn network_now() -> Option<String> {
 }
 
 /// The Worker the boxes' relay is: it saw them connect
-fn relay(c: &Client) -> Option<String> {
+pub(crate) fn relay(c: &Client) -> Option<String> {
     c.cat
         .boxes
         .iter()

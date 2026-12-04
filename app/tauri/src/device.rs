@@ -201,6 +201,8 @@ impl Device {
         }
         // boxes another device added, and this device's own key once listed
         self.net.connect(client);
+        // boxes taken off the account: this owner's pieces move off them
+        crate::boxes::settle(client);
         if client.account().member(&me).is_some() {
             let left = leftover_keys(&self.storage_dir());
             if !left.is_empty() {
@@ -270,6 +272,19 @@ impl Device {
         let why = inner.lock.tick(now());
         inner.locked(why);
         why.is_some()
+    }
+
+    pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let mut inner = self.inner();
+        let why = inner.lock.tick(now());
+        inner.locked(why);
+        if !inner.lock.is_unlocked() {
+            return Err("locked".into());
+        }
+        match inner.client.as_mut() {
+            Some(c) => f(c),
+            None => Err("locked".into()),
+        }
     }
 
     pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {

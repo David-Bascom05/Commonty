@@ -345,6 +345,13 @@ fn deploy(args: &Deploy) -> Result<()> {
             storing.join(", ")
         }
     );
+    // "this box is mine" is the owner's to sign, on their own device: this
+    // command holds no owner's key, and the service is told nothing of whose
+    // box is whose (docs/design/accounts.md, Privacy)
+    println!(
+        "Each owner puts their own boxes on their account from a device of theirs: \
+         commonty-storage mine add <box> <their name for it>."
+    );
     Ok(())
 }
 

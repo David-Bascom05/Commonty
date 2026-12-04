@@ -107,6 +107,53 @@ impl Worker {
         }
     }
 
+    // Every "this box is mine" record (storage's mine.rs), as (slot id,
+    // sealed bytes): anyone may ask, and nothing signs the asking
+    pub fn mine_list(&self) -> Result<Vec<([u8; 32], Vec<u8>)>, String> {
+        let mut resp = self
+            .agent
+            .post(&format!("{}/storage/mine-list", self.base))
+            .header("content-type", "application/json")
+            .send(b"{}".as_slice())
+            .map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?;
+        if status != 200 {
+            return Err(format!("mine-list: HTTP {status}: {text}"));
+        }
+        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        Ok(v["records"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|r| {
+                        let id = unhex(r["id"].as_str()?)?.try_into().ok()?;
+                        Some((id, unhex(r["sealed"].as_str()?)?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    // A slot's record put, replaced (handed to `slot`, the key for its next
+    // change) or removed (`sealed` None); this Worker's key must be the
+    // slot's own
+    pub fn mine_put(
+        &self,
+        id: &[u8; 32],
+        slot: &[u8; 32],
+        sealed: Option<&[u8]>,
+    ) -> Result<(), String> {
+        self.call(
+            "mine-put",
+            json!({ "id": hex(id), "slot": hex(slot), "sealed": sealed.map(hex).unwrap_or_default() }),
+        )
+        .map(|_| ())
+    }
+
     // Where the boxes are, as this Worker signed it, and the owner's names
     // for homes. Parsed only: the caller checks the signatures
     // (commonty_storage::locate).

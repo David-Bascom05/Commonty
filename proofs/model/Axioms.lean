@@ -206,6 +206,7 @@ import Mail
 #print axioms Accounts.Wrapping.recovery_opens
 #print axioms Accounts.BoxOwners.view_independent
 #print axioms Accounts.BoxOwners.swap_invisible
+#print axioms Accounts.BoxOwners.slots_independent
 #print axioms Accounts.BoxOwners.worker_view_when_granted
 #print axioms Accounts.BoxOwners.worker_sees_contribution
 #print axioms Mail.Directory.holds_unique

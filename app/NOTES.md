@@ -210,3 +210,28 @@ Not done: showing a box that is away.
   after a revoke (the generation moved); the names table carries it.
 - fleet.json's `mailUrl` and `mailWorkerKey` are built in; without them the
   inbox says the mail service is unknown.
+
+## Hardware
+
+Settings, Hardware: the member's own boxes and the account's storage
+(docs/design/accounts.md, Privacy and Storage limits; `tauri/src/boxes.rs`).
+The window's commands, none of which carries a key:
+
+- `my_boxes()` → `[{ id, name, added, up }]`: the boxes on this account,
+  oldest first. `id` is the box's name in the fleet (`box-7f3a`), what the
+  other two take; `name` the member's own (1 to 64 bytes of printable text);
+  `added` seconds since 1970; `up` whether the box answered this device when
+  last tried (each sync tries every box). No per-box storage.
+- `rename_box({ id, name })` → `{ id, name, added, up }`.
+- `remove_box({ id })` → nothing. Off the list at once, and nothing new of
+  the member's goes there; the member's pieces on it move to other boxes at
+  this and later syncs (storage.md, Removing a box). A box away, or no
+  room elsewhere, leaves them there until it can; nothing is lost meanwhile.
+- `storage_usage()` → `{ used, limit }` in bytes, for one "X of Y" bar:
+  every piece stored, spares included, against the larger of what the
+  account was granted (nothing is granted yet) and what its boxes give
+  (their sizes as they say them, for the boxes this device reaches).
+
+Each answers an error string when locked or when the storage Worker is not
+known (no box reached through the relay). Adding a box is the storage
+command's for now (`commonty-storage mine add <box> <name>`).

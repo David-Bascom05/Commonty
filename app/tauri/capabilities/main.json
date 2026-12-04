@@ -13,6 +13,10 @@
     "allow-sign-in",
     "allow-manage",
     "allow-mail",
-    "allow-set-setting"
+    "allow-set-setting",
+    "allow-my-boxes",
+    "allow-rename-box",
+    "allow-remove-box",
+    "allow-storage-usage"
   ]
 }

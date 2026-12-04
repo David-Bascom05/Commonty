@@ -12,6 +12,10 @@ const allowed = new Set([
   "manage",
   "mail",
   "set_setting",
+  "my_boxes",
+  "rename_box",
+  "remove_box",
+  "storage_usage",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

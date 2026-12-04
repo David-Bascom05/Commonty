@@ -14,6 +14,7 @@ pub mod health;
 pub mod inbox;
 pub mod keys;
 pub mod locate;
+pub mod mine;
 pub mod piece;
 pub mod pipeline;
 pub mod reader;
