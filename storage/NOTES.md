@@ -155,9 +155,9 @@
   little margin when the laptop is busy. Fix: overlap the stages (chunking,
   sealing, packing, splitting) instead of running them one after another, and
   pack in parallel.
-- Reading from boxes over a network (house, elsewhere): not measurable, there
-  is no network layer. The read path is ready for it: range reads of data
-  pieces, nearest-first ordering still to add (holders are tried newest-first).
+- Reading from boxes over a network: house transfer measured once (250 MB/s
+  up, 680 MB/s down, docs/internal/status.md), not yet a check run on every
+  change; boxes elsewhere not measured.
 
 ## Done since the first night (2026-12-03, second list)
 
@@ -219,8 +219,8 @@
 - Range reads always use the data pieces (that is what makes them cheap); the
   ranking only orders the holders of each piece. A far data piece makes range
   reads slow; reading the whole bundle from near pieces is the fallback.
-- The relay between boxes, signed requests between boxes, the Worker (lease
-  arbiter, spot-check schedule, alerts): the network branch.
+- The storage Worker is not deployed; the boxes' storage alerts are not in
+  their reports.
 - `LocalArbiter` and the repair budget live in memory, per process.
 
 ## Where things are

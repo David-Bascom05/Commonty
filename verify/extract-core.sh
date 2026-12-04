@@ -21,3 +21,4 @@ FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild "$bin/aeneas" -backend lean -lo
   -dest "$here/core-lean" -subdir Core -namespace StorageCore "$here/target/core.llbc" 2>&1 \
   | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -v '^Applied\|^Translated\|^Post-processed' | tee "$here/target/core.aeneas.log"
 echo "$rev" > "$here/core-lean/SOURCE_REV"
+"$here/record-source.sh" core-lean storage/core/src "$repo"

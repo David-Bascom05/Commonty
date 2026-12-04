@@ -92,3 +92,16 @@ no reverse DNS, residential blocklists). The options, for when it is decided:
   collide.
 - Forwarding to an outside inbox.
 - Sending to outside addresses (above).
+
+## Built and not yet
+
+Built: nothing.
+
+Not yet:
+
+- Addresses and aliases.
+- Receiving, sealing and storing mail.
+- Reading in the app.
+- Mail between members, and notices to members' own inboxes.
+- The proofs.
+- Sending to outside addresses, organisation addresses, forwarding: later.
