@@ -410,10 +410,16 @@ pub fn text_of(raw: &[u8]) -> String {
     }
 }
 
-/// How many attachments a message carries, for the inbox list
+/// How many attachments a message carries, for the inbox list: images
+/// with a content id are taken as the HTML's own and not counted
 pub fn count_attachments(raw: &[u8]) -> u32 {
     match parse(raw) {
-        Some(m) if m.parts.len() <= MOST_PARTS => m.attachments.len() as u32,
+        Some(m) if m.parts.len() <= MOST_PARTS => m
+            .attachments
+            .iter()
+            .filter_map(|&id| m.part(id))
+            .filter(|p| !(p.content_id().is_some() && image_type(p.contents()).is_some()))
+            .count() as u32,
         _ => 0,
     }
 }

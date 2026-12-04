@@ -163,9 +163,38 @@ Not done: showing a box that is away.
   stops if it routes a username elsewhere or holds another key. To an alias,
   whose owner only the mail service knows, the person confirms the username
   it reaches before anything is sealed. Sealed here (`seal_for_member`),
-  handed to `/mail/deliver`. Not kept on the sender's devices yet. Cost: the
+  handed to `/mail/deliver`. Cost: the
   sender cannot see the recipient's storage chain, so the generation is the
   one the recipient's device signed, not checked against their boxes.
+- Sent mail: after the mail service takes it, the same message is sealed
+  to this account's own mail key (current generation), signed by this
+  device, with `sent_to` in its summary, and taken in at once like any
+  message (`keep`): kept as the account's own file, in the index as sent,
+  synced to its other devices. `sent_to` is believed only on mail that
+  opens as from this very account. A copy not kept is reported beside
+  "sent", never as a failure to send.
+- Reading (`core/src/message.rs`): mail-parser for the parts, headers and
+  charsets; ammonia for HTML, a short list of tags and attributes, no
+  styles, every image source dropped unless it is a `cid:` part of the
+  message that is really a PNG, JPEG, GIF or WebP (handed over as a data
+  URI; the content policy gained `img-src 'self' data:` for it, nothing
+  remote). Link targets are replaced in the frame by placeholders with the
+  real target as the title; the window lists them and asks `openLink` by
+  index, so the app opens only a link the message holds, and only http or
+  https. HTML with more than 20,000 tags, more than 1,000 MIME parts or a
+  cleaned document over 4 MB is shown as text: the HTML parser's work
+  grows with the square of the nesting.
+- The page's one frame (`mail-html`) is `sandbox=""`, and its document
+  comes only through `srcdoc`, with its own content policy inside;
+  `audit::audit_page` (run by `--audit` and `core/tests/config.rs`) fails
+  on a looser frame, another frame, or page code that makes frames,
+  touches the sandbox or writes markup.
+- Files to attach and where to save an attachment are picked in the
+  system's dialog (tauri-plugin-dialog, called from Rust; no capability
+  grants the window it); the picked files are held in memory as the draft
+  until sent or the app locks. Links open through tauri-plugin-opener, the
+  same way. On Android the save dialog gives a content address, not a
+  path: saving there is not built.
 - A message taken in is kept as `mail/<id>.<hash>.eml`; an id already in the
   index is dropped unread from the box, so nothing replaces a message taken in.
 - The account's mail key is published to the users Worker at each unlock and

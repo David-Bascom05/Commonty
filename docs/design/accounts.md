@@ -267,6 +267,10 @@ Built:
   and an invite, a device signs up with a held name, a second joins by code
   and is approved, others sign in with a security key, a password and the
   recovery key, and a revoke cuts one off (`app/tauri/src/e2e.rs`).
+- Proofs of items 4 (key wrapping: only an account's ways in open its
+  files) and 6, for everyone but the users Worker: the upload tokens it
+  gives follow each account's limit, which is never below what the
+  account's boxes give, so it learns how much they give.
 - Proofs of items 1, 2, 3, 7 and 8, and of the sign-in rules: a held name is
   never taken by another while held and no hold outlives 30 minutes, a key
   speaks for one account, a revoked way never speaks again, the invite's key
@@ -291,6 +295,6 @@ Not yet:
 - Organisations' MLS keys, and teams.
 - Upload tokens; boxes serve a list of owners meanwhile (storage.md).
 - Redirects from old names; the names stay reserved already.
-- Proofs of items 4 and 6; 5 is proved for storage's keys only
-  (`proofs/model/README.md`, Revoke).
+- Item 5 is proved for storage's keys only (`proofs/model/README.md`,
+  Revoke).
 - Joining by bringing a box, and going above the limit: later.

@@ -57,6 +57,8 @@ fn inline_images_are_the_messages_own_and_remote_ones_blocked() {
     // the inline image the HTML used is not listed as an attachment
     assert!(s.attachments.is_empty(), "{:?}", s.attachments);
     assert_eq!(s.text.trim(), "Our news, as text.");
+    assert_eq!(count_attachments(RELATED), 0);
+    assert_eq!(count_attachments(MIXED), 4);
     let head = &s.html.as_deref().unwrap()[..s.html.as_deref().unwrap().find("<body>").unwrap()];
     assert!(head.contains(FRAME_POLICY));
 }

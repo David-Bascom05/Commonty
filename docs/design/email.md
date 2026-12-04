@@ -1,8 +1,8 @@
 # Email
 
-Status: receiving, the hold, aliases, mail between members and notices are
-built and tested, not deployed; the app's inbox is not built. Sending to
-outside addresses later. What is and is not yet is listed at the end.
+Status: receiving, the hold, aliases, mail between members, notices and the
+app's inbox are built and tested, not deployed. Sending to outside addresses
+later. What is and is not yet is listed at the end.
 
 ## Addresses
 
@@ -60,6 +60,18 @@ outside addresses later. What is and is not yet is listed at the end.
   Search runs on the device.
 - On mail from outside, Reply is greyed out, with the tooltip "Commonty does
   not currently support replying to this address".
+- Messages are read in the app: their parts, encoded headers and charsets.
+  A display name that looks like another address shows the real one first.
+- HTML mail is cleaned in the app (no scripts, styles, forms or frames) and
+  shown in a frame sandboxed with nothing allowed. Nothing remote is ever
+  loaded, so no tracking pixels: images are shown only when they are part
+  of the message. Links show their real target and open in the system
+  browser only from the app, after a click.
+- Attachments are listed with name, type and size, and saved where the
+  person picks; never opened by the app.
+- Member mail can carry files, sealed whole with the message (25 MB in
+  all). The sender keeps a copy, sealed to their own mail key, as sent, on
+  all their devices.
 
 ## Between members
 
@@ -149,13 +161,21 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
   labelled verified or unverified, Reply greyed out with its tooltip; mail to
   a member written and sealed on the device; aliases made and switched off;
   the learning spam filter, trained by marks, its state a sealed file synced
-  like any other; search on the device, in the messages themselves. Tested
-  from end to end with the mail Worker (`app/tauri/src/e2e_mail.rs`).
+  like any other; search on the device, in the messages' decoded text.
+  Tested from end to end with the mail Worker (`app/tauri/src/e2e_mail.rs`).
+- Messages in the app (`app/core/src/message.rs`): MIME parts read with
+  mail-parser (mixed, alternative, related, nested messages; RFC 2047
+  headers; charsets), HTML cleaned with ammonia for a frame sandboxed with
+  nothing allowed (the window's audit holds it), only the message's own
+  images, links listed and opened in the system browser, attachments saved
+  through the system's save dialog, display names dressed as other
+  addresses; files attached to member mail; the sender's copy as sent.
+  Tested on real-world and hostile fixtures (scripts, event handlers,
+  `javascript:` links, CSS loads, remote images, oversized attachments,
+  nested multipart and HTML bombs).
 
 Not yet:
 
 - Deploying: the Worker, Email Routing, the fleet's `mailUrl`.
-- Attachments and HTML mail in the app: the message's text is shown as sent.
-- A copy of sent member mail on the sender's devices.
 - Counting mail against the member's whole storage limit (upload tokens).
 - Sending to outside addresses, organisation addresses, forwarding: later.

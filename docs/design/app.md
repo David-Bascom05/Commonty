@@ -91,7 +91,12 @@ Built (`app/NOTES.md` has where it differs from this page):
   (Windows, Android), a password, the recovery key, revoking, and the
   account's ways in on the home screen. The window gained one command,
   `manage`, for what an unlocked device does to its account.
-- The inbox (email.md, Reading), through one more command, `mail`.
+- The inbox (email.md, Reading), through one more command, `mail`:
+  attachments, HTML mail in a frame sandboxed with nothing allowed (the
+  audit holds the page to it; the content policy allows images only as
+  data the app decoded), sent mail. Saving an attachment, attaching files
+  and opening a link go through the system's own dialogs and browser,
+  called from Rust; the window names no file or address.
 
 Not yet:
 
@@ -101,5 +106,7 @@ Not yet:
 - The Android app: compiled, never built into an app or run.
 - The download page on commonty.org.
 - Showing a box that is away.
+- Saving an attachment on Android (the save dialog gives no file path
+  there).
 - Synced folders, photo backup, the other services: with the services.
 - The iPhone app: later.
