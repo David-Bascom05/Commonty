@@ -14,6 +14,11 @@ Code, tests and OS use the same areas.
     organisations, storage limits; proved in `proofs/code/` and modelled in
     `proofs/model/Accounts`) and `worker` (the names Worker, a Durable Object
     in Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
+  - `mail/`: three crates: `core` (pure: addresses, aliases, the directory,
+    pieces in order, the hold; proved in `proofs/code/` and modelled in
+    `proofs/model/Mail`), `seal` (`commonty-mail`: the sealed format, opening,
+    mail between members, the inbox index) and `box` (`commonty-mail-box`, a
+    box's fetcher). [Mail](mail.md).
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), three crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
@@ -28,13 +33,15 @@ Code, tests and OS use the same areas.
     settings and the box's facts file (`options.nix`). Its parts: `system/`
     (the machine and how it boots), `access/` (logins, secrets, the tunnel),
     `disks/` (layout, and `unlock/`), `updates/` (taking releases), `alerts/`.
-  - `services/`: what a box runs when the fleet turns it on: `storage/`.
+  - `services/`: what a box runs when the fleet turns it on: `storage/`,
+    `mail/`.
   - `installer/`: the stick.
 - `workers/`: the Cloudflare Workers, JavaScript. `unlock/`: the unlock
   service, one file with no libraries; `serve.mjs` runs the same code on an
   ordinary machine for tests. `alerts/`: the alerts service; it uses the unlock
   service's signature checks. `storage/`: the storage service: relay, repair
-  leases, spot checks.
+  leases, spot checks. `mail/`: the mail service: Email Routing into the
+  sealing hold, the address directory, notices.
 - `proofs/`: Lean. `model/`: the storage and accounts models. `code/`: the Rust
   of `core/storage/core` and `core/accounts/core`, translated by Aeneas and
   proved.
@@ -64,7 +71,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `storage-boxes`    | Boxes in two homes keep, repair and prove files |
 | `unlock`           | Opening the disks, and refusing to            |
 | `secrets`          | A box opens its own secrets and no other      |
-| `worker`           | The unlock service, with real SSH signatures  |
+| `worker`           | The unlock, alerts, storage and mail services' tests |
 | `releases-switch`  | Signed releases, and undoing bad ones         |
 | `releases-restart` | The same, where a restart is needed           |
 | `whole`            | One command, from a stick to a proven box     |
@@ -73,6 +80,9 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
 | `accounts`         | Accounts: the rules' property tests, the Worker's logic |
+| `mail`             | Mail: the rules' property tests, sealing and opening, the box's fetcher |
+| `mail-config`      | A box takes mail only when it stores, the fleet and its secrets say so |
+| `mail-vm`          | A message sealed in the hold, taken by a box, opened by the member |
 | `app`              | The app's crates' tests, and its config audit |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
@@ -84,4 +94,4 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md)
+[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md)

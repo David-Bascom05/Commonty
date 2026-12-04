@@ -1,0 +1,1 @@
+-- No external functions: since core/mail/core has no derived Debug on field-less enums, Aeneas emits none and Mail.Funs imports nothing from here.

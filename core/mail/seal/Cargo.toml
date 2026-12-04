@@ -1,0 +1,21 @@
+[package]
+name = "commonty-mail"
+description = "Commonty mail: sealed messages (opened in order), member-to-member sealing, the inbox index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-mail-core = { path = "../core" }
+commonty-storage = { path = "../../storage/store" }
+aes-gcm = "0.10"
+blake3 = "1"
+ed25519-dalek = "2"
+getrandom = "0.2"
+hpke = { version = "0.14", default-features = false, features = ["alloc", "x25519", "aes", "getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"

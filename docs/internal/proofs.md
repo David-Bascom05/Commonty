@@ -3,9 +3,10 @@
 Two sets of Lean proofs, both Lean 4.36.0 and Mathlib v4.36.0 from its prebuilt
 cache:
 
-- `proofs/model`: models of storage and accounts (state machines and
+- `proofs/model`: models of storage, accounts and mail (state machines and
   algorithms). `Axioms.lean` prints what each main theorem rests on.
-- `proofs/code/`: proofs on the Rust itself, translated to Lean by Charon and Aeneas
+- `proofs/code/`: proofs on the Rust itself (`core/storage/core`,
+  `core/accounts/core`, `core/mail/core`), translated to Lean by Charon and Aeneas
   (`proofs/code/README.md`). `proofs/code/lean/Audit.lean` prints what each rests on.
 
 A theorem may rest only on `propext`, `Classical.choice` and `Quot.sound` (any of
@@ -13,11 +14,11 @@ them, or none): no `sorryAx`, no added axiom.
 
 ## On every change
 
-`.github/workflows/proofs.yml`, when `proofs/`, `core/storage/core` or
-`core/accounts/core` change:
+`.github/workflows/proofs.yml`, when `proofs/`, `core/storage/core`,
+`core/accounts/core` or `core/mail/core` change:
 
-- `current`: `core/storage/core/src` and `core/accounts/core/src` have no change since the
-  commit in `proofs/code/core-lean/SOURCE_REV` and `proofs/code/accounts-lean/SOURCE_REV`.
+- `current`: each core's `src` has no change since the commit in its
+  `proofs/code/*-lean/SOURCE_REV`.
 - `models`: builds `proofs/model` and runs `Axioms.lean`.
 - `code`: builds `proofs/code/lean` (the Aeneas Lean library comes by git at the rev
   in `lake-manifest.json`) and runs `Audit.lean`.
@@ -43,5 +44,5 @@ lake exe cache get
 cd .. && ./check.sh
 ```
 
-When the Rust changed: `proofs/code/extract-core.sh` or `proofs/code/extract-accounts.sh`
+When the Rust changed: `proofs/code/extract-core.sh`, `extract-accounts.sh` or `extract-mail.sh`
 (they write `SOURCE_REV` and `SOURCE_HASHES`), then the proofs again.

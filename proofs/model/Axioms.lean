@@ -1,5 +1,6 @@
 import Storage
 import Accounts
+import Mail
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -173,3 +174,11 @@ import Accounts
 #print axioms Storage.Located.region_signed_by_worker
 #print axioms Storage.Located.home_signed
 #print axioms Storage.Located.box_cannot_place_itself
+#print axioms Mail.Directory.holds_unique
+#print axioms Mail.Directory.holds_mono
+#print axioms Mail.Directory.delivers_to_one_account
+#print axioms Mail.Sealed.stored_sealed
+#print axioms Mail.Sealed.never_plain
+#print axioms Mail.Stream.open_seal
+#print axioms Mail.Stream.open_is_sealing
+#print axioms Mail.Stream.open_exact

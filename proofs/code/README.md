@@ -404,3 +404,44 @@ Assumptions in the statements: inputs fit in memory (`Caps`: every list of the s
 `usize::MAX`; `replay` needs none, since a state grows by at most one per entry), and for
 `check`/`apply` that no two accounts hold one name, which `apply` itself keeps
 (`log.apply_inv`) and `replay` starts from. Not proved: the derived `Debug` impls (formatting).
+
+## What is proved about core/mail/core (SOURCE_REV in mail-lean/)
+
+`./extract-mail.sh` translates `core/mail/core` into `mail-lean/Mail/` (namespace `MailCore`);
+`mail-lean/MailProofs/` proves it, built as the `Mail` and `MailProofs` libraries. Every
+function translates with no patch and needs no external function (no `Debug` on field-less
+enums, whose std model is missing; `FunsExternal.lean` is empty). `./check.sh` refuses an out-of-date `mail-lean` and audits the theorems below.
+The model is `proofs/model/Mail`: these show the Rust's steps are the model's steps.
+
+```
+module     function          property                                                   theorem
+hold       may_drop          a device took it in, or 2 boxes (1 when only 1 is named)   hold.may_drop_spec
+stream     take              opens only before the last, at the next index, at most 26  stream.take_spec
+           nonce             3 zeros, the index big-endian, the last flag; injective    stream.nonce_spec, stream.nonce_inj
+address    has_dot           true <-> 46 in the bytes                                   address.has_dot_spec
+           username_ok       true -> no dot                                             address.username_ok_no_dot
+           alias_ok          true -> a dot                                              address.alias_ok_dot
+directory  holder            none <-> free; some k -> the model's Holds                 directory.holder_spec
+           make_alias        Ok: was free, has a dot, appended on for the asker,         directory.make_alias_spec
+                             names untouched; refused: unchanged
+           switch_alias      names, and every alias's name and account, unchanged;      directory.switch_alias_spec
+                             refused: unchanged
+           take_names        Ok: every old name kept for its account, no dot, each       directory.take_names_spec
+                             once (the model's Step.names guards); refused: unchanged
+           deliver           some k -> the lowered address is the model's Delivers k:     directory.deliver_spec
+                             no dot and a name of k, or a dot and an alias of k that is on
+           well_kept         true -> the model's Inv: names dotless and once, aliases     directory.well_kept_spec
+                             dotted and once
+           new_directory     empty                                                       directory.new_directory_spec
+address    kind              Username -> no dot; Alias -> a dot                          address.kind_spec
+           lower             ASCII lowercasing, byte for byte                            address.lower_spec
+stream     pieces_for, fits  the piece count; size <= 25 MiB                             stream.{pieces_for,fits}_spec
+           start             index 0, not done                                           stream.start_spec
+```
+
+Helpers proved on the way (specs): `same`, `same_key`, `name_at`, `alias_at`, the counting
+loops (no overflow), `names_shaped`, `names_once`, `names_kept`, `seen_before`,
+`alias_seen_before`, `passed`, `letter_or_digit`, `address_byte`, `bytes_ok`, `lower_byte`,
+`alias_made`, `alias_of`, `acks_needed`. Every function of the crate has a theorem; the
+derived `Clone`/`Debug` impls and the constants are not separately stated.
+`make_alias_spec` assumes the aliases vector is below `usize::MAX` long.

@@ -1,5 +1,6 @@
 import CoreProofs
 import AccountsProofs
+import MailProofs
 -- the headline theorems may use only Lean's three standard axioms: no sorry, no std gaps
 open StorageCore
 #print axioms durable.rebuildable_spec
@@ -125,3 +126,22 @@ open StorageCore
 #print axioms AccountsCore.org.accepts_write_spec
 #print axioms AccountsCore.org.successor_correct
 #print axioms AccountsCore.org.succeed_spec
+#print axioms MailCore.hold.may_drop_spec
+#print axioms MailCore.stream.take_spec
+#print axioms MailCore.stream.nonce_spec
+#print axioms MailCore.stream.nonce_inj
+#print axioms MailCore.address.has_dot_spec
+#print axioms MailCore.address.alias_ok_dot
+#print axioms MailCore.address.username_ok_no_dot
+#print axioms MailCore.directory.holder_spec
+#print axioms MailCore.directory.make_alias_spec
+#print axioms MailCore.directory.switch_alias_spec
+#print axioms MailCore.directory.take_names_spec
+#print axioms MailCore.address.kind_spec
+#print axioms MailCore.address.lower_spec
+#print axioms MailCore.directory.deliver_spec
+#print axioms MailCore.directory.well_kept_spec
+#print axioms MailCore.stream.pieces_for_spec
+#print axioms MailCore.stream.fits_spec
+#print axioms MailCore.stream.start_spec
+#print axioms MailCore.directory.new_directory_spec

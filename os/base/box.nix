@@ -29,6 +29,9 @@
       # fallbacks only), the fleet has the service, and its own secrets hold
       # the owner's key (commonty storage deploy)
       stores = facts ? storage && fleet ? storageUrl && lib.elem "storage-owner" secretNames;
+      # and takes members' mail into it once the fleet has the mail service and
+      # its secrets say whose (docs/design/email.md)
+      mails = stores && fleet ? mailUrl && lib.elem "mail-accounts" secretNames;
     in
     lib.nixosSystem {
       specialArgs = { inherit inputs; };
@@ -46,6 +49,7 @@
         ./updates
         ./alerts
         ../services/storage
+        ../services/mail
         (
           { config, ... }:
           {
@@ -67,12 +71,24 @@
               }
               // (facts.storage or { })
             );
-            sops.secrets = lib.mkIf stores {
-              storage-owner = {
-                owner = "commonty-storage";
-                restartUnits = [ "commonty-storage.service" ];
-              };
+            commonty.mail = lib.mkIf mails {
+              enable = true;
+              accountsFile = config.sops.secrets.mail-accounts.path;
             };
+            sops.secrets = lib.mkMerge [
+              (lib.mkIf stores {
+                storage-owner = {
+                  owner = "commonty-storage";
+                  restartUnits = [ "commonty-storage.service" ];
+                };
+              })
+              (lib.mkIf mails {
+                mail-accounts = {
+                  owner = "commonty-storage";
+                  restartUnits = [ "commonty-mail.service" ];
+                };
+              })
+            ];
           }
         )
       ]
