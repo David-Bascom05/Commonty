@@ -75,7 +75,13 @@ impl Users {
 
     async fn store(&self, w: Writes) -> Result<()> {
         if !w.put.is_empty() {
-            self.state.storage().put_multiple(w.put).await?;
+            // a plain object: put_multiple would serialise the map as a JS Map,
+            // which storage takes without error and stores nothing from
+            let obj = js_sys::Object::new();
+            for (k, v) in &w.put {
+                js_sys::Reflect::set(&obj, &k.as_str().into(), &v.as_str().into())?;
+            }
+            self.state.storage().put_multiple_raw(obj).await?;
         }
         if !w.delete.is_empty() {
             self.state.storage().delete_multiple(w.delete).await?;
