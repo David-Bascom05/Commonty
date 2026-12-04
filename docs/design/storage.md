@@ -1,7 +1,7 @@
 # Storage
 
-Status: built and tested on boxes in VMs; what is not built yet is listed at
-the end (Built / Not yet).
+Status: built and tested on boxes in VMs, not yet on real boxes. What is and
+is not yet is listed at the end.
 
 This page covers keeping everything an owner puts in their cloud, spread over
 boxes in different places, readable by the owner alone. It sits on top of the
@@ -275,23 +275,42 @@ Not proofs, and as important:
   saved at once already lands in bundles of its own; it is worth it once a
   git service keeps repositories here.
 
-## Built / Not yet
+## Built and not yet
 
-Built: chunking, compression, Padmé padding, encryption and k+m pieces;
-placement by region, home, box and disk, the effective ratio below the
-target, and the local piece of large files; per-device keys, generations,
-revoke and the account chain; history with its thinning and deletion; sync
-with conflicts kept; cleanup with pins and repacking; repair with leases,
-owner-signed keep records and a repair budget; the relay, the storage
-Worker's spot checks, leases and where boxes are; box alerts as JSON; the
-speed checks; proofs of 1-12 in the model (9 for what one box sees, see
-proofs/storage/README.md), and of the core's code through Aeneas.
+Built (`storage/NOTES.md` has where it differs from this page):
+
+- Chunks, zstd, Padmé padding, encryption on the device, k+m pieces.
+- Placement by region, home, box and disk; the ratio below the target; the
+  local data piece of large files in the owner's home.
+- Device keys, generations, approving a device by code, revoke, the
+  recovery key, the account chain on the boxes.
+- History, thinned by age and by how often a file changes; deleting for
+  good; deletions that sync.
+- Sync with conflicts kept, offline first; saving while locked.
+- Cleanup with the write barrier, and repacking.
+- Repair with leases, the owner's signed keep records, a repair budget.
+- Range reads from the nearest pieces, decoded from parity when nearer.
+- The relay, signed requests between boxes, and the storage Worker's spot
+  checks, leases and where boxes are.
+- Several owners per box, from a list in its secrets.
+- The history warning in the device's status; box alerts as JSON
+  (`commonty-storage-box status --json`) for the box report.
+- The speed targets as checks on every change (`storage-speed`,
+  `storage-speed-net`).
+- The proofs of 1-12 in the model, and of the core's code; crash tests at
+  every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
+  every check.
 
 Not yet:
 
-- Cleanup waits for every device that is not retired; a lost device is
-  retired by hand.
-- Leases and the repair budget live in memory per process without a Worker.
-- Holder lists are not signed per box, so a lying box can cost availability
-  (not data) until the owner's next keep record.
-- Secure hardware for device keys; packing git objects; the items above.
+- Running on real boxes; the storage Worker is not deployed.
+- A device set up from its recovery key cannot join through the relay
+  alone (storage/NOTES.md).
+- Upload tokens in place of each box's owner list (accounts.md).
+- Expiry of a lost device: it is retired by hand.
+- Holder lists are not signed per box: a lying box can cost availability,
+  not data, until the owner's next keep record.
+- Device keys in secure hardware for the storage command: the app's are
+  (app.md), the command's are in a file.
+- Packing git objects; sharing, a friend's box, moving the old system's
+  data: later.

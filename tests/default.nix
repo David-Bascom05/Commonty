@@ -172,6 +172,7 @@ in
     cat ${../nix/disks/unlock/lib.sh} ${../nix/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../cli/src/install/probe.sh}
+    shellcheck --shell=sh ${../verify/record-source.sh}
     touch $out
   '';
   # a box keeps the owner's files only once the fleet, its facts and its
@@ -259,6 +260,37 @@ in
   cli = pkgs.callPackage ../cli/package.nix { runTests = true; };
   # the app's crates' tests on Linux, and its configuration audit
   app = pkgs.callPackage ../app/package.nix { runTests = true; };
+
+  # the Rust the proofs were extracted from is the Rust in this tree: each
+  # SOURCE_HASHES (verify/record-source.sh) against the files, without Lean
+  proofs-current =
+    let
+      listed =
+        lean: src:
+        let
+          root = toString ../.;
+          files = builtins.sort builtins.lessThan (
+            map (p: pkgs.lib.removePrefix "${root}/" (toString p)) (
+              pkgs.lib.filesystem.listFilesRecursive (../. + "/${src}")
+            )
+          );
+        in
+        {
+          inherit lean src;
+          now = pkgs.lib.concatMapStrings (f: "${builtins.hashFile "sha256" (../. + "/${f}")}  ${f}\n") files;
+          then' = builtins.readFile (../. + "/verify/${lean}/SOURCE_HASHES");
+        };
+      stale = builtins.filter (c: c.now != c.then') [
+        (listed "core-lean" "storage/core/src")
+        (listed "accounts-lean" "accounts/core/src")
+      ];
+    in
+    if stale == [ ] then
+      pkgs.runCommand "proofs-current" { } "touch $out"
+    else
+      throw "the Rust changed since the proofs were extracted (run verify/extract-*.sh): ${
+        toString (map (c: "${c.src} (verify/${c.lean})") stale)
+      }";
 
   # Cargo.nix matches Cargo.lock in every workspace (else: nix run .#cargo-nix)
   cargo-nix =

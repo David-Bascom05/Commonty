@@ -161,6 +161,9 @@
 - Reading from boxes elsewhere: measured through the relay in the
   `storage-speed-net` VM test, not checked: what a box's upload allows needs
   real links, and the VMs' relay is a local Node process.
+- Reading from boxes in the house on real hardware: one transfer measured
+  (250 MB/s up, 680 MB/s down, docs/internal/status.md); the VM check holds
+  reads against plain TCP between the VMs.
 
 ## Done since the first night (2026-12-03, second list)
 
@@ -271,6 +274,8 @@
   device already in the account. Likely fix (not tried): a device still
   holding the recovery key signs its own link before it first asks, so the
   account it gives the relay already lists it.
+- The storage Worker is not deployed; the box report reads
+  `commonty-storage-box status --json` (OS side).
 
 ## Where things are
 

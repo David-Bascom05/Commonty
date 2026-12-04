@@ -51,3 +51,14 @@ owner's device.
 - The remote's address, two offline devices pushing to one branch,
   force-pushes, going public and back, large files, offline browsing, importing
   from and mirroring to GitHub, the ratio for public repositories.
+
+## Built and not yet
+
+Built: nothing; repositories can already be stored as files (storage.md).
+
+Not yet:
+
+- `git-remote-commonty` and signed branches.
+- The site and its tunnel.
+- Public repositories, and private ones in the app.
+- Sharing, issues and pull requests, CI.

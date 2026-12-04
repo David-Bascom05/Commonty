@@ -63,6 +63,7 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `accounts`         | Accounts: the rules' property tests, the Worker's logic |
 | `app`              | The app's crates' tests, and its config audit |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
+| `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
 | `public-facts`     | No public file names a person or a place      |
 | `arm`              | An ARM box evaluates                          |
@@ -70,4 +71,4 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[What is built and proven](status.md) · [Publishing releases](releases.md)
+[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md)
