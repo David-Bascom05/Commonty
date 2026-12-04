@@ -10,6 +10,23 @@ let
   cfg = config.commonty.update;
   fleet = config.commonty.fleet;
   agent = pkgs.callPackage ../../cli/package.nix { agentOnly = true; };
+  # the question to the alerts service, signed with the box's TPM key
+  ask = pkgs.writeShellApplication {
+    name = "commonty-rollout-ask";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.curl
+      pkgs.jq
+      pkgs.openssl
+      pkgs.tpm2-tools
+    ];
+    runtimeEnv = {
+      BOX = config.networking.hostName;
+      ALERTS = fleet.alertsUrl;
+      PCR_BANK = config.commonty.unlock.pcrBank;
+    };
+    text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./ask.sh;
+  };
   signers = pkgs.writeText "allowed-signers" (
     lib.concatMapStrings (key: "admin namespaces=\"commonty-release,commonty-release-index\" ${key}\n") fleet.releaseKeys
   );
@@ -28,7 +45,10 @@ let
       # never restart into disks that could not be opened again
       ++ lib.optional config.commonty.unlock.enable "--before-restart=systemctl start commonty-enrol.service"
       # the boxes before this one in a release's order, as the alerts service has them
-      ++ lib.optional (fleet.alertsUrl != null) "--rollout=${fleet.alertsUrl}"
+      # one user of the TPM at a time (nix/alerts)
+      ++ lib.optional (
+        fleet.alertsUrl != null && config.commonty.unlock.enable
+      ) "--rollout=${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe ask}"
       ++ lib.optional (!cfg.proveBoot) "--no-boot-proof"
       ++ lib.optional config.commonty.tunnel.enable "--tunnel=http://${config.commonty.tunnel.metrics}/ready"
       ++ [ step ]

@@ -43,13 +43,28 @@ def with_first(build):
     build["boxes"]["first"] = dict(build["boxes"]["box"])
 
 
-def may(name, counter, before):
-    """what the service tells a box asking whether it may start"""
-    question = json.dumps({"box": name, "counter": counter, "before": before})
+def may(counter, order):
+    """what the service tells first, asking about a release the admin signed
+    with this order, the question signed with first's key"""
+    release = json.dumps({"counter": counter, "rev": "r", "created": 1, "boxes": {}, "order": order})
+    laptop.succeed(
+        f"printf '%s' {shlex.quote(release)} > /tmp/asked.json",
+        "rm -f /tmp/asked.json.sig && ssh-keygen -q -Y sign -n commonty-release -f /etc/admin-key /tmp/asked.json",
+    )
+    for name in ["asked.json", "asked.json.sig"]:
+        data = laptop.succeed(f"base64 -w0 /tmp/{name}")
+        worker.succeed(f"echo {data} | base64 -d > /tmp/af/{name}")
     return json.loads(
         worker.succeed(
-            f"curl -sf -H 'content-type: application/json' --data {shlex.quote(question)} "
-            f"{ALERTS}/api/rollout"
+            "sleep 1.1",
+            "cd /tmp/af && jq -cn --rawfile release asked.json --rawfile releaseSig asked.json.sig "
+            "'{release: $release, releaseSig: $releaseSig}' | tr -d '\\n' > question "
+            "&& at=$(date +%s) "
+            "&& printf 'commonty rollout v1\\0first\\0%s\\0%s' $at $(sha256sum < question | cut -d' ' -f1) > message "
+            "&& sig=$(openssl dgst -sha256 -sign first.pem message | base64 -w0 | tr '+/' '-_' | tr -d '=') "
+            "&& jq -cn --arg sig $sig --argjson at $at --rawfile question question "
+            "'{box: \"first\", at: $at, sig: $sig, question: $question}' "
+            f"| curl -sf -H 'content-type: application/json' --data-binary @- {ALERTS}/api/rollout",
         )
     )
 
@@ -118,7 +133,7 @@ with subtest("a release switched to is not healthy until the box has booted it")
     assert state()["unbooted"]["trial"]["counter"] == n, state()
     report()
     # a box after it in the order would wait for it
-    assert not may("first", n, ["box"])["go"]
+    assert not may(n, ["box", "first"])["go"]
     # the next look restarts into it, and the boot proves it
     restart_into_release()
     settled()
@@ -128,4 +143,9 @@ with subtest("a release switched to is not healthy until the box has booted it")
     report()
     time.sleep(41)
     report()
-    assert may("first", n, ["box"]) == {"go": True, "why": ""}
+    assert may(n, ["box", "first"]) == {"go": True, "why": ""}
+    # unsigned, the same question changes nothing and is refused
+    unsigned = json.dumps({"box": "first", "counter": n + 50, "before": []})
+    worker.fail(
+        f"curl -sf -H 'content-type: application/json' --data {shlex.quote(unsigned)} {ALERTS}/api/rollout"
+    )
