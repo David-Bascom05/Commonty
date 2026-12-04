@@ -640,8 +640,8 @@ impl Device {
                         });
                     }
                 }
-                let (upload, secret) = users.password_register(&account, password)?;
-                self.add_way(&users, &account, me.as_ref(), PASSWORD, secret, Some(&upload))?
+                let (upload, cid, secret) = users.password_register(&account, &Speak(me.as_ref()), password)?;
+                self.add_way(&users, &account, me.as_ref(), PASSWORD, secret, Some((&upload, cid.as_str())))?
             }
             Manage::OwnerCode => return self.owner_code(),
         };
@@ -677,7 +677,7 @@ impl Device {
         me: &dyn DeviceKey,
         kind: u8,
         secret: Zeroizing<[u8; 32]>,
-        upload: Option<&[u8]>,
+        upload: Option<(&[u8], &str)>,
     ) -> Result<Step, String> {
         let way = FileDeviceKey::from_secret(*secret);
         self.with_client_mut(|c| {

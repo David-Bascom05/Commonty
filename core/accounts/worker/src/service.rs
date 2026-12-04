@@ -230,6 +230,12 @@ struct Mail {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+struct PasswordJson {
+    cid: String,
+    file: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct GuessJson {
     spent: u64,
     locked_until: u64,
@@ -253,9 +259,12 @@ struct Batch {
     // the invite's code, for the invite email
     #[serde(default)]
     code: Option<String>,
-    // an OPAQUE registration upload, for the password way the batch adds
+    // an OPAQUE registration upload, for the password way the batch adds,
+    // and the credential id its registration was given
     #[serde(default)]
     password: Option<String>,
+    #[serde(default)]
+    password_cid: Option<String>,
 }
 
 pub struct Service {
@@ -269,7 +278,13 @@ pub struct Service {
     emails: BTreeMap<Key, String>,
     // the last address change's sequence number, per account
     email_seq: BTreeMap<Key, u64>,
-    passwords: BTreeMap<Key, Vec<u8>>,
+    // each account's password file, under the credential id it was
+    // registered with (never the account key: see password_register)
+    passwords: BTreeMap<Key, (Vec<u8>, Vec<u8>)>,
+    // a registration's credential id, until the add-way that commits it
+    pending_cid: BTreeMap<Key, Vec<u8>>,
+    // the last registration's sequence number, per account
+    reg_seq: BTreeMap<Key, u64>,
     logins: BTreeMap<String, Login>,
     mailbox: BTreeMap<String, Mail>,
     pub(crate) outbox: BTreeMap<u64, Event>,
@@ -310,6 +325,8 @@ impl Service {
             emails: BTreeMap::new(),
             email_seq: BTreeMap::new(),
             passwords: BTreeMap::new(),
+            pending_cid: BTreeMap::new(),
+            reg_seq: BTreeMap::new(),
             logins: BTreeMap::new(),
             mailbox: BTreeMap::new(),
             outbox: BTreeMap::new(),
@@ -372,7 +389,15 @@ impl Service {
             } else if let Some(key) = k.strip_prefix("n:") {
                 s.email_seq.insert(hex32(key).map_err(|_| bad())?, v.parse().map_err(|_| bad())?);
             } else if let Some(key) = k.strip_prefix("p:") {
-                s.passwords.insert(hex32(key).map_err(|_| bad())?, b64(&v).map_err(|_| bad())?);
+                let f: PasswordJson = serde_json::from_str(&v).map_err(|_| bad())?;
+                s.passwords.insert(
+                    hex32(key).map_err(|_| bad())?,
+                    (hex::decode(&f.cid).map_err(|_| bad())?, b64(&f.file).map_err(|_| bad())?),
+                );
+            } else if let Some(key) = k.strip_prefix("c:") {
+                s.pending_cid.insert(hex32(key).map_err(|_| bad())?, hex::decode(&v).map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("r:") {
+                s.reg_seq.insert(hex32(key).map_err(|_| bad())?, v.parse().map_err(|_| bad())?);
             } else if let Some(key) = k.strip_prefix("g:") {
                 let account = hex32(key).map_err(|_| bad())?;
                 let g: GuessJson = serde_json::from_str(&v).map_err(|_| bad())?;
@@ -524,7 +549,14 @@ impl Service {
                 })
                 .ok_or(Failure::Malformed(Malformed::Action))?;
             let file = password::password_file(&b64(up)?).map_err(|_| Failure::Malformed(Malformed::Json))?;
-            password = Some((account, file));
+            // only the credential id this account's own signed registration was given
+            let cid = b
+                .password_cid
+                .as_deref()
+                .and_then(|c| hex::decode(c).ok())
+                .filter(|c| self.pending_cid.get(&account) == Some(c))
+                .ok_or(Failure::Malformed(Malformed::Key))?;
+            password = Some((account, (cid, file)));
         }
 
         let mut w = Writes::default();
@@ -566,9 +598,12 @@ impl Service {
             }
             self.emails.insert(target, email);
         }
-        if let Some((account, file)) = password {
-            w.put.insert(format!("p:{}", hex::encode(account)), B64.encode(&file));
-            self.passwords.insert(account, file);
+        if let Some((account, (cid, file))) = password {
+            let pj = PasswordJson { cid: hex::encode(&cid), file: B64.encode(&file) };
+            w.put.insert(format!("p:{}", hex::encode(account)), serde_json::to_string(&pj).unwrap_or_default());
+            w.delete.push(format!("c:{}", hex::encode(account)));
+            self.pending_cid.remove(&account);
+            self.passwords.insert(account, (cid, file));
         }
         let mut evs = Vec::new();
         if let Some(to) = fresh_address {
@@ -848,14 +883,75 @@ impl Service {
         self.opaque.clone().ok_or(Failure::Corrupt(u64::MAX))
     }
 
-    // POST /v1/password/register {account, request}: the server's half, stateless
-    fn password_register(&mut self, body: &[u8]) -> Result<Reply, Failure> {
+    // A guess spent, or refused while the account's password is locked: every
+    // OPRF evaluation counts, registering included
+    fn spend_guess(&mut self, account: &Key, now: u64, w: &mut Writes) -> Result<Guesses, Reply> {
+        let g = self.guesses.get(account).copied().unwrap_or_else(|| guess::fresh(account));
+        if !guess::may_guess(&g, now) {
+            return Err(Reply::error(
+                429,
+                &format!("too many tries: the password is locked until {}", g.locked_until),
+            ));
+        }
+        let g = guess::guessed(&g, now);
+        w.put.insert(
+            format!("g:{}", hex::encode(account)),
+            serde_json::to_string(&GuessJson {
+                spent: g.spent,
+                locked_until: g.locked_until,
+            })
+            .unwrap_or_default(),
+        );
+        self.guesses.insert(*account, g);
+        Ok(g)
+    }
+
+    // POST /v1/password/register {account, request, by, seq, signature}:
+    // signed by the account's root or one of its ways, its sequence above the
+    // last, and a guess spent. The OPRF is evaluated under a fresh random
+    // credential id, never the one logins use: it becomes the login's only
+    // when a signed add-way commits the upload made with it, so registering
+    // can never be used to test passwords against the live key.
+    fn password_register<R: RngCore + CryptoRng>(&mut self, rng: &mut R, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let v: Value = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
         let account = hex32(v["account"].as_str().unwrap_or_default()).map_err(Failure::Malformed)?;
+        let by = hex32(v["by"].as_str().unwrap_or_default()).map_err(Failure::Malformed)?;
+        let seq = v["seq"].as_u64().ok_or(Failure::Malformed(Malformed::Json))?;
         let req = b64(v["request"].as_str().unwrap_or_default())?;
-        let answer = password::register_answer(&self.setup()?, &req, &account)
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(v["signature"].as_str().unwrap_or_default(), &mut sig)
+            .map_err(|_| Failure::Malformed(Malformed::Signature))?;
+        ed25519_dalek::VerifyingKey::from_bytes(&by)
+            .map_err(|_| Failure::BadSignature)?
+            .verify_strict(
+                &crate::wire::register_bytes(&self.owner, &account, &by, seq, &req),
+                &ed25519_dalek::Signature::from_bytes(&sig),
+            )
+            .map_err(|_| Failure::BadSignature)?;
+        if signin::find(&self.state.signin, &account).is_none()
+            || !signin::speaker_ok(&self.state.signin, &account, &by)
+        {
+            return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+        }
+        if seq <= self.reg_seq.get(&account).copied().unwrap_or(0) {
+            return Err(Failure::SignIn(SignInRefused::Replayed));
+        }
+        let mut cid = vec![0u8; 32];
+        rng.fill_bytes(&mut cid);
+        let answer = password::register_answer(&self.setup()?, &req, &cid)
             .map_err(|_| Failure::Malformed(Malformed::Json))?;
-        Ok(Reply::json(json!({ "response": B64.encode(answer) })))
+        let mut w = Writes::default();
+        if let Err(r) = self.spend_guess(&account, now, &mut w) {
+            return Ok(r);
+        }
+        w.put.insert(format!("r:{}", hex::encode(account)), seq.to_string());
+        w.put.insert(format!("c:{}", hex::encode(account)), hex::encode(&cid));
+        self.reg_seq.insert(account, seq);
+        self.pending_cid.insert(account, cid.clone());
+        Ok(Reply {
+            writes: w,
+            ..Reply::json(json!({ "response": B64.encode(answer), "cid": hex::encode(cid) }))
+        })
     }
 
     // POST /v1/password/login {name, request}: one guess, counted now
@@ -866,28 +962,20 @@ impl Service {
         let Some(account) = self.state.account_named(name) else {
             return Ok(Reply::error(404, "no such account"));
         };
-        let g = self.guesses.get(&account).copied().unwrap_or_else(|| guess::fresh(&account));
-        if !guess::may_guess(&g, now) {
-            return Ok(Reply::error(
-                429,
-                &format!("too many tries: the password is locked until {}", g.locked_until),
-            ));
-        }
-        let g = guess::guessed(&g, now);
-        let file = self.passwords.get(&account).cloned();
+        // the login's credential id is the registered one; an account with
+        // no password gets an answer under its key, which opens nothing
+        let (cid, file) = match self.passwords.get(&account) {
+            Some((cid, file)) => (cid.clone(), Some(file.clone())),
+            None => (account.to_vec(), None),
+        };
         // everything that can fail first; memory changes after
-        let (state, answer) = password::login_answer(rng, &self.setup()?, file.as_deref(), &req, &account)
+        let (state, answer) = password::login_answer(rng, &self.setup()?, file.as_deref(), &req, &cid)
             .map_err(|_| Failure::Malformed(Malformed::Json))?;
         let mut w = Writes::default();
-        w.put.insert(
-            format!("g:{}", hex::encode(account)),
-            serde_json::to_string(&GuessJson {
-                spent: g.spent,
-                locked_until: g.locked_until,
-            })
-            .unwrap_or_default(),
-        );
-        self.guesses.insert(account, g);
+        let g = match self.spend_guess(&account, now, &mut w) {
+            Ok(g) => g,
+            Err(r) => return Ok(r),
+        };
         let mut id = [0u8; 16];
         rng.fill_bytes(&mut id);
         let id = hex::encode(id);
@@ -971,7 +1059,7 @@ impl Service {
             "hold" if post => got(self.hold(body, now)),
             "password/register" if post => {
                 let made = self.ensure_setup(rng);
-                with_writes(got(self.password_register(body)), made)
+                with_writes(got(self.password_register(rng, body, now)), made)
             }
             "password/login" if post => {
                 let made = self.ensure_setup(rng);

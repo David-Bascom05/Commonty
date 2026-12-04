@@ -63,6 +63,10 @@ pub fn hex32(s: &str) -> Result<Key, String> {
     Ok(k)
 }
 
+// a password's registration: the OPAQUE upload, the credential id the
+// Worker gave it, and the password's way secret
+pub type Registered = (Vec<u8>, String, zeroize::Zeroizing<[u8; 32]>);
+
 impl Users {
     // `owner`: the fleet owner's account key; `admins`: fleet.json's adminKeys
     pub fn new(t: Box<dyn Transport>, owner: Key, admins: Vec<String>) -> Users {
@@ -267,7 +271,7 @@ impl Users {
         by: &dyn Speaker,
         way: &dyn Speaker,
         kind: u8,
-        password_upload: Option<&[u8]>,
+        password: Option<(&[u8], &str)>,
     ) -> Result<(), String> {
         let st = self.state()?;
         let w = Way {
@@ -283,8 +287,8 @@ impl Users {
         });
         let mut s = self.signed(&act, by);
         s.proof = Some(self.proof(account, &w, way));
-        let extra = match password_upload {
-            Some(up) => json!({ "password": B64.encode(up) }),
+        let extra = match password {
+            Some((up, cid)) => json!({ "password": B64.encode(up), "password_cid": cid }),
             None => json!({}),
         };
         self.submit(vec![s], extra).map(|_| ())
@@ -485,28 +489,45 @@ impl Users {
         answer(self.t.call("DELETE", &format!("/v1/mailbox/{id}"), b"")?).map(|_| ())
     }
 
-    // A password for the account: the OPAQUE upload and the password's way
-    // secret (from the export key). The caller adds the way with the upload.
+    // A password for the account, asked for by one of its ways (`by`): the
+    // OPAQUE upload, the credential id the Worker gave this registration, and
+    // the password's way secret (from the export key). The caller adds the
+    // way with the upload and the id.
     pub fn password_register(
         &self,
         account: &Key,
+        by: &dyn Speaker,
         pw: &str,
-    ) -> Result<(Vec<u8>, zeroize::Zeroizing<[u8; 32]>), String> {
+    ) -> Result<Registered, String> {
         let mut rng = rand_core::OsRng;
         let start = password::client_register_start(&mut rng, pw.as_bytes())?;
+        // milliseconds: above every earlier registration of the account
+        let seq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let sig = by.sign(&commonty_accounts_worker::wire::register_bytes(
+            &self.owner,
+            account,
+            &by.public(),
+            seq,
+            &start.message,
+        ));
         let v = self.call(
             "POST",
             "/v1/password/register",
-            json!({ "account": hex::encode(account), "request": B64.encode(&start.message) })
+            json!({ "account": hex::encode(account), "request": B64.encode(&start.message),
+                    "by": hex::encode(by.public()), "seq": seq, "signature": hex::encode(sig) })
                 .to_string()
                 .as_bytes(),
         )?;
+        let cid = v["cid"].as_str().unwrap_or_default().to_string();
         let resp = B64
             .decode(v["response"].as_str().unwrap_or_default())
             .map_err(|_| "an odd answer")?;
         let (upload, export) =
             password::client_register_finish(&mut rng, &start.state, pw.as_bytes(), &resp)?;
-        Ok((upload, crate::ways::way_secret(PASSWORD, &export)))
+        Ok((upload, cid, crate::ways::way_secret(PASSWORD, &export)))
     }
 
     // One guess: the account and the password's way secret, or why not

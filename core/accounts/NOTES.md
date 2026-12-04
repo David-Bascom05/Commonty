@@ -87,6 +87,13 @@
 - `POST /v1/password/{register,login,finish}`: OPAQUE (opaque-ke 4:
   Ristretto255, 3DH, Argon2id on the device). The server setup is made at the
   first password request and stored with that request whatever its outcome.
+- Registering a password (security review, 2026-12-04) is signed by the
+  account's root or one of its ways (`register_bytes`: the account, the
+  signer, a sequence above the last, the request's SHA-256), and spends a
+  guess like a login. Its OPRF runs under a fresh random credential id, never
+  the login's: the id becomes the login's only when a signed add-way commits
+  the upload made with it (`password_cid` in the batch), so registering can
+  never be used to test passwords against the live key offline.
 - Mail (`mailside.rs`, docs/internal/mail.md): the users Worker publishes the
   mail Worker's names table (every account's names, its devices' keys, its
   mail key; signed with NAMES_SEED) and asks it for notices (signed with

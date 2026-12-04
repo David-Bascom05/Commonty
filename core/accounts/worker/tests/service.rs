@@ -507,25 +507,12 @@ fn passwords_go_through_opaque_and_lock_after_a_few_guesses() {
     let mut w = World::new();
     owner_in(&mut w);
     let pw = b"correct horse battery staple";
-    let start = password::client_register_start(&mut OsRng, pw).unwrap();
-    let ans = w
-        .post(
-            "/v1/password/register",
-            json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message) }),
-        )
-        .unwrap();
-    let (upload, export) = password::client_register_finish(
-        &mut OsRng,
-        &start.state,
-        pw,
-        &B64.decode(ans["response"].as_str().unwrap()).unwrap(),
-    )
-    .unwrap();
+    let (upload, export, cid) = register_password(&mut w, 50, 1, pw).unwrap();
     // the password's way key comes from the export key; key 70 stands in for it
     let _ = export;
     let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
     add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
-    w.batch(vec![add], json!({ "password": B64.encode(&upload) })).unwrap();
+    w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
     assert!(w.store.0.keys().any(|k| k.starts_with("p:")));
 
     let login = |w: &mut World, pw: &[u8]| -> Result<[u8; 64], (u16, String)> {
@@ -779,16 +766,10 @@ fn the_opaque_setup_is_stored_even_when_its_first_request_fails() {
     let setup = w.store.0.get("s:opaque").cloned().expect("stored");
     // a password registered now still opens after a restart
     let pw = b"correct horse battery staple";
-    let start = password::client_register_start(&mut OsRng, pw).unwrap();
-    let ans = w
-        .post("/v1/password/register",
-              json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message) }))
-        .unwrap();
-    let (upload, _) = password::client_register_finish(&mut OsRng, &start.state, pw,
-        &B64.decode(ans["response"].as_str().unwrap()).unwrap()).unwrap();
+    let (upload, _, cid) = register_password(&mut w, 50, 1, pw).unwrap();
     let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
     add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
-    w.batch(vec![add], json!({ "password": B64.encode(&upload) })).unwrap();
+    w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
     assert_eq!(w.store.0.get("s:opaque"), Some(&setup));
     let mut again = w.restarted();
     let start = password::client_login_start(&mut OsRng, pw).unwrap();
@@ -895,4 +876,68 @@ proptest! {
             commonty_mail_core::address::username_ok(&s)
         );
     }
+}
+
+// a password registration, signed by way `by`: the upload, the export key, the credential id
+type Registered = (Vec<u8>, [u8; 64], String);
+
+fn register_password(w: &mut World, by: u8, seq: u64, pw: &[u8]) -> Result<Registered, (u16, String)> {
+    let start = password::client_register_start(&mut OsRng, pw).unwrap();
+    let sig = signing(by).sign(&commonty_accounts_worker::wire::register_bytes(&owner(), &owner(), &public(by), seq, &start.message));
+    let ans = w.post(
+        "/v1/password/register",
+        json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message),
+                "by": hex::encode(public(by)), "seq": seq, "signature": hex::encode(sig.to_bytes()) }),
+    )?;
+    let (upload, export) = password::client_register_finish(
+        &mut OsRng,
+        &start.state,
+        pw,
+        &B64.decode(ans["response"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    Ok((upload, export, ans["cid"].as_str().unwrap().to_string()))
+}
+
+#[test]
+fn registering_a_password_is_signed_counted_and_never_the_login_key() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let pw = b"correct horse battery staple";
+    // unsigned, or by a stranger: refused
+    let start = password::client_register_start(&mut OsRng, pw).unwrap();
+    refused(
+        w.post("/v1/password/register", json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message) })),
+        "malformed",
+    );
+    refused(register_password(&mut w, 77, 1, pw).map(|_| Value::Null), "NotSpeaker");
+    let (upload, export, cid) = register_password(&mut w, 50, 1, pw).unwrap();
+    refused(register_password(&mut w, 50, 1, pw).map(|_| Value::Null), "Replayed");
+    // committed only with the id its registration was given
+    let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
+    add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
+    refused(w.batch(vec![add.clone()], json!({ "password": B64.encode(&upload), "password_cid": "00".repeat(32) })), "malformed");
+    w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
+    // a login with the right password gives the registration's export key
+    let start = password::client_login_start(&mut OsRng, pw).unwrap();
+    let a = w.post("/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) })).unwrap();
+    let (fin, login_export) = password::client_login_finish(&mut OsRng, &start.state, pw,
+        &B64.decode(a["response"].as_str().unwrap()).unwrap()).unwrap();
+    w.post("/v1/password/finish", json!({ "id": a["id"], "finalization": B64.encode(&fin) })).unwrap();
+    assert_eq!(login_export, export);
+    // registering again (a way of the account) evaluates another key: what it
+    // gives for the same password is not the login's, so it tests nothing
+    let (_, again, _) = register_password(&mut w, 50, 2, pw).unwrap();
+    assert_ne!(again, login_export);
+    // and every registration spends a guess: repeating them locks the password
+    for seq in 3..20 {
+        if register_password(&mut w, 50, seq, b"another guess entirely").is_err() {
+            break;
+        }
+    }
+    let locked = register_password(&mut w, 50, 30, pw).unwrap_err();
+    assert_eq!(locked.0, 429, "{}", locked.1);
+    let start = password::client_login_start(&mut OsRng, pw).unwrap();
+    let l = w.post("/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) }));
+    assert_eq!(l.unwrap_err().0, 429);
 }
