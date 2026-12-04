@@ -12,7 +12,7 @@ Code, tests and OS use the same areas.
     `proofs/code/`), `store` and `net`.
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
-    `proofs/model/Accounts`) and `worker` (the names Worker, a Durable Object
+    `proofs/model/Accounts`) and `worker` (the users Worker, a Durable Object
     in Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), three crates in the same workspace: `core` (pure:
