@@ -974,6 +974,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-core",
  "commonty-storage",
+ "commonty-storage-core",
  "commonty-storage-net",
  "ed25519-dalek",
  "getrandom 0.2.17",

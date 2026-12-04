@@ -11,6 +11,7 @@ commonty-mail = { path = "../seal" }
 commonty-mail-core = { path = "../core" }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
+commonty-storage-core = { path = "../../storage/core" }
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "2"
 getrandom = "0.2"

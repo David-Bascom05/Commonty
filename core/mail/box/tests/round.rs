@@ -38,7 +38,7 @@ impl FakeHold {
 struct As<'a>(&'a FakeHold, &'a str);
 
 impl Hold for As<'_> {
-    fn call(&self, op: &str, f: Value) -> Result<Answer, String> {
+    fn call(&self, op: &str, f: Value, _most: u64) -> Result<Answer, String> {
         let h = self.0;
         h.calls.borrow_mut().push(op.to_string());
         let mut ms = h.messages.borrow_mut();
@@ -92,10 +92,12 @@ fn two_boxes_keep_each_message_then_the_hold_drops_it() {
     hold.add(&a);
     hold.add(&b);
     let (box1, box2) = (MemStore::new(1 << 30), MemStore::new(1 << 30));
-    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &box1).unwrap();
+    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &box1, None).unwrap();
     assert_eq!((r.stored, r.acked, r.refused), (2, 2, 0));
     assert_eq!(hold.messages.borrow().len(), 2);
-    let kept = box1.get(&blob_name(SPACE, &hex(&a.head.id))).unwrap();
+    let kept = box1
+        .get(&blob_name(SPACE, &hex(&a.head.id), a.encode().len() as u64))
+        .unwrap();
     assert_eq!(Sealed::decode(&kept).unwrap(), a);
     assert!(
         commonty_mail::sealed::open(&[1; 32], &Sealed::decode(&kept).unwrap())
@@ -105,7 +107,7 @@ fn two_boxes_keep_each_message_then_the_hold_drops_it() {
     );
     // the box keeps only sealed bytes: the body is nowhere in them
     assert!(!kept.windows(64).any(|w| w == &raw[..64]));
-    round(&As(&hold, "box2"), ACCOUNT, SPACE, &box2).unwrap();
+    round(&As(&hold, "box2"), ACCOUNT, SPACE, &box2, None).unwrap();
     assert!(hold.messages.borrow().is_empty());
     assert_eq!(box2.list(&format!("o/{SPACE}/mail/")).unwrap().len(), 2);
 }
@@ -117,9 +119,9 @@ fn a_box_that_stopped_before_its_ack_acks_without_fetching_again() {
     hold.add(&seal(&pk, 0, b"", b"x").unwrap());
     *hold.fail_acks.borrow_mut() = 1;
     let store = MemStore::new(1 << 20);
-    assert!(round(&As(&hold, "box1"), ACCOUNT, SPACE, &store).is_err());
+    assert!(round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, None).is_err());
     hold.calls.borrow_mut().clear();
-    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store).unwrap();
+    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, None).unwrap();
     assert_eq!((r.stored, r.acked), (0, 1));
     assert_eq!(*hold.calls.borrow(), vec!["list", "ack"]);
 }
@@ -147,10 +149,103 @@ fn what_is_not_a_sealed_message_is_left_in_the_hold() {
         });
     }
     let store = MemStore::new(1 << 20);
-    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store).unwrap();
+    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, None).unwrap();
     assert_eq!((r.stored, r.acked, r.refused), (1, 1, 2));
     assert_eq!(
         store.list(&format!("o/{SPACE}/mail/")).unwrap(),
-        vec![blob_name(SPACE, &hex(&good.head.id))]
+        vec![blob_name(
+            SPACE,
+            &hex(&good.head.id),
+            good.encode().len() as u64
+        )]
     );
+}
+
+// a hold that answers more than it may: a piece longer than a piece, a head
+// longer than a head, more pieces than any message has
+struct Lying {
+    head: Vec<u8>,
+    piece: Vec<u8>,
+    pieces: u64,
+    asked: RefCell<Vec<(String, u64)>>,
+}
+
+impl Hold for Lying {
+    fn call(&self, op: &str, f: Value, most: u64) -> Result<Answer, String> {
+        self.asked.borrow_mut().push((op.to_string(), most));
+        match op {
+            "list" => Ok(Answer::Json(
+                json!([{"id": "33".repeat(16), "pieces": self.pieces, "size": 10}]),
+            )),
+            "get" if f["part"].as_i64() == Some(-1) => Ok(Answer::Bytes(self.head.clone())),
+            "get" => Ok(Answer::Bytes(self.piece.clone())),
+            _ => Ok(Answer::Json(json!({}))),
+        }
+    }
+}
+
+#[test]
+fn a_hold_that_lies_about_sizes_gets_nothing_kept() {
+    let pk = public_of(&[1; 32]).unwrap();
+    let mut s = seal(&pk, 0, b"", b"x").unwrap();
+    s.head.id = [0x33; 16];
+    let store = MemStore::new(1 << 30);
+    // a piece one byte longer than any piece can be
+    let big = Lying {
+        head: s.head.encode(),
+        piece: vec![0; (1 << 20) + 17],
+        pieces: 2,
+        asked: RefCell::new(vec![]),
+    };
+    assert!(round(&big, ACCOUNT, SPACE, &store, None).is_err());
+    // every answer was asked for no longer than it may be
+    for (op, most) in big.asked.borrow().iter() {
+        assert!(*most <= (1 << 20) + 16 || op == "list", "{op} {most}");
+    }
+    // a head that is not a head: no piece is asked for
+    let bad = Lying {
+        head: vec![1; 100],
+        piece: vec![],
+        pieces: 1,
+        asked: RefCell::new(vec![]),
+    };
+    assert_eq!(
+        round(&bad, ACCOUNT, SPACE, &store, None).unwrap().refused,
+        1
+    );
+    assert_eq!(bad.asked.borrow().len(), 2);
+    // more pieces than the largest message has
+    let many = Lying {
+        head: s.head.encode(),
+        piece: vec![0; 16],
+        pieces: 1000,
+        asked: RefCell::new(vec![]),
+    };
+    assert_eq!(
+        round(&many, ACCOUNT, SPACE, &store, None).unwrap().refused,
+        1
+    );
+    assert!(store.list("o/").unwrap().is_empty());
+}
+
+#[test]
+fn mail_over_the_members_budget_or_the_boxs_room_stays_in_the_hold() {
+    let pk = public_of(&[1; 32]).unwrap();
+    let hold = FakeHold::default();
+    let a = seal(&pk, 0, b"", &[7; 5000]).unwrap();
+    let b = seal(&pk, 0, b"", &[7; 5000]).unwrap();
+    hold.add(&a);
+    hold.add(&b);
+    let store = MemStore::new(1 << 30);
+    let one = a.encode().len() as u64;
+    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, Some(one + 100)).unwrap();
+    assert_eq!((r.stored, r.acked, r.over), (1, 1, 1));
+    assert_eq!(hold.messages.borrow().len(), 2);
+    // a box near full keeps nothing more
+    let small = MemStore::new(one + 10);
+    let r = round(&As(&hold, "box2"), ACCOUNT, SPACE, &small, None).unwrap();
+    assert_eq!((r.stored, r.over), (0, 2));
+    // room again: what waited is taken
+    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, None).unwrap();
+    assert_eq!((r.stored, r.acked), (1, 2));
 }

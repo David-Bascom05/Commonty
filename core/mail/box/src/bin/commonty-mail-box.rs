@@ -42,7 +42,8 @@ struct Config {
     // the piece store and the key, as the storage server's
     data: PathBuf,
     key_file: PathBuf,
-    // a secret: one line per member, "<account hex> <storage space hex>"
+    // a secret: one line per member, "<account hex> <storage space hex>
+    // [mail budget in bytes]"
     accounts_file: PathBuf,
     #[serde(default = "every")]
     every: u64,
@@ -52,7 +53,7 @@ fn every() -> u64 {
     60
 }
 
-fn accounts(cfg: &Config) -> Result<Vec<(String, String)>, String> {
+fn accounts(cfg: &Config) -> Result<Vec<(String, String, Option<u64>)>, String> {
     let text = std::fs::read_to_string(&cfg.accounts_file)
         .map_err(|e| format!("{}: {e}", cfg.accounts_file.display()))?;
     let hex64 = |s: &str| {
@@ -64,8 +65,11 @@ fn accounts(cfg: &Config) -> Result<Vec<(String, String)>, String> {
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
-            [a, s] if hex64(a) && hex64(s) => Ok((a.to_string(), s.to_string())),
-            _ => Err(format!("not \"<account> <space>\": {l}")),
+            [a, s] if hex64(a) && hex64(s) => Ok((a.to_string(), s.to_string(), None)),
+            [a, s, b] if hex64(a) && hex64(s) && b.parse::<u64>().is_ok() => {
+                Ok((a.to_string(), s.to_string(), b.parse().ok()))
+            }
+            _ => Err(format!("not \"<account> <space> [budget]\": {l}")),
         })
         .collect()
 }
@@ -79,16 +83,17 @@ fn once(cfg: &Config, hold: &HttpHold, store: &DirStore) -> bool {
             return false;
         }
     };
-    for (account, space) in list {
-        match round(hold, &account, &space, store) {
+    for (account, space, budget) in list {
+        match round(hold, &account, &space, store, budget) {
             Ok(r) => {
-                if r.stored + r.refused > 0 {
+                if r.stored + r.refused + r.over > 0 {
                     println!(
-                        "{}: kept {}, acknowledged {}, refused {}",
+                        "{}: kept {}, acknowledged {}, refused {}, left in the hold for want of room {}",
                         &account[..8],
                         r.stored,
                         r.acked,
-                        r.refused
+                        r.refused,
+                        r.over
                     );
                 }
             }

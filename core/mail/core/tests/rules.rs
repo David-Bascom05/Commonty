@@ -81,7 +81,7 @@ proptest! {
     #[test]
     fn pieces_cover_the_message(size in 0..=MOST) {
         let n = pieces_for(size);
-        prop_assert!(n >= 1 && n <= MOST_PIECES);
+        prop_assert!((1..=MOST_PIECES).contains(&n));
         prop_assert!((n - 1) * PIECE < size.max(1) && size <= n * PIECE);
     }
 
