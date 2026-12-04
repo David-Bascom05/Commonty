@@ -16,7 +16,11 @@
         "width": 960,
         "height": 680,
         "minWidth": 360,
-        "minHeight": 480
+        "minHeight": 480,
+        "resizable": true,
+        "maximizable": true,
+        "minimizable": true,
+        "fullscreen": false
       }
     ],
     "security": {

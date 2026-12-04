@@ -76,7 +76,7 @@ fn mail_worker(port: u16, notices: &Path, names: &SigningKey, users: &SigningKey
 }
 
 fn pin() -> Option<Zeroizing<String>> {
-    Some(Zeroizing::new("4321".into()))
+    Some(Zeroizing::new("654321".into()))
 }
 
 fn list(d: &Device, f: MailFilter) -> Value {

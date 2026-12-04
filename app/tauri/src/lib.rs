@@ -17,6 +17,7 @@ mod oslock;
 mod signin;
 mod frametest;
 mod smoke;
+mod titlebar;
 #[cfg(desktop)]
 mod updater;
 mod walk;
@@ -76,6 +77,7 @@ pub fn run() {
     let builder = builder.plugin(updater::plugin());
     builder
         .setup(|app| {
+            titlebar::buttons();
             let dir = app.path().app_data_dir()?;
             let device = Device::open(&dir);
             let settings = device.settings();

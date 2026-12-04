@@ -24,7 +24,7 @@ use std::process::Command;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-const PIN: &str = "4321";
+const PIN: &str = "654321";
 
 fn pin() -> Option<Zeroizing<String>> {
     Some(Zeroizing::new(PIN.into()))
@@ -238,7 +238,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     }
 
     // a security key, added from the phone (asked again), then signing in a new device with it
-    assert!(phone.manage(&Manage::AddSecurityKey { pin: Some(Zeroizing::new("0000".into())), key_pin: Some(Zeroizing::new("2468".into())) }).is_err(), "a wrong device PIN when asked again");
+    assert!(phone.manage(&Manage::AddSecurityKey { pin: Some(Zeroizing::new("000000".into())), key_pin: Some(Zeroizing::new("2468".into())) }).is_err(), "a wrong device PIN when asked again");
     phone
         .manage(&Manage::AddSecurityKey { pin: pin(), key_pin: Some(Zeroizing::new("2468".into())) })
         .unwrap();

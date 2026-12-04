@@ -262,6 +262,10 @@ fn sign_in(way: Value) -> Result<Value, String> {
             Ok(json!({ "done": false }))
         }
         "create" => {
+            let pin = way["pin"].as_str().unwrap_or_default();
+            if w.needs_pin {
+                crate::devkey::check_new_pin(pin)?;
+            }
             w.set_up = true;
             w.unlocked = true;
             w.holding = None;
@@ -375,11 +379,13 @@ fn desktop() -> Vec<Step> {
         s("Login", "", "c-field#name"),
         s("SecurityKey", "__w.click('.gate .out .link', 'Use a security key')", "c-field#key-pin"),
         s("Recovery", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => __w.click('.gate .out .link', 'Use your recovery key'), 300)", "c-field#recovery"),
-        s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.type('#name input', 'david'); __w.type('#signin-pin input', '1234'); __w.click('.gate .out .link', 'Approve from another device'); }, 300)", ".approve-card canvas"),
+        s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.type('#name input', 'david'); __w.type('#signin-pin input', '123456'); __w.click('.gate .out .link', 'Approve from another device'); }, 300)", ".approve-card canvas"),
         s("Join", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300)", "c-field#invite"),
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
         s("DevicePin", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-pin#create-pin"),
-        s("RecoveryShow", "__w.type('#create-pin input', '1234'); __w.click('.gate c-button button')", "c-codebox code"),
+        s("PinSix", "__w.type('#create-pin input', '12a34567')", "=document.querySelector('#create-pin input').value === '123456' && document.querySelectorAll('#create-pin .cell').length === 6 && document.querySelectorAll('#create-pin .cell.on').length === 6"),
+        s("PinShort", "__w.type('#create-pin input', '12345'); __w.click('.gate c-button button')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('c-codebox') && document.querySelectorAll('#create-pin .cell').length === 6"),
+        s("RecoveryShow", "__w.type('#create-pin input', '123456'); __w.click('.gate c-button button')", "c-codebox code"),
         s("Home", "__w.click('.gate c-button button', \"I've saved it\")", ".home-page .apps"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
@@ -405,7 +411,7 @@ fn desktop() -> Vec<Step> {
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
-        s("StateUpdate", "__w.type('#pin input', '1234'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
+        s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".no-files"),
     ]

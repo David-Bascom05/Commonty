@@ -170,6 +170,14 @@ for (const kind of ["pointerdown", "keydown", "wheel", "touchstart"]) {
   }, { passive: true });
 }
 
+// F11: the whole window fills the screen; the engine takes the window with it
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "F11") return;
+  e.preventDefault();
+  const done = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  done?.catch(() => {});
+});
+
 // the app locks by itself when idle or the computer locks: notice it
 setInterval(async () => {
   const was = status?.unlocked;

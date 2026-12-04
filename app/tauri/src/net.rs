@@ -328,7 +328,7 @@ mod tests {
         add(&mut old, &spec);
         drop(old);
         let store = FileStore::new(tmp.path().join("keys"));
-        let device: Arc<dyn DeviceKey> = Arc::new(HeldKey::load(&store, Some("1234")).unwrap());
+        let device: Arc<dyn DeviceKey> = Arc::new(HeldKey::load(&store, Some("123456")).unwrap());
         let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
         let net = Net::default();
         assert_eq!(net.connect(&mut c), 1);

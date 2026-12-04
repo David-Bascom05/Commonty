@@ -436,7 +436,7 @@ mod tests {
         assert!(d.set_up());
         assert!(d.things().is_err());
         assert!(d.unlock(None).is_err(), "the file store wants its PIN");
-        d.unlock(Some("4321")).unwrap();
+        d.unlock(Some("654321")).unwrap();
         assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
         d.lock(Why::Asked);
         assert!(d.things().is_err());
@@ -444,8 +444,8 @@ mod tests {
         // locked: sealed to the account's key, opened at the next unlock
         d.save_locked("photos/a.txt", b"taken while locked").unwrap();
         assert!(d.view("photos/a.txt").is_err());
-        assert!(d.unlock(Some("0000")).is_err(), "a wrong PIN opens nothing");
-        d.unlock(Some("4321")).unwrap();
+        assert!(d.unlock(Some("000000")).is_err(), "a wrong PIN opens nothing");
+        d.unlock(Some("654321")).unwrap();
         assert_eq!(
             d.view("photos/a.txt").unwrap().text.as_deref(),
             Some("taken while locked")
@@ -467,7 +467,7 @@ mod tests {
         let keys = old_device_with(tmp.path(), Some(&box_dir));
         let d = device(tmp.path());
         // reaching the box adds this device's own key to the account
-        d.unlock(Some("4321")).unwrap();
+        d.unlock(Some("654321")).unwrap();
         assert!(!leftover_keys(&tmp.path().join(STORAGE)).is_empty());
         d.lock(Why::Asked);
         // another device of the owner revokes it
@@ -475,7 +475,7 @@ mod tests {
         other.add_box(&box_dir, "r", "h", "box").unwrap();
         other.sync().unwrap();
         other.revoke("phone").unwrap();
-        let err = d.unlock(Some("4321")).unwrap_err();
+        let err = d.unlock(Some("654321")).unwrap_err();
         assert!(err.contains("removed") || err.contains("revoked"), "{err}");
         assert!(d.things().is_err());
     }
@@ -496,11 +496,11 @@ mod tests {
         assert!(tmp.path().join("storage/origin-folder").exists());
         assert!(!new.join("salt").exists());
 
-        d.unlock(Some("4321")).unwrap();
+        d.unlock(Some("654321")).unwrap();
         d.save_locked("diary/secret-entry.txt", b"today").unwrap();
         d.lock(Why::Asked);
         d.save_locked("diary/locked-entry.txt", b"tonight").unwrap();
-        d.unlock(Some("4321")).unwrap();
+        d.unlock(Some("654321")).unwrap();
         assert_eq!(d.view("diary/locked-entry.txt").unwrap().text.as_deref(), Some("tonight"));
         d.lock(Why::Asked);
         let mut files = vec![];
@@ -513,7 +513,7 @@ mod tests {
         // a second start moves nothing back or over
         drop(d);
         let d = device(tmp.path());
-        d.unlock(Some("4321")).unwrap();
+        d.unlock(Some("654321")).unwrap();
         assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
     }
 
@@ -558,7 +558,7 @@ mod tests {
         }
         let d = device(tmp.path());
         let started = std::time::Instant::now();
-        d.unlock(Some("4321")).unwrap();
+        d.unlock(Some("654321")).unwrap();
         // one connect timeout (3 s) side by side, not one per box and call
         assert!(started.elapsed().as_secs() < 8, "{:?}", started.elapsed());
         assert!(!d.sync_if_due(crate::net::network_now()), "just synced");
