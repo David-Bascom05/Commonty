@@ -61,7 +61,7 @@ let
     inherit src;
     cargoLock.lockFile = ../Cargo.lock;
     # lto, one codegen unit, stripped
-    buildType = "release-app";
+    buildType = "app";
     cargoBuildFlags = [
       "-p"
       "commonty-app"

@@ -29,16 +29,16 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-# the app as it ships: cargo build --profile release-app
-[profile.release-app]
+# the app as it ships: cargo build --profile app
+[profile.app]
 inherits = "release"
 debug = 0
 lto = true
 codegen-units = 1
 strip = true
 
-# the names Worker's wasm: worker-build --profile release-worker
-[profile.release-worker]
+# the names Worker's wasm: worker-build --profile worker
+[profile.worker]
 inherits = "release"
 debug = 0
 opt-level = "s"

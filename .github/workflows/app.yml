@@ -122,11 +122,11 @@ jobs:
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build -- --profile release-app
-          find ../target/release-app/bundle -name '*.sig' -delete
+            cargo tauri build -- --profile app
+          find ../target/app/bundle -name '*.sig' -delete
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.platform }}
           path: |
-            target/release-app/bundle/**/*
+            target/app/bundle/**/*
           if-no-files-found: error

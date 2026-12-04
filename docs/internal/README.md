@@ -45,7 +45,7 @@ Code, tests and OS use the same areas.
   own cached build, so a change rebuilds only the crates it touches.
   `Cargo.nix` is generated from `Cargo.lock`: after changing dependencies, run
   `nix run .#cargo-nix` and commit it. Cargo's own release builds use the
-  `release-app` and `release-worker` profiles.
+  `app` and `worker` profiles.
 - `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`,
   the machines, and `<name>.py`, what happens to them. Those that install a box
   share `lib/installed.nix` and `lib/installed.py`.

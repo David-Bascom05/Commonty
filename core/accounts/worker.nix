@@ -41,7 +41,7 @@ stdenv.mkDerivation {
     runHook preBuild
     export HOME=$TMPDIR
     cd core/accounts/worker
-    worker-build --profile release-worker
+    worker-build --profile worker
     runHook postBuild
   '';
   installPhase = ''
