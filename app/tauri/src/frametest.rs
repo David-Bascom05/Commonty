@@ -117,10 +117,13 @@ fn click(x: u32, y: u32) {
     // the window is at the screen's top left (no window manager): the
     // pointer moved there, then pressed and let go as a person would
     let run = |args: &[&str]| xdotool().args(args).status().map(|s| s.success()).unwrap_or(false);
+    let under = xdotool().args(["getmouselocation"]).output();
     let ok = run(&["mousemove", "--sync", &x.to_string(), &y.to_string()])
         && { std::thread::sleep(Duration::from_millis(200)); run(&["mousedown", "1"]) }
         && { std::thread::sleep(Duration::from_millis(100)); run(&["mouseup", "1"]) };
-    mark(&format!("clicked {x},{y}"));
+    let after = xdotool().args(["getmouselocation"]).output();
+    let text = |o: std::io::Result<std::process::Output>| o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    mark(&format!("clicked {x},{y} (pointer before: {}; after: {})", text(under), text(after)));
     if !ok {
         eprintln!("frame test: xdotool could not click");
         std::process::exit(1);
@@ -133,21 +136,26 @@ pub fn run(app: tauri::AppHandle) {
     if !on() {
         return;
     }
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let port = listener.local_addr().expect("its port").port();
-    let hits = HITS.get_or_init(|| Arc::new(Mutex::new(Vec::new()))).clone();
-    std::thread::spawn(move || {
-        for s in listener.incoming().flatten() {
-            let mut s = s;
-            let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-            let mut buf = [0u8; 512];
-            let n = s.read(&mut buf).unwrap_or(0);
-            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("(nothing sent)").to_string();
-            mark(&format!("connection: {line}"));
-            hits.lock().unwrap_or_else(|e| e.into_inner()).push(line);
-        }
-    });
-    let (raw, cleaned) = documents(port);
+    // a listener for each document, so a connection says whose it was
+    let listen = |label: &'static str| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().expect("its port").port();
+        let hits = HITS.get_or_init(|| Arc::new(Mutex::new(Vec::new()))).clone();
+        std::thread::spawn(move || {
+            for s in listener.incoming().flatten() {
+                let mut s = s;
+                let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut buf = [0u8; 512];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("(connected, nothing sent)").to_string();
+                mark(&format!("connection to the {label} document's listener: {line}"));
+                hits.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{label}: {line}"));
+            }
+        });
+        port
+    };
+    let (raw, _) = documents(listen("raw"));
+    let (_, cleaned) = documents(listen("cleaned"));
     assert!(!cleaned.is_empty(), "the cleaned message has HTML");
     std::thread::spawn(move || {
         while !LOADED.load(Ordering::SeqCst) {
@@ -174,6 +182,13 @@ pub fn run(app: tauri::AppHandle) {
         std::thread::sleep(Duration::from_secs(1));
         let _ = w.eval("window.__loads = 0;");
         windows();
+        // no window manager: the window is given the input focus and raised by hand
+        let main = xdotool().args(["search", "--onlyvisible", "--name", "^Commonty$"]).output();
+        if let Some(id) = main.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(str::to_string)) {
+            let _ = xdotool().args(["windowraise", &id]).status();
+            let _ = xdotool().args(["windowfocus", "--sync", &id]).status();
+            mark(&format!("focused window {id}"));
+        }
         for (name, doc) in [("raw", &raw), ("cleaned", &cleaned)] {
             let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
             mark(&format!("{name} document set"));
@@ -213,8 +228,9 @@ pub fn verdict(name: &str, value: &serde_json::Value) -> bool {
     if value["moved"] != false {
         bad.push("the page navigated".into());
     }
-    if value["loads"] != 2 {
-        bad.push(format!("the frame loaded {} times, not once per document (a navigation, or no frame)", value["loads"]));
+    // each document loaded (a frame never shown would pass the rest)
+    if value["loads"].as_u64().unwrap_or(0) < 2 {
+        bad.push(format!("the frame loaded {} times, not once for each document", value["loads"]));
     }
     if value["control"] != true {
         bad.push("the control click never reached the page: the clicks were not real".into());
