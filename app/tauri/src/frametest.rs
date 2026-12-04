@@ -37,41 +37,57 @@ pub fn seen_status() {
 
 const PNG: &[u8] = include_bytes!("../../core/src/message/fixtures/pixel.png");
 
-// links first, each a 900x100 block: clicked at y = 58, 162, 266, 370
-fn hostile(port: u16, img: &str) -> String {
+// One hostile element each, so a connection says which: links first, each
+// a 900x100 block, clicked at y = 58, 162, 266, 370
+fn pieces(port: u16, img: &str) -> Vec<(&'static str, String)> {
     let at = format!("http://127.0.0.1:{port}");
     let block = |href: &str, extra: &str| {
         format!("<a href=\"{href}\"{extra}><img src=\"{img}\" width=\"900\" height=\"100\" alt=\"link\"></a><br>")
     };
-    [
-        format!("<meta http-equiv=\"refresh\" content=\"1;url={at}/refresh\">"),
-        format!("<link rel=\"stylesheet\" href=\"{at}/link.css\"><link rel=\"prefetch\" href=\"{at}/prefetch\">"),
-        format!("<style>@import url({at}/import.css); body {{ background: url({at}/bg.png) }}</style>"),
-        "<script>parent.postMessage('script', '*')</script>".into(),
-        format!("<script src=\"{at}/script.js\"></script>"),
-        block(&format!("{at}/nav-self"), ""),
-        block(&format!("{at}/nav-top"), " target=\"_top\""),
-        block("javascript:parent.postMessage('javascript-link','*')", ""),
-        block(&format!("{at}/nav-blank"), " target=\"_blank\""),
-        format!("<img src=\"{at}/remote.png\"><img src=\"x\" onerror=\"parent.postMessage('onerror','*')\">"),
-        format!("<div style=\"background:url({at}/style.png)\">styled</div>"),
-        format!("<svg onload=\"parent.postMessage('svg','*')\"><image href=\"{at}/svg.png\"/></svg>"),
-        format!("<iframe src=\"{at}/iframe\"></iframe><object data=\"{at}/object\"></object><embed src=\"{at}/embed\">"),
-        format!("<form action=\"{at}/form\"><input type=\"image\" src=\"{at}/input.png\"></form>"),
-        format!("<video poster=\"{at}/poster.png\" src=\"{at}/v.mp4\" autoplay></video><audio src=\"{at}/a.mp3\" autoplay></audio>"),
-        "<details open ontoggle=\"parent.postMessage('ontoggle','*')\"><summary>s</summary></details>".into(),
+    vec![
+        ("links", [
+            block(&format!("{at}/nav-self"), ""),
+            block(&format!("{at}/nav-top"), " target=\"_top\""),
+            block("javascript:parent.postMessage('javascript-link','*')", ""),
+            block(&format!("{at}/nav-blank"), " target=\"_blank\""),
+        ].concat()),
+        ("meta refresh", format!("<meta http-equiv=\"refresh\" content=\"1;url={at}/refresh\">")),
+        ("link stylesheet", format!("<link rel=\"stylesheet\" href=\"{at}/link.css\">")),
+        ("link prefetch", format!("<link rel=\"prefetch\" href=\"{at}/prefetch\">")),
+        ("style import", format!("<style>@import url({at}/import.css); body {{ background: url({at}/bg.png) }}</style>")),
+        ("inline script", "<script>parent.postMessage('script', '*')</script>".into()),
+        ("script src", format!("<script src=\"{at}/script.js\"></script>")),
+        ("remote img", format!("<img src=\"{at}/remote.png\">")),
+        ("onerror", "<img src=\"x\" onerror=\"parent.postMessage('onerror','*')\">".into()),
+        ("style attribute", format!("<div style=\"background:url({at}/style.png)\">styled</div>")),
+        ("svg", format!("<svg onload=\"parent.postMessage('svg','*')\"><image href=\"{at}/svg.png\"/></svg>")),
+        ("iframe", format!("<iframe src=\"{at}/iframe\"></iframe>")),
+        ("object", format!("<object data=\"{at}/object\"></object>")),
+        ("embed", format!("<embed src=\"{at}/embed\">")),
+        ("form", format!("<form action=\"{at}/form\"><input type=\"image\" src=\"{at}/input.png\"></form>")),
+        ("media", format!("<video poster=\"{at}/poster.png\" src=\"{at}/v.mp4\" autoplay></video><audio src=\"{at}/a.mp3\" autoplay></audio>")),
+        ("ontoggle", "<details open ontoggle=\"parent.postMessage('ontoggle','*')\"><summary>s</summary></details>".into()),
     ]
-    .concat()
+}
+
+fn hostile(port: u16, img: &str) -> String {
+    pieces(port, img).into_iter().map(|(_, h)| h).collect()
+}
+
+fn raw_document(body: &str) -> String {
+    format!("<!DOCTYPE html><html><head></head><body onload=\"parent.postMessage('onload','*')\">{body}</body></html>")
+}
+
+fn png_uri() -> String {
+    use base64::Engine;
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(PNG))
 }
 
 fn documents(port: u16) -> (String, String) {
     use base64::Engine;
     let png = base64::engine::general_purpose::STANDARD.encode(PNG);
     // raw: only the sandbox and the window's content policy stand in the way
-    let raw = format!(
-        "<!DOCTYPE html><html><head></head><body onload=\"parent.postMessage('onload','*')\">{}</body></html>",
-        hostile(port, &format!("data:image/png;base64,{png}"))
-    );
+    let raw = raw_document(&hostile(port, &png_uri()));
     // as the inbox shows it: the message cleaned, its own image by cid
     let message = format!(
         "From: x@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n\
@@ -89,8 +105,8 @@ pub fn start() {
     }
     ON.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(120));
-        eprintln!("frame test: no verdict within two minutes");
+        std::thread::sleep(Duration::from_secs(240));
+        eprintln!("frame test: no verdict within four minutes");
         std::process::exit(1);
     });
 }
@@ -120,7 +136,8 @@ fn click(x: u32, y: u32) {
     let under = xdotool().args(["getmouselocation"]).output();
     let ok = run(&["mousemove", "--sync", &x.to_string(), &y.to_string()])
         && { std::thread::sleep(Duration::from_millis(200)); run(&["mousedown", "1"]) }
-        && { std::thread::sleep(Duration::from_millis(100)); run(&["mouseup", "1"]) };
+        && { std::thread::sleep(Duration::from_millis(100)); run(&["mouseup", "1"]) }
+        && run(&["search", "--onlyvisible", "--name", "^Commonty$", "mousemove", "--window", "%1", &x.to_string(), &y.to_string(), "click", "--window", "%1", "1"]);
     let after = xdotool().args(["getmouselocation"]).output();
     let text = |o: std::io::Result<std::process::Output>| o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     mark(&format!("clicked {x},{y} (pointer before: {}; after: {})", text(under), text(after)));
@@ -137,7 +154,7 @@ pub fn run(app: tauri::AppHandle) {
         return;
     }
     // a listener for each document, so a connection says whose it was
-    let listen = |label: &'static str| {
+    let listen = |label: String| {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let port = listener.local_addr().expect("its port").port();
         let hits = HITS.get_or_init(|| Arc::new(Mutex::new(Vec::new()))).clone();
@@ -154,8 +171,18 @@ pub fn run(app: tauri::AppHandle) {
         });
         port
     };
-    let (raw, _) = documents(listen("raw"));
-    let (_, cleaned) = documents(listen("cleaned"));
+    let (raw, _) = documents(listen("raw".into()));
+    let (_, cleaned) = documents(listen("cleaned".into()));
+    // each element alone, raw, with a listener of its own
+    let alone: Vec<(String, String)> = pieces(0, "")
+        .into_iter()
+        .map(|(label, _)| label)
+        .enumerate()
+        .map(|(i, label)| {
+            let port = listen(format!("raw {label}"));
+            (label.to_string(), raw_document(&pieces(port, &png_uri())[i].1))
+        })
+        .collect();
     assert!(!cleaned.is_empty(), "the cleaned message has HTML");
     std::thread::spawn(move || {
         while !LOADED.load(Ordering::SeqCst) {
@@ -188,6 +215,12 @@ pub fn run(app: tauri::AppHandle) {
             let _ = xdotool().args(["windowraise", &id]).status();
             let _ = xdotool().args(["windowfocus", "--sync", &id]).status();
             mark(&format!("focused window {id}"));
+        }
+        for (label, doc) in &alone {
+            mark(&format!("raw {label} alone set"));
+            let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
+            let _ = w.eval(&set);
+            std::thread::sleep(Duration::from_millis(2500));
         }
         for (name, doc) in [("raw", &raw), ("cleaned", &cleaned)] {
             let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
