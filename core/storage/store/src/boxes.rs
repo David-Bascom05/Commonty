@@ -255,17 +255,36 @@ impl PieceStore for DirStore {
     }
     fn free(&self) -> io::Result<u64> {
         self.up()?;
-        let s = rustix::fs::statvfs(&self.root).map_err(io::Error::from)?;
-        Ok(s.f_bavail.saturating_mul(s.f_frsize))
+        Ok(disk_space(&self.root)?.0)
     }
     fn space(&self) -> io::Result<(u64, u64)> {
         self.up()?;
-        let s = rustix::fs::statvfs(&self.root).map_err(io::Error::from)?;
-        Ok((
-            s.f_bavail.saturating_mul(s.f_frsize),
-            s.f_blocks.saturating_mul(s.f_frsize),
-        ))
+        disk_space(&self.root)
     }
+}
+
+// free and total bytes of the disk holding `dir`
+#[cfg(unix)]
+fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
+    let s = rustix::fs::statvfs(dir).map_err(io::Error::from)?;
+    Ok((
+        s.f_bavail.saturating_mul(s.f_frsize),
+        s.f_blocks.saturating_mul(s.f_frsize),
+    ))
+}
+
+#[cfg(windows)]
+fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: a NUL-ended path and two u64s that outlive the call
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((free, total))
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {

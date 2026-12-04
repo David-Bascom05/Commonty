@@ -3298,7 +3298,7 @@ rec {
       };
       "commonty-app" = rec {
         crateName = "commonty-app";
-        version = "0.1.0";
+        version = "0.2.0";
         edition = "2021";
         crateBin = [
           {
@@ -3889,7 +3889,14 @@ rec {
           {
             name = "rustix";
             packageId = "rustix";
+            target = { target, features }: (target."unix" or false);
             features = [ "fs" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Storage_FileSystem" ];
           }
           {
             name = "zstd";

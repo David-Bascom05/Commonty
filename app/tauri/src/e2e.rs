@@ -82,11 +82,14 @@ fn cli() -> PathBuf {
     if let Some(p) = std::env::var_os("COMMONTY_CLI") {
         return PathBuf::from(p);
     }
-    // target/debug/deps/<this test> -> target/debug/commonty
+    // target/debug/commonty, above this test wherever cargo put it
+    // (target/debug/deps/, or target/debug/build/<crate>/<hash>/out/ in newer cargo)
     let me = std::env::current_exe().unwrap();
-    let p = me.parent().unwrap().parent().unwrap().join("commonty");
-    assert!(p.exists(), "build the command first (cargo build -p commonty) or set COMMONTY_CLI");
-    p
+    me.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("commonty"))
+        .find(|p| p.is_file())
+        .expect("build the command first (cargo build -p commonty) or set COMMONTY_CLI")
 }
 
 fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
