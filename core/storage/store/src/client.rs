@@ -406,6 +406,16 @@ impl Client {
     ) -> Result<(Client, String), Error> {
         let keys = Keys::generate()?;
         let recovery = keys.recovery_key();
+        Ok((Client::init_keys_with(dir, device_name, &keys, device)?, recovery))
+    }
+
+    // the same with the root made by the caller (who signs with it first)
+    pub fn init_keys_with(
+        dir: &Path,
+        device_name: &str,
+        keys: &Keys,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<Client, Error> {
         let mut c = Client::make_held(dir, device_name, keys.owner(), device)?;
         c.ring.gens.insert(0, keys.gen0());
         let me = c.member();
@@ -421,7 +431,7 @@ impl Client {
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save_keys()?;
         c.save()?;
-        Ok((c, recovery))
+        Ok(c)
     }
 
     // A device set up from the recovery key with its own key held elsewhere:
