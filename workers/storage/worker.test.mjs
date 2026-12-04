@@ -1086,9 +1086,8 @@ test('a flood of box record slots locks no member out', async () => {
   const [s1, m1, a] = await make('2001:db8:1:1::5');
   const [s2, m2, b] = await make('2001:db8:1:1::6');
   assert.deepEqual([s1, s2], [200, 200]);
-  // one IPv6 /64 (and its /56) is one address: its ration is spent
+  // one IPv6 /64 is one address: its ration is spent
   assert.equal((await make('2001:db8:1:1:ffff::1'))[0], 403);
-  assert.equal((await make('2001:db8:1:2::1'))[0], 403);
   later(86401);
   assert.equal((await call(m1, 'mine-put', { id: a, slot: m1.pub, sealed }, {}, '2001:db8:1:1::5'))[0], 200);
   assert.equal((await call(m2, 'mine-put', { id: b, slot: m2.pub, sealed }, {}, '2001:db8:1:1::5'))[0], 200);
@@ -1114,18 +1113,79 @@ test('a flood of box record slots locks no member out', async () => {
   assert.deepEqual(await list(), []);
 });
 
-// many addresses together make no more than so many slots an hour
-test('new box record slots are rationed an hour in all', async () => {
-  const { call } = await service({ MINE_PER_HOUR: '3' });
+// the ration is per IPv4 address or IPv6 /64, and nothing counts everyone
+// together: one sender cannot spend the others'
+test('new box record slots are rationed per address only', async () => {
+  const { call } = await service({ MINE_PER_ADDRESS: '1', MINE_MOST: '200' });
   const sealed = 'ab'.repeat(259);
-  const make = async (n) => {
+  let n = 0;
+  const make = async (ip) => {
+    n += 1;
     const k = key(seed(0x80 + n));
-    return (await call(k, 'mine-put', { id: (0x200 + n).toString(16).repeat(22).slice(0, 64), slot: k.pub, sealed }, {}, `192.0.2.${n + 1}`))[0];
+    return (await call(k, 'mine-put', { id: (0x200 + n).toString(16).repeat(22).slice(0, 64), slot: k.pub, sealed }, {}, ip))[0];
   };
-  for (let n = 0; n < 3; n += 1) assert.equal(await make(n), 200);
-  assert.equal(await make(3), 403);
-  later(3600);
-  assert.equal(await make(4), 200);
+  assert.equal(await make('2001:db8:5:5::1'), 200);
+  assert.equal(await make('2001:db8:5:5:ffff::2'), 403, 'the same /64');
+  assert.equal(await make('2001:db8:5:6::1'), 200, 'another /64 of the same /56');
+  assert.equal(await make('192.0.2.1'), 200);
+  assert.equal(await make('192.0.2.1'), 403);
+  // more senders in an hour than any count in all would let through
+  for (let i = 0; i < 80; i += 1) assert.equal(await make(`198.18.${i >> 8}.${i & 255}`), 200);
+});
+
+// the ration is spent only on a slot taken: one refused (no room, or a
+// message taken before) costs nothing
+test('a refused box record slot spends no ration', async () => {
+  const { call } = await service({ MINE_PER_ADDRESS: '2', MINE_MOST: '2' });
+  const sealed = 'ab'.repeat(259);
+  const k = (n) => key(seed(0xa0 + n));
+  const id = (n) => (0x300 + n).toString(16).repeat(22).slice(0, 64);
+  const put = (n, ip, tweak = {}) => call(k(n), 'mine-put', { id: id(n), slot: k(n).pub, sealed }, tweak, ip).then((a) => a[0]);
+  // the board full of proven slots, from other addresses
+  assert.equal(await put(0, '192.0.2.10'), 200);
+  assert.equal(await put(1, '192.0.2.11'), 200);
+  later(86400);
+  assert.equal(await put(0, '192.0.2.10'), 200);
+  assert.equal(await put(1, '192.0.2.11'), 200);
+  // no room: refused, again and again, and nothing spent
+  for (let i = 0; i < 5; i += 1) assert.equal(await put(2, '192.0.2.20'), 403);
+  // room again: the address still has both
+  assert.equal((await call(k(0), 'mine-put', { id: id(0), slot: k(0).pub, sealed: '' }))[0], 200);
+  assert.equal((await call(k(1), 'mine-put', { id: id(1), slot: k(1).pub, sealed: '' }))[0], 200);
+  assert.equal(await put(2, '192.0.2.20'), 200);
+  // a message older than the key's last is refused, and costs nothing either
+  assert.equal((await call(k(2), 'mine-put', { id: id(6), slot: k(2).pub, sealed }, { at: now() - 1 }, '192.0.2.20'))[0], 403);
+  assert.equal(await put(3, '192.0.2.20'), 200);
+  assert.equal(await put(4, '192.0.2.20'), 403, 'two a day');
+});
+
+// at the cap a new slot replaces the oldest fresh one; proven slots stay
+test('a full board pushes out fresh slots only, oldest first', async () => {
+  const { call, env } = await service({ MINE_MOST: '3' });
+  const list = async () => (await (await worker.fetch(new Request('https://storage/storage/mine-list', { method: 'POST', body: '{}' }), env)).json()).records.map((r) => r.id);
+  const sealed = 'ab'.repeat(259);
+  const k = (n) => key(seed(0xc0 + n));
+  const id = (n) => (0x400 + n).toString(16).repeat(22).slice(0, 64);
+  const put = (n) => call(k(n), 'mine-put', { id: id(n), slot: k(n).pub, sealed }, {}, `192.0.2.${100 + n}`).then((a) => a[0]);
+  assert.equal(await put(0), 200);
+  later(86400);
+  assert.equal(await put(0), 200, 'written again a day on: proven');
+  assert.equal(await put(1), 200);
+  later(10);
+  assert.equal(await put(2), 200);
+  // rewritten within the day: still fresh
+  assert.equal(await put(1), 200);
+  later(10);
+  assert.equal(await put(3), 200);
+  assert.deepEqual((await list()).sort(), [id(0), id(2), id(3)].sort(), 'the oldest fresh went');
+  later(10);
+  assert.equal(await put(4), 200);
+  assert.deepEqual((await list()).sort(), [id(0), id(3), id(4)].sort());
+  // every slot proven: a new one is refused, none pushed out
+  later(86400);
+  for (const n of [3, 4]) assert.equal(await put(n), 200);
+  assert.equal(await put(5), 403);
+  assert.deepEqual((await list()).sort(), [id(0), id(3), id(4)].sort());
 });
 
 // rows written before slots expired: kept as written when this runs, for a month

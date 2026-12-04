@@ -23,9 +23,8 @@
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
 // (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
-// MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS and
-// MINE_PER_HOUR (new slots a day from one address, an IPv6 /56 as one, and an
-// hour in all), MINE_NEW and MINE_IDLE
+// MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS (new slots
+// a day from one IPv4 address or IPv6 /64), MINE_NEW and MINE_IDLE
 // (seconds a slot written once, and one written since, is kept unwritten).
 //
 // "This box is mine" (docs/design/accounts.md, Privacy): members' records of
@@ -58,7 +57,6 @@ const MINE_SEALED = /^[0-9a-f]{518}$/;
 const MINE_SPARE = 64;
 const MINE_PER_ADDRESS = 16;
 // devices write each slot of theirs again daily (storage/store/src/mine.rs, REFRESH)
-const MINE_PER_HOUR = 64;
 const MINE_NEW = 7 * 24 * 60 * 60;
 const MINE_IDLE = 30 * 24 * 60 * 60;
 
@@ -841,33 +839,33 @@ export class Storage {
   // bytes again to keep it) or removed (sealed empty), signed by the key the
   // slot holds now. Nothing proves a new slot is a member's: that would need
   // an anonymous credential (accounts' upload tokens), so new slots are
-  // rationed instead, and the fleet's owner can clear the ones made since a
-  // time. With every slot taken, a new one takes the place of the oldest not
-  // written again on a later day: a flood pushes out its own slots, not
-  // those members' devices keep writing.
+  // rationed per address instead, and the fleet's owner can clear the ones
+  // made since a time. With every slot taken, a new one takes the place of
+  // the oldest fresh one (not written again a day or more after it was
+  // made); a proven slot is never pushed out for a new one. The ration is
+  // spent only on a slot taken.
   async minePut(body, from) {
     const shaped = (msg) => msg.op === 'mine-put' && HEX64.test(msg.id ?? '') && HEX64.test(msg.slot ?? '')
       && (msg.sealed === '' || (typeof msg.sealed === 'string' && MINE_SEALED.test(msg.sealed)));
+    let fresh = false;
     const allowed = async (key, msg) => {
       if (!shaped(msg)) return false;
       const row = await this.storage.get(`mine:${msg.id}`);
       if (row) return row.slot === key;
       if (msg.sealed === '' || msg.slot !== key) return false;
-      if (!(await this.mineRation(from))) return false;
-      const rows = await this.live();
-      if (rows.size >= this.mineMost()) {
-        let oldest = null;
-        for (const [k, r] of rows) {
-          if (r.again) continue;
-          if (oldest === null || r.made < oldest[1]) oldest = [k, r.made];
-        }
-        if (oldest === null) return false;
-        await this.storage.delete(oldest[0]);
-      }
-      return true;
+      fresh = (await this.mineRation(from)).left > 0 && (await this.mineRoom()) !== false;
+      return fresh;
     };
     const [msg, , refused] = await this.signed(body, allowed);
     if (refused) return refused;
+    if (fresh) {
+      // checked again where nothing else runs between: room first, then the ration
+      const room = await this.mineRoom();
+      const ration = await this.mineRation(from);
+      if (room === false || ration.left <= 0) return text(403, 'no room for a new slot');
+      if (room !== true) await this.storage.delete(room);
+      await this.storage.put(`minerate:${from}`, { day: ration.day, n: ration.n + 1 });
+    }
     if (msg.sealed === '') {
       await this.storage.delete(`mine:${msg.id}`);
     } else {
@@ -877,30 +875,33 @@ export class Storage {
     return json({ ok: true });
   }
 
-  // A slot counts as kept by a member's device once it is written on a later
-  // day than it was made: a flood's own key rewriting at once earns nothing
-  writtenAgain(old) {
-    if (!old) return false;
-    return Boolean(old.again) || now() - (old.made ?? now()) > 86400;
+  // room for a new slot: true, the fresh slot it would replace, or false
+  async mineRoom() {
+    const rows = await this.live();
+    if (rows.size < this.mineMost()) return true;
+    let oldest = null;
+    for (const [k, r] of rows) {
+      if (r.again) continue;
+      if (oldest === null || r.made < oldest[1]) oldest = [k, r.made];
+    }
+    return oldest === null ? false : oldest[0];
   }
 
-  // one more new slot from this address, if within its ration:
-  // MINE_PER_ADDRESS a day, and MINE_PER_HOUR in all: many addresses do
-  // not fill the board faster than members' devices keep their slots
+  // A slot is proven once written again a day or more after it was made: a
+  // flood's own key rewriting at once earns nothing
+  writtenAgain(old) {
+    if (!old) return false;
+    return Boolean(old.again) || now() - (old.made ?? now()) >= 86400;
+  }
+
+  // this address's ration today, MINE_PER_ADDRESS new slots (an IPv4
+  // address, or an IPv6 /64); nothing counts everyone together, so one
+  // sender cannot spend the others'
   async mineRation(from) {
-    const t = now();
-    const day = Math.floor(t / 86400);
-    const hour = Math.floor(t / 3600);
-    const mine = (await this.storage.get(`minerate:${from}`)) ?? { day, n: 0 };
-    const all = (await this.storage.get('minerate')) ?? { hour, n: 0 };
-    if (mine.day !== day) Object.assign(mine, { day, n: 0 });
-    if (all.hour !== hour) Object.assign(all, { hour, n: 0 });
-    if (mine.n >= Number(this.env.MINE_PER_ADDRESS ?? MINE_PER_ADDRESS) || all.n >= Number(this.env.MINE_PER_HOUR ?? MINE_PER_HOUR)) return false;
-    mine.n += 1;
-    all.n += 1;
-    await this.storage.put(`minerate:${from}`, mine);
-    await this.storage.put('minerate', all);
-    return true;
+    const day = Math.floor(now() / 86400);
+    const r = (await this.storage.get(`minerate:${from}`)) ?? { day, n: 0 };
+    const n = r.day === day ? r.n : 0;
+    return { day, n, left: Number(this.env.MINE_PER_ADDRESS ?? MINE_PER_ADDRESS) - n };
   }
 
   // the fleet's owner clears the slots made since `since` (a flood of them):
@@ -1345,7 +1346,9 @@ export function regionOf(cf) {
 // spread that is not there. A /48 home whose boxes sit on different /56s
 // still looks like several homes: the owner names its home then. Null for
 // anything that does not read as an address.
-export function houseOf(ip) {
+// an IPv6 address by its first `v6` hex digits: a home is a /56, a sender of
+// new box record slots a /64
+export function houseOf(ip, v6 = 14) {
   if (typeof ip !== 'string' || ip.length === 0 || ip.length > 64) return null;
   const v4 = (a) => {
     const p = a.split('.');
@@ -1373,11 +1376,11 @@ export function houseOf(ip) {
   const all = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...rest];
   if (all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
   const hex16 = all.map((g) => g.padStart(4, '0')).join('');
-  return `v6:${hex16.slice(0, 14)}`;
+  return `v6:${hex16.slice(0, v6)}`;
 }
 
-export async function addressTag(env, ip) {
-  const house = houseOf(ip);
+export async function addressTag(env, ip, v6 = 14) {
+  const house = houseOf(ip, v6);
   if (!house) return null;
   ip = house;
   const secret = env.HOME_SECRET ? encoder.encode(env.HOME_SECRET) : blake3(encoder.encode(`commonty storage home key\0${env.WORKER_SEED}`));
@@ -1513,9 +1516,9 @@ export default {
       if (path.startsWith('/storage/')) {
         if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
         const store = object(env.STORAGE, 'fleet');
-        // new record slots are counted per address (a keyed hash, as homes are)
+        // new record slots are counted per IPv4 address or IPv6 /64 (a keyed hash, as homes are)
         const headers = {};
-        if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
+        if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '', 16)) ?? 'unknown';
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body: await request.text() });
         // a newer account changes who may send through the relay: asked anew
         if (path === '/storage/account' && answer.status === 200) signerCaches.delete(env);

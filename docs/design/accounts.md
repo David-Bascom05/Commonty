@@ -350,12 +350,18 @@ Not yet:
   account, an anonymous token per account (the upload tokens) or a ring
   signature over the accounts' devices, and either signed by a device or
   sent with an account it would say whose the record is. Meanwhile new
-  slots are rationed (16 a day from one address, an IPv6 /56 being one, and
-  64 an hour in all). There are at most four slots per box and 64 more;
-  with all taken, a new slot takes the place of the oldest not written
-  again on a later day than it was made, and members' devices write each of
-  theirs again daily, so a flood pushes out its own slots. Slots from
-  before expiry count as written when it came in. A slot never written again
+  slots are rationed per sender only (16 a day from one IPv4 address or
+  IPv6 /64, spent only on a slot taken), with no count of everyone
+  together that one sender could use up. There are at most four slots per
+  box and 64 more. A slot is proven once written again a day or more after
+  it was made (members' devices write each of theirs again daily); with
+  all taken, a new slot takes the place of the oldest fresh one, and a
+  proven slot is never pushed out for a new one. Slots from before expiry
+  count as written when it came in. The risk left: many addresses can
+  churn the fresh slots, so a member's new record may be pushed out (their
+  device writes it again) or refused while every slot is proven, but they
+  cannot touch proven records. The fix is the proof of membership above,
+  with the upload tokens. A slot never written again
   goes after a week, any slot after a month unwritten. The fleet's owner
   clears those made since a time (`commonty-storage fleet mine-clear`).
   Each device keeps its own copy of the account's records and writes one
