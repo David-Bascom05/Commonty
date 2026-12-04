@@ -1,0 +1,164 @@
+# The network speed targets of docs/design/storage.md, measured on the
+# machines of storage.nix and checked against yardsticks measured in the same
+# VMs (VM networks are not gigabit, and machines differ):
+#   reading from boxes in the house: what the network allows, against plain
+#     TCP from the same box;
+#   a movie starting: under a second, from boxes in the house and through
+#     the relay ("anywhere");
+#   a device back after a week away: caught up within seconds, files aside.
+# Each is measured three times; the numbers go in storage/BENCHMARKS.md.
+import json
+import time
+
+named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
+boxes = nix["boxes"]
+relay = str(nix["relay"])
+tpm: dict[str, str] = {}
+results: dict[str, list[float]] = {}
+
+# the thresholds, generous so a busy machine does not fail them
+HOUSE_SHARE = 0.25  # of plain TCP from the same box...
+HOUSE_FLOOR = 55.0  # ...or half a gigabit house's 110 MB/s, whichever is lower
+MOVIE_START = 1.0  # seconds, first 64 KB from the middle of a large file
+CATCH_UP = 10.0  # seconds, a week of another device's changes, files aside
+WEEK = 7 * 100  # changes in a week: a hundred a day
+
+
+def spec(name):
+    b = boxes[name]
+    direct = f"direct=http://{b['ip']}:7480&" if b["home"] == 1 else ""
+    vouch = tpm[name].replace("+", "-").replace("/", "_").rstrip("=")
+    return f"'net:{b['key']}?{direct}relay={relay}&tpm={vouch}'"
+
+
+def device(d, which):
+    env = f"COMMONTY_STORAGE_DIR={d}"
+    laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']} --name {d.rsplit('/', 1)[1]}")
+    laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
+    for name in which:
+        b = boxes[name]
+        laptop.succeed(
+            f"{env} commonty-storage boxes add {spec(name)} "
+            f"--region {b['region']} --home {b['homeName']} --name {name}"
+        )
+    return env
+
+
+def timed(cmd):
+    t = time.monotonic()
+    laptop.succeed(cmd)
+    return time.monotonic() - t
+
+
+# seconds a command takes on the laptop, timed there (no driver round trip)
+def laptop_time(cmd):
+    out = laptop.succeed(
+        "python3 -c 'import subprocess, sys, time; t = time.monotonic(); "
+        "subprocess.run(sys.argv[1], shell=True, check=True, stdout=subprocess.DEVNULL); "
+        f"print(time.monotonic() - t)' \"{cmd}\""
+    )
+    return float(out.strip().splitlines()[-1])
+
+
+def note(what, value):
+    results.setdefault(what, []).append(value)
+    print(f"{what}: {value:.3f}")
+
+
+start_all()
+for name, m in named.items():
+    m.wait_for_unit("test-tpm-key.service")
+    m.wait_for_unit("test-pool.service")
+    tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+owner = str(nix["owner"])
+worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(
+    f"(echo BOXES='{worker_boxes}'; echo OWNERS={owner}) > /run/storage-worker.env",
+    "systemctl start storage-worker",
+)
+cloud.wait_for_open_port(8787)
+for m in named.values():
+    m.succeed(
+        "install -d -m 751 /run/secrets",
+        f"(umask 077 && printf '%s\\n' {owner} > /run/secrets/storage-owner)",
+        "chown commonty-storage /run/secrets/storage-owner",
+        "systemctl start commonty-storage",
+    )
+    m.wait_for_open_port(7480)
+cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+
+MB = 1_000_000
+size = 256 * MB
+laptop.succeed(f"head -c {size} /dev/urandom > /tmp/movie")
+
+with subtest("the yardstick: plain TCP from a box in the house"):
+    for i in range(3):
+        a1.succeed(
+            "systemd-run --unit yardstick-%d $(command -v python3) -c 'import socket; "
+            "s = socket.create_server((\"0.0.0.0\", 7499)); c, _ = s.accept(); "
+            "b = bytes(1 << 20); [c.sendall(b) for _ in range(%d)]; c.close()'" % (i, size // (1 << 20))
+        )
+        a1.wait_for_open_port(7499)
+        secs = float(laptop.succeed(
+            "python3 -c 'import socket, time; s = socket.create_connection((\"%s\", 7499)); "
+            "t = time.monotonic(); n = 0\nwhile True:\n    b = s.recv(1 << 20)\n    if not b: break\n    n += len(b)\n"
+            "print(time.monotonic() - t)'" % boxes["a1"]["ip"]
+        ).strip())
+        note("plain TCP from a box in the house, MB/s", (size // (1 << 20)) * (1 << 20) / MB / secs)
+        a1.wait_until_fails("ss -ltn | grep -q ':7499 '")
+
+with subtest("files in the house: saved to the two boxes there, read by devices that never saw them"):
+    house = device("/tmp/house", ["a1", "a2"])
+    laptop.succeed(f"{house} commonty-storage put /tmp/movie movie", f"{house} commonty-storage sync")
+    for i in range(3):
+        r = device(f"/tmp/house-reader{i}", ["a1", "a2"])
+        laptop.succeed(f"{r} commonty-storage sync")
+        # a movie starting: 64 KB from the middle, from the command's start
+        at = size // 2 + i * 1_000_003
+        note("a movie starting from boxes in the house, s",
+             laptop_time(f"{r} commonty-storage get movie - --at {at} --len 65536"))
+        secs = laptop_time(f"{r} commonty-storage get movie /tmp/out-movie")
+        note("reading from boxes in the house, MB/s", size / MB / secs)
+        laptop.succeed("cmp /tmp/movie /tmp/out-movie", "rm /tmp/out-movie")
+
+with subtest("a movie starting through the relay, from boxes in the other home"):
+    away = device("/tmp/away", ["b1", "b2"])
+    laptop.succeed("head -c 64000000 /dev/urandom > /tmp/film")
+    laptop.succeed(f"{away} commonty-storage put /tmp/film film", f"{away} commonty-storage sync")
+    for i in range(3):
+        r = device(f"/tmp/away-reader{i}", ["b1", "b2"])
+        laptop.succeed(f"{r} commonty-storage sync")
+        at = 32_000_000 + i * 1_000_003
+        note("a movie starting through the relay, s",
+             laptop_time(f"{r} commonty-storage get film - --at {at} --len 65536"))
+        secs = laptop_time(f"{r} commonty-storage get film /tmp/out-film")
+        note("reading through the relay, MB/s", 64 / secs)
+        laptop.succeed("cmp /tmp/film /tmp/out-film", "rm /tmp/out-film")
+
+with subtest("a device back after a week away catches up within seconds, files aside"):
+    phone = device("/tmp/phone", ["a1", "a2"])
+    laptop.succeed(f"{phone} commonty-storage sync")
+    for week in range(3):
+        # a week of the house device's changes: new files, new versions, deletions
+        laptop.succeed(
+            f"for i in $(seq 1 {WEEK}); do "
+            f"  echo \"week {week} change $i\" > /tmp/change; "
+            f"  if [ $((i % 10)) -eq 0 ]; then {house} commonty-storage rm notes/w{week}-$(((i - 1) % 300)) >/dev/null; "
+            f"  else {house} commonty-storage put --no-upload /tmp/change notes/w{week}-$((i % 300)) >/dev/null; fi; "
+            "done",
+            f"{house} commonty-storage sync",
+        )
+        note("a device back after a week away catches up, s",
+             laptop_time(f"{phone} commonty-storage sync"))
+        mine = laptop.succeed(f"{phone} commonty-storage ls | wc -l").strip()
+        theirs = laptop.succeed(f"{house} commonty-storage ls | wc -l").strip()
+        assert mine == theirs, (mine, theirs)
+
+print(json.dumps(results, indent=1))
+tcp = max(results["plain TCP from a box in the house, MB/s"])
+house_read = max(results["reading from boxes in the house, MB/s"])
+want = min(HOUSE_SHARE * tcp, HOUSE_FLOOR)
+assert house_read >= want, f"reading from the house {house_read:.0f} MB/s, wanted {want:.0f} (plain TCP {tcp:.0f})"
+for what in ["a movie starting from boxes in the house, s", "a movie starting through the relay, s"]:
+    assert max(results[what]) < MOVIE_START, (what, results[what])
+assert max(results["a device back after a week away catches up, s"]) < CATCH_UP, results
