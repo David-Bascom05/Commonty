@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  accountDevices, addressTag, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
+  accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
   peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
@@ -884,4 +884,84 @@ test('the owner names a home, and that wins; signed by its device', async () => 
   assert.equal((await call(owner, 'home', { box: boxB.pub, home: 'attic', label_at: at, sig: hex(await owner.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'other', at)))) }))[0], 403);
   assert.equal((await name(stranger, boxB.pub, 'attic'))[0], 403);
   assert.equal((await name(owner, boxB.pub, 'bad\nname', now() + 2))[0], 400);
+});
+
+test('another owner sees where boxes are, not the fleet owner\'s names for homes', async () => {
+  const otherDevice = key(fixture.account.other_seed);
+  const { env, call } = await service({ OWNERS: fixture.account.other_owner });
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  assert.equal(await take(fixture.account.other), 200);
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
+  const at = now();
+  const sig = hex(await owner.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'garage', at))));
+  assert.equal((await call(owner, 'home', { box: boxB.pub, home: 'garage', label_at: at, sig }))[0], 200);
+  const [, full] = await call(owner, 'where');
+  assert.equal(full.named.length, 1);
+  assert.equal((await call(boxA, 'where'))[1].named.length, 1, 'the fleet\'s boxes place by it');
+  // the other owner: the signed statements it spreads its pieces by, no
+  // names, no signer keys
+  const [st, theirs] = await call(otherDevice, 'where');
+  assert.equal(st, 200);
+  assert.deepEqual(theirs.named, []);
+  assert.deepEqual(theirs.statements, full.statements);
+  const said = JSON.stringify(theirs);
+  assert.ok(!said.includes('garage') && !said.includes(owner.pub), said);
+  // it may not name the fleet's homes either
+  const sig2 = hex(await otherDevice.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'mine', at + 1))));
+  assert.equal((await call(otherDevice, 'home', { box: boxB.pub, home: 'mine', label_at: at + 1, sig: sig2 }))[0], 403);
+});
+
+test('no address heard: the shared unknown home, never a home of its own', async () => {
+  const { env, call } = await service();
+  await locate(boxA.pub, US('NY'), null, env);
+  await locate(boxB.pub, { continent: 'EU', country: 'DE' }, 'not an address', env);
+  let w = await where(call);
+  assert.equal(w[boxA.pub].home, UNKNOWN_HOME);
+  assert.equal(w[boxB.pub].home, UNKNOWN_HOME);
+  // heard later: a home of its own, or that of the boxes at its address
+  later(1);
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  w = await where(call);
+  assert.match(w[boxA.pub].home, /^[0-9a-f]{32}$/);
+  later(1);
+  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
+  assert.equal((await where(call))[boxB.pub].home, w[boxA.pub].home);
+  // and lost again: back to unknown, not to a new house
+  later(1);
+  await locate(boxB.pub, US('NY'), '', env);
+  assert.equal((await where(call))[boxB.pub].home, UNKNOWN_HOME);
+  // pure rule: a box seen with no address never makes a home
+  const all = seeBox({}, 'x', 'r', null, 1);
+  assert.equal(all.x.home, UNKNOWN_HOME);
+  assert.equal(seeBox({ x: all.x }, 'y', 'r', 'A', 2).y.home !== UNKNOWN_HOME, true);
+});
+
+test('a house is its IPv4 address, or its IPv6 /56', async () => {
+  assert.equal(houseOf('198.51.100.7'), 'v4:198.51.100.7');
+  assert.equal(houseOf('::ffff:198.51.100.7'), 'v4:198.51.100.7');
+  assert.equal(houseOf('198.51.100.256'), null);
+  assert.equal(houseOf('not an address'), null);
+  assert.equal(houseOf(''), null);
+  // one /56, written every way, and with the device's own part changing
+  const one = [
+    '2001:db8:1234:5600::1',
+    '2001:0db8:1234:56ff:aaaa:bbbb:cccc:dddd',
+    '2001:DB8:1234:5642:0:0:0:9',
+    '2001:db8:1234:56ab::192.0.2.1',
+    'fe80::1%eth0'.replace('fe80::1', '2001:db8:1234:5601::7'),
+  ];
+  for (const a of one) assert.equal(houseOf(a), 'v6:20010db8123456', a);
+  // the next /56 is another house
+  assert.equal(houseOf('2001:db8:1234:5700::1'), 'v6:20010db8123457');
+  for (const bad of ['2001:db8::1::2', '2001:db8:1:2:3:4:5:6:7', 'gggg::1', '1:2:3:4:5:6:7']) assert.equal(houseOf(bad), null, bad);
+  // so in the service: one house's changing IPv6 addresses are one home
+  const { env, call } = await service();
+  await locate(boxA.pub, US('NY'), '2001:db8:1234:5600::a', env);
+  await locate(boxB.pub, US('NY'), '2001:db8:1234:56ff:1:2:3:4', env);
+  const w = await where(call);
+  assert.equal(w[boxA.pub].home, w[boxB.pub].home);
+  assert.equal(await addressTag(env, '2001:db8:1234:5600::a'), await addressTag(env, '2001:db8:1234:56aa::b'));
+  assert.notEqual(await addressTag(env, '198.51.100.7'), await addressTag(env, '198.51.100.8'));
 });

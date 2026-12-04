@@ -122,6 +122,8 @@ pub fn locate_with(
             // the two kinds of home never meet: a name is not a Worker's id
             let home = match names.get(&k) {
                 Some(n) if !n.home.is_empty() => format!("owner:{}", n.home),
+                // the Worker heard no address: the one shared unknown home
+                _ if s.home == UNKNOWN => UNKNOWN.to_string(),
                 _ => format!("worker:{}", s.home),
             };
             (box_place(&k), (s.region.clone(), home))

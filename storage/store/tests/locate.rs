@@ -171,3 +171,26 @@ fn the_owner_names_a_home_and_that_wins() {
         .unwrap();
     assert_eq!(c.located()[&place(1)].1, "worker:bb");
 }
+
+#[test]
+fn a_box_with_no_address_heard_shares_the_unknown_home() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, boxes) = fleet(&dir);
+    let worker = key(1);
+    c.set_worker_key(worker.public()).unwrap();
+    // the Worker saw two boxes' regions but no address: one home with the
+    // boxes nothing is signed for, not a house each
+    c.take_where(
+        vec![
+            seen(&worker, &boxes[0], "EU-DE", UNKNOWN, 10),
+            seen(&worker, &boxes[1], "EU-DE", UNKNOWN, 10),
+        ],
+        vec![],
+    )
+    .unwrap();
+    let l = c.located();
+    let place = |i: usize| box_place(&boxes[i].public());
+    assert_eq!(l[&place(0)].1, UNKNOWN);
+    assert_eq!(l[&place(0)].1, l[&place(1)].1);
+    assert_eq!(l[&place(1)].1, l[&place(2)].1);
+}
