@@ -234,8 +234,10 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     bob.save_attachment(&bid, 0, &saved).unwrap();
     assert_eq!(std::fs::read(&saved).unwrap(), report);
     assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    // by subject: "lunch" may share its second, and ties go by random id
     let copies = list(ann, MailFilter { sent: true, ..MailFilter::default() });
-    assert_eq!(copies["entries"][0]["attachments"], 2);
+    let copy = copies["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap();
+    assert_eq!(copy["attachments"], 2);
 
     // HTML from outside: cleaned for the sandboxed frame, its links listed
     // and opened only by the app, a display name dressed as another address
