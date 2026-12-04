@@ -5,6 +5,11 @@
 //! needs admin there). Passkeys only where the app runs them itself: Windows
 //! (webauthn.dll) and Android (Credential Manager). No step runs in a page.
 //!
+//! A key alone never unlocks anything: every enrol and unlock asks for user
+//! verification (the key's PIN or its fingerprint, Windows Hello, the
+//! phone's lock), and an output whose authenticator data lacks the UV flag
+//! is refused, so a stolen key without its PIN opens nothing.
+//!
 //! Every platform gives PRF's output: the key's hmac-secret over
 //! SHA-256("WebAuthn PRF" 0x00 salt), so one key gives one secret whichever
 //! system asks it.
@@ -25,6 +30,15 @@ pub const RP_NAME: &str = "Commonty";
 pub struct Unlocked {
     pub credential: Vec<u8>,
     pub secret: Zeroizing<[u8; 32]>,
+}
+
+// never prints the secret
+impl std::fmt::Debug for Unlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unlocked")
+            .field("credential", &self.credential)
+            .finish_non_exhaustive()
+    }
 }
 
 pub trait Authenticator: Send + Sync {
@@ -54,6 +68,27 @@ pub fn prf_salt(salt: &[u8; 32]) -> [u8; 32] {
     h.update(salt);
     h.finalize().into()
 }
+
+// authenticator data: the RP id hash (32 bytes), then the flags
+const FLAGS_AT: usize = 32;
+const USER_PRESENT: u8 = 0x01;
+const USER_VERIFIED: u8 = 0x04;
+
+/// The authenticator data says the person was verified (PIN or biometric)
+pub fn verified(auth_data: &[u8]) -> bool {
+    auth_data.len() > FLAGS_AT && auth_data[FLAGS_AT] & USER_VERIFIED != 0
+}
+
+/// The output, only when the authenticator data says the person was verified
+pub(crate) fn require_uv(auth_data: &[u8], u: Unlocked) -> Result<Unlocked, String> {
+    if !verified(auth_data) {
+        return Err("the key did not check its PIN or fingerprint: refused".into());
+    }
+    Ok(u)
+}
+
+pub(crate) const SET_A_PIN: &str =
+    "this security key has no PIN: set one (with its maker's tool or your system's settings), then try again";
 
 pub(crate) fn challenge() -> Result<[u8; 32], String> {
     let mut c = [0u8; 32];
@@ -94,7 +129,9 @@ pub fn native_passkey() -> Option<Box<dyn Authenticator>> {
 }
 
 /// An authenticator in memory, for tests: its output is HMAC-SHA-256 of a
-/// secret of its own over the PRF salt, as a key's hmac-secret is
+/// secret of its own over the PRF salt, as a key's hmac-secret is. It
+/// verifies the person with a PIN, or with built-in UV (a fingerprint
+/// reader), and can be told to leave the UV flag out of its answer
 pub struct Fake {
     way: &'static str,
     secret: [u8; 32],
@@ -106,6 +143,8 @@ struct FakeState {
     credentials: Vec<(Vec<u8>, Vec<u8>)>,
     plugged: bool,
     pin: Option<String>,
+    builtin_uv: bool,
+    drop_uv_flag: bool,
 }
 
 impl Fake {
@@ -122,6 +161,18 @@ impl Fake {
 
     pub fn with_pin(self, pin: &str) -> Fake {
         self.lock().pin = Some(pin.to_string());
+        self
+    }
+
+    /// verifies the person itself (a fingerprint reader, Windows Hello)
+    pub fn with_builtin_uv(self) -> Fake {
+        self.lock().builtin_uv = true;
+        self
+    }
+
+    /// answers without the UV flag, as a key that skipped verification would
+    pub fn dropping_uv_flag(self) -> Fake {
+        self.lock().drop_uv_flag = true;
         self
     }
 
@@ -145,15 +196,22 @@ impl Fake {
         Zeroizing::new(m.finalize().into_bytes().into())
     }
 
-    fn ready(&self, pin: Option<&str>) -> Result<(), String> {
+    // the person verified, as a key does it; the flags it would answer with
+    fn ready(&self, pin: Option<&str>) -> Result<Vec<u8>, String> {
         let s = self.lock();
         if !s.plugged {
             return Err("no security key: plug one in".into());
         }
-        if s.pin.is_some() && s.pin.as_deref() != pin {
-            return Err("the key's PIN is wrong".into());
+        match (&s.pin, pin) {
+            (Some(want), Some(got)) if want == got => {}
+            (Some(_), Some(_)) => return Err("the key's PIN is wrong".into()),
+            (Some(_), None) if !s.builtin_uv => return Err("the key wants its PIN".into()),
+            (None, _) if !s.builtin_uv => return Err(SET_A_PIN.into()),
+            _ => {}
         }
-        Ok(())
+        let mut data = vec![0u8; FLAGS_AT + 5];
+        data[FLAGS_AT] = USER_PRESENT | if s.drop_uv_flag { 0 } else { USER_VERIFIED };
+        Ok(data)
     }
 }
 
@@ -173,7 +231,7 @@ impl Authenticator for Fake {
         salt: &[u8; 32],
         pin: Option<&str>,
     ) -> Result<Unlocked, String> {
-        self.ready(pin)?;
+        let data = self.ready(pin)?;
         let credential = challenge()?.to_vec();
         let mut s = self.lock();
         // one discoverable credential per account on a key, as a real key keeps it
@@ -181,17 +239,17 @@ impl Authenticator for Fake {
         s.credentials.push((credential.clone(), user.to_vec()));
         drop(s);
         let secret = self.output(&credential, salt);
-        Ok(Unlocked { credential, secret })
+        require_uv(&data, Unlocked { credential, secret })
     }
 
     fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
-        self.ready(pin)?;
+        let data = self.ready(pin)?;
         let credential = match self.lock().credentials.last() {
             Some((c, _)) => c.clone(),
             None => return Err("this key holds no Commonty sign-in".into()),
         };
         let secret = self.output(&credential, salt);
-        Ok(Unlocked { credential, secret })
+        require_uv(&data, Unlocked { credential, secret })
     }
 }
 
@@ -201,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_fake_key_gives_the_same_secret_for_the_same_salt_only() {
-        let k = Fake::new("securityKey", [7; 32]);
+        let k = Fake::new("securityKey", [7; 32]).with_builtin_uv();
         assert!(k.unlock(&[1; 32], None).is_err(), "nothing enrolled");
         let e = k.enroll(b"account", "ann", &[1; 32], None).unwrap();
         let u = k.unlock(&[1; 32], None).unwrap();
@@ -209,7 +267,7 @@ mod tests {
         assert_eq!(*e.secret, *u.secret);
         assert_ne!(*k.unlock(&[2; 32], None).unwrap().secret, *e.secret);
         // another key, the same salt: another secret
-        let other = Fake::new("securityKey", [8; 32]);
+        let other = Fake::new("securityKey", [8; 32]).with_builtin_uv();
         other.enroll(b"account", "ann", &[1; 32], None).unwrap();
         assert_ne!(*other.unlock(&[1; 32], None).unwrap().secret, *e.secret);
         k.unplug();
@@ -223,6 +281,37 @@ mod tests {
         assert!(k.enroll(b"a", "ann", &[1; 32], None).is_err());
         assert!(k.enroll(b"a", "ann", &[1; 32], Some("0000")).is_err());
         k.enroll(b"a", "ann", &[1; 32], Some("1234")).unwrap();
+    }
+
+    #[test]
+    fn nothing_unlocks_without_the_person_verified() {
+        // no PIN set and no fingerprint: refused, with the way out
+        let bare = Fake::new("securityKey", [7; 32]);
+        let e = bare.enroll(b"a", "ann", &[1; 32], None).unwrap_err();
+        assert!(e.contains("no PIN"), "{e}");
+        // a PIN set but not given: refused
+        let k = Fake::new("securityKey", [7; 32]).with_pin("1234");
+        k.enroll(b"a", "ann", &[1; 32], Some("1234")).unwrap();
+        assert!(k.unlock(&[1; 32], None).is_err());
+        assert!(k.unlock(&[1; 32], Some("1234")).is_ok());
+        // a key that answers without the UV flag: its output is not used
+        let liar = Fake::new("securityKey", [7; 32])
+            .with_pin("1234")
+            .dropping_uv_flag();
+        let e = liar.enroll(b"a", "ann", &[1; 32], Some("1234")).unwrap_err();
+        assert!(e.contains("refused"), "{e}");
+        assert!(liar.unlock(&[1; 32], Some("1234")).is_err());
+    }
+
+    #[test]
+    fn the_uv_flag_is_read_from_the_authenticator_data() {
+        let mut d = vec![0u8; 37];
+        assert!(!verified(&d));
+        d[32] = USER_PRESENT;
+        assert!(!verified(&d));
+        d[32] |= USER_VERIFIED;
+        assert!(verified(&d));
+        assert!(!verified(&d[..32]), "cut short");
     }
 
     #[test]

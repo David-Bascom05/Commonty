@@ -3,7 +3,7 @@
 // Windows, so even security keys go through the system. PRF needs the
 // webauthn API version 4 or later (Windows 11).
 
-use crate::{challenge, Authenticator, Unlocked, RP_ID, RP_NAME};
+use crate::{challenge, require_uv, Authenticator, Unlocked, RP_ID, RP_NAME};
 use windows::core::{BOOL, HSTRING, PCWSTR};
 use windows::Win32::Networking::WindowsWebServices::*;
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -106,7 +106,7 @@ impl WebAuthn {
                 },
             },
             dwAuthenticatorAttachment: self.attachment,
-            dwUserVerificationRequirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,
+            dwUserVerificationRequirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED,
             // no HMAC_SECRET_VALUES_FLAG: the salt is PRF's input, hashed by the system
             pHmacSecretSaltValues: &mut values,
             ..Default::default()
@@ -133,7 +133,8 @@ impl WebAuthn {
                 secret.copy_from_slice(std::slice::from_raw_parts(s.pbFirst, 32));
                 let credential =
                     std::slice::from_raw_parts(r.Credential.pbId, r.Credential.cbId as usize).to_vec();
-                Ok(Unlocked { credential, secret })
+                let data = std::slice::from_raw_parts(r.pbAuthenticatorData, r.cbAuthenticatorData as usize);
+                require_uv(data, Unlocked { credential, secret })
             })();
             WebAuthNFreeAssertion(a);
             out
@@ -210,7 +211,7 @@ impl Authenticator for WebAuthn {
             dwAuthenticatorAttachment: self.attachment,
             bRequireResidentKey: BOOL(1),
             bPreferResidentKey: BOOL(1),
-            dwUserVerificationRequirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,
+            dwUserVerificationRequirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED,
             dwAttestationConveyancePreference: WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE,
             bEnablePrf: BOOL(1),
             ..Default::default()

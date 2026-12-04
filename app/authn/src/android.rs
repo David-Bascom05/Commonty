@@ -4,7 +4,7 @@
 // (android/org/commonty/app/Passkeys.kt), which blocks until the system
 // answers and returns the WebAuthn JSON. Compiled only: never run yet.
 
-use crate::{challenge, Authenticator, Unlocked, RP_ID, RP_NAME};
+use crate::{challenge, require_uv, Authenticator, Unlocked, RP_ID, RP_NAME};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -79,7 +79,10 @@ fn prf_output(answer: &str) -> Result<Unlocked, String> {
     let credential = B64
         .decode(v["rawId"].as_str().unwrap_or_default())
         .map_err(|_| "an odd credential id")?;
-    Ok(Unlocked { credential, secret })
+    let data = B64
+        .decode(v["response"]["authenticatorData"].as_str().unwrap_or_default())
+        .map_err(|_| "odd authenticator data")?;
+    require_uv(&data, Unlocked { credential, secret })
 }
 
 fn get(salt: &[u8; 32], allow: Option<&[u8]>) -> Result<Unlocked, String> {
