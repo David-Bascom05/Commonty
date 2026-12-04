@@ -9,7 +9,8 @@ def update_now():
     restarts while the test does the same"""
     laptop.succeed(
         "rm -f /tmp/now.log /tmp/now.done",
-        f"(commonty update box --address {address} -i /etc/admin-key --repo /tmp/fleet --wait 15 "
+        # the driver's shell stops at a failure (set -e): its code is the result here
+        f"(set +e; commonty update box --address {address} -i /etc/admin-key --repo /tmp/fleet --wait 15 "
         "> /tmp/now.log 2>&1; echo $? > /tmp/now.done) >&2 &",
     )
 
