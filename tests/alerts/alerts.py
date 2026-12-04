@@ -47,6 +47,34 @@ with subtest("a failed service is mailed once, and its mending once"):
     report()
     assert count("box is well again") == 1, mail()
 
+with subtest("a unit that keeps restarting is mailed, and when it stops"):
+    box.succeed(
+        "systemd-run --unit=flappy --collect -p Restart=always -p RestartSec=2 /bin/sh -c 'sleep 1; exit 1'"
+    )
+    report()
+    box.wait_until_succeeds("test $(systemctl show -p NRestarts --value flappy) -ge 4", timeout=60)
+    report()
+    assert count("box needs a look") == 2, mail()
+    assert "keeps restarting: flappy.service" in mail(), mail()
+    box.succeed("systemctl stop flappy")
+    report()
+    assert "well again: restarting" in mail(), mail()
+
+with subtest("waiting at boot to unlock is mailed as that, not as silence"):
+    worker.succeed("systemctl kill -s STOP unlock.service")
+    box.crash()
+    box.start(allow_reboot=True)
+    worker.wait_until_succeeds(
+        "grep -q 'unlock-wait: waiting at boot to unlock: the unlock service cannot be reached' /tmp/mailbox",
+        timeout=300,
+    )
+    worker.succeed("systemctl kill -s CONT unlock.service")
+    box.connect()
+    box.wait_for_unit("multi-user.target")
+    box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
+    report()
+    assert "well again: unlock-wait" in mail(), mail()
+
 with subtest("a box that goes quiet is mailed as silent, and as back"):
     box.shutdown()
     worker.wait_until_succeeds("grep -q 'box is silent' /tmp/mailbox", timeout=120)

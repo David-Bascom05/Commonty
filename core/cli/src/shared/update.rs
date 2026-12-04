@@ -25,6 +25,17 @@ pub struct State {
     unreached: BTreeMap<u64, u32>,
     /// the trial release whose system has run
     ran: Option<u64>,
+    /// a release switched to and kept that this box has not booted yet: it
+    /// is not healthy until it has (docs/design/os.md, Update order and
+    /// reboots), and if booting it fails the release before it comes back
+    pub unbooted: Option<Unbooted>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Unbooted {
+    pub trial: Trial,
+    /// what the box kept before it
+    pub previous_counter: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -79,10 +90,31 @@ impl State {
         }
     }
 
+    /// Kept: by a restart into it, which proves it boots, or switched to,
+    /// which does not yet
     pub fn kept(&mut self, trial: &Trial) {
+        let previous_counter = self.counter;
         self.counter = Some(trial.counter);
         self.trial = None;
         self.unreached.clear();
+        self.unbooted = (!trial.restart).then(|| Unbooted {
+            trial: trial.clone(),
+            previous_counter,
+        });
+    }
+
+    /// The kept release has booted and proved itself
+    pub fn booted(&mut self) {
+        self.unbooted = None;
+    }
+
+    /// Booting the release switched to failed and the boot loader went back:
+    /// it has failed, and the box keeps what it kept before
+    pub fn boot_failed(&mut self) -> Option<Unbooted> {
+        let u = self.unbooted.take()?;
+        self.failed.push(u.trial.counter);
+        self.counter = u.previous_counter;
+        Some(u)
     }
 
     pub fn failed(&mut self, trial: &Trial) {
@@ -163,6 +195,7 @@ mod tests {
             before: Before {
                 failed: vec![],
                 network: Network::Reached,
+                tunnel: None,
             },
             base: None,
         }
@@ -207,6 +240,33 @@ mod tests {
         // and so has a switched one, which was running when it was lost
         s.gave_up(&trial(2, false));
         assert_eq!(s.plan(2), Plan::Failed);
+    }
+
+    #[test]
+    fn a_switched_release_is_kept_but_not_booted_until_it_has_been() {
+        let mut s = State::default();
+        s.kept(&trial(1, true));
+        assert!(s.unbooted.is_none());
+        s.kept(&trial(2, false));
+        assert_eq!(s.unbooted.as_ref().unwrap().trial.counter, 2);
+        assert_eq!(s.plan(2), Plan::Old);
+        s.booted();
+        assert!(s.unbooted.is_none());
+        // the next one fails to boot: the one before is kept again, and it
+        // is never tried again
+        s.kept(&trial(3, false));
+        let gone = s.boot_failed().unwrap();
+        assert_eq!(gone.trial.counter, 3);
+        assert_eq!(s.counter, Some(2));
+        assert_eq!(s.plan(3), Plan::Failed);
+        assert!(s.boot_failed().is_none());
+        // a restart into a newer one proves booting for good
+        s.kept(&trial(4, false));
+        s.kept(&trial(5, true));
+        assert!(s.unbooted.is_none());
+        // a state written before this loads, with nothing unbooted
+        let old: State = serde_json::from_str(r#"{"counter":3,"failed":[]}"#).unwrap();
+        assert!(old.unbooted.is_none());
     }
 
     #[test]

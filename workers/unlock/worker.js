@@ -250,7 +250,11 @@ async function fromBox(env, path, body, { ip, asn }) {
   const here = { ip, asn, mac: MAC.test(mac) ? mac : '', at };
   const home = await read(env, `home:${box}`);
 
+  const kept = await env.STATE.get(`share:${box}`);
   if (path === '/api/unlock/checkin') {
+    // a running box asks whether it could unlock if it restarted: only if a
+    // half is kept for it (and it is not marked stolen, above)
+    if (kept === null) return text(404, 'nothing kept');
     if (home && at <= home.at) return text(200);
     if (!home || !samePlace(home, here) || at - home.at >= REFRESH) {
       await write(env, `home:${box}`, here);
@@ -258,7 +262,6 @@ async function fromBox(env, path, body, { ip, asn }) {
     return text(200);
   }
 
-  const kept = await env.STATE.get(`share:${box}`);
   if (path === '/api/unlock/share') {
     if (!SHARE.test(share ?? '')) return text(400, 'not a half');
     if (kept !== null) return text(409, 'already kept');

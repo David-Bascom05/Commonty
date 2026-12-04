@@ -31,6 +31,13 @@ pub struct Release {
     /// seconds since 1970: no box's clock may be behind it
     pub created: u64,
     pub boxes: BTreeMap<String, System>,
+    /// the boxes, least important first: each starts only once those before
+    /// it are healthy on this release. Empty in releases made before it
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+    /// every box at once, for an urgent fix
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -47,6 +54,18 @@ impl Release {
     /// How people are told which release it is; boxes compare the counter
     pub fn version(&self) -> String {
         format!("0.{}", self.counter)
+    }
+
+    /// The boxes that go before `name`: none for an urgent release, a box the
+    /// order does not name, or a release with no order
+    pub fn before(&self, name: &str) -> &[String] {
+        if self.urgent {
+            return &[];
+        }
+        match self.order.iter().position(|b| b == name) {
+            Some(at) => &self.order[..at],
+            None => &[],
+        }
     }
 }
 
@@ -452,8 +471,35 @@ mod tests {
             rev: "r".into(),
             created: 1,
             boxes: BTreeMap::new(),
+            order: vec![],
+            urgent: false,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_box_waits_for_those_before_it_unless_urgent() {
+        let mut r: Release =
+            serde_json::from_str(r#"{"counter":1,"rev":"r","created":1,"boxes":{}}"#).unwrap();
+        // a release from before the order: nobody waits
+        assert!(r.before("b").is_empty());
+        r.order = vec!["a".into(), "b".into(), "c".into()];
+        assert!(r.before("a").is_empty());
+        assert_eq!(r.before("c"), ["a", "b"]);
+        assert!(r.before("stranger").is_empty());
+        r.urgent = true;
+        assert!(r.before("c").is_empty());
+        // a release without either reads as it did before them
+        let plain = serde_json::to_string(&Release {
+            order: vec![],
+            urgent: false,
+            ..r
+        })
+        .unwrap();
+        assert!(
+            !plain.contains("order") && !plain.contains("urgent"),
+            "{plain}"
+        );
     }
 
     fn published(

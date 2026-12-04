@@ -96,7 +96,7 @@ theorem Label.isFail_of_hits {s : State n} {i : Fin n} {l : Label n} (h : l.hits
   cases l <;> simp_all [Label.hits, Label.isFail]
 
 /-- The rule since finding 10: some owner record box `x` was given, however old, leaves `x` out
-for `i`, keeps `i` at `y`, and `y` is above `x`. (`repair.give_way_to_spec` in verify/ proves the code checks exactly this,
+for `i`, keeps `i` at `y`, and `y` is above `x`. (`repair.give_way_to_spec` in proofs/code/ proves the code checks exactly this,
 with `y` the highest place the record keeps.) -/
 def ownerRule (s : State n) (x : BoxId) (i : Fin n) (y : BoxId) : Prop :=
   ∃ K ∈ s.shown x, (x, i) ∉ K ∧ (y, i) ∈ K ∧ x < y

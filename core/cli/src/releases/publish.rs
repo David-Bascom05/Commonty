@@ -35,6 +35,10 @@ pub struct Publish {
     /// Do not ask before signing (tests)
     #[arg(long)]
     yes: bool,
+    /// For an urgent fix: every box takes it at once (docs/design/os.md,
+    /// Update order and reboots)
+    #[arg(long)]
+    urgent: bool,
     /// Release these, <box>=<system>, instead of building (tests)
     #[arg(long = "store-path")]
     store_paths: Vec<String>,
@@ -437,6 +441,7 @@ pub fn run(args: &Publish) -> Result<()> {
         key: args.key.clone(),
         repo: args.repo.clone(),
         yes: args.yes,
+        urgent: args.urgent,
     })?;
     let signed: Release = serde_json::from_slice(&fs::read(out.join("release.json"))?)?;
     files(&fleet, &signed, &out, &work)?;

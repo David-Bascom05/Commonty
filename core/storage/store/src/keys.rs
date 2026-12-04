@@ -116,6 +116,22 @@ impl GenKeys {
     pub fn wrap(&self) -> Key {
         blake3::derive_key(CONTEXT_WRAP, &self.to_bytes())
     }
+
+    // What a locked device seals new files to (inbox.rs): the public half
+    // needs no secret, the secret half comes with the generation.
+    pub fn inbox_public(&self) -> Key {
+        self.inbox_secret().public_key().to_bytes()
+    }
+
+    pub fn inbox_open(&self, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        self.inbox_secret()
+            .unseal(sealed)
+            .map_err(|_| Error::Tampered("not sealed to this generation's inbox"))
+    }
+
+    fn inbox_secret(&self) -> crypto_box::SecretKey {
+        crypto_box::SecretKey::from_bytes(blake3::derive_key(CONTEXT_INBOX, &self.to_bytes()))
+    }
 }
 
 // Every generation a device can open, newest last.
@@ -210,6 +226,7 @@ const CONTEXT_INDEX: &str = "commonty storage 2026-12 index encryption";
 const CONTEXT_SIGNING: &str = "commonty storage 2026-12 stripe signing";
 const CONTEXT_RECOVERY_SEAL: &str = "commonty storage 2026-12 recovery seal";
 const CONTEXT_WRAP: &str = "commonty storage 2026-12 previous generation";
+const CONTEXT_INBOX: &str = "commonty storage 2026-12 locked inbox";
 const RECOVERY_PREFIX: &str = "CRK1";
 // Crockford's base32: no I, L, O or U to misread
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

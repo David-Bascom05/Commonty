@@ -3,12 +3,55 @@
 # enrolled yet, or cannot reach the service, ends quietly: silence is noticed
 # from the other end.
 #
-# From the wrapper: BOX, ALERTS, PCR_BANK.
+# From the wrapper: BOX, ALERTS, PCR_BANK; TUNNEL_READY where the box has a
+# tunnel, STORAGE=1 where it keeps the owner's files, RESTARTS (how many in an
+# hour is "keeps restarting").
 dir=/boot/commonty/unlock
 [ -e "$dir/enrolled" ] || exit 0
 
 check() {
   jq -cn --arg name "$1" --argjson ok "$2" --arg detail "${3:-}" '{name: $name, ok: $ok, detail: $detail}'
+}
+
+# Units that restarted by themselves at least RESTARTS times in the last hour.
+# The counts are kept between reports, an hour of them.
+restarting() {
+  local kept=/var/lib/commonty-report/restarts now units
+  now=$(date +%s)
+  units=$(systemctl list-units --type=service --all --plain --no-legend | awk '{print $1}')
+  touch "$kept"
+  if [ -n "$units" ]; then
+    # shellcheck disable=SC2086
+    systemctl show -p Id -p NRestarts $units |
+      awk -v now="$now" 'BEGIN {RS = ""; FS = "\n"} {
+        id = ""; n = ""
+        for (i = 1; i <= NF; i++) {
+          split($i, kv, "=")
+          if (kv[1] == "Id") id = kv[2]
+          if (kv[1] == "NRestarts") n = kv[2]
+        }
+        if (id != "" && n != "") print now, id, n
+      }' >>"$kept"
+  fi
+  awk -v since="$((now - 3600))" '$1 >= since' "$kept" >"$kept.new"
+  mv "$kept.new" "$kept"
+  awk -v now="$now" -v most="$RESTARTS" '
+    !($2 in first) {first[$2] = $3}
+    $1 == now {last[$2] = $3}
+    END {for (u in last) if (last[u] - first[u] >= most) printf "%s ", u}' "$kept"
+}
+
+# The piece server's last repair round: stripes that cannot be rebuilt until
+# boxes return, and missing pieces with nowhere to go
+storage() {
+  local line stuck room
+  line=$(journalctl -u commonty-storage.service -o cat --since -1h | grep '^repair: ' | tail -n1) || true
+  stuck=$(sed -n 's/.* stuck \([0-9]*\).*/\1/p' <<<"$line")
+  room=$(sed -n 's/.* no room \([0-9]*\).*/\1/p' <<<"$line")
+  local wrong=
+  [ "${stuck:-0}" = 0 ] || wrong+="$stuck stripe(s) cannot be rebuilt until boxes return; "
+  [ "${room:-0}" = 0 ] || wrong+="$room missing piece(s) have nowhere to go: too few boxes, homes or room; "
+  if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
 }
 
 checks() {
@@ -36,11 +79,43 @@ checks() {
   fi
   if [ -z "$rolled" ]; then check update true; else check update false "release 0.$rolled was refused or rolled back"; fi
 
+  # which release this box keeps, whether one is on trial, whether it has
+  # booted what it keeps: the order releases go out in waits on these
+  # (workers/alerts). A check that is always well, so an older service
+  # takes it as one
+  if [ -s "$state" ]; then
+    jq -c '{name: "release", ok: true, detail: "", kept: .counter, trial: .trial.counter,
+      booted: (.unbooted == null), failed: (.failed | max)}' "$state"
+  else
+    jq -cn '{name: "release", ok: true, detail: "", kept: null, trial: null, booted: true, failed: null}'
+  fi
+
+  local note=/var/lib/commonty/unlock-check
   if [ "$(systemctl show -p Result --value commonty-enrol.service)" = success ]; then
     check unlock true
+  elif [ -s "$note" ]; then
+    check unlock false "$(head -c 200 "$note")"
   else
     check unlock false "the unlock service did not take its check-in: it may not unlock after a restart"
   fi
+  # it reached here, so it is not waiting at boot any more (os/base/disks/unlock/boot.sh)
+  check unlock-wait true
+
+  if [ -n "${TUNNEL_READY:-}" ]; then
+    if ! systemctl is-active --quiet commonty-tunnel.service; then
+      check tunnel false "the tunnel is not running: it cannot be reached from outside"
+    elif ! curl -sf --max-time 5 -o /dev/null "$TUNNEL_READY"; then
+      check tunnel false "the tunnel is not connected: it cannot be reached from outside"
+    else
+      check tunnel true
+    fi
+  fi
+
+  local again
+  again=$(restarting)
+  if [ -z "$again" ]; then check restarting true; else check restarting false "keeps restarting: $again"; fi
+
+  if [ "${STORAGE:-}" = 1 ]; then storage; fi
 }
 
 checks | jq -cs . | tr -d '\n' >"$work/report"

@@ -26,6 +26,8 @@ let
     RECOVERY = config.commonty.fleet.recoveryRecipient;
     POOLS = toString pools;
     PCR_BANK = cfg.pcrBank;
+    # where a box waiting at boot says so (docs/design/os.md, Reporting and alerts)
+    ALERTS = lib.optionalString (config.commonty.fleet.alertsUrl != null) config.commonty.fleet.alertsUrl;
   };
   program =
     name: script:

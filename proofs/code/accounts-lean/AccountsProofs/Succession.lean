@@ -1,6 +1,6 @@
 import Mathlib
 
-/-! Copied unchanged from `proofs/storage/Accounts/Succession.lean`; `AccountsProofs/OrgSuccession`
+/-! Copied unchanged from `proofs/model/Accounts/Succession.lean`; `AccountsProofs/OrgSuccession`
 proves `org::successor` computes this `successor`. -/
 
 /-!

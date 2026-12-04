@@ -21,3 +21,4 @@ FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild "$bin/aeneas" -backend lean -lo
   -dest "$here/accounts-lean" -subdir Accounts -namespace AccountsCore "$here/target/accounts.llbc" 2>&1 \
   | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -v '^Applied\|^Translated\|^Post-processed' | tee "$here/target/accounts.aeneas.log"
 echo "$rev" > "$here/accounts-lean/SOURCE_REV"
+"$here/record-source.sh" accounts-lean core/accounts/core/src "$repo"

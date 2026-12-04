@@ -49,3 +49,28 @@ fn the_isolation_hook_passes_the_commands_only() {
         .collect();
     assert_eq!(names, commonty_app_core::commands::COMMANDS);
 }
+
+// the PIN is read from its field only into the unlock call, and the field
+// is emptied before the call is awaited: no page variable keeps it
+#[test]
+fn the_page_keeps_no_pin() {
+    let page = place("COMMONTY_APP_WEB", "../web").join("app.js");
+    let text = fs::read_to_string(&page).unwrap_or_else(|e| panic!("{}: {e}", page.display()));
+    let reads: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("$(\"pin\").value"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        reads,
+        vec![
+            "const call = invoke(\"unlock\", { pin: status.needsPin ? $(\"pin\").value : null });",
+            "$(\"pin\").value = \"\";",
+        ]
+    );
+    let call = text.find("const call = invoke(\"unlock\"").unwrap();
+    let clear = text.find("$(\"pin\").value = \"\";").unwrap();
+    let wait = text.find("await call;").unwrap();
+    assert!(call < clear && clear < wait);
+    assert!(!text.contains("getElementById(\"pin\")"));
+}

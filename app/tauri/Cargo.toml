@@ -23,11 +23,14 @@ commonty-app-core = { path = "../core" }
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
 commonty-storage = { path = "../../core/storage/store" }
+# the app's own connections to the boxes, straight or through the relay
+commonty-storage-net = { path = "../../core/storage/net" }
 # custom-protocol: the window serves only the bundled pages, never a dev server
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-zeroize = "1"
+# serde: the PIN arrives in memory that is wiped
+zeroize = { version = "1", features = ["serde"] }
 getrandom = "0.2"
 
 [target.'cfg(any(target_os = "linux", windows, target_os = "macos"))'.dependencies]
@@ -43,8 +46,34 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
+[target.'cfg(windows)'.dependencies]
+# the session's lock notification
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# the screen locking and the Mac going to sleep, as notifications
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = [
+    "block2",
+    "NSDistributedNotificationCenter",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
+] }
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
+
 [dev-dependencies]
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
 # test release keys, made in each test: the real key stays offline
 minisign = "0.7"
 base64 = "0.22"
+tempfile = "3"
+# a box on the loopback network, for the app's connections
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+ed25519-dalek = "2"

@@ -155,9 +155,9 @@
   little margin when the laptop is busy. Fix: overlap the stages (chunking,
   sealing, packing, splitting) instead of running them one after another, and
   pack in parallel.
-- Reading from boxes over a network (house, elsewhere): not measurable, there
-  is no network layer. The read path is ready for it: range reads of data
-  pieces, nearest-first ordering still to add (holders are tried newest-first).
+- Reading from boxes over a network: house transfer measured once (250 MB/s
+  up, 680 MB/s down, docs/internal/status.md), not yet a check run on every
+  change; boxes elsewhere not measured.
 
 ## Done since the first night (2026-12-03, second list)
 
@@ -195,6 +195,23 @@
   first, and a whole-bundle read takes the k nearest pieces (`nearest` in the
   core; ties go to data pieces, which need no decoding).
 
+- Keys held elsewhere (2026-12-03, for the app): `Client::open_with` takes a
+  `DeviceKey` from the caller (the app's key store) and reads or writes no
+  key file: the ring is opened from the account each time, and a master key
+  left in `key` or `recovery-pending` is read into memory only until the
+  account lists the device (the recovery-key-signed link at the first sync
+  that reaches a box), then never read; the caller's owner removes it.
+- Saving while locked (`inbox.rs`): each generation has an inbox key pair
+  derived from it; the public half sits in `inbox-key`. A locked device
+  seals a new file to it (only while its account is still at that
+  generation, `core::inbox::seal_gen`) into `inbox/`; `take_inbox` opens and
+  saves each item at the next unlock. Items never leave the device sealed
+  this way.
+- The catalog at rest, with a held key: `catalog` and each `log` record are
+  sealed under a random key in `local-key`, sealed to the device key. A plain
+  catalog is sealed at the first `open_with`. The storage command's own
+  folders stay plain.
+
 ## Not done
 
 - Cleanup waits for every device that is not retired; there is no expiry, so
@@ -202,8 +219,8 @@
 - Range reads always use the data pieces (that is what makes them cheap); the
   ranking only orders the holders of each piece. A far data piece makes range
   reads slow; reading the whole bundle from near pieces is the fallback.
-- The relay between boxes, signed requests between boxes, the Worker (lease
-  arbiter, spot-check schedule, alerts): the network branch.
+- The storage Worker is not deployed; the boxes' storage alerts are not in
+  their reports.
 - `LocalArbiter` and the repair budget live in memory, per process.
 
 ## Where things are

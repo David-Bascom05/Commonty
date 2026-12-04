@@ -92,7 +92,7 @@ theorem spot.ONE_spec : spot.ONE ⦃ x => x.val = 2 ^ 32 ⦄ := by
 
 /-- The proof model's chance of passing `N` checks holding `h` of `T` pieces,
 `(1 - lostFraction)^N`: the right side of `Storage.SpotCheck.pass_probability`
-(storage-proofs 2217a8b, `proofs/storage/Storage/SpotCheck.lean`), which proves it equal to
+(storage-proofs 2217a8b, `proofs/model/Storage/SpotCheck.lean`), which proves it equal to
 the exact probability `passProb`. -/
 noncomputable def modelPass (T N h : ℕ) : ℝ := (1 - ((T - h : ℕ) : ℝ) / T) ^ N
 

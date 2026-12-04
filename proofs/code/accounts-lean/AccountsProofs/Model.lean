@@ -1,6 +1,6 @@
 import Mathlib
 
-/-! The username rule, copied from `proofs/storage/Accounts/Names.lean` (same text, same
+/-! The username rule, copied from `proofs/model/Accounts/Names.lean` (same text, same
 names), so the extracted `username::valid` is proved to decide the model's `ValidName`. -/
 
 namespace Accounts

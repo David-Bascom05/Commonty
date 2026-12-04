@@ -177,6 +177,7 @@ in
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
+    shellcheck --shell=sh ${../proofs/code/record-source.sh}
     touch $out
   '';
   # a box keeps the owner's files only once the fleet, its facts and its
@@ -210,6 +211,18 @@ in
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
     pkgs.writeText "storage-config" "ok";
+
+  # the installer's look for newer firmware, against a stand-in for fwupd
+  firmware =
+    pkgs.runCommand "firmware-check"
+      {
+        nativeBuildInputs = [ pkgs.jq ];
+        CHECK = ../os/installer/firmware.sh;
+      }
+      ''
+        bash -eu ${./firmware.sh}
+        touch $out
+      '';
 
   arm = pkgs.writeText "arm-evaluates" (
     builtins.unsafeDiscardStringContext (evaluates "aarch64-linux")
@@ -250,6 +263,37 @@ in
   # the app's crates' tests on Linux, and its configuration audit
   app = pkgs.callPackage ../app/package.nix { runTests = true; };
 
+  # the Rust the proofs were extracted from is the Rust in this tree: each
+  # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
+  proofs-current =
+    let
+      listed =
+        lean: src:
+        let
+          root = toString ../.;
+          files = builtins.sort builtins.lessThan (
+            map (p: pkgs.lib.removePrefix "${root}/" (toString p)) (
+              pkgs.lib.filesystem.listFilesRecursive (../. + "/${src}")
+            )
+          );
+        in
+        {
+          inherit lean src;
+          now = pkgs.lib.concatMapStrings (f: "${builtins.hashFile "sha256" (../. + "/${f}")}  ${f}\n") files;
+          then' = builtins.readFile (../. + "/proofs/code/${lean}/SOURCE_HASHES");
+        };
+      stale = builtins.filter (c: c.now != c.then') [
+        (listed "core-lean" "core/storage/core/src")
+        (listed "accounts-lean" "core/accounts/core/src")
+      ];
+    in
+    if stale == [ ] then
+      pkgs.runCommand "proofs-current" { } "touch $out"
+    else
+      throw "the Rust changed since the proofs were extracted (run proofs/code/extract-*.sh): ${
+        toString (map (c: "${c.src} (proofs/code/${c.lean})") stale)
+      }";
+
   # Cargo.nix matches Cargo.lock (else: nix run .#cargo-nix)
   cargo-nix =
     let
@@ -285,4 +329,6 @@ in
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
   releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
+  # boxes taking a release in order, through the alerts service's own code
+  rollout = fromEnrolled "updates" "rollout" [ ./updates/releases.py ];
 }

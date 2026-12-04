@@ -25,7 +25,7 @@ theorem ceil_div_le (x n D : ℕ) (hn : 0 < n) (hx : x ≤ D * n) :
     generalize q * n = qn at *
     omega
 
-/-- `effective_ratio` is the model's `effectiveSafe` exactly (`proofs/storage`,
+/-- `effective_ratio` is the model's `effectiveSafe` exactly (`proofs/model`,
 `Storage/EffectiveRatio.lean`): none for an invalid target or no disks, otherwise
 `effectiveSafe ⟨k, m⟩ D`. -/
 theorem ratio.effective_ratio_spec (k m D : U64) :

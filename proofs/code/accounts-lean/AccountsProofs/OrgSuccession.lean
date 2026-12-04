@@ -8,7 +8,7 @@ set_option linter.deprecated false
 namespace AccountsCore
 
 /-! `org::succeed` and its helpers: the code computes the model's `successor`
-(`Accounts.Succession`, copied from `proofs/storage/Accounts/Succession.lean`). -/
+(`Accounts.Succession`, copied from `proofs/model/Accounts/Succession.lean`). -/
 
 /-- The members as the model's candidates: rank, since, last heartbeat (none past `seen`). -/
 def cands (ms : List org.Member) (seen : List U64) : List Cand :=

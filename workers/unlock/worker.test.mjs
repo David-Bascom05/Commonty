@@ -265,6 +265,19 @@ test('a box with a new key starts again', async () => {
   assert.equal((await s.ask('one', replaced))[0], 404);
 });
 
+test('a check-in says whether the box could unlock if it restarted', async () => {
+  const s = service();
+  const key = boxKey();
+  assert.equal((await s.publish({ one: key.public }))[0], 200);
+  // no half kept for it: a restart would not unlock
+  assert.equal((await s.ask('one', key, { path: 'checkin' }))[0], 404);
+  assert.equal((await s.ask('one', key, { path: 'share', share: HALF }))[0], 200);
+  assert.equal((await s.ask('one', key, { path: 'checkin' }))[0], 200);
+  // its key replaced on the list: what was kept is gone, and it is said
+  assert.equal((await s.publish({ one: boxKey().public }))[0], 200);
+  assert.equal((await s.ask('one', key, { path: 'checkin' }))[0], 403);
+});
+
 test('checking in from the same place writes nothing', async () => {
   const [s, key] = await enrolled();
   await s.ask('one', key, { path: 'checkin' });

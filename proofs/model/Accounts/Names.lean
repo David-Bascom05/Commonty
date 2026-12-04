@@ -4,7 +4,7 @@ import Mathlib
 accounts.md "What is proved", item 2: a name is only a name.
 
 `ValidName` is the username rule as `accounts-core`'s `username::valid` checks it (the Aeneas
-proofs in `verify/accounts-lean` show the Rust function decides exactly this predicate, on the
+proofs in `proofs/code/accounts-lean` show the Rust function decides exactly this predicate, on the
 same byte list). A `Name` is a byte list with its proof; everything that puts a name into a
 path, a page or a command takes a `Name`, so nothing unchecked reaches them.
 
