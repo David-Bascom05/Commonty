@@ -5,7 +5,7 @@ published = {"counter": 0}
 RELEASES = json.loads(str(nix["releases"]))
 
 
-def publish(name, key="/etc/admin-key", change=None):
+def publish(name, key="/etc/admin-key", change=None, whole=None, flags=""):
     """two builders say what they built; the admin checks and signs it"""
     for builder in ["a", "b"]:
         # a stand-in for the commit the release was built from
@@ -15,6 +15,8 @@ def publish(name, key="/etc/admin-key", change=None):
         )
         if change:
             change(build["boxes"]["box"])
+        if whole:
+            whole(build)
         laptop.succeed(
             f"echo {shlex.quote(json.dumps(build))} > /tmp/build-{builder}.json"
         )
@@ -22,7 +24,7 @@ def publish(name, key="/etc/admin-key", change=None):
     previous = "--previous /tmp/release/release.json" if number else ""
     laptop.succeed(
         "commonty approve --build /tmp/build-a.json --build /tmp/build-b.json "
-        f"{previous} --out /tmp/release --key {key} --yes --repo /tmp/fleet"
+        f"{previous} --out /tmp/release --key {key} --yes --repo /tmp/fleet {flags}"
     )
     published["counter"] += 1
     put()

@@ -1,6 +1,6 @@
 # The operating system
 
-Status: design, nothing built yet.
+Status: built in part. What is and is not yet is listed at the end.
 
 This page covers what every box does before any service runs on it: boot,
 disks, access, updates and health.
@@ -27,7 +27,8 @@ what a signed release says.
 - UEFI, Secure Boot with our own keys, TPM 2.0.
 - Wired Ethernet, needed to unlock the disks at boot.
 - At least 4 threads, 8 GB memory and a 128 GB system disk.
-- Set to power on again after a power cut.
+- Set to power on again after a power cut. Nothing on the machine says whether
+  it is, so this is checked by hand; the installer reminds the admin.
 - A box takes its whole disk: no desktop, no dual boot.
 
 ARM counts as supported only once an ARM machine has installed, unlocked,
@@ -76,7 +77,10 @@ Home is the same internet address, or the same router behind the same internet
 provider. The box reports its router, so the router alone proves nothing.
 
 The Worker changes rarely and is separate from the other Workers. A running box
-checks that it could fetch its half, and raises an alert if not. The recovery
+checks every ten minutes, and before it restarts itself, that it could unlock
+again: its TPM still opens its own half under the boot it is running (the half
+goes nowhere), and the Worker says it keeps the other half and would give it
+(not marked stolen). It raises an alert if not, saying which. The recovery
 key can open the disks without the Worker (see Recovery).
 
 The early boot gets its network address automatically, so a box that moves can
@@ -147,8 +151,9 @@ returns to the previous one by itself.
 - A release that changes them gets two tries at booting well, after which the
   boot loader goes back by itself.
 - Healthy means: SSH, local disks, the Nix daemon, the disk check and the update
-  timer are running; pools healthy; a release can still be fetched; the clock is
-  not behind the release. The tunnel joins this list when it is built.
+  timer are running, and the tunnel where the box has one; pools healthy; a
+  release can still be fetched; the tunnel is connected; the clock is not
+  behind the release.
 - A network check counts against a release only if it passed just before the
   switch.
 - A release still on trial that cannot open the disks restarts after half an
@@ -164,15 +169,25 @@ returns to the previous one by itself.
 
 ## Update order and reboots
 
-- The signed release lists the boxes, least important first.
-- A box starts only after the earlier ones have reported healthy for a while,
-  through a Cloudflare Worker. If it cannot read that, it waits.
+- The signed release lists the boxes, least important first: by an
+  `importance` number in each box's facts (0 if unset, lower first), then by
+  name.
+- A box starts only after the earlier ones have reported healthy for a while
+  (half an hour), through the alerts Worker. If it cannot read that, it waits.
+  Healthy on a release means its report says it keeps that release or a newer
+  one, nothing is on trial, it has booted what it keeps, and no check fails
+  but the 80% space warning and storage.
 - A box reboots by itself only when the kernel or early boot changed, in a
   nightly window, after confirming it can unlock again. The window is 3 to 5 in
   the morning where the box is: the install records its time zone.
-- A release is not healthy until the box has booted it.
-- A box that is offline and never started the release is skipped. One that
-  started and went silent stops the rollout.
+- A release is not healthy until the box has booted it. One that needed no
+  restart is switched to and kept, then restarted into once in the next window.
+  If that boot fails, the boot loader goes back, the release counts as failed
+  and the box keeps the one before.
+- A box that is offline and never started the release is skipped: silent for
+  fifteen minutes when the rollout began, and its last report did not show it
+  starting. One that started, or went silent once the rollout began, stops the
+  rollout, and an email says so.
 - A release can be signed for all boxes at once, for urgent fixes.
 - Old and new releases must work side by side.
 
@@ -186,10 +201,14 @@ emails an inbox outside Commonty.
 | Box silent     | No report for 15 minutes (it reports every 5)       |
 | Low space      | Warning at 80% full, urgent at 90%                  |
 | Disk trouble   | Errors or an unhealthy pool                         |
-| Service        | A unit fails or keeps restarting                    |
+| Service        | A unit fails, or restarts 3 times in an hour        |
 | Update         | A rollback, or a rollout that stops                 |
-| Unlock         | Waiting at boot, or the half cannot be fetched      |
+| Unlock         | Waiting at boot, or the box could not unlock again  |
 | Remote access  | The tunnel is down                                  |
+| Storage        | Pieces that cannot be rebuilt, or have nowhere to go |
+
+A box waiting at boot to unlock says so itself, signed with its TPM key, every
+five minutes while it waits, when it can reach the Worker.
 
 One email when a problem starts, a daily reminder, and one when it clears. A
 weekly "all well" email shows the path still works. Reports carry box and unit
@@ -224,7 +243,13 @@ The old USB installer is not carried over.
 - Nothing is erased until every check passes and the named disks are confirmed.
   A failed install can be run again.
 - A machine holding data is not installed over until that data is backed up
-  elsewhere and a restore has been tested.
+  elsewhere and a restore has been tested. The install refuses disks that hold
+  anything unless the admin says where the backup is and that a restore worked
+  (`--backed-up <where> --restore-tested`), or that nothing on them is worth
+  keeping (`--nothing-to-keep`). It cannot check either: it shows what was said.
+- The installer looks for newer firmware for the machine and shows what it
+  found on its screen and to the admin's command, which says to update by hand
+  before installing.
 - An install counts as working only after succeeding from an empty disk in a VM
   and on real hardware.
 
@@ -277,3 +302,25 @@ the Worker that mails.
 One box definition that builds in a VM, installs from nothing, survives a reboot
 unlocked, takes a signed update and rolls back a bad one. It is installed from
 the command line.
+
+## Built and not yet
+
+Built (tested in virtual machines; see `docs/internal/status.md` for what has
+run on real hardware): everything above except what follows.
+
+Not yet:
+
+- The graphical installer.
+- The self-hosted git and the two admin builders: boxes pull from the second
+  source, and the laptop stands in as the only builder.
+- The hardware watchdog on a running box.
+- ARM, beyond building a box's system.
+- Boxes belonging to other people, and everything under Later.
+- Storage's alert for history taking a lot of room: only the owner's devices
+  can see history, so it is shown by `commonty-storage status` there, not
+  mailed. Boxes report only pieces that are missing.
+- Whether a machine powers on after a power cut cannot be read; it stays a
+  check by hand.
+- The rollout question is not signed: anyone can ask whether a named box is
+  healthy on a release. The answer gives names and numbers only, and a box
+  only holds itself back by it.

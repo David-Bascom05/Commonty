@@ -57,6 +57,9 @@ let
         script = "exit 1";
       };
     };
+    # switched to, then restarted into in the window to prove it boots
+    boot-proof = release "boot-proof" { commonty.update.proveBoot = true; };
+    boot-proof-2 = release "boot-proof-2" { commonty.update.proveBoot = true; };
     no-unlock = release "no-unlock" {
       commonty.fleet.unlockUrl = lib.mkForce "http://192.168.1.250:9";
     };
