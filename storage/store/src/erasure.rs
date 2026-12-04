@@ -32,6 +32,28 @@ pub fn restore(
     m: usize,
     len: usize,
 ) -> Result<Vec<Vec<u8>>, Error> {
+    let data = restore_data(pieces, k, m, len)?;
+    let mut all = data.clone();
+    if m > 0 {
+        if pieces[k..].iter().all(|p| p.is_some()) {
+            all.extend(pieces[k..].iter().map(|p| p.clone().unwrap_or_default()));
+        } else {
+            all.extend(reed_solomon_simd::encode(k, m, &data).map_err(|_| Error::BadRatio)?);
+        }
+    }
+    Ok(all)
+}
+
+// The k data pieces from any k pieces. The code works on each 64-byte block
+// of the pieces on its own, so this also rebuilds a range of the data pieces
+// from the same range of any k pieces, when the range starts on a multiple of
+// 64 and is a multiple of 64 long (pieces are, see ratio::piece_len).
+pub fn restore_data(
+    pieces: &[Option<Vec<u8>>],
+    k: usize,
+    m: usize,
+    len: usize,
+) -> Result<Vec<Vec<u8>>, Error> {
     if pieces.len() != k + m || !valid_ratio(k as u64, m as u64) {
         return Err(Error::BadRatio);
     }
@@ -58,16 +80,7 @@ pub fn restore(
             data[i] = Some(p);
         }
     }
-    let data: Vec<Vec<u8>> = data.into_iter().map(|p| p.unwrap_or_default()).collect();
-    let mut all = data.clone();
-    if m > 0 {
-        if pieces[k..].iter().all(|p| p.is_some()) {
-            all.extend(pieces[k..].iter().map(|p| p.clone().unwrap_or_default()));
-        } else {
-            all.extend(reed_solomon_simd::encode(k, m, &data).map_err(|_| Error::BadRatio)?);
-        }
-    }
-    Ok(all)
+    Ok(data.into_iter().map(|p| p.unwrap_or_default()).collect())
 }
 
 // the bundle from its data pieces
@@ -102,6 +115,29 @@ mod tests {
             let all = restore(&held, k, m, plen).unwrap();
             prop_assert_eq!(&all, &pieces);
             prop_assert_eq!(join(&all, k, len), bundle);
+        }
+
+        // a 64-byte-aligned range of the data pieces from the same range of
+        // any k pieces: what a range read decodes from near parity
+        #[test]
+        fn a_range_rebuilds_from_the_same_range(len in 1usize..20_000, k in 1usize..6, m in 1usize..4, drop_mask in any::<u16>(), a in 0usize..400, b in 0usize..400, seed in any::<u8>()) {
+            let bundle: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(37).wrapping_add(seed)).collect();
+            let (plen, pieces) = split(&bundle, k, m).unwrap();
+            let blocks = plen / 64;
+            let from = (a % blocks) * 64;
+            let to = (from + 64 * (1 + b % blocks)).min(plen);
+            let mut held: Vec<Option<Vec<u8>>> = pieces.iter().map(|p| Some(p[from..to].to_vec())).collect();
+            let mut dropped = 0;
+            for (i, slot) in held.iter_mut().enumerate() {
+                if dropped < m && drop_mask & (1 << i) != 0 {
+                    *slot = None;
+                    dropped += 1;
+                }
+            }
+            let data = restore_data(&held, k, m, to - from).unwrap();
+            for i in 0..k {
+                prop_assert_eq!(&data[i][..], &pieces[i][from..to]);
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ pub mod client;
 pub mod codec;
 pub mod crypto;
 pub mod erasure;
+pub mod health;
 pub mod keys;
 pub mod locate;
 pub mod piece;

@@ -368,6 +368,19 @@ impl PieceStore for RemoteStore {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad free answer"))?;
         Ok(u64::from_le_bytes(b))
     }
+
+    // a box that answers with its total after its free bytes (older ones do not)
+    fn space(&self) -> io::Result<(u64, u64)> {
+        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        let word = |at: usize| {
+            b.get(at..at + 8)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_le_bytes)
+        };
+        let free =
+            word(0).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad free answer"))?;
+        Ok((free, word(8).unwrap_or(0)))
+    }
 }
 
 // "net:<box key>?direct=<url>,<url>&relay=<url>": how an owner's catalog

@@ -7,6 +7,7 @@ use crate::catalog::{
 use crate::codec::Writer;
 use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
+use crate::health::{Health, HEALTH};
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
     KeySigner, Keys, Ring, Signers,
@@ -20,28 +21,29 @@ use crate::Error;
 use commonty_storage_core::account::next_rewrite;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::gc::{bundle_fate, BundleFate};
-use commonty_storage_core::history::{thin, Policy, DEFAULT_THIN};
+use commonty_storage_core::history::{default_policy, thin, Policy};
 use commonty_storage_core::index::{
     compare_version, conflict_name, contains_id, forget, listing, Version, VersionId,
 };
 use commonty_storage_core::nearest::{by_distance, nearest};
 use commonty_storage_core::order::{compare_bytes, Hash};
 use commonty_storage_core::place::{
-    choose, roomy_disks, spread, up_boxes, up_disks, up_regions, Place, Spread,
+    choose, local_first, may_take_local, roomy_disks, spread, up_boxes, up_disks, up_regions,
+    Place, Spread, LOCAL_FILE,
 };
 use commonty_storage_core::ratio::{
     self, effective_ratio, in_folder, ratio_for, valid_ratio, Step,
 };
 use rayon::prelude::*;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-// files above this size thin their history by default (docs/design/storage.md)
-pub const LARGE_FILE: u64 = 8 * 1024 * 1024;
+// files above this size that change often thin their history by default
+pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
 // the log is folded into a fresh catalog once it grows past this
@@ -169,6 +171,9 @@ pub struct Client {
     // (locate.rs), kept beside the catalog
     seen: Vec<locate::Seen>,
     named: Vec<locate::Named>,
+    // the owner's own home, named by one of its boxes (`own-home` beside the
+    // catalog): large files keep a data piece there
+    pub own_home: Option<String>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -388,6 +393,7 @@ impl Client {
             worker_key: None,
             seen: Vec::new(),
             named: Vec::new(),
+            own_home: None,
         }
     }
 
@@ -446,6 +452,10 @@ impl Client {
         c.worker_key = fs::read(dir.join("worker-key"))
             .ok()
             .and_then(|b| b.try_into().ok());
+        c.own_home = fs::read_to_string(dir.join("own-home"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         if let Some((seen, named)) = fs::read(dir.join("where"))
             .ok()
             .and_then(|b| locate::decode(&b).ok())
@@ -1277,23 +1287,94 @@ impl Client {
     }
 
     pub fn places(&self) -> Vec<Place> {
+        self.places_and_totals().0
+    }
+
+    // the places, and each one's total bytes (0 when its box does not say)
+    fn places_and_totals(&self) -> (Vec<Place>, Vec<u64>) {
         let located = self.located();
         self.cat
             .boxes
             .par_iter()
             .map(|b| {
-                let free = self.stores.get(&b.place).map(|s| s.free());
+                let space = self.stores.get(&b.place).map(|s| s.space());
                 let (region, home) = &located[&b.place];
-                Place {
+                let (free, total) = match &space {
+                    Some(Ok(ft)) => *ft,
+                    _ => (0, 0),
+                };
+                let p = Place {
                     id: b.place,
                     region: hash64(region),
                     home: hash64(&format!("{region}\n{home}")),
                     box_id: hash64(&format!("{region}\n{home}\n{}", b.name)),
-                    free: free.as_ref().map_or(0, |f| *f.as_ref().unwrap_or(&0)),
-                    up: matches!(free, Some(Ok(_))),
-                }
+                    free,
+                    up: matches!(space, Some(Ok(_))),
+                };
+                (p, total)
             })
+            .unzip()
+    }
+
+    // names the owner's own home by one of its boxes; None forgets it
+    pub fn set_own_home(&mut self, box_name: Option<&str>) -> Result<(), Error> {
+        match box_name {
+            Some(n) => {
+                if !self.cat.boxes.iter().any(|b| b.name == n) {
+                    return Err(Error::NotFound(n.to_string()));
+                }
+                atomic_write(&self.dir, "own-home", n.as_bytes(), None)?;
+                self.own_home = Some(n.to_string());
+            }
+            None => {
+                atomic_write(&self.dir, "own-home", b"", None)?;
+                self.own_home = None;
+            }
+        }
+        Ok(())
+    }
+
+    // The places in the owner's own home that may take a large file's local
+    // piece: up, and neither past the fill limit nor fuller than the boxes
+    // on average (core::place::may_take_local).
+    fn local_places(&self, places: &[Place], totals: &[u64]) -> Vec<u64> {
+        let Some(name) = &self.own_home else {
+            return vec![];
+        };
+        let Some(own) = self.cat.boxes.iter().find(|b| &b.name == name) else {
+            return vec![];
+        };
+        let Some(home) = places.iter().find(|p| p.id == own.place).map(|p| p.home) else {
+            return vec![];
+        };
+        let (mut used, mut total) = (0u64, 0u64);
+        for (p, &t) in places.iter().zip(totals) {
+            if p.up && t > 0 {
+                used = used.saturating_add(t.saturating_sub(p.free));
+                total = total.saturating_add(t);
+            }
+        }
+        places
+            .iter()
+            .zip(totals)
+            .filter(|(p, &t)| {
+                p.up && p.home == home && may_take_local(t.saturating_sub(p.free), t, used, total)
+            })
+            .map(|(p, _)| p.id)
             .collect()
+    }
+
+    // whether a bundle holds part of a file of LOCAL_FILE bytes or more
+    fn holds_large_file(&self, rec: &BundleRec) -> bool {
+        let ids: HashSet<Hash> = rec.chunks.iter().map(|c| c.id).collect();
+        self.cat.index.versions.iter().any(|v| {
+            v.size >= LOCAL_FILE
+                && self
+                    .cat
+                    .manifests
+                    .get(&v.content)
+                    .is_some_and(|m| m.iter().any(|c| ids.contains(&c.id)))
+        })
     }
 
     // Saving
@@ -1866,9 +1947,12 @@ impl Client {
         Err(last)
     }
 
-    // A byte range of a bundle straight from its data pieces: the code is
-    // systematic, so the data pieces are the bundle itself, and a read touches
-    // only the pieces and blocks it needs.
+    // A byte range of a bundle, from the nearest pieces (docs/design/storage.md,
+    // Placement: "Reads come from the nearest pieces"). The code is
+    // systematic, so the data pieces are the bundle itself: a data piece
+    // among the k nearest is read alone, touching only the blocks needed.
+    // When it is not (it is far, or nobody holds it), the same range of the
+    // k nearest pieces is read and decoded; if that fails, the data piece.
     pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         let plen = stripe.piece_len;
         let mut parts = Vec::new();
@@ -1881,11 +1965,50 @@ impl Client {
             parts.push((piece, within, take));
             pos += take;
         }
+        let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
         let read: Vec<Vec<u8>> = parts
             .par_iter()
-            .map(|&(p, o, l)| self.read_piece_range(stripe, p, o, l))
+            .map(|&(p, o, l)| {
+                if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
+                    if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
+                        return Ok(b);
+                    }
+                }
+                self.read_piece_range(stripe, p, o, l)
+            })
             .collect::<Result<_, _>>()?;
         Ok(read.concat())
+    }
+
+    // part of data piece `piece`, rebuilt from the same 64-byte-aligned range
+    // of the pieces in `from` (k of them)
+    fn decode_range(
+        &self,
+        stripe: &Stripe,
+        from: &[u64],
+        piece: u32,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let plen = stripe.piece_len;
+        let a = offset / 64 * 64;
+        let b = (offset + len).div_ceil(64).saturating_mul(64).min(plen);
+        let got: Vec<(u64, Vec<u8>)> = from
+            .par_iter()
+            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))
+            .collect::<Result<_, Error>>()?;
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
+        for (i, bytes) in got {
+            pieces[i as usize] = Some(bytes);
+        }
+        let data = erasure::restore_data(
+            &pieces,
+            stripe.k as usize,
+            stripe.m as usize,
+            (b - a) as usize,
+        )?;
+        let from = (offset - a) as usize;
+        Ok(data[piece as usize][from..from + len as usize].to_vec())
     }
 
     fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
@@ -2002,7 +2125,8 @@ impl Client {
         self.save()
     }
 
-    fn policy_for(&self, path: &[u8], largest: u64) -> Policy {
+    // a folder's setting, or the default by the file's size and how often it changes
+    fn policy_for(&self, path: &[u8], largest: u64, times: &[u64], now: u64) -> Policy {
         let mut best: Option<&Setting<Policy>> = None;
         for s in &self.cat.keep {
             if in_folder(s.folder.as_bytes(), path)
@@ -2013,8 +2137,7 @@ impl Client {
         }
         match best {
             Some(s) => s.value,
-            None if largest >= LARGE_FILE => DEFAULT_THIN,
-            None => Policy::Forever,
+            None => default_policy(largest, times, now),
         }
     }
 
@@ -2034,8 +2157,8 @@ impl Client {
                 .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
                 .collect();
             let largest = live.iter().map(|v| v.size).max().unwrap_or(0);
-            let policy = self.policy_for(&vs[start].path, largest);
             let times: Vec<u64> = live.iter().map(|v| v.time).collect();
+            let policy = self.policy_for(&vs[start].path, largest, &times, now);
             let heads: Vec<bool> = live.iter().map(|v| !self.parents.contains(&v.id)).collect();
             let keep = thin(&times, &heads, now, &policy);
             for (v, k) in live.iter().zip(keep) {
@@ -2273,9 +2396,17 @@ impl Client {
             holders: vec![],
         };
         st.sign(self.device.as_ref());
-        let places = self.places();
+        let (places, totals) = self.places_and_totals();
         let size = files.first().map_or(0, |f| f.file.len() as u64);
-        let chosen = choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
+        let mut chosen =
+            choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
+        // a large file keeps a data piece at home, when the spread allows it
+        if self.own_home.is_some() && self.holds_large_file(rec) {
+            let local = self.local_places(&places, &totals);
+            if !local.is_empty() {
+                chosen = local_first(&places, &[], &chosen, k, m, size, &local);
+            }
+        }
         st.holders = chosen
             .iter()
             .enumerate()
@@ -2723,7 +2854,66 @@ impl Client {
             }
         }
         report.published = self.publish()?;
+        self.publish_health();
         Ok(report)
+    }
+
+    // What the boxes' alerts need from this owner (health.rs): history's
+    // room, and files and pieces short of the target ratios.
+    pub fn health(&self) -> Health {
+        let h = self.history_use();
+        let (k, m) = ratio_for(&self.cat.rules(), b"");
+        let wanted = self.wanted_ratios();
+        let mut short: HashSet<Hash> = HashSet::new();
+        let mut missing = 0u64;
+        for b in self.cat.bundles.values() {
+            let Some(st) = &b.stripe else { continue };
+            let target = wanted.get(&b.id).copied().unwrap_or((k, m));
+            let held = (0..st.n() as u64)
+                .filter(|i| st.holders.iter().any(|x| x.piece == *i))
+                .count() as u64;
+            let lack = (target.0 + target.1).saturating_sub(held);
+            if lack > 0 || (st.k as u64, st.m as u64) != target {
+                short.insert(b.id);
+                missing += lack;
+            }
+        }
+        let idx = &self.cat.index;
+        let under = listing(idx)
+            .iter()
+            .filter(|e| {
+                self.cat
+                    .manifests
+                    .get(&idx.versions[e.at as usize].content)
+                    .is_some_and(|refs| {
+                        refs.iter().any(|r| {
+                            self.cat
+                                .chunks
+                                .get(&r.id)
+                                .is_some_and(|l| short.contains(&l.bundle))
+                        })
+                    })
+            })
+            .count() as u64;
+        let mut out = Health {
+            at: self.now(),
+            history_bytes: h.history_bytes,
+            current_bytes: h.current_bytes,
+            under_target_files: under,
+            missing_pieces: missing,
+            ..Health::default()
+        };
+        out.sign(self.device.as_ref());
+        out
+    }
+
+    // the health record on every reachable box; how many took it
+    pub fn publish_health(&self) -> usize {
+        let bytes = self.health().encode();
+        self.stores
+            .values()
+            .filter(|s| s.put(HEALTH, &bytes).is_ok())
+            .count()
     }
 
     // this device's catalog, sealed, on every reachable box; how many took it

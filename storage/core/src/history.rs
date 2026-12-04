@@ -107,3 +107,45 @@ pub fn thin(times: &[u64], must_keep: &[bool], now: u64, policy: &Policy) -> Vec
     }
     keep
 }
+
+// The default keeps everything forever, and thins large files that change
+// often (docs/design/storage.md, History): at least LARGE_FILE bytes, and at
+// least OFTEN_PER_WEEK versions a week over the last RATE_WINDOW.
+pub const LARGE_FILE: u64 = 8 * 1024 * 1024;
+pub const WEEK: u64 = 7 * DAY;
+pub const RATE_WINDOW: u64 = 13 * WEEK;
+pub const OFTEN_PER_WEEK: u64 = 1;
+
+// versions saved at `since` or later
+pub fn count_since(times: &[u64], since: u64) -> u64 {
+    let mut n = 0;
+    let mut i = 0;
+    while i < times.len() {
+        if times[i] >= since {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// at least OFTEN_PER_WEEK versions a week over the last RATE_WINDOW
+pub fn changes_often(times: &[u64], now: u64) -> bool {
+    let since = if now > RATE_WINDOW {
+        now - RATE_WINDOW
+    } else {
+        0
+    };
+    let n = count_since(times, since) as u128;
+    n * (WEEK as u128) >= (OFTEN_PER_WEEK as u128) * (RATE_WINDOW as u128)
+}
+
+// the policy for a file no folder setting covers: `largest` is its largest
+// version, `times` when each was saved
+pub fn default_policy(largest: u64, times: &[u64], now: u64) -> Policy {
+    if largest >= LARGE_FILE && changes_often(times, now) {
+        DEFAULT_THIN
+    } else {
+        Policy::Forever
+    }
+}
