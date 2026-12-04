@@ -28,8 +28,10 @@ use std::sync::Arc;
 pub const INDEX: &str = "mail/index.json";
 pub const FILTER: &str = "mail/filter.json";
 
-fn message_file(id: &str) -> String {
-    format!("mail/{id}.eml")
+// where a message is kept: named by its id and the hash of what was opened,
+// so nothing reusing an id ever stands in for a message already taken in
+fn message_file(e: &Entry) -> String {
+    format!("mail/{}.{}.eml", e.id, e.hash)
 }
 
 /// what the mail Worker's signed requests are signed with: this device's key
@@ -198,6 +200,13 @@ impl Device {
                         addresses: &addresses,
                         hold_keys: &hold_keys,
                     };
+                    // an id already taken in: the box's copy is a duplicate
+                    // (or an attempt to replace it) and is dropped unread
+                    let id = commonty_mail::member::hex(&sealed.head.id);
+                    if index.entries.iter().any(|e| e.id == id) {
+                        taken.push((store.clone(), name));
+                        continue;
+                    }
                     let Ok(opened) = open_mail(&secret, &sealed, &me, devices_of) else {
                         continue;
                     };
@@ -211,7 +220,7 @@ impl Device {
                         entry.spam = Some(true);
                         entry.labels.push("filtered".into());
                     }
-                    c.put(&message_file(&entry.id), &opened.raw).map_err(|e| e.to_string())?;
+                    c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
                     index.add(entry);
                     taken.push((store.clone(), name));
                 }
@@ -249,7 +258,10 @@ impl Device {
                 let m = self.with_client_mut(|c| {
                     let mut index = index_of(c);
                     let e = index.get_mut(id).ok_or("no such message")?;
-                    let raw = c.get(&message_file(id)).map_err(|e| e.to_string())?;
+                    let raw = c.get(&message_file(e)).map_err(|e| e.to_string())?;
+                    if blake3::hash(&raw).to_hex().as_str() != e.hash {
+                        return Err("that message was changed since it was taken in".to_string());
+                    }
                     let first = !e.read;
                     e.read = true;
                     let entry = view(e);
@@ -269,7 +281,8 @@ impl Device {
                 self.with_client_mut(|c| {
                     let mut index = index_of(c);
                     let mut filter = filter_of(c);
-                    let raw = c.get(&message_file(id)).unwrap_or_default();
+                    let file = index.entries.iter().find(|e| &e.id == id).map(message_file);
+                    let raw = file.and_then(|f| c.get(&f).ok()).unwrap_or_default();
                     let e = index.get_mut(id).ok_or("no such message")?;
                     if let Some(r) = read {
                         e.read = *r;
@@ -363,7 +376,7 @@ impl Device {
                         e.subject.to_lowercase().contains(t)
                             || e.from.to_lowercase().contains(t)
                             || e.from_address.to_lowercase().contains(t)
-                            || c.get(&message_file(&e.id))
+                            || c.get(&message_file(e))
                                 .map(|raw| body_of(&raw).to_lowercase().contains(t))
                                 .unwrap_or(false)
                     }
@@ -390,16 +403,32 @@ impl Device {
         if subject.chars().any(char::is_control) || subject.len() > 300 {
             return Err("the subject is one line".into());
         }
+        // The recipient's account from this device's own checked users log
+        // (an alias, which only the mail Worker knows, must name an account
+        // the log has), and its mail key as one of its devices signed it.
+        // The mail Worker's lookup only routes; it never picks the key.
         let hold = self.mail_hold(key.clone())?;
         let found = match hold.call("lookup", json!({ "address": address }), 1 << 16)? {
             Answer::Json(v) => v,
             Answer::Bytes(_) => return Err("the mail service answered something else".into()),
         };
-        if found.is_null() || found["mail"].is_null() {
-            return Err(format!("{to} is not a member who can receive mail yet"));
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        let routed = commonty_accounts::users::hex32(found["account"].as_str().unwrap_or_default()).ok();
+        let to_account = if address.contains('.') {
+            routed.filter(|a| commonty_accounts_core::log::account_of(&st.names.accounts, a).is_some())
+        } else {
+            let named = st.account_named(&address);
+            if routed.is_some() && routed != named {
+                return Err("the mail service routes that name to another account: not sent".into());
+            }
+            named
         }
-        let gen = found["mail"]["gen"].as_u64().unwrap_or(0);
-        let recipient = commonty_accounts::users::hex32(found["mail"]["key"].as_str().unwrap_or_default())?;
+        .ok_or_else(|| format!("{to} is not a member"))?;
+        let (gen, recipient) = users.verified_mail_key(&st, &to_account)?;
+        if !found["mail"].is_null() && found["mail"]["key"].as_str() != Some(hex::encode(recipient).as_str()) {
+            return Err("the mail service holds another key for that member: not sent".into());
+        }
         let me = self
             .bound()
             .map(|b| b.username)

@@ -89,7 +89,7 @@ impl Device {
     }
 
     /// the users log, fetched and checked, kept for what status shows
-    fn fresh_state(&self) -> Result<State, String> {
+    pub(crate) fn fresh_state(&self) -> Result<State, String> {
         let st = self.users()?.state()?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
@@ -732,6 +732,15 @@ impl Device {
 
     pub(crate) fn test_boxes(&self) -> Vec<BoxRec> {
         self.with_client(|c| Ok(c.cat.boxes.clone())).unwrap_or_default()
+    }
+
+    /// the account's mail key and generation, and its storage owner
+    pub(crate) fn test_mail_key(&self) -> ([u8; 32], u64, String) {
+        self.with_client(|c| {
+            let (g, k) = c.ring().current();
+            Ok((commonty_mail::keys::mail_public(k).unwrap(), g, hex::encode(c.owner())))
+        })
+        .unwrap()
     }
 
     pub(crate) fn test_device_key(&self) -> String {

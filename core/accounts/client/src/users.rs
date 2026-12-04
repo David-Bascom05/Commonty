@@ -371,6 +371,39 @@ impl Users {
         )))
     }
 
+    // A member's mail key as its own device signed it, checked here against
+    // the verified log: the publisher is the account's root or one of its
+    // devices now, and the signature is over this very key. A sender seals
+    // only to such a key, whatever the users or mail Worker says.
+    pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
+        let r = self.t.call("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        if r.status == 404 {
+            return Err("that member cannot receive mail yet".into());
+        }
+        let v = answer(r)?;
+        let gen = v["gen"].as_u64().ok_or("an odd answer")?;
+        let key = hex32(v["key"].as_str().unwrap_or_default())?;
+        let seq = v["seq"].as_u64().ok_or("an odd answer")?;
+        let by = hex32(v["by"].as_str().unwrap_or_default())?;
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(v["sig"].as_str().unwrap_or_default(), &mut sig)
+            .map_err(|_| "the mail key is not signed")?;
+        let i = signin::find(&st.signin, account).ok_or("that account has no ways in")?;
+        let w = &st.signin.accounts[i];
+        let device = w.root == by || w.ways.iter().any(|x| x.key == by && x.kind == signin::DEVICE);
+        if !device {
+            return Err("that mail key was not published by one of the member's devices".into());
+        }
+        let msg = commonty_accounts_worker::mailside::mail_key_bytes(&self.owner, account, &by, seq, gen, &key);
+        let ok = ed25519_dalek::VerifyingKey::from_bytes(&by)
+            .and_then(|k| k.verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&sig)))
+            .is_ok();
+        if !ok {
+            return Err("that mail key's signature does not check out".into());
+        }
+        Ok((gen, key))
+    }
+
     // The account's mail key (commonty-mail's keys::mail_public of its
     // current generation), for the mail Worker's names table; only when it moved
     pub fn publish_mail_key(&self, account: &Key, by: &dyn Speaker, gen: u64, key: &Key) -> Result<bool, String> {

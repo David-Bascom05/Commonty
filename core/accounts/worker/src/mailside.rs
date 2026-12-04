@@ -42,6 +42,10 @@ pub struct MailKey {
     // the device that published it (hex): removing it drops the key
     #[serde(default)]
     pub by: String,
+    // its signature of mail_key_bytes, so a sender checks the key itself
+    // rather than take any Worker's word for it
+    #[serde(default)]
+    pub sig: String,
 }
 
 // what a way signs to publish its account's mail key
@@ -138,6 +142,7 @@ impl Service {
             key: hex::encode(key),
             seq: r.seq,
             by: hex::encode(by),
+            sig: hex::encode(sig),
         };
         let mut reply = Reply::json(json!({ "ok": true }));
         reply.writes.put.insert(format!("x:{}", hex::encode(account)), serde_json::to_string(&mk).unwrap_or_default());
@@ -145,6 +150,13 @@ impl Service {
         self.mail_keys.insert(account, mk);
         self.dir_dirty = true;
         Ok(reply)
+    }
+
+    // What a Worker that lies would serve, unchecked: for the tests of
+    // clients that must not believe it
+    #[doc(hidden)]
+    pub fn serve_mail_key_unchecked(&mut self, account: Key, m: MailKey) {
+        self.mail_keys.insert(account, m);
     }
 
     pub fn mail_key(&self, account: &Key) -> Option<MailKey> {

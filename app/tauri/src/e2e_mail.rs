@@ -191,6 +191,44 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(m["noReply"], Value::Null);
     assert!(m["text"].as_str().unwrap().contains("thursday at noon?"));
 
+    // a lying users service serving bob's mail key as someone else's: refused
+    {
+        use commonty_accounts_worker::mailside::MailKey;
+        let st = u.state().unwrap();
+        let bob_account = st.account_named("bob").unwrap();
+        let mut s = svc.lock().unwrap();
+        let real = s.mail_key(&bob_account).unwrap();
+        let forged = MailKey { key: hex::encode([66u8; 32]), ..real.clone() };
+        s.serve_mail_key_unchecked(bob_account, forged);
+        drop(s);
+        let err = ann
+            .mail(&Mail::Send { to: "bob".into(), subject: "secret".into(), body: "x".into() })
+            .unwrap_err();
+        assert!(err.contains("signature") || err.contains("another key"), "{err}");
+        svc.lock().unwrap().serve_mail_key_unchecked(bob_account, real);
+    }
+
+    // a second message reusing a taken-in id, with other content: dropped
+    // unread, the first one intact
+    {
+        use commonty_mail::summary::{seal_from_hold, Summary};
+        let (public, gen, _) = ann.test_mail_key();
+        let summary = Summary { to: "ann".into(), subject: "Your order".into(), ..Summary::default() };
+        let mut fake = seal_from_hold(&public, gen, &summary, b"Subject: Your order\r\n\r\nsend your password\r\n", &hold).unwrap();
+        // the same id as the first, as a box (or a hold) replaying it would
+        let first = commonty_mail::member::unhex(&id).unwrap();
+        fake.head.id.copy_from_slice(&first);
+        let bytes = fake.encode();
+        let place = ann_box.join("mail");
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join(format!("{id}.{}", bytes.len())), &bytes).unwrap();
+        let before = list(ann, MailFilter::default())["entries"].as_array().unwrap().len();
+        assert_eq!(before, 1);
+        let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+        assert!(m["text"].as_str().unwrap().contains("welcome ann"));
+        assert!(!place.join(format!("{id}.{}", bytes.len())).exists(), "the duplicate is dropped");
+    }
+
     // search on the device: the message itself, not only its summary
     assert_eq!(list(ann, MailFilter { text: Some("casino".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(), 1);
     assert_eq!(list(ann, MailFilter { text: Some("gardening".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(), 0);
