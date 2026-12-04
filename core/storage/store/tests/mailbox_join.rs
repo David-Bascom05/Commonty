@@ -118,3 +118,52 @@ fn a_revoked_device_is_not_let_back_in_by_its_old_request() {
     assert!(err.to_string().contains("before"), "{err}");
     assert!(laptop.account().member(&key.public()).is_none());
 }
+
+#[test]
+fn held_keys_from_the_start_recovery_and_a_way_in() {
+    use commonty_storage::client::join_with_way;
+    use commonty_storage::keys::Keys;
+    let tmp = TempDir::new().unwrap();
+    let b = Arc::new(MemStore::new(1 << 30));
+    // a new owner whose key is held elsewhere: nothing secret in the folder
+    let dir = tmp.path().join("first");
+    let (mut first, recovery) = Client::init_with(&dir, "first", held(1)).unwrap();
+    first.attach(1, "r", "h", "box", b.clone());
+    first.put("a.txt", b"one").unwrap();
+    first.save().unwrap();
+    first.sync().unwrap();
+    for f in ["ring", "device-key", "recovery-pending", "key"] {
+        assert!(!dir.join(f).exists(), "{f}");
+    }
+    drop(first);
+    let first = Client::open_with(&dir, held(1)).unwrap();
+    assert_eq!(first.get("a.txt").unwrap(), b"one");
+
+    // a way in, then a new device through it
+    let mut first = first;
+    first.attach(1, "r", "h", "box", b.clone());
+    let way: Arc<dyn DeviceKey> = held(40);
+    first.add_member("passkey", way.public(), way.seal_public()).unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: 1,
+        path: "mem".into(),
+        region: "r".into(),
+        home: "h".into(),
+        name: "box".into(),
+    };
+    let dir2 = tmp.path().join("second");
+    let second = join_with_way(&dir2, "second", way, held(2), first.owner(),
+        vec![(rec, b.clone() as Arc<dyn PieceStore>)]).unwrap();
+    assert_eq!(second.get("a.txt").unwrap(), b"one");
+    assert!(second.account().member(&held(2).public()).is_some());
+    assert!(!dir2.join("ring").exists() && !dir2.join("device-key").exists());
+
+    // everything lost but the recovery key
+    let dir3 = tmp.path().join("third");
+    let mut third = Client::create_with(&dir3, "third", Keys::from_recovery(&recovery).unwrap(), held(3)).unwrap();
+    assert!(!dir3.join("recovery-pending").exists());
+    third.attach(1, "r", "h", "box", b.clone());
+    third.sync().unwrap();
+    assert!(third.account().member(&held(3).public()).is_some());
+    assert_eq!(third.get("a.txt").unwrap(), b"one");
+}

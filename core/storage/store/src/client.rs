@@ -396,6 +396,78 @@ impl Client {
         Ok(c)
     }
 
+    // A new owner whose device key is held elsewhere (the app's key store):
+    // nothing secret is written to `dir`, the catalog is sealed at rest from
+    // the start, and the recovery key is returned to be shown once.
+    pub fn init_with(
+        dir: &Path,
+        device_name: &str,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<(Client, String), Error> {
+        let keys = Keys::generate()?;
+        let recovery = keys.recovery_key();
+        let mut c = Client::make_held(dir, device_name, keys.owner(), device)?;
+        c.ring.gens.insert(0, keys.gen0());
+        let me = c.member();
+        c.account.append(
+            keys.signer(),
+            0,
+            keys.recovery_public(),
+            vec![me],
+            &keys.gen0(),
+            None,
+            &[],
+        )?;
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        c.save_keys()?;
+        c.save()?;
+        Ok((c, recovery))
+    }
+
+    // A device set up from the recovery key with its own key held elsewhere:
+    // the root stays in memory only and adds this device to the account, with
+    // a link it signs, at the first sync that reaches a box.
+    pub fn create_with(
+        dir: &Path,
+        device_name: &str,
+        keys: Keys,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<Client, Error> {
+        let mut c = Client::make_held(dir, device_name, keys.owner(), device)?;
+        c.ring.gens.insert(0, keys.gen0());
+        c.root = Some(keys);
+        c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+        c.save()?;
+        Ok(c)
+    }
+
+    fn make_held(
+        dir: &Path,
+        device_name: &str,
+        owner: Key,
+        device: Arc<dyn DeviceKey>,
+    ) -> Result<Client, Error> {
+        if set_up(dir) {
+            return Err(Error::Refused(format!(
+                "{} is already set up",
+                dir.display()
+            )));
+        }
+        private_dir(dir)?;
+        private_dir(&dir.join("cache"))?;
+        let local = local_key(dir, device.as_ref())?;
+        let mut cat = Catalog {
+            device: u64::from_le_bytes(random_bytes::<8>()?),
+            device_name: device_name.to_string(),
+            ..Catalog::default()
+        };
+        cat.devices.insert(cat.device, device_name.to_string());
+        let mut c = Client::bare(dir, device, owner, cat);
+        c.held = true;
+        c.local = Some(local);
+        Ok(c)
+    }
+
     fn make(dir: &Path, device_name: &str, owner: Key) -> Result<Client, Error> {
         if set_up(dir) {
             return Err(Error::Refused(format!(
@@ -4208,7 +4280,10 @@ pub fn finish_join_in(
     };
     cat.devices.insert(device, name);
     private_dir(&dir.join("cache"))?;
+    let local = local_key(dir, key.as_ref())?;
     let mut c = Client::bare(dir, key, owner, cat);
+    c.held = true;
+    c.local = Some(local);
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
@@ -4227,6 +4302,81 @@ pub fn finish_join_in(
     }
     let fp = c.fingerprint();
     Ok((c, fp))
+}
+
+// where in the mailbox the request for this code is
+pub fn join_mailbox_name_for(code: &str) -> Result<String, Error> {
+    Ok(join_name(&join_key(&parse_join_code(code)?, JOIN_TAG)))
+}
+
+// A new device signed in with a way that is not a device (a security key, a
+// passkey, a password): the way's key, a member of the account, opens the
+// generation from the account the boxes hold and adds this device with a
+// link it signs; the device is then set up with its own key, held elsewhere.
+pub fn join_with_way(
+    dir: &Path,
+    device_name: &str,
+    way: Arc<dyn DeviceKey>,
+    device: Arc<dyn DeviceKey>,
+    owner: Key,
+    boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
+) -> Result<Client, Error> {
+    let account = boxes
+        .iter()
+        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
+        .filter(|a| a.owner == owner && a.valid() && a.member(&way.public()).is_some())
+        .max_by_key(|a| a.links.len())
+        .ok_or(Error::Refused(
+            "no box reached has this account listing that way in".into(),
+        ))?;
+    let w = way.clone();
+    let ring = account.ring(&w.seal_public(), &|b| w.unseal(b));
+    let (g, keys) = ring.current();
+    let (g, keys) = (g, keys.clone());
+    if ring.gens.is_empty() || g != account.gen() {
+        return Err(Error::Refused(
+            "that way in does not open the account's current keys".into(),
+        ));
+    }
+    // the folder is the device's (its local key sealed to it); the way signs
+    // the one link that adds it
+    let mut c = Client::make_held(dir, device_name, owner, device.clone())?;
+    c.device = way;
+    c.account = account;
+    c.ring = ring;
+    c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
+    for (b, s) in boxes {
+        c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);
+    }
+    let me = Member {
+        id: c.cat.device,
+        name: device_name.to_string(),
+        sign: device.public(),
+        seal: device.seal_public(),
+    };
+    let recovery = c.account.last().map_or([0; 32], |l| l.recovery);
+    let mut devices = c.account.devices().to_vec();
+    devices.push(me);
+    c.account.append(
+        c.device.as_ref(),
+        g,
+        recovery,
+        devices,
+        &keys,
+        None,
+        &[device.seal_public()],
+    )?;
+    if c.push_account() == 0 {
+        return Err(Error::Refused("no box took this device".into()));
+    }
+    // from here on the device's own key
+    c.device = device;
+    c.save_keys()?;
+    c.save()?;
+    if let Err(e) = c.sync() {
+        eprintln!("first sync: {e}");
+    }
+    Ok(c)
 }
 
 pub fn shortfall(eff: (u64, u64), target: (u64, u64)) -> String {
