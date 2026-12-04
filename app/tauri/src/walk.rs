@@ -96,6 +96,7 @@ fn status_now() -> Value {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn entry(id: &str, from: &str, address: &str, to: &str, subject: &str, ago: u64, member: bool, read: bool, files: u32) -> Value {
     json!({
         "id": id, "from": from, "fromAddress": address, "to": to, "subject": subject, "date": "",
@@ -449,7 +450,7 @@ pub fn run(app: tauri::AppHandle) {
             std::process::exit(1);
         };
         // what goes wrong in the page is kept for the report
-        let _ = w.eval(&format!(
+        let _ = w.eval(format!(
             "window.__errors = []; window.__steps = [];\
              window.addEventListener('error', (e) => window.__errors.push('error: ' + e.message + ' at ' + e.filename + ':' + e.lineno));\
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
@@ -470,7 +471,7 @@ pub fn run(app: tauri::AppHandle) {
                     Some(js) => js.to_string(),
                     None => format!("document.querySelector({:?})", st.expect),
                 };
-                let _ = w.eval(&format!("window.__steps.push([{:?}, Boolean({check})]);", st.name));
+                let _ = w.eval(format!("window.__steps.push([{:?}, Boolean({check})]);", st.name));
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
             }

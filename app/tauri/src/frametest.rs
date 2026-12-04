@@ -239,12 +239,12 @@ pub fn run(app: tauri::AppHandle) {
             mark(&format!("{name} document set"));
             let _ = w.eval(&set);
             std::thread::sleep(Duration::from_secs(3));
-            let _ = w.eval(&format!("window.__phases.push(['{name} loaded', window.__loads, Math.round(performance.now())]);"));
+            let _ = w.eval(format!("window.__phases.push(['{name} loaded', window.__loads, Math.round(performance.now())]);"));
             for y in [58, 162, 266, 370] {
                 click(100, y);
             }
             std::thread::sleep(Duration::from_secs(2));
-            let _ = w.eval(&format!("window.__phases.push(['{name} clicked', window.__loads, Math.round(performance.now()), window.__moved || 0]);"));
+            let _ = w.eval(format!("window.__phases.push(['{name} clicked', window.__loads, Math.round(performance.now()), window.__moved || 0]);"));
         }
         // the control: beside the frame, on the page itself
         click(850, 300);
