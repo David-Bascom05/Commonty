@@ -312,6 +312,7 @@ impl Device {
                         text: shown.text,
                         html: shown.html,
                         links: shown.links,
+                        parts: shown.parts,
                         attachments: shown.attachments,
                         blocked: shown.blocked,
                         note: shown.note,

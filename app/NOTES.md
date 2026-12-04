@@ -182,15 +182,16 @@ Not done: showing a box that is away.
   message that is really a PNG, JPEG, GIF or WebP (handed over as a data
   URI; the content policy gained `img-src 'self' data:` for it, nothing
   remote). Link targets are replaced in the frame by placeholders with the
-  real target as the title. A click there is a navigation of the frame to
-  its placeholder: the app refuses it and tells the page the link's place
-  (`lib.rs`, `mail_link_click`); the page asks "Open <host>?" and then
-  `openLink` by index, so the app opens only a link the message holds, and
-  only http or https. WebKit (Linux, Mac) asks the app about the frame's
-  navigations; WebView2 does not, so on Windows a link in HTML mail does
-  nothing. Text mail's links are found by one rule on both sides
-  (`message::text_links`, the page's `linked()`) and asked for the same way. HTML with more than 20,000 tags, more than 1,000 MIME parts or a
-  cleaned document over 4 MB is shown as text: the HTML parser's work
+  real target as the title. A click there goes nowhere: WebKit does not
+  navigate the frame (the frame test's own finding), so neither the page
+  nor the app can tell which link was clicked without loosening the frame,
+  and HTML mail's links do not open now (the links list under the message
+  went with the new design). Text mail comes to the page already split at
+  its links (`message::text_parts`): the page draws a link only from the
+  app's own list and finds none itself, asks "Open <host>?" with that
+  link's host, then `openLink` by index, so the app opens only a link the
+  message holds, and only http or https. HTML with more than 20,000 tags,
+  more than 1,000 MIME parts or a cleaned document over 4 MB is shown as text: the HTML parser's work
   grows with the square of the nesting.
 - The page's one frame (`mail-html`) is `sandbox=""`, and its document
   comes only through `srcdoc`, with its own content policy inside;

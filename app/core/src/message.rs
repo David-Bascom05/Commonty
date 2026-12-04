@@ -63,6 +63,18 @@ pub struct Shown {
     pub blocked: usize,
     /// why the message is shown other than as sent
     pub note: Option<String>,
+    /// a message shown as text, split where its links are: what the page
+    /// draws, so it never finds a link of its own (empty with HTML)
+    pub parts: Vec<TextPart>,
+}
+
+/// A piece of a text message: plain, or the link `links[link]` (its text is
+/// that link exactly)
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TextPart {
+    pub text: String,
+    pub link: Option<usize>,
 }
 
 fn parse(raw: &[u8]) -> Option<mail_parser::Message<'_>> {
@@ -352,25 +364,42 @@ fn frame_document(body: &str) -> String {
     )
 }
 
-/// The http and https links of a message shown as text, in order: where the
-/// page's text view (screens/mail/mail.js, links()) finds them, by the same
-/// rule, so it asks for each by its place. A link runs to the next space,
+/// A text message split at its http and https links, and the links in
+/// order: the one rule, here only. A link runs to the next whitespace,
 /// quote or angle bracket, less what ends a sentence
-pub fn text_links(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
+pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>) {
+    let mut parts = Vec::new();
+    let mut links = Vec::new();
+    let mut plain = String::new();
     let mut rest = text;
     while let Some(at) = ["http://", "https://"].iter().filter_map(|p| rest.find(p)).min() {
+        plain.push_str(&rest[..at]);
         let tail = &rest[at..];
         let end = tail
             .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
             .unwrap_or(tail.len());
         let link = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
         if link.len() > link.find("://").map_or(0, |i| i + 3) {
-            out.push(link.to_string());
+            if !plain.is_empty() {
+                parts.push(TextPart { text: std::mem::take(&mut plain), link: None });
+            }
+            parts.push(TextPart { text: link.to_string(), link: Some(links.len()) });
+            links.push(link.to_string());
+            plain.push_str(&tail[link.len()..end]);
+        } else {
+            plain.push_str(&tail[..end]);
         }
-        rest = &tail[end.max(1)..];
+        rest = &tail[end..];
     }
-    out
+    plain.push_str(rest);
+    if !plain.is_empty() {
+        parts.push(TextPart { text: plain, link: None });
+    }
+    (parts, links)
+}
+
+pub fn text_links(text: &str) -> Vec<String> {
+    text_parts(text).1
 }
 
 /// What the inbox shows of a message
@@ -448,7 +477,7 @@ pub fn show(raw: &[u8]) -> Shown {
         shown.note = Some("Only the start of this message is shown.".into());
     }
     if shown.html.is_none() {
-        shown.links = text_links(&shown.text);
+        (shown.parts, shown.links) = text_parts(&shown.text);
     }
     // attachments: everything that is not a body part shown, inline images
     // the HTML used left out

@@ -123,16 +123,16 @@ fn entries() -> Vec<Value> {
 fn shop_mail() -> String {
     "From: Hardware Store <orders@store.example>\r\nTo: shopping.k7d2@commonty.org\r\nSubject: Your order has shipped\r\n\
      MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
-     <div style=\"font-family:sans-serif\"><h2>STORE</h2><img src=\"https://track.store.example/open.gif\">\
+     <div style=\"font-family:sans-serif\"><a href=\"https://store.example/track/8812\">Track your package</a>\
+     <h2>STORE</h2><img src=\"https://track.store.example/open.gif\">\
      <p>Your order is on its way and should arrive Thursday.</p>\
-     <p><a href=\"https://store.example/track/8812\">Track your package</a></p>\
      <img src=\"https://cdn.store.example/banner.png\"></div>\r\n"
         .into()
 }
 
 fn opened(id: &str) -> Result<Value, String> {
     let e = entries().into_iter().find(|e| e["id"] == id).ok_or("no such message")?;
-    let (text, html, links, blocked, files) = match id {
+    let (text, html, mut links, blocked, files) = match id {
         "m1" => (
             "Hi!\n\nI put the whole album in Files, the lake ones came out really well.\n\nWant to pick the best few for the frame?".to_string(),
             None,
@@ -146,14 +146,18 @@ fn opened(id: &str) -> Result<Value, String> {
         }
         "m3" => {
             let text = "It's in the closet now, lights are green. The guide I followed: https://commonty.org/docs/boxes.".to_string();
-            let links = message::text_links(&text);
-            (text, None, links, 0, json!([]))
+            (text, None, vec![], 0, json!([]))
         }
         _ => ("Your November statement is ready.".to_string(), None, vec![], 0, json!([])),
     };
     let member = e["member"] == true;
+    // text mail as the inbox splits it: the page draws only these
+    let mut parts = vec![];
+    if html.is_none() {
+        (parts, links) = message::text_parts(&text);
+    }
     Ok(json!({
-        "entry": e, "text": text, "html": html, "links": links, "attachments": files, "blocked": blocked,
+        "entry": e, "text": text, "html": html, "links": links, "parts": parts, "attachments": files, "blocked": blocked,
         "note": null, "noReply": (!member).then_some(commonty_mail::summary::NO_REPLY),
     }))
 }

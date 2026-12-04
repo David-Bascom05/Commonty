@@ -296,6 +296,9 @@ pub struct MailMessage {
     /// the sandboxed frame's document (crate::message::show), or none
     pub html: Option<String>,
     pub links: Vec<String>,
+    /// a text message split at `links` (message::text_parts): the page draws
+    /// these and finds no link itself
+    pub parts: Vec<crate::message::TextPart>,
     pub attachments: Vec<crate::message::Part>,
     /// remote images and other content, left out
     pub blocked: usize,

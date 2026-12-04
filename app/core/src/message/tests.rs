@@ -307,3 +307,43 @@ fn text_mail_links_in_order() {
     let s = show(b"Subject: x\r\nContent-Type: text/plain\r\n\r\nGo to https://e.example/p now");
     assert_eq!(s.links, vec!["https://e.example/p"]);
 }
+
+// the page draws only these parts, and asks to open a link by its place:
+// every link part's text is exactly the link that place opens, and the parts
+// are the whole text, whatever separates them (a quote or Unicode space
+// inside what looks like a URL included)
+#[test]
+fn text_parts_are_the_links_exactly() {
+    let text = "a https://x.example/a\u{2003}https://evil.example b \
+                https://y.example/p\u{00a0}q c https://z.example/\"https://evil.example/ \
+                d https://w.example/\u{feff}https://evil.example e (https://v.example/v).";
+    let (parts, links) = text_parts(text);
+    assert_eq!(parts.iter().map(|p| p.text.as_str()).collect::<String>(), text);
+    let mut n = 0;
+    for p in &parts {
+        if let Some(i) = p.link {
+            assert_eq!(i, n, "in order");
+            assert_eq!(p.text, links[i], "the part shown is the link opened");
+            n += 1;
+        } else {
+            assert!(!p.text.contains("http"), "a plain part holds no link: {:?}", p.text);
+        }
+    }
+    assert_eq!(n, links.len());
+    assert_eq!(&links[..3], ["https://x.example/a", "https://evil.example", "https://y.example/p"]);
+}
+
+// what the window is shown and what openLink opens come from one show() of
+// the message: the part drawn at a place is the link opened for that place
+#[test]
+fn the_link_shown_is_the_link_opened() {
+    let raw = "Subject: x\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPay at https://bank.example/pay\u{2003}https://evil.example/x or \"https://a.example/\"q\r\n";
+    let shown = show(raw.as_bytes());
+    let opened = show(raw.as_bytes()).links;
+    let drawn: Vec<(usize, &str)> = shown.parts.iter().filter_map(|p| Some((p.link?, p.text.as_str()))).collect();
+    assert_eq!(drawn.len(), opened.len());
+    for (i, text) in drawn {
+        assert_eq!(text, opened[i]);
+    }
+    assert_eq!(opened, vec!["https://bank.example/pay", "https://evil.example/x", "https://a.example/"]);
+}

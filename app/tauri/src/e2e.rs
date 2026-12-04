@@ -175,7 +175,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     laptop.admin(&Admin::Invite { email: "bo@example.org".into() }).unwrap();
     {
         let s = service.lock().unwrap();
-        assert!(s.outbox().iter().any(|e| e.event == "invite" && e.to == "bo@example.org" && e.code.is_some()));
+        assert!(s.outbox().iter().any(|e| e.event == "invite-created" && e.to == "bo@example.org" && e.code.is_some()));
     }
 
     // sign-up: the name first, held; nobody else gets it meanwhile

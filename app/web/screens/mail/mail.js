@@ -196,7 +196,9 @@ function closeMessage() {
 }
 
 // the person's word before a link leaves for the browser: its real host
-function askOpen(url, index) {
+function askOpen(index) {
+  const url = screen.message.links[index];
+  if (!url) return;
   let host = url;
   try { host = new URL(url).host; } catch { /* shown whole */ }
   screen.asking?.remove();
@@ -215,38 +217,12 @@ function askOpen(url, index) {
   bar.querySelector(".go").focus();
 }
 
-// a link clicked in the mail frame: the app says which, by its place
-window.addEventListener("mail-link", (e) => {
-  const m = screen?.message;
-  if (m && m.html !== null && Number.isInteger(e.detail) && m.links[e.detail]) askOpen(m.links[e.detail], e.detail);
-});
-
-// text with its links as buttons, found as the app finds them
-// (core message.rs, text_links), so each is asked for by its place
-function linked(text) {
-  const out = [];
-  let rest = text;
-  let index = 0;
-  for (;;) {
-    const at = [rest.indexOf("http://"), rest.indexOf("https://")].filter((i) => i >= 0);
-    if (!at.length) break;
-    const start = Math.min(...at);
-    const tail = rest.slice(start);
-    const stop = tail.search(/[\s<>"']/u);
-    const end = stop < 0 ? tail.length : stop;
-    const link = tail.slice(0, end).replace(/[.,;:!?)\]]+$/u, "");
-    out.push(rest.slice(0, start));
-    if (link.length > link.indexOf("://") + 3) {
-      const i = index++;
-      out.push(el("button", { type: "button", className: "link", text: link, title: link, onclick: () => askOpen(link, i) }));
-      out.push(tail.slice(link.length, end));
-    } else {
-      out.push(tail.slice(0, end));
-    }
-    rest = tail.slice(Math.max(end, 1));
-  }
-  out.push(rest);
-  return out;
+// text mail as the app split it: its links are the app's own list, each
+// asked for by its place, never found here
+function linked(m) {
+  return m.parts.map((p) => (p.link === null || p.link === undefined || !m.links[p.link]
+    ? p.text
+    : el("button", { type: "button", className: "link", text: m.links[p.link], title: m.links[p.link], onclick: () => askOpen(p.link) })));
 }
 
 function drawReader() {
@@ -306,7 +282,7 @@ function drawReader() {
   if (m.html !== null) {
     parts.push(el("div", { className: "html-body" }));
   } else {
-    parts.push(el("div", { className: "text-body" }, ...linked(m.text)));
+    parts.push(el("div", { className: "text-body" }, ...linked(m)));
   }
   const notes = [];
   if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded`);
