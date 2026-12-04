@@ -10,7 +10,7 @@ mod mail;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod e2e_mail;
 mod net;
 mod oslock;
