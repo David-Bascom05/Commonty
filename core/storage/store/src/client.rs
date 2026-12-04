@@ -4130,6 +4130,9 @@ pub fn finish_join_with(
     Ok((c, fp))
 }
 
+// how a joining device reaches one of the boxes it was given
+pub type Connect = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>>;
+
 // A new device asking through a mailbox rather than a box, with its key held
 // elsewhere (the app's key store): nothing secret is written to `dir`, only
 // what it asked with (its id, name and the one-time secret, in `joining`).
@@ -4187,7 +4190,7 @@ pub fn finish_join_in(
     dir: &Path,
     key: Arc<dyn DeviceKey>,
     mailbox: &dyn PieceStore,
-    connect: &dyn Fn(&BoxRec, Access) -> Option<Arc<dyn PieceStore>>,
+    connect: &Connect,
 ) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
