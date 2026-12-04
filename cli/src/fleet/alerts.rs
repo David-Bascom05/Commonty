@@ -50,6 +50,10 @@ pub struct Deploy {
 #[serde(rename_all = "camelCase")]
 struct Fleet {
     admin_keys: Vec<String>,
+    /// what releases are signed with: a box's question about a rollout
+    /// carries its release, checked against these
+    #[serde(default)]
+    release_keys: Vec<String>,
     #[serde(default)]
     alerts_url: Option<String>,
 }
@@ -149,7 +153,11 @@ fn deploy(args: &Deploy) -> Result<()> {
             bail!("{address} is not an email address");
         }
     }
-    let keys = fleet(&args.repo)?.admin_keys;
+    let fleet = fleet(&args.repo)?;
+    let keys = fleet.admin_keys;
+    if fleet.release_keys.is_empty() {
+        bail!("fleet.json names no release keys (releaseKeys)");
+    }
     let token = fs::read_to_string(&args.token_file).context("reading the token")?;
     // the token goes to curl on its input, never on a command line
     let config = format!("header = \"Authorization: Bearer {}\"\n", token.trim());
@@ -187,6 +195,7 @@ fn deploy(args: &Deploy) -> Result<()> {
             { "type": "secret_text", "name": "OWNERS", "text": owners },
             { "type": "plain_text", "name": "FROM", "text": args.from },
             { "type": "plain_text", "name": "ADMIN_KEYS", "text": keys.join("\n") },
+            { "type": "plain_text", "name": "RELEASE_KEYS", "text": fleet.release_keys.join("\n") },
         ],
     });
     if !made {
