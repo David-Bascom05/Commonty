@@ -412,8 +412,8 @@ Smaller notes:
 ## Accounts (`Accounts/`, docs/design/accounts.md "What is proved")
 
 Same project, library `Accounts`; `Axioms.lean` lists its theorems too (all on `propext`,
-`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 7 and 8 are modelled here, and the
-sign-in parts of 3 and 5 (holds, ways in, revokes, password guesses, below); 4 and 6 are not. The model follows `core/accounts/core` rule for rule; the Aeneas
+`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 4, 6, 7 and 8 are modelled here, and the
+sign-in parts of 3 and 5 (holds, ways in, revokes, password guesses, below). The model follows `core/accounts/core` rule for rule; the Aeneas
 proofs in `proofs/code/accounts-lean` are about the Rust itself.
 
 Adversary, in every theorem below: any party submits any message, replays any old one, and
@@ -436,6 +436,35 @@ every message carrying an honest key was signed by it.
   its admin flag changes only by an applied approval the owner signed
   (`admin_needs_owner`). `applied_increasing`, `applied_once`: per key the applied sequence
   numbers strictly increase, so a replayed message never takes effect twice.
+- Item 4, `Accounts.Wrapping.files_need_way` (`Accounts/Wrapping.lean`): key wrapping,
+  symbolic (Dolev-Yao, as `Storage.Generations`): a secret is learned by holding it, opening a
+  seal addressed to a secret known, or deriving it from secrets known. Ways in are a device's
+  key, a security key's or passkey's answer (hmac-secret, PRF), the password and the recovery
+  key; the generations, files and the key pairs made from those answers (and from OPAQUE's
+  export key) are the account's other secrets. With every seal of an account's secret
+  addressed to one of its secrets (`SealedWithin`) and every derivation of one taking one in
+  (`DerivesWithin`), whoever opens one of its files holds one of its ways (`needs_way` for any
+  of its secrets). `others_cannot_open`: holding every secret of every other account, every
+  admin key, every box's, the Workers' and Cloudflare's secrets, and everything stored, opens
+  none. `honest_within`, `honestD_within`: what clients write and derive meets both hypotheses
+  whatever else is stored, as long as it seals no account's secret. `device_opens`,
+  `authenticator_opens`, `password_opens`, `recovery_opens`: each way does open the current
+  files. Assumed by the shape of `Knows`: ideal sealing and key derivation. Not covered:
+  guessing (a guessed password is a held way; guesses at the Worker are `Accounts.Guess`, a
+  Worker that turns can guess offline against its OPAQUE record, which the strength rule
+  answers), sharing and organisations' MLS keys (not built), revoked devices (item 5).
+- Item 6, `Accounts.BoxOwners.view_independent` (`Accounts/BoxOwners.lean`): ownership is a map
+  from boxes to accounts. An observer sees, per box, its public facts and health (no owner
+  field) and its "this box is mine" record sealed to the owner's devices; a member also opens
+  the records of its own boxes; the Worker also sees every account's limit
+  (`max granted contributed`). Under `Hiding` (as `Storage.BoxView`: a sealed record shows
+  only its length) and `FixedLen` (a record has one length whoever owns the box), two
+  ownership maps give an observer the same view when they agree on which boxes the observer
+  owns and, for the Worker, on every limit. `swap_invisible`: permuting owners, the
+  observer's account fixed, changes nothing outsiders (the public, Cloudflare, admins, boxes)
+  or members see. `worker_view_when_granted`: nor what the Worker sees while grants cover what
+  boxes give. Finding, `worker_sees_contribution`: otherwise moving a box changes the limit the
+  Worker sees, so the Worker learns how much an account's boxes give.
 - Item 7, `Accounts.Limits.never_above_limit`: with anonymous one-unit upload tokens issued
   only within the limit and taken once each by boxes, what boxes hold for an account plus
   its unspent tokens never exceeds its limit, whatever is replayed. `stored_ge` (usage counts
@@ -486,8 +515,6 @@ every message carrying an honest key was signed by it.
   guess from the fifth locks for at least an hour); `at_most_free_per_hour` (any 6 guesses taken
   span at least an hour, however the attempts are timed).
 
-Not proved for sign-in: item 4 (no admin, box, Worker or Cloudflare reaches an account's files
-without one of its ways in) rests on key wrapping and is not modelled; item 6 is not modelled.
 That a revoked device's cached keys open nothing written later is storage's Revoke proof.
 
 Not modelled: the epoch counter's overflow (`org::act` refuses with `Exhausted`), and that
