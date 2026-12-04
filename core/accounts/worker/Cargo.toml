@@ -36,3 +36,5 @@ getrandom = { version = "0.2", features = ["js"] }
 
 [dev-dependencies]
 proptest = "1"
+# the mail Worker's username rule, checked to be the names log's
+commonty-mail-core = { path = "../../mail/core" }

@@ -561,3 +561,39 @@ pub struct Record {
     pub signed: Signed,
     pub hash: String,
 }
+
+// An invite's code, exactly as `commonty account invite` makes it
+// (commonty-accounts' codes::invite_code): 128 random bits and a check byte
+// in Crockford base32, upper case, in groups of five; and the invite key it
+// gives. Anything else is refused, so an invite email carries nothing else.
+const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub const INVITE_KEY_DOMAIN: &[u8] = b"commonty-invite-key/v1\0";
+
+pub fn invite_code_key(code: &str) -> Option<Key> {
+    let groups: Vec<&str> = code.split('-').collect();
+    let lens: Vec<usize> = groups.iter().map(|g| g.len()).collect();
+    if lens != [5, 5, 5, 5, 5, 3] {
+        return None;
+    }
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    let mut bytes = Vec::with_capacity(17);
+    for c in groups.concat().bytes() {
+        let v = CROCKFORD.iter().position(|&a| a == c)? as u32;
+        acc = (acc << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    if bytes.len() != 17 || Sha256::digest(&bytes[..16])[0] != bytes[16] {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(INVITE_KEY_DOMAIN);
+    h.update(&bytes[..16]);
+    let seed: [u8; 32] = h.finalize().into();
+    Some(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes())
+}

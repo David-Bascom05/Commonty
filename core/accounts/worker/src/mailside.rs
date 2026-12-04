@@ -39,6 +39,9 @@ pub struct MailKey {
     pub gen: u64,
     pub key: String,
     pub seq: u64,
+    // the device that published it (hex): removing it drops the key
+    #[serde(default)]
+    pub by: String,
 }
 
 // what a way signs to publish its account's mail key
@@ -98,23 +101,43 @@ impl Service {
                 &ed25519_dalek::Signature::from_bytes(&sig),
             )
             .map_err(|_| Failure::BadSignature)?;
+        // Only a device listed now publishes (its key opens the generation;
+        // a security key, passkey or password never runs the inbox), or the
+        // recovery key's root.
         let st = self.state();
-        if signin::find(&st.signin, &account).is_none() || !signin::speaker_ok(&st.signin, &account, &by) {
+        let Some(i) = signin::find(&st.signin, &account) else {
+            return Err(Failure::SignIn(signin::SignInRefused::NotRegistered));
+        };
+        let ways = &st.signin.accounts[i];
+        let is_root = ways.root == by;
+        if !is_root && !ways.ways.iter().any(|w| w.key == by && w.kind == DEVICE) {
             return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
         }
-        if let Some(old) = self.mail_keys.get(&account) {
-            if r.seq <= old.seq {
-                return Err(Failure::SignIn(signin::SignInRefused::Replayed));
+        // One step at a time: the sequence by one, the generation the same or
+        // the next (a revoke moves it by one; the root, taking the account
+        // back, may skip). The Worker cannot see the account's chain on the
+        // boxes, so a device listed now is trusted for this; a revoked one is
+        // cut off with its key dropped (service.rs).
+        match self.mail_keys.get(&account) {
+            Some(old) => {
+                if r.seq != old.seq + 1 {
+                    return Err(Failure::SignIn(signin::SignInRefused::Replayed));
+                }
+                if r.gen < old.gen || (r.gen > old.gen + 1 && !is_root) {
+                    return Err(Failure::SignIn(signin::SignInRefused::Replayed));
+                }
             }
-            // the generation only moves on
-            if r.gen < old.gen {
-                return Err(Failure::SignIn(signin::SignInRefused::Replayed));
+            None => {
+                if r.seq != 1 {
+                    return Err(Failure::SignIn(signin::SignInRefused::Replayed));
+                }
             }
         }
         let mk = MailKey {
             gen: r.gen,
             key: hex::encode(key),
             seq: r.seq,
+            by: hex::encode(by),
         };
         let mut reply = Reply::json(json!({ "ok": true }));
         reply.writes.put.insert(format!("x:{}", hex::encode(account)), serde_json::to_string(&mk).unwrap_or_default());
@@ -183,7 +206,7 @@ impl Service {
             return Vec::new();
         };
         let mut out = Vec::new();
-        if self.dir_dirty {
+        if self.dir_dirty && self.dir_next_at <= now {
             let seq = self.dir_seq + 1;
             let table = self.names_table(seq);
             let sig = m.names.sign(format!("{NAMES_CONTEXT}{table}").as_bytes());
@@ -232,13 +255,20 @@ impl Service {
         let mut w = Writes::default();
         match target {
             Target::Publish(seq) => {
-                // taken, or the mail Worker already holds a newer table: move past it
+                // taken; or not newer than the table the mail Worker holds
+                // (409): published again with a later number. Refused (422:
+                // a name it will not take) or anything else: the same again
+                // after a while, never skipped, so a revoke always arrives
                 if status == 200 {
                     self.dir_seq = seq;
                     self.dir_dirty = false;
+                    self.dir_refused = None;
                     w.put.insert("s:dir".into(), "0".into());
                 } else if status == 409 {
                     self.dir_seq = seq;
+                } else {
+                    self.dir_next_at = now.saturating_add(RETRY_SECS);
+                    self.dir_refused = Some(status);
                 }
                 w.put.insert("s:dirseq".into(), self.dir_seq.to_string());
             }
@@ -271,8 +301,13 @@ impl Service {
         self.mail.as_ref()?;
         let next = self.outbox.values().map(|e| e.next_at).min();
         if self.dir_dirty {
-            return Some(0);
+            return Some(next.map_or(self.dir_next_at, |n| n.min(self.dir_next_at)));
         }
         next
+    }
+
+    // the mail Worker refused the last table (its status), for the status page
+    pub fn directory_refused(&self) -> Option<u16> {
+        self.dir_refused
     }
 }

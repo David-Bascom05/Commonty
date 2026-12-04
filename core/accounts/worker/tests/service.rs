@@ -17,8 +17,39 @@ use rand_core::OsRng;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+// key 1 is an invite's: the key the code `code()` gives
 fn signing(i: u8) -> SigningKey {
+    if i == 1 {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(commonty_accounts_worker::wire::INVITE_KEY_DOMAIN);
+        h.update(INVITE_SECRET);
+        return SigningKey::from_bytes(&h.finalize().into());
+    }
     SigningKey::from_bytes(&[i + 1; 32])
+}
+
+const INVITE_SECRET: [u8; 16] = [0x5a; 16];
+
+// the invite's code, as `commonty account invite` writes it
+fn code() -> String {
+    use sha2::{Digest, Sha256};
+    const A: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = INVITE_SECRET.to_vec();
+    b.push(Sha256::digest(INVITE_SECRET)[0]);
+    let (mut acc, mut bits, mut out) = (0u32, 0, String::new());
+    for x in b {
+        acc = (acc << 8) | x as u32;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(A[((acc >> bits) & 31) as usize] as char);
+        }
+    }
+    if bits > 0 {
+        out.push(A[((acc << (5 - bits)) & 31) as usize] as char);
+    }
+    out.as_bytes().chunks(5).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-")
 }
 
 fn public(i: u8) -> Key {
@@ -287,7 +318,7 @@ fn a_held_name_waits_for_its_invite_and_the_invite_key_dies_at_sign_up() {
     // the admin invites, with the address the invite email goes to
     w.batch(
         vec![signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)],
-        json!({ "email": "ann@example.org", "code": "INVITE-CODE" }),
+        json!({ "email": "ann@example.org", "code": code() }),
     )
     .unwrap();
     w.one(signed(&names_act(OWNER, 3, Action::Invite(public(2))), 50))
@@ -340,13 +371,13 @@ fn a_held_name_waits_for_its_invite_and_the_invite_key_dies_at_sign_up() {
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].event, "invite-created");
     assert_eq!(events[0].to, "ann@example.org");
-    assert_eq!(events[0].code.as_deref(), Some("INVITE-CODE"));
+    assert_eq!(events[0].code, Some(code()));
     assert_eq!(events[1].event, "device-added");
     assert_eq!(events[1].username.as_deref(), Some("ann"));
     assert_eq!(events[1].way.as_deref(), Some("device"));
     // addresses and codes are never in the log
     let log = serde_json::to_string(&w.records()).unwrap();
-    assert!(!log.contains("ann@example.org") && !log.contains("INVITE-CODE"));
+    assert!(!log.contains("ann@example.org") && !log.contains(&code()));
     assert!(check_log(owner(), &[], &w.records()).is_ok());
 }
 
@@ -549,7 +580,7 @@ fn the_mail_worker_is_asked_signed_and_again_until_it_takes() {
     w.batch(vec![], json!({})).unwrap_err();
     w.batch(
         vec![signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)],
-        json!({ "email": "ann@example.org", "code": "INVITE-CODE" }),
+        json!({ "email": "ann@example.org", "code": code() }),
     )
     .unwrap();
     assert_eq!(w.call("GET", "/v1/outbox", None, b"").status, 404, "no outbox to read");
@@ -579,7 +610,7 @@ fn the_mail_worker_is_asked_signed_and_again_until_it_takes() {
     let m: Value = serde_json::from_str(serde_json::from_str::<Value>(&due[0].body).unwrap()["message"].as_str().unwrap()).unwrap();
     assert_eq!(m["op"], "invite");
     assert_eq!(m["by"], "david");
-    assert_eq!(m["link"], "https://commonty.org/join#INVITE-CODE");
+    assert_eq!(m["link"], format!("https://commonty.org/join#{}", code()));
     // not confirmed yet: asked again later, not at once
     w.s.mail_answered(due[0].target, 409, w.now);
     assert!(w.s.mail_due(w.now, w.now, &mut OsRng).is_empty());
@@ -785,4 +816,83 @@ fn handing_over_one_email_keeps_the_ones_before_it() {
     w.s.ack_one(ns[1]);
     let left: Vec<u64> = w.s.outbox().iter().map(|e| e.n).collect();
     assert_eq!(left, vec![ns[0], ns[2]]);
+}
+
+#[test]
+fn an_invite_code_is_the_invites_own_and_only_that() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let invite = |w: &mut World, k: u8, seq: u64, c: &str| {
+        w.batch(vec![signed(&names_act(OWNER, seq, Action::Invite(public(k))), 50)], json!({ "email": "a@example.org", "code": c }))
+    };
+    // not a code at all: refused before anything
+    for bad in ["INVITE-CODE", "https://evil.example/x", &code().to_lowercase(), &format!("{}0", code())] {
+        refused(invite(&mut w, 1, 2, bad), "malformed");
+    }
+    // a good code, of another invite
+    refused(invite(&mut w, 3, 2, &code()), "malformed");
+    invite(&mut w, 1, 2, &code()).unwrap();
+}
+
+#[test]
+fn a_mail_key_only_from_a_device_one_step_at_a_time_and_gone_with_it() {
+    use commonty_accounts_worker::mailside::mail_key_bytes;
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 50, 3, 52, SECURITY_KEY)).unwrap();
+    let publish = |w: &mut World, by: u8, seq: u64, gen: u64, key: u8| {
+        let k = [key; 32];
+        let sig = signing(by).sign(&mail_key_bytes(&owner(), &owner(), &public(by), seq, gen, &k));
+        w.post("/v1/mail-key", json!({ "account": hex::encode(owner()), "gen": gen, "key": hex::encode(k),
+            "by": hex::encode(public(by)), "seq": seq, "signature": hex::encode(sig.to_bytes()) }))
+    };
+    refused(publish(&mut w, 52, 1, 0, 9), "NotSpeaker");
+    refused(publish(&mut w, 51, 5, 0, 9), "Replayed");
+    publish(&mut w, 51, 1, 0, 9).unwrap();
+    refused(publish(&mut w, 51, 1, 0, 9), "Replayed");
+    refused(publish(&mut w, 51, 2, 7, 9), "Replayed");
+    refused(publish(&mut w, 51, 2, u64::MAX, 9), "Replayed");
+    publish(&mut w, 50, 2, 1, 8).unwrap();
+    // the root may move it further (taking the account back)
+    publish(&mut w, OWNER, 3, 5, 7).unwrap();
+    // the device that published it is removed: the key goes, a device still in publishes again
+    publish(&mut w, 51, 4, 5, 6).unwrap();
+    w.one(remove_way(OWNER, 50, 4, 51)).unwrap();
+    assert_eq!(w.call("GET", &format!("/v1/mail-key/{}", hex::encode(owner())), None, b"").status, 404);
+    assert!(!w.store.0.keys().any(|k| k.starts_with("x:")));
+    publish(&mut w, 50, 1, 5, 5).unwrap();
+}
+
+#[test]
+fn a_refused_table_is_never_skipped() {
+    use commonty_accounts_worker::mailside::{MailSide, Target, RETRY_SECS};
+    let mut w = World::new();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    owner_in(&mut w);
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    assert_eq!(due[0].target, Target::Publish(1));
+    w.s.mail_answered(due[0].target, 422, w.now);
+    assert!(w.s.mail_due(w.now, w.now, &mut OsRng).is_empty(), "backs off");
+    assert_eq!(w.s.directory_refused(), Some(422));
+    let again = w.s.mail_due(w.now + RETRY_SECS, w.now + RETRY_SECS, &mut OsRng);
+    assert_eq!(again[0].target, Target::Publish(1), "the same table, not skipped");
+    // not newer: published again past it
+    w.s.mail_answered(again[0].target, 409, w.now + RETRY_SECS);
+    let next = w.s.mail_due(w.now + 2 * RETRY_SECS, w.now, &mut OsRng);
+    assert_eq!(next[0].target, Target::Publish(2));
+    w.s.mail_answered(next[0].target, 200, w.now);
+    assert!(w.s.mail_due(w.now + 3 * RETRY_SECS, w.now, &mut OsRng).is_empty());
+}
+
+proptest! {
+    // the names log's username shape is the mail Worker's: every name the
+    // table can carry is one the mail Worker takes, and nothing else is
+    #[test]
+    fn usernames_are_the_mail_workers(s in prop::collection::vec(prop::sample::select(b"abz09-.A_".to_vec()), 0..42)) {
+        prop_assert_eq!(
+            commonty_accounts_core::username::well_formed(&s),
+            commonty_mail_core::address::username_ok(&s)
+        );
+    }
 }

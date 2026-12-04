@@ -235,14 +235,14 @@ test('the names table is taken only signed, newer, and keeping every name', asyn
   assert.equal((await publish(env, ANN_AND_BOB(1)))[0], 200);
   assert.equal((await publish(env, ANN_AND_BOB(1)))[0], 409);
   // ann renames to anna: her old name stays hers
-  assert.deepEqual(await publish(env, ANN_AND_BOB(2, ['anna'])), [409, 'NameMoved']);
+  assert.deepEqual(await publish(env, ANN_AND_BOB(2, ['anna'])), [422, 'NameMoved']);
   assert.equal((await publish(env, ANN_AND_BOB(2, ['anna', 'ann'])))[0], 200);
   const t = table(3, [
     account(ANN, ['anna'], [annPhone], null),
     account(BOB, ['bob', 'ann'], [bobPhone], null),
   ]);
-  assert.deepEqual(await publish(env, t), [409, 'NameMoved']);
-  assert.deepEqual(await publish(env, table(3, [account(ANN, ['anna', 'ann', 'a.b'], [annPhone], null)])), [409, 'NotAUsername']);
+  assert.deepEqual(await publish(env, t), [422, 'NameMoved']);
+  assert.deepEqual(await publish(env, table(3, [account(ANN, ['anna', 'ann', 'a.b'], [annPhone], null)])), [422, 'NotAUsername']);
   assert.equal((await publish(env, '{"seq":4,"accounts":[{"account":"zz"}]}'))[0], 400);
 });
 

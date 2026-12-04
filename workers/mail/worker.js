@@ -535,8 +535,10 @@ export class Directory {
     }
     const old = await this.table();
     if (next.seq <= old.seq) return text(409, 'not newer than the table held');
+    // 409 is "not newer" alone (the users Worker publishes past it); a table
+    // this Worker will not take is 422, which the users Worker never skips
     const refused = checkNames(old.names, next.names);
-    if (refused) return text(409, refused);
+    if (refused) return text(422, refused);
     await this.storage.put('table', next);
     return json({ seq: next.seq });
   }

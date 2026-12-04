@@ -3257,6 +3257,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-mail-core";
+            packageId = "commonty-mail-core";
+          }
+          {
             name = "proptest";
             packageId = "proptest";
           }

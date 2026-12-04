@@ -98,8 +98,11 @@ outside address (an invite's, a new account's, a changed one); an invite once
 its address is confirmed (409 until then: asked again every 10 minutes, given
 up after 14 days); `device` for each new way in, to the address on file
 before it; `address-changed` to the old address. Accounts publish their mail
-key to the users Worker (`POST /v1/mail-key`, signed by one of their ways; the
-app does it at unlock); the table carries it. The seeds of NAMES_KEY and
+key to the users Worker (`POST /v1/mail-key`, signed by one of their devices
+or the root, its sequence one up, its generation the same or the next; the
+app does it at unlock; a key goes when the device that published it is
+removed); the table carries it. Invite codes are checked to be the code of
+the invite they come with before they go into a link. The seeds of NAMES_KEY and
 USERS_KEY are the users Worker's secrets NAMES_SEED and USERS_SEED.
 `core/accounts/client/tests/mail.rs` runs both Workers under their local
 harnesses (`serve.mjs` with `FAKE_CF=1`, Cloudflare's address list in memory).
@@ -108,7 +111,9 @@ harnesses (`serve.mjs` with `FAKE_CF=1`, Cloudflare's address list in memory).
   `NAMES_KEY` over `"commonty mail names v1\n" + table`, where `table` is
   `{"seq": n, "accounts": [{"account": hex, "names": [current, old...],
   "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null}]}`.
-  Taken only when `seq` grows and every name held before is still held by the
+  Not newer than the table held: 409 (the users Worker publishes again with a
+  later `seq`). A name refused or moved: 422, which the users Worker never
+  skips (it asks again every 10 minutes). Taken only when `seq` grows and every name held before is still held by the
   same account. `mail.key` is `commonty_mail::keys::mail_public` of the
   account's current generation; an account without one receives nothing yet.
   Publish again whenever a device is added or removed, or the generation moves.

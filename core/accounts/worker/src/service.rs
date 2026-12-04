@@ -280,6 +280,9 @@ pub struct Service {
     // the names table must be published again (mailside.rs); the last seq
     pub(crate) dir_dirty: bool,
     pub(crate) dir_seq: u64,
+    // not before this time, after the mail Worker refused a table (and why)
+    pub(crate) dir_next_at: u64,
+    pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
 }
 
@@ -315,6 +318,8 @@ impl Service {
             mail_keys: BTreeMap::new(),
             dir_dirty: false,
             dir_seq: 0,
+            dir_next_at: 0,
+            dir_refused: None,
             mail: None,
         }
     }
@@ -454,6 +459,14 @@ impl Service {
         if let Some(e) = &b.email {
             if !good_email(e) {
                 return Err(Failure::Malformed(Malformed::Json));
+            }
+        }
+        // an invite's code must be the code of the invite it comes with
+        if let Some(code) = &b.code {
+            let key = crate::wire::invite_code_key(code).ok_or(Failure::Malformed(Malformed::Key))?;
+            let invites = b.entries.iter().any(|e| e.action == "invite" && e.key.as_deref() == Some(hex::encode(key).as_str()));
+            if !invites {
+                return Err(Failure::Malformed(Malformed::Key));
             }
         }
         let at = now.max(self.state.names.now);
@@ -603,6 +616,18 @@ impl Service {
         }
         if !events.is_empty() {
             w.put.insert("s:events".into(), self.next_event.to_string());
+        }
+        // a mail key goes with the way that published it: the next unlock of
+        // a device still in publishes it again
+        for a in &acts {
+            if let Act::SignIn(st) = a {
+                if let Change::Remove(k) = st.change {
+                    if self.mail_keys.get(&st.account).is_some_and(|m| m.by == hex::encode(k)) {
+                        self.mail_keys.remove(&st.account);
+                        w.delete.push(format!("x:{}", hex::encode(st.account)));
+                    }
+                }
+            }
         }
         // a password way removed takes its file with it
         for a in &acts {

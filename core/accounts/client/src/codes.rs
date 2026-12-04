@@ -104,6 +104,19 @@ mod tests {
     use proptest::prelude::*;
 
     proptest! {
+        // the users Worker reads a code the same way (it checks an invite
+        // email's code is that invite's)
+        #[test]
+        fn the_worker_derives_the_same_invite_key(secret in any::<[u8; 16]>()) {
+            use ed25519_dalek::SigningKey;
+            let code = invite_code(&secret);
+            let k: SigningKey = invite_key(&secret);
+            prop_assert_eq!(
+                commonty_accounts_worker::wire::invite_code_key(&code),
+                Some(k.verifying_key().to_bytes())
+            );
+        }
+
         #[test]
         fn codes_round_trip_and_catch_typos(secret in any::<[u8; 16]>(), at in 0usize..27, to in 0usize..32) {
             let code = invite_code(&secret);
