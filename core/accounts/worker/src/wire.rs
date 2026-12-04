@@ -443,6 +443,20 @@ pub fn root_bytes(owner: &Key, account: &Key, root: &Key) -> Vec<u8> {
     b
 }
 
+pub const REGISTER_DOMAIN: &[u8] = b"commonty-accounts-password-register/v1\0";
+
+// what a way signs to register a password for its account: bound to the
+// OPAQUE request itself (its SHA-256)
+pub fn register_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, request: &[u8]) -> Vec<u8> {
+    let mut b = REGISTER_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(&seq.to_be_bytes());
+    b.extend_from_slice(&Sha256::digest(request));
+    b
+}
+
 pub const EMAIL_DOMAIN: &[u8] = b"commonty-accounts-email/v1\0";
 
 // what a way signs to change its account's outside address
