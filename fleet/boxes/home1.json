@@ -15,5 +15,8 @@
     "xhci_pci"
   ],
   "pcrBank": "sha1",
-  "timeZone": "America/New_York"
+  "timeZone": "America/New_York",
+  "storage": {
+    "repairRate": 5000000
+  }
 }

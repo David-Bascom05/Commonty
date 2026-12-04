@@ -65,6 +65,9 @@ fn status_reports_missing_pieces_ratio_and_history() {
     // under a gigabyte, history is not an alert
     assert!(!alerts.iter().any(|a| a.contains("history")));
     assert!(!alerts.iter().any(|a| a.contains("repair round")));
+    // no peers: the only copy, said loudly even with nothing missing
+    assert_eq!(s["boxes"], 1);
+    assert!(alerts.iter().any(|a| a.starts_with("ONE COPY ONLY")));
 
     // the box's own round found more missing; no round at all is an alert
     let lost = Report {
@@ -96,4 +99,22 @@ fn status_reports_missing_pieces_ratio_and_history() {
     let s = status(&cfg(), raw, &[owner], Some(round_json(t0, &quiet)), t0);
     assert_eq!(s["owners_reported"], 0);
     assert_eq!(s["history_bytes"], 0);
+}
+
+#[test]
+fn a_box_with_a_peer_is_not_the_only_copy() {
+    let mut c = cfg();
+    c.peers = serde_json::from_str(&format!(
+        r#"[{{ "key": "{}", "name": "box1" }}]"#,
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    let raw = Arc::new(MemStore::new(1 << 30));
+    let s = status(&c, raw, &[], Some(round_json(5, &Report::default())), 5);
+    assert_eq!(s["boxes"], 2);
+    assert!(!s["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a.as_str().unwrap().starts_with("ONE COPY ONLY")));
 }

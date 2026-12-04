@@ -20,6 +20,9 @@ pub const HISTORY_ALERT_PERCENT: u64 = commonty_storage::client::HISTORY_ALERT_P
 pub const HEALTH_STALE_AFTER: u64 = 7 * 86_400;
 // a last round older than this many repair periods is reported stale
 pub const ROUNDS_STALE: u64 = 3;
+// a box with no peers keeps the only copy of everything it stores
+pub const ONE_COPY: &str =
+    "ONE COPY ONLY: this is the only box storing, no redundancy; losing this box or its disk loses the files";
 
 // where the server keeps its last round, beside its key
 pub fn last_round_path(cfg: &BoxConfig) -> PathBuf {
@@ -124,6 +127,11 @@ pub fn status(
     if stale > 0 {
         alerts.push(format!("{stale} owner(s) have not synced for a week"));
     }
+    // no other box to place pieces on or rebuild from: said every time, not
+    // only once files fall below their ratio
+    if cfg.peers.is_empty() {
+        alerts.push(ONE_COPY.into());
+    }
     json!({
         "box": cfg.name,
         "at": t,
@@ -135,6 +143,7 @@ pub fn status(
         "history_share": share,
         "owners_reported": reported,
         "owners_served": owners.len(),
+        "boxes": cfg.peers.len() + 1,
         "thresholds": {
             "missing_pieces": 1,
             "unplaceable_pieces": 1,

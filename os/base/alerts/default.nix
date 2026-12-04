@@ -27,6 +27,9 @@ let
       PCR_BANK = config.commonty.unlock.pcrBank;
       TUNNEL_READY = lib.optionalString config.commonty.tunnel.enable "http://${config.commonty.tunnel.metrics}/ready";
       STORAGE = lib.optionalString config.commonty.storage.enable "1";
+      STORAGE_ALONE = lib.optionalString (
+        config.commonty.storage.enable && config.commonty.storage.peers == [ ]
+      ) "1";
       RESTARTS = toString config.commonty.alerts.restarts;
     };
     text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./report.sh;

@@ -4,8 +4,9 @@
 # from the other end.
 #
 # From the wrapper: BOX, ALERTS, PCR_BANK; TUNNEL_READY where the box has a
-# tunnel, STORAGE=1 where it keeps the owner's files, RESTARTS (how many in an
-# hour is "keeps restarting").
+# tunnel, STORAGE=1 where it keeps the owner's files, STORAGE_ALONE=1 where no
+# other box stores with it, RESTARTS (how many in an hour is "keeps
+# restarting").
 dir=/boot/commonty/unlock
 [ -e "$dir/enrolled" ] || exit 0
 
@@ -49,6 +50,8 @@ storage() {
   stuck=$(sed -n 's/.* stuck \([0-9]*\).*/\1/p' <<<"$line")
   room=$(sed -n 's/.* no room \([0-9]*\).*/\1/p' <<<"$line")
   local wrong=
+  # never well while it is the only copy: the open check is mailed again each day
+  [ "${STORAGE_ALONE:-}" != 1 ] || wrong+="ONE COPY ONLY: $BOX is the only box storing, no redundancy; losing it or its disk loses the files. "
   [ "${stuck:-0}" = 0 ] || wrong+="$stuck stripe(s) cannot be rebuilt until boxes return; "
   [ "${room:-0}" = 0 ] || wrong+="$room missing piece(s) have nowhere to go: too few boxes, homes or room; "
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
