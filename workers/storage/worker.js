@@ -676,6 +676,10 @@ export class Storage {
       return this.report(key, msg);
     }
     if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
+    // the newest account taken for each owner the caller signs for: a device
+    // set up from the recovery key, reaching boxes only through the relay,
+    // adds itself to this one, not to an older one a box in another home holds
+    if (path === 'account-now') return json(await this.accountsFor(key));
     if (path === 'status') return json(await this.status(key));
     if (path === 'home') return this.nameHome(key, msg);
     if (path === 'check') {
@@ -733,6 +737,16 @@ export class Storage {
     const stored = await this.storage.get(owner === this.env.OWNER ? 'account' : `account:${owner}`);
     if (stored) for (const d of stored.devices) out.add(d);
     return out;
+  }
+
+  async accountsFor(key) {
+    const accounts = {};
+    for (const o of this.owners()) {
+      if (!(await this.signers(o)).has(key)) continue;
+      const stored = await this.storage.get(o === this.env.OWNER ? 'account' : `account:${o}`);
+      accounts[o] = stored ? stored.bytes : null;
+    }
+    return { accounts };
   }
 
   // every served owner's signers: who may send through the relay

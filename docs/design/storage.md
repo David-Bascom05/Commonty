@@ -304,8 +304,6 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 Not yet:
 
 - Running on real boxes; the storage Worker is not deployed.
-- A device set up from its recovery key cannot join through the relay
-  alone (core/storage/NOTES.md).
 - Upload tokens in place of each box's owner list (accounts.md).
 - Expiry of a lost device: it is retired by hand.
 - Holder lists are not signed per box: a lying box can cost availability,
