@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, MOST, NAMES_CONTEXT, readAtMost, arcSealInput, arcSets, dnsKey, headerFields, readResults, resinfos, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, senderChecks, switchAlias, unhex,
 } from './worker.js';
 
@@ -124,6 +124,31 @@ const bytes = (n, marker = 'PLAINTEXT-MARKER') => {
   return out;
 };
 
+// Cloudflare's ARC sealing, as a stand-in: an RSA key published (in a fake
+// DNS answer) for the selector, and a set sealed with it on top of a head
+const cloudflareKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const SPKI = cloudflareKey.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+function sealArc(head, results, { key = cloudflareKey, d = 'email.cloudflare.net', i = 1, s = 'cf2024-1' } = {}) {
+  const aar = ['ARC-Authentication-Results', ` i=${i}; ${results}`];
+  const ams = ['ARC-Message-Signature', ` i=${i}; a=rsa-sha256; c=relaxed/relaxed; d=${d}; s=${s};\r\n\th=from:subject; bh=AAAA; b=BBBB`];
+  const seal = ['ARC-Seal', ` i=${i}; a=rsa-sha256; s=${s}; d=${d}; cv=${i === 1 ? 'none' : 'pass'};\r\n\tb=`];
+  const fields = [...headerFields(encoder.encode(head)), aar, ams, seal].map(([n, v]) => [n, v.replace(/\r\n/g, '')]);
+  const sig = sign('sha256', Buffer.from(arcSealInput(arcSets(fields))), key.privateKey).toString('base64');
+  seal[1] += sig.replace(/(.{60})/g, '$1\r\n\t');
+  return `${seal[0]}:${seal[1]}\r\n${ams[0]}:${ams[1]}\r\n${aar[0]}:${aar[1]}\r\n${head}`;
+}
+function fakeDns({ ad = true, p = SPKI } = {}) {
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response(JSON.stringify({ Status: 0, AD: ad, Answer: [{ type: 16, data: `"v=DKIM1; h=sha256; k=rsa; p=${p.slice(0, 200)}" "${p.slice(200)}"` }] }));
+  };
+  return asked;
+}
+const keyFor = async (sel) => (sel === 'cf2024-1' ? Buffer.from(SPKI, 'base64') : null);
+const CF_RESULTS = 'mx.cloudflare.net;\r\n\tdkim=fail header.d=example.net header.s=s1; dmarc=none header.from=example.net;\r\n\tspf=none (mx.cloudflare.net: no SPF for helo) smtp.helo=mail.example.net;\r\n\tspf=pass (sender ok) smtp.mailfrom=shop@example.net';
+
 const contains = (hay, needle) => Buffer.from(hay).indexOf(Buffer.from(needle)) !== -1;
 
 // everything every object stores, as bytes where it is bytes
@@ -213,9 +238,9 @@ test('the names table is taken only signed, newer, and keeping every name', asyn
 test('a 24 MB message streams in, is sealed in pieces, and nothing unsealed is kept', async () => {
   const { env } = service();
   await publish(env, ANN_AND_BOB(1, ['anna', 'ann']));
-  // Cloudflare's result on top; the sender's forgery below it does not count
-  const top = 'ARC-Authentication-Results: i=1; mx.cloudflare.net;\r\n dkim=fail header.d=example.net; dmarc=none;\r\n spf=pass smtp.mailfrom=example.net\r\n'
-    + 'Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nSubject: Your order\r\n\r\n';
+  // Cloudflare's sealed result on top; the sender's forgery below it does not count
+  fakeDns();
+  const top = sealArc('Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nSubject: Your order\r\n\r\n', CF_RESULTS);
   const raw = join(encoder.encode(top), bytes(24 * 1024 * 1024 + 12345));
   const msg = incoming('Ann@Commonty.org', raw);
   await worker.email(msg, env);
@@ -494,29 +519,65 @@ test('notices: invites and new devices only, to addresses Cloudflare confirmed, 
   assert.ok(sent.every((m) => m.from === 'notices@commonty.org' && m.to === email));
 });
 
-test('only Cloudflare\'s own result, topmost, gives sender checks', () => {
-  const head = (t) => encoder.encode(`${t}Subject: x\r\n\r\nbody`);
-  assert.deepEqual(senderChecks(head('Authentication-Results: mx.cloudflare.net; spf=softfail smtp.mailfrom=a.b; dkim=pass header.d=a.b; dmarc=fail\r\n')), { spf: 'softfail', dkim: 'pass', dmarc: 'fail' });
-  assert.deepEqual(senderChecks(head('ARC-Authentication-Results: i=1; mx.cloudflare.net; dkim=pass\r\n')), { spf: 'none', dkim: 'pass', dmarc: 'none' });
-  // the sender's own copy, with Cloudflare's name, below another topmost result
-  const forged = 'Authentication-Results: mail.example.net; spf=fail\r\nAuthentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\n';
-  assert.deepEqual(senderChecks(head(forged)), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
-  // a header named like it, a pass hidden in a comment or a value, an ARC hop that is not the first
-  assert.deepEqual(senderChecks(head('X-Authentication-Results: mx.cloudflare.net; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
-  assert.deepEqual(senderChecks(head('Authentication-Results: mx.cloudflare.net; spf=fail (dkim=pass) x=dmarc=pass\r\n')), { spf: 'fail', dkim: 'none', dmarc: 'none' });
-  assert.deepEqual(senderChecks(head('ARC-Authentication-Results: i=2; mx.cloudflare.net; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
-  assert.deepEqual(senderChecks(head('Authentication-Results: mx.cloudflare.net.evil.example; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
-  assert.deepEqual(senderChecks(head('')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
-  // a header block after the body starts is not the message's
-  assert.deepEqual(senderChecks(encoder.encode('Subject: x\r\n\r\nAuthentication-Results: mx.cloudflare.net; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+const U = { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' };
+
+test('sender checks count only under a verified Cloudflare ARC seal', async () => {
+  const body = 'Subject: x\r\n\r\nbody';
+  const checks = (head) => senderChecks(encoder.encode(head), keyFor);
+  assert.deepEqual(await checks(sealArc(body, CF_RESULTS)), { spf: 'pass', dkim: 'fail', dmarc: 'none' });
+  // a sealed set on top of an older one from another hop
+  const older = sealArc(body, 'relay.example; spf=fail', { key: otherKey, d: 'relay.example', s: 'r1' });
+  assert.deepEqual(await checks(sealArc(older, 'mx.cloudflare.net; spf=pass smtp.mailfrom=a@b.c', { i: 2 })), { spf: 'pass', dkim: 'none', dmarc: 'none' });
+  // the sender's forgeries: Cloudflare's name with no seal, a seal by another key or domain, a selector with no key
+  assert.deepEqual(await checks(`ARC-Authentication-Results: i=1; mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nAuthentication-Results: mx.cloudflare.net; spf=pass\r\n${body}`), U);
+  assert.deepEqual(await checks(sealArc(body, 'mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass', { key: otherKey })), U);
+  assert.deepEqual(await checks(sealArc(body, 'mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass', { key: otherKey, d: 'evil.example' })), U);
+  assert.deepEqual(await checks(sealArc(body, 'mx.cloudflare.net; spf=pass', { s: 'other' })), U);
+  // results changed after sealing
+  assert.deepEqual(await checks(sealArc(body, CF_RESULTS).replace('dkim=fail', 'dkim=pass')), U);
+  // another set added by the sender above Cloudflare's, or a part missing
+  const sealed = sealArc(body, CF_RESULTS);
+  assert.deepEqual(await checks(`ARC-Seal: i=2; a=rsa-sha256; s=cf2024-1; d=email.cloudflare.net; cv=pass; b=AAAA\r\nARC-Message-Signature: i=2; b=x\r\nARC-Authentication-Results: i=2; mx.cloudflare.net; spf=pass\r\n${sealed}`), U);
+  assert.deepEqual(await checks(sealed.replace(/^ARC-Message-Signature:[^]*?\r\n(?=ARC-Authentication)/m, '')), U);
+  // a sealed set below the header block is body, not a header
+  assert.deepEqual(await checks(`Subject: x\r\n\r\n${sealArc(body, CF_RESULTS)}`), U);
+  assert.deepEqual(await checks(body), U);
+});
+
+test('results are read as RFC 8601 writes them', () => {
+  const r = (v) => readResults(v);
+  assert.deepEqual(r('mx.cloudflare.net; spf=softfail smtp.mailfrom=a@b.c; dkim=pass header.d=b.c; dmarc=fail'), { spf: 'softfail', dkim: 'pass', dmarc: 'fail' });
+  // a method's result only at the start of its own resinfo, never in a comment or a value
+  assert.deepEqual(r('mx.cloudflare.net; spf=fail (dkim=pass; dmarc=pass) smtp.mailfrom=x x=dmarc=pass'), { spf: 'fail', dkim: 'none', dmarc: 'none' });
+  assert.deepEqual(r('mx.cloudflare.net; dkim=fail header.b="a;dkim=pass"'), { spf: 'none', dkim: 'fail', dmarc: 'none' });
+  // given twice: unverified; SPF's HELO check beside the envelope sender's is not twice
+  assert.deepEqual(r('mx.cloudflare.net; dkim=fail header.d=a; dkim=pass header.d=b'), { spf: 'none', dkim: 'unverified', dmarc: 'none' });
+  assert.deepEqual(r('mx.cloudflare.net; spf=none smtp.helo=h; spf=pass smtp.mailfrom=a@b.c'), { spf: 'pass', dkim: 'none', dmarc: 'none' });
+  assert.deepEqual(r('mx.cloudflare.net; spf=pass smtp.mailfrom=a; spf=fail smtp.mailfrom=b'), { spf: 'unverified', dkim: 'none', dmarc: 'none' });
+  assert.deepEqual(r('mx.cloudflare.net.evil.example; spf=pass'), U);
+  assert.deepEqual(r('mx.cloudflare.net; spf=pass (unclosed'), U);
+  assert.deepEqual(r(null), U);
+  assert.deepEqual(resinfos('a (b; c) ; "d;e" ; f'), ['a', '"d;e"', 'f']);
+  // what the seal covers, as DKIM's relaxed canonicalization writes it
+  const fields = [['ARC-Authentication-Results', ' i=1;  mx.cloudflare.net;\r\n\tspf=pass '], ['ARC-Message-Signature', ' i=1; b=xyz'], ['ARC-Seal', ' i=1; a=rsa-sha256; cv=none; b=ab\r\n cd ']];
+  assert.equal(arcSealInput(arcSets(fields)), 'arc-authentication-results:i=1; mx.cloudflare.net; spf=pass\r\narc-message-signature:i=1; b=xyz\r\narc-seal:i=1; a=rsa-sha256; cv=none; b=');
+});
+
+test('Cloudflare\'s key comes from DNS answered with DNSSEC, or not at all', async () => {
+  const asked = fakeDns();
+  assert.equal(Buffer.from(await dnsKey({}, 'cf2024-1')).toString('base64'), SPKI);
+  assert.match(asked[0], /name=cf2024-1\._domainkey\.email\.cloudflare\.net&type=TXT$/);
+  fakeDns({ ad: false });
+  assert.equal(await dnsKey({}, 'cf2024-1'), null);
 });
 
 test('a forged result in a message from outside reaches the inbox as unverified', async () => {
   const { env } = service();
   await publish(env, ANN_AND_BOB());
-  const raw = encoder.encode('Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nSubject: hi\r\n\r\nhello');
-  // what reaches the Worker: Cloudflare's own result was not added on top (or was some other server's)
-  await worker.email(incoming('ann@commonty.org', join(encoder.encode('Authentication-Results: relay.example; spf=none\r\n'), raw)), env);
+  fakeDns();
+  // Cloudflare's name, but sealed by nobody: what a sender can write
+  const raw = encoder.encode('ARC-Seal: i=1; a=rsa-sha256; s=cf2024-1; d=email.cloudflare.net; cv=none; b=AAAA\r\nARC-Message-Signature: i=1; b=x\r\nARC-Authentication-Results: i=1; mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nSubject: hi\r\n\r\nhello');
+  await worker.email(incoming('ann@commonty.org', raw), env);
   const [, [m]] = await call(env, annPhone, 'list', { account: ANN });
   const parts = await messageOf(env, ANN, m.id);
   const opened = await openSealed(annMail.secret, encodeSealed(parts.head, parts.pieces));
