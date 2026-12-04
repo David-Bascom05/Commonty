@@ -1,6 +1,7 @@
 use crate::wire::Key;
 use crate::wire::{hex, now};
 use commonty_storage::keys::KeySigner;
+use commonty_storage::locate::{home_message, Named, Seen};
 use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -92,6 +93,28 @@ impl Worker {
         }
     }
 
+    // Where the boxes are, as this Worker signed it, and the owner's names
+    // for homes. Parsed only: the caller checks the signatures
+    // (commonty_storage::locate).
+    pub fn where_now(&self) -> Result<(Vec<Seen>, Vec<Named>), String> {
+        let v = self.call("where", json!({}))?;
+        Ok(parse_where(&v))
+    }
+
+    // The owner's own name for a box's home, signed by this device; empty
+    // to hand the box back to the home the Worker sees
+    pub fn name_home(&self, box_key: &Key, home: &str) -> Result<Value, String> {
+        // in milliseconds: a name corrected at once is still newer
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let sig = self.key.sign(home_message(box_key, home, at).as_bytes());
+        self.call(
+            "home",
+            json!({ "box": hex(box_key), "home": home, "label_at": at, "sig": hex(&sig) }),
+        )
+    }
+
     // this box's network key, vouched for by its TPM key (tpm.rs)
     pub fn bind(&self, name: &str, at: u64, tpm_sig: &str) -> Result<Value, String> {
         self.call(
@@ -151,4 +174,36 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
         .collect()
+}
+
+// the Worker's answer to `where`; entries that do not read are left out
+pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>) {
+    let key = |e: &Value, f: &str| -> Option<[u8; 32]> { unhex(e[f].as_str()?)?.try_into().ok() };
+    let sig = |e: &Value| -> Option<[u8; 64]> { unhex(e["sig"].as_str()?)?.try_into().ok() };
+    let list = |f: &str| v[f].as_array().cloned().unwrap_or_default();
+    let seen = list("statements")
+        .iter()
+        .filter_map(|e| {
+            Some(Seen {
+                box_key: key(e, "box")?,
+                region: e["region"].as_str()?.to_string(),
+                home: e["home"].as_str()?.to_string(),
+                at: e["at"].as_u64()?,
+                sig: sig(e)?,
+            })
+        })
+        .collect();
+    let named = list("named")
+        .iter()
+        .filter_map(|e| {
+            Some(Named {
+                box_key: key(e, "box")?,
+                home: e["home"].as_str()?.to_string(),
+                at: e["at"].as_u64()?,
+                signer: key(e, "signer")?,
+                sig: sig(e)?,
+            })
+        })
+        .collect();
+    (seen, named)
 }

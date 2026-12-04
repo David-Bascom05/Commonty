@@ -24,9 +24,10 @@
             in
             if m == null || builtins.head m == "sops" then [ ] else m
           ) (lib.splitString "\n" (builtins.readFile secrets));
-      # a box keeps the owner's files once its facts say where it is
-      # ("storage": {"region": ..., "home": ...}), the fleet has the service,
-      # and its own secrets hold the owner's key (commonty storage deploy)
+      # a box keeps the owner's files once its facts have "storage" (where it
+      # is the storage Worker says: region and home there are offline and test
+      # fallbacks only), the fleet has the service, and its own secrets hold
+      # the owner's key (commonty storage deploy)
       stores = facts ? storage && fleet ? storageUrl && lib.elem "storage-owner" secretNames;
     in
     lib.nixosSystem {

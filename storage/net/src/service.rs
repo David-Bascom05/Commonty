@@ -7,6 +7,7 @@ use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
+use commonty_storage::locate::{locate_with, UNKNOWN};
 use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -132,6 +133,9 @@ pub struct Repairer {
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
     seen: Mutex<HashMap<u64, u64>>,
+    // each place's box name, and where the Worker last said each box is
+    names: Vec<String>,
+    located: Mutex<HashMap<u64, (String, String)>>,
 }
 
 impl Repairer {
@@ -143,7 +147,9 @@ impl Repairer {
         let me = key.verifying_key().to_bytes();
         let mut stores: Vec<Arc<dyn PieceStore>> = vec![local];
         let mut places = vec![cfg.place(&me)];
+        let mut names = vec![cfg.name.clone()];
         for p in &cfg.peers {
+            names.push(p.name.clone());
             let pk = p.key()?;
             let mut routes: Vec<Route> = p.addrs.iter().cloned().map(Route::Direct).collect();
             if let Some(r) = &cfg.relay {
@@ -183,6 +189,8 @@ impl Repairer {
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             seen: Mutex::new(HashMap::new()),
+            names,
+            located: Mutex::new(HashMap::new()),
         })
     }
 
@@ -203,6 +211,17 @@ impl Repairer {
         let t = now();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut places = self.places.clone();
+        // with a Worker, a box is where it saw it, or in the unknown region
+        // and home: never where the config says
+        if self.worker.as_ref().is_some_and(|w| w.receipts.is_some()) {
+            let located = self.located.lock().unwrap_or_else(|e| e.into_inner());
+            let unknown = (UNKNOWN.to_string(), UNKNOWN.to_string());
+            for (p, name) in places.iter_mut().zip(&self.names) {
+                let (region, home) = located.get(&p.id).unwrap_or(&unknown);
+                let at = place_for(&[0; 32], region, home, name);
+                (p.region, p.home, p.box_id) = (at.region, at.home, at.box_id);
+            }
+        }
         for (p, f) in places.iter_mut().zip(&free) {
             p.up = f.is_some();
             p.free = f.unwrap_or(0);
@@ -231,8 +250,36 @@ impl Repairer {
         }
     }
 
+    // Where the boxes are, as the Worker signed it, with homes any served
+    // owner's device named. Kept as it was when the Worker does not answer.
+    pub fn relocate(&self) {
+        let Some(w) = &self.worker else {
+            return;
+        };
+        let Some(worker_key) = w.receipts else {
+            return;
+        };
+        let (seen, named) = match w.where_now() {
+            Ok(found) => found,
+            Err(e) => {
+                eprintln!("where: not heard: {e}");
+                return;
+            }
+        };
+        let signers: Vec<Signers> = self
+            .owners
+            .iter()
+            .map(|o| signers_in(&Scoped::new(self.stores[0].clone(), o), o))
+            .collect();
+        let located = locate_with(&seen, &named, &worker_key, &|n| {
+            signers.iter().any(|s| n.valid(s))
+        });
+        *self.located.lock().unwrap_or_else(|e| e.into_inner()) = located.into_iter().collect();
+    }
+
     pub fn round(&self) -> Report {
         self.bind();
+        self.relocate();
         let fleet = self.fleet();
         let t = now();
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();

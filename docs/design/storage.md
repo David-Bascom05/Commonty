@@ -111,8 +111,23 @@ OS (os.md): each box gives it room on its ZFS data pool.
 
 - Pieces go as far apart as there is room for: different regions first, then
   homes, then boxes, then disks.
-- A box's region is where Cloudflare sees its internet address. A box cannot
+- A box's region is where Cloudflare sees its internet address, when the box
+  connects to the storage Worker: a US Census region (northeast, midwest,
+  south, west) in the US, the country elsewhere, never a city. A box cannot
   set it.
+- Boxes that connect from the same address are one home, with a random id.
+  The address is kept only as a keyed hash, to know it again. When an address
+  changes, the home follows its boxes: a box on a new address keeps its home
+  until a housemate is seen still at the old one, so boxes that move together
+  stay one home. Carrier-grade NAT can make two houses one home: that spreads
+  pieces less, never further than is true.
+- The owner can name a box's home itself, signed by one of its devices; that
+  wins.
+- The Worker signs each box's region and home. Devices and boxes place pieces
+  only by what the Worker or the owner signed, checked with the keys they
+  hold. A box with no signed place yet counts as one unknown region and home,
+  shared with the other such boxes. The region and home in a box's or
+  device's settings count only offline and in tests.
 - Reads come from the nearest pieces.
 - Large files (over about 64 MB) put one data piece on a box in the owner's
   own home, for speed, when that box has room: not if it is fuller than the

@@ -17,8 +17,16 @@ let
         type = lib.types.strMatching "[0-9a-f]{64}";
         description = "The other box's storage key (commonty-storage-box key).";
       };
-      region = lib.mkOption { type = lib.types.str; };
-      home = lib.mkOption { type = lib.types.str; };
+      region = lib.mkOption {
+        type = lib.types.str;
+        default = "unknown";
+        description = "Offline and tests only: with the storage Worker, the region and home it signs count, never these.";
+      };
+      home = lib.mkOption {
+        type = lib.types.str;
+        default = "unknown";
+        description = "Offline and tests only, as region.";
+      };
       name = lib.mkOption { type = lib.types.str; };
       addrs = lib.mkOption {
         type = lib.types.listOf lib.types.str;
@@ -76,8 +84,16 @@ in
       type = lib.types.str;
       description = "The file holding the root storage keys of the owners this box serves, one per line: the box's storage-owner secret, read when the server starts, so no public file says whose files a box keeps. The box itself has no owner: each owner's pieces and records live apart, checked against that owner's own account. The list is the interim gate on who may upload, until accounts' anonymous upload tokens.";
     };
-    region = lib.mkOption { type = lib.types.str; };
-    home = lib.mkOption { type = lib.types.str; };
+    region = lib.mkOption {
+      type = lib.types.str;
+      default = "unknown";
+      description = "Offline and tests only. A box's region is where the storage Worker sees its address, and its home the boxes seen at that address: the Worker signs both, and placement uses only that (docs/design/storage.md, Placement).";
+    };
+    home = lib.mkOption {
+      type = lib.types.str;
+      default = "unknown";
+      description = "Offline and tests only, as region.";
+    };
     name = lib.mkOption {
       type = lib.types.str;
       default = config.networking.hostName;

@@ -161,3 +161,6 @@ import Accounts
 #print axioms Storage.Receipts.receipt_counts_only_for_its_owner
 #print axioms Storage.AccountChain.device_holds_own_owner
 #print axioms Storage.AccountChain.device_never_holds_another_owners
+#print axioms Storage.Located.region_signed_by_worker
+#print axioms Storage.Located.home_signed
+#print axioms Storage.Located.box_cannot_place_itself

@@ -1,4 +1,5 @@
-# Files from a laptop over four boxes in two homes, at 2+1: read back, a box
+# Files from a laptop over four boxes in two homes, at 2+1, placed by where the
+# Worker saw each box connect from (each box claims a made-up place): read back, a box
 # lost and repaired around, one copy of each rebuilt piece removed when it
 # returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
@@ -149,6 +150,36 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     assert sum(1 for p in held.values() if p) >= 3, held
     fresh_read()
 
+with subtest("where a box is, the Worker says, never the box"):
+    key_of = {n: boxes[n]["key"] for n in named}
+    out = fleet("where")
+    at = {s["box"]: s for s in out["statements"]}
+    assert all(key_of[n] in at for n in named), out
+    assert at[key_of["a1"]]["region"] == at[key_of["a2"]]["region"] == "NA-US-northeast", out
+    assert at[key_of["b1"]]["region"] == at[key_of["b2"]]["region"] == "EU-DE", out
+    # one address, one home: an opaque id, not the address
+    assert at[key_of["a1"]]["home"] == at[key_of["a2"]]["home"], out
+    assert at[key_of["b1"]]["home"] == at[key_of["b2"]]["home"], out
+    assert at[key_of["a1"]]["home"] != at[key_of["b1"]]["home"], out
+    said = json.dumps(out)
+    assert "198.51.100" not in said and "203.0.113" not in said and "York" not in said, said
+    # every box said it was in "claimed": the laptop places by what was signed
+    listing = laptop.succeed("commonty-storage boxes")
+    assert "claimed" not in listing and "NA-US-northeast" in listing and "EU-DE" in listing, listing
+    # and the files went to both regions, every stripe of them
+    stripes: dict[str, set[int]] = {}
+    for n in named:
+        for p in held[n]:
+            stripes.setdefault(p.rsplit(".", 1)[0], set()).add(boxes[n]["home"])
+    assert stripes and all(h == {1, 2} for h in stripes.values()), stripes
+    # the owner names a home itself, and that wins; an empty name gives it back
+    fleet("home", f"--box {key_of['b2']} --home garage")
+    listing = laptop.succeed("commonty-storage boxes")
+    assert "owner:garage" in listing, listing
+    fleet("home", f"--box {key_of['b2']} --home ''")
+    listing = laptop.succeed("commonty-storage boxes")
+    assert "owner:garage" not in listing, listing
+
 with subtest("a second owner's files live apart on the same boxes"):
     def space(name, who):
         return named[name].succeed(
@@ -235,7 +266,10 @@ EOF""".replace("OWNER", owner),
     m.succeed(
         "python3 -c \"import json; c = json.load(open('/etc/commonty-storage/box.json')); "
         "c['repair_every'] = 1000000; json.dump(c, open('/tmp/liar.json', 'w'))\"",
-        "systemd-run --unit liar commonty-storage-box --config /tmp/liar.json serve",
+        # as the service's own user: a file it writes as root (the account a new
+        # device puts meanwhile) the real server could no longer read
+        "systemd-run --unit liar --uid commonty-storage --gid commonty-storage "
+        "commonty-storage-box --config /tmp/liar.json serve",
     )
     m.wait_for_open_port(7480)
     cloud.wait_until_succeeds(
@@ -257,7 +291,9 @@ EOF""".replace("OWNER", owner),
 
     # it turns honest: its own round throws the damaged pieces away, and the
     # others rebuild them
-    m.succeed("systemctl stop liar", "systemctl start commonty-storage")
+    m.succeed("systemctl stop liar")
+    m.fail("find /data/storage ! -user commonty-storage | grep .")
+    m.succeed("systemctl start commonty-storage")
 
     def whole_again():
         now = set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())

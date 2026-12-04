@@ -11,6 +11,7 @@ use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
     KeySigner, Keys, Ring, Signers,
 };
+use crate::locate;
 use crate::piece::{self, Header};
 use crate::pipeline::{self, BUNDLE_TARGET};
 use crate::repair::{self, Fleet};
@@ -164,6 +165,10 @@ pub struct Client {
     // the Worker's public key, kept beside the catalog: only receipts it
     // signed count as rebuilds this device has seen
     pub worker_key: Option<[u8; 32]>,
+    // where boxes are, as the Worker signed it and the owner named homes
+    // (locate.rs), kept beside the catalog
+    seen: Vec<locate::Seen>,
+    named: Vec<locate::Named>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -381,6 +386,8 @@ impl Client {
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
             worker_key: None,
+            seen: Vec::new(),
+            named: Vec::new(),
         }
     }
 
@@ -439,6 +446,12 @@ impl Client {
         c.worker_key = fs::read(dir.join("worker-key"))
             .ok()
             .and_then(|b| b.try_into().ok());
+        if let Some((seen, named)) = fs::read(dir.join("where"))
+            .ok()
+            .and_then(|b| locate::decode(&b).ok())
+        {
+            (c.seen, c.named) = (seen, named);
+        }
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
         let (records, valid) = read_log(&log, c.cat.snapshot);
@@ -1195,17 +1208,87 @@ impl Client {
         self.stores.get(&place)
     }
 
+    // What the Worker says of where boxes are, and the owner's names for
+    // homes: only what the Worker's key or the owner's signers signed is
+    // kept, the newest per box. Without the Worker's key, nothing is taken.
+    pub fn take_where(
+        &mut self,
+        seen: Vec<locate::Seen>,
+        named: Vec<locate::Named>,
+    ) -> Result<(), Error> {
+        let Some(worker) = self.worker_key else {
+            return Ok(());
+        };
+        let signers = self.account.signers();
+        let mut all_seen: Vec<locate::Seen> = self.seen.clone();
+        all_seen.extend(seen.into_iter().filter(|s| s.valid(&worker)));
+        let mut all_named: Vec<locate::Named> = self.named.clone();
+        all_named.extend(named.into_iter().filter(|n| n.valid(&signers)));
+        // the newest per box; at the same second, what was just heard
+        let mut s: HashMap<[u8; 32], locate::Seen> = HashMap::new();
+        for x in all_seen {
+            if s.get(&x.box_key).is_none_or(|o| x.at >= o.at) {
+                s.insert(x.box_key, x);
+            }
+        }
+        let mut n: HashMap<[u8; 32], locate::Named> = HashMap::new();
+        for x in all_named {
+            if n.get(&x.box_key).is_none_or(|o| x.at >= o.at) {
+                n.insert(x.box_key, x);
+            }
+        }
+        let mut seen: Vec<_> = s.into_values().collect();
+        let mut named: Vec<_> = n.into_values().collect();
+        seen.sort_by_key(|x| x.box_key);
+        named.sort_by_key(|x| x.box_key);
+        if (&seen, &named) != (&self.seen, &self.named) {
+            atomic_write(&self.dir, "where", &locate::encode(&seen, &named), None)?;
+            (self.seen, self.named) = (seen, named);
+        }
+        Ok(())
+    }
+
+    // Each box's region and home for placement. With the Worker's key, only
+    // what it signed (and the owner's names for homes): a box no statement
+    // places is in the unknown region and home, never one it claims. The
+    // region and home given when the box was added count only on a device
+    // with no Worker: offline and in tests.
+    pub fn located(&self) -> HashMap<u64, (String, String)> {
+        let Some(worker) = self.worker_key else {
+            return self
+                .cat
+                .boxes
+                .iter()
+                .map(|b| (b.place, (b.region.clone(), b.home.clone())))
+                .collect();
+        };
+        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers());
+        self.cat
+            .boxes
+            .iter()
+            .map(|b| {
+                let at = known
+                    .get(&b.place)
+                    .cloned()
+                    .unwrap_or_else(|| (locate::UNKNOWN.to_string(), locate::UNKNOWN.to_string()));
+                (b.place, at)
+            })
+            .collect()
+    }
+
     pub fn places(&self) -> Vec<Place> {
+        let located = self.located();
         self.cat
             .boxes
             .par_iter()
             .map(|b| {
                 let free = self.stores.get(&b.place).map(|s| s.free());
+                let (region, home) = &located[&b.place];
                 Place {
                     id: b.place,
-                    region: hash64(&b.region),
-                    home: hash64(&format!("{}\n{}", b.region, b.home)),
-                    box_id: hash64(&format!("{}\n{}\n{}", b.region, b.home, b.name)),
+                    region: hash64(region),
+                    home: hash64(&format!("{region}\n{home}")),
+                    box_id: hash64(&format!("{region}\n{home}\n{}", b.name)),
                     free: free.as_ref().map_or(0, |f| *f.as_ref().unwrap_or(&0)),
                     up: matches!(free, Some(Ok(_))),
                 }
@@ -2998,13 +3081,19 @@ impl Client {
 
     pub fn status(&self) -> Status {
         let places = self.places();
+        let located = self.located();
         let boxes: Vec<BoxStatus> = self
             .cat
             .boxes
             .iter()
             .zip(&places)
             .map(|(b, p)| BoxStatus {
-                rec: b.clone(),
+                // where placement takes the box to be
+                rec: BoxRec {
+                    region: located[&b.place].0.clone(),
+                    home: located[&b.place].1.clone(),
+                    ..b.clone()
+                },
                 up: p.up,
                 free: p.free,
             })

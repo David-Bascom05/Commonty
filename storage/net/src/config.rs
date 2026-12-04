@@ -29,7 +29,11 @@ pub struct BoxConfig {
     pub owner: String,
     #[serde(default)]
     pub owner_file: Option<PathBuf>,
+    // offline and tests only: with a Worker, where it sees the boxes counts
+    // (service.rs, Repairer::relocate), never these
+    #[serde(default = "unknown")]
     pub region: String,
+    #[serde(default = "unknown")]
     pub home: String,
     pub name: String,
     #[serde(default)]
@@ -62,12 +66,19 @@ pub struct BoxConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Peer {
     pub key: String,
+    // offline and tests only, as BoxConfig's
+    #[serde(default = "unknown")]
     pub region: String,
+    #[serde(default = "unknown")]
     pub home: String,
     pub name: String,
     // addresses on a shared network, tried before the relay
     #[serde(default)]
     pub addrs: Vec<String>,
+}
+
+fn unknown() -> String {
+    commonty_storage::locate::UNKNOWN.to_string()
 }
 
 fn default_repair_every() -> u64 {

@@ -3,16 +3,20 @@
 // Cloudflare's. Mail is appended to MAILBOX, one message a line.
 //
 // From the environment: OWNER, BOXES, WORKER_SEED, WORKER_KEY, FROM, TO, PORT,
-// MAILBOX, CHECK_EVERY, BEHIND.
+// MAILBOX, CHECK_EVERY, BEHIND, and for tests only FAKE_CF: JSON, a box's
+// address as this machine sees it to {cf, address}, what Cloudflare would
+// say of it (Cloudflare's request.cf and CF-Connecting-IP); none is used
+// when it is unset.
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { local } from './local.mjs';
-import worker, { connecting } from './worker.js';
+import worker, { connecting, locate } from './worker.js';
 
 const { env } = local(process.env);
 env.MAIL = { send: async (message) => appendFileSync(process.env.MAILBOX ?? '/dev/null', `${JSON.stringify(message)}\n`) };
 const MOST = 32 * 1024 * 1024;
+const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
 function frame(opcode, payload) {
   const n = payload.length;
@@ -123,6 +127,8 @@ server.on('upgrade', async (incoming, conn) => {
     conn.end('HTTP/1.1 403 Forbidden\r\n\r\n');
     return;
   }
+  const seenAs = FAKE_CF[String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '')] ?? {};
+  await locate(box, seenAs.cf, seenAs.address, env).catch((e) => console.error(String(e)));
   const socket = socketOn(conn);
   if (!(await env.MAILBOX.get(box).accept(socket, Number(url.searchParams.get('at'))))) return;
   socket.upgraded = true;
