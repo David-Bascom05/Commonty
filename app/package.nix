@@ -164,9 +164,15 @@ if runTests then
         export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
+        # GNOME's close-only layout, as a Nix GTK on Ubuntu sees it: the app
+        # puts minimize and maximize back (tauri/src/titlebar.rs)
+        mkdir -p $XDG_CONFIG_HOME/gtk-3.0
+        printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' > $XDG_CONFIG_HOME/gtk-3.0/settings.ini
         timeout 400 xvfb-run -a -s "-screen 0 1400x900x24" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
-          ${app}/bin/commonty-app --walk > $out
+          ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }
+        cat stderr >&2
+        grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' stderr
         cat $out
       '';
     }
