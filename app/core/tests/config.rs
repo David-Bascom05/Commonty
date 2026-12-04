@@ -74,3 +74,25 @@ fn the_page_keeps_no_pin() {
     assert!(call < clear && clear < wait);
     assert!(!text.contains("getElementById(\"pin\")"));
 }
+
+// every other secret field (a PIN asked again, a password, the recovery key,
+// a security key's PIN) is read only through take(), which empties it as it
+// reads, straight into the call it is for
+#[test]
+fn secret_fields_are_only_taken() {
+    let page = place("COMMONTY_APP_WEB", "../web").join("app.js");
+    let text = fs::read_to_string(&page).unwrap_or_else(|e| panic!("{}: {e}", page.display()));
+    assert!(text.contains("function take(id) { const v = $(id).value; $(id).value = \"\"; return v; }"));
+    for id in [
+        "create-pin", "signin-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
+    ] {
+        assert!(!text.contains(&format!("$(\"{id}\").value")), "{id} read directly");
+        assert!(!text.contains(&format!("getElementById(\"{id}\")")), "{id} read directly");
+        assert!(text.contains(&format!("take(\"{id}\")")), "{id} never taken");
+    }
+    // a taken value goes into an object literal of a call, never into a name
+    for line in text.lines().filter(|l| l.contains("take(\"")) {
+        assert!(!line.trim_start().starts_with("const ") || line.contains("invoke("), "{line}");
+        assert!(!line.contains("let "), "{line}");
+    }
+}

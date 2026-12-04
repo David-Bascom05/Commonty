@@ -29,7 +29,13 @@ button {
   font: inherit; padding: 0.4rem 0.9rem; border: 1px solid var(--accent);
   border-radius: 4px; background: var(--accent); color: var(--paper); cursor: pointer;
 }
-#lock, #ways button { background: transparent; color: var(--accent); }
+#lock, #ways button, #way-list button { background: transparent; color: var(--accent); }
+#way-list { list-style: none; margin: 0 0 1rem; padding: 0; }
+#way-list li { display: flex; gap: 1rem; align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--line); }
+#way-list .kind { color: #6b6b5e; min-width: 7rem; }
+#recovery-key, #join-code, #owner-code { font-size: 1.15rem; letter-spacing: 0.04em; user-select: all; }
+#qr { image-rendering: pixelated; background: #fff; }
+.warn { color: var(--error); }
 
 .split { display: grid; grid-template-columns: minmax(14rem, 1fr) 2fr; gap: 1.5rem; min-height: 50vh; }
 .pane { border: 1px solid var(--line); border-radius: 6px; padding: 1rem; overflow: auto; }

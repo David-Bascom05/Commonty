@@ -19,10 +19,11 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" ]
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" "commonty-accounts" ]
       (rust.workspace {
         commonty-accounts-core = crate ./core [ ./core/tests ];
         commonty-accounts-worker = crate ./worker [ ./worker/tests ];
+        commonty-accounts = crate ./client [ ];
       }).workspaceMembers;
 in
 if runTests then

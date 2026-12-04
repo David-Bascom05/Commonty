@@ -1,9 +1,12 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
+mod account;
 mod background;
 mod commands;
 mod device;
 mod devkey;
+#[cfg(test)]
+mod e2e;
 mod net;
 mod oslock;
 mod signin;
@@ -89,6 +92,7 @@ pub fn run() {
             commands::lock,
             commands::activity,
             commands::sign_in,
+            commands::manage,
             commands::set_setting,
         ])
         .run(context)

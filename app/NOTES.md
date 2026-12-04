@@ -106,3 +106,37 @@ fails at once meanwhile, so away boxes cost one connect timeout (3 s) per
 sync together, not one per box and call; a new network tries them all again
 (`core::sync`, `net::Reach`). The window's commands wait while a sync runs.
 Not done: showing a box that is away.
+
+## Signing in
+
+- The window's `sign_in` takes the steps (hold, create, confirm the recovery
+  key, join, poll, recovery key, security key, passkey, password) and returns
+  what to show (`commands::Step`); `manage` approves a new device, revokes a
+  device or way, adds a security key or passkey, sets the password, and on
+  the fleet owner's first device makes the code `commonty account
+  create-owner --device` takes. Revokes and changes to the ways in ask
+  again: the key store's own check runs again (`HeldKey::load`).
+- The page reads every secret field (PINs, the password, the recovery key)
+  through `take()`, which empties it as it reads, straight into the call
+  (checked by `core/tests/config.rs`). The recovery key is the one secret
+  sent to the window, once, to be written down; then two groups of it are
+  typed back.
+- The users service's address and the owner's key are fleet.json's
+  `usersUrl` and `usersOwner`, built in; a build without `usersOwner` cannot
+  sign in. The account this device belongs to is `account.json` in the app's
+  data folder (public: the username and the account key).
+- A new device asks through the users Worker's mailbox, not a box: its join
+  request, its co-signature as a way in, and the approval with the boxes
+  sealed to it (storage's `request_join_in`, `approve_in`, `finish_join_in`).
+  A device waiting for approval asks every 3 seconds; with a key store that
+  wants the PIN it asks when the person presses again with the PIN.
+- A security key, a passkey and a password are key pairs made from what
+  they give back (`commonty-accounts::ways`); each is a member of the storage
+  account (never synced, so cleanup never waits for it) and a way at the
+  users service. Signing in with one on a new device adds the device with a
+  link that way signs (storage's `join_with_way`). The boxes come from the
+  storage Worker, else none (tests give them).
+- The owner's device set up before accounts finds its account at the first
+  unlock after `create-owner` (its storage key is the account's).
+- Each unlock checks the device is still a way of the account at the users
+  service (a revoke there locks it) and records a sign-in at most once a day.

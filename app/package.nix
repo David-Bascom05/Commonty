@@ -21,6 +21,9 @@
   cacert,
   # the check: every crate's tests, and the configuration audit
   runTests ? false,
+  # the admin's command, for the sign-in test from end to end
+  commonty ? null,
+  openssh,
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
@@ -77,7 +80,12 @@ let
     # tests' local server
     preCheck = ''
       export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
+    ''
+    + lib.optionalString (commonty != null) ''
+      export COMMONTY_CLI=${commonty}/bin/commonty
     '';
+    # ssh-keygen makes the test's admin key
+    nativeCheckInputs = [ openssh ];
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3

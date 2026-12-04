@@ -1,7 +1,7 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
 use crate::device::Device;
-use commonty_app_core::commands::{SignIn, Status, Thing, View};
+use commonty_app_core::commands::{Manage, SignIn, Status, Step, Thing, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::State;
@@ -40,9 +40,17 @@ pub fn activity(device: State<'_, Device>) {
     device.activity()
 }
 
+/// Signing in or up; what is typed (PINs, a password, the recovery key)
+/// arrives in memory that is wiped when the call ends
 #[tauri::command(async)]
-pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<(), String> {
+pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String> {
     device.sign_in(&way)
+}
+
+#[tauri::command(async)]
+pub fn manage(device: State<'_, Device>, action: Manage) -> Result<Step, String> {
+    device.activity();
+    device.manage(&action)
 }
 
 #[tauri::command]

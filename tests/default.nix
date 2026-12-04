@@ -258,13 +258,19 @@ in
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
 
-  # accounts: the core's unit and property tests, the Worker's logic
+  # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
+  # the users Worker as Cloudflare runs it: the wasm builds
+  accounts-worker = pkgs.callPackage ../core/accounts/worker.nix { };
 
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../core/cli/package.nix { runTests = true; };
   # the app's crates' tests on Linux, and its configuration audit
-  app = pkgs.callPackage ../app/package.nix { runTests = true; };
+  # (the sign-in test runs the admin's command beside the app's devices)
+  app = pkgs.callPackage ../app/package.nix {
+    runTests = true;
+    commonty = pkgs.callPackage ../core/cli/package.nix { };
+  };
 
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean

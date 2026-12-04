@@ -22,6 +22,16 @@ commonty-app-core = { path = "../core" }
 [dependencies]
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
+# security keys and passkeys, talked to by the app itself
+commonty-app-authn = { path = "../authn" }
+# signing in: the users service, its log checked here
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+hex = "0.4"
+sha2 = "0.10"
+# the join code as a QR code, drawn by the window
+qrcode = { version = "0.14", default-features = false }
 commonty-storage = { path = "../../core/storage/store" }
 # the app's own connections to the boxes, straight or through the relay
 commonty-storage-net = { path = "../../core/storage/net" }
