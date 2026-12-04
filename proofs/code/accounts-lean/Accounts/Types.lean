@@ -80,7 +80,7 @@ structure log.Account where
   seen : Std.U64
 
 /-- [commonty_accounts_core::log::Names]
-    Source: 'core/accounts/core/src/log.rs', lines 52:0-63:1
+    Source: 'core/accounts/core/src/log.rs', lines 52:0-64:1
     Visibility: public -/
 structure log.Names where
   owner : Array Std.U8 32#usize
@@ -92,7 +92,7 @@ structure log.Names where
   now : Std.U64
 
 /-- [commonty_accounts_core::log::Action]
-    Source: 'core/accounts/core/src/log.rs', lines 66:0-83:1
+    Source: 'core/accounts/core/src/log.rs', lines 67:0-85:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Action where
@@ -106,7 +106,7 @@ inductive log.Action where
 | Heartbeat : log.Action
 
 /-- [commonty_accounts_core::log::Entry]
-    Source: 'core/accounts/core/src/log.rs', lines 86:0-95:1
+    Source: 'core/accounts/core/src/log.rs', lines 88:0-97:1
     Visibility: public -/
 structure log.Entry where
   signer : Array Std.U8 32#usize
@@ -115,7 +115,7 @@ structure log.Entry where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::log::Refused]
-    Source: 'core/accounts/core/src/log.rs', lines 98:0-122:1
+    Source: 'core/accounts/core/src/log.rs', lines 100:0-124:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Refused where

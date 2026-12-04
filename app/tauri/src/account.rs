@@ -698,7 +698,7 @@ impl Device {
         let me = self.with_client(|c| Ok(c.device_key())).unwrap();
         let secret = commonty_accounts::codes::new_secret().unwrap();
         let code = commonty_accounts::codes::invite_code(&secret);
-        let invitee = invite_key(&secret).public();
+        let invitee = Speaker::public(&invite_key(&secret));
         self.users()
             .unwrap()
             .invite(&account, &Speak(me.as_ref()), &invitee, email, email.map(|_| code.as_str()))

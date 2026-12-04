@@ -182,7 +182,7 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
   unfold ActionOK at hok
   unfold EffectPost at he
   split at he <;> rename_i heq <;> rw [heq] at hok <;> dsimp only at hok
-  · obtain ⟨v, rfl, hv⟩ := he
+  · obtain ⟨v, w, rfl, hv, -⟩ := he
     exact ⟨by rw [hv]; exact accInv_claim hacc hok, hreq⟩
   · rcases he with ⟨hno, rfl⟩ | ⟨i, hf, v, rfl, hr⟩
     · exact ⟨hacc, hreq⟩

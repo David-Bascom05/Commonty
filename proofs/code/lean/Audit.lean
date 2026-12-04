@@ -107,6 +107,8 @@ open StorageCore
 #print axioms AccountsCore.log.apply_replayed
 #print axioms AccountsCore.log.apply_records_seq
 #print axioms AccountsCore.log.apply_own_key
+#print axioms AccountsCore.log.apply_owner
+#print axioms AccountsCore.log.apply_first_invites
 #print axioms AccountsCore.log.replay_spec
 #print axioms AccountsCore.log.effect_spec
 #print axioms AccountsCore.org.act_spec

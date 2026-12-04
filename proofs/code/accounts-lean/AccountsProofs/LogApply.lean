@@ -160,17 +160,41 @@ def Caps (s : log.Names) : Prop :=
     s.requests.val.length < Usize.max ∧ s.proposed.val.length < Usize.max ∧
     s.counters.val.length < Usize.max ∧ ∀ a ∈ s.accounts.val, a.old.val.length < Usize.max
 
+/-- The owner after a claim: the claimer when it is the first account, else as before. -/
+def claimOwner (s : log.Names) (e : log.Entry) : Key :=
+  if s.accounts.val = [] then e.signer else s.owner
+
+/-- The invites a claim or an invite keeps: none before the first account (the first claim
+ends every first invite, a new first invite replaces the last), else all. -/
+def keptInvites (s : log.Names) : List Key :=
+  if s.accounts.val = [] then [] else s.invited.val
+
+theorem keptInvites_length_le (s : log.Names) : (keptInvites s).length ≤ s.invited.val.length := by
+  unfold keptInvites; split <;> simp
+
+theorem len_eq_zero_iff (s : log.Names) :
+    alloc.vec.Vec.len s.accounts = 0#usize ↔ s.accounts.val = [] := by
+  have h := alloc.vec.Vec.len_val s.accounts
+  constructor
+  · intro h0; rw [h0] at h
+    exact List.length_eq_zero_iff.1 (by simpa [alloc.vec.Vec.length] using h.symm)
+  · intro h0
+    have : (alloc.vec.Vec.len s.accounts).val = (0#usize : Usize).val := by
+      rw [h]; simp [alloc.vec.Vec.length, h0]
+    scalar_tac
+
 def newAccount (s : log.Names) (e : log.Entry) (n : username.Name) : log.Account :=
   { key := e.signer, «name» := n, old := alloc.vec.Vec.new username.Name,
-    admin := decide (s.owner = e.signer), renamed_at := 0#u64, seen := e.at }
+    admin := decide (claimOwner s e = e.signer), renamed_at := 0#u64, seen := e.at }
 
 /-- What `effect` does, per action. -/
 def EffectPost (s : log.Names) (e : log.Entry) (s' : log.Names) : Prop :=
   match e.action with
-  | .Claim n => ∃ v, s' = { s with accounts := v } ∧ v.val = s.accounts.val ++ [newAccount s e n]
+  | .Claim n => ∃ v w, s' = { s with owner := claimOwner s e, accounts := v, invited := w } ∧
+      v.val = s.accounts.val ++ [newAccount s e n] ∧ w.val = keptInvites s
   | .Rename n => (NoAccount s e.signer ∧ s' = s) ∨ ∃ i, FirstKey s.accounts.val e.signer i ∧
       ∃ v, s' = { s with accounts := v } ∧ RenamedAt s.accounts.val v.val i n e.at
-  | .Invite k => ∃ v w, s' = { s with invited := v, requests := w } ∧ v.val = s.invited.val ++ [k] ∧
+  | .Invite k => ∃ v w, s' = { s with invited := v, requests := w } ∧ v.val = keptInvites s ++ [k] ∧
       w.val = s.requests.val.filter fun r => decide (r.key ≠ k)
   | .RequestInvite k => ∃ w, s' = { s with requests := w } ∧
       w.val = s.requests.val ++ [{ «by» := e.signer, key := k }]
@@ -202,13 +226,25 @@ theorem log.effect_spec (s : log.Names) (e : log.Entry) (hc : Caps s) :
   obtain ⟨h1, h2, h3, h4, -, h6⟩ := hc
   unfold log.effect EffectPost
   split <;> rename_i heq <;> simp only [heq]
-  · step as ⟨ adm, hadm ⟩
-    step as ⟨ n1, hn1 ⟩
-    step with alloc.vec.Vec.push_spec _ _ h1 as ⟨ v, hv ⟩
-    refine ⟨v, rfl, ?_⟩
-    rw [hv, hn1]; unfold newAccount
-    congr 3
-    cases hb : adm <;> simp_all
+  · by_cases h0 : s.accounts.val = []
+    · have hl : alloc.vec.Vec.len s.accounts = 0#usize := (len_eq_zero_iff s).2 h0
+      simp only [hl, if_true, bind_ok]
+      step as ⟨ adm, hadm ⟩
+      step as ⟨ n1, hn1 ⟩
+      step with alloc.vec.Vec.push_spec _ _ h1 as ⟨ v, hv ⟩
+      refine ⟨v, alloc.vec.Vec.new _, by simp [claimOwner, h0], ?_, by simp [keptInvites, h0]⟩
+      rw [hv, hn1]; unfold newAccount claimOwner
+      congr 3
+      cases hb : adm <;> simp_all
+    · have hl : alloc.vec.Vec.len s.accounts ≠ 0#usize := fun h => h0 ((len_eq_zero_iff s).1 h)
+      simp only [hl, if_false, bind_ok]
+      step as ⟨ adm, hadm ⟩
+      step as ⟨ n1, hn1 ⟩
+      step with alloc.vec.Vec.push_spec _ _ h1 as ⟨ v, hv ⟩
+      refine ⟨v, s.invited, by simp [claimOwner, h0], ?_, by simp [keptInvites, h0]⟩
+      rw [hv, hn1]; unfold newAccount claimOwner
+      congr 3
+      cases hb : adm <;> simp_all
   · step as ⟨ o, ho ⟩
     simp only [Vec.deref_val] at ho
     rcases o with _ | x
@@ -217,9 +253,19 @@ theorem log.effect_spec (s : log.Names) (e : log.Entry) (hc : Caps s) :
       obtain ⟨hx, hxk, hxb⟩ := ho
       step with log.rename_account_spec _ _ _ _ (by simpa using hx) h6 as ⟨ v, hv ⟩
       exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hv⟩
-  · step with alloc.vec.Vec.push_spec _ _ h2 as ⟨ v, hv ⟩
+  · have hk : ∃ v0 : alloc.vec.Vec Key, v0.val = keptInvites s ∧ v0.length ≤ s.invited.length ∧
+        (if alloc.vec.Vec.len s.accounts = 0#usize then ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+          else ok s.invited) = ok v0 := by
+      by_cases h0 : s.accounts.val = []
+      · exact ⟨alloc.vec.Vec.new _, by simp [keptInvites, h0], by simp [alloc.vec.Vec.length],
+          by rw [if_pos ((len_eq_zero_iff s).2 h0)]⟩
+      · exact ⟨s.invited, by simp [keptInvites, h0], le_refl _,
+          by rw [if_neg (fun h => h0 ((len_eq_zero_iff s).1 h))]⟩
+    obtain ⟨v0, hv0, hle, hif⟩ := hk
+    simp only [hif, bind_ok]
+    step with alloc.vec.Vec.push_spec _ _ (lt_of_le_of_lt hle h2) as ⟨ v, hv ⟩
     step as ⟨ w, hw ⟩
-    exact ⟨v, w, rfl, hv, by simpa using hw⟩
+    exact ⟨v, w, rfl, by rw [hv, hv0], by simpa using hw⟩
   · step with alloc.vec.Vec.push_spec _ _ h3 as ⟨ w, hw ⟩
     exact ⟨w, rfl, hw⟩
   · step with alloc.vec.Vec.push_spec _ _ h4 as ⟨ v, hv ⟩
@@ -262,7 +308,7 @@ theorem log.apply_spec (s : log.Names) (e : log.Entry) (hu : UniqueNames s) (hc 
       (p.1 = .Ok () → ∃ s1, EffectPost s e s1 ∧ p.2.now = e.at ∧
         p.2.counters.val = setSeq e.signer e.seq s.counters.val ∧
         p.2.accounts = s1.accounts ∧ p.2.invited = s1.invited ∧ p.2.requests = s1.requests ∧
-        p.2.proposed = s1.proposed ∧ p.2.owner = s.owner) ⦄ := by
+        p.2.proposed = s1.proposed ∧ p.2.owner = s1.owner) ⦄ := by
   unfold log.apply
   step as ⟨ r, hr, hrep ⟩
   rcases r with ⟨⟩ | x
@@ -274,12 +320,7 @@ theorem log.apply_spec (s : log.Names) (e : log.Entry) (hu : UniqueNames s) (hc 
       (by simpa [alloc.vec.Vec.length, hcnt] using hc.2.2.2.2.1) as ⟨ v, hv ⟩
     refine ⟨⟨fun _ => hr.1 rfl, fun _ => trivial⟩, fun h => absurd rfl h,
       fun h => absurd (hrep h) (by simp), fun _ => ⟨s1, hs1, by rw [hv, hcnt], rfl, rfl,
-      rfl, rfl, ?_⟩⟩
-    unfold EffectPost at hs1
-    split at hs1 <;> first
-      | (rcases hs1 with ⟨_, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> rfl; done)
-      | (obtain ⟨_, _, rfl, _⟩ := hs1; rfl; done)
-      | (obtain ⟨_, rfl, _⟩ := hs1; rfl; done)
+      rfl, rfl, rfl⟩⟩
   · step as ⟨ cf, hcf ⟩
     rw [hcf]; dsimp only
     rw [from_residual_err]

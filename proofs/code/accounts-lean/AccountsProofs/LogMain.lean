@@ -58,7 +58,7 @@ theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
   have same : ∀ (l : List log.Account), l = s.accounts.val → Frame s e l := by
     rintro l rfl j hj; exact ⟨hj, by refine ⟨?_, ?_, ?_, ?_⟩ <;> simp⟩
   split at he <;> rename_i heq <;> rw [heq] at hok <;> dsimp only at hok
-  · obtain ⟨v, rfl, hv⟩ := he
+  · obtain ⟨v, w, rfl, hv, -⟩ := he
     intro j hj
     refine ⟨by simp [hv]; omega, ?_⟩
     simp only [hv, List.getElem_append_left hj]
@@ -106,6 +106,55 @@ theorem log.apply_own_key (s : log.Names) (e : log.Entry) (hi : NamesInv s) (hc 
   · rw [hno h]
     intro j hj; exact ⟨hj, by refine ⟨?_, ?_, ?_, ?_⟩ <;> simp⟩
 
+theorem effectPost_owner {s s1 : log.Names} {e : log.Entry} (he : EffectPost s e s1) :
+    s1.owner = s.owner ∨ (s.accounts.val = [] ∧ s1.owner = e.signer) := by
+  unfold EffectPost at he
+  split at he
+  · obtain ⟨_, _, rfl, _⟩ := he
+    unfold claimOwner; by_cases h0 : s.accounts.val = [] <;> simp [h0]
+  all_goals first
+    | (rcases he with ⟨_, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> simp; done)
+    | (obtain ⟨_, _, rfl, _⟩ := he; simp; done)
+    | (obtain ⟨_, rfl, _⟩ := he; simp; done)
+
+theorem effectPost_first_claim {s s1 : log.Names} {e : log.Entry} {n : username.Name}
+    (he : EffectPost s e s1) (hc : e.action = .Claim n) (h0 : s.accounts.val = []) :
+    s1.owner = e.signer ∧ s1.invited.val = [] := by
+  unfold EffectPost at he
+  rw [hc] at he
+  obtain ⟨_, w, rfl, _, hw⟩ := he
+  exact ⟨by simp [claimOwner, h0], by simpa [keptInvites, h0] using hw⟩
+
+/-- The fleet's owner moves once: at the first claim, to the first account; never after. -/
+theorem log.apply_owner (s : log.Names) (e : log.Entry) (hi : NamesInv s) (hc : Caps s) :
+    log.apply s e ⦃ p => p.2.owner = s.owner ∨ (s.accounts.val = [] ∧ p.2.owner = e.signer) ⦄ := by
+  apply WP.spec_mono (log.apply_spec s e hi.unique hc)
+  rintro ⟨r, s2⟩ ⟨-, hno, -, heff⟩
+  dsimp only at hno heff ⊢
+  by_cases h : r = .Ok ()
+  · obtain ⟨s1, he, -, -, -, -, -, -, ho⟩ := heff h
+    rw [ho]; exact effectPost_owner he
+  · rw [hno h]; exact Or.inl rfl
+
+/-- First invites: before any account at most the newest is open (an invite there leaves only
+its own key invited), and the first claim leaves none, so no fleet-signed invite outlives the
+first account. -/
+theorem log.apply_first_invites (s : log.Names) (e : log.Entry) (hi : NamesInv s) (hc : Caps s)
+    (h0 : s.accounts.val = []) :
+    log.apply s e ⦃ p => p.1 = .Ok () →
+      (∀ k, e.action = .Invite k → p.2.invited.val = [k]) ∧
+      (∀ n, e.action = .Claim n → p.2.owner = e.signer ∧ p.2.invited.val = []) ⦄ := by
+  apply WP.spec_mono (log.apply_spec s e hi.unique hc)
+  rintro ⟨r, s2⟩ ⟨-, -, -, heff⟩ h
+  dsimp only at heff h ⊢
+  obtain ⟨s1, he, -, -, -, hinv, -, -, ho⟩ := heff h
+  refine ⟨fun k hk => ?_, fun n hn => ?_⟩
+  · unfold EffectPost at he; rw [hk] at he
+    obtain ⟨v, w, rfl, hv, -⟩ := he
+    rw [hinv]; simpa [keptInvites, h0] using hv
+  · obtain ⟨h1, h2⟩ := effectPost_first_claim he hn h0
+    exact ⟨ho.trans h1, by rw [hinv]; exact h2⟩
+
 /-- Every list of the state no longer than `n`. -/
 def Sizes (s : log.Names) (n : ℕ) : Prop :=
   s.accounts.val.length ≤ n ∧ s.invited.val.length ≤ n ∧ s.requests.val.length ≤ n ∧
@@ -118,13 +167,15 @@ theorem effect_sizes {s s1 : log.Names} {e : log.Entry} {n : ℕ} (hs : Sizes s 
   have flen : ∀ (l : List log.Request) (p : log.Request → Bool), (l.filter p).length ≤ l.length :=
     fun l p => List.length_filter_le _ _
   split at he
-  · obtain ⟨v, rfl, hv⟩ := he
-    exact ⟨by simp [hv]; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega⟩
+  · obtain ⟨v, w, rfl, hv, hw⟩ := he
+    have := keptInvites_length_le s
+    exact ⟨by simp [hv]; omega, by simp [hw]; omega, by simp; omega, by simp; omega, by simp; omega⟩
   · rcases he with ⟨-, rfl⟩ | ⟨i, -, v, rfl, hr⟩
     · exact ⟨by omega, by omega, by omega, by omega, by omega⟩
     · obtain ⟨hl, -⟩ := hr
       exact ⟨by simp [hl]; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega⟩
   · obtain ⟨v, w, rfl, hv, hw⟩ := he
+    have := keptInvites_length_le s
     refine ⟨by simp; omega, by simp [hv]; omega, ?_, by simp; omega, by simp; omega⟩
     show w.val.length ≤ n + 1; rw [hw]; exact (flen _ _).trans (by omega)
   · obtain ⟨w, rfl, hw⟩ := he
