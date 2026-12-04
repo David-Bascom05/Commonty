@@ -623,3 +623,34 @@ fn the_workers_list_never_undoes_a_removal() {
     assert!(!w.c.drained.contains_key(&100));
     reads_all(&mut w, &fs);
 }
+
+#[test]
+fn a_stale_holder_in_the_list_does_not_block_the_move() {
+    // four boxes at 2+1: one place is free for each stripe, but the list
+    // still names a copy there that repair has removed
+    let mut w = world(4);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..4).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let place = 100 + x as u64;
+    let held = pieces(&w.boxes[x]) as u64;
+    for b in w.c.cat.bundles.values_mut() {
+        let st = b.stripe.as_mut().unwrap();
+        let free = (100..104)
+            .find(|p| !st.holders.iter().any(|h| h.place == *p))
+            .unwrap();
+        st.holders.push(commonty_storage_core::durable::Holder {
+            piece: 0,
+            place: free,
+            gen: 0,
+        });
+    }
+    w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
+    let d = w.c.drain(place).unwrap();
+    assert_eq!((d.moved, d.no_room), (held, 0));
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    reads_all(&mut w, &fs);
+}
