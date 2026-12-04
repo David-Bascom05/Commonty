@@ -202,50 +202,9 @@ pub fn device_name() -> String {
     })
 }
 
-/// Groups of the recovery key to type back, counting from 1: two of the
-/// middle ones, picked at random
-pub fn pick_groups(recovery: &str) -> Vec<usize> {
-    let n = recovery.split('-').count();
-    let mut r = [0u8; 2];
-    let _ = getrandom::getrandom(&mut r);
-    let a = 2 + (r[0] as usize) % (n - 2).max(1);
-    let mut b = 2 + (r[1] as usize) % (n - 2).max(1);
-    if b == a {
-        b = if a + 1 < n { a + 1 } else { 2 };
-    }
-    let mut g = vec![a.min(n), b.min(n)];
-    g.sort();
-    g.dedup();
-    g
-}
-
-pub fn groups_match(recovery: &str, asked: &[usize], typed: &[String]) -> bool {
-    let parts: Vec<&str> = recovery.split('-').collect();
-    asked.len() == typed.len()
-        && asked.iter().zip(typed).all(|(i, t)| {
-            parts
-                .get(i - 1)
-                .is_some_and(|p| p.eq_ignore_ascii_case(t.trim()))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recovery_groups_are_asked_and_checked() {
-        let key = "CRK1-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC";
-        for _ in 0..50 {
-            let g = pick_groups(key);
-            assert!(!g.is_empty() && g.iter().all(|i| *i >= 2 && *i <= 8), "{g:?}");
-            let parts: Vec<&str> = key.split('-').collect();
-            let typed: Vec<String> = g.iter().map(|i| parts[i - 1].to_lowercase()).collect();
-            assert!(groups_match(key, &g, &typed));
-            let wrong: Vec<String> = g.iter().map(|_| "XXXXX".into()).collect();
-            assert!(!groups_match(key, &g, &wrong));
-        }
-    }
 
     #[test]
     fn the_qr_code_is_square() {

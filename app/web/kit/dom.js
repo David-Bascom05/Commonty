@@ -1,0 +1,59 @@
+// Building the page's elements: properties only, never markup
+"use strict";
+
+// el("button", { className: "act", text: "Save", onclick }, child, ...)
+export function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined) continue;
+    if (k === "text" && !tag.includes("-")) e.textContent = v;
+    else if (k === "dataset") Object.assign(e.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") e.addEventListener(k.slice(2), v);
+    else e[k] = v;
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    e.append(typeof c === "string" ? document.createTextNode(c) : c);
+  }
+  return e;
+}
+
+// an icon from kit/icons, coloured by the text around it
+export function icon(name, size) {
+  return el("span", { className: `icon i-${name}${size ? ` s${size}` : ""}`, ariaHidden: "true" });
+}
+
+// a custom element that builds its insides once, when first put on the page
+export class Kit extends HTMLElement {
+  connectedCallback() {
+    if (this.built) return;
+    this.built = true;
+    this.build();
+  }
+  // an attribute written in index.html, or a property set before
+  opt(name, fallback) {
+    if (this[`_${name}`] !== undefined) return this[`_${name}`];
+    return this.hasAttribute(name) ? this.getAttribute(name) : fallback;
+  }
+  // several properties at once, rebuilt once
+  update(props) {
+    for (const [k, v] of Object.entries(props)) this[`_${k}`] = v;
+    this.rebuild();
+  }
+  rebuild() {
+    if (!this.built) return;
+    this.replaceChildren();
+    this.build();
+  }
+}
+
+// a property that rebuilds the element when it changes
+export function prop(cls, ...names) {
+  for (const name of names) {
+    Object.defineProperty(cls.prototype, name, {
+      get() { return this.opt(name); },
+      set(v) { this[`_${name}`] = v; this.rebuild(); },
+      configurable: true,
+    });
+  }
+}

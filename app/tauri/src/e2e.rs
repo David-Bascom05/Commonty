@@ -15,7 +15,7 @@ use commonty_accounts_core::log::Key;
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
 use commonty_app_authn::{Authenticator, Fake, Unlocked};
-use commonty_app_core::commands::{Manage, SignIn};
+use commonty_app_core::commands::{Admin, Manage, SignIn};
 use commonty_app_core::lock::Why;
 use commonty_app_keystore::FileStore;
 use commonty_storage::catalog::BoxRec;
@@ -116,11 +116,6 @@ pub(crate) fn ssh_key(dir: &Path) -> (PathBuf, String) {
     (key, public.trim().to_string())
 }
 
-fn recovery_groups(key: &str, asked: &[usize]) -> Vec<String> {
-    let parts: Vec<&str> = key.split('-').collect();
-    asked.iter().map(|i| parts[i - 1].to_string()).collect()
-}
-
 #[test]
 fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     let tmp = tempfile::tempdir().unwrap();
@@ -154,13 +149,12 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
     let s = laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
-    let recovery = s.recovery.clone().unwrap();
-    laptop
-        .sign_in(&SignIn::ConfirmRecovery { groups: recovery_groups(&recovery, &s.confirm) })
-        .unwrap();
+    // the recovery key is shown once and nothing is typed back
+    assert!(s.done && s.recovery.is_some());
     let a = laptop.status().account.expect("the laptop has its account");
     assert_eq!(a.username, "david");
     assert!(a.reminder);
+    assert!(a.admin, "the first account is the fleet's owner, an admin");
     // whoever joined first owns the fleet; the admin key invites no one now
     {
         let st = service.lock().unwrap().state().clone();
@@ -176,6 +170,13 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // david invites, one by email
     let invite = laptop.test_invite(Some("ann@example.org"));
     let other_invite = laptop.test_invite(None);
+    // the window's invite: the code goes only to the address, by the users service
+    assert!(laptop.admin(&Admin::Invite { email: "not an address".into() }).is_err());
+    laptop.admin(&Admin::Invite { email: "bo@example.org".into() }).unwrap();
+    {
+        let s = service.lock().unwrap();
+        assert!(s.outbox().iter().any(|e| e.event == "invite" && e.to == "bo@example.org" && e.code.is_some()));
+    }
 
     // sign-up: the name first, held; nobody else gets it meanwhile
     let phone = w.device("phone");
@@ -188,13 +189,20 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     assert!(err.contains("HeldByOther"), "{err}");
     let s = phone.sign_in(&SignIn::Create { pin: pin() }).unwrap();
     let recovery = s.recovery.clone().unwrap();
-    assert!(phone.sign_in(&SignIn::ConfirmRecovery { groups: vec!["WRONG".into(); s.confirm.len()] }).is_err());
-    phone
-        .sign_in(&SignIn::ConfirmRecovery { groups: recovery_groups(&recovery, &s.confirm) })
-        .unwrap();
     let a = phone.status().account.unwrap();
     assert_eq!(a.username, "ann");
     assert!(a.reminder, "one device and the recovery key: reminded");
+    // a member is no admin: no members list, no invites
+    assert!(!a.admin);
+    assert!(phone.admin(&Admin::Members).is_err());
+    assert!(phone.admin(&Admin::Invite { email: "x@example.org".into() }).is_err());
+    // the owner makes ann an admin: proposed and approved at once
+    let members: Vec<serde_json::Value> = serde_json::from_value(laptop.admin(&Admin::Members).unwrap()).unwrap();
+    let ann_key = members.iter().find(|m| m["name"] == "ann").unwrap()["key"].as_str().unwrap().to_string();
+    assert!(members.iter().any(|m| m["name"] == "david" && m["owner"] == true && m["me"] == true));
+    assert_eq!(laptop.admin(&Admin::MakeAdmin { key: ann_key }).unwrap()["admin"], true);
+    phone.fresh_state().unwrap();
+    assert!(phone.status().account.unwrap().admin);
     // the invite is spent
     assert!(stranger.sign_in(&SignIn::Hold { invite, name: "ann2".into() }).is_err());
     // ann's storage on a box of her own

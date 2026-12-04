@@ -1,0 +1,26 @@
+import { Kit, el, icon, prop } from "./dom.js";
+
+// variant: primary (default), secondary, quiet, danger; size: small, tiny;
+// full: as wide as its place
+class Button extends Kit {
+  build() {
+    if (this._label === undefined && !this.hasAttribute("label")) this._label = this.textContent.trim();
+    for (const c of ["secondary", "quiet", "danger", "small", "tiny"]) this.classList.remove(c);
+    const v = this.opt("variant", "primary");
+    if (v !== "primary") this.classList.add(v);
+    if (this.opt("size")) this.classList.add(this.opt("size"));
+    this.classList.toggle("full", this.opt("full", false) !== false && this.opt("full") !== "false");
+    const b = el("button", { type: this.opt("type", "button"), disabled: Boolean(this._disabled) });
+    const i = this.opt("icon");
+    if (i) b.append(icon(i));
+    b.append(el("span", { text: this.opt("label", "") }));
+    this.textContent = "";
+    this.append(b);
+    this.button = b;
+  }
+  get disabled() { return Boolean(this._disabled); }
+  set disabled(v) { this._disabled = v; if (this.button) this.button.disabled = Boolean(v); }
+  focus() { this.button?.focus(); }
+}
+prop(Button, "label", "variant", "icon", "full", "type", "size");
+customElements.define("c-button", Button);

@@ -1,0 +1,259 @@
+// Settings: the account's ways in, the fleet's members for admins, and this
+// device. Each change that asks for more has a page of its own
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { invoke, take, status, go, refresh, toast, fail } from "../../app.js";
+
+let lastTab = "account";
+const needsPin = () => Boolean(status?.needsPin);
+const offers = (way) => Boolean(status?.signIn.includes(way));
+const kindIcon = { device: "laptop", passkey: "passkey", "security key": "key", password: "password" };
+
+function section(title, body, ...buttons) {
+  return el("section", { className: "sect" },
+    buttons.length ? el("div", { className: "sect-head" }, el("h2", { text: title }), el("div", { className: "buttons" }, ...buttons)) : el("h2", { text: title }),
+    body);
+}
+
+function rows(...children) {
+  return el("div", { className: "card rows" }, ...children);
+}
+
+function account() {
+  const a = status.account;
+  const ways = a.ways.map((w) => {
+    const row = el("c-row", {
+      icon: kindIcon[w.kind] ?? "laptop", title: w.kind === "password" ? "Password" : w.name,
+      badge: w.thisDevice ? "This device" : undefined,
+    });
+    if (w.kind === "password") {
+      row.update({ action: "Change" });
+      row.onaction = () => go("password");
+    } else if (!w.thisDevice) {
+      row.update({ action: "Remove", danger: true, confirm: `${w.name} will stop opening your account.`, askPin: needsPin() });
+      row.onaction = async () => {
+        try {
+          await invoke("manage", { action: { do: "revoke", key: w.key, pin: status.needsPin ? take("again") : null } });
+          toast(`${w.name} removed`);
+          await refresh();
+          go("settings", { tab: "account" });
+        } catch (e) { fail(e); }
+      };
+    }
+    return row;
+  });
+  if (!a.ways.some((w) => w.kind === "password")) {
+    const row = el("c-row", { icon: "password", title: "Password", action: "Set" });
+    row.onaction = () => go("password");
+    ways.push(row);
+  }
+  return el("div", { className: "tab" },
+    el("div", { className: "me-line" },
+      el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
+      el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
+    section("Devices", rows(...ways),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", onclick: () => go("addDevice") }),
+      offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
+      offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
+    section("Recovery key", rows(el("c-row", { icon: "recovery", title: "Recovery key" }))));
+}
+
+// for admins: invites by email, and the fleet's members
+function admin() {
+  const members = rows(el("div", { className: "empty", text: "Loading…" }));
+  const problem = el("c-notice", { tone: "warn", hidden: true, className: "problem" });
+  const email = el("c-field", { id: "invite-email", label: "Invite someone by email", placeholder: "name@example.com", autocomplete: "email" });
+  const send = el("c-button", { label: "Send invite", type: "submit" });
+  const f = el("form", { className: "invite-form", noValidate: true }, email, send);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    problem.hidden = true;
+    send.disabled = true;
+    try {
+      await invoke("admin", { action: { do: "invite", email: email.value.trim() } });
+      toast(`Invite sent to ${email.value.trim()}`);
+      email.value = "";
+    } catch (err) { problem.text = String(err); problem.hidden = false; }
+    finally { send.disabled = false; }
+  });
+  const draw = async () => {
+    let list;
+    try { list = await invoke("admin", { action: { do: "members" } }); }
+    catch (e) { members.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    list.sort((a, b) => Number(b.owner) - Number(a.owner) || Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name));
+    members.replaceChildren(...list.map((m) => {
+      const row = el("c-row", {
+        icon: "person", title: m.name,
+        badge: m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
+        badgeTone: m.owner ? "green" : m.admin ? "blue" : "amber",
+      });
+      if (!m.admin && !m.proposed) {
+        row.update({ action2: "Make admin" });
+        row.onaction2 = async () => {
+          try {
+            const r = await invoke("admin", { action: { do: "makeAdmin", key: m.key } });
+            toast(r.admin ? `${m.name} is an admin` : `${m.name} proposed; the owner approves`);
+            await draw();
+          } catch (e) { fail(e); }
+        };
+      }
+      return row;
+    }));
+  };
+  draw();
+  return el("div", { className: "tab" },
+    section("Invites", el("div", { className: "card" }, f, problem)),
+    section("Members", members));
+}
+
+async function setting(name, value) {
+  try { await invoke("set_setting", { name, value }); }
+  catch (e) { fail(e); }
+  await refresh();
+}
+
+function device() {
+  const s = status.settings;
+  const toggle = (label, on, name) => {
+    const t = el("c-toggle", { label, checked: on });
+    t.addEventListener("change", (e) => setting(name, e.detail));
+    return t;
+  };
+  const minutes = [5, 15, 30, 60, 240, 1440];
+  if (!minutes.includes(s.idleMinutes)) minutes.push(s.idleMinutes);
+  const words = (m) => (m % 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
+  const idle = el("select", { className: "lock-after", ariaLabel: "Lock after", onchange: () => setting("idleMinutes", Number(idle.value)) },
+    ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
+  idle.value = String(s.idleMinutes);
+  return el("div", { className: "tab" },
+    section("Running", rows(
+      el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
+      el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
+    section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }))),
+    section("About", rows(
+      el("c-row", { icon: "info", title: `Commonty ${status.version}`,
+        badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
+      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }))));
+}
+
+export const settings = {
+  frame: "app",
+  service: "Settings",
+  render(p) {
+    const tabs = [{ key: "account", label: "Account" }];
+    if (status.account?.admin) tabs.push({ key: "admin", label: "Admin" });
+    tabs.push({ key: "device", label: "This device" });
+    let tab = p.tab ?? lastTab;
+    if (!tabs.some((t) => t.key === tab) || (tab === "account" && !status.account)) tab = status.account ? "account" : "device";
+    lastTab = tab;
+    const bar = el("c-tabs", { tabs: status.account ? tabs : tabs.filter((t) => t.key === "device"), active: tab });
+    bar.addEventListener("change", (e) => go("settings", { tab: e.detail }));
+    const body = { account, admin, device }[tab]();
+    return el("div", { className: "settings" }, bar, body);
+  },
+};
+
+// a change on a page of its own: back to Settings, a card
+function flow(title, wide, ...children) {
+  return el("div", { className: `flow${wide ? " wide" : ""}` },
+    el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("settings", { tab: "account" }) }, icon("back"), "Settings")),
+    el("div", { className: "card-in" }, el("h1", { text: title }), ...children));
+}
+
+// a form whose submit runs `fn` with its button busy and errors shown in it
+function form(fn, ...children) {
+  const problem = el("c-notice", { tone: "warn", hidden: true });
+  const f = el("form", { noValidate: true }, ...children, problem);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    problem.hidden = true;
+    const buttons = [...f.querySelectorAll("c-button")];
+    for (const b of buttons) b.disabled = true;
+    try { await fn(); }
+    catch (err) { problem.tone = "warn"; problem.text = String(err); problem.hidden = false; }
+    finally { for (const b of buttons) b.disabled = false; }
+  });
+  return f;
+}
+
+const again = () => (needsPin() ? el("c-pin", { id: "again", label: "Device PIN" }) : null);
+const back = () => { go("settings", { tab: "account" }); return true; };
+
+// the approving side: the new device's code, typed here
+export const addDevice = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const done = el("div", { hidden: true });
+    const f = form(async () => {
+      const s = await invoke("manage", { action: { do: "approve", code: $code().value.trim() } });
+      $code().value = "";
+      await refresh();
+      done.replaceChildren(el("c-notice", { tone: "ok", text: `Approved. Both screens show ${s.fingerprint}` }));
+      done.hidden = false;
+    },
+    el("c-field", { id: "approve-code", label: "The code on the new device", mono: true, autofocus: true }),
+    el("c-button", { label: "Approve", type: "submit", full: true }));
+    return flow("Add a device", true, f, done);
+  },
+  back,
+};
+
+const $code = () => document.getElementById("approve-code");
+
+export const addPasskey = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    return flow("Add a passkey", false, form(async () => {
+      await invoke("manage", { action: { do: "addPasskey", pin: status.needsPin ? take("again") : null } });
+      toast("Passkey added");
+      await refresh();
+      go("settings", { tab: "account" });
+    },
+    again(),
+    el("c-button", { label: "Continue", type: "submit", full: true }),
+    el("p", { className: "hint", text: "Your phone or computer will ask for its fingerprint, face or PIN." })));
+  },
+  back,
+};
+
+export const addKey = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    return flow("Add a security key", false, el("c-notice", { tone: "wait", text: "Plug in your key and touch it when it blinks." }), form(async () => {
+      await invoke("manage", { action: { do: "addSecurityKey", keyPin: take("manage-key-pin") || null, pin: status.needsPin ? take("again") : null } });
+      toast("Security key added");
+      await refresh();
+      go("settings", { tab: "account" });
+    },
+    el("c-field", { id: "manage-key-pin", label: "Key PIN", type: "password", autofocus: true }),
+    again(),
+    el("c-button", { label: "Add key", type: "submit", full: true })));
+  },
+  back,
+};
+
+export const password = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const has = status.account?.ways.some((w) => w.kind === "password");
+    return flow(has ? "Change password" : "Set a password", false, form(async () => {
+      await invoke("manage", { action: { do: "setPassword", password: take("new-password"), pin: status.needsPin ? take("again") : null } });
+      toast("Password saved");
+      await refresh();
+      go("settings", { tab: "account" });
+    },
+    el("c-field", { id: "new-password", label: "New password", type: "password", autocomplete: "new-password", autofocus: true }),
+    again(),
+    el("c-button", { label: "Save password", type: "submit", full: true })));
+  },
+  back,
+};

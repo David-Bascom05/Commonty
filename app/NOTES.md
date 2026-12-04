@@ -109,8 +109,7 @@ Not done: showing a box that is away.
 
 ## Signing in
 
-- The window's `sign_in` takes the steps (hold, create, confirm the recovery
-  key, join, poll, recovery key, security key, passkey, password) and returns
+- The window's `sign_in` takes the steps (hold, create, join, poll, recovery key, security key, passkey, password) and returns
   what to show (`commands::Step`); `manage` approves a new device, revokes a
   device or way, adds a security key or passkey, sets the password. Revokes
   and changes to the ways in ask again: the key store's own check runs again
@@ -118,9 +117,15 @@ Not done: showing a box that is away.
   first invite's code (`commonty account first-invite`) like anyone.
 - The page reads every secret field (PINs, the password, the recovery key)
   through `take()`, which empties it as it reads, straight into the call
-  (checked by `core/tests/config.rs`). The recovery key is the one secret
-  sent to the window, once, to be written down; then two groups of it are
-  typed back.
+  (checked by `core/tests/config.rs`, over every script of the page). The
+  recovery key is the one secret sent to the window, once, to be written
+  down; nothing is typed back.
+- `admin` (admins only, checked against the users log): the members as the
+  log lists them, an invite by email (the users service mails the code),
+  and making an admin (proposed; the owner's proposal is approved at once).
+  Not built: removing a member, making an admin a member again, cancelling
+  an invite, a list of open invites (the log keeps invite keys, not
+  addresses).
 - The users service's address and the fleet's key are fleet.json's
   `usersUrl` and `usersOwner`, built in; a build without `usersOwner` cannot
   sign in. The account this device belongs to is `account.json` in the app's
@@ -177,9 +182,14 @@ Not done: showing a box that is away.
   message that is really a PNG, JPEG, GIF or WebP (handed over as a data
   URI; the content policy gained `img-src 'self' data:` for it, nothing
   remote). Link targets are replaced in the frame by placeholders with the
-  real target as the title; the window lists them and asks `openLink` by
-  index, so the app opens only a link the message holds, and only http or
-  https. HTML with more than 20,000 tags, more than 1,000 MIME parts or a
+  real target as the title. A click there is a navigation of the frame to
+  its placeholder: the app refuses it and tells the page the link's place
+  (`lib.rs`, `mail_link_click`); the page asks "Open <host>?" and then
+  `openLink` by index, so the app opens only a link the message holds, and
+  only http or https. WebKit (Linux, Mac) asks the app about the frame's
+  navigations; WebView2 does not, so on Windows a link in HTML mail does
+  nothing. Text mail's links are found by one rule on both sides
+  (`message::text_links`, the page's `linked()`) and asked for the same way. HTML with more than 20,000 tags, more than 1,000 MIME parts or a
   cleaned document over 4 MB is shown as text: the HTML parser's work
   grows with the square of the nesting.
 - The page's one frame (`mail-html`) is `sandbox=""`, and its document
@@ -235,3 +245,14 @@ The window's commands, none of which carries a key:
 Each answers an error string when locked or when the storage Worker is not
 known (no box reached through the relay). Adding a box is the storage
 command's for now (`commonty-storage mine add <box> <name>`).
+
+## The page
+
+Plain HTML, CSS and JavaScript modules, no build step: `index.html` (the
+shell and the one mail frame), `app.js` (screens and calls), `kit/` (the
+palette as CSS variables and one custom element per component),
+`screens/`, and `fonts/` (Public Sans and IBM Plex Mono, OFL). `--walk`
+(`tauri/src/walk.rs`, run by the app check under Xvfb) clicks through the
+main screens at desktop and phone size with the commands answered from a
+made-up account, and fails on any page error, console error or warning,
+or content policy refusal.

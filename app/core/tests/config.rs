@@ -32,16 +32,50 @@ fn the_apps_configuration_holds() {
     assert_eq!(audit(&conf, &caps, &fleet), Vec::<String>::new());
 }
 
-// the page's one frame, for mail, is sandboxed with nothing allowed and the
-// page's code never loosens it
+// every script of the page, by its path under app/web
+fn scripts() -> Vec<(String, String)> {
+    fn walk(dir: &PathBuf, base: &PathBuf, out: &mut Vec<(String, String)>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir).expect("app/web").flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                walk(&p, base, out);
+            } else if p.extension().is_some_and(|e| e == "js") {
+                let name = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+                out.push((name, fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))));
+            }
+        }
+    }
+    let web = place("COMMONTY_APP_WEB", "../web");
+    let mut out = Vec::new();
+    walk(&web, &web, &mut out);
+    assert!(out.iter().any(|(n, _)| n == "app.js"), "app.js is among the scripts");
+    out
+}
+
+fn all_scripts() -> String {
+    scripts().into_iter().map(|(_, t)| t + "\n").collect()
+}
+
+// the page's one frame, for mail, is sandboxed with nothing allowed and none
+// of the page's code loosens it; the page is one document, index.html
 #[test]
 fn the_mail_frame_holds() {
     let web = place("COMMONTY_APP_WEB", "../web");
-    let read = |f: &str| fs::read_to_string(web.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
-    assert_eq!(
-        commonty_app_core::audit::audit_page(&read("index.html"), &read("app.js")),
-        Vec::<String>::new()
-    );
+    let html = fs::read_to_string(web.join("index.html")).expect("index.html");
+    assert_eq!(commonty_app_core::audit::audit_page(&html, &all_scripts()), Vec::<String>::new());
+    fn pages(dir: &PathBuf, out: &mut Vec<PathBuf>) {
+        for p in fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                pages(&p, out);
+            } else if p.extension().is_some_and(|e| e == "html" || e == "htm") {
+                out.push(p);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    pages(&web, &mut found);
+    assert_eq!(found, vec![web.join("index.html")], "index.html is the only page");
 }
 
 // the isolation frame passes exactly the window's commands
@@ -62,44 +96,23 @@ fn the_isolation_hook_passes_the_commands_only() {
     assert_eq!(names, commonty_app_core::commands::COMMANDS);
 }
 
-// the PIN is read from its field only into the unlock call, and the field
-// is emptied before the call is awaited: no page variable keeps it
-#[test]
-fn the_page_keeps_no_pin() {
-    let page = place("COMMONTY_APP_WEB", "../web").join("app.js");
-    let text = fs::read_to_string(&page).unwrap_or_else(|e| panic!("{}: {e}", page.display()));
-    let reads: Vec<&str> = text
-        .lines()
-        .filter(|l| l.contains("$(\"pin\").value"))
-        .map(str::trim)
-        .collect();
-    assert_eq!(
-        reads,
-        vec![
-            "const call = invoke(\"unlock\", { pin: status.needsPin ? $(\"pin\").value : null });",
-            "$(\"pin\").value = \"\";",
-        ]
-    );
-    let call = text.find("const call = invoke(\"unlock\"").unwrap();
-    let clear = text.find("$(\"pin\").value = \"\";").unwrap();
-    let wait = text.find("await call;").unwrap();
-    assert!(call < clear && clear < wait);
-    assert!(!text.contains("getElementById(\"pin\")"));
-}
-
-// every other secret field (a PIN asked again, a password, the recovery key,
-// a security key's PIN) is read only through take(), which empties it as it
-// reads, straight into the call it is for
+// every secret field (the device PIN to unlock or asked again, a password,
+// the recovery key, a security key's PIN) is read only through take(), which
+// empties it as it reads, straight into the call it is for; no script of the
+// page reads one any other way
 #[test]
 fn secret_fields_are_only_taken() {
-    let page = place("COMMONTY_APP_WEB", "../web").join("app.js");
-    let text = fs::read_to_string(&page).unwrap_or_else(|e| panic!("{}: {e}", page.display()));
-    assert!(text.contains("function take(id) { const v = $(id).value; $(id).value = \"\"; return v; }"));
+    let all = scripts();
+    let app = &all.iter().find(|(n, _)| n == "app.js").unwrap().1;
+    assert!(app.contains("export function take(id) { const v = $(id).value; $(id).value = \"\"; return v; }"));
+    let text = all_scripts();
+    assert_eq!(text.matches("function take(").count(), 1, "one take()");
     for id in [
-        "create-pin", "signin-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
+        "pin", "create-pin", "signin-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
     ] {
         assert!(!text.contains(&format!("$(\"{id}\").value")), "{id} read directly");
         assert!(!text.contains(&format!("getElementById(\"{id}\")")), "{id} read directly");
+        assert!(!text.contains(&format!("querySelector(\"#{id}\")")), "{id} read directly");
         assert!(text.contains(&format!("take(\"{id}\")")), "{id} never taken");
     }
     // a taken value goes into an object literal of a call, never into a name
@@ -107,4 +120,6 @@ fn secret_fields_are_only_taken() {
         assert!(!line.trim_start().starts_with("const ") || line.contains("invoke("), "{line}");
         assert!(!line.contains("let "), "{line}");
     }
+    // the unlock call takes the PIN in the call itself
+    assert!(text.contains("invoke(\"unlock\", { pin: status.needsPin ? take(\"pin\") : null })"));
 }

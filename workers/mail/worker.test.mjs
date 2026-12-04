@@ -538,6 +538,12 @@ test('notices: invites, new devices and address changes only, to addresses Cloud
   assert.equal(sent[1].subject, 'A new device signed in to your Commonty account');
   assert.match(sent[1].text, /account ann: Pixel 9, at \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.ok(sent.every((m) => m.from === 'notices@commonty.org' && m.to === email));
+  // the same in the app's look: the code on its own, every value escaped
+  assert.match(sent[0].html, /<h1[^>]*>ann invited you to Commonty<\/h1>/);
+  assert.match(sent[0].html, />abc<\/div>/);
+  assert.match(sent[0].html, /href="https:\/\/commonty\.org\/join#abc"/);
+  assert.match(sent[1].html, /<b>Pixel 9<\/b> was added to <b>ann<\/b>/);
+  assert.ok(sent.every((m) => typeof m.html === 'string' && !m.html.includes('<script')));
 });
 
 const U = { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' };

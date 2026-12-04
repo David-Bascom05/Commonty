@@ -1,73 +1,35 @@
-:root {
-  --ink: #1d2a26;
-  --paper: #f6f3ea;
-  --line: #d8d2c2;
-  --accent: #204038;
-  --error: #9b2c1f;
-  font: 15px/1.45 system-ui, sans-serif;
-  color: var(--ink);
-  background: var(--paper);
-}
+/* The shell: the frames screens sit in, the banner and the toast */
 
-body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
-
-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0.6rem 1.5rem; border-bottom: 1px solid var(--line);
-}
-h1 { font-size: 1.1rem; margin: 0; letter-spacing: 0.02em; }
-h2 { font-size: 1rem; margin: 0 0 0.75rem; }
-
-main { flex: 1; display: flex; flex-direction: column; gap: 1.5rem; padding: 1.5rem; }
-section { width: 100%; box-sizing: border-box; }
-
-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
-form label { flex-basis: 100%; }
-input { font: inherit; padding: 0.4rem 0.55rem; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
-#code { min-width: 18rem; }
-button {
-  font: inherit; padding: 0.4rem 0.9rem; border: 1px solid var(--accent);
-  border-radius: 4px; background: var(--accent); color: var(--paper); cursor: pointer;
-}
-#lock, #ways button, #way-list button { background: transparent; color: var(--accent); }
-#way-list { list-style: none; margin: 0 0 1rem; padding: 0; }
-#way-list li { display: flex; gap: 1rem; align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--line); }
-#way-list .kind { color: #6b6b5e; min-width: 7rem; }
-#recovery-key, #join-code { font-size: 1.15rem; letter-spacing: 0.04em; user-select: all; }
-#qr { image-rendering: pixelated; background: #fff; }
-.warn { color: var(--error); }
-
-.split { display: grid; grid-template-columns: minmax(14rem, 1fr) 2fr; gap: 1.5rem; min-height: 50vh; }
-.pane { border: 1px solid var(--line); border-radius: 6px; padding: 1rem; overflow: auto; }
-#things { list-style: none; margin: 0; padding: 0; }
-#things li { padding: 0.35rem 0.4rem; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; gap: 1rem; }
-#things li:hover, #things li.on { background: #e9e4d6; }
-#things .size { color: #6b6b5e; }
-pre { white-space: pre-wrap; word-break: break-word; margin: 0; }
-
-#settings label { display: block; margin: 0.3rem 0; }
-#idle { width: 4.5rem; }
-.quiet { color: #6b6b5e; }
-.error { color: var(--error); min-height: 1.2em; }
-
-@media (max-width: 640px) { .split { grid-template-columns: 1fr; } }
+body { display: flex; flex-direction: column; min-height: 100vh; }
+body.frame-app { height: 100vh; overflow: hidden; }
+#view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body.frame-app #view { overflow: auto; }
+#frames { display: none; }
 
 /* Tauri's isolation frame: its own style element is refused by the content policy */
 #__tauri_isolation__ { display: none !important; }
 
-.bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
-.bar h2 { margin: 0 1rem 0 0; }
-#mail-list { list-style: none; margin: 0; padding: 0; }
-#mail-list li { padding: 0.4rem; border-radius: 4px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; }
-#mail-list li:hover, #mail-list li.on { background: #e9e4d6; }
-#mail-list li.unread .subject { font-weight: 600; }
-#mail-list .who { color: #3b4a45; }
-.badge { font-size: 0.8rem; padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 3px; color: #3b4a45; }
-.badge.e2e { border-color: var(--accent); color: var(--accent); }
-.badge.unverified { border-color: var(--error); color: var(--error); }
-button:disabled { opacity: 0.45; cursor: not-allowed; }
-textarea { font: inherit; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; padding: 0.4rem; }
-#mail-html { width: 100%; height: 60vh; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
-#mail-links, #mail-files, #mail-attached { list-style: none; margin: 0.75rem 0 0; padding: 0; }
-#mail-links li, #mail-files li, #mail-attached li { display: flex; gap: 0.75rem; align-items: center; padding: 0.2rem 0; }
-button.link { background: transparent; color: var(--accent); border: none; padding: 0; text-align: left; word-break: break-all; text-decoration: underline; }
+.banner { height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 14px; background: var(--ok-bg); color: var(--ok-ink); font-size: 14px; font-weight: 600; }
+.banner c-button > button { height: 30px; padding: 0 12px; }
+
+#toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 12px; max-width: min(640px, calc(100vw - 32px)); padding: 12px 18px; border-radius: var(--r-md); background: var(--navy); color: #fff; font: 500 15px var(--sans); box-shadow: 0 12px 32px rgba(5, 15, 30, .3); }
+#toast .icon { color: #7CCBA2; }
+#toast.error { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #E9C2B4; }
+#toast.error .icon { color: var(--warn-ink); }
+
+/* a white card on the ground, as lists and forms sit in */
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.sect { display: flex; flex-direction: column; gap: 10px; }
+.sect > h2, .sect-head h2 { font-size: 17px; font-weight: 700; }
+.sect-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sect-head .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.empty { padding: 28px 20px; color: var(--ink-3); font-size: 15px; text-align: center; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; font: 600 14px var(--sans); color: var(--green); background: none; border: 0; padding: 0; cursor: pointer; align-self: flex-start; }
+.back-link .icon { width: 16px; height: 16px; }
+.avatar { flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--green); color: #fff; font-weight: 700; }
+
+@media print {
+  body * { visibility: hidden; }
+  .print-this, .print-this * { visibility: visible; }
+  .print-this { position: absolute; left: 0; top: 0; width: 100%; }
+}

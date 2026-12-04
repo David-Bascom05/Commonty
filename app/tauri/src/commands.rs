@@ -1,7 +1,7 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
 use crate::device::Device;
-use commonty_app_core::commands::{BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
+use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::State;
@@ -128,4 +128,11 @@ pub fn remove_box(device: State<'_, Device>, id: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> {
     device.storage_usage()
+}
+
+/// What an admin does for the fleet: members, invites, new admins
+#[tauri::command(async)]
+pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.admin(&action)
 }

@@ -22,6 +22,7 @@ pub const COMMANDS: &[&str] = &[
     "rename_box",
     "remove_box",
     "storage_usage",
+    "admin",
 ];
 
 /// The permission that lets the window call a command
@@ -49,8 +50,12 @@ pub struct Status {
     pub holding: Option<Holding>,
     /// this device asked to join and waits for a device already in
     pub joining: Option<Joining>,
-    /// the recovery key was shown and is not confirmed yet
-    pub confirm_recovery: Vec<usize>,
+    /// the account's username, also while locked (the lock screen shows it)
+    pub username: Option<String>,
+    /// the members' mail domain (fleet.json `sshDomain`)
+    pub mail_domain: String,
+    /// an update installed and waiting for a restart, which comes once locked
+    pub update_ready: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -60,6 +65,8 @@ pub struct AccountView {
     pub ways: Vec<WayView>,
     /// down to one way in besides the recovery key: add a second device or a security key
     pub reminder: bool,
+    /// an admin of the fleet: invites and makes admins
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -92,10 +99,8 @@ pub struct Joining {
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
-    /// the recovery key, this once: written down, then confirmed
+    /// the recovery key, this once, to be written down
     pub recovery: Option<String>,
-    /// which groups of it to type back (counting from 1)
-    pub confirm: Vec<usize>,
     pub holding: Option<Holding>,
     pub joining: Option<Joining>,
     /// signed in: the device is set up and unlocked
@@ -171,8 +176,6 @@ pub enum SignIn {
     Hold { invite: String, name: String },
     /// sign-up, then: this device and a recovery key become the ways in
     Create { pin: Option<Zeroizing<String>> },
-    /// the groups of the recovery key asked for, typed back
-    ConfirmRecovery { groups: Vec<String> },
     /// a new device of an account: a code (and QR code) for a device already in
     Join { name: String, pin: Option<Zeroizing<String>> },
     /// whether the device already in approved it yet
@@ -301,6 +304,31 @@ pub struct MailMessage {
     pub no_reply: Option<String>,
 }
 
+/// What an admin does for the fleet (docs/design/accounts.md, Who joins).
+/// The window gets the members as the checked users log lists them
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Admin {
+    Members,
+    /// an invite signed by this admin; the users service mails its code
+    Invite { email: String },
+    /// proposed by an admin; the fleet's owner's proposal is approved at once
+    MakeAdmin { key: String },
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    /// the account's key, hex: what `MakeAdmin` names it by
+    pub key: String,
+    pub name: String,
+    pub admin: bool,
+    pub owner: bool,
+    /// proposed as an admin, waiting for the owner
+    pub proposed: bool,
+    pub me: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Alias {
     pub name: String,
@@ -314,7 +342,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 14);
+        assert_eq!(COMMANDS.len(), 15);
     }
 
     #[test]
@@ -347,5 +375,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach);
         let o: Mail = serde_json::from_str(r#"{"do":"openLink","id":"x","index":0}"#).unwrap();
         assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
+        let i: Admin = serde_json::from_str(r#"{"do":"invite","email":"a@b.c"}"#).unwrap();
+        assert_eq!(i, Admin::Invite { email: "a@b.c".into() });
+        assert!(serde_json::from_str::<Admin>(r#"{"do":"remove","key":"ab"}"#).is_err());
+        assert!(serde_json::from_str::<SignIn>(r#"{"way":"confirmRecovery","groups":[]}"#).is_err());
     }
 }

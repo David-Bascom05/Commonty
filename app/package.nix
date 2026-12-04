@@ -153,6 +153,24 @@ if runTests then
       '';
     }
     {
+      # the page walked through its main screens in the real window engine, at
+      # desktop size and phone width: each shows what it should, and nothing
+      # goes wrong in the page (tauri/src/walk.rs)
+      name = "walk";
+      path = pkgs.runCommand "commonty-app-walk" { nativeBuildInputs = [ xvfb-run dbus ]; } ''
+        export HOME=$(mktemp -d)
+        export XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config XDG_CACHE_HOME=$HOME/cache
+        export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+        export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+        export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
+        timeout 400 xvfb-run -a -s "-screen 0 1400x900x24" \
+          dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
+          ${app}/bin/commonty-app --walk > $out
+        cat $out
+      '';
+    }
+    {
       name = "audit";
       path = pkgs.runCommand "commonty-app-audit" { } ''
         ${app}/bin/commonty-app --audit > $out

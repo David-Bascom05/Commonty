@@ -16,6 +16,14 @@ use tauri_plugin_updater::UpdaterExt;
 const NO_KEY: &str = "NO-RELEASE-KEY-YET";
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
+/// the version installed and waiting for the restart that comes once locked
+static READY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// for the window's status: an update is in, and the app restarts into it once locked
+pub fn ready() -> Option<String> {
+    READY.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config> {
     tauri_plugin_updater::Builder::new().build()
 }
@@ -133,6 +141,7 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|e| format!("{listed}: {e}"))?;
+    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
     // restart into it once nothing is open
     while app.state::<Device>().status().unlocked {
         tokio_sleep(Duration::from_secs(60)).await;

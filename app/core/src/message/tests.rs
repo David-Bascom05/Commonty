@@ -299,3 +299,11 @@ fn most_matches_the_sealed_format() {
     assert_eq!(MOST as u64, commonty_mail_core::stream::MOST);
 }
 
+
+#[test]
+fn text_mail_links_in_order() {
+    let text = "See https://a.example/x. Or (http://b.example/y?q=1), not ftp://c, \"https://d.example/'z'\" and http:// alone.";
+    assert_eq!(text_links(text), vec!["https://a.example/x", "http://b.example/y?q=1", "https://d.example/"]);
+    let s = show(b"Subject: x\r\nContent-Type: text/plain\r\n\r\nGo to https://e.example/p now");
+    assert_eq!(s.links, vec!["https://e.example/p"]);
+}

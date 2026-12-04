@@ -16,6 +16,7 @@ const allowed = new Set([
   "rename_box",
   "remove_box",
   "storage_usage",
+  "admin",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

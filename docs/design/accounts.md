@@ -76,9 +76,8 @@ about them. Git (git.md) and storage (storage.md) build on it.
   invite for 30 minutes (one name per invite; picking another drops the old
   hold), never written into the log until sign-up completes, and nobody else
   can take it meanwhile. Then the ways in.
-- At sign-up one device is enough: the recovery key, shown once and typed
-  back in part, counts as the second way in, and the account reminds its
-  owner until a second device or a security key is added.
+- At sign-up one device is enough: the recovery key, shown once, counts as
+  the second way in, and the account reminds its owner until a second device or a security key is added.
 
 - Two ways in from the start, on different devices: each unlocks the account
   on its own, and the account warns while it is down to one. A way in is an
@@ -295,9 +294,10 @@ Built:
   box), and shows what the account stores against its limit
   (app/NOTES.md, Hardware).
 - `commonty account first-invite` and `list`. Later invites come from admins'
-  devices (`Users::invite`); the app has no page for them yet.
+  devices (`Users::invite`), from the app's Settings, Admin (with the
+  members list and making admins).
 - Signing in, in the app: sign-up with an invite and a held name, the
-  recovery key shown once and confirmed, a new device approved with a QR or
+  recovery key shown once, a new device approved with a QR or
   typed code, security keys (CTAP2 hmac-secret over USB on Linux and Mac,
   webauthn.dll on Windows) and passkeys (Windows, Android) that unlock with
   the person verified, a password, the recovery key, the reminder, revoking

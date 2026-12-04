@@ -604,6 +604,30 @@ export async function confirmed(env, email) {
   return false;
 }
 
+// A notice as HTML, in the app's look (the design's EmailInvite and
+// EmailSignin): inline styles only, as mail readers want. Paragraphs are
+// lists of text and { b: text }; every value is escaped
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const SANS = "'Public Sans',Helvetica,Arial,sans-serif";
+
+export function noticePage(title, paragraphs, code = '', button = null) {
+  const p = (parts) => `<p style="margin:0 0 18px;font-size:16px;line-height:1.6">${parts.map((x) => (typeof x === 'string' ? escapeHtml(x) : `<b>${escapeHtml(x.b)}</b>`)).join('')}</p>`;
+  const box = code
+    ? `<div style="margin:0 0 18px;padding:16px;border-radius:10px;background:#F4F6F9;border:1px solid #D5D9D3;font-family:'IBM Plex Mono',Menlo,Consolas,monospace;font-size:20px;font-weight:600;color:#16304F;text-align:center;letter-spacing:.04em">${escapeHtml(code)}</div>`
+    : '';
+  const go = button
+    ? `<a href="${escapeHtml(button[1])}" style="display:block;padding:14px 16px;border-radius:10px;background:#1D5C42;border:1px solid #1D5C42;color:#FFFFFF;font:600 15px ${SANS};text-decoration:none;text-align:center">${escapeHtml(button[0])}</a>`
+    : '';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title></head>`
+    + `<body style="margin:0;padding:0;background:#EEF1F5"><div style="background:#EEF1F5;padding:40px 16px;font-family:${SANS};color:#1A1F1C">`
+    + '<div style="max-width:560px;margin:0 auto">'
+    + '<div style="margin:0 0 20px;font-size:18px;font-weight:700;color:#16304F">Commonty</div>'
+    + '<div style="background:#FFFFFF;border:1px solid #D5D9D3;border-radius:14px;padding:32px">'
+    + `<h1 style="margin:0 0 18px;font-size:24px;font-weight:700;line-height:1.3">${escapeHtml(title)}</h1>`
+    + paragraphs.map(p).join('') + box + go
+    + '</div><div style="margin-top:20px;padding:0 4px;font-size:13px;color:#3B433E">commonty.org</div></div></div></body></html>';
+}
+
 export async function sendNotice(env, msg) {
   const to = msg.email;
   if (typeof to !== 'string' || to.length > 254 || !EMAIL.test(to)) return text(400, 'not an email address');
@@ -616,33 +640,45 @@ export async function sendNotice(env, msg) {
   if (msg.op === 'status') return json({ confirmed: await confirmed(env, to) });
   let subject;
   let lines;
+  let page;
+  const at = (when) => new Date(when * 1000).toISOString().replace('T', ' ').slice(0, 16);
   if (msg.op === 'invite') {
     const origin = String(env.LINK_ORIGIN ?? '');
     if (!oneLine(msg.by, 39) || !oneLine(msg.link, 500) || !origin || !msg.link.startsWith(`${origin}/`)) return text(400, 'invite: by and link');
     subject = 'You are invited to Commonty';
     lines = [`${msg.by} invited you to Commonty.`, '', `To join, open this link on the device you will use: ${msg.link}`, '', 'If you did not expect this, you can ignore it.'];
+    const code = msg.link.includes('#') ? msg.link.slice(msg.link.indexOf('#') + 1) : '';
+    page = noticePage(`${msg.by} invited you to Commonty`, [['Use this code in the Commonty app to join.']], code, ['Join', msg.link]);
   } else if (msg.op === 'device') {
     if (!oneLine(msg.username, 39) || !oneLine(msg.device, 80) || !Number.isSafeInteger(msg.when)) return text(400, 'device: username, device and when');
     subject = 'A new device signed in to your Commonty account';
     lines = [
-      `A new device was added to the account ${msg.username}: ${msg.device}, at ${new Date(msg.when * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC.`,
+      `A new device was added to the account ${msg.username}: ${msg.device}, at ${at(msg.when)} UTC.`,
       '',
       'If it was not you, open Commonty on one of your devices and remove it.',
     ];
+    page = noticePage('A new device can open your account', [
+      [{ b: msg.device }, ' was added to ', { b: msg.username }, ` at ${at(msg.when)} UTC.`],
+      ["If this wasn't you, open Commonty on a device you trust and remove it in Settings."],
+    ]);
   } else if (msg.op === 'address-changed') {
     // to the address it was changed from
     if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.when)) return text(400, 'address-changed: username and when');
     subject = 'The email address of your Commonty account was changed';
     lines = [
-      `The email address of the account ${msg.username} was changed from this one, at ${new Date(msg.when * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC.`,
+      `The email address of the account ${msg.username} was changed from this one, at ${at(msg.when)} UTC.`,
       '',
       'If it was not you, open Commonty on one of your devices: remove any device you do not know, and set the address back.',
     ];
+    page = noticePage('Your account\'s email address changed', [
+      ['The email address of ', { b: msg.username }, ` was changed from this one at ${at(msg.when)} UTC.`],
+      ["If this wasn't you, open Commonty on a device you trust: remove any device you do not know, and set the address back."],
+    ]);
   } else {
     return text(400, 'only invites, new devices and address changes are sent');
   }
   if (!(await confirmed(env, to))) return text(409, 'that address is not confirmed yet');
-  await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n` });
+  await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n`, html: page });
   return json({ sent: true });
 }
 

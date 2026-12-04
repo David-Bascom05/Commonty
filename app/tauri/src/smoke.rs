@@ -44,10 +44,13 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
         Err(e) => return vec![e],
     };
     let mut problems = commonty_app_core::audit::audit(&conf, &caps, &fleet);
-    // the pages built in: the mail frame sandboxed, nothing loosening it
-    problems.extend(commonty_app_core::audit::audit_page(
-        include_str!("../../web/index.html"),
-        include_str!("../../web/app.js"),
-    ));
+    // the pages built in: the mail frame sandboxed, nothing loosening it,
+    // in any of the page's scripts
+    let js: String = web::SCRIPTS.iter().map(|(_, text)| format!("{text}\n")).collect();
+    problems.extend(commonty_app_core::audit::audit_page(include_str!("../../web/index.html"), &js));
     problems
+}
+
+mod web {
+    include!(concat!(env!("OUT_DIR"), "/web_scripts.rs"));
 }

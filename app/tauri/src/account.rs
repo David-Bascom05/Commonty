@@ -16,7 +16,9 @@ use commonty_accounts_core::signin::{
 };
 use commonty_accounts_worker::service::{way_name, State};
 use commonty_accounts_worker::wire::way_bytes;
-use commonty_app_core::commands::{AccountView, Holding, Joining, Manage, SignIn, Step, WayView};
+use commonty_app_core::commands::{
+    AccountView, Admin, Holding, Joining, Manage, Member, SignIn, Step, WayView,
+};
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{
@@ -37,11 +39,6 @@ pub enum Pending {
         secret: Zeroizing<[u8; 16]>,
         name: String,
         until: u64,
-    },
-    /// the recovery key was shown; these groups are to be typed back
-    Recovery {
-        key: Zeroizing<String>,
-        groups: Vec<usize>,
     },
     Joining {
         name: String,
@@ -111,7 +108,7 @@ impl Device {
         w
     }
 
-    pub(crate) fn pending_view(&self) -> (Option<Holding>, Option<Joining>, Vec<usize>) {
+    pub(crate) fn pending_view(&self) -> (Option<Holding>, Option<Joining>) {
         match &*self.pending.lock().unwrap_or_else(|e| e.into_inner()) {
             Pending::Hold { name, until, .. } if *until > now() => (
                 Some(Holding {
@@ -119,9 +116,7 @@ impl Device {
                     until: *until,
                 }),
                 None,
-                vec![],
             ),
-            Pending::Recovery { groups, .. } => (None, None, groups.clone()),
             Pending::Joining { name, code } => (
                 None,
                 Some(Joining {
@@ -129,9 +124,8 @@ impl Device {
                     code: code.clone(),
                     qr: signin::qr(code),
                 }),
-                vec![],
             ),
-            _ => (None, None, vec![]),
+            _ => (None, None),
         }
     }
 
@@ -171,7 +165,59 @@ impl Device {
             username: st.username(&account).unwrap_or(b.username),
             ways,
             reminder: rules::reminder(&st.signin, &account),
+            admin: commonty_accounts_core::log::is_admin(&st.names, &account),
         })
+    }
+
+    /// What an admin does for the fleet: the members as the checked log
+    /// lists them, an invite mailed by the users service, a new admin
+    pub fn admin(&self, a: &Admin) -> Result<serde_json::Value, String> {
+        let b = self
+            .bound()
+            .filter(|b| !b.joining)
+            .ok_or("this device is not signed in to an account")?;
+        let account = b.key().ok_or("account.json is damaged")?;
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        if !commonty_accounts_core::log::is_admin(&st.names, &account) {
+            return Err("only admins do this".into());
+        }
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        match a {
+            Admin::Members => {
+                let members: Vec<Member> = st
+                    .names
+                    .accounts
+                    .iter()
+                    .map(|m| Member {
+                        key: hex::encode(m.key),
+                        name: String::from_utf8_lossy(m.name.bytes()).into_owned(),
+                        admin: m.admin,
+                        owner: m.key == st.names.owner,
+                        proposed: contains_key(&st.names.proposed, &m.key),
+                        me: m.key == account,
+                    })
+                    .collect();
+                Ok(serde_json::json!(members))
+            }
+            Admin::Invite { email } => {
+                let email = email.trim();
+                if email.is_empty() || email.len() > 254 || !email.contains('@') || email.chars().any(char::is_whitespace) {
+                    return Err("that is not an email address".into());
+                }
+                let secret = commonty_accounts::codes::new_secret()?;
+                let code = commonty_accounts::codes::invite_code(&secret);
+                let invitee = Speaker::public(&invite_key(&secret));
+                users.invite(&account, &Speak(me.as_ref()), &invitee, Some(email), Some(code.as_str()))?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::MakeAdmin { key } => {
+                let target = hex_key(key)?;
+                let now_admin = users.make_admin(&account, &Speak(me.as_ref()), &target)?;
+                let _ = self.fresh_state();
+                Ok(serde_json::json!({ "admin": now_admin }))
+            }
+        }
     }
 
     /// After an unlock: still one of the account's ways at the users
@@ -235,13 +281,12 @@ impl Device {
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
-        if self.set_up() && !matches!(way, SignIn::ConfirmRecovery { .. }) {
+        if self.set_up() {
             return Err("this device is already signed in".into());
         }
         match way {
             SignIn::Hold { invite, name } => self.hold(invite, name),
             SignIn::Create { pin } => self.create(pin),
-            SignIn::ConfirmRecovery { groups } => self.confirm(groups),
             SignIn::Join { name, pin } => self.join(name, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
@@ -324,34 +369,12 @@ impl Device {
                 joining: false,
             },
         )?;
-        let groups = signin::pick_groups(&recovery);
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Recovery {
-            key: recovery.clone(),
-            groups: groups.clone(),
-        };
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
         Ok(Step {
             recovery: Some(recovery.to_string()),
-            confirm: groups,
             done: true,
             ..Step::default()
         })
-    }
-
-    fn confirm(&self, typed: &[String]) -> Result<Step, String> {
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        match &*pending {
-            Pending::Recovery { key, groups } => {
-                if !signin::groups_match(key, groups, typed) {
-                    return Err("those are not the groups of the recovery key: look again".into());
-                }
-                *pending = Pending::None;
-                Ok(Step {
-                    done: true,
-                    ..Step::default()
-                })
-            }
-            _ => Err("there is no recovery key to confirm".into()),
-        }
     }
 
     // a new device of an account: its request in the mailbox, a code to show
@@ -422,7 +445,7 @@ impl Device {
                 })
             }
             Err(commonty_storage::Error::Refused(_)) => {
-                let (_, joining, _) = self.pending_view();
+                let (_, joining) = self.pending_view();
                 Ok(Step {
                     joining,
                     ..Step::default()

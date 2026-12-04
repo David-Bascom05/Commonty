@@ -62,6 +62,16 @@ impl Inner {
     }
 }
 
+#[cfg(desktop)]
+fn update_ready() -> Option<String> {
+    crate::updater::ready()
+}
+
+#[cfg(not(desktop))]
+fn update_ready() -> Option<String> {
+    None
+}
+
 impl Device {
     pub fn open(dir: &Path) -> Device {
         Device::with_store(dir, keystore::open(dir))
@@ -137,7 +147,7 @@ impl Device {
             inner.locked(why);
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
-        let (holding, joining, confirm_recovery) = self.pending_view();
+        let (holding, joining) = self.pending_view();
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -149,7 +159,9 @@ impl Device {
             account: if unlocked { self.account_view() } else { None },
             holding,
             joining,
-            confirm_recovery,
+            username: self.bound().filter(|b| !b.joining).map(|b| b.username),
+            mail_domain: self.cfg.domain.clone(),
+            update_ready: update_ready(),
         }
     }
 

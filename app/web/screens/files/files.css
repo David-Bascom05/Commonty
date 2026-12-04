@@ -1,0 +1,44 @@
+/* Files: the list, folders from the names' own slashes, and one file */
+
+.files-page { flex: 1; padding: 32px 48px; display: flex; flex-direction: column; gap: 20px; }
+.files-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.files-top h1 { flex: 1; min-width: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+.files-top h1 .up { border: 0; background: none; padding: 0; font: 600 26px var(--sans); color: var(--ink-2); cursor: pointer; }
+.files-top h1 .sep { color: var(--ink-off); font-weight: 400; }
+.find { display: flex; align-items: center; gap: 10px; width: 280px; max-width: 100%; height: 40px; padding: 0 12px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); color: var(--ink-3); }
+.find .icon { width: 18px; height: 18px; }
+.find input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 15px var(--sans); color: var(--ink); }
+.ftable .fhead, .ftable .frow { display: grid; grid-template-columns: minmax(0, 1fr) 140px 100px; gap: 16px; align-items: center; padding: 0 20px; }
+.ftable .fhead { padding-top: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.ftable .fhead span:last-child, .ftable .frow .fsize { text-align: right; }
+.ftable .frow { width: 100%; height: 52px; border: 0; background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
+.ftable .frow + .frow { border-top: 1px solid var(--line-soft); }
+.ftable .frow:hover { background: var(--panel); }
+.ftable .fname { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ftable .fname .icon { color: var(--ink-3); }
+.ftable .fname span:last-child { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ftable .when, .ftable .fsize { font-size: 14px; font-variant-numeric: tabular-nums; }
+.no-files { flex: 1; min-height: 240px; border: 2px dashed var(--edge); border-radius: var(--r-xl); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--ink-3); }
+.no-files .icon { width: 40px; height: 40px; }
+.no-files b { font-size: 18px; color: var(--ink); }
+
+.viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--navy-deep); }
+.viewer-bar { height: 60px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 28px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.viewer-bar .back-link { align-self: center; flex: 1; }
+.viewer-bar .vname { flex: 2; min-width: 0; font-size: 16px; font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viewer-bar .fill { flex: 1; }
+.viewer main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 32px; overflow: auto; }
+.viewer .page { width: 880px; max-width: 100%; max-height: 100%; overflow: auto; background: var(--paper); border-radius: 6px; padding: 32px 40px; font: 14px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); align-self: stretch; }
+.viewer .opaque { display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--head-ink); font-size: 15px; }
+.viewer .opaque .icon { width: 48px; height: 48px; }
+
+@media (max-width: 720px) {
+  .files-page { padding: 20px 16px; }
+  .find { width: 100%; order: 3; }
+  .ftable .fhead, .ftable .frow { grid-template-columns: minmax(0, 1fr) auto; padding: 0 16px; }
+  .ftable .when { display: none; }
+  .viewer-bar { padding: 0 16px; }
+  .viewer-bar .back-link span:not(.icon) { display: none; }
+  .viewer main { padding: 12px; }
+  .viewer .page { padding: 20px; }
+}

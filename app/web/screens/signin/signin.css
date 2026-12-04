@@ -1,0 +1,49 @@
+/* Getting in: a card on the grey-blue ground; Locked on navy */
+
+.gate { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px 16px; background: var(--ground); }
+.gate-col { width: 400px; max-width: 100%; display: flex; flex-direction: column; gap: 28px; }
+.gate-col.wide { width: 440px; }
+.gate .card-in { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 32px; display: flex; flex-direction: column; gap: 18px; box-shadow: var(--shadow-card); }
+.gate h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.gate .card-in > h1:first-child { margin-bottom: 4px; }
+.gate .hint { margin: 0; font-size: 13px; color: var(--ink-4); }
+.gate .lead { margin: 0; font-size: 15px; color: var(--ink-3); }
+.gate .or { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--ink-5); }
+.gate .or::before, .gate .or::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
+.gate .out { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; font-size: 14px; padding: 0 4px; color: var(--ink-4); }
+.gate .out .link { text-decoration: none; }
+.gate .out .link:hover { text-decoration: underline; }
+.gate .out .new { margin-top: 8px; }
+.gate .titled { display: flex; align-items: center; gap: 14px; }
+.gate .tile { width: 44px; height: 44px; border-radius: var(--r-md); display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--ground); color: var(--navy); }
+.gate .tile.amber { background: var(--wait-bg); color: #8A5A12; }
+.gate .tile .icon { width: 22px; height: 22px; }
+.gate .two { display: flex; gap: 10px; }
+.gate .two > :first-child { flex: 1; min-width: 0; }
+.gate .two > :last-child { flex: 2; min-width: 0; }
+.gate .address { font-family: var(--mono); color: var(--navy); }
+.gate form { display: contents; }
+
+.approve-card { align-items: center; }
+.approve-card > h1, .approve-card > .lead { align-self: stretch; }
+.approve-card canvas { width: 220px; height: 220px; image-rendering: pixelated; }
+.approve-card .words { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.approve-card .words span:first-child { font-size: 13px; color: var(--ink-4); }
+.approve-card .words code { font: 600 18px var(--mono); color: var(--navy); text-align: center; word-break: break-all; user-select: all; }
+.approve-card c-notice { justify-content: center; }
+.approve-card c-pin, .approve-card c-button { align-self: stretch; }
+
+.locked { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: var(--navy); }
+.locked .card-in { width: 400px; max-width: 100%; background: var(--paper); border-radius: 20px; padding: 36px 32px; display: flex; flex-direction: column; align-items: center; gap: 18px; box-shadow: 0 24px 60px rgba(5, 15, 30, .35); }
+.locked .avatar { width: 64px; height: 64px; font-size: 26px; }
+.locked .who { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.locked h1 { font-size: 22px; font-weight: 700; }
+.locked .state { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-4); }
+.locked .state .icon { width: 14px; height: 14px; }
+.locked c-pin, .locked c-button, .locked c-notice { align-self: stretch; }
+
+@media (max-width: 720px) {
+  .gate { align-items: flex-start; padding-top: 32px; }
+  .gate .card-in { padding: 24px 20px; }
+}
+.locked form { display: contents; }

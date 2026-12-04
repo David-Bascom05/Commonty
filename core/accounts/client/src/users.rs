@@ -365,6 +365,29 @@ impl Users {
         self.submit(vec![self.signed(&act, by)], extra).map(|_| ())
     }
 
+    // an admin proposes `target` as an admin; the fleet's owner approves it in
+    // the same submission (proposing first if nobody has). Returns whether it
+    // is an admin now, not only proposed
+    pub fn make_admin(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<bool, String> {
+        let st = self.state()?;
+        let owner = st.names.owner == *account;
+        let proposed = st.names.proposed.contains(target);
+        let mut seq = Self::next_names_seq(&st, account);
+        let mut entries = Vec::new();
+        if !proposed {
+            entries.push(self.signed(&Self::names_act(*account, seq, Action::ProposeAdmin(*target)), by));
+            seq += 1;
+        }
+        if owner {
+            entries.push(self.signed(&Self::names_act(*account, seq, Action::ApproveAdmin(*target)), by));
+        }
+        if entries.is_empty() {
+            return Ok(false);
+        }
+        self.submit(entries, json!({}))?;
+        Ok(owner)
+    }
+
     // the account's outside address, changed on its own; the old one is told
     pub fn change_email(&self, account: &Key, by: &dyn Speaker, seq: u64, email: &str) -> Result<(), String> {
         let sig = by.sign(&commonty_accounts_worker::wire::email_bytes(
