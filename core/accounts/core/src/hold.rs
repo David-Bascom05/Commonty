@@ -71,6 +71,10 @@ pub fn hold_of(holds: &[Hold], invite: &Key, now: u64) -> Option<usize> {
     None
 }
 
+fn may_hold(s: &Names, invite: &Key) -> bool {
+    same_key(&s.owner, invite) || contains_key(&s.invited, invite)
+}
+
 // who may hold a name: the fleet's owner or an invited key, with no account yet
 pub fn check_hold(
     s: &Names,
@@ -82,7 +86,7 @@ pub fn check_hold(
     if !valid(n.bytes()) {
         return Err(HoldRefused::BadName);
     }
-    if !same_key(&s.owner, invite) && !contains_key(&s.invited, invite) {
+    if !may_hold(s, invite) {
         return Err(HoldRefused::NotInvited);
     }
     if !matches!(account_of(&s.accounts, invite), None) {
