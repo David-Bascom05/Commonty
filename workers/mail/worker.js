@@ -30,7 +30,7 @@
 // links must start with it), CF_ACCOUNT and CF_API_TOKEN (Email Routing
 // destination addresses: read and write), CF_API (tests).
 
-import { RelaxedBody, bodyStart, dnsKey, senderChecks } from './arc.js';
+import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
 
 const SKEW = 120;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -752,8 +752,20 @@ export class Hold {
         head = join(...head);
         body = new RelaxedBody();
       }
+      // one reading of the header block, for what is shown and what is checked
+      const fields = head ? parseHead(head) : null;
+      const from = fields ? fromOf(fields) : null;
+      const one = (name) => {
+        const f = (fields ?? []).filter(([n]) => n.toLowerCase() === name);
+        return f.length === 1 ? field(utf8(f[0][1].trim())) : null;
+      };
+      summary.from = from ? field(utf8(from.value)) : summary.from;
+      summary.from_address = from ? from.address : '';
+      summary.subject = one('subject') ?? summary.subject;
+      summary.date = one('date') ?? summary.date;
       summary.checks = await senderChecks({
-        head: head ?? new Uint8Array(0),
+        fields,
+        address: from?.address ?? null,
         bodyHash: body ? body.digest() : null,
         sender: summary.sender,
         now: now(),

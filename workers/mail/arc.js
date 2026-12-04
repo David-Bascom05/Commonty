@@ -196,20 +196,47 @@ export class RelaxedBody {
 
 // ---- headers
 
-// the header fields of a raw message head, unfolded, topmost first, names as written
-export function headerFields(head) {
-  const lines = decoder.decode(head).split(/\r?\n/);
+// Header text is read byte for byte (latin1), so what is signed, checked and
+// shown is the same bytes; display values are decoded as UTF-8 afterwards.
+export const latin1 = (bytes) => {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return out;
+};
+export const latin1Bytes = (str) => Uint8Array.from(str, (c) => c.charCodeAt(0) & 0xff);
+export const utf8 = (str) => decoder.decode(latin1Bytes(str));
+
+// The header block of a raw message (up to and including its empty line),
+// strictly: every line ends one way (all CRLF or all LF), no other CR, every
+// field "name: value" with a printable name, continuations only after a
+// field. Unfolded, topmost first. Anything else: null, malformed.
+export function parseHead(bytes) {
+  const text = latin1(bytes);
+  const crlf = /^[^\n]*\r\n/.test(text);
+  const lines = text.split(crlf ? '\r\n' : '\n');
+  // the empty line ends the block: the last two entries are '' and ''
+  if (lines.length < 3 || lines[lines.length - 1] !== '' || lines[lines.length - 2] !== '') return null;
+  lines.length -= 2;
   const out = [];
   for (const line of lines) {
-    if (line === '') break;
+    if (line.includes('\r') || line.includes('\n') || line.includes('\0')) return null;
     if (/^[ \t]/.test(line)) {
-      if (out.length) out[out.length - 1][1] += ` ${line}`;
-    } else {
-      const at = line.indexOf(':');
-      if (at > 0) out.push([line.slice(0, at), line.slice(at + 1)]);
+      if (!out.length) return null;
+      out[out.length - 1][1] += ` ${line}`;
+      continue;
     }
+    const at = line.indexOf(':');
+    if (at < 1 || !/^[!-9;-~]+$/.test(line.slice(0, at))) return null;
+    out.push([line.slice(0, at), line.slice(at + 1)]);
   }
   return out;
+}
+
+// lenient, for tests and tools: the fields of a head, or of the start of a message
+export function headerFields(head) {
+  const b = typeof head === 'string' ? latin1Bytes(head) : head;
+  const at = bodyStart(b);
+  return parseHead(at >= 0 ? b.subarray(0, at) : b) ?? [];
 }
 
 // where the body starts: after the first empty line, or -1
@@ -303,7 +330,7 @@ const b64of = (bytes) => btoa(String.fromCharCode(...bytes));
 async function rsaVerify(der, sig, data) {
   try {
     const key = await crypto.subtle.importKey('spki', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64(sig), encoder.encode(data));
+    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64(sig), latin1Bytes(data));
   } catch {
     return false;
   }
@@ -315,8 +342,7 @@ const ours = (tags) => tags && tags.get('a') === 'rsa-sha256' && (tags.get('d') 
 // The newest ARC set's results when it is Cloudflare's, for this message,
 // and fresh; null otherwise. keyFor(selector) gives the key's DER (SPKI).
 // `bodyHash`: this message's body, canonicalized relaxed and hashed.
-export async function sealedResults({ head, bodyHash, now, keyFor }) {
-  const fields = headerFields(head);
+export async function sealedResults({ fields, bodyHash, now, keyFor }) {
   const arc = arcSets(fields);
   if (!arc) return null;
   const set = arc.sets.get(arc.top);
@@ -373,11 +399,21 @@ const domainOf = (address) => {
   return a.includes('@') ? a.slice(a.lastIndexOf('@') + 1) : a;
 };
 
-// the address in a From header: the one inside <>, or the whole when bare
-export function fromAddress(value) {
-  const v = String(value ?? '');
-  const angle = /<([^<>]*)>\s*$/.exec(v);
-  return (angle ? angle[1] : v).trim().toLowerCase();
+const ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+
+// The one From of a header block: its value as written, and the single
+// plain address in it, from "address" or "display name <address>". Two From
+// fields, two addresses, a group, a quoted or encoded address, or a display
+// name holding '@', '<' or '>' (a name made to look like an address): null.
+export function fromOf(fields) {
+  const froms = fields.filter(([n]) => n.toLowerCase() === 'from');
+  if (froms.length !== 1) return null;
+  const value = froms[0][1].replace(/[ \t]+/g, ' ').trim();
+  const m = /^(?:("[^"\\@<>]*"|[^<>@,;:"\\]*?)\s*<([^<>\s]+)>|([^<>\s,;:"\\]+))$/.exec(value);
+  if (!m) return null;
+  const address = (m[2] ?? m[3]).toLowerCase();
+  if (!ADDRESS.test(address) || address.includes('=?')) return null;
+  return { value, address };
 }
 
 // The labels from verified results, for this message: each method's result
@@ -393,10 +429,9 @@ export function readResults(value, { from = null, sender = null } = {}) {
     const m = /^([A-Za-z0-9_-]+)(?:\/\d+)?\s*=\s*([A-Za-z]+)(?:\s|$)/.exec(p);
     if (m && Object.hasOwn(found, m[1].toLowerCase())) found[m[1].toLowerCase()].push({ result: m[2].toLowerCase(), rest: p });
   }
-  for (const r of found.dmarc) {
-    const hf = prop(r.rest, 'header.from');
-    if (from !== null && hf !== null && hf !== domainOf(from)) return { ...UNVERIFIED };
-  }
+  // every header.from the results give is this From's domain, and they give one
+  const headerFroms = parts.map((p) => prop(p, 'header.from')).filter((x) => x !== null);
+  if (from !== null && (!headerFroms.length || headerFroms.some((hf) => hf !== domainOf(from)))) return { ...UNVERIFIED };
   for (const r of found.spf) {
     const mf = prop(r.rest, 'smtp.mailfrom');
     if (sender !== null && mf !== null && mf !== String(sender).toLowerCase() && mf !== domainOf(sender)) return { ...UNVERIFIED };
@@ -423,11 +458,13 @@ export async function dnsKey(env, selector) {
   return b64(tags.get('p'));
 }
 
-// The checks for one message: its head (the header block), its body's
+// The checks for one message: its header fields (parseHead), the From
+// address the inbox will show (fromOf of the same fields), its body's
 // relaxed hash, the envelope sender Email Routing gave.
-export async function senderChecks({ head, bodyHash, sender, now, keyFor }) {
-  const froms = headerFields(head).filter(([n]) => n.trim().toLowerCase() === 'from');
-  if (froms.length !== 1) return { ...UNVERIFIED };
-  const results = await sealedResults({ head, bodyHash, now, keyFor });
-  return readResults(results, { from: fromAddress(froms[0][1]), sender });
+export async function senderChecks({ fields, address, bodyHash, sender, now, keyFor }) {
+  if (!fields || !address) return { ...UNVERIFIED };
+  const from = fromOf(fields);
+  if (!from || from.address !== address) return { ...UNVERIFIED };
+  const results = await sealedResults({ fields, bodyHash, now, keyFor });
+  return readResults(results, { from: address, sender });
 }

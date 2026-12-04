@@ -37,9 +37,14 @@ pub struct Checks {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
-    // the From header as sent
+    // the From header as sent, display name and all
     #[serde(default)]
     pub from: String,
+    // the one plain address in it, as the hold read it (workers/mail/arc.js,
+    // fromOf): what the sender checks are about, and what the inbox shows
+    // beside any display name
+    #[serde(default)]
+    pub from_address: String,
     // the envelope sender
     #[serde(default)]
     pub sender: String,

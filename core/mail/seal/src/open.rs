@@ -89,6 +89,7 @@ pub fn open_mail(
     if origin != Origin::Outside {
         summary.checks = Checks::default();
         summary.from = String::new();
+        summary.from_address = String::new();
         summary.sender = String::new();
     }
     summary.size = raw.len() as u64;

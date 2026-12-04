@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import {
-  RelaxedBody, Sha256, amsInput, arcSealInput, arcSets, bodyStart, dnsKey, headerFields, readResults, resinfos, senderChecks,
+  RelaxedBody, Sha256, amsInput, arcSealInput, arcSets, bodyStart, dnsKey, fromOf, headerFields, parseHead, readResults, resinfos, senderChecks,
 } from './arc.js';
 import { local } from './local.mjs';
 import worker, {
@@ -282,6 +282,8 @@ test('a 24 MB message streams in, is sealed in pieces, and nothing unsealed is k
   assert.deepEqual(summary.checks, { spf: 'pass', dkim: 'fail', dmarc: 'none' });
   assert.equal(summary.to, 'ann');
   assert.equal(summary.subject, 'Your order');
+  assert.equal(summary.from, 'Shop <shop@example.net>');
+  assert.equal(summary.from_address, 'shop@example.net');
   const k = await crypto.subtle.importKey('raw', unhex(holdKey.pub), { name: 'Ed25519' }, false, ['verify']);
   assert.ok(await crypto.subtle.verify({ name: 'Ed25519' }, k, m.proof.subarray(33), holdSigned(m.id, unhex(annMail.public), m.json)));
 });
@@ -536,6 +538,7 @@ test('notices: invites and new devices only, to addresses Cloudflare confirmed, 
 });
 
 const U = { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' };
+const FRESH_LIMIT = 6 * 60 * 60;
 
 const HEAD = 'From: Shop <shop@example.net>\r\nSubject: x\r\nDate: Thu, 03 Dec 2026 10:00:00 +0000\r\n\r\n';
 // what the hold works out for a raw message, as it passes
@@ -544,7 +547,9 @@ async function checksOf(raw, { sender = 'shop@example.net', at = T0() } = {}) {
   const start = bodyStart(bytesIn);
   const body = new RelaxedBody();
   if (start >= 0) body.update(bytesIn.subarray(start));
-  return senderChecks({ head: start >= 0 ? bytesIn.subarray(0, start) : bytesIn, bodyHash: body.digest(), sender, now: at, keyFor });
+  const fields = start >= 0 ? parseHead(bytesIn.subarray(0, start)) : null;
+  const address = fields ? fromOf(fields)?.address ?? null : null;
+  return senderChecks({ fields, address, bodyHash: body.digest(), sender, now: at, keyFor });
 }
 
 test('sender checks count only under Cloudflare\'s verified ARC set, for this message', async () => {
@@ -552,7 +557,7 @@ test('sender checks count only under Cloudflare\'s verified ARC set, for this me
   assert.deepEqual(await checksOf(good), { spf: 'pass', dkim: 'fail', dmarc: 'none' });
   // a sealed set on top of an older one from another hop
   const older = asText(sealArc(HEAD, '', 'relay.example; spf=fail', { key: otherKey, d: 'relay.example', s: 'r1' }));
-  const two = sealArc(older, 'body', 'mx.cloudflare.net; spf=pass smtp.mailfrom=shop@example.net', { i: 2 });
+  const two = sealArc(older, 'body', 'mx.cloudflare.net; spf=pass smtp.mailfrom=shop@example.net; dmarc=none header.from=example.net', { i: 2 });
   assert.deepEqual(await checksOf(two), { spf: 'pass', dkim: 'none', dmarc: 'none' });
 
   // the sender's forgeries: Cloudflare's name with no seal, a seal by another key or domain, a selector with no key
@@ -585,6 +590,46 @@ test('sender checks count only under Cloudflare\'s verified ARC set, for this me
   assert.deepEqual(await checksOf(sealArc(`From: a@example.net\r\n${HEAD}`, 'b', CF_RESULTS)), U);
   // body whitespace the relaxed form ignores still matches
   assert.deepEqual(await checksOf(asText(sealArc(HEAD, 'a  b\r\n', CF_RESULTS)).replace('a  b\r\n', 'a \t b  \r\n\r\n')), { spf: 'pass', dkim: 'fail', dmarc: 'none' });
+});
+
+// Every row is either Cloudflare's verified verdict on this very message, or unverified.
+test('adversarial header blocks: verified and right, or unverified', async () => {
+  const V = { spf: 'pass', dkim: 'fail', dmarc: 'none' };
+  const H = (from, more = '') => `From: ${from}\r\n${more}Subject: x\r\nDate: Thu, 03 Dec 2026 10:00:00 +0000\r\n\r\n`;
+  const good = sealArc(H('Shop <shop@example.net>'), 'body', CF_RESULTS);
+  const [set] = asText(good).split('From: ');
+  const rows = [
+    ['genuine', good, V],
+    ['genuine, From folded over two lines', sealArc(H('Shop\r\n <shop@example.net>'), 'b', CF_RESULTS), V],
+    ['genuine, quoted display name with a comma', sealArc(H('"Shop, Inc." <shop@example.net>'), 'b', CF_RESULTS), V],
+    ['genuine, encoded display name', sealArc(H('=?utf-8?b?U2jDtnA=?= <shop@example.net>'), 'b', CF_RESULTS), V],
+    ['genuine, address in capitals', sealArc(H('Shop@Example.NET'), 'b', CF_RESULTS), V],
+    ['genuine, LF line endings throughout', asText(sealArc(H('shop@example.net'), 'b\r\n', CF_RESULTS)).replace(/\r\n/g, '\n'), V],
+    ['display name made to look like a domain is shown beside the address', sealArc(H('paypal.com <shop@example.net>'), 'b', CF_RESULTS), V],
+    ['display name holding an address', sealArc(H('"paypal@paypal.com" <shop@example.net>'), 'b', CF_RESULTS), U],
+    ['display name holding an address, unquoted', sealArc(H('service@paypal.com <shop@example.net>'), 'b', CF_RESULTS), U],
+    ['encoded address', sealArc(H('<=?utf-8?q?shop=40example.net?=>'), 'b', CF_RESULTS), U],
+    ['two addresses', sealArc(H('shop@example.net, ceo@bank.example'), 'b', CF_RESULTS), U],
+    ['two angle addresses', sealArc(H('<shop@example.net> <ceo@bank.example>'), 'b', CF_RESULTS), U],
+    ['a group', sealArc(H('Friends: shop@example.net;'), 'b', CF_RESULTS), U],
+    ['two From fields', sealArc(H('shop@example.net', 'From: ceo@bank.example\r\n'), 'b', CF_RESULTS), U],
+    ['a second From folded into another field stays that field', sealArc(H('shop@example.net', 'X-Note: a\r\n From: ceo@bank.example\r\n'), 'b', CF_RESULTS), V],
+    ['a bare CR hiding a second From', sealArc(H('shop@example.net', 'X-Note: a\rFrom: ceo@bank.example\r\n'), 'b', CF_RESULTS), U],
+    ['LF and CRLF mixed', sealArc(H('shop@example.net', 'X-Note: a\nFrom: ceo@bank.example\n'), 'b', CF_RESULTS), U],
+    ['a line with no colon', sealArc(H('shop@example.net', 'not a field\r\n'), 'b', CF_RESULTS), U],
+    ['a continuation first', sealArc(` X-Note: a\r\n${H('shop@example.net')}`, 'b', CF_RESULTS), U],
+    ['From of a look-alike domain', sealArc(H('shop@example.net.evil.example'), 'b', CF_RESULTS), U],
+    ['results about another From domain', sealArc(H('news@other.example'), 'b', CF_RESULTS), U],
+    ['results that do not say whose From', sealArc(H('shop@example.net'), 'b', 'mx.cloudflare.net; spf=pass smtp.mailfrom=shop@example.net; dkim=pass'), U],
+    ['the genuine set pasted onto another From', `${set}From: ceo@bank.example\r\nSubject: x\r\nDate: Thu, 03 Dec 2026 10:00:00 +0000\r\n\r\nbody`, U],
+    ['the genuine set pasted onto another body', `${asText(good)} and more`, U],
+    ['a forged result, unsealed', `ARC-Authentication-Results: i=1; mx.cloudflare.net; spf=pass smtp.mailfrom=shop@example.net; dkim=pass; dmarc=pass header.from=example.net\r\n${H('shop@example.net')}b`, U],
+    ['sealed by another key', sealArc(H('shop@example.net'), 'b', CF_RESULTS, { key: otherKey }), U],
+    ['two SPF results for the envelope sender', sealArc(H('shop@example.net'), 'b', 'mx.cloudflare.net; spf=pass smtp.mailfrom=shop@example.net; spf=fail smtp.mailfrom=shop@example.net; dmarc=none header.from=example.net'), { spf: 'unverified', dkim: 'none', dmarc: 'none' }],
+  ];
+  for (const [name, raw, want] of rows) assert.deepEqual(await checksOf(raw), want, name);
+  assert.deepEqual(await checksOf(good, { sender: 'shop@example.net.evil.example' }), U, 'another envelope sender');
+  assert.deepEqual(await checksOf(good, { at: T0() + FRESH_LIMIT + 1 }), U, 'stale');
 });
 
 test('the body is hashed as DKIM\'s relaxed form, as it streams', () => {

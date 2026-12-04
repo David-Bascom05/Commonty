@@ -14,6 +14,10 @@ pub struct Entry {
     pub id: String,
     pub received: u64,
     pub from: String,
+    // the address the From header holds (outside mail only), shown beside
+    // the display name, never replaced by it
+    #[serde(default)]
+    pub from_address: String,
     pub to: String,
     pub subject: String,
     pub date: String,
@@ -65,6 +69,7 @@ impl Entry {
             id: hex(&o.id),
             received: s.received,
             from,
+            from_address: s.from_address.clone(),
             to: s.to.clone(),
             subject: s.subject.clone(),
             date: s.date.clone(),
@@ -81,7 +86,9 @@ impl Entry {
     fn matches(&self, f: &Filter) -> bool {
         let text = |t: &str| {
             let t = t.to_lowercase();
-            self.subject.to_lowercase().contains(&t) || self.from.to_lowercase().contains(&t)
+            self.subject.to_lowercase().contains(&t)
+                || self.from.to_lowercase().contains(&t)
+                || self.from_address.contains(&t)
         };
         (!f.unread || !self.read)
             && (!f.members_only || self.member)
