@@ -1,0 +1,152 @@
+# The proofs on every change: the Lean models (proofs/storage), the proofs on
+# the Rust code (verify/lean), and that the extracted Lean is of the Rust in
+# this tree. Locally: docs/internal/proofs.md
+name: proofs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "proofs/**"
+      - "verify/**"
+      - "storage/core/**"
+      - "accounts/core/**"
+      - ".github/workflows/proofs.yml"
+  pull_request:
+    paths:
+      - "proofs/**"
+      - "verify/**"
+      - "storage/core/**"
+      - "accounts/core/**"
+      - ".github/workflows/proofs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+  ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+  # a theorem may rest on Lean's three standard axioms and nothing else: no
+  # sorryAx, no added axiom; every other line of the audit's output fails it
+  AXIOMS_OK: "^'[^']+' (does not depend on any axioms|depends on axioms: \\[(propext|Classical\\.choice|Quot\\.sound)(, (propext|Classical\\.choice|Quot\\.sound))*\\])$"
+
+jobs:
+  # Rust changed but the Lean was not extracted again: the proofs are of old code
+  current:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The extracted Lean is of the Rust in this tree
+        run: |
+          stale=0
+          for pair in core-lean:storage/core/src accounts-lean:accounts/core/src; do
+            lean=verify/${pair%%:*}
+            src=${pair#*:}
+            rev=$(cat "$lean/SOURCE_REV")
+            if ! git diff --quiet "$rev" HEAD -- "$src"; then
+              echo "::error::$src changed since $lean/SOURCE_REV ($rev): run verify/extract-*.sh"
+              git diff --stat "$rev" HEAD -- "$src"
+              stale=1
+            fi
+          done
+          exit "$stale"
+
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: proofs/storage
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: elan
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.elan
+          key: elan-v4.5.0-${{ hashFiles('proofs/storage/lean-toolchain') }}
+      - name: elan
+        if: steps.elan.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL "$ELAN_URL" -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # our own build, before the packages so the hash does not walk them
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/storage/.lake/build
+          key: lake-build-models-${{ hashFiles('proofs/storage/lake-manifest.json', 'proofs/storage/lean-toolchain') }}-${{ hashFiles('proofs/storage/**/*.lean', '!proofs/storage/.lake/**') }}
+          restore-keys: lake-build-models-${{ hashFiles('proofs/storage/lake-manifest.json', 'proofs/storage/lean-toolchain') }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/storage/.lake/packages
+          key: lake-packages-models-${{ hashFiles('proofs/storage/lake-manifest.json', 'proofs/storage/lean-toolchain') }}
+      # Mathlib prebuilt, never built here
+      - run: lake exe cache get
+      - run: lake build
+      - name: Axioms audit
+        run: |
+          out=$(lake env lean Axioms.lean 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          if echo "$out" | grep -Ev "$AXIOMS_OK" | grep -q .; then
+            echo "::error::a theorem rests on more than propext, Classical.choice and Quot.sound"
+            echo "$out" | grep -Ev "$AXIOMS_OK"
+            exit 1
+          fi
+
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: verify/lean
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: elan
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.elan
+          key: elan-v4.5.0-${{ hashFiles('verify/lean/lean-toolchain') }}
+      - name: elan
+        if: steps.elan.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL "$ELAN_URL" -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: verify/lean/.lake/build
+          key: lake-build-code-${{ hashFiles('verify/lean/lake-manifest.json', 'verify/lean/lean-toolchain') }}-${{ hashFiles('verify/**/*.lean', '!verify/lean/.lake/**') }}
+          restore-keys: lake-build-code-${{ hashFiles('verify/lean/lake-manifest.json', 'verify/lean/lean-toolchain') }}-
+      # the Aeneas Lean library comes by git at the rev in lake-manifest.json
+      # and is built here once; its build is kept with the packages
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: verify/lean/.lake/packages
+          key: lake-packages-code-${{ hashFiles('verify/lean/lake-manifest.json', 'verify/lean/lean-toolchain') }}
+      - run: lake exe cache get
+      - run: lake build
+      - name: Axioms audit
+        run: |
+          out=$(lake env lean Audit.lean 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          if echo "$out" | grep -Ev "$AXIOMS_OK" | grep -q .; then
+            echo "::error::a theorem rests on more than propext, Classical.choice and Quot.sound"
+            echo "$out" | grep -Ev "$AXIOMS_OK"
+            exit 1
+          fi
