@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// (slot id, sealed bytes) of each "this box is mine" record
+pub type MineRecords = Vec<([u8; 32], Vec<u8>)>;
+
 pub const WORKER_CONTEXT: &str = "commonty storage worker v1\n";
 
 // The storage Worker, spoken to by one key: a box's for leases and reports,
@@ -109,7 +112,7 @@ impl Worker {
 
     // Every "this box is mine" record (storage's mine.rs), as (slot id,
     // sealed bytes): anyone may ask, and nothing signs the asking
-    pub fn mine_list(&self) -> Result<Vec<([u8; 32], Vec<u8>)>, String> {
+    pub fn mine_list(&self) -> Result<MineRecords, String> {
         let mut resp = self
             .agent
             .post(&format!("{}/storage/mine-list", self.base))
@@ -229,7 +232,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 // The Worker's answer to `mine-list`. A list that does not read is an
 // error, never an empty list: an empty one would say the member has no
 // boxes (storage's mine::settle never lets a list shrink what is drained)
-pub fn parse_mine_list(text: &str) -> Result<Vec<([u8; 32], Vec<u8>)>, String> {
+pub fn parse_mine_list(text: &str) -> Result<MineRecords, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("mine-list: {e}"))?;
     let records = v["records"]
         .as_array()
