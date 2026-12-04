@@ -29,7 +29,7 @@ in
 
   # the workspace as Cargo itself needs it, for the builds that go through
   # Cargo (the wasm Worker, the app's window): the manifests, the lock, every
-  # member's sources, and `extra`
+  # member's sources and benches, and `extra`
   cargoSource =
     extra:
     lib.fileset.toSource {
@@ -42,6 +42,8 @@ in
         ++ lib.concatMap (m: [
           (../. + "/${m}/Cargo.toml")
           (../. + "/${m}/src")
+          # a [[bench]] named in a manifest must be there for Cargo to load it
+          (lib.fileset.maybeMissing (../. + "/${m}/benches"))
         ]) members
         ++ extra
       );
