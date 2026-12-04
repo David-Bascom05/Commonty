@@ -1,5 +1,5 @@
-# What a box is given: the fleet's settings (fleet.json), and what its install
-# found out about the machine (boxes/<name>.json)
+# What a box is given: the fleet's settings (fleet/fleet.json), and what its install
+# found out about the machine (fleet/boxes/<name>.json)
 { config, lib, ... }:
 {
   options.commonty.initrdModules = lib.mkOption {

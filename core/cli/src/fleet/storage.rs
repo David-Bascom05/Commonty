@@ -3,6 +3,7 @@ use super::tunnel::Api;
 use super::{secrets, unlock};
 use crate::install::{check_name, hex, random, Scratch};
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -192,7 +193,7 @@ fn drop_field(text: &str, key: &str) -> Result<String> {
 /// The boxes whose facts say where they are for storage
 fn storing(repo: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    let dir = repo.join("boxes");
+    let dir = repo.join(FLEET).join("boxes");
     if !dir.exists() {
         return Ok(out);
     }
@@ -225,7 +226,7 @@ fn deploy(args: &Deploy) -> Result<()> {
     check_name(&args.name)?;
     check_address(&args.to)?;
     check_address(&args.from)?;
-    let fleet_file = args.repo.join("fleet.json");
+    let fleet_file = args.repo.join(FLEET).join("fleet.json");
     let mut text = fs::read_to_string(&fleet_file).context("reading fleet.json")?;
     let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
     for owner in &args.owner {
@@ -449,14 +450,18 @@ mod tests {
     #[test]
     fn only_boxes_with_a_place_store() {
         let repo = std::env::temp_dir().join(format!("commonty-storing-{}", std::process::id()));
-        fs::create_dir_all(repo.join("boxes")).unwrap();
+        fs::create_dir_all(repo.join(FLEET).join("boxes")).unwrap();
         fs::write(
-            repo.join("boxes/one.json"),
+            repo.join(FLEET).join("boxes/one.json"),
             r#"{"storage": {"region": "r", "home": "h"}}"#,
         )
         .unwrap();
-        fs::write(repo.join("boxes/two.json"), r#"{"hostId": "x"}"#).unwrap();
-        fs::write(repo.join("boxes/one.key"), "not facts").unwrap();
+        fs::write(
+            repo.join(FLEET).join("boxes/two.json"),
+            r#"{"hostId": "x"}"#,
+        )
+        .unwrap();
+        fs::write(repo.join(FLEET).join("boxes/one.key"), "not facts").unwrap();
         assert_eq!(storing(&repo).unwrap(), vec!["one".to_string()]);
     }
 

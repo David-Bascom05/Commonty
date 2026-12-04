@@ -157,7 +157,7 @@ in
       restartIfChanged = false;
       serviceConfig = {
         Type = "oneshot";
-        # one user of the TPM at a time (nix/alerts)
+        # one user of the TPM at a time (os/base/alerts)
         ExecStart = "${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe enrol}";
       };
     };

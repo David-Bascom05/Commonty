@@ -22,7 +22,7 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_update
 
 /// owner/repo: the first GitHub release address in fleet.json
 pub fn repo() -> Option<String> {
-    let fleet: serde_json::Value = serde_json::from_str(include_str!("../../../fleet.json")).ok()?;
+    let fleet: serde_json::Value = serde_json::from_str(include_str!("../../../fleet/fleet.json")).ok()?;
     fleet["releaseSources"]
         .as_array()?
         .iter()

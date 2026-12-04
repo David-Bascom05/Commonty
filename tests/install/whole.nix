@@ -16,7 +16,7 @@ in
     installer = {
       imports = [
         installed.nodes.installer
-        ../../nix/installer/proof.nix
+        ../../os/installer/proof.nix
       ];
       commonty.ticketFile = "${pkgs.writeText "ticket" ticket}";
     };

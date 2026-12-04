@@ -32,7 +32,7 @@ with subtest("probe says what the machine is"):
 
 with subtest("an empty disk becomes a box"):
     install(laptop, installer)
-    text = laptop.succeed("cat /tmp/fleet/boxes/box.json")
+    text = laptop.succeed("cat /tmp/fleet/fleet/boxes/box.json")
     written = json.loads(text)
     wanted = nix["facts"]
     # no disk's serial is kept: only the random ids of the partitions made

@@ -68,12 +68,12 @@ fn fleet(args: &[String]) -> Result<(), String> {
 }
 
 // A box is taken only when its TPM key, as the admin has it in
-// boxes/<name>.key and the spec carries it, signed the network key it
+// fleet/boxes/<name>.key and the spec carries it, signed the network key it
 // answers with. Bindings only move forward, as the Worker takes them: what
 // this device has taken is kept beside its catalog.
 fn bound(dir: &Path, spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result<(), String> {
     let tpm =
-        spec_tpm(spec).ok_or("the box's TPM key is missing: add tpm=<boxes/<name>.key> to it")?;
+        spec_tpm(spec).ok_or("the box's TPM key is missing: add tpm=<fleet/boxes/<name>.key> to it")?;
     let (name, at, sig) = remote
         .binding()
         .map_err(|e| format!("the box did not say who it is: {e}"))?;

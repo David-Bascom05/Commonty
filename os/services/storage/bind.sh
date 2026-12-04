@@ -1,6 +1,6 @@
 # The box's TPM key vouches for its storage key: signs the key's public half
 # with the box's name, as owners and the storage Worker check it
-# (storage/net/src/tpm.rs). Before the piece server starts; a box not yet
+# (core/storage/net/src/tpm.rs). Before the piece server starts; a box not yet
 # enrolled has no TPM key, and its server runs unvouched.
 #
 # From the wrapper: BOX, KEY_FILE, TPM_KEY, PCR_BANK, CONFIG.

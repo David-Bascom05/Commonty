@@ -1,6 +1,7 @@
 use crate::install::check_name;
 use crate::install::ssh::Target;
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ pub struct Enrol {
 
 #[derive(clap::Args)]
 pub struct Recover {
-    /// recovery/<box>.age, or the copy on the box's boot partition
+    /// fleet/recovery/<box>.age, or the copy on the box's boot partition
     pub file: PathBuf,
     /// The recovery key, typed in from paper into a file
     #[arg(short = 'i', long)]
@@ -67,7 +68,7 @@ pub fn run_then(args: &Enrol, publish: impl FnOnce() -> Result<()>) -> Result<()
         .next()
         .filter(|l| l.starts_with("age1"))
         .context("no key for secrets")?;
-    let boxes = args.repo.join("boxes");
+    let boxes = args.repo.join(FLEET).join("boxes");
     write(&boxes.join(format!("{}.key", args.name)), key.as_bytes())?;
     write(
         &boxes.join(format!("{}.recipient", args.name)),
@@ -131,7 +132,10 @@ pub fn write_recovery(repo: &Path, name: &str, copy: &str) -> Result<()> {
         bail!("the box's recovery copy is not an age file");
     }
     write(
-        &repo.join("recovery").join(format!("{name}.age")),
+        &repo
+            .join(FLEET)
+            .join("recovery")
+            .join(format!("{name}.age")),
         &out.stdout,
     )
 }

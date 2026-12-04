@@ -21,7 +21,7 @@
   runTests ? false,
 }:
 let
-  rust = import ../nix/rust.nix { inherit pkgs lib; };
+  rust = import ../rust.nix { inherit pkgs lib; };
   crates = rust.workspace ./Cargo.nix {
     commonty = lib.fileset.toSource {
       root = ./.;

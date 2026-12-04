@@ -2,6 +2,7 @@
 //! keys (the one behind the laptop's TPM PIN, and the offline spare). Nobody
 //! else, and no box another's.
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs;
@@ -44,7 +45,8 @@ pub fn run(command: &Secrets) -> Result<()> {
 }
 
 fn editors(repo: &Path) -> Result<Vec<String>> {
-    let text = fs::read_to_string(repo.join("fleet.json")).context("reading fleet.json")?;
+    let text =
+        fs::read_to_string(repo.join(FLEET).join("fleet.json")).context("reading fleet.json")?;
     let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
     if fleet.secrets_editors.len() < 2 {
         bail!("fleet.json needs two secretsEditors: the admin's key and the spare");
@@ -55,7 +57,7 @@ fn editors(repo: &Path) -> Result<Vec<String>> {
 /// (name, recipient) of every box that has given its key
 fn boxes(repo: &Path) -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
-    let dir = repo.join("boxes");
+    let dir = repo.join(FLEET).join("boxes");
     if !dir.exists() {
         return Ok(out);
     }
@@ -81,7 +83,7 @@ pub fn put(repo: &Path, name: &str, key: &str, value: &str, opener: Option<&Path
     if !boxes(repo)?.iter().any(|(b, _)| b == name) {
         bail!("{name} has given no key for its secrets yet");
     }
-    let file = format!("secrets/{name}.yaml");
+    let file = format!("{FLEET}/secrets/{name}.yaml");
     let path = repo.join(&file);
     let mut all: serde_json::Map<String, serde_json::Value> = if path.exists() {
         let mut open = Command::new("sops");
@@ -103,7 +105,7 @@ pub fn put(repo: &Path, name: &str, key: &str, value: &str, opener: Option<&Path
         Default::default()
     };
     all.insert(key.into(), value.into());
-    fs::create_dir_all(repo.join("secrets"))?;
+    fs::create_dir_all(repo.join(FLEET).join("secrets"))?;
     let mut seal = Command::new("sops")
         .current_dir(repo)
         .args([
@@ -139,7 +141,7 @@ fn rules(boxes: &[(String, String)], editors: &[String]) -> String {
             .map(String::as_str)
             .collect();
         out.push_str(&format!(
-            "  - path_regex: secrets/{name}\\.yaml$\n    age: {}\n",
+            "  - path_regex: {FLEET}/secrets/{name}\\.yaml$\n    age: {}\n",
             all.join(",")
         ));
     }
@@ -159,7 +161,7 @@ fn recipients(file: &str) -> BTreeSet<String> {
 }
 
 fn check(repo: &Path) -> Result<()> {
-    let dir = repo.join("secrets");
+    let dir = repo.join(FLEET).join("secrets");
     if !dir.exists() {
         return Ok(());
     }
@@ -209,7 +211,7 @@ mod tests {
             &[("one".into(), "age1one".into())],
             &["age1a".into(), "age1b".into()],
         );
-        assert!(out.contains("secrets/one\\.yaml$"));
+        assert!(out.contains("fleet/secrets/one\\.yaml$"));
         assert!(out.contains("age: age1one,age1a,age1b"));
     }
 }

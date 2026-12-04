@@ -12,9 +12,9 @@ TPM key that unlock and alerts use:
   A TPM signs a few times a second, one caller at a time (`/run/commonty-tpm.lock`).
 - The box's storage key is a file on the encrypted data dataset, so it is
   unreadable while the disks are locked; the TPM still guards the dataset.
-- The TPM key vouches for it: before the server starts, `nix/storage/bind.sh`
+- The TPM key vouches for it: before the server starts, `os/services/storage/bind.sh`
   signs "commonty storage key v2, name, key, time" with the TPM key through
-  lib.sh's `sign`. Owners (`tpm=` in a box's spec, from boxes/<name>.key) and
+  lib.sh's `sign`. Owners (`tpm=` in a box's spec, from fleet/boxes/<name>.key) and
   the Worker (`BOXES`: name to TPM key) take a box's network key only with
   that signature, and bindings only move forward: an older one, or one naming
   a key that was replaced, is refused (`tpm::take`, the Worker's `bind`).

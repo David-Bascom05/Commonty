@@ -32,10 +32,10 @@ def ready(laptop, installer):
     laptop.wait_for_unit("multi-user.target")
     # a box installed before keeps its id: the test's system was built with it
     laptop.succeed(
-        "mkdir -p /tmp/fleet/boxes",
+        "mkdir -p /tmp/fleet/fleet/boxes",
         "echo "
         + shlex.quote(json.dumps(nix["facts"]))
-        + " > /tmp/fleet/boxes/box.json",
+        + " > /tmp/fleet/fleet/boxes/box.json",
     )
 
 
@@ -94,9 +94,9 @@ def enrol(laptop, box):
         "> /tmp/enrol.log 2>&1; echo $? > /tmp/enrol.done) >&2 &"
     )
     laptop.wait_until_succeeds(
-        "test -s /tmp/fleet/boxes/box.key || test -e /tmp/enrol.done", timeout=120
+        "test -s /tmp/fleet/fleet/boxes/box.key || test -e /tmp/enrol.done", timeout=120
     )
-    laptop.succeed("test -s /tmp/fleet/boxes/box.key || { cat /tmp/enrol.log; false; }")
+    laptop.succeed("test -s /tmp/fleet/fleet/boxes/box.key || { cat /tmp/enrol.log; false; }")
     admin(laptop, "publish")
     laptop.wait_until_succeeds("test -s /tmp/enrol.done", timeout=400)
     laptop.succeed("grep -qx 0 /tmp/enrol.done || { cat /tmp/enrol.log; false; }")

@@ -1,8 +1,8 @@
 # verify: Rust storage core to Lean, through Charon and Aeneas
 
-The Rust in `storage/core` is translated to Lean by Charon (Rust MIR to LLBC) and
+The Rust in `core/storage/core` is translated to Lean by Charon (Rust MIR to LLBC) and
 Aeneas (LLBC to a pure Lean program in a `Result` monad). Theorems about the
-translated functions are proved here, in `verify/lean`, against the Aeneas Lean
+translated functions are proved here, in `proofs/code/lean`, against the Aeneas Lean
 library.
 
 ## Versions (pinned)
@@ -11,13 +11,13 @@ library.
 aeneas        github:AeneasVerif/aeneas bdd300bddcc9704c6c46273d38478ed30af1c5f3 (2026-12-02)
 charon        github:AeneasVerif/charon c15e066e00d7e4968a743d5095aa8e14e5a7c530, `charon version` 0.1.332
 rust          nightly-2026-11-25 (inside the charon package; nothing to install)
-lean          leanprover/lean4:v4.36.0 (same as backends/lean in aeneas, and as proofs/storage)
+lean          leanprover/lean4:v4.36.0 (same as backends/lean in aeneas, and as proofs/model)
 mathlib       v4.36.0 (fc4f59e577feb1a4956671bc04ac18aaaf8cd842), from the prebuilt cache
-aeneas (Lean) same aeneas rev, subDir backends/lean, required by verify/lean/lakefile.toml
+aeneas (Lean) same aeneas rev, subDir backends/lean, required by proofs/code/lean/lakefile.toml
 ```
 
-`verify/flake.nix` takes both tools from the Aeneas flake (which pins Charon and
-its nightly); `verify/flake.lock` fixes the rev. To move to a newer Aeneas, change
+`proofs/code/flake.nix` takes both tools from the Aeneas flake (which pins Charon and
+its nightly); `proofs/code/flake.lock` fixes the rev. To move to a newer Aeneas, change
 the rev in `flake.nix` and in `lean/lakefile.toml` together, then
 `nix flake lock` and `lake update aeneas`.
 
@@ -64,7 +64,7 @@ The namespace must not be a Lean keyword (`example` failed).
     `usize::MAX` long).
 - `probe/`: one function per Rust feature, to see what translates. Results in
   `SUBSET.md`.
-- `core-lean/Core/`: storage/core translated (`./extract-core.sh`, source rev in
+- `core-lean/Core/`: core/storage/core translated (`./extract-core.sh`, source rev in
   `core-lean/SOURCE_REV`). `Types.lean`/`Funs.lean` are generated and used
   unchanged; `FunsExternal.lean`/`TypesExternal.lean` are Aeneas' templates with
   no std model in them.
@@ -73,7 +73,7 @@ The namespace must not be a Lean keyword (`example` failed).
 - `./check.sh`: builds everything and audits that the headline theorems use
   only Lean's standard axioms (no `sorry`, no axiom from an untranslated body).
 
-## What is proved about storage/core (ede6d84)
+## What is proved about core/storage/core (ede6d84)
 
 Every theorem is about the Lean that Aeneas generated from the Rust (`core-lean/Core`,
 source commit in `core-lean/SOURCE_REV`), extracted with no patch and no hand-written std
@@ -241,7 +241,7 @@ Changes since 815f94b (Rust at 6c1a8c1):
 Changes since 25f700c (Rust at 815f94b):
 - `repair::give_way_to` is new: the only rule by which a box drops a good copy (the owner's
   keep record leaves it out and keeps the piece at a higher place). Its spec is what the
-  model's `ownerRule` in `proofs/storage/Storage/WorkerAdversary.lean` assumes;
+  model's `ownerRule` in `proofs/model/Storage/WorkerAdversary.lean` assumes;
   `give_way_to_never_both` is the order that makes `keeps_copy` hold.
 
 Changes since be41968 (Rust at 25f700c):
@@ -260,7 +260,7 @@ Changes since 081b171 (Rust at 3a7440f):
 - `place::choose` uses `disk_used` and `times` uses `checked_mul`, so `extract-core.sh`
   applies no patch and `FunsExternal.lean` has no model.
 
-Relation to the abstract models (storage-proofs, `proofs/storage/Storage`):
+Relation to the abstract models (storage-proofs, `proofs/model/Storage`):
 their types are mathematical (ids in `ℕ`, an index as a `Finset`, abstract repair states)
 and differ from the generated ones, and building their Lake project would write into their
 worktree, so this project does not import it. Where a model function exists it is copied with
@@ -269,7 +269,7 @@ its source and proved equal or refined:
   union, which is `Storage.merge`; their `merge_comm`, `converge`, `keep_both` apply.
 - heads: `index.heads_spec` is `Storage.heads`' `¬ Superseded` on the extracted index.
 - effective ratio: `CoreProofs/ModelEffective.lean` is `Storage.effectiveSafe` and its
-  `effectiveSafe_spare_mono`, copied from `proofs/storage/Storage/EffectiveRatio.lean`.
+  `effectiveSafe_spare_mono`, copied from `proofs/model/Storage/EffectiveRatio.lean`.
 - spot checks: `modelPass` is the right side of `Storage.SpotCheck.pass_probability`,
   which the model proves equal to the exact probability.
 - migration: `OneComplete` is the model's `Inv.oneComplete`; `ratio.apply_safe` keeps it
@@ -282,17 +282,17 @@ inputs fit in memory (sums of lengths below `usize::MAX`), the sorted inputs the
 comments require (e.g. `listing` takes a canonical index, `contains_*` sorted slices), and
 for `throttle_window_exact` a bucket that starts at most full.
 
-## What is proved about accounts/core (SOURCE_REV in accounts-lean/)
+## What is proved about core/accounts/core (SOURCE_REV in accounts-lean/)
 
-`./extract-accounts.sh` translates `accounts/core` at a commit (default `HEAD`) into
+`./extract-accounts.sh` translates `core/accounts/core` at a commit (default `HEAD`) into
 `accounts-lean/Accounts/` (namespace `AccountsCore`); `accounts-lean/AccountsProofs/` proves it,
 built as the `Accounts` and `AccountsProofs` libraries of `lean/lakefile.toml`. Every function
 translates with no patch; `FunsExternal.lean` holds one axiom, `Debug` of field-less enums,
 which no proved function reaches. `./check.sh` refuses to run when `accounts-lean` is older
-than `accounts/core/src`, and audits the headline theorems below with the storage ones.
+than `core/accounts/core/src`, and audits the headline theorems below with the storage ones.
 
 The model's username rule and succession rule are copied verbatim into
-`AccountsProofs/Model.lean` and `AccountsProofs/Succession.lean` from `proofs/storage/Accounts`;
+`AccountsProofs/Model.lean` and `AccountsProofs/Succession.lean` from `proofs/model/Accounts`;
 `org.successor_spec` proves `org::successor` computes the model's `successor`, and
 `username.valid_spec` proves the Rust decides exactly
 `Accounts.ValidName` on the same bytes: the model's item 2 (`Accounts.name_safe`) holds of

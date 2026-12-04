@@ -2,9 +2,9 @@
 # Build the proofs and fail if a headline theorem rests on anything beyond Lean's standard axioms.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-# the extracted accounts core must come from the accounts/core in this tree
-if ! git -C "$here" diff --quiet "$(cat "$here/accounts-lean/SOURCE_REV")" -- ../accounts/core/src; then
-  echo "accounts-lean is older than accounts/core: run ./extract-accounts.sh" >&2; exit 1
+# the extracted accounts core must come from the core/accounts/core in this tree
+if ! git -C "$here" diff --quiet "$(cat "$here/accounts-lean/SOURCE_REV")" -- ../../core/accounts/core/src; then
+  echo "accounts-lean is older than core/accounts/core: run ./extract-accounts.sh" >&2; exit 1
 fi
 cd "$here/lean"
 export PATH="$HOME/.elan/bin:$PATH"

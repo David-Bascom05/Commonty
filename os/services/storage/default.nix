@@ -70,7 +70,7 @@ let
       PCR_BANK = cfg.pcrBank;
       CONFIG = "${file}";
     };
-    text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./bind.sh;
+    text = builtins.readFile ../../base/disks/unlock/lib.sh + builtins.readFile ./bind.sh;
   };
 in
 {
@@ -78,7 +78,7 @@ in
     enable = lib.mkEnableOption "the piece server";
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ../../storage/package.nix { };
+      default = pkgs.callPackage ../../../core/storage/package.nix { };
     };
     ownersFile = lib.mkOption {
       type = lib.types.str;

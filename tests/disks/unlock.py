@@ -24,7 +24,7 @@ restore(box, worker, laptop)
 
 laptop.succeed(f"cp {nix['recoveryKey']} /tmp/recovery-key")
 disk_key = laptop.succeed(
-    "commonty recover /tmp/fleet/recovery/box.age -i /tmp/recovery-key"
+    "commonty recover /tmp/fleet/fleet/recovery/box.age -i /tmp/recovery-key"
 ).strip()
 
 with subtest("at home it restarts by itself, from both halves"):

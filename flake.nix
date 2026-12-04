@@ -21,9 +21,9 @@
       forSystems = nixpkgs.lib.genAttrs systems;
     in
     {
-      lib = import ./nix/box.nix { inherit inputs; };
+      lib = import ./os/base/box.nix { inherit inputs; };
 
-      # every box that has been installed: boxes/<name>.json beside fleet.json
+      # every box that has been installed: fleet/boxes/<name>.json beside fleet/fleet.json
       nixosConfigurations =
         nixpkgs.lib.mapAttrs'
           (
@@ -34,9 +34,9 @@
             nixpkgs.lib.nameValuePair name (
               self.lib.mkBox {
                 inherit name;
-                fleet = nixpkgs.lib.importJSON ./fleet.json;
-                facts = nixpkgs.lib.importJSON ./boxes/${file};
-                secrets = if builtins.pathExists ./secrets/${name}.yaml then ./secrets/${name}.yaml else null;
+                fleet = nixpkgs.lib.importJSON ./fleet/fleet.json;
+                facts = nixpkgs.lib.importJSON ./fleet/boxes/${file};
+                secrets = if builtins.pathExists ./fleet/secrets/${name}.yaml then ./fleet/secrets/${name}.yaml else null;
                 # a box can say which commit it runs (nixos-version --json)
                 modules = [ { system.configurationRevision = self.rev or null; } ];
               }
@@ -44,18 +44,18 @@
           )
           (
             nixpkgs.lib.filterAttrs (file: _: nixpkgs.lib.hasSuffix ".json" file) (
-              if builtins.pathExists ./boxes then builtins.readDir ./boxes else { }
+              if builtins.pathExists ./fleet/boxes then builtins.readDir ./fleet/boxes else { }
             )
           );
 
       packages = forSystems (system: rec {
-        commonty = nixpkgs.legacyPackages.${system}.callPackage ./cli/package.nix { };
+        commonty = nixpkgs.legacyPackages.${system}.callPackage ./core/cli/package.nix { };
         # the storage layer and its demo command (docs/design/storage.md)
-        storage = nixpkgs.legacyPackages.${system}.callPackage ./storage/package.nix { };
+        storage = nixpkgs.legacyPackages.${system}.callPackage ./core/storage/package.nix { };
         # accounts: the core rules and the names Worker, natively built (docs/design/accounts.md)
-        accounts = nixpkgs.legacyPackages.${system}.callPackage ./accounts/package.nix { };
+        accounts = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/package.nix { };
         # the names Worker as Cloudflare runs it: wasm and its JavaScript shim
-        accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./accounts/worker.nix { };
+        accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub
         commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };
         default = commonty;
@@ -63,7 +63,7 @@
         installer =
           (nixpkgs.lib.nixosSystem {
             inherit system;
-            modules = [ (import ./nix/installer (nixpkgs.lib.importJSON ./fleet.json)) ];
+            modules = [ (import ./os/installer (nixpkgs.lib.importJSON ./fleet/fleet.json)) ];
           }).config.system.build.isoImage;
       });
 

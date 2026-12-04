@@ -32,7 +32,7 @@ with subtest("it then enrols the box, restarts it, proves it and commits"):
     assert "found it at" in said and "restarted and opened by itself" in said, said
     kept = laptop.succeed("git -C /tmp/fleet ls-files").split()
     for name in ["box.json", "box.key", "box.recipient", "box.hostkey"]:
-        assert f"boxes/{name}" in kept, kept
-    assert "recovery/box.age" in kept, kept
-    facts = laptop.succeed("git -C /tmp/fleet show HEAD:boxes/box.json")
+        assert f"fleet/boxes/{name}" in kept, kept
+    assert "fleet/recovery/box.age" in kept, kept
+    facts = laptop.succeed("git -C /tmp/fleet show HEAD:fleet/boxes/box.json")
     assert "by-id" not in facts and "/dev/disk/by-partuuid/" in facts, facts

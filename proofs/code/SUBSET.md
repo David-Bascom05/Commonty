@@ -1,6 +1,6 @@
 # Rust that Aeneas can prove (aeneas bdd300bd, charon 0.1.332, 2026-12-03)
 
-Measured on `verify/probe/src/lib.rs` (one function per feature), not taken
+Measured on `proofs/code/probe/src/lib.rs` (one function per feature), not taken
 from docs. "Axiom" means it translates but the std function has no Lean model:
 the function exists in Lean but nothing can be proved about the call until
 someone writes a model. Treat axiom as unsupported.

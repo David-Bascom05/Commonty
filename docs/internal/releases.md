@@ -86,6 +86,6 @@ Until home1 has kept such a release:
 
 The new agent also falls back to `latest/download` when it cannot download
 `os.json`. Once home1 has kept a release with the index, remove that fallback
-(`release::latest` in `cli/src/shared/release.rs`, its use in `locate`, and in
-`previous` in `cli/src/releases/publish.rs`). After that, OS releases no longer
+(`release::latest` in `core/cli/src/shared/release.rs`, its use in `locate`, and in
+`previous` in `core/cli/src/releases/publish.rs`). After that, OS releases no longer
 need to be marked latest.

@@ -1,5 +1,5 @@
 {
-  description = "Charon + Aeneas, pinned, for proving storage/core";
+  description = "Charon + Aeneas, pinned, for proving core/storage/core";
 
   inputs.aeneas.url = "github:AeneasVerif/aeneas/bdd300bddcc9704c6c46273d38478ed30af1c5f3";
 

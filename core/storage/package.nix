@@ -5,7 +5,7 @@
   runTests ? false,
 }:
 let
-  rust = import ../nix/rust.nix { inherit pkgs lib; };
+  rust = import ../rust.nix { inherit pkgs lib; };
   crate =
     dir: extra:
     lib.fileset.toSource {

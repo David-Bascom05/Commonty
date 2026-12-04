@@ -5,8 +5,8 @@
 { pkgs, lib, ... }:
 let
   fixture = lib.importJSON ../../workers/storage/fixture.json;
-  # test keys, made by storage/net/examples/fixture.rs and checked in
-  # storage/net/src/config.rs (places_are_what_the_worker_computes)
+  # test keys, made by core/storage/net/examples/fixture.rs and checked in
+  # core/storage/net/src/config.rs (places_are_what_the_worker_computes)
   boxes = {
     a1 = {
       seed = "11";
@@ -76,7 +76,7 @@ let
     cp ${../../workers/storage/serve.mjs} $out/storage/serve.mjs
     cp ${../../workers/unlock/worker.js} $out/unlock/worker.js
   '';
-  # what enrolment makes on a real box (nix/disks/unlock/enrol.sh): the TPM's
+  # what enrolment makes on a real box (os/base/disks/unlock/enrol.sh): the TPM's
   # signing key under this boot's Secure Boot state, and its public half
   tpmKey = pkgs.writeShellApplication {
     name = "test-tpm-key";
@@ -86,7 +86,7 @@ let
       pkgs.tpm2-tools
     ];
     runtimeEnv.PCR_BANK = "sha256";
-    text = builtins.readFile ../../nix/disks/unlock/lib.sh + ''
+    text = builtins.readFile ../../os/base/disks/unlock/lib.sh + ''
       dir=/boot/commonty/unlock
       mkdir -p "$dir" /var/lib/commonty
       primary
@@ -127,7 +127,7 @@ let
     { pkgs, config, ... }:
     {
       imports = [
-        ../../nix/storage
+        ../../os/services/storage
         (address b.ip b.home)
       ];
       virtualisation.memorySize = 768;

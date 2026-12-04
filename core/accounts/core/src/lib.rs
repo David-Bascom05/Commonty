@@ -2,13 +2,13 @@
 //! rule, the names log, organisations and storage limits.
 //!
 //! No input or output, no crypto, no outside crates: plain structs, vectors and
-//! loops in the subset Aeneas translates to Lean (verify/SUBSET.md). Signatures
+//! loops in the subset Aeneas translates to Lean (proofs/code/SUBSET.md). Signatures
 //! are checked by the caller (the Worker, a client replaying the log); here an
 //! entry is the fact "signed by this key".
 
 #![forbid(unsafe_code)]
 // plain matches and loops over std helpers, so Aeneas sees only code it has
-// models for (verify/SUBSET.md)
+// models for (proofs/code/SUBSET.md)
 #![allow(
     clippy::manual_range_contains,
     clippy::match_like_matches_macro,

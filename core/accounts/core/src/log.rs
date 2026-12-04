@@ -205,7 +205,7 @@ pub fn last_seq(counters: &[Counter], k: &Key) -> u64 {
     0
 }
 
-// (a field borrowed inside a counting loop does not translate: verify/BLOCKERS.md)
+// (a field borrowed inside a counting loop does not translate: proofs/code/BLOCKERS.md)
 fn request_by(r: &Request, k: &Key) -> bool {
     same_key(&r.by, k)
 }

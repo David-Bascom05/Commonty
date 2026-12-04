@@ -17,7 +17,7 @@ ready(laptop, installer)
 with subtest("the install sees it has only SHA-1, says so, and records it"):
     installer.fail("test -e /sys/class/tpm/tpm0/pcr-sha256/7")
     install(laptop, installer)
-    facts = json.loads(laptop.succeed("cat /tmp/fleet/boxes/box.json"))
+    facts = json.loads(laptop.succeed("cat /tmp/fleet/fleet/boxes/box.json"))
     assert facts["pcrBank"] == "sha1", facts
 move_to(installer, box)
 first_boot(box)

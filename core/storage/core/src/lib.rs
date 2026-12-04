@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 // plain matches, subtractions and hand-written impls over std helpers and
-// derives, so Aeneas sees only code it has models for (verify/SUBSET.md)
+// derives, so Aeneas sees only code it has models for (proofs/code/SUBSET.md)
 #![allow(
     clippy::derivable_impls,
     clippy::manual_map,

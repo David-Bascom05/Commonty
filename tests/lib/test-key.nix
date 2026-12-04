@@ -1,6 +1,6 @@
 # For testing the disks alone: the keys lie in the clear on the boot
 # partition. A real box makes them from its TPM and the unlock service
-# (nix/disks/unlock)
+# (os/base/disks/unlock)
 { config, pkgs, ... }:
 {
   commonty.unlock.enable = false;

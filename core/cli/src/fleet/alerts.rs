@@ -2,6 +2,7 @@
 use super::unlock::{self, Signed};
 use crate::install::check_name;
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -55,7 +56,8 @@ struct Fleet {
 }
 
 fn fleet(repo: &Path) -> Result<Fleet> {
-    let text = fs::read_to_string(repo.join("fleet.json")).context("reading fleet.json")?;
+    let text =
+        fs::read_to_string(repo.join(FLEET).join("fleet.json")).context("reading fleet.json")?;
     serde_json::from_str(&text).context("fleet.json")
 }
 
@@ -87,7 +89,7 @@ pub fn run(command: &Alerts) -> Result<()> {
 fn send(args: &Signed, path: &str, order: Value) -> Result<Option<String>> {
     // a repository without fleet.json has no service either. --url is the
     // unlock service's, where both are published in one go
-    if !args.repo.join("fleet.json").exists() {
+    if !args.repo.join(FLEET).join("fleet.json").exists() {
         return Ok(None);
     }
     let Some(url) = fleet(&args.repo)?.alerts_url else {

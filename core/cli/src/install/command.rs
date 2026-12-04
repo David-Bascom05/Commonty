@@ -2,6 +2,7 @@ use super::machine::{self, Machine};
 use super::{finish, lan, ticket};
 use crate::install::ssh::Target;
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, Read, Write};
@@ -104,7 +105,7 @@ fn target(args: &Install, work: &Scratch) -> Result<Target> {
     }
 }
 
-/// boxes/<name>.json, which nix/box.nix reads
+/// fleet/boxes/<name>.json, which os/base/box.nix reads
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Facts {
@@ -192,7 +193,11 @@ pub fn run(args: &Install) -> Result<()> {
     }
     confirm(args, &name, &target, &system, &machine)?;
 
-    let facts_file = args.repo.join("boxes").join(format!("{name}.json"));
+    let facts_file = args
+        .repo
+        .join(FLEET)
+        .join("boxes")
+        .join(format!("{name}.json"));
     let mut facts = write_facts(args, &facts_file, &system, &machine)?;
     let (disko, system) = match &args.store_paths {
         Some(paths) => (paths[0].clone(), paths[1].clone()),
@@ -280,7 +285,11 @@ fn keep_host_key(args: &Install, name: &str, target: &Target) -> Result<()> {
          [ -e $k ] || ssh-keygen -q -t ed25519 -N '' -C '' -f $k\ncat $k.pub\n",
     )?;
     let key = lan::key_of(&public).context("the box made no host key")?;
-    let path = args.repo.join("boxes").join(format!("{name}.hostkey"));
+    let path = args
+        .repo
+        .join(FLEET)
+        .join("boxes")
+        .join(format!("{name}.hostkey"));
     fs::write(&path, key + "\n")?;
     println!("wrote {}", path.display());
     Ok(())
@@ -392,7 +401,7 @@ fn save_facts(path: &Path, facts: &Facts) -> Result<()> {
     Ok(())
 }
 
-/// The name of the partition each disk was given (nix/disks), as disko labels it
+/// The name of the partition each disk was given (os/base/disks), as disko labels it
 fn labels(disks: &Disks) -> Vec<(&String, String)> {
     disks
         .system
@@ -475,10 +484,18 @@ fn opaque_name(repo: &Path, mut draw: impl FnMut() -> Result<[u8; 2]>) -> Result
         let name = format!("box-{}", hex(&draw()?));
         let taken = ["json", "key", "recipient", "hostkey"]
             .iter()
-            .map(|kind| repo.join("boxes").join(format!("{name}.{kind}")))
+            .map(|kind| {
+                repo.join(FLEET)
+                    .join("boxes")
+                    .join(format!("{name}.{kind}"))
+            })
             .chain([
-                repo.join("secrets").join(format!("{name}.yaml")),
-                repo.join("recovery").join(format!("{name}.age")),
+                repo.join(FLEET)
+                    .join("secrets")
+                    .join(format!("{name}.yaml")),
+                repo.join(FLEET)
+                    .join("recovery")
+                    .join(format!("{name}.age")),
             ])
             .any(|f| f.exists());
         if !taken {
@@ -494,7 +511,11 @@ fn build(repo: &Path, name: &str) -> Result<(String, String)> {
     let added = Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(["add", "--intent-to-add", &format!("boxes/{name}.json")])
+        .args([
+            "add",
+            "--intent-to-add",
+            &format!("{FLEET}/boxes/{name}.json"),
+        ])
         .status()?;
     if !added.success() {
         bail!("git add failed");
@@ -639,10 +660,10 @@ disk-data0-zfs 0c9e6a5e-1f6b-4d1e-9d7e-2a1b3c4d5e6f\n";
     #[test]
     fn a_new_box_gets_a_name_no_other_has() {
         let repo = std::env::temp_dir().join(format!("commonty-names-{}", std::process::id()));
-        fs::create_dir_all(repo.join("boxes")).unwrap();
-        fs::create_dir_all(repo.join("secrets")).unwrap();
-        fs::write(repo.join("boxes/box-7f3a.json"), "{}").unwrap();
-        fs::write(repo.join("secrets/box-0001.yaml"), "").unwrap();
+        fs::create_dir_all(repo.join(FLEET).join("boxes")).unwrap();
+        fs::create_dir_all(repo.join(FLEET).join("secrets")).unwrap();
+        fs::write(repo.join(FLEET).join("boxes/box-7f3a.json"), "{}").unwrap();
+        fs::write(repo.join(FLEET).join("secrets/box-0001.yaml"), "").unwrap();
         let mut draws = [[0x7f, 0x3a], [0x00, 0x01], [0xbe, 0xef]].into_iter();
         let name = opaque_name(&repo, || Ok(draws.next().unwrap())).unwrap();
         assert_eq!(name, "box-beef");

@@ -24,11 +24,11 @@ def count(subject):
 with subtest("the admin names the boxes, and the box's reports are taken"):
     worker.succeed(
         f"install -m 600 {nix['adminKey']} /tmp/admin-key",
-        "mkdir -p /tmp/fleet/boxes",
-        "echo '{\"alertsUrl\": \"http://127.0.0.1:8001\", \"adminKeys\": []}' > /tmp/fleet/fleet.json",
+        "mkdir -p /tmp/fleet/fleet/boxes",
+        "echo '{\"alertsUrl\": \"http://127.0.0.1:8001\", \"adminKeys\": []}' > /tmp/fleet/fleet/fleet.json",
     )
-    key = laptop.succeed("cat /tmp/fleet/boxes/box.key").strip()
-    worker.succeed(f"echo {shlex.quote(key)} > /tmp/fleet/boxes/box.key")
+    key = laptop.succeed("cat /tmp/fleet/fleet/boxes/box.key").strip()
+    worker.succeed(f"echo {shlex.quote(key)} > /tmp/fleet/fleet/boxes/box.key")
     worker.succeed("commonty alerts publish --repo /tmp/fleet --key /tmp/admin-key")
     # the box checks in with the unlock service as it would on its own
     box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)

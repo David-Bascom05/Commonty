@@ -8,6 +8,7 @@ use crate::install::lan;
 use crate::install::ssh::Target;
 use crate::install::{check_name, Scratch};
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -71,6 +72,7 @@ pub fn run(args: &Finish) -> Result<()> {
     check_name(&args.name)?;
     let path = args
         .repo
+        .join(FLEET)
         .join("boxes")
         .join(format!("{}.hostkey", args.name));
     let key = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -110,8 +112,8 @@ pub fn run(args: &Finish) -> Result<()> {
 fn commit(repo: &Path, name: &str) -> Result<()> {
     let files: Vec<String> = ["json", "key", "recipient", "hostkey"]
         .iter()
-        .map(|kind| format!("boxes/{name}.{kind}"))
-        .chain([format!("recovery/{name}.age")])
+        .map(|kind| format!("{FLEET}/boxes/{name}.{kind}"))
+        .chain([format!("{FLEET}/recovery/{name}.age")])
         .filter(|f| repo.join(f).exists())
         .collect();
     let git = |words: &[&str]| {

@@ -2,6 +2,7 @@
 //! signed with an SSH key the service was deployed to trust.
 use crate::install::check_name;
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ const NAMESPACE: &str = "commonty-unlock";
 
 #[derive(clap::Subcommand)]
 pub enum Unlock {
-    /// Give the service the list of boxes and their keys (boxes/*.key)
+    /// Give the service the list of boxes and their keys (fleet/boxes/*.key)
     Publish(Signed),
     /// Every box the service knows: enrolled, when last home, waiting, stolen
     Status(Signed),
@@ -76,7 +77,8 @@ struct Fleet {
 }
 
 fn fleet(repo: &Path) -> Result<Fleet> {
-    let text = fs::read_to_string(repo.join("fleet.json")).context("reading fleet.json")?;
+    let text =
+        fs::read_to_string(repo.join(FLEET).join("fleet.json")).context("reading fleet.json")?;
     serde_json::from_str(&text).context("fleet.json")
 }
 
@@ -115,7 +117,7 @@ fn order(args: &OneBox, action: &str) -> Result<()> {
 
 pub(super) fn boxes(repo: &Path) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
-    for entry in fs::read_dir(repo.join("boxes")).context("reading boxes/")? {
+    for entry in fs::read_dir(repo.join(FLEET).join("boxes")).context("reading boxes/")? {
         let path = entry?.path();
         if path.extension().is_some_and(|e| e == "key") {
             let name = path

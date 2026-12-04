@@ -19,7 +19,7 @@ fn json(path: &PathBuf) -> Value {
 #[test]
 fn the_apps_configuration_holds() {
     let tauri = place("COMMONTY_APP_TAURI", "../tauri");
-    let fleet = json(&place("COMMONTY_FLEET", "../../fleet.json"));
+    let fleet = json(&place("COMMONTY_FLEET", "../../fleet/fleet.json"));
     let conf = json(&tauri.join("tauri.conf.json"));
     let mut caps = Vec::new();
     for entry in fs::read_dir(tauri.join("capabilities")).expect("capabilities/") {

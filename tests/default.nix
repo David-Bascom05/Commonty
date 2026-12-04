@@ -119,9 +119,9 @@ let
       builtins.attrNames denied
     );
   publicFiles = [
-    "fleet.json"
+    "fleet/fleet.json"
   ]
-  ++ map (f: "boxes/${f}") (builtins.attrNames (builtins.readDir ../boxes));
+  ++ map (f: "fleet/boxes/${f}") (builtins.attrNames (builtins.readDir ../fleet/boxes));
 in
 {
   # nothing in the public files ties a box to a person or a place; the deny
@@ -159,7 +159,7 @@ in
         f: map (what: "${f}: ${what}") (offences (builtins.readFile (../. + "/${f}")))
       ) publicFiles;
     in
-    assert builtins.elem "boxes/home1.json" publicFiles;
+    assert builtins.elem "fleet/boxes/home1.json" publicFiles;
     if wrongly != [ ] || blamed != [ ] then
       throw "public-facts: the deny list misses ${toString wrongly} or blames ${toString blamed}"
     else if found != [ ] then
@@ -169,9 +169,9 @@ in
 
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-    cat ${../nix/disks/unlock/lib.sh} ${../nix/disks/unlock/boot.sh} > unlock-boot.sh
+    cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
-    shellcheck --shell=sh -e SC2012 ${../cli/src/install/probe.sh}
+    shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
     touch $out
   '';
   # a box keeps the owner's files only once the fleet, its facts and its
@@ -235,27 +235,27 @@ in
       '';
 
   # the storage layer's unit, property, crash and simulation tests
-  storage = pkgs.callPackage ../storage/package.nix { runTests = true; };
+  storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic
-  accounts = pkgs.callPackage ../accounts/package.nix { runTests = true; };
+  accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
 
   # the admin's command and the box agent: their unit tests
-  cli = pkgs.callPackage ../cli/package.nix { runTests = true; };
+  cli = pkgs.callPackage ../core/cli/package.nix { runTests = true; };
   # the app's crates' tests on Linux, and its configuration audit
   app = pkgs.callPackage ../app/package.nix { runTests = true; };
 
   # Cargo.nix matches Cargo.lock in every workspace (else: nix run .#cargo-nix)
   cargo-nix =
     let
-      rust = import ../nix/rust.nix {
+      rust = import ../core/rust.nix {
         inherit pkgs;
         inherit (pkgs) lib;
       };
       stale =
-        rust.stale ../cli/Cargo.nix ../cli/Cargo.lock
-        ++ rust.stale ../storage/Cargo.nix ../storage/Cargo.lock
-        ++ rust.stale ../accounts/Cargo.nix ../accounts/Cargo.lock
+        rust.stale ../core/cli/Cargo.nix ../core/cli/Cargo.lock
+        ++ rust.stale ../core/storage/Cargo.nix ../core/storage/Cargo.lock
+        ++ rust.stale ../core/accounts/Cargo.nix ../core/accounts/Cargo.lock
         ++ rust.stale ../app/Cargo.nix ../app/Cargo.lock;
     in
     if stale == [ ] then

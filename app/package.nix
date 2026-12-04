@@ -1,6 +1,6 @@
 # The app for Linux. Other systems are built on GitHub's runners
 # (.github/workflows/app.yml). `core` and `keystore` build per crate through
-# crate2nix like the other workspaces (nix/rust.nix). The window's crate builds
+# crate2nix like the other workspaces (core/rust.nix). The window's crate builds
 # with Cargo in one derivation: Tauri's build scripts hand each other paths
 # inside their own build folders, which per-crate builds do not keep.
 {
@@ -21,7 +21,7 @@
   runTests ? false,
 }:
 let
-  rust = import ../nix/rust.nix { inherit pkgs lib; };
+  rust = import ../core/rust.nix { inherit pkgs lib; };
   crate =
     dir:
     lib.fileset.toSource {
@@ -63,11 +63,11 @@ let
       ./tauri/icons
       ./web
       ./isolation
-      ../fleet.json
-      ../storage/Cargo.toml
-      ../storage/core
-      ../storage/store
-      ../storage/net/Cargo.toml
+      ../fleet/fleet.json
+      ../core/storage/Cargo.toml
+      ../core/storage/core
+      ../core/storage/store
+      ../core/storage/net/Cargo.toml
     ];
   };
   app = rustPlatform.buildRustPackage {

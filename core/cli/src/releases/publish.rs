@@ -5,6 +5,7 @@
 use super::approve::{self, Approve, Build};
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release};
+use commonty::FLEET;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -157,7 +158,7 @@ fn commit(repo: &Path) -> Result<String> {
 fn build(repo: &Path, rev: &str) -> Result<BTreeMap<String, String>> {
     let repo = fs::canonicalize(repo)?;
     let mut out = BTreeMap::new();
-    for entry in fs::read_dir(repo.join("boxes")).context("reading boxes/")? {
+    for entry in fs::read_dir(repo.join(FLEET).join("boxes")).context("reading boxes/")? {
         let path = entry?.path();
         if path.extension().is_none_or(|e| e != "json") {
             continue;
@@ -395,7 +396,8 @@ fn upload(repo: &str, release: &Release, out: &Path) -> Result<()> {
 }
 
 pub fn run(args: &Publish) -> Result<()> {
-    let text = fs::read_to_string(args.repo.join("fleet.json")).context("reading fleet.json")?;
+    let text = fs::read_to_string(args.repo.join(FLEET).join("fleet.json"))
+        .context("reading fleet.json")?;
     let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
     let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let home = PathBuf::from(std::env::var_os("HOME").context("no HOME")?);

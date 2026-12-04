@@ -7,15 +7,15 @@ use p256::pkcs8::DecodePublicKey;
 
 // A box's network key is its own only when its TPM key says so: the box
 // signs this with the P-256 key it uses with the unlock and alerts services
-// (nix/disks/unlock/lib.sh, sign: SHA-256, r and s as they are), and whoever
-// knows the TPM key from boxes/<name>.key checks it.
+// (os/base/disks/unlock/lib.sh, sign: SHA-256, r and s as they are), and whoever
+// knows the TPM key from fleet/boxes/<name>.key checks it.
 // `at`: when the TPM vouched; a newer binding replaces an older one, never
 // the other way round (Bindings)
 pub fn message(name: &str, key: &Key, at: u64) -> Vec<u8> {
     format!("commonty storage key v2\0{name}\0{}\0{at}", hex(key)).into_bytes()
 }
 
-// `tpm`: the SPKI, base64 as in boxes/<name>.key (either alphabet);
+// `tpm`: the SPKI, base64 as in fleet/boxes/<name>.key (either alphabet);
 // `sig`: base64url, as the box writes it
 pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool {
     let tpm = tpm.trim().replace('-', "+").replace('_', "/");

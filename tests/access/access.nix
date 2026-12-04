@@ -7,9 +7,9 @@ in
   nodes = {
     box = {
       imports = [
-        ../../nix/options.nix
-        ../../nix/system/base.nix
-        ../../nix/access/access.nix
+        ../../os/base/options.nix
+        ../../os/base/system/base.nix
+        ../../os/base/access/access.nix
       ];
       commonty.fleet.adminKeys = [ keys.snakeOilEd25519PublicKey ];
       # something listening that no one declared a port for

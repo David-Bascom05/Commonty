@@ -1,7 +1,7 @@
 #!/bin/sh
-# usage: verify/extract.sh <crate dir> <Lean module dir under verify/lean> <Lean namespace> [charon args...]
-# Copies the crate to a fresh verify/target/src/<name>-<time> (the source tree is never written), runs
-# Charon then Aeneas, and writes <dir>/<Module>.lean into verify/lean. Every heavy step runs under fbuild.
+# usage: proofs/code/extract.sh <crate dir> <Lean module dir under proofs/code/lean> <Lean namespace> [charon args...]
+# Copies the crate to a fresh proofs/code/target/src/<name>-<time> (the source tree is never written), runs
+# Charon then Aeneas, and writes <dir>/<Module>.lean into proofs/code/lean. Every heavy step runs under fbuild.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 crate=$(cd "$1" && pwd); sub=$2; ns=$3; shift 3

@@ -1,7 +1,7 @@
 { inputs }:
 {
   # one box: the fleet's settings, and the box's own facts as the installer
-  # wrote them (boxes/<name>.json)
+  # wrote them (fleet/boxes/<name>.json)
   mkBox =
     {
       name,
@@ -45,7 +45,7 @@
         ./access/tunnel.nix
         ./updates
         ./alerts
-        ./storage
+        ../services/storage
         (
           { config, ... }:
           {

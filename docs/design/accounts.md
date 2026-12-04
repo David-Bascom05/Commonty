@@ -1,6 +1,6 @@
 # Accounts
 
-Status: the rules and the names Worker are built (`accounts/`), and items 1, 2,
+Status: the rules and the names Worker are built (`core/accounts/`), and items 1, 2,
 3, 7 and 8 below are proved, in the model and on the Rust; sign-in, passkeys,
 the app (app.md) and the Worker's deployment are not built.
 

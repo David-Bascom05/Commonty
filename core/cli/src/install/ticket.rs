@@ -1,4 +1,4 @@
-//! The tickets this machine has written sticks with (nix/installer/proof.nix)
+//! The tickets this machine has written sticks with (os/installer/proof.nix)
 use crate::install::lan;
 use anyhow::{Context, Result};
 use std::fs;

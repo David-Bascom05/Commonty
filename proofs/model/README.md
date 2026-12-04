@@ -186,7 +186,7 @@ account back with the root key (`fork_by_root`: a branch is taken only at a link
 signed; `run_prefix`: otherwise what a box held stays a prefix of what it holds). `run_valid`:
 a box only ever holds a valid chain; `readmit_needs_other`: in a valid chain a device comes back
 only by another's signature. The rule is the code's `core::account::may_replace`
-(`verify/`, `account.may_replace_spec`, `may_replace_never_back`). No assumptions beyond
+(`proofs/code/`, `account.may_replace_spec`, `may_replace_never_back`). No assumptions beyond
 signatures being checked (a link's signer is who signed it).
 
 `device_holds_own_owner`, `device_never_holds_another_owners`: a device knows its owner's root
@@ -197,7 +197,7 @@ another owner's valid chain included, it only ever holds chains rooted at its ow
 ## Where boxes are (`Storage/Located.lean`)
 
 The placement proofs take each place's region and home as given. `Storage.Located`: a device
-takes them only from statements it checks (`storage/store/src/locate.rs`). With the signature
+takes them only from statements it checks (`core/storage/store/src/locate.rs`). With the signature
 scheme unforgeable (`Sound`, a hypothesis), `region_signed_by_worker`: a region a device uses
 for a box is one the Worker signed for that very box; `home_signed`: a home is the owner's own
 name for it, signed by one of the owner's signers, or the home the Worker signed for it;
@@ -291,7 +291,7 @@ Every rule that came from a finding, with the theorem proving the corrected mech
    merges in any order), `Index.purged_mono`, and `Index.keep_both_unless_purged`.
 8. **Only the owner's signed keep record lets a box drop a copy, and only for a higher place.**
    `WorkerAdversary.keeps_copy`, `step_keeps_copy`, `step_inv`, `step_spare_mono`, with the
-   code's check proved in `verify/` (`repair.give_way_to_spec`, `give_way_to_never_both`).
+   code's check proved in `proofs/code/` (`repair.give_way_to_spec`, `give_way_to_never_both`).
    The Worker's receipts delete nothing. Without the order: `unordered_keeps_lose_piece`.
 
 ## Model to implementation
@@ -403,8 +403,8 @@ Smaller notes:
 
 Same project, library `Accounts`; `Axioms.lean` lists its theorems too (all on `propext`,
 `Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 7 and 8 are modelled here; 4 to 6 wait
-on sign-in and storage keys. The model follows `accounts/core` rule for rule; the Aeneas
-proofs in `verify/accounts-lean` are about the Rust itself.
+on sign-in and storage keys. The model follows `core/accounts/core` rule for rule; the Aeneas
+proofs in `proofs/code/accounts-lean` are about the Rust itself.
 
 Adversary, in every theorem below: any party submits any message, replays any old one, and
 the Worker reorders, drops, delays and time-stamps as it likes (a run is any list of
@@ -452,4 +452,4 @@ every message carrying an honest key was signed by it.
   `successor_active`, `successor_prefers_admin`.
 
 Not modelled: the epoch counter's overflow (`org::act` refuses with `Exhausted`), and that
-an organisation always keeps an owner (tested in `accounts/core/tests/org.rs`).
+an organisation always keeps an owner (tested in `core/accounts/core/tests/org.rs`).

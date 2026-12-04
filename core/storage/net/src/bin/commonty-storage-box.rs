@@ -42,7 +42,7 @@ fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), E
 }
 
 // when the TPM vouched for this box's key, and its signature, written beside it before the
-// server starts (nix/storage/bind.sh); without one, owners and the Worker
+// server starts (os/services/storage/bind.sh); without one, owners and the Worker
 // do not take this box
 fn tpm_binding(cfg: &BoxConfig) -> Option<(u64, String)> {
     let mut path = cfg.key_file.clone().into_os_string();

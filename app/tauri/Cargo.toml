@@ -22,7 +22,7 @@ commonty-app-core = { path = "../core" }
 [dependencies]
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
-commonty-storage = { path = "../../storage/store" }
+commonty-storage = { path = "../../core/storage/store" }
 # custom-protocol: the window serves only the bundled pages, never a dev server
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }

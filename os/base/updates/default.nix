@@ -9,7 +9,7 @@
 let
   cfg = config.commonty.update;
   fleet = config.commonty.fleet;
-  agent = pkgs.callPackage ../../cli/package.nix { agentOnly = true; };
+  agent = pkgs.callPackage ../../../core/cli/package.nix { agentOnly = true; };
   signers = pkgs.writeText "allowed-signers" (
     lib.concatMapStrings (key: "admin namespaces=\"commonty-release,commonty-release-index\" ${key}\n") fleet.releaseKeys
   );

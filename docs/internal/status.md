@@ -51,7 +51,7 @@ Design in [../design/storage.md](../design/storage.md). Off on every box until
 turned on; home1's system is unchanged by it.
 
 Proved in Lean, with no gaps and only Lean's three standard axioms
-(`proofs/storage/README.md`, `verify/README.md`):
+(`proofs/model/README.md`, `proofs/code/README.md`):
 
 - The design: all 12 properties of "What is proved", and every rule the proofs
   corrected: one piece per disk, a safety-first ratio below the target that
@@ -60,9 +60,9 @@ Proved in Lean, with no gaps and only Lean's three standard axioms
   the recovery key always reaches, deletions that stay deleted; and that a
   revoked device opens no current file and never gets back onto a box by
   itself, and that owners sharing a box cannot touch each other's records.
-- The code: every function of `storage/core` (Rust), translated by Aeneas and
+- The code: every function of `core/storage/core` (Rust), translated by Aeneas and
   proved; re-translating the code on this branch gives the same Lean.
-  `verify/check.sh` rebuilds and audits it.
+  `proofs/code/check.sh` rebuilds and audits it.
 
 Tested (`nix build .#checks.x86_64-linux.storage` and `storage-boxes`):
 
@@ -73,7 +73,7 @@ Tested (`nix build .#checks.x86_64-linux.storage` and `storage-boxes`):
   and its pieces rebuilt once, its return, a lying box caught with nothing lost.
 - The storage Worker's relay, leases and spot checks with node.
 
-Speed, on this laptop (`storage/BENCHMARKS.md`): encrypting and splitting
+Speed, on this laptop (`core/storage/BENCHMARKS.md`): encrypting and splitting
 1.2-1.4 GB/s, listing 10,000 files 0.7 ms, a movie's first bytes under 1 ms
 from local boxes, house-network transfer 250 MB/s up and 680 MB/s down.
 
@@ -89,16 +89,16 @@ Not done:
 ## Accounts (branch accounts, nothing deployed)
 
 Design in [../design/accounts.md](../design/accounts.md). Built: the pure rules
-(`accounts/core`) and the names Worker (`accounts/worker`); no sign-in yet.
+(`core/accounts/core`) and the names Worker (`core/accounts/worker`); no sign-in yet.
 
-Proved in Lean, only Lean's three standard axioms (`proofs/storage/README.md`,
-Accounts; `verify/README.md`):
+Proved in Lean, only Lean's three standard axioms (`proofs/model/README.md`,
+Accounts; `proofs/code/README.md`):
 
 - The design, items 1, 2, 3, 7 and 8 of "What is proved", against anyone
   sending, replaying and a Worker reordering or dropping anything but unable to
   sign for others' keys; plus the limits (6 names an account, 5 open invite
   requests a member).
-- The code: every function of `accounts/core`, translated by Aeneas; the name
+- The code: every function of `core/accounts/core`, translated by Aeneas; the name
   check decides the model's name rule.
 
 Tested (`nix build .#checks.x86_64-linux.accounts`): property tests of every

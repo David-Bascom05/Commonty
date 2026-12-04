@@ -90,7 +90,7 @@ laptop.succeed("COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --name oth
 other = laptop.succeed("commonty-storage fleet owner --dir /tmp/other").strip()
 assert len(other) == 64 and other != owner, other
 
-# the admin gives the Worker the boxes' TPM keys (boxes/<name>.key), and the
+# the admin gives the Worker the boxes' TPM keys (fleet/boxes/<name>.key), and the
 # owners the boxes serve
 worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
 cloud.succeed(

@@ -1,16 +1,16 @@
 #!/bin/sh
-# usage: verify/extract-core.sh [storage-core checkout] [git rev]
-# Takes storage/core at a commit of the storage-core branch (git archive, so the checkout is only read),
-# runs Charon on it alone, and writes verify/core-lean/Core/Core.lean (namespace StorageCore).
+# usage: proofs/code/extract-core.sh [checkout] [git rev]
+# Takes core/storage/core at a commit (git archive, so the checkout is only read),
+# runs Charon on it alone, and writes proofs/code/core-lean/Core/Core.lean (namespace StorageCore).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-repo=${1:-$HOME/projects/Commonty-storage-core}
+repo=${1:-$here/../..}
 rev=$(git -C "$repo" rev-parse "${2:-HEAD}")
 [ -x "$here/result-tools/bin/aeneas" ] || FBUILD_MEM=8G ~/.local/bin/fbuild nix build "$here#default" -o "$here/result-tools"
 bin=$here/result-tools/bin
 work=$here/target/src/core-$(echo "$rev" | cut -c1-12)
 mkdir -p "$work"
-git -C "$repo" archive "$rev" storage/Cargo.toml storage/Cargo.lock storage/core | tar -x -C "$work"
+git -C "$repo" archive "$rev" core/storage/Cargo.toml core/storage/Cargo.lock core/storage/core | tar -x -C "$work"
 # the core alone: the sibling crates of the workspace are not needed
 sed -i 's/^members = .*/members = ["core"]/' "$work/storage/Cargo.toml"
 cd "$work/storage/core"

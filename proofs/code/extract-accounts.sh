@@ -1,16 +1,16 @@
 #!/bin/sh
-# usage: verify/extract-accounts.sh [checkout] [git rev]
-# Takes accounts/core at a commit (git archive, so the checkout is only read), runs Charon on it
-# alone, and writes verify/accounts-lean/Accounts/ (namespace AccountsCore).
+# usage: proofs/code/extract-accounts.sh [checkout] [git rev]
+# Takes core/accounts/core at a commit (git archive, so the checkout is only read), runs Charon on it
+# alone, and writes proofs/code/accounts-lean/Accounts/ (namespace AccountsCore).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-repo=${1:-$here/..}
+repo=${1:-$here/../..}
 rev=$(git -C "$repo" rev-parse "${2:-HEAD}")
 [ -x "$here/result-tools/bin/aeneas" ] || FBUILD_MEM=8G ~/.local/bin/fbuild nix build "$here#default" -o "$here/result-tools"
 bin=$here/result-tools/bin
 work=$here/target/src/accounts-$(echo "$rev" | cut -c1-12)
 mkdir -p "$work"
-git -C "$repo" archive "$rev" accounts/Cargo.toml accounts/Cargo.lock accounts/core | tar -x -C "$work"
+git -C "$repo" archive "$rev" core/accounts/Cargo.toml core/accounts/Cargo.lock core/accounts/core | tar -x -C "$work"
 # the core alone: the Worker is not needed
 sed -i 's/^members = .*/members = ["core"]/' "$work/accounts/Cargo.toml"
 cd "$work/accounts/core"

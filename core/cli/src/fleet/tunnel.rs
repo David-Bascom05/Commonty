@@ -1,9 +1,10 @@
 //! The way in from outside the house: a Cloudflare tunnel per box carrying SSH,
-//! behind an Access login (nix/access/tunnel.nix). Everything here is made
+//! behind an Access login (os/base/access/tunnel.nix). Everything here is made
 //! again or left as it is when run twice
 use super::secrets;
 use crate::install::{check_name, Scratch};
 use anyhow::{bail, Context, Result};
+use commonty::FLEET;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs;
@@ -65,7 +66,8 @@ struct Fleet {
 
 pub fn host(repo: &Path, name: &str) -> Result<String> {
     check_name(name)?;
-    let text = fs::read_to_string(repo.join("fleet.json")).context("reading fleet.json")?;
+    let text =
+        fs::read_to_string(repo.join(FLEET).join("fleet.json")).context("reading fleet.json")?;
     let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
     let domain = fleet
         .ssh_domain
@@ -314,7 +316,7 @@ fn add(args: &Add) -> Result<()> {
         args.secrets_key.as_deref(),
     )?;
     println!(
-        "{}'s tunnel token is in secrets/{}.yaml: a release takes it there",
+        "{}'s tunnel token is in fleet/secrets/{}.yaml: a release takes it there",
         args.name, args.name
     );
     Ok(())
@@ -329,6 +331,7 @@ pub fn ssh(args: &Ssh) -> Result<()> {
     // the box's own key, as its install kept it, where there is one
     let kept = args
         .repo
+        .join(FLEET)
         .join("boxes")
         .join(format!("{}.hostkey", args.name));
     if let Ok(key) = fs::read_to_string(&kept) {

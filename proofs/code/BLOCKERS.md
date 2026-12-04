@@ -1,4 +1,4 @@
-# What stops storage/core reaching Lean
+# What stops core/storage/core reaching Lean
 
 Current source: storage-core `3a7440f` (`./extract-core.sh <checkout> 3a7440f`).
 Every function translates, with no patch to the generated Lean and no std model.

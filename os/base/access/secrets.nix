@@ -23,7 +23,7 @@ in
   options.commonty.secretsFile = lib.mkOption {
     type = lib.types.nullOr (lib.types.either lib.types.path lib.types.str);
     default = null;
-    description = "secrets/<box>.yaml. None until the box has made its key and been given something.";
+    description = "fleet/secrets/<box>.yaml. None until the box has made its key and been given something.";
   };
 
   config = lib.mkMerge [

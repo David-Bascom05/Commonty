@@ -18,7 +18,7 @@ with subtest("the install gives the pools the box's own key"):
         "&& ls /tmp/esp/commonty/unlock && umount /tmp/esp"
     )
     assert left.split() == ["recovery.age"], left
-    first_copy = laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age")
+    first_copy = laptop.succeed("base64 -w0 /tmp/fleet/fleet/recovery/box.age")
 move_to(installer, box)
 first_boot(box)
 
@@ -37,7 +37,7 @@ with subtest("until it enrols, the box opens with the install's key"):
 with subtest("the admin enrols it, and the install's key is destroyed"):
     enrol(laptop, box)
     box.fail(f"tpm2_nvreadpublic {INSTALL_KEY}")
-    assert laptop.succeed("base64 -w0 /tmp/fleet/recovery/box.age") != first_copy
+    assert laptop.succeed("base64 -w0 /tmp/fleet/fleet/recovery/box.age") != first_copy
 
 box.shutdown()
 laptop.succeed("tar -cf /tmp/fleet.tar -C /tmp fleet")

@@ -2,11 +2,11 @@
 
 Code, tests and OS use the same areas.
 
-- `nix/`: the OS. `box.nix` makes one box from the fleet's settings and the box's
+- `os/`: the OS. `box.nix` makes one box from the fleet's settings and the box's
   facts file (`options.nix`). Its parts: `system/` (the machine and how it
   boots), `access/` (logins and secrets), `disks/` (layout and unlocking),
   `updates/` (taking releases). `installer/` is the stick.
-- `cli/src/`: `commonty`, which the admin runs: `install/` (`stick`, `probe`,
+- `core/cli/src/`: `commonty`, which the admin runs: `install/` (`stick`, `probe`,
   `install`, `finish`, `enrol`, `recover`), `releases/` (`release`, `manifest`,
   `approve`) and `fleet/` (`unlock`, `secrets`). `bin/commonty-agent.rs` takes
   releases on a box; `shared/` is what both use.
@@ -16,12 +16,12 @@ Code, tests and OS use the same areas.
 - `workers/unlock/`: the unlock service, one file on Cloudflare with no
   libraries. `serve.mjs` runs the same code on an ordinary machine for tests.
 - `fleet.json`: the fleet's public keys and where its services are.
-- `storage/`: the storage layer, three crates: `core` (pure, proved in
-  `verify/`), `store` and `net`.
-- `accounts/`: accounts, two crates: `core` (pure rules: usernames, the names log,
-  organisations, storage limits; proved in `verify/` and modelled in
-  `proofs/storage/Accounts`) and `worker` (the names Worker, a Durable Object in
-  Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
+- `core/storage/`: the storage layer, three crates: `core` (pure, proved in
+  `proofs/code/`), `store` and `net`.
+- `core/accounts/`: accounts, two crates: `core` (pure rules: usernames, the names log,
+  organisations, storage limits; proved in `proofs/code/` and modelled in
+  `proofs/model/Accounts`) and `worker` (the names Worker, a Durable Object in
+  Rust; `core/accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
 - `app/`: the app (Tauri 2), three crates: `core` (pure: releases, locking, the
   window's commands, the config audit), `keystore` (where the device key is
   kept on each system) and `tauri` (the window and the rest); `web/` is its
@@ -32,7 +32,7 @@ Code, tests and OS use the same areas.
   ([releases](releases.md)).
 - Rust builds through crate2nix: every crate, each dependency included, is its
   own cached build, so a change rebuilds only the crates it touches.
-  `cli/Cargo.nix`, `storage/Cargo.nix`, `accounts/Cargo.nix` and `app/Cargo.nix` are generated from `Cargo.lock`:
+  `core/cli/Cargo.nix`, `core/storage/Cargo.nix`, `core/accounts/Cargo.nix` and `app/Cargo.nix` are generated from `Cargo.lock`:
   after changing dependencies, run `nix run .#cargo-nix` and commit them.
 - `tests/`: virtual machines booted and driven. A test is `<area>/<name>.nix`, the
   machines, and `<name>.py`, what happens to them. Those that install a box share

@@ -80,9 +80,9 @@ with subtest("a release made by `commonty release`, as flat files, is fetched an
     }
     worker.succeed(
         f"install -m 600 {nix['adminKey']} /tmp/admin-key",
-        "mkdir -p /tmp/fleet && cd /tmp/fleet && git init -q",
-        f"echo {shlex.quote(json.dumps(fleet))} > /tmp/fleet/fleet.json",
-        "cd /tmp/fleet && git add fleet.json "
+        "mkdir -p /tmp/fleet/fleet && cd /tmp/fleet && git init -q",
+        f"echo {shlex.quote(json.dumps(fleet))} > /tmp/fleet/fleet/fleet.json",
+        "cd /tmp/fleet && git add fleet/fleet.json "
         "&& git -c user.name=t -c user.email=t@invalid commit -qm fleet",
     )
     worker.succeed(
