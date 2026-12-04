@@ -12,3 +12,6 @@ import AccountsProofs.Org
 import AccountsProofs.Usage
 import AccountsProofs.Succession
 import AccountsProofs.OrgSuccession
+import AccountsProofs.Hold
+import AccountsProofs.SignIn
+import AccountsProofs.Guess
