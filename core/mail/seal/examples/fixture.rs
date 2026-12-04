@@ -50,7 +50,7 @@ const WORDS: [&str; 24] = [
     "z",
 ];
 
-fn err(r: Result<(), Refused>) -> Value {
+fn err(r: Result<(), Refusal>) -> Value {
     match r {
         Ok(()) => Value::Null,
         Err(e) => json!(format!("{e:?}")),

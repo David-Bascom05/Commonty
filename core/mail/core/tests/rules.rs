@@ -168,7 +168,7 @@ fn alias_limits() {
     }
     assert_eq!(
         make_alias(&mut d, &me, b"a.x", 5),
-        Err(Refused::TooManyToday)
+        Err(Refusal::TooManyToday)
     );
     make_alias(&mut d, &me, b"a.x", 6).unwrap();
     for day in 7..16 {
@@ -179,18 +179,18 @@ fn alias_limits() {
         }
     }
     assert_eq!(aliases_of(&d.aliases, &me), 100);
-    assert_eq!(make_alias(&mut d, &me, b"c.c", 99), Err(Refused::TooMany));
+    assert_eq!(make_alias(&mut d, &me, b"c.c", 99), Err(Refusal::TooMany));
     // switched off, still counted and never free
     switch_alias(&mut d, &me, b"a.1", false).unwrap();
     assert_eq!(deliver(&d, b"a.1"), None);
     assert_eq!(holder(&d, b"a.1"), Some(me));
     assert_eq!(
         make_alias(&mut d, &acct(2), b"a.1", 99),
-        Err(Refused::Taken)
+        Err(Refusal::Taken)
     );
     assert_eq!(
         switch_alias(&mut d, &acct(2), b"a.2", false),
-        Err(Refused::NotYours)
+        Err(Refusal::NotYours)
     );
     switch_alias(&mut d, &me, b"a.1", true).unwrap();
     assert_eq!(deliver(&d, b"A.1"), Some(me));
@@ -209,19 +209,19 @@ fn names_are_kept_through_renames() {
     assert_eq!(deliver(&d, b"ann"), Some(acct(1)));
     assert_eq!(
         take_names(&mut d, vec![n("anna", 1)]),
-        Err(Refused::NameMoved)
+        Err(Refusal::NameMoved)
     );
     assert_eq!(
         take_names(&mut d, vec![n("anna", 1), n("ann", 2)]),
-        Err(Refused::NameMoved)
+        Err(Refusal::NameMoved)
     );
     assert_eq!(
         take_names(&mut d, vec![n("anna", 1), n("ann", 1), n("ann", 1)]),
-        Err(Refused::NameTwice)
+        Err(Refusal::NameTwice)
     );
     assert_eq!(
         take_names(&mut d, vec![n("anna", 1), n("ann", 1), n("a.b", 2)]),
-        Err(Refused::NotAUsername)
+        Err(Refusal::NotAUsername)
     );
     assert_eq!(deliver(&d, b"nobody"), None);
     assert_eq!(deliver(&d, b"ann+x"), None);

@@ -37,7 +37,7 @@ pub struct Directory {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refused {
+pub enum Refusal {
     // the table holds something that is not a username
     NotAUsername,
     // the table names one username twice
@@ -128,11 +128,11 @@ pub fn deliver(d: &Directory, to: &[u8]) -> Option<Key> {
     }
 }
 
-fn names_shaped(new: &[Name]) -> Result<(), Refused> {
+fn names_shaped(new: &[Name]) -> Result<(), Refusal> {
     let mut i = 0;
     while i < new.len() {
         if !username_ok(&new[i].name) {
-            return Err(Refused::NotAUsername);
+            return Err(Refusal::NotAUsername);
         }
         i += 1;
     }
@@ -151,27 +151,27 @@ fn seen_before(new: &[Name], i: usize) -> bool {
     false
 }
 
-fn names_once(new: &[Name]) -> Result<(), Refused> {
+fn names_once(new: &[Name]) -> Result<(), Refusal> {
     let mut i = 0;
     while i < new.len() {
         if seen_before(new, i) {
-            return Err(Refused::NameTwice);
+            return Err(Refusal::NameTwice);
         }
         i += 1;
     }
     Ok(())
 }
 
-fn names_kept(old: &[Name], new: &[Name]) -> Result<(), Refused> {
+fn names_kept(old: &[Name], new: &[Name]) -> Result<(), Refusal> {
     let mut i = 0;
     while i < old.len() {
         match name_at(new, &old[i].name) {
             Some(j) => {
                 if !same_key(&new[j].account, &old[i].account) {
-                    return Err(Refused::NameMoved);
+                    return Err(Refusal::NameMoved);
                 }
             }
-            None => return Err(Refused::NameMoved),
+            None => return Err(Refusal::NameMoved),
         }
         i += 1;
     }
@@ -180,7 +180,7 @@ fn names_kept(old: &[Name], new: &[Name]) -> Result<(), Refused> {
 
 // A newer names table: usernames only, each once, and every name the old
 // one held still held by the same account (names are never freed).
-pub fn check_names(old: &[Name], new: &[Name]) -> Result<(), Refused> {
+pub fn check_names(old: &[Name], new: &[Name]) -> Result<(), Refusal> {
     match names_shaped(new) {
         Ok(()) => {}
         Err(e) => return Err(e),
@@ -192,7 +192,7 @@ pub fn check_names(old: &[Name], new: &[Name]) -> Result<(), Refused> {
     names_kept(old, new)
 }
 
-pub fn take_names(d: &mut Directory, new: Vec<Name>) -> Result<(), Refused> {
+pub fn take_names(d: &mut Directory, new: Vec<Name>) -> Result<(), Refusal> {
     match check_names(&d.names, &new) {
         Ok(()) => {
             d.names = new;
@@ -236,19 +236,19 @@ pub fn made_on(aliases: &[Alias], account: &Key, day: u64) -> u64 {
 
 // Make an alias for `account`, on day `day`. Every alias ever made counts
 // against the 100, switched off or not: none is ever freed or reused.
-pub fn make_alias(d: &mut Directory, account: &Key, name: &[u8], day: u64) -> Result<(), Refused> {
+pub fn make_alias(d: &mut Directory, account: &Key, name: &[u8], day: u64) -> Result<(), Refusal> {
     if !alias_ok(name) {
-        return Err(Refused::NotAnAlias);
+        return Err(Refusal::NotAnAlias);
     }
     match holder(d, name) {
-        Some(_) => return Err(Refused::Taken),
+        Some(_) => return Err(Refusal::Taken),
         None => {}
     }
     if aliases_of(&d.aliases, account) >= MAX_ALIASES {
-        return Err(Refused::TooMany);
+        return Err(Refusal::TooMany);
     }
     if made_on(&d.aliases, account, day) >= ALIASES_A_DAY {
-        return Err(Refused::TooManyToday);
+        return Err(Refusal::TooManyToday);
     }
     let mut copy = Vec::new();
     let mut i = 0;
@@ -271,16 +271,16 @@ pub fn switch_alias(
     account: &Key,
     name: &[u8],
     on: bool,
-) -> Result<(), Refused> {
+) -> Result<(), Refusal> {
     match alias_at(&d.aliases, name) {
         Some(j) => {
             if !same_key(&d.aliases[j].account, account) {
-                return Err(Refused::NotYours);
+                return Err(Refusal::NotYours);
             }
             d.aliases[j].on = on;
             Ok(())
         }
-        None => Err(Refused::NoSuchAlias),
+        None => Err(Refusal::NoSuchAlias),
     }
 }
 
@@ -297,7 +297,7 @@ fn alias_seen_before(aliases: &[Alias], i: usize) -> bool {
     false
 }
 
-fn passed(r: Result<(), Refused>) -> bool {
+fn passed(r: Result<(), Refusal>) -> bool {
     match r {
         Ok(()) => true,
         Err(_) => false,
