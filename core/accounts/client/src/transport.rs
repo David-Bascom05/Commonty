@@ -106,7 +106,7 @@ impl Transport for Local {
         };
         let now = *self.now.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = self.service.lock().unwrap_or_else(|e| e.into_inner());
-        let r = s.handle(method, path, query, None, body, now, &mut rand_core::OsRng);
+        let r = s.handle(method, path, query, body, now, &mut rand_core::OsRng);
         Ok(Answer {
             status: r.status,
             body: r.body.into_bytes(),

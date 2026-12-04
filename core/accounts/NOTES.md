@@ -67,7 +67,7 @@
 - Renamed from the names Worker: it answers at `users.commonty.org`
   (`worker/wrangler.toml`), Durable Object `USERS` (class `Users`, one object
   named "users"), bindings `FLEET_OWNER`, `ADMIN_KEYS` (fleet.json's
-  adminKeys), secret `OUTBOX_TOKEN`, optional service `MAIL_HOOK`.
+  adminKeys), `LINK_ORIGIN`, service `MAIL`, secrets `NAMES_SEED`, `USERS_SEED`.
 - Records: names-log entries and sign-in steps share one hash chain. Signed
   bytes carry the record's account, who signed (`by`) and its sequence;
   admin records carry an SSH signature (`ssh-keygen -Y sign -n
@@ -87,19 +87,21 @@
 - `POST /v1/password/{register,login,finish}`: OPAQUE (opaque-ke 4:
   Ristretto255, 3DH, Argon2id on the device). The server setup is made at the
   first password request and stored with that request whatever its outcome.
-- Emails (the hook for the mail side): `invite-created` (to, code, index),
-  `device-added` (to, username, way: device / security key / passkey /
-  password, index) to the address on file before the batch, and
-  `address-changed` to the old address. Each is stored in the outbox
-  (`o:<n>`), handed to `MAIL_HOOK` when bound (acked one by one), else read
-  with `GET /v1/outbox` and `POST /v1/outbox/ack {upto}` with `Authorization:
-  Bearer <OUTBOX_TOKEN>`. Cost: the invite's code passes through the Worker
-  on its way to the mail side; a lying Worker could use it to claim a name
-  through that invite (it can refuse the real invitee anyway, and the claim
-  is in the log the admin checks).
+- Mail (`mailside.rs`, docs/internal/mail.md): the users Worker publishes the
+  mail Worker's names table (every account's names, its devices' keys, its
+  mail key; signed with NAMES_SEED) and asks it for notices (signed with
+  USERS_SEED): `verify` for each new outside address, an invite once its
+  address is confirmed, `device` for a new way in (to the address on file
+  before the batch), `address-changed` to the old address. Each is kept in
+  the outbox (`o:<n>`) until the mail Worker takes it, asked again every 10
+  minutes while the address is not confirmed, dropped after 14 days. Cost:
+  the invite's code passes through both Workers on its way into the invite
+  email; a lying Worker could use it to claim a name through that invite (it
+  can refuse the real invitee anyway, and the claim is in the log the admin
+  checks).
 - Storage keys: `e:` records, `h:` holds, `g:` guesses, `p:` password files,
   `m:` addresses, `n:` address counters, `j:` mailbox, `o:` outbox,
-  `s:opaque`, `s:events`. `handle` returns what to store; the object stores
+  `x:` mail keys, `s:opaque`, `s:events`, `s:dir`, `s:dirseq`. `handle` returns what to store; the object stores
   it before answering and drops its memory if storing fails.
 - `local.rs`: the same logic behind plain HTTP on 127.0.0.1, for tests.
 - Clients (`client/`, crate `commonty-accounts`) fetch the log from where they

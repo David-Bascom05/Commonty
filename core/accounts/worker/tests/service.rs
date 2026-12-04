@@ -124,8 +124,7 @@ impl World {
     }
 
     fn with_admins(admins: Vec<String>) -> World {
-        let mut s = Service::new(owner(), admins);
-        s.set_outbox_token(Some("t".repeat(40)));
+        let s = Service::new(owner(), admins);
         World {
             s,
             store: Store::default(),
@@ -133,8 +132,8 @@ impl World {
         }
     }
 
-    fn call(&mut self, method: &str, path: &str, auth: Option<&str>, body: &[u8]) -> Reply {
-        let r = self.s.handle(method, path, None, auth, body, self.now, &mut OsRng);
+    fn call(&mut self, method: &str, path: &str, _auth: Option<&str>, body: &[u8]) -> Reply {
+        let r = self.s.handle(method, path, None, body, self.now, &mut OsRng);
         for (k, v) in &r.writes.put {
             self.store.0.insert(k.clone(), v.clone());
         }
@@ -234,11 +233,7 @@ fn signed_requests_build_a_checkable_log_that_restarts() {
     // the object restarts from what it stored and carries on
     let mut again = w.restarted();
     assert_eq!(again.head(), w.s.head());
-    let r = again.handle(
-        "POST",
-        "/v1/claim",
-        None,
-        None,
+    let r = again.handle("POST", "/v1/claim", None,
         serde_json::to_string(&signed(&names_act(2, 1, Action::Claim(name("bob"))), 2))
             .unwrap()
             .as_bytes(),
@@ -529,11 +524,7 @@ fn passwords_go_through_opaque_and_lock_after_a_few_guesses() {
     // the lock survives a restart
     let mut again = w.restarted();
     let start = password::client_login_start(&mut OsRng, pw).unwrap();
-    let r = again.handle(
-        "POST",
-        "/v1/password/login",
-        None,
-        None,
+    let r = again.handle("POST", "/v1/password/login", None,
         json!({ "name": "david", "request": B64.encode(&start.message) }).to_string().as_bytes(),
         w.now,
         &mut OsRng,
@@ -547,28 +538,62 @@ fn passwords_go_through_opaque_and_lock_after_a_few_guesses() {
 }
 
 #[test]
-fn the_outbox_is_for_the_mail_side_only() {
+fn the_mail_worker_is_asked_signed_and_again_until_it_takes() {
+    use commonty_accounts_worker::mailside::{MailSide, Target, NAMES_CONTEXT, NOTICE_CONTEXT, RETRY_SECS};
+    use ed25519_dalek::{Verifier, VerifyingKey};
     let mut w = World::new();
+    let names = SigningKey::from_bytes(&[91; 32]);
+    let users = SigningKey::from_bytes(&[92; 32]);
+    w.s.set_mail(Some(MailSide { names: names.clone(), users: users.clone(), link_origin: "https://commonty.org".into() }));
     owner_in(&mut w);
     w.batch(vec![], json!({})).unwrap_err();
     w.batch(
         vec![signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)],
-        json!({ "email": "ann@example.org", "code": "C" }),
+        json!({ "email": "ann@example.org", "code": "INVITE-CODE" }),
     )
     .unwrap();
-    assert_eq!(w.call("GET", "/v1/outbox", None, b"").status, 403);
-    assert_eq!(w.call("GET", "/v1/outbox", Some("Bearer nope"), b"").status, 403);
-    let token = format!("Bearer {}", "t".repeat(40));
-    let r = w.call("GET", "/v1/outbox", Some(&token), b"");
-    let v: Value = serde_json::from_str(&r.body).unwrap();
-    assert_eq!(v["events"][0]["to"], "ann@example.org");
-    let r = w.call("POST", "/v1/outbox/ack", Some(&token), br#"{"upto":0}"#);
-    assert_eq!(r.status, 200);
+    assert_eq!(w.call("GET", "/v1/outbox", None, b"").status, 404, "no outbox to read");
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    assert_eq!(due.len(), 2);
+    // the names table, signed with the names key
+    let b: Value = serde_json::from_str(&due[0].body).unwrap();
+    let table = b["table"].as_str().unwrap();
+    let sig = ed25519_dalek::Signature::from_slice(&hex::decode(b["sig"].as_str().unwrap()).unwrap()).unwrap();
+    VerifyingKey::from(&names).verify(format!("{NAMES_CONTEXT}{table}").as_bytes(), &sig).unwrap();
+    let t: Value = serde_json::from_str(table).unwrap();
+    assert_eq!(t["accounts"][0]["names"], json!(["david"]));
+    assert_eq!(t["accounts"][0]["devices"], json!([hex::encode(public(50))]));
+    assert_eq!(t["accounts"][0]["mail"], Value::Null);
+    assert_eq!(due[0].target, Target::Publish(1));
+    w.s.mail_answered(due[0].target, 200, w.now);
+    // the invite: the address confirmed first, signed with the users key
+    let n: Value = serde_json::from_str(&due[1].body).unwrap();
+    let message = n["message"].as_str().unwrap();
+    let sig = ed25519_dalek::Signature::from_slice(&hex::decode(n["sig"].as_str().unwrap()).unwrap()).unwrap();
+    VerifyingKey::from(&users).verify(format!("{NOTICE_CONTEXT}{message}").as_bytes(), &sig).unwrap();
+    let m: Value = serde_json::from_str(message).unwrap();
+    assert_eq!((m["op"].as_str(), m["email"].as_str()), (Some("verify"), Some("ann@example.org")));
+    w.s.mail_answered(due[1].target, 200, w.now);
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    assert_eq!(due.len(), 1, "the table is published");
+    let m: Value = serde_json::from_str(serde_json::from_str::<Value>(&due[0].body).unwrap()["message"].as_str().unwrap()).unwrap();
+    assert_eq!(m["op"], "invite");
+    assert_eq!(m["by"], "david");
+    assert_eq!(m["link"], "https://commonty.org/join#INVITE-CODE");
+    // not confirmed yet: asked again later, not at once
+    w.s.mail_answered(due[0].target, 409, w.now);
+    assert!(w.s.mail_due(w.now, w.now, &mut OsRng).is_empty());
+    assert_eq!(w.s.next_mail_at(), Some(w.now + RETRY_SECS));
+    let later = w.s.mail_due(w.now + RETRY_SECS, w.now + RETRY_SECS, &mut OsRng);
+    assert_eq!(later.len(), 1);
+    w.store.0.extend(w.s.mail_answered(later[0].target, 200, w.now + RETRY_SECS).put);
     assert!(w.s.outbox().is_empty());
-    assert!(!w.store.0.keys().any(|k| k.starts_with("o:")));
-    // a way added to an account with no address sends nothing
+    // a way added to an account with no address sends nothing, but republishes
     w.one(add_way(OWNER, 50, 2, 51, SECURITY_KEY)).unwrap();
     assert!(w.s.outbox().is_empty());
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].target, Target::Publish(2));
     assert!(w.store.0.contains_key(&record_key(0)));
 }
 
@@ -688,11 +713,19 @@ fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
     refused(email_change(&mut w, OWNER, 77, 1, "thief@example.org"), "NotSpeaker");
     email_change(&mut w, OWNER, 50, 1, "new@example.org").unwrap();
     refused(email_change(&mut w, OWNER, 50, 1, "old@example.org"), "Replayed");
-    let ev = w.s.outbox();
-    assert_eq!(ev[0].event, "address-changed");
-    assert_eq!(ev[0].to, "david@example.org");
+    let ev: Vec<(String, String)> = w.s.outbox().into_iter().map(|e| (e.event, e.to)).collect();
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        ev,
+        vec![
+            pair("verify", "david@example.org"),
+            pair("address-changed", "david@example.org"),
+            pair("verify", "new@example.org"),
+        ]
+    );
     w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
-    assert_eq!(w.s.outbox()[1].to, "new@example.org");
+    let last = w.s.outbox().pop().unwrap();
+    assert_eq!((last.event.as_str(), last.to.as_str()), ("device-added", "new@example.org"));
     // a removed way cannot change it
     w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
     refused(email_change(&mut w, OWNER, 51, 2, "thief@example.org"), "NotSpeaker");
@@ -700,7 +733,7 @@ fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
     let mut again = w.restarted();
     let sig = signing(50).sign(&commonty_accounts_worker::wire::email_bytes(
         &owner(), &owner(), &public(50), 1, "x@example.org"));
-    let r = again.handle("POST", "/v1/email", None, None,
+    let r = again.handle("POST", "/v1/email", None,
         json!({ "account": hex::encode(owner()), "email": "x@example.org", "by": hex::encode(public(50)),
                 "seq": 1, "signature": hex::encode(sig.to_bytes()) }).to_string().as_bytes(), w.now, &mut OsRng);
     assert_eq!(r.status, 409, "{}", r.body);
@@ -728,7 +761,7 @@ fn the_opaque_setup_is_stored_even_when_its_first_request_fails() {
     assert_eq!(w.store.0.get("s:opaque"), Some(&setup));
     let mut again = w.restarted();
     let start = password::client_login_start(&mut OsRng, pw).unwrap();
-    let r = again.handle("POST", "/v1/password/login", None, None,
+    let r = again.handle("POST", "/v1/password/login", None,
         json!({ "name": "david", "request": B64.encode(&start.message) }).to_string().as_bytes(),
         w.now, &mut OsRng);
     assert_eq!(r.status, 200, "{}", r.body);

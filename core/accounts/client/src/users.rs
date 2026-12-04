@@ -357,6 +357,47 @@ impl Users {
         .map(|_| ())
     }
 
+    // the account's mail key as last published: (generation, key, sequence)
+    pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String> {
+        let r = self.t.call("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        if r.status == 404 {
+            return Ok(None);
+        }
+        let v = answer(r)?;
+        Ok(Some((
+            v["gen"].as_u64().unwrap_or(0),
+            hex32(v["key"].as_str().unwrap_or_default())?,
+            v["seq"].as_u64().unwrap_or(0),
+        )))
+    }
+
+    // The account's mail key (commonty-mail's keys::mail_public of its
+    // current generation), for the mail Worker's names table; only when it moved
+    pub fn publish_mail_key(&self, account: &Key, by: &dyn Speaker, gen: u64, key: &Key) -> Result<bool, String> {
+        let seq = match self.mail_key(account)? {
+            Some((g, k, _)) if g == gen && k == *key => return Ok(false),
+            Some((_, _, s)) => s + 1,
+            None => 1,
+        };
+        let sig = by.sign(&commonty_accounts_worker::mailside::mail_key_bytes(
+            &self.owner,
+            account,
+            &by.public(),
+            seq,
+            gen,
+            key,
+        ));
+        self.call(
+            "POST",
+            "/v1/mail-key",
+            json!({ "account": hex::encode(account), "gen": gen, "key": hex::encode(key),
+                    "by": hex::encode(by.public()), "seq": seq, "signature": hex::encode(sig) })
+            .to_string()
+            .as_bytes(),
+        )?;
+        Ok(true)
+    }
+
     pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String> {
         let r = self.t.call("PUT", &format!("/v1/mailbox/{id}"), body)?;
         answer(r).map(|_| ())

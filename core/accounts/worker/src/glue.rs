@@ -1,11 +1,14 @@
 // Cloudflare bindings (wrangler.toml): USERS (the Durable Object),
 // FLEET_OWNER (the fleet owner's account key, hex: their storage owner key),
-// ADMIN_KEYS (fleet.json's adminKeys, one per line), OUTBOX_TOKEN (a secret
-// the mail side shows to read the outbox), MAIL_HOOK (optional: the mail
-// Worker, as a service binding, handed each new email at once). Every request
-// goes to the one object named "users".
+// ADMIN_KEYS (fleet.json's adminKeys, one per line), MAIL (the mail Worker,
+// a service binding), NAMES_SEED and USERS_SEED (secrets: the Ed25519 seeds
+// the names table and notice requests are signed with; the mail Worker holds
+// their public halves as NAMES_KEY and USERS_KEY), LINK_ORIGIN (where invite
+// links point). Every request goes to the one object named "users"; what is
+// due for the mail Worker is sent after each request and at the alarm.
 
-use crate::service::{Event, Service, Writes};
+use crate::mailside::MailSide;
+use crate::service::{Service, Writes};
 use std::cell::RefCell;
 use worker::*;
 
@@ -62,7 +65,7 @@ impl Users {
         }
         let mut s = Service::restore(owner(&self.env)?, admins(&self.env), stored)
             .map_err(|f| Error::RustError(f.message()))?;
-        s.set_outbox_token(self.env.secret("OUTBOX_TOKEN").ok().map(|t| t.to_string()));
+        s.set_mail(mail_side(&self.env));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
             *slot = Some(s);
@@ -80,41 +83,84 @@ impl Users {
         Ok(())
     }
 
-    // each new email straight to the mail Worker when it is bound; what it
-    // takes leaves the outbox, the rest waits there for it to read
-    async fn hand_over(&self, events: Vec<Event>) {
-        let Ok(mail) = self.env.service("MAIL_HOOK") else {
-            return;
+    // what is due for the mail Worker, sent now; the alarm for what waits
+    async fn send_mail(&self) -> Result<()> {
+        let Ok(mail) = self.env.service("MAIL") else {
+            return Ok(());
         };
-        for e in events {
+        let now = Date::now().as_millis() / 1000;
+        let due = {
+            let mut slot = self.service.borrow_mut();
+            match slot.as_mut() {
+                Some(s) => s.mail_due(now, now, &mut rand_core::OsRng),
+                None => return Ok(()),
+            }
+        };
+        let mut failed = false;
+        for r in due {
             let mut init = RequestInit::new();
             init.with_method(Method::Post);
             let headers = Headers::new();
-            let _ = headers.set("content-type", "application/json");
+            headers.set("content-type", "application/json")?;
             init.with_headers(headers);
-            init.with_body(Some(serde_json::to_string(&e).unwrap_or_default().into()));
-            let Ok(req) = Request::new_with_init("https://mail/hook/users", &init) else {
-                continue;
+            init.with_body(Some(r.body.clone().into()));
+            let req = Request::new_with_init(&format!("https://mail{}", r.path), &init)?;
+            let status = match mail.fetch_request(req).await {
+                Ok(a) => a.status_code(),
+                Err(_) => 0,
             };
-            match mail.fetch_request(req).await {
-                Ok(r) if r.status_code() == 200 => {
-                    let w = self
-                        .service
-                        .borrow_mut()
-                        .as_mut()
-                        .map(|s| s.ack_one(e.n))
-                        .unwrap_or_default();
-                    if self.store(w).await.is_err() {
-                        *self.service.borrow_mut() = None;
-                    }
-                }
-                _ => {}
+            failed |= status != 200 && status != 409;
+            let w = self
+                .service
+                .borrow_mut()
+                .as_mut()
+                .map(|s| s.mail_answered(r.target, status, now))
+                .unwrap_or_default();
+            if let Err(e) = self.store(w).await {
+                *self.service.borrow_mut() = None;
+                return Err(e);
             }
         }
+        let next = self.service.borrow().as_ref().and_then(|s| s.next_mail_at());
+        let when = match (next, failed) {
+            (_, true) => Some(now + 60),
+            (Some(t), _) => Some(t.max(now + 1)),
+            (None, _) => None,
+        };
+        if let Some(t) = when {
+            // an offset in milliseconds from now
+            self.state.storage().set_alarm((t.saturating_sub(now) * 1000) as i64).await?;
+        }
+        Ok(())
     }
 }
 
+fn seed(env: &Env, name: &str) -> Option<ed25519_dalek::SigningKey> {
+    let hexed = env.secret(name).ok()?.to_string();
+    let mut k = [0u8; 32];
+    hex::decode_to_slice(hexed.trim(), &mut k).ok()?;
+    Some(ed25519_dalek::SigningKey::from_bytes(&k))
+}
+
+// the mail Worker is asked only when both keys are set
+fn mail_side(env: &Env) -> Option<MailSide> {
+    Some(MailSide {
+        names: seed(env, "NAMES_SEED")?,
+        users: seed(env, "USERS_SEED")?,
+        link_origin: env
+            .var("LINK_ORIGIN")
+            .map(|v| v.to_string())
+            .unwrap_or_else(|_| "https://commonty.org".into()),
+    })
+}
+
 impl DurableObject for Users {
+    async fn alarm(&self) -> Result<Response> {
+        self.load().await?;
+        self.send_mail().await?;
+        Response::ok("")
+    }
+
     fn new(state: State, env: Env) -> Self {
         Users {
             state,
@@ -127,7 +173,6 @@ impl DurableObject for Users {
         self.load().await?;
         let url = req.url()?;
         let method = req.method().to_string();
-        let auth = req.headers().get("authorization")?;
         let body = if method == "POST" || method == "PUT" {
             req.bytes().await?
         } else {
@@ -140,7 +185,7 @@ impl DurableObject for Users {
             let s = slot
                 .as_mut()
                 .ok_or_else(|| Error::RustError("not loaded".into()))?;
-            s.handle(&method, url.path(), url.query(), auth.as_deref(), &body, now, &mut rng)
+            s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
         };
         // stored before the answer goes out; if storing fails, memory is
         // dropped and read again from storage
@@ -148,8 +193,8 @@ impl DurableObject for Users {
             *self.service.borrow_mut() = None;
             return Err(e);
         }
-        if !reply.events.is_empty() {
-            self.hand_over(reply.events).await;
+        if let Err(e) = self.send_mail().await {
+            console_error!("the mail Worker: {e}");
         }
         let headers = Headers::new();
         headers.set("content-type", "application/json")?;

@@ -510,7 +510,7 @@ async function notice(env, who, op, fields) {
   return [a.status, await a.text()];
 }
 
-test('notices: invites and new devices only, to addresses Cloudflare confirmed, asked by the users Worker', async () => {
+test('notices: invites, new devices and address changes only, to addresses Cloudflare confirmed, asked by the users Worker', async () => {
   const { env, sent } = service();
   const addresses = [];
   const calls = cloudflare(addresses);
@@ -527,9 +527,12 @@ test('notices: invites and new devices only, to addresses Cloudflare confirmed, 
   assert.equal((await notice(env, users, 'invite', { ...invite, link: 'https://evil.example/join' }))[0], 400);
   assert.equal((await notice(env, users, 'invite', { ...invite, by: 'ann\nBcc: x@y.z' }))[0], 400);
   assert.equal((await notice(env, users, 'device', { email, username: 'ann', device: 'Pixel 9', when: now() }))[0], 200);
-  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites and new devices are sent']);
+  assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann', when: now() }))[0], 200);
+  assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann' }))[0], 400);
+  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices and address changes are sent']);
   assert.equal((await notice(env, users, 'device', { email: 'not an address', username: 'ann', device: 'x', when: 1 }))[0], 400);
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].subject, 'The email address of your Commonty account was changed');
   assert.equal(sent[0].subject, 'You are invited to Commonty');
   assert.match(sent[0].text, /ann invited you to Commonty\.\n\nTo join, open this link on the device you will use: https:\/\/commonty\.org\/join#abc/);
   assert.equal(sent[1].subject, 'A new device signed in to your Commonty account');

@@ -3,9 +3,11 @@
 # then deploy from that output with this file beside it:
 #   wrangler deploy --config core/accounts/worker/wrangler.toml
 # Before the first deploy set FLEET_OWNER to the fleet owner's storage owner
-# key (`commonty-storage fleet owner` on the admin's device; it becomes the
-# owner's account key), and the secret:
-#   wrangler secret put OUTBOX_TOKEN   (32+ random characters, given to the mail side)
+# key (`commonty-storage fleet owner`; it becomes the owner's account key),
+# and the secrets, two Ed25519 seeds (64 hex digits each; their public halves
+# are the mail Worker's NAMES_KEY and USERS_KEY):
+#   wrangler secret put NAMES_SEED   (signs the names table the mail Worker routes by)
+#   wrangler secret put USERS_SEED   (signs notice requests: invites, new devices, address changes)
 name = "commonty-users"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
@@ -29,8 +31,11 @@ ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljn
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare
 """
 
-# The mail Worker, when it exists: each invite and new way in is handed to it
-# at once; without it they wait in the outbox (GET /v1/outbox, OUTBOX_TOKEN).
-# [[services]]
-# binding = "MAIL_HOOK"
-# service = "commonty-mail"
+# where invite links point (the mail Worker's LINK_ORIGIN)
+LINK_ORIGIN = "https://commonty.org"
+
+# The mail Worker (docs/internal/mail.md): the names table is published to it
+# and notices asked of it, after each request and at the object's alarm
+[[services]]
+binding = "MAIL"
+service = "commonty-mail"

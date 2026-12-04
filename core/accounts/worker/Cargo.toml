@@ -23,6 +23,10 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 argon2 = "0.5"
 
+# the local service's way to the mail Worker (tests, a service not deployed)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false }
+
 # the Cloudflare glue, only in the wasm build; the logic above is tested natively
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = "=0.8.3"

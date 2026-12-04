@@ -24,17 +24,14 @@ fn one(stream: TcpStream, service: &Mutex<Service>) -> std::io::Result<()> {
     let method = parts.next().unwrap_or_default().to_string();
     let target = parts.next().unwrap_or_default().to_string();
     let mut length = 0usize;
-    let mut auth = None;
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
-            match k.trim().to_ascii_lowercase().as_str() {
-                "content-length" => length = v.trim().parse().unwrap_or(0),
-                "authorization" => auth = Some(v.trim().to_string()),
-                _ => {}
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                length = v.trim().parse().unwrap_or(0);
             }
         }
     }
@@ -53,7 +50,6 @@ fn one(stream: TcpStream, service: &Mutex<Service>) -> std::io::Result<()> {
             &method,
             &path,
             query.as_deref(),
-            auth.as_deref(),
             &body,
             now(),
             &mut rand_core::OsRng,
@@ -84,4 +80,41 @@ pub fn serve(service: Service) -> std::io::Result<(SocketAddr, Arc<Mutex<Service
         }
     });
     Ok((addr, service))
+}
+
+// What is due for the mail Worker at `now`, sent to it at `mail` (its base
+// URL) and the answers taken in: what the Durable Object does after each
+// request and at its alarm. How many requests were sent.
+pub fn pump(service: &Mutex<Service>, mail: &str, now: u64) -> usize {
+    let due = service
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .mail_due(now, self::now(), &mut rand_core::OsRng);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into();
+    let n = due.len();
+    for r in due {
+        let status = agent
+            .post(&format!("{}{}", mail.trim_end_matches('/'), r.path))
+            .header("content-type", "application/json")
+            .send(r.body.as_bytes())
+            .map(|a| a.status().as_u16())
+            .unwrap_or(0);
+        service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mail_answered(r.target, status, now);
+    }
+    n
+}
+
+// the same every second, on the clock, for a service tried by hand
+pub fn pump_forever(service: Arc<Mutex<Service>>, mail: String) {
+    std::thread::spawn(move || loop {
+        pump(&service, &mail, now());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    });
 }

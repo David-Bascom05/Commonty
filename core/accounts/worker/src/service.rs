@@ -127,16 +127,27 @@ pub const MAILBOX_BYTES: usize = 16 * 1024;
 pub const LOGIN_SECS: u64 = 120;
 pub const EMAIL_MAX: usize = 254;
 
-// An email for the mail side to send (docs/design/email.md, Notices): only
-// invites and a new way in added to an account.
+// What the mail Worker is asked to do about an outside address
+// (docs/design/email.md, Notices; mailside.rs sends it): confirm a new
+// address ("verify"), an invite, a new way in added ("device-added"), and the
+// old address told of a change ("address-changed").
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Event {
     pub n: u64,
-    // "invite-created", "device-added" or "address-changed" (to the old address)
     pub event: String,
     pub to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    // who invited: the inviter's username
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    // an invite asks Cloudflare to confirm the address first (step 0), then
+    // sends the invite once it is confirmed (step 1)
+    #[serde(default)]
+    pub step: u8,
+    // not before this time: a notice to an address not confirmed yet waits
+    #[serde(default)]
+    pub next_at: u64,
     // the invite's code, for the invite email only
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -173,7 +184,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn json(v: Value) -> Reply {
+    pub(crate) fn json(v: Value) -> Reply {
         Reply {
             status: 200,
             body: v.to_string(),
@@ -201,7 +212,7 @@ pub fn record_key(index: u64) -> String {
     format!("e:{index:020}")
 }
 
-fn event_key(n: u64) -> String {
+pub(crate) fn event_key(n: u64) -> String {
     format!("o:{n:020}")
 }
 
@@ -261,10 +272,15 @@ pub struct Service {
     passwords: BTreeMap<Key, Vec<u8>>,
     logins: BTreeMap<String, Login>,
     mailbox: BTreeMap<String, Mail>,
-    outbox: BTreeMap<u64, Event>,
-    next_event: u64,
+    pub(crate) outbox: BTreeMap<u64, Event>,
+    pub(crate) next_event: u64,
     opaque: Option<Vec<u8>>,
-    outbox_token: Option<String>,
+    // each account's mail key, as one of its ways published it
+    pub(crate) mail_keys: BTreeMap<Key, crate::mailside::MailKey>,
+    // the names table must be published again (mailside.rs); the last seq
+    pub(crate) dir_dirty: bool,
+    pub(crate) dir_seq: u64,
+    pub(crate) mail: Option<crate::mailside::MailSide>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -277,9 +293,6 @@ fn good_email(e: &str) -> bool {
         && !e.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '<' || c == '>')
 }
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
-}
 
 impl Service {
     pub fn new(owner: Key, admins: Vec<String>) -> Service {
@@ -299,13 +312,15 @@ impl Service {
             outbox: BTreeMap::new(),
             next_event: 0,
             opaque: None,
-            outbox_token: None,
+            mail_keys: BTreeMap::new(),
+            dir_dirty: false,
+            dir_seq: 0,
+            mail: None,
         }
     }
 
-    // the token the mail side shows to read the outbox (a Worker secret)
-    pub fn set_outbox_token(&mut self, token: Option<String>) {
-        self.outbox_token = token.filter(|t| t.len() >= 32);
+    pub fn owner(&self) -> Key {
+        self.owner
     }
 
     pub fn state(&self) -> &State {
@@ -381,6 +396,12 @@ impl Service {
                 s.outbox.insert(e.n, e);
             } else if k == "s:opaque" {
                 s.opaque = Some(b64(&v).map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("x:") {
+                s.mail_keys.insert(hex32(key).map_err(|_| bad())?, serde_json::from_str(&v).map_err(|_| bad())?);
+            } else if k == "s:dir" {
+                s.dir_dirty = v == "1";
+            } else if k == "s:dirseq" {
+                s.dir_seq = v.parse().map_err(|_| bad())?;
             } else if k == "s:events" {
                 s.next_event = s.next_event.max(v.parse().map_err(|_| bad())?);
             }
@@ -521,36 +542,57 @@ impl Service {
         }
         // notices go to the address on file before this batch
         let on_file = self.emails.clone();
+        let mut fresh_address = None;
         if let Some((target, email)) = new_email {
             w.put.insert(format!("m:{}", hex::encode(target)), email.clone());
+            // a new account's own address is confirmed with Cloudflare; an
+            // invite's is, before its invite is sent
+            let invited_here = acts.iter().any(|a| matches!(a, Act::Names(e) if matches!(e.action, Action::Invite(_))));
+            if !invited_here && on_file.get(&target) != Some(&email) {
+                fresh_address = Some(email.clone());
+            }
             self.emails.insert(target, email);
         }
         if let Some((account, file)) = password {
             w.put.insert(format!("p:{}", hex::encode(account)), B64.encode(&file));
             self.passwords.insert(account, file);
         }
+        let mut evs = Vec::new();
+        if let Some(to) = fresh_address {
+            evs.push((made[0].index, ("verify", to, None, None, None, None)));
+        }
         for (r, act) in made.iter().zip(&acts) {
             let ev = match act {
                 Act::Names(e) => match e.action {
-                    Action::Invite(k) => self.emails.get(&k).map(|to| ("invite-created", to.clone(), None, b.code.clone(), None)),
+                    Action::Invite(k) => self.emails.get(&k).map(|to| {
+                        ("invite-created", to.clone(), None, state.username(&e.signer), b.code.clone(), None)
+                    }),
                     _ => None,
                 },
                 Act::SignIn(st) => match st.change {
                     Change::Add(way) => on_file.get(&st.account).map(|to| {
-                        ("device-added", to.clone(), state.username(&st.account), None, Some(way_name(way.kind).to_string()))
+                        ("device-added", to.clone(), state.username(&st.account), None, None, Some(way_name(way.kind).to_string()))
                     }),
                     _ => None,
                 },
             };
-            if let Some((event, to, username, code, way)) = ev {
+            if let Some(ev) = ev {
+                evs.push((r.index, ev));
+            }
+        }
+        for (index, (event, to, username, by, code, way)) in evs {
+            {
                 let e = Event {
                     n: self.next_event,
                     event: event.into(),
                     to,
                     username,
+                    by,
+                    step: 0,
+                    next_at: at,
                     code,
                     way,
-                    index: r.index,
+                    index,
                     at,
                 };
                 self.next_event += 1;
@@ -572,6 +614,14 @@ impl Service {
                     w.delete.push(format!("p:{}", hex::encode(st.account)));
                 }
             }
+        }
+        // the mail Worker's names table follows names, ways and mail keys
+        if acts.iter().any(|a| match a {
+            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_)),
+            Act::SignIn(_) => true,
+        }) {
+            self.dir_dirty = true;
+            w.put.insert("s:dir".into(), "1".into());
         }
         let holds_changed = holds.len() != self.holds.len();
         self.state = state;
@@ -694,27 +744,37 @@ impl Service {
         }
         let mut w = Writes::default();
         let mut events = Vec::new();
-        if let Some(old) = self.emails.get(&account) {
-            let e = Event {
-                n: self.next_event,
-                event: "address-changed".into(),
-                to: old.clone(),
-                username: self.state.username(&account),
+        let mut n = self.next_event;
+        let mut add = |event: &str, to: String, username: Option<String>| {
+            events.push(Event {
+                n,
+                event: event.into(),
+                to,
+                username,
+                by: None,
+                step: 0,
+                next_at: now,
                 code: None,
                 way: None,
-                index: self.len(),
+                index: self.records.len() as u64,
                 at: now,
-            };
-            w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
-            w.put.insert("s:events".into(), (self.next_event + 1).to_string());
-            events.push(e);
+            });
+            n += 1;
+        };
+        if let Some(old) = self.emails.get(&account) {
+            add("address-changed", old.clone(), self.state.username(&account));
         }
+        add("verify", r.email.clone(), None);
+        for e in &events {
+            w.put.insert(event_key(e.n), serde_json::to_string(e).unwrap_or_default());
+        }
+        w.put.insert("s:events".into(), n.to_string());
         w.put.insert(format!("m:{}", hex::encode(account)), r.email.clone());
         w.put.insert(format!("n:{}", hex::encode(account)), r.seq.to_string());
         for e in &events {
             self.outbox.insert(e.n, e.clone());
-            self.next_event = e.n + 1;
         }
+        self.next_event = n;
         self.emails.insert(account, r.email);
         self.email_seq.insert(account, r.seq);
         Ok(Reply {
@@ -839,15 +899,6 @@ impl Service {
         Ok(reply)
     }
 
-    fn authorized(&self, auth: Option<&str>) -> bool {
-        match (&self.outbox_token, auth.and_then(|a| a.strip_prefix("Bearer "))) {
-            (Some(t), Some(given)) => ct_eq(t.as_bytes(), given.trim().as_bytes()),
-            _ => false,
-        }
-    }
-
-    // the mail side took events up to `upto`; also what the object does
-    // after handing them over itself
     // one event handed over; any before it stay until handed over too
     pub fn ack_one(&mut self, n: u64) -> Writes {
         let mut w = Writes::default();
@@ -857,15 +908,6 @@ impl Service {
         w
     }
 
-    pub fn ack(&mut self, upto: u64) -> Writes {
-        let mut w = Writes::default();
-        let done: Vec<u64> = self.outbox.range(..=upto).map(|(n, _)| *n).collect();
-        for n in done {
-            self.outbox.remove(&n);
-            w.delete.push(event_key(n));
-        }
-        w
-    }
 
     #[allow(clippy::too_many_arguments)]
     pub fn handle<R: RngCore + CryptoRng>(
@@ -873,7 +915,6 @@ impl Service {
         method: &str,
         path: &str,
         query: Option<&str>,
-        auth: Option<&str>,
         body: &[u8],
         now: u64,
         rng: &mut R,
@@ -913,28 +954,17 @@ impl Service {
             }
             "email" if post => got(self.email(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
-            "outbox" if method == "GET" => {
-                if !self.authorized(auth) {
-                    return Reply::error(403, "not the mail side");
-                }
-                Reply::json(json!({ "events": self.outbox() }))
-            }
-            "outbox/ack" if post => {
-                if !self.authorized(auth) {
-                    return Reply::error(403, "not the mail side");
-                }
-                let upto = serde_json::from_slice::<Value>(body)
-                    .ok()
-                    .and_then(|v| v["upto"].as_u64());
-                match upto {
-                    Some(u) => Reply {
-                        writes: self.ack(u),
-                        ..Reply::json(json!({ "ok": true }))
-                    },
-                    None => Reply::error(400, "upto"),
-                }
-            }
+            "mail-key" if post => got(self.set_mail_key(body)),
             _ => {
+                if let Some(account) = rest.strip_prefix("mail-key/") {
+                    if method != "GET" {
+                        return Reply::error(405, "method not allowed");
+                    }
+                    return match hex32(account).ok().and_then(|k| self.mail_key(&k)) {
+                        Some(m) => Reply::json(json!(m)),
+                        None => Reply::error(404, "no mail key"),
+                    };
+                }
                 if let Some(id) = rest.strip_prefix("mailbox/") {
                     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
                         return Reply::error(400, "a mailbox name is 32 hex digits");

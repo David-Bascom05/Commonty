@@ -4,13 +4,32 @@
 // with the bounce, if any. Notices are appended to NOTICES, one a line.
 //
 // From the environment: DOMAIN, NAMES_KEY, USERS_KEY, WORKER_SEED, WORKER_KEY,
-// NOTICE_FROM, LINK_ORIGIN, PORT, NOTICES, TEST_EMAIL.
+// NOTICE_FROM, LINK_ORIGIN, PORT, NOTICES, TEST_EMAIL, FAKE_CF.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { local } from './local.mjs';
 import worker from './worker.js';
 
 const { env } = local(process.env);
+
+// FAKE_CF=1: Cloudflare's Email Routing addresses API kept in memory, for
+// tests; POST /test/confirm?email= marks an address confirmed, as its owner
+// clicking Cloudflare's link would
+const fakeAddresses = [];
+if (process.env.FAKE_CF === '1') {
+  env.CF_API = 'https://cf.invalid';
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (!u.startsWith('https://cf.invalid/')) return real(url, init);
+    if ((init.method ?? 'GET') === 'POST') {
+      const { email } = JSON.parse(init.body);
+      if (!fakeAddresses.some((a) => a.email === email)) fakeAddresses.push({ email, verified: null });
+      return new Response(JSON.stringify({ success: true, result: {} }));
+    }
+    return new Response(JSON.stringify({ success: true, result: fakeAddresses }));
+  };
+}
 env.NOTICE = { send: async (m) => appendFileSync(process.env.NOTICES ?? '/dev/null', `${JSON.stringify(m)}\n`) };
 
 const read = (req) => new Promise((resolve, reject) => {
@@ -24,6 +43,13 @@ createServer(async (req, res) => {
   try {
     const body = await read(req);
     const url = new URL(req.url, `http://${req.headers.host}`);
+    if (url.pathname === '/test/confirm' && process.env.FAKE_CF === '1') {
+      const a = fakeAddresses.find((x) => x.email === url.searchParams.get('email'));
+      if (a) a.verified = new Date().toISOString();
+      res.writeHead(a ? 200 : 404);
+      res.end();
+      return;
+    }
     if (url.pathname === '/test/email' && process.env.TEST_EMAIL === '1') {
       const bytes = new Uint8Array(body);
       const message = {
