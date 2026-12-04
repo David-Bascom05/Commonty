@@ -62,7 +62,11 @@ fn main() {
     let public = public_of(&secret).expect("key");
     let raw: Vec<u8> = (0..3000u32).map(|i| (i % 251) as u8).collect();
     let hold = SigningKey::from_bytes(&[0x33; 32]);
-    let summary = Summary { to: "ann".into(), subject: "from rust".into(), ..Default::default() };
+    let summary = Summary {
+        to: "ann".into(),
+        subject: "from rust".into(),
+        ..Default::default()
+    };
     let sealed = seal_from_hold(&public, 3, &summary, &raw, &hold).expect("seal");
     let device = SigningKey::from_bytes(&[0x17; 32]);
     let s = Summary {
@@ -144,10 +148,22 @@ fn main() {
         runs.push(json!(steps));
     }
 
-    let nonces: Vec<Value> = [(0u64, false), (1, false), (1, true), (25, true), (0x0102030405060708, false)]
-        .iter()
-        .map(|&(i, l)| json!([i.to_string(), l, hex(&commonty_mail_core::stream::nonce(i, l))]))
-        .collect();
+    let nonces: Vec<Value> = [
+        (0u64, false),
+        (1, false),
+        (1, true),
+        (25, true),
+        (0x0102030405060708, false),
+    ]
+    .iter()
+    .map(|&(i, l)| {
+        json!([
+            i.to_string(),
+            l,
+            hex(&commonty_mail_core::stream::nonce(i, l))
+        ])
+    })
+    .collect();
     let out = json!({
         "secret": hex(&secret),
         "public": hex(&public),

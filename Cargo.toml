@@ -8,6 +8,7 @@ members = [
     "core/accounts/worker",
     "core/mail/core",
     "core/mail/seal",
+    "core/mail/box",
     "core/cli",
     "app/core",
     "app/keystore",

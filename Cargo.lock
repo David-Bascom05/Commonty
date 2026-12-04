@@ -967,6 +967,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-mail-box"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "commonty-mail",
+ "commonty-mail-core",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek",
+ "getrandom 0.2.17",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-mail-core"
 version = "0.1.0"
 dependencies = [

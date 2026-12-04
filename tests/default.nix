@@ -266,6 +266,9 @@ in
   # accounts: the core's unit and property tests, the Worker's logic
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
 
+  # mail: the rules' property tests, sealing and opening, the box's fetcher
+  mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
+
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../core/cli/package.nix { runTests = true; };
   # the app's crates' tests on Linux, and its configuration audit
