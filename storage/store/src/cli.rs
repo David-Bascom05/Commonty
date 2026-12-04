@@ -23,6 +23,9 @@ pub type Opener =
 // Where the boxes are, asked of the storage Worker (the network layer can):
 // its signed statements and the owner's names for homes, checked by
 // Client::take_where, or None when it did not answer.
+// the storage Worker's account copy, for a client opened by the command
+pub type AccountHook = dyn Fn(&Client) -> Option<Arc<dyn crate::client::AccountService>>;
+
 pub type Locator = dyn Fn(&Client) -> Option<(Vec<crate::locate::Seen>, Vec<crate::locate::Named>)>;
 
 #[derive(Parser)]
@@ -239,6 +242,7 @@ pub fn run(
     open: &Opener,
     ranker: Option<Arc<dyn Ranker>>,
     locator: Option<&Locator>,
+    account: Option<&AccountHook>,
 ) -> Result<(), Error> {
     let dir = cli.dir.unwrap_or_else(default_dir);
     let out = io::stdout();
@@ -333,6 +337,9 @@ pub fn run(
     }
     if let Some(r) = ranker {
         c.ranker = r;
+    }
+    if let Some(hook) = account {
+        c.account_service = hook(&c);
     }
     // where the boxes are, as the Worker last signed it: kept when it does not answer
     if let Some(locate) = locator.filter(|_| c.worker_key.is_some()) {
@@ -704,8 +711,9 @@ pub fn main_with(
     open: &Opener,
     ranker: Option<Arc<dyn Ranker>>,
     locator: Option<&Locator>,
+    account: Option<&AccountHook>,
 ) -> ExitCode {
-    match run(Cli::parse(), open, ranker, locator) {
+    match run(Cli::parse(), open, ranker, locator, account) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty-storage: {e}");

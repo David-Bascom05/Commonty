@@ -965,3 +965,26 @@ test('a house is its IPv4 address, or its IPv6 /56', async () => {
   assert.equal(await addressTag(env, '2001:db8:1234:5600::a'), await addressTag(env, '2001:db8:1234:56aa::b'));
   assert.notEqual(await addressTag(env, '198.51.100.7'), await addressTag(env, '198.51.100.8'));
 });
+
+// A device set up from the recovery key asks, as the owner's root, for the
+// account the Worker took, so it extends the newest chain; a revoked device
+// and a stranger are told nothing.
+test('the newest account, for the owner and its devices only', async () => {
+  const { env, call } = await service();
+  const laptop = key(fixture.account.laptop_seed);
+  const phone = key(fixture.account.phone_seed);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  let [status, body] = await call(owner, 'account-now');
+  assert.equal(status, 200);
+  assert.deepEqual(body.accounts, { [owner.pub]: null }, 'none taken yet');
+  assert.equal(await take(fixture.account.two), 200);
+  [status, body] = await call(owner, 'account-now');
+  assert.equal(body.accounts[owner.pub], fixture.account.two);
+  [status, body] = await call(laptop, 'account-now');
+  assert.equal(body.accounts[owner.pub], fixture.account.two);
+  assert.equal(await take(fixture.account.revoked), 200);
+  assert.equal((await call(phone, 'account-now'))[0], 403, 'revoked');
+  assert.equal((await call(boxA, 'account-now'))[0], 403, 'a box is not an owner');
+  assert.equal((await call(key('77'.repeat(32)), 'account-now'))[0], 403, 'a stranger');
+});

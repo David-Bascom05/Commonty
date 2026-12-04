@@ -257,6 +257,22 @@
   more (`SIM_LARGE_SEEDS=<n>`). Healthy stripes are not planned in the large
   runs; every 50 steps they are, and must give nothing to do.
 
+- A device set up from the recovery key that reaches boxes only through the
+  relay joins (fixed 2026-12-03; found by `storage-speed-net`). It asked as
+  the owner's root, as before, but built on the account the boxes it reached
+  held: those of another home may hold an older one, and its new link then
+  made a branch the Worker refused (409), so once it used its own key the
+  relay refused it. Now it also asks the Worker (`account-now`, signed by the
+  root or a listed device; the Worker answers only for owners that key signs
+  for) and takes that copy by the same rule as a box's (a valid chain of the
+  owner, newer than its own), then tells the Worker its new account at once
+  rather than at the boxes' next repair round. Nothing new may add a device:
+  links that add one are still the root's or a listed device's, so a revoked
+  device gets back in no more than before; a lying Worker can only offer a
+  valid chain, as a box can. Tests: `store/tests/relay_join.rs`, the worker
+  test `the newest account, for the owner and its devices only`, and
+  `storage-speed-net` (devices reach only the other home's boxes).
+
 ## Not done
 
 - Cleanup waits for every device that is not retired; there is no expiry, so
@@ -265,15 +281,6 @@
   Worker is the lease arbiter in the fleet).
 - Packing git repositories' objects together (storage.md, Later): bundles
   have no kind, and a repository saved at once already fills its own bundles.
-- A device set up from the recovery key that reaches boxes only through the
-  relay cannot join (found by `storage-speed-net`, 2026-12-03): the relay
-  takes a device's requests once the Worker has an account listing it, and
-  the device lists itself only when it reaches a box. Its saves stay on the
-  device with the warning "this device has not reached a box yet". It joins
-  through a box it reaches directly (the house), or when approved by a
-  device already in the account. Likely fix (not tried): a device still
-  holding the recovery key signs its own link before it first asks, so the
-  account it gives the relay already lists it.
 - The storage Worker is not deployed; the box report reads
   `commonty-storage-box status --json` (OS side).
 

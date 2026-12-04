@@ -167,5 +167,40 @@ fn main() -> ExitCode {
                 }
             }
         }),
+        Some(&|c: &Client| {
+            // the relay's account, asked as this device asks boxes (with the
+            // recovery key's root while the account does not list it yet)
+            let base = relay_of(c)?;
+            Some(
+                Arc::new(WorkerAccount(Worker::new(&base, c.access().signer)))
+                    as Arc<dyn commonty_storage::client::AccountService>,
+            )
+        }),
     )
+}
+
+// the Worker the boxes' relay is
+fn relay_of(c: &Client) -> Option<String> {
+    c.cat
+        .boxes
+        .iter()
+        .filter_map(|b| parse_spec(&b.path))
+        .flat_map(|(_, routes)| routes)
+        .find_map(|r| match r {
+            Route::Relay(base) => Some(base),
+            _ => None,
+        })
+}
+
+struct WorkerAccount(Worker);
+
+impl commonty_storage::client::AccountService for WorkerAccount {
+    fn newest(&self) -> Vec<Vec<u8>> {
+        self.0.account_now().unwrap_or_default()
+    }
+    fn tell(&self, account: &[u8]) {
+        if let Err(e) = self.0.account(account) {
+            eprintln!("commonty-storage: the Worker did not take the account: {e}");
+        }
+    }
 }

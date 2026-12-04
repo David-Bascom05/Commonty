@@ -74,6 +74,20 @@ impl Worker {
     // The owner's account (store/src/account.rs), so the Worker knows which
     // devices sign: it proves itself and needs no signature of its own. A
     // conflict (409) means the Worker already has a newer one.
+    // the newest account the Worker took for each owner this key signs for
+    pub fn account_now(&self) -> Result<Vec<Vec<u8>>, String> {
+        let v = self.call("account-now", json!({}))?;
+        let mut out = Vec::new();
+        if let Some(m) = v["accounts"].as_object() {
+            for a in m.values() {
+                if let Some(b) = a.as_str().and_then(crate::wire::unhex_vec) {
+                    out.push(b);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn account(&self, account: &[u8]) -> Result<(), String> {
         let body = json!({ "account": hex(account) }).to_string();
         let mut resp = self
