@@ -103,6 +103,36 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-mail" = rec {
+      packageId = "commonty-mail";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-mail";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-mail-box" = rec {
+      packageId = "commonty-mail-box";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-mail-box";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-mail-core" = rec {
+      packageId = "commonty-mail-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-mail-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -3085,6 +3115,142 @@ rec {
         ];
 
       };
+      "commonty-mail" = rec {
+        crateName = "commonty-mail";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/mail/seal; };
+        libName = "commonty_mail";
+        dependencies = [
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-mail-core";
+            packageId = "commonty-mail-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hpke";
+            packageId = "hpke";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "x25519" "aes" "getrandom" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-mail-box" = rec {
+        crateName = "commonty-mail-box";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-mail-box";
+            path = "src/bin/commonty-mail-box.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/mail/box; };
+        libName = "commonty_mail_box";
+        dependencies = [
+          {
+            name = "clap";
+            packageId = "clap";
+            features = [ "derive" "env" ];
+          }
+          {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
+            name = "commonty-mail-core";
+            packageId = "commonty-mail-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-mail-core" = rec {
+        crateName = "commonty-mail-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/mail/core; };
+        libName = "commonty_mail_core";
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -3213,7 +3379,7 @@ rec {
           }
           {
             name = "curve25519-dalek";
-            packageId = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
           }
           {
             name = "ed25519-dalek";
@@ -3866,7 +4032,7 @@ rec {
           }
           {
             name = "curve25519-dalek";
-            packageId = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
             usesDefaultFeatures = false;
             features = [ "zeroize" ];
           }
@@ -4141,7 +4307,7 @@ rec {
           "subtle" = [ "dep:subtle" ];
         };
       };
-      "curve25519-dalek" = rec {
+      "curve25519-dalek 4.1.3" = rec {
         crateName = "curve25519-dalek";
         version = "4.1.3";
         edition = "2021";
@@ -4174,7 +4340,7 @@ rec {
           }
           {
             name = "fiat-crypto";
-            packageId = "fiat-crypto";
+            packageId = "fiat-crypto 0.2.9";
             usesDefaultFeatures = false;
             target = { target, features }: ("fiat" == target."curve25519_dalek_backend" or null);
           }
@@ -4208,6 +4374,69 @@ rec {
           "zeroize" = [ "dep:zeroize" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "digest" "precomputed-tables" "zeroize" ];
+      };
+      "curve25519-dalek 5.1.0" = rec {
+        crateName = "curve25519-dalek";
+        version = "5.1.0";
+        edition = "2024";
+        sha256 = "0vsizwph4h6ysh5w5fkz064syiqm9yfymx8cmijys9knkddamhcl";
+        libName = "curve25519_dalek";
+        authors = [
+          "Isis Lovecruft <isis@patternsinthevoid.net>"
+          "Henry de Valence <hdevalence@hdevalence.ca>"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.3.1";
+            target = { target, features }: ("x86_64" == target."arch" or null);
+          }
+          {
+            name = "curve25519-dalek-derive";
+            packageId = "curve25519-dalek-derive";
+            target = { target, features }: ((!("fiat" == target."curve25519_dalek_backend" or null)) && (!("serial" == target."curve25519_dalek_backend" or null)) && ("x86_64" == target."arch" or null));
+          }
+          {
+            name = "fiat-crypto";
+            packageId = "fiat-crypto 0.3.0";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("fiat" == target."curve25519_dalek_backend" or null);
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+            features = [ "const-generics" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "rustc_version";
+            packageId = "rustc_version";
+          }
+        ];
+        features = {
+          "alloc" = [ "zeroize?/alloc" ];
+          "default" = [ "alloc" "precomputed-tables" "zeroize" ];
+          "digest" = [ "dep:digest" ];
+          "ff" = [ "dep:ff" ];
+          "group" = [ "dep:group" "rand_core" ];
+          "lizard" = [ "digest" ];
+          "rand_core" = [ "dep:rand_core" "digest/rand_core" ];
+          "serde" = [ "dep:serde" ];
+          "zeroize" = [ "dep:zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "curve25519-dalek-derive" = rec {
         crateName = "curve25519-dalek-derive";
@@ -5065,7 +5294,7 @@ rec {
         dependencies = [
           {
             name = "curve25519-dalek";
-            packageId = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
             usesDefaultFeatures = false;
             features = [ "digest" ];
           }
@@ -5100,7 +5329,7 @@ rec {
         devDependencies = [
           {
             name = "curve25519-dalek";
-            packageId = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
             usesDefaultFeatures = false;
             features = [ "digest" "rand_core" ];
           }
@@ -5623,11 +5852,24 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" ];
       };
-      "fiat-crypto" = rec {
+      "fiat-crypto 0.2.9" = rec {
         crateName = "fiat-crypto";
         version = "0.2.9";
         edition = "2018";
         sha256 = "07c1vknddv3ak7w89n85ik0g34nzzpms6yb845vrjnv9m4csbpi8";
+        libName = "fiat_crypto";
+        authors = [
+          "Fiat Crypto library authors <jgross@mit.edu>"
+        ];
+        features = {
+          "default" = [ "std" ];
+        };
+      };
+      "fiat-crypto 0.3.0" = rec {
+        crateName = "fiat-crypto";
+        version = "0.3.0";
+        edition = "2021";
+        sha256 = "094z20x40qws7ca8khvjqssiajf5sy1b1cgdwqd0cl6kvlr1xkb4";
         libName = "fiat_crypto";
         authors = [
           "Fiat Crypto library authors <jgross@mit.edu>"
@@ -7438,6 +7680,88 @@ rec {
         sha256 = "1qh5sxkckalibc28029ndnfd7w0s8mwvb68d82xbb25gr55acn7m";
         libName = "hostname_validator";
 
+      };
+      "hpke" = rec {
+        crateName = "hpke";
+        version = "0.14.1";
+        edition = "2024";
+        sha256 = "1yyzdwxrhqvzwwkqcl1i0q0g2qby5myvvw00y0yihi10n0842cm5";
+        authors = [
+          "Michael Rosenberg <michael@mrosenberg.pub>"
+        ];
+        dependencies = [
+          {
+            name = "aead";
+            packageId = "aead 0.6.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.11.1";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "aes" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "sys_rng" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "x25519-dalek";
+            packageId = "x25519-dalek";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "static_secrets" "zeroize" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            usesDefaultFeatures = false;
+            features = [ "zeroize_derive" ];
+          }
+        ];
+        features = {
+          "aes" = [ "dep:aes-gcm" ];
+          "chacha" = [ "dep:chacha20poly1305" ];
+          "default" = [ "getrandom" "alloc" "x25519" "mlkem" "chacha" ];
+          "getrandom" = [ "dep:getrandom" ];
+          "hkdfsha2" = [ "dep:hkdf" "dep:sha2" ];
+          "kat" = [ "alloc" "getrandom" "aes" "chacha" "x25519" "nistp" "mlkem" "hkdfsha2" "shake" ];
+          "mlkem" = [ "dep:ml-kem" "dep:x-wing" "shake" ];
+          "nistp" = [ "dep:p256" "dep:p384" "dep:p521" "hkdfsha2" ];
+          "shake" = [ "dep:sha3" "dep:shake" "dep:turboshake" ];
+          "x25519" = [ "dep:x25519-dalek" "hkdfsha2" ];
+        };
+        resolvedDefaultFeatures = [ "aes" "alloc" "getrandom" "hkdfsha2" "x25519" ];
       };
       "html5ever" = rec {
         crateName = "html5ever";
@@ -17095,7 +17419,7 @@ rec {
           }
           {
             name = "curve25519-dalek";
-            packageId = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
             optional = true;
           }
           {
@@ -17556,7 +17880,7 @@ rec {
         features = {
           "default" = [ "std" "i128" ];
         };
-        resolvedDefaultFeatures = [ "default" "i128" "std" ];
+        resolvedDefaultFeatures = [ "const-generics" "default" "i128" "std" ];
       };
       "swift-rs" = rec {
         crateName = "swift-rs";
@@ -25534,6 +25858,44 @@ rec {
           }
         ];
 
+      };
+      "x25519-dalek" = rec {
+        crateName = "x25519-dalek";
+        version = "3.0.0";
+        edition = "2024";
+        sha256 = "1xlsapsh4pgzk7rwdy3gdgjdmjif68mwgbv34bxjf08r0cd17s77";
+        libName = "x25519_dalek";
+        authors = [
+          "Isis Lovecruft <isis@patternsinthevoid.net>"
+          "DebugSteven <debugsteven@gmail.com>"
+          "Henry de Valence <hdevalence@hdevalence.ca>"
+        ];
+        dependencies = [
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "precomputed-tables" "zeroize" ];
+          "getrandom" = [ "dep:getrandom" ];
+          "precomputed-tables" = [ "curve25519-dalek/precomputed-tables" ];
+          "serde" = [ "dep:serde" "curve25519-dalek/serde" ];
+          "zeroize" = [ "dep:zeroize" "curve25519-dalek/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "static_secrets" "zeroize" ];
       };
       "xattr" = rec {
         crateName = "xattr";
