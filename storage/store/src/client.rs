@@ -178,6 +178,9 @@ pub struct Client {
     // (locate.rs), kept beside the catalog
     seen: Vec<locate::Seen>,
     named: Vec<locate::Named>,
+    // the storage Worker's copy of the account (the relay's): read with the
+    // boxes', and told of a newer one at once
+    pub account_service: Option<Arc<dyn AccountService>>,
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
@@ -438,6 +441,7 @@ impl Client {
             seen: Vec::new(),
             named: Vec::new(),
             own_home: None,
+            account_service: None,
         }
     }
 
@@ -753,6 +757,19 @@ impl Client {
                 Err(_) => reached |= s.free().is_ok(),
             }
         }
+        // The Worker's copy counts like a box's: a device reaching only boxes
+        // of another home through the relay must extend the newest chain, not
+        // the older one they may hold. Only a valid chain of this owner that
+        // is newer is taken, as from a box.
+        if let Some(svc) = &self.account_service {
+            for b in svc.newest() {
+                if let Ok(a) = Account::decode(&b) {
+                    if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                        self.account = a;
+                    }
+                }
+            }
+        }
         if let Some(root) = self.root.clone() {
             if self.account.links.is_empty() {
                 if !reached {
@@ -832,6 +849,13 @@ impl Client {
             }
         }
         self.push_account();
+        // the relay takes this device's requests once the Worker has an
+        // account listing it: told now, not at the boxes' next round
+        if self.account != before {
+            if let Some(svc) = &self.account_service {
+                svc.tell(&self.account.encode());
+            }
+        }
         Ok(())
     }
 
@@ -3622,6 +3646,13 @@ impl Client {
             warnings,
         }
     }
+}
+
+// The storage Worker's copy of the owner's account (net's arbiter::Worker)
+pub trait AccountService: Send + Sync {
+    // the newest account it took for this owner; nothing when it cannot say
+    fn newest(&self) -> Vec<Vec<u8>>;
+    fn tell(&self, account: &[u8]);
 }
 
 // How far a box is: lower is nearer. The network layer will feed this with

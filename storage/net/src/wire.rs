@@ -281,6 +281,17 @@ pub fn unhex32(s: &str) -> Option<Key> {
     commonty_storage::stripe::unhex(s.trim())
 }
 
+pub fn unhex_vec(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
 pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
