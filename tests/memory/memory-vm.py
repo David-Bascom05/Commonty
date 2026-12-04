@@ -50,9 +50,9 @@ with subtest("a runaway service is killed by systemd-oomd, and ssh answers meanw
     )
     laptop.succeed(f"{SSH} true")
     box.wait_until_succeeds(
-        "journalctl -u systemd-oomd -o cat | grep -q 'Killed /commonty.slice/commonty-hog.service'",
-        timeout=180,
+        "journalctl -u commonty-hog -o cat | grep -q 'systemd-oomd killed'", timeout=180
     )
+    box.succeed("journalctl -u systemd-oomd -o cat | grep -q 'Marked /commonty.slice/commonty-hog.service for killing'")
     box.wait_until_succeeds(
         "journalctl -u commonty-hog -o cat | grep -qF \"Failed with result 'oom-kill'\"", timeout=30
     )
@@ -75,7 +75,7 @@ with subtest("restarted with backoff, then left down; the core ran on throughout
         assert show(u, "MainPID") == pid, u
         assert show(u, "NRestarts") == "0", u
     box.succeed("systemctl is-active commonty-update.timer commonty-report.timer commonty-enrol.timer")
-    box.fail("journalctl -o cat | grep -E 'Killed /system.slice|Out of memory: Killed process .*(sshd|journald|commonty-agent)'")
+    box.fail("journalctl -o cat | grep -E 'Marked /(system|user).slice|Out of memory: Killed process .*(sshd|journald|commonty-agent)'")
     laptop.succeed(f"{SSH} true")
 
 with subtest("the report says which service is down, how often it was killed, and what covers it"):
