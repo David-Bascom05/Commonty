@@ -18,6 +18,14 @@ static ON: AtomicBool = AtomicBool::new(false);
 static LOADED: AtomicBool = AtomicBool::new(false);
 static HITS: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
 
+static START: OnceLock<std::time::Instant> = OnceLock::new();
+
+// a line of the test's own timeline, for the log
+fn mark(what: &str) {
+    let t = START.get_or_init(std::time::Instant::now).elapsed();
+    eprintln!("frame test: {:>6.2}s {what}", t.as_secs_f64());
+}
+
 pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
 }
@@ -106,12 +114,13 @@ fn windows() {
 }
 
 fn click(x: u32, y: u32) {
-    let ok = xdotool()
-        .args(["search", "--sync", "--onlyvisible", "--name", "^Commonty$"])
-        .args(["mousemove", "--window", "%1", &x.to_string(), &y.to_string(), "click", "1"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    // the window is at the screen's top left (no window manager): the
+    // pointer moved there, then pressed and let go as a person would
+    let run = |args: &[&str]| xdotool().args(args).status().map(|s| s.success()).unwrap_or(false);
+    let ok = run(&["mousemove", "--sync", &x.to_string(), &y.to_string()])
+        && { std::thread::sleep(Duration::from_millis(200)); run(&["mousedown", "1"]) }
+        && { std::thread::sleep(Duration::from_millis(100)); run(&["mouseup", "1"]) };
+    mark(&format!("clicked {x},{y}"));
     if !ok {
         eprintln!("frame test: xdotool could not click");
         std::process::exit(1);
@@ -134,6 +143,7 @@ pub fn run(app: tauri::AppHandle) {
             let mut buf = [0u8; 512];
             let n = s.read(&mut buf).unwrap_or(0);
             let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("(nothing sent)").to_string();
+            mark(&format!("connection: {line}"));
             hits.lock().unwrap_or_else(|e| e.into_inner()).push(line);
         }
     });
@@ -157,7 +167,8 @@ pub fn run(app: tauri::AppHandle) {
              window.addEventListener('message', (e) => { if (e.source === f.contentWindow) window.__ran.push(String(e.data)); });\
              document.addEventListener('mousedown', (e) => { window.__clicks.push([e.clientX, e.clientY]); if (e.clientX > 920) window.__control = true; }, true);\
              Object.assign(f.style, { position: 'fixed', left: '0', top: '0', width: '910px', height: '660px', zIndex: '99999', border: '0', margin: '0' });\
-             f.addEventListener('load', () => { window.__loads += 1; }); })();",
+             f.addEventListener('load', () => { window.__loads += 1; window.__phases.push(['load', Math.round(performance.now())]); });\
+             document.addEventListener('mousemove', () => { window.__moved = (window.__moved || 0) + 1; }, true); })();",
         );
         // moving the frame loads it empty once: counted from here
         std::thread::sleep(Duration::from_secs(1));
@@ -165,14 +176,15 @@ pub fn run(app: tauri::AppHandle) {
         windows();
         for (name, doc) in [("raw", &raw), ("cleaned", &cleaned)] {
             let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
+            mark(&format!("{name} document set"));
             let _ = w.eval(&set);
             std::thread::sleep(Duration::from_secs(3));
-            let _ = w.eval(&format!("window.__phases.push(['{name} loaded', window.__loads]);"));
+            let _ = w.eval(&format!("window.__phases.push(['{name} loaded', window.__loads, Math.round(performance.now())]);"));
             for y in [58, 162, 266, 370] {
                 click(100, y);
             }
             std::thread::sleep(Duration::from_secs(2));
-            let _ = w.eval(&format!("window.__phases.push(['{name} clicked', window.__loads]);"));
+            let _ = w.eval(&format!("window.__phases.push(['{name} clicked', window.__loads, Math.round(performance.now()), window.__moved || 0]);"));
         }
         // the control: beside the frame, on the page itself
         click(940, 300);
