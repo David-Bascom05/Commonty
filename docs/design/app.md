@@ -91,6 +91,7 @@ Built (`app/NOTES.md` has where it differs from this page):
   (Windows, Android), a password, the recovery key, revoking, and the
   account's ways in on the home screen. The window gained one command,
   `manage`, for what an unlocked device does to its account.
+- The inbox (email.md, Reading), through one more command, `mail`.
 
 Not yet:
 
@@ -100,5 +101,5 @@ Not yet:
 - The Android app: compiled, never built into an app or run.
 - The download page on commonty.org.
 - Showing a box that is away.
-- Synced folders, photo backup, the services: with the services.
+- Synced folders, photo backup, the other services: with the services.
 - The iPhone app: later.

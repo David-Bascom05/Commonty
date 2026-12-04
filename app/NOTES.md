@@ -140,3 +140,26 @@ Not done: showing a box that is away.
   unlock after `create-owner` (its storage key is the account's).
 - Each unlock checks the device is still a way of the account at the users
   service (a revoke there locks it) and records a sign-in at most once a day.
+
+## The inbox
+
+- `mail` lists (taking in what the boxes keep first), opens, marks, labels,
+  sends member mail and makes and switches aliases. The window gets only
+  what it shows: summaries, the message's text, Reply's tooltip.
+- Taken in: each `mail/<id>.<length>` in this account's space on each box,
+  opened with the generation it names; the message kept as `mail/<id>.eml`
+  and its entry in `mail/index.json` (the account's own sealed files,
+  synced); then the box's copy deleted. Those files are left out of the home
+  screen's list.
+- Spam: `mail/filter.json`, naive Bayes trained only by the member's marks
+  (`core/src/spam.rs`); filtered mail is marked spam with the label
+  `filtered`, which a mark of the member's replaces. Member mail is never
+  filtered. Two devices' training is merged by keeping the larger counts.
+- Search: the summaries, then each message's text, on the device.
+- Member mail: the recipient's mail key from the mail Worker's `lookup`,
+  sealed here (`seal_for_member`), handed to `/mail/deliver`. Not kept on
+  the sender's devices yet.
+- The account's mail key is published to the users Worker at each unlock and
+  after a revoke (the generation moved); the names table carries it.
+- fleet.json's `mailUrl` and `mailWorkerKey` are built in; without them the
+  inbox says the mail service is unknown.

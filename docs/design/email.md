@@ -81,7 +81,9 @@ outside addresses later. What is and is not yet is listed at the end.
   confirmation, then Commonty's invite.
 - After that, Commonty emails that address about two things only, through
   Cloudflare, free, from commonty.org: invites, and signing in (a new device
-  added to the account). Nothing else for now.
+  added to the account). And when the address itself is changed, the old
+  one is told, so a changed address cannot hide a new device. Nothing else
+  for now.
 - Cloudflare allows 200 verified addresses per account. Cloudflare holds the
   list of members' outside addresses: the one exception to email staying
   private.
@@ -133,17 +135,27 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
   space within its budget.
 - Mail between members: sealed and signed by the sender's app
   (`commonty-mail`), delivered through the hold.
-- Notices: invites and new devices, to addresses Cloudflare confirmed, asked
-  for by the users Worker.
+- Notices: invites, new devices and address changes, to addresses
+  Cloudflare confirmed, asked for by the users Worker from its outbox, which
+  also publishes the names table (`core/accounts/worker`, `mailside.rs`;
+  both Workers tested together in `core/accounts/client/tests/mail.rs`).
 - The three proofs above, in the model (`proofs/model/Mail`), and the
   directory's steps, the hold's drop rule and the pieces' order on the Rust
   (`proofs/code/mail-lean`).
-- The opening, filters and index the app will use (`commonty-mail`).
+- Reading in the app (`app/tauri/src/mail.rs`): what the boxes keep taken in
+  at each listing, opened, kept as the member's own files with the index;
+  one inbox with filters (unread, from members, an address, a label, spam);
+  member mail marked end to end with the sender's username; outside mail
+  labelled verified or unverified, Reply greyed out with its tooltip; mail to
+  a member written and sealed on the device; aliases made and switched off;
+  the learning spam filter, trained by marks, its state a sealed file synced
+  like any other; search on the device, in the messages themselves. Tested
+  from end to end with the mail Worker (`app/tauri/src/e2e_mail.rs`).
 
 Not yet:
 
 - Deploying: the Worker, Email Routing, the fleet's `mailUrl`.
-- Reading in the app: the inbox, filters, the learning spam filter, search.
-  After sign-in, which also publishes the names table and sends the notices.
+- Attachments and HTML mail in the app: the message's text is shown as sent.
+- A copy of sent member mail on the sender's devices.
 - Counting mail against the member's whole storage limit (upload tokens).
 - Sending to outside addresses, organisation addresses, forwarding: later.
