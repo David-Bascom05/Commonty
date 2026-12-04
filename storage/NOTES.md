@@ -246,6 +246,15 @@
   Worker is the lease arbiter in the fleet).
 - Packing git repositories' objects together (storage.md, Later): bundles
   have no kind, and a repository saved at once already fills its own bundles.
+- A device set up from the recovery key that reaches boxes only through the
+  relay cannot join (found by `storage-speed-net`, 2026-12-03): the relay
+  takes a device's requests once the Worker has an account listing it, and
+  the device lists itself only when it reaches a box. Its saves stay on the
+  device with the warning "this device has not reached a box yet". It joins
+  through a box it reaches directly (the house), or when approved by a
+  device already in the account. Likely fix (not tried): a device still
+  holding the recovery key signs its own link before it first asks, so the
+  account it gives the relay already lists it.
 
 ## Where things are
 
