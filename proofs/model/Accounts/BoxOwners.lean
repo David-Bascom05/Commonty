@@ -14,8 +14,13 @@ it issues upload tokens to match it.
 
 Observers (`Observer`): an outsider (the public, Cloudflare's edge, admins, any box), the Worker
 (an outsider that also knows limits), or a member, who also opens the records of the boxes it
-owns. An admin who is a member sees as that member. What boxes see of stored pieces is
-`Storage.BoxView`: computed from owners' data and placement, neither of which takes `own`.
+owns. An admin who is a member sees as that member.
+
+Not in the view, so not covered: what boxes and the repair Worker see of stored pieces
+(`Storage.BoxView`). Placement mostly ignores ownership, but large files put one data piece in
+the owner's own home, named by one of the owner's boxes (`place::local_first`), so where an
+account's large-file pieces gather follows which boxes it owns. Also not covered: which device
+reaches which box, as the relay or a house network sees it.
 
 The encryption assumption, as `Storage.BoxView.Hiding`: what an observer sees of a sealed
 record depends on the plaintext only through its length, never on the key or the plaintext

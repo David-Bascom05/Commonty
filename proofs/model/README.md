@@ -465,6 +465,12 @@ every message carrying an honest key was signed by it.
   or members see. `worker_view_when_granted`: nor what the Worker sees while grants cover what
   boxes give. Finding, `worker_sees_contribution`: otherwise moving a box changes the limit the
   Worker sees, so the Worker learns how much an account's boxes give.
+  The view is what the module defines it to be, and the theorem says no more: facts carry no
+  owner by construction (the `public-facts` check holds the real files to it). Not covered,
+  and not true as things are built: large files put one data piece in the owner's home, named
+  by one of the owner's boxes (`place::local_first`), so boxes and the repair Worker, which see
+  where an account's pieces are, can see them gather in that home. Nor is which device reaches
+  which box (the relay, a house network) modelled.
 - Item 7, `Accounts.Limits.never_above_limit`: with anonymous one-unit upload tokens issued
   only within the limit and taken once each by boxes, what boxes hold for an account plus
   its unspent tokens never exceeds its limit, whatever is replayed. `stored_ge` (usage counts

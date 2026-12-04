@@ -270,7 +270,11 @@ Built:
 - Proofs of items 4 (key wrapping: only an account's ways in open its
   files) and 6, for everyone but the users Worker: the upload tokens it
   gives follow each account's limit, which is never below what the
-  account's boxes give, so it learns how much they give.
+  account's boxes give, so it learns how much they give. The proof covers
+  public facts, the sealed "this box is mine" records and limits; not
+  where pieces go: large files keep one data piece in the owner's home,
+  named by one of their boxes, which boxes and the repair Worker can see
+  (proofs/model/README.md).
 - Proofs of items 1, 2, 3, 7 and 8, and of the sign-in rules: a held name is
   never taken by another while held and no hold outlives 30 minutes, a key
   speaks for one account, a revoked way never speaks again, the invite's key
