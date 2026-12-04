@@ -448,8 +448,8 @@ impl Service {
                 return Err(Failure::BadSignature);
             }
             if let Act::Names(e) = &p.act {
-                if let Action::Claim(n) = &e.action {
-                    // a held name goes only to the invite holding it
+                if let Action::Claim(n) | Action::Rename(n) = &e.action {
+                    // a held name goes only to the invite holding it, by a claim or a rename
                     if !hold::may_claim(&holds, &e.signer, n.bytes(), at) {
                         return Err(Failure::Hold(HoldRefused::HeldByOther));
                     }

@@ -305,6 +305,11 @@ fn a_held_name_waits_for_its_invite_and_the_invite_key_dies_at_sign_up() {
         "HeldByOther",
     );
     refused(w.hold(9, "zed"), "NotInvited");
+    // nor by renaming into it
+    refused(
+        w.one(signed(&names_act(OWNER, 4, Action::Rename(name("ann"))), 50)),
+        "HeldByOther",
+    );
     // nothing about the hold is in the log
     assert_eq!(w.s.len(), 4);
     assert!(!w.store.0.keys().any(|k| k.starts_with("e:") && w.store.0[k].contains("ann")));
