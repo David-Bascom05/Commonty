@@ -1,6 +1,7 @@
 # Storage
 
-Status: design, nothing built yet.
+Status: built and tested on boxes in VMs, not yet on real boxes. What is and
+is not yet is listed at the end.
 
 This page covers keeping everything an owner puts in their cloud, spread over
 boxes in different places, readable by the owner alone. It sits on top of the
@@ -249,4 +250,37 @@ Not proofs, and as important:
 - Sharing with other people.
 - How much a friend's box stores for others, against what it is given.
 - Moving data from the old system.
-- The relay between boxes.
+
+## Built and not yet
+
+Built (`storage/NOTES.md` has where it differs from this page):
+
+- Chunks, zstd, Padmé padding, encryption on the device, k+m pieces.
+- Placement by region, home, box and disk; the ratio below the target.
+- Device keys, generations, approving a device by code, revoke, the
+  recovery key, the account chain on the boxes.
+- History, thinned by age; deleting for good; deletions that sync.
+- Sync with conflicts kept, offline first; saving while locked.
+- Cleanup with the write barrier, and repacking.
+- Repair with leases, the owner's signed keep records, a repair budget.
+- The relay, signed requests between boxes, and the storage Worker's spot
+  checks, leases and where boxes are.
+- Several owners per box, from a list in its secrets.
+- The history warning in the device's status.
+- The proofs of 1-12 in the model, and of the core's code; crash tests at
+  every write step; seeded simulation.
+
+Not yet:
+
+- The speed targets as tests on every change: in progress.
+- Storage alerts in the box reports: in progress.
+- The local piece of large files: in progress.
+- Thinning by how often a file changes: in progress.
+- Range reads from the nearest pieces: in progress.
+- Simulation of 1,000 boxes and more: in progress.
+- Running on real boxes; the storage Worker is not deployed.
+- Upload tokens in place of each box's owner list (accounts.md).
+- Expiry of a lost device: it is retired by hand.
+- Device keys in secure hardware for the storage command: the app's are
+  (app.md), the command's are in a file.
+- Sharing, a friend's box, moving the old system's data: later.

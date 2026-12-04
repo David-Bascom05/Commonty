@@ -1,8 +1,8 @@
 # Accounts
 
-Status: the rules and the names Worker are built (`accounts/`), and items 1, 2,
-3, 7 and 8 below are proved, in the model and on the Rust; sign-in, passkeys,
-the app (app.md) and the Worker's deployment are not built.
+Status: the rules and the names Worker are built (`accounts/`), not deployed;
+items 1, 2, 3, 7 and 8 below are proved, in the model and on the Rust. What is
+and is not yet is listed at the end.
 
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.
@@ -218,3 +218,28 @@ Nobody should be able to put an account, a box and a place together.
 
 - Joining by bringing a box.
 - Going above the storage limit.
+
+## Built and not yet
+
+Built:
+
+- The rules (`accounts/core`): usernames, reserved names, the names log,
+  invites, invite requests, admin proposals, renames and their limits.
+- Organisation rules: roles, the family and work presets, key epochs,
+  ownership passing on.
+- Storage limit arithmetic, spares included, and shared organisations.
+- The names Worker (`accounts/worker`), built for Cloudflare, not deployed.
+- Proofs of items 1, 2, 3, 7 and 8, in the model and on the Rust.
+
+Not yet:
+
+- Signing in: approved devices, passkeys, security keys, OPAQUE passwords.
+- Recovering an account, and replacing a lost device or passkey.
+- Account fields: display name, photo, email.
+- Closing an account.
+- Organisations' MLS keys, and teams.
+- Upload tokens; boxes serve a list of owners meanwhile (storage.md).
+- Redirects from old names; the names stay reserved already.
+- Proofs of items 4 and 6; 5 is proved for storage's keys only
+  (`proofs/storage/README.md`, Revoke).
+- Joining by bringing a box, and going above the limit: later.

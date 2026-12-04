@@ -1,6 +1,7 @@
 # App
 
-Status: design, nothing built yet.
+Status: built in part, on Linux, Windows and Mac; Android compiles only. What
+is and is not yet is listed at the end.
 
 The Commonty app is the only way to open private things. Public things work in
 any browser, with no app and no account.
@@ -69,3 +70,28 @@ people's homes, so private things open only in code installed on the device.
 ## Open
 
 - Synced folders, which services come first, photo backup: with the services.
+
+## Built and not yet
+
+Built (`app/NOTES.md` has where it differs from this page):
+
+- The window, its content policy and its narrow calls.
+- The device key in each system's key store: TPM, login keychain, Android
+  keystore.
+- Per-device keys, and saving while locked.
+- Locking with the computer on Linux, Windows and Mac, and when idle.
+- Boxes over the network: directly in the house, through the relay
+  otherwise.
+- The catalog sealed at rest.
+- The signed updater, with the release key.
+- The signed release index (`app.json`).
+- Tests on GitHub's Windows, Mac and Linux runners, and an Android compile.
+
+Not yet:
+
+- Sign-in and joining with an invite (accounts.md, Signing in).
+- The Android app: compiled, never built into an app or run.
+- The download page on commonty.org.
+- Showing a box that is away.
+- Synced folders, photo backup, the services: with the services.
+- The iPhone app: later.

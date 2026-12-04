@@ -172,6 +172,7 @@ in
     cat ${../nix/disks/unlock/lib.sh} ${../nix/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../cli/src/install/probe.sh}
+    shellcheck --shell=sh ${../verify/record-source.sh}
     touch $out
   '';
   # a box keeps the owner's files only once the fleet, its facts and its

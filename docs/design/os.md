@@ -1,6 +1,6 @@
 # The operating system
 
-Status: design, nothing built yet.
+Status: built in part. What is and is not yet is listed at the end.
 
 This page covers what every box does before any service runs on it: boot,
 disks, access, updates and health.
@@ -148,7 +148,8 @@ returns to the previous one by itself.
   boot loader goes back by itself.
 - Healthy means: SSH, local disks, the Nix daemon, the disk check and the update
   timer are running; pools healthy; a release can still be fetched; the clock is
-  not behind the release. The tunnel joins this list when it is built.
+  not behind the release. The tunnel is built but not yet on this list (in
+  progress).
 - A network check counts against a release only if it passed just before the
   switch.
 - A release still on trial that cannot open the disks restarts after half an
@@ -277,3 +278,37 @@ the Worker that mails.
 One box definition that builds in a VM, installs from nothing, survives a reboot
 unlocked, takes a signed update and rolls back a bad one. It is installed from
 the command line.
+
+## Built and not yet
+
+Built (tested in virtual machines; what has run on real hardware is in
+`docs/internal/status.md`):
+
+- One OS definition and a facts file per box; x86_64 boxes.
+- ZFS with its own encryption under one root, reserved space, swap in memory.
+- The two-half unlock: TPM half, the unlock Worker, home, approval, stolen.
+- SHA-1-only TPMs.
+- SSH with the admin keys, the keyboard password, the firewall, the tunnel.
+- Secrets made on the box or sealed to it alone.
+- Signed releases, found through the signed index; older ones refused.
+- Trials, rollback after a switch or a restart, the watchdog setting.
+- Signed reports to the alerts Worker: a check failing and clearing, a box
+  silent, the weekly email.
+- The recovery copy of each disk key, and typing a disk key at the box.
+- The command-line install, from a stick with a ticket, and enrolment.
+
+Not yet:
+
+- Rollout order between boxes, and urgent releases: in progress.
+- Alerts for a unit that keeps restarting, a box waiting at boot, the tunnel
+  down and storage: in progress.
+- The stronger unlock check, that the box could unlock again: in progress.
+- The install refusing disks that hold data until a backup is confirmed: in
+  progress.
+- The tunnel in the health check: in progress.
+- The daily reminder while a problem lasts.
+- The self-hosted git and the two admin builders: boxes pull from the second
+  source and the laptop is the only builder.
+- ARM beyond evaluating a box.
+- The graphical installer: last.
+- Everything under Later.
