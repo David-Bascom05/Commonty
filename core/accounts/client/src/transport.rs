@@ -93,3 +93,9 @@ impl Transport for Local {
         })
     }
 }
+
+impl<T: Transport + ?Sized> Transport for Arc<T> {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        (**self).call(method, path, body)
+    }
+}

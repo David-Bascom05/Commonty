@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local;
 pub mod password;
 pub mod service;
 pub mod sshsig;

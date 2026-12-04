@@ -60,6 +60,13 @@ pub fn hex32(s: &str) -> Result<Key, String> {
     Ok(k)
 }
 
+// the owner key a users service says it serves: a first look, after which
+// every check of its log holds it to that key
+pub fn served_owner(t: &dyn Transport) -> Result<Key, String> {
+    let v = answer(t.call("GET", "/v1/info", b"")?)?;
+    hex32(v["owner"].as_str().unwrap_or_default())
+}
+
 impl Users {
     // `owner`: the fleet owner's account key; `admins`: fleet.json's adminKeys
     pub fn new(t: Box<dyn Transport>, owner: Key, admins: Vec<String>) -> Users {

@@ -3,7 +3,7 @@ mod install;
 mod releases;
 
 use clap::{Parser, Subcommand};
-use fleet::{alerts, secrets, storage, tunnel, unlock};
+use fleet::{account, alerts, secrets, storage, tunnel, unlock};
 use install::{enrol, finish, machine, ssh, stick};
 use releases::{approve, publish};
 
@@ -47,6 +47,9 @@ enum Command {
     /// The service that emails when a box is unwell or silent
     #[command(subcommand)]
     Alerts(alerts::Alerts),
+    /// Accounts: the fleet owner's, invites, and who has one
+    #[command(subcommand)]
+    Account(account::Account),
     /// The storage service: relay, repair leases and spot checks
     #[command(subcommand)]
     Storage(storage::Storage),
@@ -60,6 +63,7 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
+        Command::Account(command) => account::run(&command),
         Command::Alerts(command) => alerts::run(&command),
         Command::Storage(command) => storage::run(&command),
         Command::Tunnel(command) => tunnel::run(&command),
