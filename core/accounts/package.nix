@@ -23,7 +23,7 @@ let
       (rust.workspace {
         commonty-accounts-core = crate ./core [ ./core/tests ];
         commonty-accounts-worker = crate ./worker [ ./worker/tests ];
-        commonty-accounts = crate ./client [ ];
+        commonty-accounts = crate ./client [ ./client/tests ];
       }).workspaceMembers;
 in
 if runTests then
