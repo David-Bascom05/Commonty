@@ -1,13 +1,13 @@
 //! The title bar's buttons on Linux. The app's own GTK (built by Nix) cannot
-//! read the desktop's button layout and falls back to GTK's "menu:close",
-//! so the window showed close alone. Where that fallback is what GTK has,
+//! read the desktop's button layout and falls back to GNOME's default,
+//! close alone. Where that fallback is what GTK has,
 //! the app sets minimize, maximize and close; a layout the desktop gave is
 //! kept. Called on the main thread once GTK is up, before the event loop
 //! first draws the window
 
-/// GTK's built-in value, which means nobody set one
+/// GNOME's and GTK's defaults with close alone, which mean nobody chose one
 #[cfg(target_os = "linux")]
-const GTK_FALLBACK: &str = "menu:close";
+const FALLBACKS: &[&str] = &["", "menu:close", "appmenu:close", ":close"];
 
 #[cfg(target_os = "linux")]
 pub fn buttons() {
@@ -43,7 +43,7 @@ pub fn buttons() {
         return;
     }
     let was = read(settings);
-    if !was.is_empty() && was != GTK_FALLBACK {
+    if !FALLBACKS.contains(&was.as_str()) {
         eprintln!("title bar: the desktop's layout {was:?}");
         return;
     }
