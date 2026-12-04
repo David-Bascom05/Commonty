@@ -11,6 +11,7 @@
     "allow-lock",
     "allow-activity",
     "allow-sign-in",
+    "allow-manage",
     "allow-set-setting"
   ]
 }
