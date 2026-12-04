@@ -3,7 +3,6 @@
 module
 public import Aeneas
 public import Mail.Types
-public import Mail.FunsExternal
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -19,9 +18,6 @@ set_option maxHeartbeats 1000000
 
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
 set_option maxRecDepth 2048
-
-/- You can remove the following line by using the CLI option `-all-computable`: -/
-noncomputable section
 
 namespace MailCore
 
@@ -76,27 +72,8 @@ def address.Kind.Insts.CoreMarkerCopy : core.marker.Copy address.Kind := {
   cloneInst := address.Kind.Insts.CoreCloneClone
 }
 
-/-- [commonty_mail_core::address::{impl core::fmt::Debug for commonty_mail_core::address::Kind}::fmt]:
-    Source: 'core/mail/core/src/address.rs', lines 14:22-14:27
-    Visibility: public -/
-def address.Kind.Insts.CoreFmtDebug.fmt
-  (self : address.Kind) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | address.Kind.Username => core.fmt.Formatter.write_str f (toStr "Username")
-  | address.Kind.Alias => core.fmt.Formatter.write_str f (toStr "Alias")
-  | address.Kind.Neither => core.fmt.Formatter.write_str f (toStr "Neither")
-
-/-- Trait implementation: [commonty_mail_core::address::{impl core::fmt::Debug for commonty_mail_core::address::Kind}]
-    Source: 'core/mail/core/src/address.rs', lines 14:22-14:27 -/
-@[reducible]
-def address.Kind.Insts.CoreFmtDebug : core.fmt.Debug address.Kind := {
-  fmt := address.Kind.Insts.CoreFmtDebug.fmt
-}
-
 /-- [commonty_mail_core::address::{impl core::cmp::PartialEq<commonty_mail_core::address::Kind> for commonty_mail_core::address::Kind}::eq]:
-    Source: 'core/mail/core/src/address.rs', lines 14:29-14:38
+    Source: 'core/mail/core/src/address.rs', lines 14:22-14:31
     Visibility: public -/
 def address.Kind.Insts.CoreCmpPartialEqKind.eq
   (self : address.Kind) (other : address.Kind) : Result Bool := do
@@ -105,7 +82,7 @@ def address.Kind.Insts.CoreCmpPartialEqKind.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_mail_core::address::{impl core::cmp::PartialEq<commonty_mail_core::address::Kind> for commonty_mail_core::address::Kind}]
-    Source: 'core/mail/core/src/address.rs', lines 14:29-14:38 -/
+    Source: 'core/mail/core/src/address.rs', lines 14:22-14:31 -/
 @[reducible]
 def address.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq address.Kind
   address.Kind := {
@@ -113,14 +90,14 @@ def address.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq address.Kind
 }
 
 /-- Trait implementation: [commonty_mail_core::address::{impl core::marker::StructuralPartialEq for commonty_mail_core::address::Kind}]
-    Source: 'core/mail/core/src/address.rs', lines 14:29-14:38 -/
+    Source: 'core/mail/core/src/address.rs', lines 14:22-14:31 -/
 @[reducible]
 def address.Kind.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq address.Kind := {
 }
 
 /-- Trait implementation: [commonty_mail_core::address::{impl core::cmp::Eq for commonty_mail_core::address::Kind}]
-    Source: 'core/mail/core/src/address.rs', lines 14:40-14:42 -/
+    Source: 'core/mail/core/src/address.rs', lines 14:33-14:35 -/
 @[reducible]
 impl_def address.Kind.Insts.CoreCmpEq : core.cmp.Eq address.Kind := {
   partialEqInst := address.Kind.Insts.CoreCmpPartialEqKind
@@ -483,14 +460,14 @@ def directory.Directory.Insts.CoreFmtDebug : core.fmt.Debug directory.Directory
 }
 
 /-- [commonty_mail_core::directory::{impl core::clone::Clone for commonty_mail_core::directory::Refusal}::clone]:
-    Source: 'core/mail/core/src/directory.rs', lines 39:9-39:14
+    Source: 'core/mail/core/src/directory.rs', lines 40:9-40:14
     Visibility: public -/
 def directory.Refusal.Insts.CoreCloneClone.clone
   (self : directory.Refusal) : Result directory.Refusal := do
   ok self
 
 /-- Trait implementation: [commonty_mail_core::directory::{impl core::clone::Clone for commonty_mail_core::directory::Refusal}]
-    Source: 'core/mail/core/src/directory.rs', lines 39:9-39:14 -/
+    Source: 'core/mail/core/src/directory.rs', lines 40:9-40:14 -/
 @[reducible]
 def directory.Refusal.Insts.CoreCloneClone : core.clone.Clone directory.Refusal
   := {
@@ -498,68 +475,15 @@ def directory.Refusal.Insts.CoreCloneClone : core.clone.Clone directory.Refusal
 }
 
 /-- Trait implementation: [commonty_mail_core::directory::{impl core::marker::Copy for commonty_mail_core::directory::Refusal}]
-    Source: 'core/mail/core/src/directory.rs', lines 39:16-39:20 -/
+    Source: 'core/mail/core/src/directory.rs', lines 40:16-40:20 -/
 @[reducible]
 def directory.Refusal.Insts.CoreMarkerCopy : core.marker.Copy directory.Refusal
   := {
   cloneInst := directory.Refusal.Insts.CoreCloneClone
 }
 
-/-- [commonty_mail_core::directory::{impl core::fmt::Debug for commonty_mail_core::directory::Refusal}::fmt]:
-    Source: 'core/mail/core/src/directory.rs', lines 39:22-39:27
-    Visibility: public -/
-def directory.Refusal.Insts.CoreFmtDebug.fmt
-  (self : directory.Refusal) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | directory.Refusal.NotAUsername =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      0#usize
-  | directory.Refusal.NameTwice =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      13#usize
-  | directory.Refusal.NameMoved =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      23#usize
-  | directory.Refusal.NotAnAlias =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      33#usize
-  | directory.Refusal.Taken =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      44#usize
-  | directory.Refusal.TooMany =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      50#usize
-  | directory.Refusal.TooManyToday =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      58#usize
-  | directory.Refusal.NoSuchAlias =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      71#usize
-  | directory.Refusal.NotYours =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
-      83#usize
-
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::fmt::Debug for commonty_mail_core::directory::Refusal}]
-    Source: 'core/mail/core/src/directory.rs', lines 39:22-39:27 -/
-@[reducible]
-def directory.Refusal.Insts.CoreFmtDebug : core.fmt.Debug directory.Refusal
-  := {
-  fmt := directory.Refusal.Insts.CoreFmtDebug.fmt
-}
-
 /-- [commonty_mail_core::directory::{impl core::cmp::PartialEq<commonty_mail_core::directory::Refusal> for commonty_mail_core::directory::Refusal}::eq]:
-    Source: 'core/mail/core/src/directory.rs', lines 39:29-39:38
+    Source: 'core/mail/core/src/directory.rs', lines 40:22-40:31
     Visibility: public -/
 def directory.Refusal.Insts.CoreCmpPartialEqRefusal.eq
   (self : directory.Refusal) (other : directory.Refusal) : Result Bool := do
@@ -568,7 +492,7 @@ def directory.Refusal.Insts.CoreCmpPartialEqRefusal.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_mail_core::directory::{impl core::cmp::PartialEq<commonty_mail_core::directory::Refusal> for commonty_mail_core::directory::Refusal}]
-    Source: 'core/mail/core/src/directory.rs', lines 39:29-39:38 -/
+    Source: 'core/mail/core/src/directory.rs', lines 40:22-40:31 -/
 @[reducible]
 def directory.Refusal.Insts.CoreCmpPartialEqRefusal : core.cmp.PartialEq
   directory.Refusal directory.Refusal := {
@@ -576,14 +500,14 @@ def directory.Refusal.Insts.CoreCmpPartialEqRefusal : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_mail_core::directory::{impl core::marker::StructuralPartialEq for commonty_mail_core::directory::Refusal}]
-    Source: 'core/mail/core/src/directory.rs', lines 39:29-39:38 -/
+    Source: 'core/mail/core/src/directory.rs', lines 40:22-40:31 -/
 @[reducible]
 def directory.Refusal.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq directory.Refusal := {
 }
 
 /-- Trait implementation: [commonty_mail_core::directory::{impl core::cmp::Eq for commonty_mail_core::directory::Refusal}]
-    Source: 'core/mail/core/src/directory.rs', lines 39:40-39:42 -/
+    Source: 'core/mail/core/src/directory.rs', lines 40:33-40:35 -/
 @[reducible]
 impl_def directory.Refusal.Insts.CoreCmpEq : core.cmp.Eq directory.Refusal := {
   partialEqInst := directory.Refusal.Insts.CoreCmpPartialEqRefusal
@@ -592,7 +516,7 @@ impl_def directory.Refusal.Insts.CoreCmpEq : core.cmp.Eq directory.Refusal := {
 }
 
 /-- [commonty_mail_core::directory::new_directory]:
-    Source: 'core/mail/core/src/directory.rs', lines 56:0-61:1
+    Source: 'core/mail/core/src/directory.rs', lines 57:0-62:1
     Visibility: public -/
 def directory.new_directory : Result directory.Directory := do
   ok
@@ -602,7 +526,7 @@ def directory.new_directory : Result directory.Directory := do
     }
 
 /-- [commonty_mail_core::directory::same_key]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 65:4-72:1
+    Source: 'core/mail/core/src/directory.rs', lines 66:4-73:1
     Visibility: public -/
 @[rust_loop]
 def directory.same_key_loop
@@ -621,7 +545,7 @@ def directory.same_key_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::same_key]:
-    Source: 'core/mail/core/src/directory.rs', lines 63:0-72:1
+    Source: 'core/mail/core/src/directory.rs', lines 64:0-73:1
     Visibility: public -/
 @[reducible]
 def directory.same_key
@@ -629,7 +553,7 @@ def directory.same_key
   directory.same_key_loop a b 0#usize
 
 /-- [commonty_mail_core::directory::name_at]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 76:4-83:1
+    Source: 'core/mail/core/src/directory.rs', lines 77:4-84:1
     Visibility: public -/
 @[rust_loop]
 def directory.name_at_loop
@@ -650,7 +574,7 @@ def directory.name_at_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::name_at]:
-    Source: 'core/mail/core/src/directory.rs', lines 74:0-83:1
+    Source: 'core/mail/core/src/directory.rs', lines 75:0-84:1
     Visibility: public -/
 @[reducible]
 def directory.name_at
@@ -660,7 +584,7 @@ def directory.name_at
   directory.name_at_loop names s 0#usize
 
 /-- [commonty_mail_core::directory::alias_at]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 87:4-94:1
+    Source: 'core/mail/core/src/directory.rs', lines 88:4-95:1
     Visibility: public -/
 @[rust_loop]
 def directory.alias_at_loop
@@ -681,7 +605,7 @@ def directory.alias_at_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::alias_at]:
-    Source: 'core/mail/core/src/directory.rs', lines 85:0-94:1
+    Source: 'core/mail/core/src/directory.rs', lines 86:0-95:1
     Visibility: public -/
 @[reducible]
 def directory.alias_at
@@ -691,7 +615,7 @@ def directory.alias_at
   directory.alias_at_loop aliases s 0#usize
 
 /-- [commonty_mail_core::directory::holder]:
-    Source: 'core/mail/core/src/directory.rs', lines 98:0-106:1
+    Source: 'core/mail/core/src/directory.rs', lines 99:0-107:1
     Visibility: public -/
 def directory.holder
   (d : directory.Directory) (s : Slice Std.U8) :
@@ -717,7 +641,7 @@ def directory.holder
     ok (some n.account)
 
 /-- [commonty_mail_core::directory::deliver]:
-    Source: 'core/mail/core/src/directory.rs', lines 110:0-129:1
+    Source: 'core/mail/core/src/directory.rs', lines 111:0-130:1
     Visibility: public -/
 def directory.deliver
   (d : directory.Directory) («to» : Slice Std.U8) :
@@ -754,7 +678,7 @@ def directory.deliver
   | address.Kind.Neither => ok none
 
 /-- [commonty_mail_core::directory::names_shaped]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 133:4-140:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 134:4-141:1 -/
 @[rust_loop]
 def directory.names_shaped_loop
   (new : Slice directory.Name) (i : Std.Usize) :
@@ -774,7 +698,7 @@ def directory.names_shaped_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::names_shaped]:
-    Source: 'core/mail/core/src/directory.rs', lines 131:0-140:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 132:0-141:1 -/
 @[reducible]
 def directory.names_shaped
   (new : Slice directory.Name) :
@@ -783,7 +707,7 @@ def directory.names_shaped
   directory.names_shaped_loop new 0#usize
 
 /-- [commonty_mail_core::directory::seen_before]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 145:4-152:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 146:4-153:1 -/
 @[rust_loop]
 def directory.seen_before_loop
   (new : Slice directory.Name) (i : Std.Usize) (j : Std.Usize) :
@@ -804,14 +728,14 @@ def directory.seen_before_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::seen_before]:
-    Source: 'core/mail/core/src/directory.rs', lines 143:0-152:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 144:0-153:1 -/
 @[reducible]
 def directory.seen_before
   (new : Slice directory.Name) (i : Std.Usize) : Result Bool := do
   directory.seen_before_loop new i 0#usize
 
 /-- [commonty_mail_core::directory::names_once]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 156:4-163:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 157:4-164:1 -/
 @[rust_loop]
 def directory.names_once_loop
   (new : Slice directory.Name) (i : Std.Usize) :
@@ -829,7 +753,7 @@ def directory.names_once_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::names_once]:
-    Source: 'core/mail/core/src/directory.rs', lines 154:0-163:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 155:0-164:1 -/
 @[reducible]
 def directory.names_once
   (new : Slice directory.Name) :
@@ -838,7 +762,7 @@ def directory.names_once
   directory.names_once_loop new 0#usize
 
 /-- [commonty_mail_core::directory::names_kept]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 167:4-179:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 168:4-180:1 -/
 @[rust_loop]
 def directory.names_kept_loop
   (old : Slice directory.Name) (new : Slice directory.Name) (i : Std.Usize) :
@@ -863,7 +787,7 @@ def directory.names_kept_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::names_kept]:
-    Source: 'core/mail/core/src/directory.rs', lines 165:0-179:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 166:0-180:1 -/
 @[reducible]
 def directory.names_kept
   (old : Slice directory.Name) (new : Slice directory.Name) :
@@ -872,7 +796,7 @@ def directory.names_kept
   directory.names_kept_loop old new 0#usize
 
 /-- [commonty_mail_core::directory::check_names]:
-    Source: 'core/mail/core/src/directory.rs', lines 183:0-193:1
+    Source: 'core/mail/core/src/directory.rs', lines 184:0-194:1
     Visibility: public -/
 def directory.check_names
   (old : Slice directory.Name) (new : Slice directory.Name) :
@@ -888,7 +812,7 @@ def directory.check_names
   | core.result.Result.Err _ => ok r
 
 /-- [commonty_mail_core::directory::take_names]:
-    Source: 'core/mail/core/src/directory.rs', lines 195:0-203:1
+    Source: 'core/mail/core/src/directory.rs', lines 196:0-204:1
     Visibility: public -/
 def directory.take_names
   (d : directory.Directory) (new : alloc.vec.Vec directory.Name) :
@@ -903,13 +827,13 @@ def directory.take_names
   | core.result.Result.Err _ => ok (r, d)
 
 /-- [commonty_mail_core::directory::alias_of]:
-    Source: 'core/mail/core/src/directory.rs', lines 205:0-207:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 206:0-208:1 -/
 def directory.alias_of
   (a : directory.Alias) (account : Array Std.U8 32#usize) : Result Bool := do
   directory.same_key a.account account
 
 /-- [commonty_mail_core::directory::alias_made]:
-    Source: 'core/mail/core/src/directory.rs', lines 209:0-211:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 210:0-212:1 -/
 def directory.alias_made
   (a : directory.Alias) (account : Array Std.U8 32#usize) (day : Std.U64) :
   Result Bool
@@ -920,7 +844,7 @@ def directory.alias_made
   else ok false
 
 /-- [commonty_mail_core::directory::aliases_of]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 216:4-221:5
+    Source: 'core/mail/core/src/directory.rs', lines 217:4-222:5
     Visibility: public -/
 @[rust_loop]
 def directory.aliases_of_loop
@@ -942,7 +866,7 @@ def directory.aliases_of_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::aliases_of]:
-    Source: 'core/mail/core/src/directory.rs', lines 213:0-223:1
+    Source: 'core/mail/core/src/directory.rs', lines 214:0-224:1
     Visibility: public -/
 @[reducible]
 def directory.aliases_of
@@ -952,7 +876,7 @@ def directory.aliases_of
   directory.aliases_of_loop aliases account 0#u64 0#usize
 
 /-- [commonty_mail_core::directory::made_on]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 228:4-233:5
+    Source: 'core/mail/core/src/directory.rs', lines 229:4-234:5
     Visibility: public -/
 @[rust_loop]
 def directory.made_on_loop
@@ -974,7 +898,7 @@ def directory.made_on_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::made_on]:
-    Source: 'core/mail/core/src/directory.rs', lines 225:0-235:1
+    Source: 'core/mail/core/src/directory.rs', lines 226:0-236:1
     Visibility: public -/
 @[reducible]
 def directory.made_on
@@ -985,7 +909,7 @@ def directory.made_on
   directory.made_on_loop aliases account day 0#u64 0#usize
 
 /-- [commonty_mail_core::directory::make_alias]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 255:4-258:5
+    Source: 'core/mail/core/src/directory.rs', lines 256:4-259:5
     Visibility: public -/
 @[rust_loop]
 def directory.make_alias_loop
@@ -1003,7 +927,7 @@ def directory.make_alias_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::make_alias]:
-    Source: 'core/mail/core/src/directory.rs', lines 239:0-266:1
+    Source: 'core/mail/core/src/directory.rs', lines 240:0-267:1
     Visibility: public -/
 def directory.make_alias
   (d : directory.Directory) (account : Array Std.U8 32#usize)
@@ -1038,7 +962,7 @@ def directory.make_alias
   else ok (core.result.Result.Err directory.Refusal.NotAnAlias, d)
 
 /-- [commonty_mail_core::directory::switch_alias]:
-    Source: 'core/mail/core/src/directory.rs', lines 269:0-285:1
+    Source: 'core/mail/core/src/directory.rs', lines 270:0-286:1
     Visibility: public -/
 def directory.switch_alias
   (d : directory.Directory) (account : Array Std.U8 32#usize)
@@ -1064,7 +988,7 @@ def directory.switch_alias
     else ok (core.result.Result.Err directory.Refusal.NotYours, d)
 
 /-- [commonty_mail_core::directory::alias_seen_before]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 291:4-298:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 292:4-299:1 -/
 @[rust_loop]
 def directory.alias_seen_before_loop
   (aliases : Slice directory.Alias) (i : Std.Usize) (j : Std.Usize) :
@@ -1085,14 +1009,14 @@ def directory.alias_seen_before_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::alias_seen_before]:
-    Source: 'core/mail/core/src/directory.rs', lines 289:0-298:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 290:0-299:1 -/
 @[reducible]
 def directory.alias_seen_before
   (aliases : Slice directory.Alias) (i : Std.Usize) : Result Bool := do
   directory.alias_seen_before_loop aliases i 0#usize
 
 /-- [commonty_mail_core::directory::passed]:
-    Source: 'core/mail/core/src/directory.rs', lines 300:0-305:1 -/
+    Source: 'core/mail/core/src/directory.rs', lines 301:0-306:1 -/
 def directory.passed
   (r : core.result.Result Unit directory.Refusal) : Result Bool := do
   match r with
@@ -1100,7 +1024,7 @@ def directory.passed
   | core.result.Result.Err _ => ok false
 
 /-- [commonty_mail_core::directory::well_kept]: loop 0:
-    Source: 'core/mail/core/src/directory.rs', lines 312:4-319:1
+    Source: 'core/mail/core/src/directory.rs', lines 313:4-320:1
     Visibility: public -/
 @[rust_loop]
 def directory.well_kept_loop
@@ -1126,7 +1050,7 @@ def directory.well_kept_loop
 partial_fixpoint
 
 /-- [commonty_mail_core::directory::well_kept]:
-    Source: 'core/mail/core/src/directory.rs', lines 307:0-319:1
+    Source: 'core/mail/core/src/directory.rs', lines 308:0-320:1
     Visibility: public -/
 def directory.well_kept (d : directory.Directory) : Result Bool := do
   let s := alloc.vec.Vec.deref d.names
@@ -1313,27 +1237,8 @@ def stream.Broken.Insts.CoreMarkerCopy : core.marker.Copy stream.Broken := {
   cloneInst := stream.Broken.Insts.CoreCloneClone
 }
 
-/-- [commonty_mail_core::stream::{impl core::fmt::Debug for commonty_mail_core::stream::Broken}::fmt]:
-    Source: 'core/mail/core/src/stream.rs', lines 40:22-40:27
-    Visibility: public -/
-def stream.Broken.Insts.CoreFmtDebug.fmt
-  (self : stream.Broken) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | stream.Broken.AfterLast =>
-    core.fmt.Formatter.write_str f (toStr "AfterLast")
-  | stream.Broken.TooMany => core.fmt.Formatter.write_str f (toStr "TooMany")
-
-/-- Trait implementation: [commonty_mail_core::stream::{impl core::fmt::Debug for commonty_mail_core::stream::Broken}]
-    Source: 'core/mail/core/src/stream.rs', lines 40:22-40:27 -/
-@[reducible]
-def stream.Broken.Insts.CoreFmtDebug : core.fmt.Debug stream.Broken := {
-  fmt := stream.Broken.Insts.CoreFmtDebug.fmt
-}
-
 /-- [commonty_mail_core::stream::{impl core::cmp::PartialEq<commonty_mail_core::stream::Broken> for commonty_mail_core::stream::Broken}::eq]:
-    Source: 'core/mail/core/src/stream.rs', lines 40:29-40:38
+    Source: 'core/mail/core/src/stream.rs', lines 40:22-40:31
     Visibility: public -/
 def stream.Broken.Insts.CoreCmpPartialEqBroken.eq
   (self : stream.Broken) (other : stream.Broken) : Result Bool := do
@@ -1342,7 +1247,7 @@ def stream.Broken.Insts.CoreCmpPartialEqBroken.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_mail_core::stream::{impl core::cmp::PartialEq<commonty_mail_core::stream::Broken> for commonty_mail_core::stream::Broken}]
-    Source: 'core/mail/core/src/stream.rs', lines 40:29-40:38 -/
+    Source: 'core/mail/core/src/stream.rs', lines 40:22-40:31 -/
 @[reducible]
 def stream.Broken.Insts.CoreCmpPartialEqBroken : core.cmp.PartialEq
   stream.Broken stream.Broken := {
@@ -1350,14 +1255,14 @@ def stream.Broken.Insts.CoreCmpPartialEqBroken : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_mail_core::stream::{impl core::marker::StructuralPartialEq for commonty_mail_core::stream::Broken}]
-    Source: 'core/mail/core/src/stream.rs', lines 40:29-40:38 -/
+    Source: 'core/mail/core/src/stream.rs', lines 40:22-40:31 -/
 @[reducible]
 def stream.Broken.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq stream.Broken := {
 }
 
 /-- Trait implementation: [commonty_mail_core::stream::{impl core::cmp::Eq for commonty_mail_core::stream::Broken}]
-    Source: 'core/mail/core/src/stream.rs', lines 40:40-40:42 -/
+    Source: 'core/mail/core/src/stream.rs', lines 40:33-40:35 -/
 @[reducible]
 impl_def stream.Broken.Insts.CoreCmpEq : core.cmp.Eq stream.Broken := {
   partialEqInst := stream.Broken.Insts.CoreCmpPartialEqBroken

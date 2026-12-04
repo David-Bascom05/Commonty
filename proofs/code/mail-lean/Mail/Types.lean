@@ -53,7 +53,7 @@ structure directory.Directory where
   aliases : alloc.vec.Vec directory.Alias
 
 /-- [commonty_mail_core::directory::Refusal]
-    Source: 'core/mail/core/src/directory.rs', lines 40:0-54:1
+    Source: 'core/mail/core/src/directory.rs', lines 41:0-55:1
     Visibility: public -/
 @[discriminant isize]
 inductive directory.Refusal where

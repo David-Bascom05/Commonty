@@ -409,8 +409,8 @@ Assumptions in the statements: inputs fit in memory (`Caps`: every list of the s
 
 `./extract-mail.sh` translates `core/mail/core` into `mail-lean/Mail/` (namespace `MailCore`);
 `mail-lean/MailProofs/` proves it, built as the `Mail` and `MailProofs` libraries. Every
-function translates with no patch; `FunsExternal.lean` holds the one `Debug` axiom no proved
-function reaches. `./check.sh` refuses an out-of-date `mail-lean` and audits the theorems below.
+function translates with no patch and needs no external function (no `Debug` on field-less
+enums, whose std model is missing; `FunsExternal.lean` is empty). `./check.sh` refuses an out-of-date `mail-lean` and audits the theorems below.
 The model is `proofs/model/Mail`: these show the Rust's steps are the model's steps.
 
 ```
