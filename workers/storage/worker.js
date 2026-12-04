@@ -23,8 +23,9 @@
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
 // (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
-// MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS (new slots
-// a day from one address, an IPv6 /56 as one), MINE_NEW and MINE_IDLE
+// MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS and
+// MINE_PER_HOUR (new slots a day from one address, an IPv6 /56 as one, and an
+// hour in all), MINE_NEW and MINE_IDLE
 // (seconds a slot written once, and one written since, is kept unwritten).
 //
 // "This box is mine" (docs/design/accounts.md, Privacy): members' records of
@@ -57,6 +58,7 @@ const MINE_SEALED = /^[0-9a-f]{518}$/;
 const MINE_SPARE = 64;
 const MINE_PER_ADDRESS = 16;
 // devices write each slot of theirs again daily (storage/store/src/mine.rs, REFRESH)
+const MINE_PER_HOUR = 64;
 const MINE_NEW = 7 * 24 * 60 * 60;
 const MINE_IDLE = 30 * 24 * 60 * 60;
 
@@ -814,7 +816,12 @@ export class Storage {
     const t = now();
     const rows = await this.storage.list({ prefix: 'mine:' });
     for (const [k, r] of rows) {
-      const touched = r.touched ?? r.made ?? 0;
+      // a row from before slots expired counts as written now, once
+      if (r.touched === undefined) {
+        Object.assign(r, { touched: t, again: true });
+        await this.storage.put(k, r);
+      }
+      const touched = r.touched;
       const keep = r.again ? Number(this.env.MINE_IDLE ?? MINE_IDLE) : Number(this.env.MINE_NEW ?? MINE_NEW);
       if (t - touched > keep) {
         await this.storage.delete(k);
@@ -834,10 +841,10 @@ export class Storage {
   // bytes again to keep it) or removed (sealed empty), signed by the key the
   // slot holds now. Nothing proves a new slot is a member's: that would need
   // an anonymous credential (accounts' upload tokens), so new slots are
-  // rationed per address instead, and the fleet's owner can clear the ones
-  // made since a time. With every slot taken, a new one takes the place of
-  // the oldest never written again: a flood from many addresses pushes out
-  // its own slots, not those members' devices keep writing.
+  // rationed instead, and the fleet's owner can clear the ones made since a
+  // time. With every slot taken, a new one takes the place of the oldest not
+  // written again on a later day: a flood pushes out its own slots, not
+  // those members' devices keep writing.
   async minePut(body, from) {
     const shaped = (msg) => msg.op === 'mine-put' && HEX64.test(msg.id ?? '') && HEX64.test(msg.slot ?? '')
       && (msg.sealed === '' || (typeof msg.sealed === 'string' && MINE_SEALED.test(msg.sealed)));
@@ -865,21 +872,34 @@ export class Storage {
       await this.storage.delete(`mine:${msg.id}`);
     } else {
       const old = await this.storage.get(`mine:${msg.id}`);
-      await this.storage.put(`mine:${msg.id}`, { slot: msg.slot, sealed: msg.sealed, made: old?.made ?? now(), touched: now(), again: Boolean(old) });
+      await this.storage.put(`mine:${msg.id}`, { slot: msg.slot, sealed: msg.sealed, made: old?.made ?? now(), touched: now(), again: this.writtenAgain(old) });
     }
     return json({ ok: true });
   }
 
+  // A slot counts as kept by a member's device once it is written on a later
+  // day than it was made: a flood's own key rewriting at once earns nothing
+  writtenAgain(old) {
+    if (!old) return false;
+    return Boolean(old.again) || now() - (old.made ?? now()) > 86400;
+  }
+
   // one more new slot from this address, if within its ration:
-  // MINE_PER_ADDRESS a day. No rate counts everyone together, so a flood
-  // from elsewhere spends nobody else's
+  // MINE_PER_ADDRESS a day, and MINE_PER_HOUR in all: many addresses do
+  // not fill the board faster than members' devices keep their slots
   async mineRation(from) {
-    const day = Math.floor(now() / 86400);
+    const t = now();
+    const day = Math.floor(t / 86400);
+    const hour = Math.floor(t / 3600);
     const mine = (await this.storage.get(`minerate:${from}`)) ?? { day, n: 0 };
+    const all = (await this.storage.get('minerate')) ?? { hour, n: 0 };
     if (mine.day !== day) Object.assign(mine, { day, n: 0 });
-    if (mine.n >= Number(this.env.MINE_PER_ADDRESS ?? MINE_PER_ADDRESS)) return false;
+    if (all.hour !== hour) Object.assign(all, { hour, n: 0 });
+    if (mine.n >= Number(this.env.MINE_PER_ADDRESS ?? MINE_PER_ADDRESS) || all.n >= Number(this.env.MINE_PER_HOUR ?? MINE_PER_HOUR)) return false;
     mine.n += 1;
+    all.n += 1;
     await this.storage.put(`minerate:${from}`, mine);
+    await this.storage.put('minerate', all);
     return true;
   }
 
@@ -946,7 +966,6 @@ export class Storage {
     for (const [k, v] of await this.storage.list({ prefix: 'minerate:' })) {
       if (v.day !== day) await this.storage.delete(k);
     }
-    await this.storage.delete('minerate');
     await this.live();
   }
 
