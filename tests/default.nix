@@ -206,6 +206,18 @@ in
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
     pkgs.writeText "storage-config" "ok";
 
+  # the installer's look for newer firmware, against a stand-in for fwupd
+  firmware =
+    pkgs.runCommand "firmware-check"
+      {
+        nativeBuildInputs = [ pkgs.jq ];
+        CHECK = ../nix/installer/firmware.sh;
+      }
+      ''
+        bash -eu ${./firmware.sh}
+        touch $out
+      '';
+
   arm = pkgs.writeText "arm-evaluates" (
     builtins.unsafeDiscardStringContext (evaluates "aarch64-linux")
   );
@@ -290,4 +302,6 @@ in
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
   releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
+  # boxes taking a release in order, through the alerts service's own code
+  rollout = fromEnrolled "updates" "rollout" [ ./updates/releases.py ];
 }

@@ -88,9 +88,12 @@ $("approve").addEventListener("submit", (e) => {
 $("unlock").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("unlock-error").textContent = "";
+  // the PIN goes from the field straight into the one call, and the field is
+  // emptied before it is awaited: nothing in the page keeps it (app/NOTES.md)
+  const call = invoke("unlock", { pin: status.needsPin ? $("pin").value : null });
+  $("pin").value = "";
   try {
-    await invoke("unlock", { pin: status.needsPin ? $("pin").value : null });
-    $("pin").value = "";
+    await call;
     await refresh();
   } catch (err) {
     $("unlock-error").textContent = String(err);

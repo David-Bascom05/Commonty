@@ -9,14 +9,39 @@ read -r -a pools <<<"$POOLS"
 dir=/boot/commonty/unlock
 
 if ! install_key_present; then
-  status=$(ask unlock/checkin "unlock checkin" "$dir/sig")
-  if [ "$status" = 200 ]; then
+  # Could this box unlock if it restarted now: its TPM still opens its half
+  # under the boot it runs (what it does with it goes nowhere), and the
+  # service says it would give the other one. Why not is kept for the report
+  note=/var/lib/commonty/unlock-check
+  mkdir -p /var/lib/commonty
+  why=
+  if ! unseal "$dir/half" >/dev/null 2>&1; then
+    why="the TPM will not open this box's half under the boot it runs: a restart would not unlock"
+  else
+    status=$(ask unlock/checkin "unlock checkin" "$dir/sig")
+    case $status in
+      200) ;;
+      404) why="the unlock service keeps no half for this box: a restart would not unlock" ;;
+      403)
+        if grep -q stolen "$work/answer" 2>/dev/null; then
+          why="the unlock service has this box marked stolen: a restart would not unlock"
+        else
+          why="the unlock service refused this box: a restart may not unlock"
+        fi
+        ;;
+      tpm) why="the TPM will not sign under this boot: a restart may not unlock" ;;
+      *) why="the unlock service could not be asked ($status): a restart may not unlock" ;;
+    esac
+  fi
+  if [ -z "$why" ]; then
+    : >"$note"
     # tells `commonty enrol` it is done, where a run stopped just after
     # erasing the install's key had not yet
     [ -e "$dir/enrolled" ] || : >"$dir/enrolled"
     exit 0
   fi
-  say "the unlock service would not take this box's check-in ($status): a restart may not unlock"
+  printf '%s\n' "$why" >"$note"
+  say "$why"
   exit 1
 fi
 

@@ -26,6 +26,7 @@ pub mod account;
 pub mod durable;
 pub mod gc;
 pub mod history;
+pub mod inbox;
 pub mod index;
 pub mod nearest;
 pub mod order;

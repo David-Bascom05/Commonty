@@ -5,6 +5,7 @@ use commonty_app_core::commands::{SignIn, Status, Thing, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::State;
+use zeroize::Zeroizing;
 
 #[tauri::command]
 pub fn status(device: State<'_, Device>) -> Status {
@@ -22,9 +23,11 @@ pub fn open_thing(device: State<'_, Device>, name: String) -> Result<View, Strin
     device.view(&name)
 }
 
+/// The PIN is taken into memory that is wiped when the call ends
+/// (app/NOTES.md, The device PIN)
 #[tauri::command(async)]
-pub fn unlock(device: State<'_, Device>, pin: Option<String>) -> Result<(), String> {
-    device.unlock(pin.as_deref())
+pub fn unlock(device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String> {
+    device.unlock(pin.as_ref().map(|p| p.as_str()))
 }
 
 #[tauri::command]

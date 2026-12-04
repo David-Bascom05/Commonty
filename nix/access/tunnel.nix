@@ -11,13 +11,27 @@ let
   cfg = config.commonty.tunnel;
 in
 {
-  options.commonty.tunnel.package = lib.mkOption {
-    type = lib.types.package;
-    default = pkgs.cloudflared;
-    description = "The tunnel's program. Tests put a stand-in here.";
+  options.commonty.tunnel = {
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.cloudflared;
+      description = "The tunnel's program. Tests put a stand-in here.";
+    };
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = lib.elem "tunnel-token" config.commonty.secretNames;
+      defaultText = lib.literalMD "whether the box's secrets hold a tunnel token";
+      readOnly = true;
+      description = "Whether this box has a tunnel: its secrets hold a token for one.";
+    };
+    metrics = lib.mkOption {
+      type = lib.types.str;
+      default = "127.0.0.1:20241";
+      description = "Where, on this box only, the tunnel says whether it is connected (/ready). The update and the report ask it.";
+    };
   };
 
-  config = lib.mkIf (lib.elem "tunnel-token" config.commonty.secretNames) {
+  config = lib.mkIf cfg.enable {
     sops.secrets.tunnel-token = { };
     systemd.services.commonty-tunnel = {
       description = "The tunnel SSH comes in through from outside";
@@ -28,7 +42,7 @@ in
         "sshd.service"
       ];
       serviceConfig = {
-        ExecStart = "${lib.getExe cfg.package} tunnel --no-autoupdate run --token-file %d/token";
+        ExecStart = "${lib.getExe cfg.package} tunnel --no-autoupdate --metrics ${cfg.metrics} run --token-file %d/token";
         LoadCredential = "token:${config.sops.secrets.tunnel-token.path}";
         DynamicUser = true;
         Restart = "always";

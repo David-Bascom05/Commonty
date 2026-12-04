@@ -6,6 +6,7 @@ fleet:
   imports = [
     "${modulesPath}/installer/cd-dvd/installation-cd-minimal.nix"
     ./proof.nix
+    ./firmware.nix
   ];
   services.openssh.enable = true;
   users.users.root.openssh.authorizedKeys.keys = fleet.adminKeys;
@@ -17,5 +18,7 @@ fleet:
     one by itself. If it cannot, compare by hand:
       ip -4 -brief address
       ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+    In the firmware settings, set it to power on after a power cut: nothing
+    here can check that.
   '';
 }

@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use commonty::health::{self, Network};
 use commonty::release::{self, Release, System};
+use commonty::rollout;
 use commonty::update::{self, Plan, State, Trial};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,17 @@ struct Cli {
     /// opened again
     #[arg(long)]
     before_restart: Option<String>,
+    /// The alerts service, which says when the boxes before this one in a
+    /// release's order are healthy on it. Unset: no box waits
+    #[arg(long)]
+    rollout: Option<String>,
+    /// Do not restart to prove a release that was switched to boots (tests)
+    #[arg(long)]
+    no_boot_proof: bool,
+    /// The tunnel's readiness address, where the box has a tunnel: it must be
+    /// running, and connected if it was before the release
+    #[arg(long)]
+    tunnel: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -79,7 +91,7 @@ fn update(cli: &Cli) -> Result<()> {
         }
         if fs::canonicalize(PROFILE)?.to_string_lossy() == trial.system {
             // proved and made what the box boots, then stopped before saying so
-            state.kept(&trial);
+            keep(cli, &mut state, &trial);
             state.save(&cli.state)?;
         } else {
             // a trial nothing is running any more: the box restarted out of it
@@ -89,25 +101,37 @@ fn update(cli: &Cli) -> Result<()> {
         }
     }
 
+    if take_newest(cli, &mut state, &running)? {
+        return Ok(());
+    }
+    boot_tonight(cli, &mut state, &running)
+}
+
+/// Try the newest release, if there is one to try now. Whether it did
+fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<bool> {
     let Some((release, place)) = newest(cli, state.counter)? else {
         println!("no release can be had from any source");
-        return Ok(());
+        return Ok(false);
     };
     let Some(system) = release.boxes.get(&cli.name) else {
         println!("release {} has nothing for this box", release.counter);
-        return Ok(());
+        return Ok(false);
     };
     match state.plan(release.counter) {
         Plan::Try => {}
-        Plan::Old => return Ok(()),
+        Plan::Old => return Ok(false),
         Plan::Failed => {
             println!("release {} failed here before", release.counter);
-            return Ok(());
+            return Ok(false);
         }
     }
     if system.system == running {
         state.counter = Some(release.counter);
-        return state.save(&cli.state);
+        state.save(&cli.state)?;
+        return Ok(false);
+    }
+    if !may_start(cli, &release) {
+        return Ok(false);
     }
 
     fetch(cli, system, &place)?;
@@ -115,16 +139,17 @@ fn update(cli: &Cli) -> Result<()> {
         update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
     if restart && !in_window(cli.window.as_deref())? {
         println!("release {} waits for the restart window", release.counter);
-        return Ok(());
+        return Ok(false);
     }
     let before = health::Before {
         failed: health::failed_units()?,
         network: Network::Reached,
+        tunnel: cli.tunnel.as_deref().map(health::tunnel_ready),
     };
     let trial = Trial {
         counter: release.counter,
         system: system.system.clone(),
-        previous: running.clone(),
+        previous: running.to_string(),
         restart,
         created: release.created,
         before,
@@ -140,7 +165,8 @@ fn update(cli: &Cli) -> Result<()> {
         state.save(&cli.state)?;
         make_default(&system.system)?;
         println!("release {}: restarting into it", release.counter);
-        return run("systemctl", &["reboot"]);
+        run("systemctl", &["reboot"])?;
+        return Ok(true);
     }
 
     // if this program dies in the middle, the old system comes back anyway
@@ -163,27 +189,90 @@ fn update(cli: &Cli) -> Result<()> {
     match healthy {
         Ok(()) => {
             make_default(&system.system)?;
-            state.kept(&trial);
+            keep(cli, state, &trial);
             state.save(&cli.state)?;
             run("systemctl", &["stop", "commonty-revert.timer"])?;
             println!("release {} is kept", release.counter);
-            Ok(())
+            Ok(true)
         }
         Err(why) => {
             println!("release {}: {why:#}; going back", release.counter);
             state.failed(&trial);
             state.save(&cli.state)?;
-            switch(&running, "test")?;
+            switch(running, "test")?;
             run("systemctl", &["stop", "commonty-revert.timer"])?;
             bail!("release {} was rolled back", release.counter)
         }
     }
 }
 
+/// Kept: a release switched to still has to boot before it counts as healthy,
+/// unless this box is told not to prove that
+fn keep(cli: &Cli, state: &mut State, trial: &Trial) {
+    state.kept(trial);
+    if cli.no_boot_proof {
+        state.booted();
+    }
+}
+
+/// Whether the boxes before this one in the release's order are healthy on
+/// it, or skipped. If that cannot be read, it waits
+fn may_start(cli: &Cli, release: &Release) -> bool {
+    let before = release.before(&cli.name);
+    let Some(service) = cli.rollout.as_deref().filter(|_| !before.is_empty()) else {
+        return true;
+    };
+    match rollout::ask(service, &cli.name, release.counter, before) {
+        Ok(answer) if answer.go => {
+            if !answer.why.is_empty() {
+                println!("release {}: {}", release.counter, answer.why);
+            }
+            true
+        }
+        Ok(answer) => {
+            println!("release {} waits: {}", release.counter, answer.why);
+            false
+        }
+        Err(why) => {
+            println!(
+                "release {} waits: cannot tell how the boxes before this one are ({why:#})",
+                release.counter
+            );
+            false
+        }
+    }
+}
+
+/// A release switched to is not healthy until the box has booted it: restart
+/// into it in the window, once the disks are sure to open again
+fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
+    let Some(u) = &state.unbooted else {
+        return Ok(());
+    };
+    let counter = u.trial.counter;
+    if running != u.trial.system {
+        // someone moved the box on by hand: nothing here to prove
+        return Ok(());
+    }
+    if fs::canonicalize("/run/booted-system")?.to_string_lossy() == u.trial.system {
+        state.booted();
+        return state.save(&cli.state);
+    }
+    if !in_window(cli.window.as_deref())? {
+        println!("release {counter} is to be booted in the restart window");
+        return Ok(());
+    }
+    if let Some(command) = &cli.before_restart {
+        run("sh", &["-c", command]).context("the disks might not open again: not restarting")?;
+    }
+    println!("release {counter}: restarting to prove it boots");
+    run("systemctl", &["reboot"])
+}
+
 fn boot_check(cli: &Cli) -> Result<()> {
     let mut state = State::load(&cli.state)?;
     let Some(trial) = state.trial.clone() else {
-        return Ok(());
+        return booted_check(cli, &mut state);
     };
     if current()? != trial.system {
         // the boot loader went back, or someone chose another entry
@@ -215,6 +304,37 @@ fn boot_check(cli: &Cli) -> Result<()> {
     }
 }
 
+/// At boot, with no trial: a release switched to and not booted yet has now
+/// booted and must prove itself, or booting it failed and the boot loader
+/// went back
+fn booted_check(cli: &Cli, state: &mut State) -> Result<()> {
+    let Some(u) = state.unbooted.clone() else {
+        return Ok(());
+    };
+    if current()? != u.trial.system {
+        state.boot_failed();
+        state.save(&cli.state)?;
+        println!(
+            "release {} did not boot: the release before it is kept",
+            u.trial.counter
+        );
+        return go_back(&u.trial);
+    }
+    match prove(cli, &u.trial) {
+        Ok(()) => {
+            state.booted();
+            state.save(&cli.state)?;
+            println!("release {} has booted and is healthy", u.trial.counter);
+            Ok(())
+        }
+        Err(why) => {
+            println!("release {}: {why:#}; restarting", u.trial.counter);
+            run("systemctl", &["reboot"])?;
+            bail!("release {} did not prove itself", u.trial.counter)
+        }
+    }
+}
+
 /// Wait for the box to be healthy, up to the deadline
 fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(cli.deadline);
@@ -231,7 +351,12 @@ fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
             }
             None => newest(cli, None).map(|r| r.is_some()).unwrap_or(false),
         };
-        match health::check(&trial.before, trial.created, reached) {
+        let connected = cli
+            .tunnel
+            .as_deref()
+            .map(|ready| move || health::tunnel_ready(ready));
+        let connected = connected.as_ref().map(|f| f as &dyn Fn() -> bool);
+        match health::check(&trial.before, trial.created, reached, connected) {
             Ok(()) => {
                 let failed = health::newly_failed(&trial.before)?;
                 if !failed.is_empty() {

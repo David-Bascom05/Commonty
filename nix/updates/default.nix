@@ -27,6 +27,10 @@ let
       ++ lib.optional (cfg.window != null) "--window=${cfg.window}"
       # never restart into disks that could not be opened again
       ++ lib.optional config.commonty.unlock.enable "--before-restart=systemctl start commonty-enrol.service"
+      # the boxes before this one in a release's order, as the alerts service has them
+      ++ lib.optional (fleet.alertsUrl != null) "--rollout=${fleet.alertsUrl}"
+      ++ lib.optional (!cfg.proveBoot) "--no-boot-proof"
+      ++ lib.optional config.commonty.tunnel.enable "--tunnel=http://${config.commonty.tunnel.metrics}/ready"
       ++ [ step ]
     );
   needs = [
@@ -55,6 +59,11 @@ in
       type = lib.types.str;
       default = "UTC";
       description = "Where the box is: only the restart window goes by it. Clocks and logs stay UTC.";
+    };
+    proveBoot = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Restart, in the window, into a release that was switched to: it is not healthy until it has booted. Off only in tests of other things.";
     };
     deadline = lib.mkOption {
       type = lib.types.ints.positive;

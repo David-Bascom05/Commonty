@@ -44,6 +44,9 @@ import ./installed.nix {
         deadline = 30;
         # the test says when
         interval = "1d";
+        # a release switched to is not restarted into to prove it boots,
+        # except where a test turns that on (tests/updates/rollout.py)
+        proveBoot = false;
       };
       commonty.unlock.giveUp = 25;
     }

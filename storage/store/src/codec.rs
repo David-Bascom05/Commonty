@@ -90,4 +90,9 @@ impl<'a> Reader<'a> {
     pub fn done(&self) -> bool {
         self.at == self.buf.len()
     }
+    pub fn rest(&mut self) -> &'a [u8] {
+        let out = &self.buf[self.at..];
+        self.at = self.buf.len();
+        out
+    }
 }

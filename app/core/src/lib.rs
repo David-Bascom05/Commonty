@@ -6,4 +6,5 @@ pub mod commands;
 pub mod lock;
 pub mod release;
 pub mod settings;
+pub mod sync;
 pub mod update;
