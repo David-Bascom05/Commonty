@@ -60,9 +60,9 @@ with subtest("restarted with backoff, then left down; the core ran on throughout
     box.wait_until_succeeds(
         "test \"$(systemctl show -p Result --value commonty-hog)\" = start-limit-hit", timeout=600
     )
-    log = box.succeed("journalctl -u commonty-hog -o cat")
-    kills = log.count("Failed with result 'oom-kill'")
-    assert kills >= 3, log
+    hog_log = box.succeed("journalctl -u commonty-hog -o cat")
+    kills = hog_log.count("Failed with result 'oom-kill'")
+    assert kills >= 3, hog_log
     # the wait grows from 2 s to 10 s over five restarts (the test's own times)
     assert [show("commonty-hog.service", p) for p in ["RestartUSec", "RestartSteps", "RestartMaxDelayUSec"]] == [
         "2s",
