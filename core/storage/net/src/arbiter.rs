@@ -124,18 +124,7 @@ impl Worker {
         if status != 200 {
             return Err(format!("mine-list: HTTP {status}: {text}"));
         }
-        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        Ok(v["records"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|r| {
-                        let id = unhex(r["id"].as_str()?)?.try_into().ok()?;
-                        Some((id, unhex(r["sealed"].as_str()?)?))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
+        parse_mine_list(&text)
     }
 
     // A slot's record put, replaced (handed to `slot`, the key for its next
@@ -237,6 +226,31 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+// The Worker's answer to `mine-list`. A list that does not read is an
+// error, never an empty list: an empty one would say the member has no
+// boxes (storage's mine::settle never lets a list shrink what is drained)
+pub fn parse_mine_list(text: &str) -> Result<Vec<([u8; 32], Vec<u8>)>, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("mine-list: {e}"))?;
+    let records = v["records"]
+        .as_array()
+        .ok_or("mine-list: no list of records")?;
+    records
+        .iter()
+        .map(|r| {
+            let id = r["id"]
+                .as_str()
+                .and_then(unhex)
+                .and_then(|b| b.try_into().ok())
+                .ok_or("mine-list: a record without an id")?;
+            let sealed = r["sealed"]
+                .as_str()
+                .and_then(unhex)
+                .ok_or("mine-list: a record without sealed bytes")?;
+            Ok((id, sealed))
+        })
+        .collect()
+}
+
 // the Worker's answer to `where`; entries that do not read are left out
 pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>) {
     let key = |e: &Value, f: &str| -> Option<[u8; 32]> { unhex(e[f].as_str()?)?.try_into().ok() };
@@ -267,4 +281,27 @@ pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>) {
         })
         .collect();
     (seen, named)
+}
+
+#[cfg(test)]
+mod mine_list_tests {
+    use super::parse_mine_list;
+
+    #[test]
+    fn a_list_that_does_not_read_is_an_error() {
+        let id = "a1".repeat(32);
+        let good = format!(r#"{{"records":[{{"id":"{id}","sealed":"abcd"}}]}}"#);
+        assert_eq!(parse_mine_list(&good).unwrap().len(), 1);
+        assert_eq!(parse_mine_list(r#"{"records":[]}"#).unwrap().len(), 0);
+        for bad in [
+            "{}".to_string(),
+            r#"{"records":null}"#.to_string(),
+            "not json".to_string(),
+            r#"{"records":[{"id":"zz","sealed":"abcd"}]}"#.to_string(),
+            format!(r#"{{"records":[{{"id":"{id}"}}]}}"#),
+            format!(r#"{{"records":[{{"id":"{id}","sealed":"abc"}}]}}"#),
+        ] {
+            assert!(parse_mine_list(&bad).is_err(), "{bad}");
+        }
+    }
 }

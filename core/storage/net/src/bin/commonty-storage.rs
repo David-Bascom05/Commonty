@@ -16,12 +16,14 @@ use std::sync::Arc;
 // `commonty-storage fleet status|check|where --worker <url> [--count n]`: what
 // the storage Worker knows, asked with the owner's key. `fleet home --worker
 // <url> --box <key> --home <name>`: the owner names a box's home itself (an
-// empty name hands it back to the Worker's). `fleet owner`: the owner key's
-// public half
+// empty name hands it back to the Worker's). `fleet mine-clear --worker
+// <url> --since <t>`: the fleet's owner clears record slots made since t.
+// `fleet owner`: the owner key's public half
 fn fleet(args: &[String]) -> Result<(), String> {
     let mut worker = None;
     let mut count = 3u64;
     let (mut box_key, mut home) = (None, None);
+    let mut since = None;
     let mut dir = std::env::var_os("COMMONTY_STORAGE_DIR").map(PathBuf::from);
     let mut it = args.iter().skip(1);
     let what = it.next().cloned().unwrap_or_default();
@@ -33,6 +35,7 @@ fn fleet(args: &[String]) -> Result<(), String> {
             "--dir" => dir = Some(PathBuf::from(value()?)),
             "--box" => box_key = Some(value()?),
             "--home" => home = Some(value()?),
+            "--since" => since = Some(value()?.parse::<u64>().map_err(|_| "--since is seconds since 1970")?),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -54,6 +57,12 @@ fn fleet(args: &[String]) -> Result<(), String> {
         "status" => w.call("status", serde_json::json!({}))?,
         "check" => w.call("check", serde_json::json!({ "count": count }))?,
         "where" => w.call("where", serde_json::json!({}))?,
+        // the fleet's owner clears the "this box is mine" slots made since a
+        // time: a flood of them, which nothing else tells from members'
+        "mine-clear" => w.call(
+            "mine-clear",
+            serde_json::json!({ "since": since.ok_or("--since <seconds since 1970>")? }),
+        )?,
         "home" => {
             let k = box_key
                 .as_deref()
@@ -61,7 +70,7 @@ fn fleet(args: &[String]) -> Result<(), String> {
                 .ok_or("--box <the box's key, 64 hex digits>")?;
             w.name_home(&k, &home.ok_or("--home <name>")?)?
         }
-        _ => return Err("fleet owner | fleet status|check|where|home --worker <url>".into()),
+        _ => return Err("fleet owner | fleet status|check|where|home|mine-clear --worker <url>".into()),
     };
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())

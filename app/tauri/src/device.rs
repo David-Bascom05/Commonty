@@ -274,19 +274,6 @@ impl Device {
         why.is_some()
     }
 
-    pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.inner();
-        let why = inner.lock.tick(now());
-        inner.locked(why);
-        if !inner.lock.is_unlocked() {
-            return Err("locked".into());
-        }
-        match inner.client.as_mut() {
-            Some(c) => f(c),
-            None => Err("locked".into()),
-        }
-    }
-
     pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
         let mut inner = self.inner();
         let why = inner.lock.tick(now());

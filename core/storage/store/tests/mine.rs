@@ -107,7 +107,7 @@ fn removing_a_box_moves_its_pieces_and_keeps_the_ratio() {
     assert!(held > 0);
     let used = w.c.stored_bytes();
 
-    w.c.set_drained(BTreeSet::from([place])).unwrap();
+    w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
     let d = w.c.drain(place).unwrap();
     assert_eq!(
         d,
@@ -150,7 +150,7 @@ fn removing_a_box_moves_its_pieces_and_keeps_the_ratio() {
     // and placement leaves it out after the device opens again
     let dir = w.dir.path().join("dev");
     let mut again = Client::open(&dir).unwrap();
-    assert!(again.drained.contains(&place));
+    assert!(again.drained.contains_key(&place));
     again.clock = w.c.clock;
     attach(&mut again, &w.boxes);
     again.put("after reopening", &data(800_000, 98)).unwrap();
@@ -168,7 +168,7 @@ fn with_nowhere_to_go_the_pieces_stay() {
     }
     w.c.flush().unwrap();
     let before: Vec<usize> = w.boxes.iter().map(|b| pieces(b)).collect();
-    w.c.set_drained(BTreeSet::from([100])).unwrap();
+    w.c.set_drained(BTreeMap::from([(100, 0)])).unwrap();
     let d = w.c.drain(100).unwrap();
     assert_eq!(d.moved, 0);
     assert_eq!(d.no_room, before[0] as u64);
@@ -197,7 +197,7 @@ fn a_box_away_or_a_bad_copy_loses_nothing() {
     let x = (0..5).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
     let place = 100 + x as u64;
     let held = pieces(&w.boxes[x]) as u64;
-    w.c.set_drained(BTreeSet::from([place])).unwrap();
+    w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
 
     // away: nothing moves, nothing goes
     w.boxes[x].offline.store(true, Ordering::SeqCst);
@@ -246,10 +246,15 @@ fn usage_counts_every_piece_spares_included() {
 #[derive(Default)]
 struct Board {
     rows: Mutex<BTreeMap<Key, (Key, Vec<u8>)>>,
+    // a Worker that lies: this list instead of what it holds
+    lie: Mutex<Option<Vec<(Key, Vec<u8>)>>>,
 }
 
 impl Slots for Board {
     fn list(&self) -> Result<Vec<(Key, Vec<u8>)>, String> {
+        if let Some(l) = self.lie.lock().unwrap().clone() {
+            return Ok(l);
+        }
         Ok(self
             .rows
             .lock()
@@ -530,6 +535,8 @@ fn after_a_revoke_records_move_to_the_new_generation() {
     w.c.sync().unwrap();
     // the phone added it, under generation 0
     add_box(&phone, &board, "box0", "attic").unwrap();
+    // the laptop takes it while the phone is in
+    assert_eq!(my_boxes(&mut w.c, &board).unwrap().0.len(), 1);
     let before = board.list().unwrap();
     let stolen = phone.ring().clone();
     w.c.revoke("phone").unwrap();
@@ -540,14 +547,79 @@ fn after_a_revoke_records_move_to_the_new_generation() {
     let after = board.list().unwrap();
     assert_eq!(after.len(), 1);
     assert_ne!(after, before);
-    let o = mine::open_every(w.c.ring(), w.c.account(), &after);
+    let o = mine::open_every(w.c.ring(), w.c.account(), &after, &BTreeSet::new());
     assert_eq!(
         (o[0].gen, o[0].stale, o[0].rec.signer),
         (1, false, w.c.device_key().public())
     );
     // the phone's keys neither open it nor change it any more
-    assert!(mine::open_every(&stolen, phone.account(), &after).is_empty());
+    assert!(mine::open_every(&stolen, phone.account(), &after, &BTreeSet::new()).is_empty());
     let old = mine::slot_key(&stolen.gens[&0], &after[0].0);
     let k = old.verifying_key().to_bytes();
     assert!(board.put(old, &after[0].0, &k, None).is_err());
+}
+
+#[test]
+fn a_revoked_device_adds_nothing_after() {
+    let board = Board::default();
+    let dir = TempDir::new().unwrap();
+    let mut w = world(3);
+    let d = dir.path().join("phone");
+    let code = request_join(&d, "phone", w.boxes[0].clone(), &w.c.cat.boxes[0].clone()).unwrap();
+    w.c.approve(&code).unwrap();
+    let (mut phone, _) = finish_join(&d, w.boxes[0].clone()).unwrap();
+    phone.clock = w.c.clock;
+    attach(&mut phone, &w.boxes);
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    w.c.revoke("phone").unwrap();
+    // the phone, cut off, still holds generation 0 and its own key: what it
+    // writes now is never one the laptop took while it was in
+    add_box(&phone, &board, "box1", "planted").unwrap();
+    assert_eq!(board.list().unwrap().len(), 1);
+    assert!(my_boxes(&mut w.c, &board).unwrap().0.is_empty());
+    // nor does the laptop sign it again for it
+    let o = mine::open_every(
+        phone.ring(),
+        phone.account(),
+        &board.list().unwrap(),
+        &BTreeSet::new(),
+    );
+    assert_eq!(o[0].gen, 0);
+}
+
+#[test]
+fn the_workers_list_never_undoes_a_removal() {
+    let board = Board::default();
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    add_box(&w.c, &board, "box0", "attic").unwrap();
+    let live = board.list().unwrap();
+    w.c.clock = Some(1_000_100);
+    remove_box(&mut w.c, &board, "box0").unwrap();
+    settle(&mut w.c, &board).unwrap();
+    assert!(w.c.drained.contains_key(&100));
+    assert_eq!(pieces(&w.boxes[0]), 0);
+    // the Worker leaves the record out: still drained
+    *board.lie.lock().unwrap() = Some(vec![]);
+    settle(&mut w.c, &board).unwrap();
+    assert!(w.c.drained.contains_key(&100));
+    // it brings back the record from before the removal: still drained
+    *board.lie.lock().unwrap() = Some(live.clone());
+    settle(&mut w.c, &board).unwrap();
+    assert!(w.c.drained.contains_key(&100));
+    w.c.put("new", &data(800_000, 66)).unwrap();
+    w.c.flush().unwrap();
+    assert_eq!(pieces(&w.boxes[0]), 0);
+    // the member adds it back: a newer record reopens it
+    *board.lie.lock().unwrap() = None;
+    w.c.clock = Some(1_000_200);
+    add_box(&w.c, &board, "box0", "attic again").unwrap();
+    settle(&mut w.c, &board).unwrap();
+    assert!(!w.c.drained.contains_key(&100));
+    reads_all(&mut w, &fs);
 }

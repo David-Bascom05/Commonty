@@ -208,6 +208,10 @@ Nobody should be able to put an account, a box and a place together.
   a random id, changed only by a key made from the generation and that id, so
   no request about it is signed by a device and nothing ties two slots of one
   owner together. A revoke moves them to the new generation at the next look.
+  A record signed by a device that has left counts only if the member's
+  device took it while that device was in, and a box taken off stays off
+  whatever the Worker lists, until a newer record of the member's puts it
+  back.
 - Email and photo are private by default and never tied to a box.
 - Later, a box will vouch that its owner may join with a ring signature: one
   of the fleet's qualifying boxes vouches, without saying which.
@@ -327,8 +331,15 @@ Not yet:
 - Organisations' MLS keys, and teams.
 - Upload tokens; boxes serve a list of owners meanwhile (storage.md).
 - Who may say a box is theirs: any member's device may add any box of the
-  fleet to its account, and anyone may take a slot at the storage Worker
-  while there is room (four per box and 64 more). Until upload tokens, the
+  fleet to its account. Nothing proves a new slot at the storage Worker is a
+  member's: that needs a proof of membership that does not say which
+  account, an anonymous token per account (the upload tokens) or a ring
+  signature over the accounts' devices, and either signed by a device or
+  sent with an account it would say whose the record is. Meanwhile new
+  slots are rationed (16 a day from one address, 64 an hour in all, at most
+  four per box and 64 more), and the fleet's owner clears those made since a
+  time (`commonty-storage fleet mine-clear`); members whose records go add
+  their boxes again. Until upload tokens, the
   limit a member's boxes give is counted on their device and enforced
   nowhere. The admin's enrolment does not write the record: it holds no
   owner's key; the owner adds the box from a device.

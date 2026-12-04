@@ -37,7 +37,7 @@ use commonty_storage_core::ratio::{
 };
 use rayon::prelude::*;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -195,9 +195,10 @@ pub struct Client {
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
     // boxes taken off the account (mine.rs): no new piece of this owner goes
-    // there, and `drain` moves those it holds elsewhere (`drained` beside the
+    // there, and `drain` moves those it holds elsewhere; by place, with the
+    // time of the removal it follows (`drained` beside the
     // catalog, by place)
-    pub drained: BTreeSet<u64>,
+    pub drained: BTreeMap<u64, u64>,
     // how near each box is, nearest read first (the network layer feeds it)
     pub ranker: Arc<dyn Ranker>,
     // repair's bytes-per-second budget, from the catalog's repair_rate
@@ -537,7 +538,7 @@ impl Client {
             seen: Vec::new(),
             named: Vec::new(),
             own_home: None,
-            drained: BTreeSet::new(),
+            drained: BTreeMap::new(),
             account_service: None,
         }
     }
@@ -722,8 +723,11 @@ impl Client {
             .filter(|s| !s.is_empty());
         c.drained = fs::read_to_string(dir.join("drained"))
             .unwrap_or_default()
-            .split_whitespace()
-            .filter_map(|p| p.parse().ok())
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split_whitespace();
+                Some((f.next()?.parse().ok()?, f.next().and_then(|t| t.parse().ok()).unwrap_or(0)))
+            })
             .collect();
         if let Some((seen, named)) = fs::read(dir.join("where"))
             .ok()
@@ -1724,21 +1728,37 @@ impl Client {
         Ok(())
     }
 
-    // Boxes taken off the account: kept beside the catalog, so placement
-    // leaves them out from now on
-    pub fn set_drained(&mut self, places: BTreeSet<u64>) -> Result<(), Error> {
+    // Boxes taken off the account, each with when: kept beside the catalog,
+    // so placement leaves them out from now on (mine::settle decides)
+    pub fn set_drained(&mut self, places: BTreeMap<u64, u64>) -> Result<(), Error> {
         if places != self.drained {
-            let text: String = places.iter().map(|p| format!("{p}\n")).collect();
+            let text: String = places.iter().map(|(p, at)| format!("{p} {at}\n")).collect();
             atomic_write(&self.dir, "drained", text.as_bytes(), None)?;
             self.drained = places;
         }
         Ok(())
     }
 
+    // The sealed "this box is mine" records this device has taken while
+    // their signers were in the account, by hash (mine.rs): a record of a
+    // device that has left counts only if it is one of these
+    pub fn mine_known(&self) -> BTreeSet<Hash> {
+        fs::read_to_string(self.dir.join("mine-known"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(crate::stripe::unhex)
+            .collect()
+    }
+
+    pub fn set_mine_known(&self, known: &BTreeSet<Hash>) -> Result<(), Error> {
+        let text: String = known.iter().map(|h| format!("{}\n", hex(h))).collect();
+        Ok(atomic_write(&self.dir, "mine-known", text.as_bytes(), None)?)
+    }
+
     // the places as placement sees them: a drained box takes nothing new
     fn without_drained(&self, mut places: Vec<Place>) -> Vec<Place> {
         for p in &mut places {
-            if self.drained.contains(&p.id) {
+            if self.drained.contains_key(&p.id) {
                 p.up = false;
             }
         }

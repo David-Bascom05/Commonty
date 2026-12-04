@@ -23,7 +23,8 @@
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
 // (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
-// MINE_MOST (how many "this box is mine" slots, for tests).
+// MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS and
+// MINE_PER_HOUR (new slots a day from one address, and an hour in all).
 //
 // "This box is mine" (docs/design/accounts.md, Privacy): members' records of
 // their own boxes, each sealed to its owner's devices and one length, kept in
@@ -53,6 +54,8 @@ const HEX64 = /^[0-9a-f]{64}$/;
 // a sealed "this box is mine" record, hex (storage/store/src/mine.rs, SEALED_LEN)
 const MINE_SEALED = /^[0-9a-f]{518}$/;
 const MINE_SPARE = 64;
+const MINE_PER_ADDRESS = 16;
+const MINE_PER_HOUR = 64;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -668,7 +671,7 @@ export class Storage {
     // "this box is mine" (storage/store/src/mine.rs): anyone reads the sealed
     // records, only a slot's own key writes one, and no request names an owner
     if (path === 'mine-list') return json(await this.mineList());
-    if (path === 'mine-put') return this.minePut(body);
+    if (path === 'mine-put') return this.minePut(body, request.headers.get('x-commonty-from') ?? 'unknown');
     // the owner's account proves itself: anyone may bring a newer one
     if (path === 'account') return this.takeAccount(body.account);
     const [msg, key, refused] = await this.signed(body);
@@ -695,6 +698,7 @@ export class Storage {
     if (path === 'account-now') return json(await this.accountsFor(key));
     if (path === 'status') return json(await this.status(key));
     if (path === 'home') return this.nameHome(key, msg);
+    if (path === 'mine-clear') return this.mineClear(key, msg);
     if (path === 'check') {
       const count = msg.count ?? CHECKS;
       if (!Number.isSafeInteger(count) || count < 1 || count > 50) return text(400, 'count: 1 to 50');
@@ -806,24 +810,67 @@ export class Storage {
     return Number(this.env.MINE_MOST ?? MINE_SPARE + 4 * Object.keys(tpmKeys(this.env)).length);
   }
 
-  // A new slot, signed by the key it names, while there is room; a slot's
-  // record replaced (a new name, a new generation's key) or removed (sealed
-  // empty), signed by the key the slot holds now
-  async minePut(body) {
+  // A new slot, signed by the key it names, while there is room and within
+  // the rates; a slot's record replaced (a new name, a new generation's key)
+  // or removed (sealed empty), signed by the key the slot holds now.
+  // Nothing proves a new slot is a member's: that would need an anonymous
+  // credential (accounts' upload tokens), so new slots are rationed instead,
+  // and the fleet's owner can clear the ones made since a time.
+  async minePut(body, from) {
     const shaped = (msg) => msg.op === 'mine-put' && HEX64.test(msg.id ?? '') && HEX64.test(msg.slot ?? '')
       && (msg.sealed === '' || (typeof msg.sealed === 'string' && MINE_SEALED.test(msg.sealed)));
+    let made = false;
     const allowed = async (key, msg) => {
       if (!shaped(msg)) return false;
       const row = await this.storage.get(`mine:${msg.id}`);
       if (row) return row.slot === key;
       if (msg.sealed === '' || msg.slot !== key) return false;
-      return (await this.storage.list({ prefix: 'mine:' })).size < this.mineMost();
+      if ((await this.storage.list({ prefix: 'mine:' })).size >= this.mineMost()) return false;
+      made = await this.mineRation(from);
+      return made;
     };
     const [msg, , refused] = await this.signed(body, allowed);
     if (refused) return refused;
-    if (msg.sealed === '') await this.storage.delete(`mine:${msg.id}`);
-    else await this.storage.put(`mine:${msg.id}`, { slot: msg.slot, sealed: msg.sealed });
+    if (msg.sealed === '') {
+      await this.storage.delete(`mine:${msg.id}`);
+    } else {
+      const old = await this.storage.get(`mine:${msg.id}`);
+      await this.storage.put(`mine:${msg.id}`, { slot: msg.slot, sealed: msg.sealed, made: old?.made ?? now() });
+    }
     return json({ ok: true });
+  }
+
+  // one more new slot from this address, and from everyone, if within the
+  // rates: MINE_PER_ADDRESS a day from one address, MINE_PER_HOUR in all
+  async mineRation(from) {
+    const t = now();
+    const day = Math.floor(t / 86400);
+    const hour = Math.floor(t / 3600);
+    const mine = (await this.storage.get(`minerate:${from}`)) ?? { day, n: 0 };
+    const all = (await this.storage.get('minerate')) ?? { hour, n: 0 };
+    if (mine.day !== day) Object.assign(mine, { day, n: 0 });
+    if (all.hour !== hour) Object.assign(all, { hour, n: 0 });
+    if (mine.n >= Number(this.env.MINE_PER_ADDRESS ?? MINE_PER_ADDRESS) || all.n >= Number(this.env.MINE_PER_HOUR ?? MINE_PER_HOUR)) return false;
+    mine.n += 1;
+    all.n += 1;
+    await this.storage.put(`minerate:${from}`, mine);
+    await this.storage.put('minerate', all);
+    return true;
+  }
+
+  // the fleet's owner clears the slots made since `since` (a flood of them):
+  // members whose records go add their boxes again
+  async mineClear(key, msg) {
+    if (!(await this.signers()).has(key)) return text(403, 'only the fleet\'s owner clears slots');
+    if (!Number.isSafeInteger(msg.since) || msg.since < 0) return text(400, 'since: seconds since 1970');
+    let cleared = 0;
+    for (const [k, r] of await this.storage.list({ prefix: 'mine:' })) {
+      if ((r.made ?? 0) >= msg.since) {
+        await this.storage.delete(k);
+        cleared += 1;
+      }
+    }
+    return json({ cleared });
   }
 
   async knows(key) {
@@ -869,6 +916,10 @@ export class Storage {
   async forgetOld() {
     for (const [k, v] of await this.storage.list({ prefix: 'hw:' })) {
       if (now() - v.at > SKEW) await this.storage.delete(k);
+    }
+    const day = Math.floor(now() / 86400);
+    for (const [k, v] of await this.storage.list({ prefix: 'minerate:' })) {
+      if (v.day !== day) await this.storage.delete(k);
     }
   }
 
@@ -1416,7 +1467,10 @@ export default {
       if (path.startsWith('/storage/')) {
         if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
         const store = object(env.STORAGE, 'fleet');
-        const answer = await store.fetch(`https://storage${path}`, { method: 'POST', body: await request.text() });
+        // new record slots are counted per address (a keyed hash, as homes are)
+        const headers = {};
+        if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
+        const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body: await request.text() });
         // a newer account changes who may send through the relay: asked anew
         if (path === '/storage/account' && answer.status === 200) signerCaches.delete(env);
         return answer;

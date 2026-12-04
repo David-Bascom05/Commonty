@@ -192,23 +192,30 @@ pub struct Opened {
     pub stale: bool,
 }
 
+// a sealed record as this device remembers it (`Client::mine_known`)
+pub fn known_hash(sealed: &[u8]) -> Key {
+    *blake3::hash(sealed).as_bytes()
+}
+
 // Every record this owner's devices can open, of those the Worker lists: each
 // tried under every generation the ring holds, kept only when signed for this
-// owner by its root or a device. A device that has left counts only for a
-// record under a generation before the current one, which it could have
-// written while it was in; such a record is stale, to be signed again at once.
-pub fn open_every(ring: &Ring, account: &Account, listed: &[(Key, Vec<u8>)]) -> Vec<Opened> {
+// owner by its root or a device the account lists now. A record a device that
+// has since left signed counts only if this device took it while that device
+// was in (`known`, by hash of the sealed bytes): so a device that left, or a
+// Worker replaying, cannot bring in one written after. Such a record is
+// stale, to be sealed and signed again at once.
+pub fn open_every(
+    ring: &Ring,
+    account: &Account,
+    listed: &[(Key, Vec<u8>)],
+    known: &BTreeSet<Key>,
+) -> Vec<Opened> {
     let (current, _) = ring.current();
     let signers = if account.links.is_empty() {
         crate::keys::Signers::root(account.owner)
     } else {
         account.signers()
     };
-    let ever: Vec<Key> = account
-        .links
-        .iter()
-        .flat_map(|l| l.devices.iter().map(|d| d.sign))
-        .collect();
     let mut out: Vec<Opened> = Vec::new();
     for (id, sealed) in listed {
         if sealed.len() != SEALED_LEN {
@@ -224,8 +231,7 @@ pub fn open_every(ring: &Ring, account: &Account, listed: &[(Key, Vec<u8>)]) -> 
             continue;
         }
         let now_in = signers.accepts(&rec.signer);
-        let was_in = gen < current && ever.contains(&rec.signer);
-        if !now_in && !was_in {
+        if !now_in && !known.contains(&known_hash(sealed)) {
             continue;
         }
         out.push(Opened {
@@ -254,8 +260,13 @@ pub fn newest(all: Vec<Opened>) -> (Vec<Opened>, Vec<Opened>) {
     (kept, older)
 }
 
-pub fn open_all(ring: &Ring, account: &Account, listed: &[(Key, Vec<u8>)]) -> Vec<Opened> {
-    newest(open_every(ring, account, listed)).0
+pub fn open_all(
+    ring: &Ring,
+    account: &Account,
+    listed: &[(Key, Vec<u8>)],
+    known: &BTreeSet<Key>,
+) -> Vec<Opened> {
+    newest(open_every(ring, account, listed, known)).0
 }
 
 // A new record for `box_name`, signed by `by` for `owner`
@@ -318,7 +329,27 @@ fn err(e: impl std::fmt::Display) -> String {
 // signed by a device that left sealed and signed again by this one
 fn opened(c: &Client, slots: &dyn Slots) -> Result<Vec<Opened>, String> {
     let listed = slots.list()?;
-    let (mut all, older) = newest(open_every(c.ring(), c.account(), &listed));
+    let known = c.mine_known();
+    let every = open_every(c.ring(), c.account(), &listed, &known);
+    // what this device takes now with its signer in, and what it knew: the
+    // records it may take from here on, whoever has left meanwhile
+    let signers = c.signers();
+    let mut taken: BTreeSet<Key> = listed
+        .iter()
+        .filter(|(id, _)| {
+            every
+                .iter()
+                .any(|o| o.id == *id && signers.accepts(&o.rec.signer))
+        })
+        .map(|(_, sealed)| known_hash(sealed))
+        .collect();
+    taken.extend(
+        listed
+            .iter()
+            .map(|(_, sealed)| known_hash(sealed))
+            .filter(|h| known.contains(h)),
+    );
+    let (mut all, older) = newest(every);
     // a box added twice at once: the older slot goes
     for o in older {
         if let Ok(g) = c.ring().gen(o.gen) {
@@ -330,23 +361,28 @@ fn opened(c: &Client, slots: &dyn Slots) -> Result<Vec<Opened>, String> {
     for o in all.iter_mut().filter(|o| o.stale) {
         let mut rec = o.rec.clone();
         rec.sign(&c.owner(), c.access().signer.as_ref());
-        if put(c, slots, o, &rec).is_ok() {
+        if let Ok(sealed) = put(c, slots, o, &rec) {
+            taken.insert(known_hash(&sealed));
             o.rec = rec;
             o.gen = c.ring().current().0;
             o.stale = false;
         }
+    }
+    if taken != known {
+        c.set_mine_known(&taken).map_err(err)?;
     }
     Ok(all)
 }
 
 // `rec` into `o`'s slot, sealed under the current generation; the slot goes
 // to that generation's key
-fn put(c: &Client, slots: &dyn Slots, o: &Opened, rec: &Mine) -> Result<(), String> {
+fn put(c: &Client, slots: &dyn Slots, o: &Opened, rec: &Mine) -> Result<Vec<u8>, String> {
     let old = c.ring().gen(o.gen).map_err(err)?;
     let (_, now) = c.ring().current();
     let sealed = seal(now, &o.id, rec).map_err(err)?;
     let next = slot_key(now, &o.id).verifying_key().to_bytes();
-    slots.put(slot_key(old, &o.id), &o.id, &next, Some(&sealed))
+    slots.put(slot_key(old, &o.id), &o.id, &next, Some(&sealed))?;
+    Ok(sealed)
 }
 
 fn place_of(c: &Client, id: &str) -> Option<u64> {
@@ -374,17 +410,27 @@ pub fn list_boxes(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String> {
 /// Boxes taken off the account, settled as far as they can be now: left out
 /// of placement and this owner's pieces drained off them. Their records stay,
 /// marked removed, so no device of the account places a piece there again;
-/// to anyone else they are records like any other. For each sync
+/// to anyone else they are records like any other. For each sync.
+/// The Worker's list only ever adds to what is drained: a box leaves it only
+/// for a record of it, signed and not removed, newer than its removal. A list
+/// that leaves a record out, or brings back an older one, changes nothing
 pub fn settle(c: &mut Client, slots: &dyn Slots) -> Result<Drain, String> {
     let all = opened(c, slots)?;
-    let drained: BTreeSet<u64> = all
-        .iter()
-        .filter(|o| o.rec.removed)
-        .filter_map(|o| place_of(c, &o.rec.box_name))
-        .collect();
+    let mut drained = c.drained.clone();
+    for o in &all {
+        let Some(p) = place_of(c, &o.rec.box_name) else {
+            continue;
+        };
+        if o.rec.removed {
+            let at = drained.entry(p).or_insert(o.rec.at);
+            *at = (*at).max(o.rec.at);
+        } else if drained.get(&p).is_some_and(|at| o.rec.at > *at) {
+            drained.remove(&p);
+        }
+    }
     c.set_drained(drained.clone()).map_err(err)?;
     let mut total = Drain::default();
-    for p in drained {
+    for p in drained.into_keys() {
         let d = c.drain(p).map_err(err)?;
         total.moved += d.moved;
         total.waiting += d.waiting;
@@ -486,10 +532,10 @@ pub fn contributed(c: &Client, boxes: &[MyBox]) -> u64 {
 /// box again puts it back
 pub fn remove_box(c: &mut Client, slots: &dyn Slots, id: &str) -> Result<(), String> {
     let o = find(&opened(c, slots)?, id)?;
-    replace(c, slots, &o, |r| r.removed = true)?;
+    let rec = replace(c, slots, &o, |r| r.removed = true)?;
     let mut drained = c.drained.clone();
     if let Some(p) = place_of(c, id) {
-        drained.insert(p);
+        drained.insert(p, rec.at);
     }
     c.set_drained(drained).map_err(err)
 }
@@ -541,17 +587,17 @@ mod tests {
         let other = ring_of(&[(0, 9)]);
         let r = record(&keys.owner(), keys.signer(), "box-7f3a", "attic", 5, 5).unwrap();
         let listed = vec![([3; 32], seal(&ring.gens[&0], &[3; 32], &r).unwrap())];
-        let mine = open_all(&ring, &account, &listed);
+        let mine = open_all(&ring, &account, &listed, &BTreeSet::new());
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].rec, r);
         assert!(!mine[0].stale);
-        assert!(open_all(&other, &account, &listed).is_empty());
+        assert!(open_all(&other, &account, &listed, &BTreeSet::new()).is_empty());
         // moved to another slot, it no longer opens
         let moved = vec![([4; 32], listed[0].1.clone())];
-        assert!(open_all(&ring, &account, &moved).is_empty());
+        assert!(open_all(&ring, &account, &moved, &BTreeSet::new()).is_empty());
         // signed for another owner, it is not this owner's
         account.owner = [8; 32];
-        assert!(open_all(&ring, &account, &listed).is_empty());
+        assert!(open_all(&ring, &account, &listed, &BTreeSet::new()).is_empty());
     }
 
     #[test]
@@ -561,12 +607,34 @@ mod tests {
         let ring = ring_of(&[(0, 2), (1, 3)]);
         let r = record(&keys.owner(), keys.signer(), "box-1", "attic", 5, 5).unwrap();
         let listed = vec![([3; 32], seal(&ring.gens[&0], &[3; 32], &r).unwrap())];
-        let mine = open_all(&ring, &account, &listed);
+        let mine = open_all(&ring, &account, &listed, &BTreeSet::new());
         assert_eq!((mine[0].gen, mine[0].stale), (0, true));
         // slot keys differ per generation and per slot
         let a = slot_key(&ring.gens[&0], &[3; 32]).verifying_key();
         assert_ne!(a, slot_key(&ring.gens[&1], &[3; 32]).verifying_key());
         assert_ne!(a, slot_key(&ring.gens[&0], &[4; 32]).verifying_key());
+    }
+
+    #[test]
+    fn a_device_that_left_counts_only_for_what_was_taken_while_it_was_in() {
+        let keys = Keys::from_master([1; 32]);
+        let account = Account::new(keys.owner());
+        let ring = ring_of(&[(0, 2), (1, 3)]);
+        // a key the account does not list (now): a device that has left
+        let gone = SigningKey::from_bytes(&[6; 32]);
+        let r = record(&keys.owner(), &gone, "box-1", "attic", 5, 5).unwrap();
+        let sealed = seal(&ring.gens[&0], &[3; 32], &r).unwrap();
+        let listed = vec![([3; 32], sealed.clone())];
+        // never taken: refused, whatever generation it is under
+        assert!(open_all(&ring, &account, &listed, &BTreeSet::new()).is_empty());
+        let newer = vec![([3; 32], seal(&ring.gens[&1], &[3; 32], &r).unwrap())];
+        assert!(open_all(&ring, &account, &newer, &BTreeSet::new()).is_empty());
+        // taken before it left: counted, and stale, to be signed again
+        let known = BTreeSet::from([known_hash(&sealed)]);
+        let o = open_all(&ring, &account, &listed, &known);
+        assert_eq!((o.len(), o[0].stale), (1, true));
+        // the same record sealed anew by it (other bytes) is not the one taken
+        assert!(open_all(&ring, &account, &newer, &known).is_empty());
     }
 
     #[test]
@@ -581,7 +649,7 @@ mod tests {
             ([9; 32], seal(g, &[9; 32], &old).unwrap()),
             ([1; 32], seal(g, &[1; 32], &new).unwrap()),
         ];
-        let mine = open_all(&ring, &account, &listed);
+        let mine = open_all(&ring, &account, &listed, &BTreeSet::new());
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].rec.name, "new");
     }
@@ -596,12 +664,12 @@ mod tests {
         for i in [0, 30, SEALED_LEN - 1] {
             let mut bad = sealed.clone();
             bad[i] ^= 1;
-            assert!(open_all(&ring, &account, &[([3; 32], bad)]).is_empty());
+            assert!(open_all(&ring, &account, &[([3; 32], bad)], &BTreeSet::new()).is_empty());
         }
         // signed by a key that is not the owner's nor a device's
         let stranger = SigningKey::from_bytes(&[5; 32]);
         let forged = record(&keys.owner(), &stranger, "box-1", "attic", 5, 5).unwrap();
         let listed = vec![([3; 32], seal(&ring.gens[&0], &[3; 32], &forged).unwrap())];
-        assert!(open_all(&ring, &account, &listed).is_empty());
+        assert!(open_all(&ring, &account, &listed, &BTreeSet::new()).is_empty());
     }
 }

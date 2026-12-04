@@ -486,6 +486,9 @@ every message carrying an honest key was signed by it.
   written from a device's address, and an account's slots are all sealed again together after
   a revoke, which links them. And the model gives every box an owner: as built, only boxes a
   member added have a record, so the list's length says how many boxes are on accounts.
+  Item 6 is privacy only: who may write records is not modelled (a device that has left, a
+  Worker hiding or replaying records, strangers taking slots); those rules are the code's and
+  its tests' (`core/storage/store/tests/mine.rs`, the storage Worker's tests).
 - Item 7, `Accounts.Limits.never_above_limit`: with anonymous one-unit upload tokens issued
   only within the limit and taken once each by boxes, what boxes hold for an account plus
   its unspent tokens never exceeds its limit, whatever is replayed. `stored_ge` (usage counts

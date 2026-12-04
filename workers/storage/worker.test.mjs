@@ -1033,3 +1033,31 @@ test('a box record is anyone\'s to read and only its slot\'s to change', async (
   assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: sealed(8) }, fixed))[0], 200);
   assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: sealed(9) }, fixed))[0], 403);
 });
+
+// nothing proves a new slot is a member's, so new slots are rationed, and the
+// fleet's owner clears a flood
+test('new box record slots are rationed, and the fleet\'s owner clears a flood', async () => {
+  const { call, env } = await service({ MINE_PER_ADDRESS: '3', MINE_PER_HOUR: '4' });
+  const sealed = 'ab'.repeat(259);
+  const slot = (n) => key(seed(0x40 + n));
+  const id = (n) => (n + 0x10).toString(16).repeat(64).slice(0, 64);
+  // the test's calls all come from one (unknown) address: three a day
+  for (let n = 0; n < 3; n += 1) assert.equal((await call(slot(n), 'mine-put', { id: id(n), slot: slot(n).pub, sealed }))[0], 200);
+  assert.equal((await call(slot(3), 'mine-put', { id: id(3), slot: slot(3).pub, sealed }))[0], 403);
+  // changing a slot one holds is not rationed
+  assert.equal((await call(slot(0), 'mine-put', { id: id(0), slot: slot(0).pub, sealed: 'cd'.repeat(259) }))[0], 200);
+  // a day on, more from the address
+  later(86400);
+  assert.equal((await call(slot(3), 'mine-put', { id: id(3), slot: slot(3).pub, sealed }))[0], 200);
+  const madeAt = now();
+  later(3600);
+  assert.equal((await call(slot(4), 'mine-put', { id: id(4), slot: slot(4).pub, sealed }))[0], 200);
+  // only the fleet's owner clears, and only what was made since the time given
+  assert.equal((await call(stranger, 'mine-clear', { since: 0 }))[0], 403);
+  assert.equal((await call(slot(0), 'mine-clear', { since: 0 }))[0], 403);
+  const [status, answer] = await call(owner, 'mine-clear', { since: madeAt });
+  assert.equal(status, 200);
+  assert.equal(answer.cleared, 2);
+  const list = await worker.fetch(new Request('https://storage/storage/mine-list', { method: 'POST', body: '{}' }), env);
+  assert.deepEqual((await list.json()).records.map((r) => r.id), [id(0), id(1), id(2)]);
+});
