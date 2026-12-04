@@ -149,15 +149,18 @@
   Worker's `OWNER`, the rest `OWNERS`), writes the boxes' allow-list one key
   per line; with one owner the secret is that key, as before.
 
-## Measured targets that are not met, or not measurable yet
+## Measured targets that are not met, or only just
 
-- Encrypting and splitting: 1.2-1.4 GB/s, above the 1 GB/s target but with
-  little margin when the laptop is busy. Fix: overlap the stages (chunking,
-  sealing, packing, splitting) instead of running them one after another, and
-  pack in parallel.
-- Reading from boxes over a network (house, elsewhere): not measurable, there
-  is no network layer. The read path is ready for it: range reads of data
-  pieces, nearest-first ordering still to add (holders are tried newest-first).
+- Encrypting and splitting: 1.2-1.4 GB/s on the laptop, above the 1 GB/s
+  target with little margin; 0.8 GB/s inside a Nix build on the same laptop
+  while other builds ran. The `storage-speed` check holds it against the
+  cipher alone measured in the same run, so it catches the code getting
+  slower, not a busy machine. Fix: overlap the stages (chunking, sealing,
+  packing, splitting) instead of running them one after another, and pack
+  in parallel.
+- Reading from boxes elsewhere: measured through the relay in the
+  `storage-speed-net` VM test, not checked: what a box's upload allows needs
+  real links, and the VMs' relay is a local Node process.
 
 ## Done since the first night (2026-12-03, second list)
 
@@ -186,8 +189,8 @@
   the next upload or cleanup, once their box answers.
 - History alert: status reports the bytes only old versions use (shared
   chunks count as current) and warns when that is at least 1 GB and half of
-  everything (`HISTORY_ALERT_BYTES`, `HISTORY_ALERT_PERCENT`). Hooking it to
-  the box alerts is later.
+  everything (`HISTORY_ALERT_BYTES`, `HISTORY_ALERT_PERCENT`). The box
+  alerts get it from `commonty-storage-box status --json` (below).
 - Repair budget: `repair-rate <bytes/s>`; a token bucket in the core
   (`throttle`), a minute of traffic saved up at most; a rebuild costs k reads
   and one write. Nearest-first: the `Ranker` trait gives each box a distance
@@ -195,16 +198,54 @@
   first, and a whole-bundle read takes the k nearest pieces (`nearest` in the
   core; ties go to data pieces, which need no decoding).
 
+## Done since (2026-12-03, gaps list)
+
+- Speed targets as checks: `store/tests/speed.rs` (ignored in the ordinary
+  run), run alone by `nix build .#checks.x86_64-linux.storage-speed`; the
+  network ones in the `storage-speed-net` VM test. Each is held against a
+  yardstick measured in the same run, with half the margin the laptop showed
+  (BENCHMARKS.md).
+- Box alerts as JSON: `commonty-storage-box status --json`. Fields:
+  `missing_pieces` (the larger of the pieces this box's last repair round
+  found no reachable box holding, over the stripes it holds, and the pieces
+  the owners' devices count short of their target ratios), `unplaceable_pieces`
+  (missing pieces with no box with room to be rebuilt on), `under_target_files`
+  (files stored below their folder's target ratio, summed over owners),
+  `history_bytes` (bytes only old versions use, summed over owners),
+  `history_share` (that against everything stored, 0 to 1), `owners_reported`
+  and `owners_served`, `round` (the last round's counts and time, or null),
+  `thresholds` and `alerts` (strings; empty when all is well). An alert:
+  any missing or unplaceable piece or file below its ratio, an owner whose
+  history is at least 1 GB and half of what it stores, no repair round for
+  three periods, an owner not synced for a week. The owners' numbers come
+  from a `health` record each device signs and puts on every box at each
+  sync (`health.rs`); a box takes only one signed by the owner's account.
+  Numbers only: nothing names an owner or a file. Costs: a box learns how
+  much of an owner's storage is history (sizes, as before, but which part).
+- Large files keep a data piece at home (`place::local_first`, proved in
+  `verify` and in the model's `LocalPiece`); the owner names the home with
+  `commonty-storage own-home <box>`. A box says its total size after its free
+  bytes (older ones do not, and then never take the local piece).
+- Thinning by change rate (`history::default_policy`): 8 MB or more and at
+  least once a week over the last 13 weeks. A burst that stopped 13 weeks
+  ago stops counting: the versions it left past 30 days are already thinned
+  to one a day; they are not thinned further to one a month.
+- Range reads from the nearest pieces: a data piece among the k nearest is
+  read alone, else the same 64-byte-aligned range of the k nearest pieces is
+  read and decoded (`erasure::restore_data`).
+- Simulation: three fleets of 1,000-5,000 boxes in every check (about 20 s);
+  `cargo test --release -p commonty-storage --test sim -- --ignored` runs
+  more (`SIM_LARGE_SEEDS=<n>`). Healthy stripes are not planned in the large
+  runs; every 50 steps they are, and must give nothing to do.
+
 ## Not done
 
 - Cleanup waits for every device that is not retired; there is no expiry, so
   a lost device must be retired by hand.
-- Range reads always use the data pieces (that is what makes them cheap); the
-  ranking only orders the holders of each piece. A far data piece makes range
-  reads slow; reading the whole bundle from near pieces is the fallback.
-- The relay between boxes, signed requests between boxes, the Worker (lease
-  arbiter, spot-check schedule, alerts): the network branch.
-- `LocalArbiter` and the repair budget live in memory, per process.
+- `LocalArbiter` and the repair budget live in memory, per process (the
+  Worker is the lease arbiter in the fleet).
+- Packing git repositories' objects together (storage.md, Later): bundles
+  have no kind, and a repository saved at once already fills its own bundles.
 
 ## Where things are
 
