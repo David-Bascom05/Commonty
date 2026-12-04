@@ -31,6 +31,14 @@ let
         config.commonty.storage.enable && config.commonty.storage.peers == [ ]
       ) "1";
       RESTARTS = toString config.commonty.alerts.restarts;
+      # the services that may be shed, and what covers each while it is down
+      SHED = toString (
+        pkgs.writeText "shed.json" (
+          builtins.toJSON (
+            lib.mapAttrs' (n: s: lib.nameValuePair "${n}.service" s.cover) config.commonty.shed
+          )
+        )
+      );
     };
     text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./report.sh;
   };
@@ -52,6 +60,10 @@ in
         Type = "oneshot";
         # the restart counts of the last hour
         StateDirectory = "commonty-report";
+        # the core: last for the kernel to kill, and kept from systemd-oomd
+        # (os/base/system/memory.nix)
+        OOMScoreAdjust = -900;
+        ManagedOOMPreference = "avoid";
         # one user of the TPM at a time
         ExecStart = "${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe report}";
       };

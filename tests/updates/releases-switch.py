@@ -60,6 +60,22 @@ for name, why in [
         said(f"release {n} failed here before")
 
 
+with subtest("hangs once switched to: the watchdog restarts it into the one before"):
+    n = publish("hangs")
+    before = boot_id()
+    box.execute("systemctl start --no-block commonty-update.service")
+    next_boot()
+    settled()
+    assert boot_id() != before
+    assert running() == RELEASES["good"], running()
+    is_default("good")
+    box.succeed("grep -q '^watchdog ' /var/lib/commonty/watchdog/last")
+    said(f"release {n} did not stay: this is another system")
+    assert n in state()["failed"], state()
+    assert update() == 0
+    said(f"release {n} failed here before")
+
+
 def public_already(system):
     """a stand-in for the public cache, which has everything in `system`"""
     worker.succeed(

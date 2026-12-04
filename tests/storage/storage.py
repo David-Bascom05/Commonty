@@ -3,8 +3,10 @@
 # lost and repaired around, one copy of each rebuilt piece removed when it
 # returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
-# Last, "this box is mine": each member sees only their own boxes, renames one,
-# and removes one, whose pieces of theirs move to the other boxes.
+# Then "this box is mine": each member sees only their own boxes, renames one,
+# and removes one, whose pieces of theirs move to the other boxes. Last, a box
+# whose storage is killed again and again, as for memory: left down, the files
+# read from the others, and it comes back whole.
 import json
 import time
 from typing import Any, cast
@@ -372,3 +374,47 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     files.append("later")
     fresh_read()
     a1.succeed("systemctl start commonty-storage")
+
+with subtest("a box's storage killed again and again: left down, files read, and back whole"):
+    for i in (11, 12):
+        device(f"/tmp/reader{i}")
+
+    def whole():
+        held_now = {n: pieces(n) for n in named}
+        stripes = {p.rsplit(".", 1)[0] for ps in held_now.values() for p in ps}
+        return sum(len(ps) for ps in held_now.values()) == 3 * len(stripes)
+
+    until("every stripe has its three pieces", whole)
+    victim = max(["a1", "a2", "b1"], key=lambda n: len(pieces(n)))
+    m = named[victim]
+
+    def hashes():
+        return set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())
+
+    before = hashes()
+    assert before
+    # as systemd-oomd kills it: SIGKILL to the whole service, each time it is back
+    killed = ""
+    for _ in range(12):
+        # running again under a new invocation, or left down
+        m.wait_until_succeeds(
+            "systemctl is-failed --quiet commonty-storage || "
+            "(systemctl is-active --quiet commonty-storage && "
+            f"test \"$(systemctl show -p InvocationID --value commonty-storage)\" != '{killed}')",
+            timeout=60,
+        )
+        if m.succeed("systemctl show -p Result --value commonty-storage").strip() == "start-limit-hit":
+            break
+        killed = m.succeed("systemctl show -p InvocationID --value commonty-storage").strip()
+        m.execute("systemctl kill -s KILL commonty-storage")
+    assert m.succeed("systemctl show -p Result --value commonty-storage").strip() == "start-limit-hit"
+    assert m.succeed("systemctl show -p ActiveState --value commonty-storage").strip() == "failed"
+    # the box runs on without it; the others serve its pieces
+    fresh_read()
+    # the hourly retry: it starts, and what it holds is as it was or dropped as
+    # a spare copy, never damaged
+    m.succeed("systemctl start commonty-shed-retry.service")
+    m.wait_for_open_port(7480)
+    assert hashes() <= before
+    until("every stripe has its three pieces again", whole)
+    fresh_read()

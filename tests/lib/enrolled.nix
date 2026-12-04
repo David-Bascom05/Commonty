@@ -50,5 +50,27 @@ import ./installed.nix {
       };
       commonty.unlock.giveUp = 25;
     }
+    # a runaway, started only by tests/memory: it takes memory until it is
+    # killed, as the box's own services are restarted and shed, sooner
+    {
+      commonty.shed.commonty-hog = {
+        cover = "nothing: a test's runaway";
+        restartSec = "2s";
+        maxDelay = "10s";
+        burst = 3;
+      };
+      systemd.services.commonty-hog = {
+        description = "A runaway, for tests";
+        # 4 MiB a tenth of a second, each page one word over and over
+        serviceConfig.ExecStart = pkgs.writeScript "hog" ''
+          #!${pkgs.python3Minimal}/bin/python3
+          import time
+          held = []
+          while True:
+              held.append(b"commonty" * (512 << 10))
+              time.sleep(0.1)
+        '';
+      };
+    }
   ];
 }

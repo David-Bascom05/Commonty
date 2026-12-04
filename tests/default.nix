@@ -379,6 +379,11 @@ in
     timeout = 900;
   };
   alerts = fromEnrolled "alerts" "alerts" [ ];
+  # a runaway service shed under real pressure while the core runs on; the
+  # ZFS cache cap; the software watchdog where there is no other
+  memory-vm = fromEnrolled "memory" "memory-vm" [ ./alerts/reporting.py ];
+  # a hung kernel restarted by the machine's watchdog, and reported
+  watchdog-vm = fromEnrolled "memory" "watchdog-vm" [ ./alerts/reporting.py ];
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
   releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];

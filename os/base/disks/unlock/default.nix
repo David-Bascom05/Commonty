@@ -161,6 +161,10 @@ in
         Type = "oneshot";
         # one user of the TPM at a time (os/base/alerts)
         ExecStart = "${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe enrol}";
+        # the core: last for the kernel to kill, and kept from systemd-oomd
+        # (os/base/system/memory.nix)
+        OOMScoreAdjust = -900;
+        ManagedOOMPreference = "avoid";
       };
     };
     systemd.timers.commonty-enrol = {

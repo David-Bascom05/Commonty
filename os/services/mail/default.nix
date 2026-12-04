@@ -22,6 +22,8 @@ let
   file = pkgs.writeText "commonty-mail-box.json" (builtins.toJSON settings);
 in
 {
+  imports = [ ../../base/system/memory.nix ];
+
   options.commonty.mail = {
     enable = lib.mkEnableOption "taking members' sealed mail from the hold";
     package = lib.mkOption {
@@ -56,6 +58,11 @@ in
       }
     ];
     environment.etc."commonty-mail/box.json".source = file;
+    # restarted with backoff, and shed before storage for memory
+    commonty.shed.commonty-mail = {
+      cover = "the mail Worker holds members' mail until a box takes it";
+      restartSec = "30s";
+    };
     systemd.services.commonty-mail = {
       description = "Members' sealed mail, from the hold into their storage";
       wantedBy = [ "multi-user.target" ];
@@ -74,8 +81,6 @@ in
         # the storage server's user: the store and its key are its
         User = "commonty-storage";
         Group = "commonty-storage";
-        Restart = "always";
-        RestartSec = 30;
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [ storage.dataDir ];
