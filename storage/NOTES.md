@@ -195,6 +195,23 @@
   first, and a whole-bundle read takes the k nearest pieces (`nearest` in the
   core; ties go to data pieces, which need no decoding).
 
+- Keys held elsewhere (2026-12-03, for the app): `Client::open_with` takes a
+  `DeviceKey` from the caller (the app's key store) and reads or writes no
+  key file: the ring is opened from the account each time, and a master key
+  left in `key` or `recovery-pending` is read into memory only until the
+  account lists the device (the recovery-key-signed link at the first sync
+  that reaches a box), then never read; the caller's owner removes it.
+- Saving while locked (`inbox.rs`): each generation has an inbox key pair
+  derived from it; the public half sits in `inbox-key`. A locked device
+  seals a new file to it (only while its account is still at that
+  generation, `core::inbox::seal_gen`) into `inbox/`; `take_inbox` opens and
+  saves each item at the next unlock. Items never leave the device sealed
+  this way.
+- The catalog at rest, with a held key: `catalog` and each `log` record are
+  sealed under a random key in `local-key`, sealed to the device key. A plain
+  catalog is sealed at the first `open_with`. The storage command's own
+  folders stay plain.
+
 ## Not done
 
 - Cleanup waits for every device that is not retired; there is no expiry, so

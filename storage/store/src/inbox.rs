@@ -1,0 +1,112 @@
+// Saving while locked (docs/design/app.md, Using it). The device holds no
+// secret then: a new file is sealed to the inbox key of the account's
+// current generation (`inbox-key` beside the catalog, written whenever the
+// device's keys are) and kept in `inbox/` on this device. Unlocked, the
+// client opens each item and saves it as any other file
+// (Client::take_inbox); it reaches boxes only then, under the generation
+// current at that time.
+use crate::account::{Account, ACCOUNT};
+use crate::boxes::atomic_write;
+use crate::codec::{Reader, Writer};
+use crate::crypto::random_bytes;
+use crate::keys::{seal_to, Key, Ring};
+use crate::Error;
+use commonty_storage_core::inbox::{seal_gen, takes};
+use std::fs;
+use std::path::Path;
+
+pub const INBOX: &str = "inbox";
+pub const INBOX_KEY: &str = "inbox-key";
+const KEY_MAGIC: &[u8; 8] = b"CTYINBK1";
+const ITEM_MAGIC: &[u8; 8] = b"CTYINBX1";
+
+pub fn encode_key(gen: u64, public: &Key) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.raw(KEY_MAGIC);
+    w.u64(gen);
+    w.raw(public);
+    w.buf
+}
+
+fn decode_key(b: &[u8]) -> Result<(u64, Key), Error> {
+    let mut r = Reader::new(b);
+    if r.raw(8)? != KEY_MAGIC {
+        return Err(Error::Corrupt("inbox key"));
+    }
+    let gen = r.u64()?;
+    let public = r.hash()?;
+    if !r.done() {
+        return Err(Error::Corrupt("inbox key"));
+    }
+    Ok((gen, public))
+}
+
+// What a locked device seals to: the inbox key it last wrote, while the
+// account it holds is still at that generation (core::inbox::seal_gen).
+pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error> {
+    let (gen, public) = decode_key(&fs::read(dir.join(INBOX_KEY)).map_err(|_| {
+        Error::Refused("this device has not been unlocked since it was set up".into())
+    })?)?;
+    let account = match fs::read(dir.join(ACCOUNT)) {
+        Ok(b) => Account::decode(&b)?.gen(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e.into()),
+    };
+    let g = seal_gen(gen, account).ok_or(Error::Refused(
+        "the account moved on since this device was last unlocked: unlock to save".into(),
+    ))?;
+    Ok((g, public))
+}
+
+// A file saved while locked, sealed and kept until the next unlock. Names
+// sort in the order they were saved, so a later save of a path wins.
+pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error> {
+    let (gen, public) = locked_key(dir)?;
+    let mut plain = Writer::default();
+    plain.str(path);
+    plain.bytes(data);
+    let mut w = Writer::default();
+    w.raw(ITEM_MAGIC);
+    w.u64(gen);
+    w.raw(&seal_to(&public, &plain.buf)?);
+    let seq: [u8; 8] = random_bytes()?;
+    let name = format!("{now:016x}-{}", crate::stripe::hex(&seq));
+    atomic_write(dir, &format!("{INBOX}/{name}"), &w.buf, None)?;
+    Ok(name)
+}
+
+// Every item in the inbox, oldest first
+pub fn items(dir: &Path) -> Result<Vec<String>, Error> {
+    let mut names: Vec<String> = match fs::read_dir(dir.join(INBOX)) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(e.into()),
+    };
+    names.sort();
+    Ok(names)
+}
+
+// One item opened: its path and bytes
+pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error> {
+    let mut r = Reader::new(sealed);
+    if r.raw(8)? != ITEM_MAGIC {
+        return Err(Error::Corrupt("inbox item"));
+    }
+    let gen = r.u64()?;
+    if !takes(ring.current().0, gen) {
+        return Err(Error::Refused(format!(
+            "an inbox item of generation {gen}, newer than this device's keys"
+        )));
+    }
+    let plain = ring.gen(gen)?.inbox_open(r.rest())?;
+    let mut p = Reader::new(&plain);
+    let path = p.string()?;
+    let data = p.bytes()?.to_vec();
+    if !p.done() {
+        return Err(Error::Corrupt("inbox item"));
+    }
+    Ok((path, data))
+}

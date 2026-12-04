@@ -1,18 +1,31 @@
 //! Android: each secret encrypted with an AES key the Android Keystore holds
-//! (in the phone's secure hardware where it has some), through JNI
+//! (in the phone's secure hardware where it has some), through JNI. The key
+//! works only for a while after the person proved it is them (fingerprint,
+//! face or the phone's PIN), the same 30 minutes the app stays unlocked
+//! when idle; past that, opening it asks the system to confirm first
 use crate::{check_name, read_if_there, write_private, Error, KeyStore, Result, Secret};
 use jni::objects::{JByteArray, JObject, JValue};
 use jni::{JNIEnv, JavaVM};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
-const ALIAS: &str = "commonty-app-device";
+// a key's rules cannot change once made: the key that needs the person has
+// its own name (the one before it, "commonty-app-device", did not)
+const ALIAS: &str = "commonty-app-device-auth";
 const PROVIDER: &str = "AndroidKeyStore";
 const TRANSFORM: &str = "AES/GCM/NoPadding";
 // Cipher.ENCRYPT_MODE, Cipher.DECRYPT_MODE; KeyProperties.PURPOSE_ENCRYPT | PURPOSE_DECRYPT
 const ENCRYPT: i32 = 1;
 const DECRYPT: i32 = 2;
 const PURPOSES: i32 = 1 | 2;
+use crate::AUTH_WINDOW_SECS as VALIDITY;
+// KeyProperties.AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL, Android 11+
+const AUTH_BIOMETRIC_OR_CREDENTIAL: i32 = 1 | 2;
+const ANDROID_11: i32 = 30;
+const NOT_AUTHENTICATED: &str = "android/security/keystore/UserNotAuthenticatedException";
+const INVALIDATED: &str = "android/security/keystore/KeyPermanentlyInvalidatedException";
+const ENDED: &str =
+    "the phone's lock screen was turned off, which ends the device key: join this phone again";
 
 pub struct AndroidStore {
     dir: PathBuf,
@@ -27,10 +40,81 @@ fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(failed)?;
     let mut env = vm.attach_current_thread().map_err(failed)?;
     let out = f(&mut env);
+    let mut thrown = None;
     if env.exception_check().unwrap_or(false) {
+        let e = env.exception_occurred().ok();
         let _ = env.exception_clear();
+        thrown = e.map(|e| {
+            let is = |env: &mut JNIEnv, class: &str| env.is_instance_of(&e, class).unwrap_or(false);
+            if is(&mut env, NOT_AUTHENTICATED) {
+                Thrown::NotAuthenticated
+            } else if is(&mut env, INVALIDATED) {
+                Thrown::Invalidated
+            } else {
+                Thrown::Other
+            }
+        });
     }
-    out.map_err(failed)
+    match (out, thrown) {
+        (Ok(v), _) => Ok(v),
+        (Err(_), Some(Thrown::NotAuthenticated)) => {
+            // the system's own prompt; the person unlocks again after it
+            let _ = confirm(&mut env);
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            Err(Error::Confirm)
+        }
+        (Err(_), Some(Thrown::Invalidated)) => Err(Error::Failed(ENDED.into())),
+        (Err(e), _) => Err(failed(e)),
+    }
+}
+
+enum Thrown {
+    NotAuthenticated,
+    Invalidated,
+    Other,
+}
+
+/// The phone's own check (fingerprint, face or PIN), shown over the app:
+/// KeyguardManager's confirm screen, which renews the key's window
+fn confirm(env: &mut JNIEnv) -> jni::errors::Result<()> {
+    let ctx = ndk_context::android_context();
+    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let service = env.new_string("keyguard")?;
+    let keyguard = env
+        .call_method(
+            &activity,
+            "getSystemService",
+            "(Ljava/lang/String;)Ljava/lang/Object;",
+            &[JValue::Object(&service)],
+        )?
+        .l()?;
+    let title = env.new_string("Unlock Commonty")?;
+    let intent = env
+        .call_method(
+            &keyguard,
+            "createConfirmDeviceCredentialIntent",
+            "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+            &[JValue::Object(&title), JValue::Object(&JObject::null())],
+        )?
+        .l()?;
+    if intent.is_null() {
+        // no lock screen: the key could not have been made
+        return Ok(());
+    }
+    env.call_method(
+        &activity,
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        &[JValue::Object(&intent)],
+    )?;
+    Ok(())
+}
+
+fn sdk(env: &mut JNIEnv) -> jni::errors::Result<i32> {
+    env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+        .i()
 }
 
 fn strings<'a>(env: &mut JNIEnv<'a>, items: &[&str]) -> jni::errors::Result<JObject<'a>> {
@@ -92,6 +176,28 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
         &[JValue::Object(&none)],
     )?;
     env.call_method(&builder, "setKeySize", format!("(I){builder_type}"), &[JValue::Int(256)])?;
+    // only after the person proved it is them, for the idle lock's while
+    env.call_method(
+        &builder,
+        "setUserAuthenticationRequired",
+        format!("(Z){builder_type}"),
+        &[JValue::Bool(1)],
+    )?;
+    if sdk(env)? >= ANDROID_11 {
+        env.call_method(
+            &builder,
+            "setUserAuthenticationParameters",
+            format!("(II){builder_type}"),
+            &[JValue::Int(VALIDITY), JValue::Int(AUTH_BIOMETRIC_OR_CREDENTIAL)],
+        )?;
+    } else {
+        env.call_method(
+            &builder,
+            "setUserAuthenticationValidityDurationSeconds",
+            format!("(I){builder_type}"),
+            &[JValue::Int(VALIDITY)],
+        )?;
+    }
     let spec = env
         .call_method(
             &builder,
@@ -197,7 +303,11 @@ impl KeyStore for AndroidStore {
             )?;
             final_bytes(env, &c, sealed)
         })
-        .map_err(|_| Error::Refused)?;
+        .map_err(|e| match e {
+            Error::Confirm => Error::Confirm,
+            Error::Failed(why) if why == ENDED => Error::Failed(why),
+            _ => Error::Refused,
+        })?;
         Ok(Some(Zeroizing::new(open)))
     }
 }
