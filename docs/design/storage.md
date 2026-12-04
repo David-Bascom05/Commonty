@@ -115,14 +115,19 @@ OS (os.md): each box gives it room on its ZFS data pool.
   connects to the storage Worker: a US Census region (northeast, midwest,
   south, west) in the US, the country elsewhere, never a city. A box cannot
   set it.
-- Boxes that connect from the same address are one home, with a random id.
-  The address is kept only as a keyed hash, to know it again. When an address
+- Boxes that connect from the same address are one home, with a random id:
+  an IPv4 address, or an IPv6 /56 (the prefix providers usually give a
+  house, whose devices change addresses inside it). The address is kept only
+  as a keyed hash, to know it again. A box whose address the Worker did not
+  hear is in the shared unknown home, never one of its own. When an address
   changes, the home follows its boxes: a box on a new address keeps its home
   until a housemate is seen still at the old one, so boxes that move together
   stay one home. Carrier-grade NAT can make two houses one home: that spreads
   pieces less, never further than is true.
 - The owner can name a box's home itself, signed by one of its devices; that
-  wins.
+  wins. Other owners the boxes serve get the signed regions and homes they
+  place their own pieces by, not the owner's names or which device signed
+  them.
 - The Worker signs each box's region and home. Devices and boxes place pieces
   only by what the Worker or the owner signed, checked with the keys they
   hold. A box with no signed place yet counts as one unknown region and home,

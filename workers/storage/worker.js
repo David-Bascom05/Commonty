@@ -663,7 +663,12 @@ export class Storage {
     if (msg.op !== path) return text(400, 'signed for another action');
     const known = await this.boxes();
     // where boxes are: for the fleet's boxes and owners' devices alike
-    if (path === 'where' && (Object.hasOwn(known, key) || (await this.allSigners()).has(key))) return json(await this.where());
+    // the fleet's boxes and its owner's devices see all of it; other owners'
+    // devices only what their own placement needs (where())
+    if (path === 'where') {
+      if (Object.hasOwn(known, key) || (await this.signers()).has(key)) return json(await this.where(true));
+      if ((await this.allSigners()).has(key)) return json(await this.where(false));
+    }
     if (['claim', 'commit', 'report'].includes(path)) {
       if (!Object.hasOwn(known, key)) return text(403, 'not a box this service knows');
       if (path === 'claim') return this.claim(key, msg);
@@ -1103,8 +1108,11 @@ export class Storage {
 
   // Where each box is, signed: the region and home this service saw, and the
   // owner's own names for homes as its device signed them. A box's own word
-  // is in none of it.
-  async where() {
+  // is in none of it. `full` is for the fleet's owner and boxes. Another
+  // owner the boxes serve places its own pieces on them, so it gets the
+  // signed regions and homes (opaque ids) it spreads by, but not the fleet
+  // owner's names for homes nor which of its devices signed them.
+  async where(full) {
     const sign = await signer(this.env);
     const known = await this.boxes();
     const statements = [];
@@ -1117,7 +1125,7 @@ export class Storage {
       statements.push({ box, region: r.region, home: r.home, at, sig: hex(sig) });
     }
     const named = [];
-    for (const [, n] of await this.storage.list({ prefix: 'named:' })) if (Object.hasOwn(known, n.box)) named.push(n);
+    if (full) for (const [, n] of await this.storage.list({ prefix: 'named:' })) if (Object.hasOwn(known, n.box)) named.push(n);
     return { statements, named };
   }
 
@@ -1172,8 +1180,48 @@ export function regionOf(cf) {
 
 // The address, kept only as a keyed hash: enough to tell it again, not to
 // read it back. The key is HOME_SECRET, or derived from WORKER_SEED.
-export async function addressTag(env, ip) {
+// The part of an address that is the house's: an IPv4 address whole; for
+// IPv6, its /56. Providers delegate a home a prefix (a /56 most often, some a
+// /48 or a /64) and every device in it, a box too, takes addresses inside it
+// that change (privacy addresses); one house would otherwise be many homes,
+// spread that is not there. A /48 home whose boxes sit on different /56s
+// still looks like several homes: the owner names its home then. Null for
+// anything that does not read as an address.
+export function houseOf(ip) {
   if (typeof ip !== 'string' || ip.length === 0 || ip.length > 64) return null;
+  const v4 = (a) => {
+    const p = a.split('.');
+    return p.length === 4 && p.every((x) => /^\d{1,3}$/.test(x) && Number(x) <= 255) ? p.map(Number).join('.') : null;
+  };
+  if (!ip.includes(':')) return v4(ip) && `v4:${v4(ip)}`;
+  let a = ip.toLowerCase().replace(/%.*$/, '');
+  // an IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4 address
+  const mapped = a.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return v4(mapped[1]) && `v4:${v4(mapped[1])}`;
+  const tail = a.match(/:(\d+\.\d+\.\d+\.\d+)$/);
+  if (tail) {
+    const q = v4(tail[1]);
+    if (!q) return null;
+    const [b0, b1, b2, b3] = q.split('.').map(Number);
+    a = `${a.slice(0, -tail[1].length)}${((b0 << 8) | b1).toString(16)}:${((b2 << 8) | b3).toString(16)}`;
+  }
+  const halves = a.split('::');
+  if (halves.length > 2) return null;
+  const groups = (h) => (h === '' ? [] : h.split(':'));
+  const head = groups(halves[0]);
+  const rest = halves.length === 2 ? groups(halves[1]) : [];
+  const fill = 8 - head.length - rest.length;
+  if ((halves.length === 2 && fill < 1) || (halves.length === 1 && fill !== 0)) return null;
+  const all = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...rest];
+  if (all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  const hex16 = all.map((g) => g.padStart(4, '0')).join('');
+  return `v6:${hex16.slice(0, 14)}`;
+}
+
+export async function addressTag(env, ip) {
+  const house = houseOf(ip);
+  if (!house) return null;
+  ip = house;
   const secret = env.HOME_SECRET ? encoder.encode(env.HOME_SECRET) : blake3(encoder.encode(`commonty storage home key\0${env.WORKER_SEED}`));
   const k = await crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(new Uint8Array(await crypto.subtle.sign('HMAC', k, encoder.encode(ip))));
@@ -1199,12 +1247,15 @@ export async function locate(box, cf, ip, env) {
 // The home most of `recs` are in, leaving out `not`; ties to the smaller id
 function mostHome(recs, not) {
   const n = new Map();
-  for (const r of recs) if (r.home && r.home !== not) n.set(r.home, (n.get(r.home) ?? 0) + 1);
+  for (const r of recs) if (r.home && r.home !== not && r.home !== UNKNOWN_HOME) n.set(r.home, (n.get(r.home) ?? 0) + 1);
   let best = null;
   for (const [h, c] of n) if (best === null || c > n.get(best) || (c === n.get(best) && h < best)) best = h;
   return best;
 }
 const freshHome = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+// no address heard: the one home shared by every box not known to be apart
+// (as devices count a box with nothing signed), never a home of its own
+export const UNKNOWN_HOME = 'unknown';
 
 // Homes from addresses. A box joins the home of the boxes at its address. A
 // box that comes from a new address keeps its home (its housemates may move
@@ -1217,9 +1268,8 @@ export function seeBox(all, box, region, addr, t) {
   const others = Object.entries(all).filter(([k]) => k !== box).map(([k, r]) => ({ key: k, ...r }));
   const me = all[box];
   if (!addr) {
-    // no address heard: the region only
-    const r = me ? { ...me, region, seen: t, at: t } : { region, addr: null, since: t, seen: t, at: t, home: freshHome() };
-    changed[box] = r;
+    // no address heard: the region, and the unknown home until one is
+    changed[box] = { region, addr: null, since: t, seen: t, at: t, home: UNKNOWN_HOME };
     return changed;
   }
   const atAddr = others.filter((r) => r.addr === addr);
@@ -1227,7 +1277,7 @@ export function seeBox(all, box, region, addr, t) {
     changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? freshHome() };
     return changed;
   }
-  if (me.addr === addr) {
+  if (me.addr === addr && me.home !== UNKNOWN_HOME) {
     changed[box] = { ...me, region, seen: t, at: t };
     // housemates that moved off this address since: they left this home
     const moved = others.filter((r) => r.home === me.home && r.addr && r.addr !== addr && r.since > me.since);
@@ -1238,8 +1288,10 @@ export function seeBox(all, box, region, addr, t) {
     }
     return changed;
   }
-  // a new address: the home of the boxes there, or its own
-  changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? me.home };
+  // a new address: the home of the boxes there, or its own (a new one when
+  // it had none)
+  const own = me.home === UNKNOWN_HOME ? freshHome() : me.home;
+  changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? own };
   return changed;
 }
 
