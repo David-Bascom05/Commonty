@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 #[tauri::command]
 pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
+    crate::frametest::seen_status();
     device.status()
 }
 
@@ -60,6 +61,8 @@ pub fn set_setting(
     name: String,
     value: serde_json::Value,
 ) -> Result<Settings, String> {
+    // `--frame-test` only: the page's report (frametest.rs), which exits
+    crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
     Ok(settings)

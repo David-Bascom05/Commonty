@@ -52,6 +52,8 @@ getrandom = "0.2"
 # system browser
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+# the frame test's own image (frametest.rs)
+base64 = "0.22"
 
 [target.'cfg(any(target_os = "linux", windows, target_os = "macos"))'.dependencies]
 # called from Rust only: no capability grants the window their commands

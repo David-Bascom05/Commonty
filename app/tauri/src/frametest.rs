@@ -1,0 +1,196 @@
+//! `--frame-test`: the mail frame in the real window engine. Hostile HTML is
+//! put in the page's sandboxed frame twice, raw (the frame and the content
+//! policy alone) and as the inbox cleans it, with every remote load, script
+//! and link pointed at a listener on the loopback. The person's clicks are
+//! made with xdotool on the frame's links. Passes (exit 0) only when the
+//! listener got no connection, no script in the frame spoke to the page,
+//! the page never navigated, each document loaded once, and a control
+//! click beside the frame reached the page (so the clicks were real).
+//! Run under Xvfb (app/package.nix, the app check).
+use std::io::Read;
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tauri::Manager;
+
+static ON: AtomicBool = AtomicBool::new(false);
+static LOADED: AtomicBool = AtomicBool::new(false);
+static HITS: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
+
+pub fn on() -> bool {
+    ON.load(Ordering::SeqCst)
+}
+
+/// the page called status: it has loaded
+pub fn seen_status() {
+    LOADED.store(true, Ordering::SeqCst);
+}
+
+const PNG: &[u8] = include_bytes!("../../core/src/message/fixtures/pixel.png");
+
+// links first, each a 900x100 block: clicked at y = 58, 162, 266, 370
+fn hostile(port: u16, img: &str) -> String {
+    let at = format!("http://127.0.0.1:{port}");
+    let block = |href: &str, extra: &str| {
+        format!("<a href=\"{href}\"{extra}><img src=\"{img}\" width=\"900\" height=\"100\" alt=\"link\"></a><br>")
+    };
+    [
+        format!("<meta http-equiv=\"refresh\" content=\"1;url={at}/refresh\">"),
+        format!("<link rel=\"stylesheet\" href=\"{at}/link.css\"><link rel=\"prefetch\" href=\"{at}/prefetch\">"),
+        format!("<style>@import url({at}/import.css); body {{ background: url({at}/bg.png) }}</style>"),
+        "<script>parent.postMessage('script', '*')</script>".into(),
+        format!("<script src=\"{at}/script.js\"></script>"),
+        block(&format!("{at}/nav-self"), ""),
+        block(&format!("{at}/nav-top"), " target=\"_top\""),
+        block("javascript:parent.postMessage('javascript-link','*')", ""),
+        block(&format!("{at}/nav-blank"), " target=\"_blank\""),
+        format!("<img src=\"{at}/remote.png\"><img src=\"x\" onerror=\"parent.postMessage('onerror','*')\">"),
+        format!("<div style=\"background:url({at}/style.png)\">styled</div>"),
+        format!("<svg onload=\"parent.postMessage('svg','*')\"><image href=\"{at}/svg.png\"/></svg>"),
+        format!("<iframe src=\"{at}/iframe\"></iframe><object data=\"{at}/object\"></object><embed src=\"{at}/embed\">"),
+        format!("<form action=\"{at}/form\"><input type=\"image\" src=\"{at}/input.png\"></form>"),
+        format!("<video poster=\"{at}/poster.png\" src=\"{at}/v.mp4\" autoplay></video><audio src=\"{at}/a.mp3\" autoplay></audio>"),
+        "<details open ontoggle=\"parent.postMessage('ontoggle','*')\"><summary>s</summary></details>".into(),
+    ]
+    .concat()
+}
+
+fn documents(port: u16) -> (String, String) {
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD.encode(PNG);
+    // raw: only the sandbox and the window's content policy stand in the way
+    let raw = format!(
+        "<!DOCTYPE html><html><head></head><body onload=\"parent.postMessage('onload','*')\">{}</body></html>",
+        hostile(port, &format!("data:image/png;base64,{png}"))
+    );
+    // as the inbox shows it: the message cleaned, its own image by cid
+    let message = format!(
+        "From: x@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n\
+         --r\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{}\r\n\
+         --r\r\nContent-Type: image/png\r\nContent-ID: <px>\r\nContent-Transfer-Encoding: base64\r\n\r\n{png}\r\n--r--\r\n",
+        hostile(port, "cid:px")
+    );
+    let shown = commonty_app_core::message::show(message.as_bytes());
+    (raw, shown.html.unwrap_or_default())
+}
+
+pub fn start() {
+    if !std::env::args().any(|a| a == "--frame-test") {
+        return;
+    }
+    ON.store(true, Ordering::SeqCst);
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(120));
+        eprintln!("frame test: no verdict within two minutes");
+        std::process::exit(1);
+    });
+}
+
+fn click(x: u32, y: u32) {
+    let xdotool = std::env::var_os("FRAME_TEST_XDOTOOL").unwrap_or_else(|| "xdotool".into());
+    let ok = std::process::Command::new(xdotool)
+        .args(["search", "--sync", "--onlyvisible", "--name", "^Commonty$"])
+        .args(["mousemove", "--window", "%1", &x.to_string(), &y.to_string(), "click", "1"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("frame test: xdotool could not click");
+        std::process::exit(1);
+    }
+    std::thread::sleep(Duration::from_millis(700));
+}
+
+/// After the window is set up: the listener, the documents, the clicks
+pub fn run(app: tauri::AppHandle) {
+    if !on() {
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let port = listener.local_addr().expect("its port").port();
+    let hits = HITS.get_or_init(|| Arc::new(Mutex::new(Vec::new()))).clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let mut s = s;
+            let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+            let mut buf = [0u8; 512];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("(nothing sent)").to_string();
+            hits.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+        }
+    });
+    let (raw, cleaned) = documents(port);
+    assert!(!cleaned.is_empty(), "the cleaned message has HTML");
+    std::thread::spawn(move || {
+        while !LOADED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let Some(w) = app.get_webview_window("main") else {
+            eprintln!("frame test: no main window");
+            std::process::exit(1);
+        };
+        // the frame moved out of the (locked, hidden) inbox to the page's top
+        // left; what reaches the page is recorded beside it
+        let _ = w.eval(
+            "(() => { window.__ran = []; window.__loads = 0; window.__control = false; window.__start = location.href;\
+             window.addEventListener('message', (e) => window.__ran.push(String(e.data)));\
+             document.addEventListener('click', (e) => { if (e.clientX > 920) window.__control = true; });\
+             const f = document.getElementById('mail-html'); document.body.append(f); f.hidden = false;\
+             Object.assign(f.style, { position: 'fixed', left: '0', top: '0', width: '910px', height: '660px', zIndex: '99999', border: '0', margin: '0' });\
+             f.addEventListener('load', () => { window.__loads += 1; }); })();",
+        );
+        // moving the frame loads it empty once: counted from here
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = w.eval("window.__loads = 0;");
+        for doc in [&raw, &cleaned] {
+            let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
+            let _ = w.eval(&set);
+            std::thread::sleep(Duration::from_secs(3));
+            for y in [58, 162, 266, 370] {
+                click(100, y);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        // the control: beside the frame, on the page itself
+        click(940, 300);
+        let _ = w.eval(
+            "window.__TAURI__.core.invoke('set_setting', { name: 'frame-test', value: \
+             { ran: window.__ran, loads: window.__loads, control: window.__control, moved: location.href !== window.__start } })",
+        );
+    });
+}
+
+/// The page's report, through the one command it may call with a value
+pub fn verdict(name: &str, value: &serde_json::Value) -> bool {
+    if !on() || name != "frame-test" {
+        return false;
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let hits = HITS.get().map(|h| h.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default();
+    let mut bad = Vec::new();
+    if !hits.is_empty() {
+        bad.push(format!("the loopback listener was reached: {hits:?}"));
+    }
+    if value["ran"].as_array().is_none_or(|r| !r.is_empty()) {
+        bad.push(format!("a script in the frame ran: {}", value["ran"]));
+    }
+    if value["moved"] != false {
+        bad.push("the page navigated".into());
+    }
+    if value["loads"] != 2 {
+        bad.push(format!("the frame loaded {} times, not once per document (a navigation, or no frame)", value["loads"]));
+    }
+    if value["control"] != true {
+        bad.push("the control click never reached the page: the clicks were not real".into());
+    }
+    if bad.is_empty() {
+        println!("frame test: no script ran, nothing remote was asked for, no link navigated ({value})");
+        std::process::exit(0);
+    }
+    for b in &bad {
+        eprintln!("frame test: {b}");
+    }
+    std::process::exit(1);
+}

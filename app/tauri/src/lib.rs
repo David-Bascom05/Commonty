@@ -14,6 +14,7 @@ mod e2e_mail;
 mod net;
 mod oslock;
 mod signin;
+mod frametest;
 mod smoke;
 #[cfg(desktop)]
 mod updater;
@@ -35,6 +36,7 @@ pub fn run() {
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     smoke::start();
+    frametest::start();
     // the dialogs and the browser are asked for from Rust only: no
     // capability grants the window their commands
     let builder = background::plugins(tauri::Builder::default())
@@ -65,6 +67,7 @@ pub fn run() {
             oslock::watch(Arc::new(move || {
                 handle.state::<Device>().lock(Why::SystemLocked)
             }));
+            frametest::run(app.handle().clone());
             #[cfg(desktop)]
             updater::start(app.handle().clone());
             let handle = app.handle().clone();

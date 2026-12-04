@@ -25,6 +25,10 @@
   commonty ? null,
   openssh,
   nodejs,
+  # the mail frame in the real window engine, under a virtual screen
+  xvfb-run,
+  xdotool,
+  dbus,
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
@@ -124,6 +128,23 @@ if runTests then
     {
       name = "window";
       path = app;
+    }
+    {
+      # hostile HTML in the window's sandboxed mail frame: no script runs,
+      # nothing remote is asked for, clicked links go nowhere (tauri/src/frametest.rs)
+      name = "mail-frame";
+      path = pkgs.runCommand "commonty-app-mail-frame" { nativeBuildInputs = [ xvfb-run dbus ]; } ''
+        export HOME=$(mktemp -d)
+        export XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config XDG_CACHE_HOME=$HOME/cache
+        # the build sandbox has no user namespaces for WebKit's own sandbox,
+        # and no GPU
+        export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+        export FRAME_TEST_XDOTOOL=${xdotool}/bin/xdotool
+        timeout 300 xvfb-run -a -s "-screen 0 1280x800x24" \
+          dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
+          ${app}/bin/commonty-app --frame-test > $out
+        cat $out
+      '';
     }
     {
       name = "audit";
