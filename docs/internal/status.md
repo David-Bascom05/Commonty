@@ -44,10 +44,15 @@ Deployed 2026-12-04 (from ed3f4ad):
   Every other binding kept as it was (`OWNERS` and the mail address unchanged).
   home1's reports are still taken.
 - Users (`commonty-users`, https://users.commonty.org, Durable Object `Users`,
-  migration v1). `FLEET_OWNER` is the owner's storage owner key
-  (`commonty-storage fleet owner`); since the first-invite change it is only
-  the fleet's key, no one's account, and the running Worker predates that
-  change (redeploy pending). `NAMES_SEED` and `USERS_SEED` were made on
+  migration v1). Redeployed 2026-12-04 (from 8b02deb) with the first-invite
+  code and a fresh `FLEET_OWNER` (`openssl rand -hex 32`, the fleet's key,
+  no one's account), which fleet.json names as `usersOwner`:
+  ```
+  FLEET_OWNER d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441
+  ```
+  Every other binding, both secrets and the Durable Object kept. The first
+  invite was made the same day with the offline spare admin key (its code is
+  with David); the log holds that one invite and no account. `NAMES_SEED` and `USERS_SEED` were made on
   the admin laptop and are kept in `~/.config/commonty-os/keys/users-worker-seeds`
   (mode 600). Their public halves, which become the mail Worker's
   `NAMES_KEY` and `USERS_KEY`:

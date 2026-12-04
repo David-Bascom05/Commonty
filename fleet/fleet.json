@@ -20,5 +20,6 @@
   "storageWorkerKey": "0f295e7914f46531b8fcb0c80997db77efb3ee78f5d4742f2429c50c420fc879",
   "storageUrl": "https://storage.commonty.org",
   "mailUrl": "https://mail.commonty.org",
-  "mailWorkerKey": "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d"
+  "mailWorkerKey": "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d",
+  "usersOwner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441"
 }
