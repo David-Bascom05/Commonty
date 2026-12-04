@@ -173,14 +173,17 @@ pub fn run(app: tauri::AppHandle) {
     };
     let (raw, _) = documents(listen("raw".into()));
     let (_, cleaned) = documents(listen("cleaned".into()));
-    // each element alone, raw, with a listener of its own
-    let alone: Vec<(String, String)> = pieces(0, "")
-        .into_iter()
-        .map(|(label, _)| label)
-        .enumerate()
-        .map(|(i, label)| {
-            let port = listen(format!("raw {label}"));
-            (label.to_string(), raw_document(&pieces(port, &png_uri())[i].1))
+    // the raw elements in groups, each group with a listener of its own
+    let count = pieces(0, "").len();
+    let alone: Vec<(String, String)> = (0..count)
+        .step_by(4)
+        .map(|from| {
+            let to = (from + 4).min(count);
+            let labels: Vec<&str> = pieces(0, "")[from..to].iter().map(|p| p.0).collect();
+            let label = labels.join(", ");
+            let port = listen(format!("raw [{label}]"));
+            let body: String = pieces(port, &png_uri())[from..to].iter().map(|p| p.1.clone()).collect();
+            (label, raw_document(&body))
         })
         .collect();
     assert!(!cleaned.is_empty(), "the cleaned message has HTML");
