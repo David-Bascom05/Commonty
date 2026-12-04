@@ -179,7 +179,7 @@ termination_by v.length - i.val
 decreasing_by all_goals scalar_decr_tac
 
 @[step]
-theorem directory.passed_spec (r : core.result.Result Unit directory.Refused) :
+theorem directory.passed_spec (r : core.result.Result Unit directory.Refusal) :
     directory.passed r ⦃ b => b = true ↔ r = .Ok () ⦄ := by
   unfold directory.passed
   split <;> simp

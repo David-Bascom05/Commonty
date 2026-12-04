@@ -482,113 +482,113 @@ def directory.Directory.Insts.CoreFmtDebug : core.fmt.Debug directory.Directory
   fmt := directory.Directory.Insts.CoreFmtDebug.fmt
 }
 
-/-- [commonty_mail_core::directory::{impl core::clone::Clone for commonty_mail_core::directory::Refused}::clone]:
+/-- [commonty_mail_core::directory::{impl core::clone::Clone for commonty_mail_core::directory::Refusal}::clone]:
     Source: 'core/mail/core/src/directory.rs', lines 39:9-39:14
     Visibility: public -/
-def directory.Refused.Insts.CoreCloneClone.clone
-  (self : directory.Refused) : Result directory.Refused := do
+def directory.Refusal.Insts.CoreCloneClone.clone
+  (self : directory.Refusal) : Result directory.Refusal := do
   ok self
 
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::clone::Clone for commonty_mail_core::directory::Refused}]
+/-- Trait implementation: [commonty_mail_core::directory::{impl core::clone::Clone for commonty_mail_core::directory::Refusal}]
     Source: 'core/mail/core/src/directory.rs', lines 39:9-39:14 -/
 @[reducible]
-def directory.Refused.Insts.CoreCloneClone : core.clone.Clone directory.Refused
+def directory.Refusal.Insts.CoreCloneClone : core.clone.Clone directory.Refusal
   := {
-  clone := directory.Refused.Insts.CoreCloneClone.clone
+  clone := directory.Refusal.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::marker::Copy for commonty_mail_core::directory::Refused}]
+/-- Trait implementation: [commonty_mail_core::directory::{impl core::marker::Copy for commonty_mail_core::directory::Refusal}]
     Source: 'core/mail/core/src/directory.rs', lines 39:16-39:20 -/
 @[reducible]
-def directory.Refused.Insts.CoreMarkerCopy : core.marker.Copy directory.Refused
+def directory.Refusal.Insts.CoreMarkerCopy : core.marker.Copy directory.Refusal
   := {
-  cloneInst := directory.Refused.Insts.CoreCloneClone
+  cloneInst := directory.Refusal.Insts.CoreCloneClone
 }
 
-/-- [commonty_mail_core::directory::{impl core::fmt::Debug for commonty_mail_core::directory::Refused}::fmt]:
+/-- [commonty_mail_core::directory::{impl core::fmt::Debug for commonty_mail_core::directory::Refusal}::fmt]:
     Source: 'core/mail/core/src/directory.rs', lines 39:22-39:27
     Visibility: public -/
-def directory.Refused.Insts.CoreFmtDebug.fmt
-  (self : directory.Refused) (f : core.fmt.Formatter) :
+def directory.Refusal.Insts.CoreFmtDebug.fmt
+  (self : directory.Refusal) (f : core.fmt.Formatter) :
   Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
   := do
   match self with
-  | directory.Refused.NotAUsername =>
+  | directory.Refusal.NotAUsername =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       0#usize
-  | directory.Refused.NameTwice =>
+  | directory.Refusal.NameTwice =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       13#usize
-  | directory.Refused.NameMoved =>
+  | directory.Refusal.NameMoved =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       23#usize
-  | directory.Refused.NotAnAlias =>
+  | directory.Refusal.NotAnAlias =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       33#usize
-  | directory.Refused.Taken =>
+  | directory.Refusal.Taken =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       44#usize
-  | directory.Refused.TooMany =>
+  | directory.Refusal.TooMany =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       50#usize
-  | directory.Refused.TooManyToday =>
+  | directory.Refusal.TooManyToday =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       58#usize
-  | directory.Refused.NoSuchAlias =>
+  | directory.Refusal.NoSuchAlias =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       71#usize
-  | directory.Refused.NotYours =>
+  | directory.Refusal.NotYours =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
       "NotAUsername NameTwice NameMoved NotAnAlias Taken TooMany TooManyToday NoSuchAlias NotYours")
       83#usize
 
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::fmt::Debug for commonty_mail_core::directory::Refused}]
+/-- Trait implementation: [commonty_mail_core::directory::{impl core::fmt::Debug for commonty_mail_core::directory::Refusal}]
     Source: 'core/mail/core/src/directory.rs', lines 39:22-39:27 -/
 @[reducible]
-def directory.Refused.Insts.CoreFmtDebug : core.fmt.Debug directory.Refused
+def directory.Refusal.Insts.CoreFmtDebug : core.fmt.Debug directory.Refusal
   := {
-  fmt := directory.Refused.Insts.CoreFmtDebug.fmt
+  fmt := directory.Refusal.Insts.CoreFmtDebug.fmt
 }
 
-/-- [commonty_mail_core::directory::{impl core::cmp::PartialEq<commonty_mail_core::directory::Refused> for commonty_mail_core::directory::Refused}::eq]:
+/-- [commonty_mail_core::directory::{impl core::cmp::PartialEq<commonty_mail_core::directory::Refusal> for commonty_mail_core::directory::Refusal}::eq]:
     Source: 'core/mail/core/src/directory.rs', lines 39:29-39:38
     Visibility: public -/
-def directory.Refused.Insts.CoreCmpPartialEqRefused.eq
-  (self : directory.Refused) (other : directory.Refused) : Result Bool := do
+def directory.Refusal.Insts.CoreCmpPartialEqRefusal.eq
+  (self : directory.Refusal) (other : directory.Refusal) : Result Bool := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
   ok (self1 = other1)
 
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::cmp::PartialEq<commonty_mail_core::directory::Refused> for commonty_mail_core::directory::Refused}]
+/-- Trait implementation: [commonty_mail_core::directory::{impl core::cmp::PartialEq<commonty_mail_core::directory::Refusal> for commonty_mail_core::directory::Refusal}]
     Source: 'core/mail/core/src/directory.rs', lines 39:29-39:38 -/
 @[reducible]
-def directory.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
-  directory.Refused directory.Refused := {
-  eq := directory.Refused.Insts.CoreCmpPartialEqRefused.eq
+def directory.Refusal.Insts.CoreCmpPartialEqRefusal : core.cmp.PartialEq
+  directory.Refusal directory.Refusal := {
+  eq := directory.Refusal.Insts.CoreCmpPartialEqRefusal.eq
 }
 
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::marker::StructuralPartialEq for commonty_mail_core::directory::Refused}]
+/-- Trait implementation: [commonty_mail_core::directory::{impl core::marker::StructuralPartialEq for commonty_mail_core::directory::Refusal}]
     Source: 'core/mail/core/src/directory.rs', lines 39:29-39:38 -/
 @[reducible]
-def directory.Refused.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq directory.Refused := {
+def directory.Refusal.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq directory.Refusal := {
 }
 
-/-- Trait implementation: [commonty_mail_core::directory::{impl core::cmp::Eq for commonty_mail_core::directory::Refused}]
+/-- Trait implementation: [commonty_mail_core::directory::{impl core::cmp::Eq for commonty_mail_core::directory::Refusal}]
     Source: 'core/mail/core/src/directory.rs', lines 39:40-39:42 -/
 @[reducible]
-impl_def directory.Refused.Insts.CoreCmpEq : core.cmp.Eq directory.Refused := {
-  partialEqInst := directory.Refused.Insts.CoreCmpPartialEqRefused
+impl_def directory.Refusal.Insts.CoreCmpEq : core.cmp.Eq directory.Refusal := {
+  partialEqInst := directory.Refusal.Insts.CoreCmpPartialEqRefusal
   assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
-    directory.Refused.Insts.CoreCmpEq
+    directory.Refusal.Insts.CoreCmpEq
 }
 
 /-- [commonty_mail_core::directory::new_directory]:
@@ -758,7 +758,7 @@ def directory.deliver
 @[rust_loop]
 def directory.names_shaped_loop
   (new : Slice directory.Name) (i : Std.Usize) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   let i1 := Slice.len new
   if i < i1
@@ -769,7 +769,7 @@ def directory.names_shaped_loop
     if b
     then let i2 ← i + 1#usize
          directory.names_shaped_loop new i2
-    else ok (core.result.Result.Err directory.Refused.NotAUsername)
+    else ok (core.result.Result.Err directory.Refusal.NotAUsername)
   else ok (core.result.Result.Ok ())
 partial_fixpoint
 
@@ -778,7 +778,7 @@ partial_fixpoint
 @[reducible]
 def directory.names_shaped
   (new : Slice directory.Name) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   directory.names_shaped_loop new 0#usize
 
@@ -815,14 +815,14 @@ def directory.seen_before
 @[rust_loop]
 def directory.names_once_loop
   (new : Slice directory.Name) (i : Std.Usize) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   let i1 := Slice.len new
   if i < i1
   then
     let b ← directory.seen_before new i
     if b
-    then ok (core.result.Result.Err directory.Refused.NameTwice)
+    then ok (core.result.Result.Err directory.Refusal.NameTwice)
     else let i2 ← i + 1#usize
          directory.names_once_loop new i2
   else ok (core.result.Result.Ok ())
@@ -833,7 +833,7 @@ partial_fixpoint
 @[reducible]
 def directory.names_once
   (new : Slice directory.Name) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   directory.names_once_loop new 0#usize
 
@@ -842,7 +842,7 @@ def directory.names_once
 @[rust_loop]
 def directory.names_kept_loop
   (old : Slice directory.Name) (new : Slice directory.Name) (i : Std.Usize) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   let i1 := Slice.len old
   if i < i1
@@ -851,14 +851,14 @@ def directory.names_kept_loop
     let s := alloc.vec.Vec.deref n.name
     let o ← directory.name_at new s
     match o with
-    | none => ok (core.result.Result.Err directory.Refused.NameMoved)
+    | none => ok (core.result.Result.Err directory.Refusal.NameMoved)
     | some j =>
       let n1 ← Slice.index_usize new j
       let b ← directory.same_key n1.account n.account
       if b
       then let i2 ← i + 1#usize
            directory.names_kept_loop old new i2
-      else ok (core.result.Result.Err directory.Refused.NameMoved)
+      else ok (core.result.Result.Err directory.Refusal.NameMoved)
   else ok (core.result.Result.Ok ())
 partial_fixpoint
 
@@ -867,7 +867,7 @@ partial_fixpoint
 @[reducible]
 def directory.names_kept
   (old : Slice directory.Name) (new : Slice directory.Name) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   directory.names_kept_loop old new 0#usize
 
@@ -876,7 +876,7 @@ def directory.names_kept
     Visibility: public -/
 def directory.check_names
   (old : Slice directory.Name) (new : Slice directory.Name) :
-  Result (core.result.Result Unit directory.Refused)
+  Result (core.result.Result Unit directory.Refusal)
   := do
   let r ← directory.names_shaped new
   match r with
@@ -892,7 +892,7 @@ def directory.check_names
     Visibility: public -/
 def directory.take_names
   (d : directory.Directory) (new : alloc.vec.Vec directory.Name) :
-  Result ((core.result.Result Unit directory.Refused) × directory.Directory)
+  Result ((core.result.Result Unit directory.Refusal) × directory.Directory)
   := do
   let s := alloc.vec.Vec.deref d.names
   let s1 := alloc.vec.Vec.deref new
@@ -1008,7 +1008,7 @@ partial_fixpoint
 def directory.make_alias
   (d : directory.Directory) (account : Array Std.U8 32#usize)
   («name» : Slice Std.U8) (day : Std.U64) :
-  Result ((core.result.Result Unit directory.Refused) × directory.Directory)
+  Result ((core.result.Result Unit directory.Refusal) × directory.Directory)
   := do
   let b ← address.alias_ok «name»
   if b
@@ -1019,12 +1019,12 @@ def directory.make_alias
       let s := alloc.vec.Vec.deref d.aliases
       let i ← directory.aliases_of s account
       if i >= directory.MAX_ALIASES
-      then ok (core.result.Result.Err directory.Refused.TooMany, d)
+      then ok (core.result.Result.Err directory.Refusal.TooMany, d)
       else
         let s1 := alloc.vec.Vec.deref d.aliases
         let i1 ← directory.made_on s1 account day
         if i1 >= directory.ALIASES_A_DAY
-        then ok (core.result.Result.Err directory.Refused.TooManyToday, d)
+        then ok (core.result.Result.Err directory.Refusal.TooManyToday, d)
         else
           let copy ←
             directory.make_alias_loop «name» (alloc.vec.Vec.new Std.U8)
@@ -1034,8 +1034,8 @@ def directory.make_alias
               ({ «name» := copy, account, on := true, day } :
               directory.Alias)
           ok (core.result.Result.Ok (), { d with aliases := v })
-    | some _ => ok (core.result.Result.Err directory.Refused.Taken, d)
-  else ok (core.result.Result.Err directory.Refused.NotAnAlias, d)
+    | some _ => ok (core.result.Result.Err directory.Refusal.Taken, d)
+  else ok (core.result.Result.Err directory.Refusal.NotAnAlias, d)
 
 /-- [commonty_mail_core::directory::switch_alias]:
     Source: 'core/mail/core/src/directory.rs', lines 269:0-285:1
@@ -1043,12 +1043,12 @@ def directory.make_alias
 def directory.switch_alias
   (d : directory.Directory) (account : Array Std.U8 32#usize)
   («name» : Slice Std.U8) (on : Bool) :
-  Result ((core.result.Result Unit directory.Refused) × directory.Directory)
+  Result ((core.result.Result Unit directory.Refusal) × directory.Directory)
   := do
   let s := alloc.vec.Vec.deref d.aliases
   let o ← directory.alias_at s «name»
   match o with
-  | none => ok (core.result.Result.Err directory.Refused.NoSuchAlias, d)
+  | none => ok (core.result.Result.Err directory.Refusal.NoSuchAlias, d)
   | some j =>
     let a ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -1061,7 +1061,7 @@ def directory.switch_alias
           directory.Alias) d.aliases j
       let v := index_mut_back { a1 with on }
       ok (core.result.Result.Ok (), { d with aliases := v })
-    else ok (core.result.Result.Err directory.Refused.NotYours, d)
+    else ok (core.result.Result.Err directory.Refusal.NotYours, d)
 
 /-- [commonty_mail_core::directory::alias_seen_before]: loop 0:
     Source: 'core/mail/core/src/directory.rs', lines 291:4-298:1 -/
@@ -1094,7 +1094,7 @@ def directory.alias_seen_before
 /-- [commonty_mail_core::directory::passed]:
     Source: 'core/mail/core/src/directory.rs', lines 300:0-305:1 -/
 def directory.passed
-  (r : core.result.Result Unit directory.Refused) : Result Bool := do
+  (r : core.result.Result Unit directory.Refusal) : Result Bool := do
   match r with
   | core.result.Result.Ok _ => ok true
   | core.result.Result.Err _ => ok false

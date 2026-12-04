@@ -52,20 +52,20 @@ structure directory.Directory where
   names : alloc.vec.Vec directory.Name
   aliases : alloc.vec.Vec directory.Alias
 
-/-- [commonty_mail_core::directory::Refused]
+/-- [commonty_mail_core::directory::Refusal]
     Source: 'core/mail/core/src/directory.rs', lines 40:0-54:1
     Visibility: public -/
 @[discriminant isize]
-inductive directory.Refused where
-| NotAUsername : directory.Refused
-| NameTwice : directory.Refused
-| NameMoved : directory.Refused
-| NotAnAlias : directory.Refused
-| Taken : directory.Refused
-| TooMany : directory.Refused
-| TooManyToday : directory.Refused
-| NoSuchAlias : directory.Refused
-| NotYours : directory.Refused
+inductive directory.Refusal where
+| NotAUsername : directory.Refusal
+| NameTwice : directory.Refusal
+| NameMoved : directory.Refusal
+| NotAnAlias : directory.Refusal
+| Taken : directory.Refusal
+| TooMany : directory.Refusal
+| TooManyToday : directory.Refusal
+| NoSuchAlias : directory.Refusal
+| NotYours : directory.Refusal
 
 /-- [commonty_mail_core::stream::Opening]
     Source: 'core/mail/core/src/stream.rs', lines 33:0-38:1
