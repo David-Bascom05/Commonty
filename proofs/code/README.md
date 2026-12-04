@@ -428,10 +428,20 @@ directory  holder            none <-> free; some k -> the model's Holds         
                              refused: unchanged
            take_names        Ok: every old name kept for its account, no dot, each       directory.take_names_spec
                              once (the model's Step.names guards); refused: unchanged
+           deliver           some k -> the lowered address is the model's Delivers k:     directory.deliver_spec
+                             no dot and a name of k, or a dot and an alias of k that is on
+           well_kept         true -> the model's Inv: names dotless and once, aliases     directory.well_kept_spec
+                             dotted and once
+           new_directory     empty                                                       directory.new_directory_spec
+address    kind              Username -> no dot; Alias -> a dot                          address.kind_spec
+           lower             ASCII lowercasing, byte for byte                            address.lower_spec
+stream     pieces_for, fits  the piece count; size <= 25 MiB                             stream.{pieces_for,fits}_spec
+           start             index 0, not done                                           stream.start_spec
 ```
 
 Helpers proved on the way (specs): `same`, `same_key`, `name_at`, `alias_at`, the counting
-loops (no overflow), `names_shaped`, `names_once`, `names_kept`, `seen_before`. Not proved:
-`deliver`, `kind`, `lower`, `well_kept`, `pieces_for`, `fits` (property tests in
-`core/mail/core/tests/rules.rs`). `make_alias_spec` assumes the aliases vector is below
-`usize::MAX` long.
+loops (no overflow), `names_shaped`, `names_once`, `names_kept`, `seen_before`,
+`alias_seen_before`, `passed`, `letter_or_digit`, `address_byte`, `bytes_ok`, `lower_byte`,
+`alias_made`, `alias_of`, `acks_needed`. Every function of the crate has a theorem; the
+derived `Clone`/`Debug` impls and the constants are not separately stated.
+`make_alias_spec` assumes the aliases vector is below `usize::MAX` long.

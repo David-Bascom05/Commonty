@@ -137,3 +137,11 @@ open StorageCore
 #print axioms MailCore.directory.make_alias_spec
 #print axioms MailCore.directory.switch_alias_spec
 #print axioms MailCore.directory.take_names_spec
+#print axioms MailCore.address.kind_spec
+#print axioms MailCore.address.lower_spec
+#print axioms MailCore.directory.deliver_spec
+#print axioms MailCore.directory.well_kept_spec
+#print axioms MailCore.stream.pieces_for_spec
+#print axioms MailCore.stream.fits_spec
+#print axioms MailCore.stream.start_spec
+#print axioms MailCore.directory.new_directory_spec
