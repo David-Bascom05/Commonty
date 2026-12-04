@@ -61,8 +61,18 @@ Deployed 2026-12-04 (from ed3f4ad):
 - Storage (`commonty-os-storage`, https://storage.commonty.org, and its
   workers.dev address), deployed by `commonty storage deploy`. Its own key is
   fleet.json's `storageWorkerKey`, and its seed exists only on Cloudflare.
-  Alerts go to the admin's alerts address, from `storage@commonty.org`. No box
-  stores yet: no box's facts have a storage section, so no box was given the owner key.
+  Alerts go to the admin's alerts address, from `storage@commonty.org`.
+  Redeployed 2026-12-04 (75fbbdc) once home1's facts had a storage section,
+  which put the owner key in home1's secrets.
+- home1 stores, ONE COPY ONLY (2026-12-04, release 0.5): its facts have
+  `storage` (repair 5 MB/s), the piece store is `/data/storage` on the system
+  pool (one 256 GB SSD, 189 GB free; the pool's 40 GB reserve keeps the system
+  safe). It is the only box storing: nothing is redundant, and losing it or its
+  disk loses every file. Its box report's `storage` check is never well while a
+  box has no peers, so the alerts mail says so and repeats daily, and
+  `commonty-storage-box status` lists it first among its alerts. 0.5 needs a
+  restart (the initrd changed), so home1 boots it in its 03:00-05:00 window.
+  No owner device exists yet, so no file has gone through it.
   A later `commonty storage deploy` sets `storageUrl` back to the workers.dev
   address: set it to the custom domain again afterwards.
 
@@ -80,10 +90,10 @@ Deployed 2026-12-04 (from ed3f4ad):
 - Signing with a key held in a laptop's TPM.
 - Report storage and mail fit within Cloudflare's free limits.
 
-## Storage (branch storage, not on any box yet)
+## Storage (on home1 from release 0.5, one copy)
 
 Design in [../design/storage.md](../design/storage.md). Off on every box until
-turned on; home1's system is unchanged by it.
+turned on; on for home1 only (see Deployed).
 
 Proved in Lean, with no gaps and only Lean's three standard axioms
 (`proofs/model/README.md`, `proofs/code/README.md`):
@@ -114,8 +124,8 @@ from local boxes, house-network transfer 250 MB/s up and 680 MB/s down.
 
 Not done:
 
-- Nothing has run on real boxes; the storage Worker is deployed (see Deployed)
-  but no box uses it yet.
+- One real box (home1, one copy) and no owner device yet: no file has made a
+  round trip on real hardware.
 - The relay fits about 1 TB a day on the free plan: enough for normal repair,
   not for rebuilding a whole multi-terabyte box through it.
 - One owner per box; sharing; what a friend's box gives against what it gets;
