@@ -24,7 +24,7 @@
 // (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
 // MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS (new slots
-// a day from one IPv4 address or IPv6 /64), MINE_NEW and MINE_IDLE
+// a day from one IPv4 address or IPv6 /56), MINE_NEW and MINE_IDLE
 // (seconds a slot written once, and one written since, is kept unwritten).
 //
 // "This box is mine" (docs/design/accounts.md, Privacy): members' records of
@@ -895,7 +895,7 @@ export class Storage {
   }
 
   // this address's ration today, MINE_PER_ADDRESS new slots (an IPv4
-  // address, or an IPv6 /64); nothing counts everyone together, so one
+  // address, or an IPv6 /56, one place as for homes); nothing counts everyone together, so one
   // sender cannot spend the others'
   async mineRation(from) {
     const day = Math.floor(now() / 86400);
@@ -1346,8 +1346,7 @@ export function regionOf(cf) {
 // spread that is not there. A /48 home whose boxes sit on different /56s
 // still looks like several homes: the owner names its home then. Null for
 // anything that does not read as an address.
-// an IPv6 address by its first `v6` hex digits: a home is a /56, a sender of
-// new box record slots a /64
+// an IPv6 address by its first `v6` hex digits: a /56 is one place
 export function houseOf(ip, v6 = 14) {
   if (typeof ip !== 'string' || ip.length === 0 || ip.length > 64) return null;
   const v4 = (a) => {
@@ -1516,9 +1515,9 @@ export default {
       if (path.startsWith('/storage/')) {
         if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
         const store = object(env.STORAGE, 'fleet');
-        // new record slots are counted per IPv4 address or IPv6 /64 (a keyed hash, as homes are)
+        // new record slots are counted per IPv4 address or IPv6 /56 (a keyed hash, as homes are)
         const headers = {};
-        if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '', 16)) ?? 'unknown';
+        if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body: await request.text() });
         // a newer account changes who may send through the relay: asked anew
         if (path === '/storage/account' && answer.status === 200) signerCaches.delete(env);

@@ -351,7 +351,8 @@ Not yet:
   signature over the accounts' devices, and either signed by a device or
   sent with an account it would say whose the record is. Meanwhile new
   slots are rationed per sender only (16 a day from one IPv4 address or
-  IPv6 /64, spent only on a slot taken), with no count of everyone
+  IPv6 /56, the place the rest of storage counts as one, so rotating /64s
+  gains nothing; spent only on a slot taken), with no count of everyone
   together that one sender could use up. There are at most four slots per
   box and 64 more. A slot is proven once written again a day or more after
   it was made (members' devices write each of theirs again daily); with
@@ -361,7 +362,11 @@ Not yet:
   churn the fresh slots, so a member's new record may be pushed out (their
   device writes it again) or refused while every slot is proven, but they
   cannot touch proven records. The fix is the proof of membership above,
-  with the upload tokens. A slot never written again
+  with the upload tokens. This was weighed at review (2026-12-04) and
+  accepted: a count of new slots in all, the other limit tried, let one
+  sender lock every member out, which is worse than churn among fresh
+  slots; proven records, which members rely on, are out of reach either
+  way, and a device writes a pushed-out record again from its own copy. A slot never written again
   goes after a week, any slot after a month unwritten. The fleet's owner
   clears those made since a time (`commonty-storage fleet mine-clear`).
   Each device keeps its own copy of the account's records and writes one

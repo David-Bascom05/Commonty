@@ -1086,8 +1086,9 @@ test('a flood of box record slots locks no member out', async () => {
   const [s1, m1, a] = await make('2001:db8:1:1::5');
   const [s2, m2, b] = await make('2001:db8:1:1::6');
   assert.deepEqual([s1, s2], [200, 200]);
-  // one IPv6 /64 is one address: its ration is spent
+  // one IPv6 /56 is one address: its ration is spent
   assert.equal((await make('2001:db8:1:1:ffff::1'))[0], 403);
+  assert.equal((await make('2001:db8:1:2::1'))[0], 403);
   later(86401);
   assert.equal((await call(m1, 'mine-put', { id: a, slot: m1.pub, sealed }, {}, '2001:db8:1:1::5'))[0], 200);
   assert.equal((await call(m2, 'mine-put', { id: b, slot: m2.pub, sealed }, {}, '2001:db8:1:1::5'))[0], 200);
@@ -1113,7 +1114,7 @@ test('a flood of box record slots locks no member out', async () => {
   assert.deepEqual(await list(), []);
 });
 
-// the ration is per IPv4 address or IPv6 /64, and nothing counts everyone
+// the ration is per IPv4 address or IPv6 /56, and nothing counts everyone
 // together: one sender cannot spend the others'
 test('new box record slots are rationed per address only', async () => {
   const { call } = await service({ MINE_PER_ADDRESS: '1', MINE_MOST: '200' });
@@ -1126,7 +1127,8 @@ test('new box record slots are rationed per address only', async () => {
   };
   assert.equal(await make('2001:db8:5:5::1'), 200);
   assert.equal(await make('2001:db8:5:5:ffff::2'), 403, 'the same /64');
-  assert.equal(await make('2001:db8:5:6::1'), 200, 'another /64 of the same /56');
+  assert.equal(await make('2001:db8:5:6::1'), 403, 'another /64 of the same /56');
+  assert.equal(await make('2001:db8:5:100::1'), 200, 'another /56');
   assert.equal(await make('192.0.2.1'), 200);
   assert.equal(await make('192.0.2.1'), 403);
   // more senders in an hour than any count in all would let through
