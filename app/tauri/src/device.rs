@@ -6,15 +6,15 @@ use commonty_app_core::lock::{Lock, Why};
 use commonty_app_core::settings::Settings;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
+use commonty_storage::inbox;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use zeroize::Zeroizing;
 
+use crate::devkey::HeldKey;
+use crate::net::Net;
 use crate::signin::{self, SignIn};
-
-const DEVICE_KEY: &str = "device-key";
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -33,6 +33,7 @@ pub struct Device {
     dir: PathBuf,
     store: Box<dyn KeyStore>,
     sign_in: Box<dyn SignIn>,
+    net: Net,
     inner: Mutex<Inner>,
 }
 
@@ -47,13 +48,18 @@ impl Inner {
 
 impl Device {
     pub fn open(dir: &Path) -> Device {
+        Device::with_store(dir, keystore::open(dir))
+    }
+
+    pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device {
         let settings = fs::read(dir.join("settings.json"))
             .map(|b| Settings::parse(&b))
             .unwrap_or_default();
         Device {
             dir: dir.to_path_buf(),
-            store: keystore::open(dir),
+            store,
             sign_in: Box::new(signin::NotYet),
+            net: Net::default(),
             inner: Mutex::new(Inner {
                 lock: Lock::new(settings.idle_minutes),
                 client: None,
@@ -73,8 +79,10 @@ impl Device {
 
     /// This device belongs to an account. TODO(sign-in): set by approval
     /// from a device already in; until then a storage client set up here
+    /// (an account, or a master-key file from before per-device keys)
     pub fn set_up(&self) -> bool {
-        self.storage_dir().join("key").exists()
+        let d = self.storage_dir();
+        d.join("account").exists() || d.join("key").exists()
     }
 
     pub fn settings(&self) -> Settings {
@@ -96,7 +104,8 @@ impl Device {
         }
     }
 
-    /// Open the device key with the system's own check, then the files
+    /// Open the device key with the system's own check, then the files: the
+    /// boxes reached, what was saved while locked taken in, and a sync
     pub fn unlock(&self, pin: Option<&str>) -> Result<(), String> {
         if !self.set_up() {
             return Err("this device is not set up".into());
@@ -104,25 +113,29 @@ impl Device {
         let pin = pin.filter(|p| !p.is_empty());
         // a lock that comes during the slow work below wins over this unlock
         let ticket = self.inner().lock.begin_unlock();
-        let key = match self.store.get(DEVICE_KEY, pin).map_err(|e| e.to_string())? {
-            Some(k) => k,
-            None => {
-                // the first unlock here makes the device's key
-                let k = Zeroizing::new(random32()?.to_vec());
-                self.store
-                    .put(DEVICE_KEY, &k, pin)
-                    .map_err(|e| e.to_string())?;
-                k
-            }
-        };
-        if key.len() != 32 {
-            return Err("the device key is damaged".into());
+        let key = HeldKey::load(self.store.as_ref(), pin)?;
+        let mut client =
+            Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        self.net.connect(&mut client);
+        self.net.locate(&mut client);
+        if let Err(e) = client.take_inbox() {
+            eprintln!("saved while locked, not taken in yet: {e}");
         }
-        // TODO(storage-keys): the client takes this key as its DeviceKey
-        // (storage-keys' keys::DeviceKey, backed by the key store) instead of
-        // reading its own key file, as main's client does
-        drop(key);
-        let client = Client::open(&self.storage_dir()).map_err(|e| e.to_string())?;
+        // offline is not an error: the files on this device still open
+        if let Err(e) = client.sync() {
+            eprintln!("sync: {e}");
+        }
+        // boxes another device added, and this device's own key once listed
+        self.net.connect(&mut client);
+        if client.account().member(&client.device_key().public()).is_some() {
+            let left = leftover_keys(&self.storage_dir());
+            if !left.is_empty() {
+                eprintln!(
+                    "no longer used, remove them (app/NOTES.md): {}",
+                    left.join(", ")
+                );
+            }
+        }
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -183,14 +196,24 @@ impl Device {
     }
 
     /// Saving while locked (docs/design/app.md, Using it): a new file is
-    /// sealed to the account's public key, which needs no secret, and
-    /// nothing is read until unlocked. For synced folders and photo backup;
-    /// never a window command. TODO(storage-keys): its account chain gives
-    /// the public key, and its client the sealing
+    /// sealed to the account's public key for the current generation, which
+    /// needs no secret, and nothing is read until unlocked (storage's
+    /// inbox.rs); unlocked, it is saved at once. For synced folders and
+    /// photo backup; never a window command
     #[allow(dead_code)]
     pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let _ = (path, bytes);
-        Err("saving while locked waits on per-device keys (storage-keys)".into())
+        let mut inner = self.inner();
+        let why = inner.lock.tick(now());
+        inner.locked(why);
+        if inner.lock.is_unlocked() {
+            if let Some(c) = inner.client.as_mut() {
+                c.put(path, bytes).map_err(|e| e.to_string())?;
+                return c.save().map_err(|e| e.to_string());
+            }
+        }
+        inbox::save_locked(&self.storage_dir(), path, bytes, now())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     pub fn sign_in(&self, way: &commands::SignIn) -> Result<(), String> {
@@ -210,8 +233,78 @@ impl Device {
     }
 }
 
-fn random32() -> Result<[u8; 32], String> {
-    let mut b = [0u8; 32];
-    getrandom::getrandom(&mut b).map_err(|e| format!("no randomness: {e}"))?;
-    Ok(b)
+/// Key files of earlier builds and of the time before per-device keys,
+/// which nothing reads once the account lists this device's own key
+pub fn leftover_keys(storage: &Path) -> Vec<String> {
+    ["key", "recovery-pending", "device-key", "ring"]
+        .into_iter()
+        .filter(|f| storage.join(f).exists())
+        .map(|f| storage.join(f).display().to_string())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_app_keystore::FileStore;
+    use commonty_storage::keys::Keys;
+
+    // an app folder as a device from before per-device keys left it
+    fn old_device(dir: &Path) {
+        let storage = dir.join("storage");
+        let keys = Keys::generate().unwrap();
+        let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap();
+        c.put("notes.txt", b"kept").unwrap();
+        c.save().unwrap();
+        drop(c);
+        for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+            let _ = fs::remove_file(storage.join(f));
+        }
+        fs::write(storage.join("key"), keys.master()).unwrap();
+    }
+
+    fn device(dir: &Path) -> Device {
+        Device::with_store(dir, Box::new(FileStore::new(dir.join("keys"))))
+    }
+
+    #[test]
+    fn unlocks_with_the_key_store_and_saves_while_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        assert!(d.set_up());
+        assert!(d.things().is_err());
+        assert!(d.unlock(None).is_err(), "the file store wants its PIN");
+        d.unlock(Some("4321")).unwrap();
+        assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
+        d.lock(Why::Asked);
+        assert!(d.things().is_err());
+
+        // locked: sealed to the account's key, opened at the next unlock
+        d.save_locked("photos/a.txt", b"taken while locked").unwrap();
+        assert!(d.view("photos/a.txt").is_err());
+        assert!(d.unlock(Some("0000")).is_err(), "a wrong PIN opens nothing");
+        d.unlock(Some("4321")).unwrap();
+        assert_eq!(
+            d.view("photos/a.txt").unwrap().text.as_deref(),
+            Some("taken while locked")
+        );
+        // unlocked, it is saved at once
+        d.save_locked("photos/b.txt", b"b").unwrap();
+        assert_eq!(d.view("photos/b.txt").unwrap().text.as_deref(), Some("b"));
+
+        let storage = tmp.path().join("storage");
+        for f in ["device-key", "ring", "recovery-pending"] {
+            assert!(!storage.join(f).exists(), "{f} written");
+        }
+    }
+
+    #[test]
+    fn a_device_never_set_up_does_not_unlock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = device(tmp.path());
+        assert!(!d.set_up());
+        assert!(d.unlock(Some("1")).is_err());
+        assert!(d.save_locked("a", b"b").is_err());
+    }
 }

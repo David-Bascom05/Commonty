@@ -31,12 +31,19 @@ pub use android::AndroidStore;
 
 pub type Secret = Zeroizing<Vec<u8>>;
 
+/// Where the store asks for the person (Android), how long after they proved
+/// it is them the key works: the idle lock's default, 30 minutes
+pub const AUTH_WINDOW_SECS: i32 = 30 * 60;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     /// the PIN was wrong, or the store refused the person
     Refused,
     /// a PIN is needed and none was given
     NeedsPin,
+    /// the system's own check has to be passed first (Android's lock
+    /// screen): it has been asked for, then try again
+    Confirm,
     Failed(String),
 }
 
@@ -45,6 +52,7 @@ impl fmt::Display for Error {
         match self {
             Error::Refused => write!(f, "refused: wrong PIN, or not allowed"),
             Error::NeedsPin => write!(f, "the device PIN is needed"),
+            Error::Confirm => write!(f, "confirm it is you on this device, then unlock again"),
             Error::Failed(why) => write!(f, "{why}"),
         }
     }

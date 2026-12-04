@@ -45,7 +45,7 @@ let
     }).workspaceMembers;
 
   # the workspace, its pages and isolation frame, fleet.json, and the storage
-  # crates it uses
+  # crates it uses (net: the app's own connections to the boxes)
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -68,6 +68,7 @@ let
       ../storage/core
       ../storage/store
       ../storage/net/Cargo.toml
+      ../storage/net/src
     ];
   };
   app = rustPlatform.buildRustPackage {

@@ -3,6 +3,8 @@
 mod background;
 mod commands;
 mod device;
+mod devkey;
+mod net;
 mod oslock;
 mod signin;
 mod smoke;
