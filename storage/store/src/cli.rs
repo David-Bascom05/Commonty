@@ -20,6 +20,11 @@ use std::sync::Arc;
 pub type Opener =
     dyn Fn(&str, Access, Option<&Path>) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>>;
 
+// Where the boxes are, asked of the storage Worker (the network layer can):
+// its signed statements and the owner's names for homes, checked by
+// Client::take_where, or None when it did not answer.
+pub type Locator = dyn Fn(&Client) -> Option<(Vec<crate::locate::Seen>, Vec<crate::locate::Named>)>;
+
 #[derive(Parser)]
 #[command(
     name = "commonty-storage",
@@ -118,9 +123,12 @@ enum DeviceCommand {
         name: String,
         #[arg(long = "box")]
         box_dir: PathBuf,
-        #[arg(long)]
+        /// offline and tests only: with the Worker's key set, where the
+        /// Worker sees the box counts, never this
+        #[arg(long, default_value = crate::locate::UNKNOWN)]
         region: String,
-        #[arg(long)]
+        /// offline and tests only, as --region
+        #[arg(long, default_value = crate::locate::UNKNOWN)]
         home: String,
     },
     /// On a device already set up: approve the code a new device shows
@@ -147,9 +155,12 @@ enum DeviceCommand {
 enum BoxCommand {
     Add {
         dir: PathBuf,
-        #[arg(long)]
+        /// offline and tests only: with the Worker's key set, where the
+        /// Worker sees the box counts, never this
+        #[arg(long, default_value = crate::locate::UNKNOWN)]
         region: String,
-        #[arg(long)]
+        /// offline and tests only, as --region
+        #[arg(long, default_value = crate::locate::UNKNOWN)]
         home: String,
         /// disks of one box share a name; default: the directory
         #[arg(long)]
@@ -211,7 +222,12 @@ fn join_box(
     Ok((place, store, path))
 }
 
-pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(), Error> {
+pub fn run(
+    cli: Cli,
+    open: &Opener,
+    ranker: Option<Arc<dyn Ranker>>,
+    locator: Option<&Locator>,
+) -> Result<(), Error> {
     let dir = cli.dir.unwrap_or_else(default_dir);
     let out = io::stdout();
     let mut out = out.lock();
@@ -305,6 +321,12 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
     }
     if let Some(r) = ranker {
         c.ranker = r;
+    }
+    // where the boxes are, as the Worker last signed it: kept when it does not answer
+    if let Some(locate) = locator.filter(|_| c.worker_key.is_some()) {
+        if let Some((seen, named)) = locate(&c) {
+            c.take_where(seen, named)?;
+        }
     }
     match cli.command {
         Command::Init { .. } => {}
@@ -645,8 +667,12 @@ pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> Result<(
 }
 
 // the whole program, for a binary that knows which other boxes there are
-pub fn main_with(open: &Opener, ranker: Option<Arc<dyn Ranker>>) -> ExitCode {
-    match run(Cli::parse(), open, ranker) {
+pub fn main_with(
+    open: &Opener,
+    ranker: Option<Arc<dyn Ranker>>,
+    locator: Option<&Locator>,
+) -> ExitCode {
+    match run(Cli::parse(), open, ranker, locator) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty-storage: {e}");

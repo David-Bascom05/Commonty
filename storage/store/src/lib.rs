@@ -11,6 +11,7 @@ pub mod codec;
 pub mod crypto;
 pub mod erasure;
 pub mod keys;
+pub mod locate;
 pub mod piece;
 pub mod pipeline;
 pub mod reader;

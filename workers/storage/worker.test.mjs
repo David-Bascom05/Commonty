@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify as edVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  accountDevices, decodeAccount, bindingMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
+  accountDevices, addressTag, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
   peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
@@ -730,4 +730,158 @@ test("one owner's keep record never excuses another owner's rebuild", async () =
   // the same, signed by the second owner: excused
   onA = await run(await keepFor(l, 4, 1, [[0, placeB]], otherRoot));
   assert.ok(onA.every((x) => x.ok !== false), JSON.stringify(onA));
+});
+
+// Where boxes are: the region Cloudflare sees, homes by address, both signed
+// by the service; a box says neither
+
+const signedBy = (pubHex, text, sigHex) => edVerify(
+  null,
+  Buffer.from(text),
+  createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(pubHex, 'hex')]), format: 'der', type: 'spki' }),
+  Buffer.from(sigHex, 'hex'),
+);
+const US = (regionCode) => ({ continent: 'NA', country: 'US', regionCode, city: 'Somewhere' });
+
+test('a region is coarse: a US Census region, or the country; never a city', () => {
+  assert.equal(regionOf(US('NY')), 'NA-US-northeast');
+  assert.equal(regionOf(US('TX')), 'NA-US-south');
+  assert.equal(regionOf(US('IL')), 'NA-US-midwest');
+  assert.equal(regionOf(US('CA')), 'NA-US-west');
+  assert.equal(regionOf(US('PR')), 'NA-US-other');
+  assert.equal(regionOf({ continent: 'EU', country: 'DE', regionCode: 'BE', city: 'Berlin' }), 'EU-DE');
+  assert.equal(regionOf(undefined), 'unknown');
+  assert.equal(regionOf({ continent: 'EU' }), 'unknown');
+  assert.equal(regionOf({ continent: 'EU', country: 'D\nE' }), 'unknown');
+});
+
+const where = async (call, who = owner) => {
+  const [status, out] = await call(who, 'where');
+  assert.equal(status, 200, out);
+  for (const s of out.statements) assert.ok(signedBy(workerKey.pub, whereMessage(s.box, s.region, s.home, s.at), s.sig), 'signed by the Worker');
+  return Object.fromEntries(out.statements.map((s) => [s.box, s]));
+};
+
+test('boxes at one address are one home; the region is what Cloudflare says, signed', async () => {
+  const { env, call } = await service();
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
+  let w = await where(call);
+  assert.equal(w[boxA.pub].region, 'NA-US-northeast');
+  assert.equal(w[boxA.pub].home, w[boxB.pub].home);
+  assert.match(w[boxA.pub].home, /^[0-9a-f]{32}$/, 'an opaque id');
+  // the address is kept as a keyed hash only
+  const kept = JSON.stringify([...env.STORAGE.get('fleet').kept.values()]);
+  assert.ok(!kept.includes('198.51.100.7'));
+  assert.ok(kept.includes(await addressTag(env, '198.51.100.7')));
+  assert.notEqual(await addressTag(env, '198.51.100.7'), await addressTag({ ...env, HOME_SECRET: 'another' }, '198.51.100.7'));
+  // b leaves: once a is seen at the old address, b is in another home
+  later(1);
+  await locate(boxB.pub, { continent: 'EU', country: 'DE' }, '203.0.113.9', env);
+  later(1);
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  w = await where(call);
+  assert.notEqual(w[boxA.pub].home, w[boxB.pub].home);
+  assert.equal(w[boxB.pub].region, 'EU-DE');
+  // boxes ask too
+  assert.deepEqual(Object.keys(await where(call, boxA)).sort(), [boxA.pub, boxB.pub].sort());
+  assert.equal((await call(stranger, 'where'))[0], 403);
+});
+
+test('a box cannot say where it is', async () => {
+  const { env, call } = await service();
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  const before = await where(call);
+  // what it adds to its messages is not read; it may not name a home
+  await call(boxA, 'where', { region: 'EU-FR', home: 'elsewhere' });
+  assert.equal((await call(boxA, 'home', { box: boxA.pub, home: 'mine', label_at: now(), sig: hex(await boxA.sign(new TextEncoder().encode(homeMessage(boxA.pub, 'mine', now())))) }))[0], 403);
+  assert.deepEqual(await where(call), before);
+  // the fleet's object is not reachable from outside
+  const answer = await worker.fetch(new Request('https://storage/internal/seen', {
+    method: 'POST', body: JSON.stringify({ box: boxA.pub, region: 'EU-FR', addr: 'x' }) }), env);
+  assert.equal(answer.status, 404);
+  const deep = await worker.fetch(new Request('https://storage/storage/../internal/seen', {
+    method: 'POST', body: JSON.stringify({ box: boxA.pub, region: 'EU-FR', addr: 'x' }) }), env);
+  assert.notEqual(deep.status, 200);
+  assert.deepEqual(await where(call), before);
+  // nor can a statement be moved to another box: it names its box
+  const s = before[boxA.pub];
+  assert.ok(!signedBy(workerKey.pub, whereMessage(boxB.pub, s.region, s.home, s.at), s.sig));
+});
+
+test('an address change keeps the home; a box that moved alone leaves once a housemate is seen at home', async () => {
+  const { env, call } = await service();
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
+  const home = (await where(call))[boxA.pub].home;
+  // the house's address changes: the boxes come back one by one
+  later(10);
+  await locate(boxA.pub, US('NY'), '198.51.100.99', env);
+  assert.equal((await where(call))[boxA.pub].home, home, 'alone on the new address: kept');
+  later(10);
+  await locate(boxB.pub, US('NY'), '198.51.100.99', env);
+  let w = await where(call);
+  assert.equal(w[boxA.pub].home, home);
+  assert.equal(w[boxB.pub].home, home);
+  // a moves out; b reconnects from the house: a is in a home of its own
+  later(10);
+  await locate(boxA.pub, US('CA'), '203.0.113.5', env);
+  const moved = (await where(call))[boxA.pub];
+  assert.equal(moved.home, home, 'not yet: b may follow');
+  later(10);
+  await locate(boxB.pub, US('NY'), '198.51.100.99', env);
+  w = await where(call);
+  assert.ok(w[boxA.pub].at > moved.at, 'the change is newer than what devices hold');
+  assert.equal(w[boxB.pub].home, home);
+  assert.notEqual(w[boxA.pub].home, home);
+  assert.equal(w[boxA.pub].region, 'NA-US-west');
+});
+
+test('homes follow their boxes, as groups', () => {
+  let all = {};
+  const see = (box, addr, t) => {
+    all = { ...all, ...seeBox(all, box, 'r', addr, t) };
+  };
+  see('a', 'X', 1);
+  see('b', 'X', 2);
+  see('c', 'X', 3);
+  see('d', 'Z', 4);
+  const h = all.a.home;
+  assert.ok(all.b.home === h && all.c.home === h && all.d.home !== h);
+  // a and b move together; c stays and is seen: a and b go on as one home
+  see('a', 'Y', 10);
+  see('b', 'Y', 11);
+  see('c', 'X', 12);
+  assert.equal(all.a.home, all.b.home);
+  assert.notEqual(all.a.home, h);
+  assert.equal(all.c.home, h);
+  // a box moving in with another home's boxes joins it
+  see('a', 'Z', 20);
+  assert.equal(all.a.home, all.d.home);
+  // two houses behind one address (carrier-grade NAT) are one home: less
+  // spread, never more
+  see('e', 'Q', 30);
+  see('f', 'Q', 31);
+  assert.equal(all.e.home, all.f.home);
+});
+
+test('the owner names a home, and that wins; signed by its device', async () => {
+  const { env, call } = await service();
+  await locate(boxA.pub, US('NY'), '198.51.100.7', env);
+  await locate(boxB.pub, US('NY'), '198.51.100.7', env);
+  const name = async (who, box, home, at = now()) => call(who, 'home', {
+    box, home, label_at: at, sig: hex(await who.sign(new TextEncoder().encode(homeMessage(box, home, at)))),
+  });
+  assert.equal((await name(owner, boxB.pub, 'garage'))[0], 200);
+  const [, out] = await call(owner, 'where');
+  assert.equal(out.named.length, 1);
+  const n = out.named[0];
+  assert.deepEqual([n.box, n.home, n.signer], [boxB.pub, 'garage', owner.pub]);
+  assert.ok(signedBy(n.signer, homeMessage(n.box, n.home, n.at), n.sig), 'devices check it against the account');
+  // older or forged names are refused; a stranger's too
+  assert.equal((await name(owner, boxB.pub, 'attic', n.at - 1))[0], 409);
+  const at = now() + 1;
+  assert.equal((await call(owner, 'home', { box: boxB.pub, home: 'attic', label_at: at, sig: hex(await owner.sign(new TextEncoder().encode(homeMessage(boxB.pub, 'other', at)))) }))[0], 403);
+  assert.equal((await name(stranger, boxB.pub, 'attic'))[0], 403);
+  assert.equal((await name(owner, boxB.pub, 'bad\nname', now() + 2))[0], 400);
 });

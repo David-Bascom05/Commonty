@@ -194,6 +194,18 @@ from how it was set up and takes an offered chain only when it is valid for that
 once it holds one, by the boxes' rule; the code's `account::newer`), so whatever boxes serve,
 another owner's valid chain included, it only ever holds chains rooted at its own owner.
 
+## Where boxes are (`Storage/Located.lean`)
+
+The placement proofs take each place's region and home as given. `Storage.Located`: a device
+takes them only from statements it checks (`storage/store/src/locate.rs`). With the signature
+scheme unforgeable (`Sound`, a hypothesis), `region_signed_by_worker`: a region a device uses
+for a box is one the Worker signed for that very box; `home_signed`: a home is the owner's own
+name for it, signed by one of the owner's signers, or the home the Worker signed for it;
+`box_cannot_place_itself`: so a box nothing signed mentions is in no region or home a device
+takes (the code's "unknown"), whatever it or anyone sends. That the Worker signs the truth
+(Cloudflare's view of the address) is not proved: it is the service's word, and a wrong label
+only changes how far pieces spread, never what is kept.
+
 ## Owners isolated (`Storage/Owners.lean`)
 
 `Storage.Owners.isolated`: on a box keeping many owners' records, any run of writes and account

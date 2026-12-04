@@ -43,8 +43,32 @@ let
   };
   cloudIp = home: "10.${toString home}.0.100";
   worker = home: "http://${cloudIp home}:8787";
-  region = home: "region${toString home}";
-  homeName = home: "home${toString home}";
+  # what each box says of where it is, everywhere it could: the same made-up
+  # place for all, so pieces spread only by what the Worker signs
+  region = _: "claimed";
+  homeName = _: "claimed";
+  # what Cloudflare would say of each home's connection (serve.mjs FAKE_CF):
+  # home 1 in New York behind one address, home 2 in Germany behind another
+  seenAs = {
+    "1" = {
+      cf = {
+        continent = "NA";
+        country = "US";
+        regionCode = "NY";
+        city = "New York";
+      };
+      address = "198.51.100.1";
+    };
+    "2" = {
+      cf = {
+        continent = "EU";
+        country = "DE";
+        regionCode = "BE";
+        city = "Berlin";
+      };
+      address = "203.0.113.2";
+    };
+  };
   service = pkgs.runCommand "storage-service" { } ''
     mkdir -p $out/storage $out/unlock
     cp ${../../workers/storage/worker.js} $out/storage/worker.js
@@ -212,6 +236,9 @@ in
           MAILBOX = "/tmp/mailbox";
           CHECK_EVERY = "100000";
           PORT = "8787";
+          FAKE_CF = builtins.toJSON (
+            lib.mapAttrs' (_: b: lib.nameValuePair b.ip seenAs.${toString b.home}) boxes
+          );
         };
         serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/storage/serve.mjs";
       };

@@ -13,12 +13,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-// `commonty-storage fleet status|check --worker <url> [--count n]`: what the
-// storage Worker knows, asked with the owner's key. `fleet owner`: that key's
+// `commonty-storage fleet status|check|where --worker <url> [--count n]`: what
+// the storage Worker knows, asked with the owner's key. `fleet home --worker
+// <url> --box <key> --home <name>`: the owner names a box's home itself (an
+// empty name hands it back to the Worker's). `fleet owner`: the owner key's
 // public half
 fn fleet(args: &[String]) -> Result<(), String> {
     let mut worker = None;
     let mut count = 3u64;
+    let (mut box_key, mut home) = (None, None);
     let mut dir = std::env::var_os("COMMONTY_STORAGE_DIR").map(PathBuf::from);
     let mut it = args.iter().skip(1);
     let what = it.next().cloned().unwrap_or_default();
@@ -28,6 +31,8 @@ fn fleet(args: &[String]) -> Result<(), String> {
             "--worker" => worker = Some(value()?),
             "--count" => count = value()?.parse().map_err(|_| "--count is a number")?,
             "--dir" => dir = Some(PathBuf::from(value()?)),
+            "--box" => box_key = Some(value()?),
+            "--home" => home = Some(value()?),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -48,7 +53,15 @@ fn fleet(args: &[String]) -> Result<(), String> {
     let out = match what.as_str() {
         "status" => w.call("status", serde_json::json!({}))?,
         "check" => w.call("check", serde_json::json!({ "count": count }))?,
-        _ => return Err("fleet owner | fleet status|check --worker <url>".into()),
+        "where" => w.call("where", serde_json::json!({}))?,
+        "home" => {
+            let k = box_key
+                .as_deref()
+                .and_then(commonty_storage::stripe::unhex)
+                .ok_or("--box <the box's key, 64 hex digits>")?;
+            w.name_home(&k, &home.ok_or("--home <name>")?)?
+        }
+        _ => return Err("fleet owner | fleet status|check|where|home --worker <url>".into()),
     };
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
@@ -134,5 +147,25 @@ fn main() -> ExitCode {
             Some(Ok((place, store)))
         },
         Some(ranker),
+        Some(&|c: &Client| {
+            // the Worker the boxes' relay is: it saw them connect
+            let base = c
+                .cat
+                .boxes
+                .iter()
+                .filter_map(|b| parse_spec(&b.path))
+                .flat_map(|(_, routes)| routes)
+                .find_map(|r| match r {
+                    Route::Relay(base) => Some(base),
+                    _ => None,
+                })?;
+            match Worker::new(&base, c.device_key()).where_now() {
+                Ok(found) => Some(found),
+                Err(e) => {
+                    eprintln!("commonty-storage: where the boxes are, not heard: {e}");
+                    None
+                }
+            }
+        }),
     )
 }
