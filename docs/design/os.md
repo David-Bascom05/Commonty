@@ -162,10 +162,64 @@ returns to the previous one by itself.
 - Both the new and the previous release can unlock the disk.
 - A release that failed is not tried again.
 - No update starts without room for both releases.
-- A release that never finishes booting rolls back, and a hardware watchdog
-  covers hangs where the box has one.
+- A release that never finishes booting rolls back, and the watchdog covers
+  hangs (see Memory and hangs). A watchdog restart is a restart: during a trial
+  that left the boot alone it lands on the release before, which then counts as
+  failed; during a trial boot it uses up a try.
 - A broken service raises an alert and does not roll back the OS. Services may
   add their own checks later.
+
+## Memory and hangs
+
+A box restarts itself when it hangs, and sheds services, never its core, when
+memory runs short.
+
+**Watchdog.** systemd feeds the machine's own watchdog every few seconds and
+the machine restarts if that stops for 30 seconds; the early boot does the same
+with 60. Intel, AMD and ACPI-described timers are loaded where present, the one
+QEMU offers in tests; ARM boards load theirs from the firmware's description.
+With none, the kernel's software watchdog stands in: it catches a stuck system,
+not a dead kernel. A restarted box unlocks as after any restart. Each boot
+notes why the last one ended: the watchdog fired (the timer says so), it never
+shut down (a power cut, crash or hang), or cleanly. For the first hour after
+either of the first two the report says so, which also holds a rollout behind
+the box for that hour. A restart that hangs is forced after ten minutes.
+
+**ZFS cache.** A sixteenth of memory, at least 256 MiB and at most 1 GiB, set
+at boot from the memory the box has. Caching buys little here: pieces are
+written once and rarely read, and the devices reading them keep their own
+cache. Memory left to ZFS's default (up to half) is memory services cannot use.
+
+**The core keeps a reserve.** The base system (SSH, journald, the update agent,
+unlock and enrolment, the report, the tunnel) runs in `system.slice`, which
+keeps 256 MiB however short memory is and is the last place memory is taken
+from up to 384 MiB; the admin's sessions keep 64 MiB. Its named services are
+the last the kernel would kill, and systemd-oomd never looks at them.
+
+**Services are shed.** Commonty's services run in `commonty.slice`, with no
+memory limit each: in normal running a service may use all the memory there
+is. systemd-oomd watches only that slice, and acts only when the whole box is
+short: swap 80% full, or the slice stalled on memory half the time for 20
+seconds. It then kills the service using the most. The order:
+
+1. Any service but storage.
+2. Storage, only once nothing else in the slice is left to kill.
+3. Never the core.
+
+A killed service is restarted after 5 seconds, then waits longer each time up to
+5 minutes. Restarted 5 times in an hour, it is left down and the box runs
+without it; it is tried again each hour, and the report says which service,
+how often it failed, how many of those were kills for memory, and what does its
+job meanwhile.
+
+Restarting is recovery; what keeps the job done while a service is down:
+
+| Service             | While it is down                                             |
+|---------------------|--------------------------------------------------------------|
+| Storage             | The other boxes serve its pieces (2 + 1), and repair rebuilds what it held if it stays away. Its writes are a temporary file flushed and renamed, and leftovers are cleared at start, so a kill loses nothing written. |
+| Mail                | The mail Worker holds members' mail until a box takes it.    |
+| Updates, alerts, SSH, unlock, tunnel | Never shed: they are the core, in the reserve. |
+| A service on one box only (any added before failover exists) | Nothing: it is restarted and reported, and down until it runs again. |
 
 ## Update order and reboots
 
@@ -213,6 +267,8 @@ emails an inbox outside Commonty.
 | Low space      | Warning at 80% full, urgent at 90%                  |
 | Disk trouble   | Errors or an unhealthy pool                         |
 | Service        | A unit fails, or restarts 3 times in an hour        |
+| Shed           | A service left down after failing again and again   |
+| Restart        | For an hour after the watchdog, or a restart without shutting down |
 | Update         | A rollback, or a rollout that stops                 |
 | Unlock         | Waiting at boot, or the box could not unlock again  |
 | Remote access  | The tunnel is down                                  |
@@ -324,7 +380,6 @@ Not yet:
 - The graphical installer.
 - The self-hosted git and the two admin builders: boxes pull from the second
   source, and the laptop stands in as the only builder.
-- The hardware watchdog on a running box.
 - ARM, beyond building a box's system.
 - Boxes belonging to other people, and everything under Later.
 - Storage's alert for history taking a lot of room: only the owner's devices
