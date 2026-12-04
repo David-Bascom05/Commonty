@@ -50,8 +50,8 @@ Deployed 2026-12-04 (from ed3f4ad):
   (mode 600). Their public halves, which become the mail Worker's
   `NAMES_KEY` and `USERS_KEY`:
   ```
-  NAMES_KEY 8e9a863458b25e0dc2df629a508c49a0cf71163b708b2998ddba7ded59f1677b
-  USERS_KEY 8c4bcdcc18edd7958ab6dab2313da6a8f7f09fe58067de35f0134961c005a747
+  NAMES_KEY 4cbba08c382f8ba21e1abda660e0035635393c71c6db4b436e52d2252924de56
+  USERS_KEY 9d94c8d79b7db8b9f223f3983dd860e1c62594fdb7034fdfdf903020128d5405
   ```
   Its `MAIL` service binding was added once the mail Worker was live (below).
 - Mail (`commonty-mail-v2`, https://mail.commonty.org; [mail.md](mail.md),
