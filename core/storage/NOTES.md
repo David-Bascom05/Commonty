@@ -171,8 +171,11 @@
   removal, so a list that hides or replays records undoes nothing, and a
   list that does not read is an error. Costs: claims are not checked
   against enrolment (any member may add any box); nothing proves a new slot
-  is a member's, so they are rationed per address and in all, and the
-  fleet's owner clears a flood (`fleet mine-clear --since`); a draining box
+  is a member's, so they are rationed per address (no rate in all), a full
+  board pushes out the oldest slot never written again, slots left
+  unwritten expire, and the fleet's owner clears a flood (`fleet mine-clear
+  --since`); devices write their slots again daily and rewrite a lost or
+  replayed record from their copy (`mine-kept`) into a new slot; a draining box
   and its neighbours see whose space empties; a record the member's device
   never took before its signer left is dropped, not kept.
 

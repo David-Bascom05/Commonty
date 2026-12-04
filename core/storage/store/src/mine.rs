@@ -6,7 +6,7 @@ use crate::crypto::{self, OVERHEAD};
 use crate::keys::{verify, GenKeys, Key, KeySigner, Ring};
 use crate::Error;
 use ed25519_dalek::SigningKey;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // "This box is mine" (docs/design/accounts.md, Privacy): a record the owner
 // signs and seals to its own devices. Every record has one length whoever
@@ -325,11 +325,77 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+// how often a device writes each of its records again, so the Worker keeps
+// the slot (workers/storage/worker.js drops slots left alone, MINE_IDLE)
+pub const REFRESH: u64 = 24 * 60 * 60;
+
+// A record as this device last had it: its slot, and when this device last
+// wrote it there. A record that goes from the Worker's list, or comes back
+// older, is written again from here into a new slot: a device that left
+// still holds its generation's slot keys and may delete or take a slot
+// before it is sealed under the next generation
+struct Kept {
+    id: Key,
+    touched: u64,
+    rec: Mine,
+}
+
+fn kept(c: &Client) -> Vec<Kept> {
+    let owner = c.owner();
+    c.mine_kept()
+        .lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let id: Key = crate::stripe::unhex(it.next()?)?;
+            let touched = it.next()?.parse().ok()?;
+            let rec = Mine::decode(&hex_bytes(it.next()?)?).ok()?;
+            rec.signed_by(&owner).then_some(Kept { id, touched, rec })
+        })
+        .collect()
+}
+
+fn hex_bytes(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+fn set_kept(c: &Client, all: &[Kept]) -> Result<(), String> {
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let text: String = all
+        .iter()
+        .map(|k| format!("{} {} {}\n", hex(&k.id), k.touched, hex(&k.rec.encode())))
+        .collect();
+    if text != c.mine_kept() {
+        c.set_mine_kept(&text).map_err(err)?;
+    }
+    Ok(())
+}
+
+// `rec` in a new slot under the current generation
+fn fresh_slot(c: &Client, slots: &dyn Slots, rec: &Mine) -> Result<(Key, Vec<u8>), String> {
+    let id: Key = random_bytes().map_err(err)?;
+    let (_, keys) = c.ring().current();
+    let sealed = seal(keys, &id, rec).map_err(err)?;
+    let key = slot_key(keys, &id);
+    let me = key.verifying_key().to_bytes();
+    slots.put(key, &id, &me, Some(&sealed))?;
+    Ok((id, sealed))
+}
+
 // every record this device opens, those sealed under an older generation or
-// signed by a device that left sealed and signed again by this one
+// signed by a device that left sealed and signed again by this one, those
+// gone from the list written again from this device's copy, and each slot
+// written again once a day
 fn opened(c: &Client, slots: &dyn Slots) -> Result<Vec<Opened>, String> {
     let listed = slots.list()?;
     let known = c.mine_known();
+    let had = kept(c);
+    let now = c.now();
     let every = open_every(c.ring(), c.account(), &listed, &known);
     // what this device takes now with its signer in, and what it knew: the
     // records it may take from here on, whoever has left meanwhile
@@ -358,19 +424,83 @@ fn opened(c: &Client, slots: &dyn Slots) -> Result<Vec<Opened>, String> {
             let _ = slots.put(key, &o.id, &me, None);
         }
     }
+    let mut touched: BTreeMap<Key, u64> = had.iter().map(|k| (k.id, k.touched)).collect();
+    let current = c.ring().current().0;
     for o in all.iter_mut().filter(|o| o.stale) {
         let mut rec = o.rec.clone();
         rec.sign(&c.owner(), c.access().signer.as_ref());
-        if let Ok(sealed) = put(c, slots, o, &rec) {
+        // a slot whose key a device that left has changed stays its; the
+        // record moves to a new one
+        let moved = match put(c, slots, o, &rec) {
+            Ok(sealed) => Ok((o.id, sealed)),
+            Err(_) => fresh_slot(c, slots, &rec),
+        };
+        if let Ok((id, sealed)) = moved {
             taken.insert(known_hash(&sealed));
-            o.rec = rec;
-            o.gen = c.ring().current().0;
-            o.stale = false;
+            touched.insert(id, now);
+            *o = Opened {
+                id,
+                gen: current,
+                rec,
+                stale: false,
+            };
+        }
+    }
+    // gone, or only an older one listed: written again from this device's copy
+    for k in had {
+        if all
+            .iter()
+            .any(|o| o.rec.box_name == k.rec.box_name && o.rec.at >= k.rec.at)
+        {
+            continue;
+        }
+        let mut rec = k.rec;
+        rec.sign(&c.owner(), c.access().signer.as_ref());
+        if let Ok((id, sealed)) = fresh_slot(c, slots, &rec) {
+            taken.insert(known_hash(&sealed));
+            touched.insert(id, now);
+            let o = Opened {
+                id,
+                gen: current,
+                rec,
+                stale: false,
+            };
+            match all.iter_mut().find(|x| x.rec.box_name == o.rec.box_name) {
+                Some(x) => *x = o,
+                None => all.push(o),
+            }
+        }
+    }
+    // each slot written again, the same bytes, once a day; one first seen
+    // here was just written by another device
+    for o in &all {
+        let last = *touched.entry(o.id).or_insert(now);
+        if now.saturating_sub(last) < REFRESH {
+            continue;
+        }
+        let Some((_, sealed)) = listed.iter().find(|(id, _)| *id == o.id) else {
+            continue;
+        };
+        if let Ok(g) = c.ring().gen(o.gen) {
+            let key = slot_key(g, &o.id);
+            let me = key.verifying_key().to_bytes();
+            if slots.put(key, &o.id, &me, Some(sealed)).is_ok() {
+                touched.insert(o.id, now);
+            }
         }
     }
     if taken != known {
         c.set_mine_known(&taken).map_err(err)?;
     }
+    let keep: Vec<Kept> = all
+        .iter()
+        .map(|o| Kept {
+            id: o.id,
+            touched: touched.get(&o.id).copied().unwrap_or(0),
+            rec: o.rec.clone(),
+        })
+        .collect();
+    set_kept(c, &keep)?;
     Ok(all)
 }
 
@@ -462,12 +592,7 @@ pub fn add_box(c: &Client, slots: &dyn Slots, id: &str, name: &str) -> Result<My
             put(c, slots, o, &rec)?;
         }
         None => {
-            let slot: Key = random_bytes().map_err(err)?;
-            let (_, keys) = c.ring().current();
-            let sealed = seal(keys, &slot, &rec).map_err(err)?;
-            let key = slot_key(keys, &slot);
-            let me = key.verifying_key().to_bytes();
-            slots.put(key, &slot, &me, Some(&sealed))?;
+            fresh_slot(c, slots, &rec)?;
         }
     }
     Ok(MyBox {

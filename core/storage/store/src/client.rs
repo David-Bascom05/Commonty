@@ -1755,6 +1755,16 @@ impl Client {
         Ok(atomic_write(&self.dir, "mine-known", text.as_bytes(), None)?)
     }
 
+    // the records this device last had, each with its slot and when this
+    // device last wrote it there (mine.rs, `Kept`)
+    pub fn mine_kept(&self) -> String {
+        fs::read_to_string(self.dir.join("mine-kept")).unwrap_or_default()
+    }
+
+    pub fn set_mine_kept(&self, text: &str) -> Result<(), Error> {
+        Ok(atomic_write(&self.dir, "mine-kept", text.as_bytes(), None)?)
+    }
+
     // the places as placement sees them: a drained box takes nothing new
     // (no room: every piece has a header), and is still read while its
     // pieces move off

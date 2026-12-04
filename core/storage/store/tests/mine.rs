@@ -248,6 +248,7 @@ struct Board {
     rows: Mutex<BTreeMap<Key, (Key, Vec<u8>)>>,
     // a Worker that lies: this list instead of what it holds
     lie: Mutex<Option<Vec<(Key, Vec<u8>)>>>,
+    writes: std::sync::atomic::AtomicUsize,
 }
 
 impl Slots for Board {
@@ -279,6 +280,7 @@ impl Slots for Board {
         if !ok || sealed.is_some_and(|s| s.len() != SEALED_LEN) {
             return Err("403".into());
         }
+        self.writes.fetch_add(1, Ordering::SeqCst);
         match sealed {
             Some(s) => rows.insert(*id, (*slot, s.to_vec())),
             None => rows.remove(id),
@@ -678,4 +680,90 @@ fn repair_never_rebuilds_onto_a_drained_box() {
     assert_eq!(pieces(&w.boxes[x]), held);
     w.boxes[y].offline.store(false, Ordering::SeqCst);
     reads_all(&mut w, &fs);
+}
+
+// a phone that joined the laptop's account, under generation 0
+fn with_phone(w: &mut World, dir: &TempDir) -> Client {
+    let d = dir.path().join("phone");
+    let code = request_join(&d, "phone", w.boxes[0].clone(), &w.c.cat.boxes[0].clone()).unwrap();
+    w.c.approve(&code).unwrap();
+    let (mut phone, _) = finish_join(&d, w.boxes[0].clone()).unwrap();
+    phone.clock = w.c.clock;
+    attach(&mut phone, &w.boxes);
+    phone.sync().unwrap();
+    w.c.sync().unwrap();
+    phone
+}
+
+#[test]
+fn a_stolen_phone_cannot_take_or_delete_a_slot() {
+    for take in [false, true] {
+        let board = Board::default();
+        let dir = TempDir::new().unwrap();
+        let mut w = world(3);
+        let phone = with_phone(&mut w, &dir);
+        add_box(&phone, &board, "box0", "attic").unwrap();
+        add_box(&w.c, &board, "box1", "shed").unwrap();
+        assert_eq!(my_boxes(&mut w.c, &board).unwrap().0.len(), 2);
+        let stolen = phone.ring().clone();
+        w.c.revoke("phone").unwrap();
+        // before the laptop seals them again, the phone, with generation 0's
+        // slot keys, deletes both slots, or takes them with a record of its own
+        for (id, _) in board.list().unwrap() {
+            let old = mine::slot_key(&stolen.gens[&0], &id);
+            if take {
+                let mine_now = SigningKey::from_bytes(&[9; 32]);
+                let planted =
+                    mine::record(&phone.owner(), &mine_now, "box2", "planted", 1, 1).unwrap();
+                let sealed = mine::seal(&stolen.gens[&0], &id, &planted).unwrap();
+                let k = mine_now.verifying_key().to_bytes();
+                board.put(old, &id, &k, Some(&sealed)).unwrap();
+            } else {
+                let k = old.verifying_key().to_bytes();
+                board.put(old, &id, &k, None).unwrap();
+            }
+        }
+        // the laptop writes both again from its own copy, in new slots
+        // under generation 1
+        let (mine, _) = my_boxes(&mut w.c, &board).unwrap();
+        assert_eq!(
+            names(&mine),
+            vec![("box0".into(), "attic".into()), ("box1".into(), "shed".into())],
+            "take {take}"
+        );
+        let listed = board.list().unwrap();
+        let o = mine::open_every(w.c.ring(), w.c.account(), &listed, &BTreeSet::new());
+        assert_eq!(o.len(), 2);
+        for r in &o {
+            assert_eq!((r.gen, r.stale), (1, false));
+            // the phone's keys neither change nor delete the new slots
+            let old = mine::slot_key(&stolen.gens[&0], &r.id);
+            let k = old.verifying_key().to_bytes();
+            assert!(board.put(old, &r.id, &k, None).is_err());
+        }
+        // another device of the account, set up later, sees them too
+        let (_d, mut later) = fresh(&mut w);
+        assert_eq!(names(&my_boxes(&mut later, &board).unwrap().0), names(&mine));
+    }
+}
+
+#[test]
+fn each_slot_is_written_again_once_a_day() {
+    let board = Board::default();
+    let mut w = world(3);
+    add_box(&w.c, &board, "box0", "attic").unwrap();
+    my_boxes(&mut w.c, &board).unwrap();
+    let writes = || board.writes.load(Ordering::SeqCst);
+    let before = writes();
+    my_boxes(&mut w.c, &board).unwrap();
+    assert_eq!(writes(), before, "not again within the day");
+    w.c.clock = Some(1_000_000 + mine::REFRESH);
+    my_boxes(&mut w.c, &board).unwrap();
+    assert_eq!(writes(), before + 1);
+    // the same bytes, in the same slot
+    assert_eq!(board.list().unwrap().len(), 1);
+    // a slot the Worker dropped (left alone too long) comes back from the copy
+    board.rows.lock().unwrap().clear();
+    assert_eq!(names(&my_boxes(&mut w.c, &board).unwrap().0), vec![("box0".into(), "attic".into())]);
+    assert_eq!(board.list().unwrap().len(), 1);
 }

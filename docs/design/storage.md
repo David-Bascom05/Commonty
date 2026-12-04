@@ -165,7 +165,8 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - At each sync, a device of the member moves the member's pieces off it:
   each piece is read from the box and checked whole, written where
   placement picks (never a disk that holds another piece of the stripe,
-  never a removed box) and checked whole there. Only then are the stripe's
+  never a removed box, which repair never rebuilds onto either) and checked
+  whole there. Only then are the stripe's
   records written without the box and its copy there deleted. The record
   stays, marked removed, so no device of theirs puts a piece there again;
   adding the box back replaces it.

@@ -67,11 +67,12 @@ async function service({ only = ['a', 'b'], ...more } = {}) {
     },
     { timers: false },
   );
-  const call = async (who, op, fields = {}, tweak = {}) => {
+  const call = async (who, op, fields = {}, tweak = {}, ip = null) => {
     const message = JSON.stringify({ op, at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(16))), ...fields, ...tweak });
     const sig = await who.sign(new TextEncoder().encode(`commonty storage worker v1\n${message}`));
+    const headers = ip ? { 'cf-connecting-ip': ip } : {};
     const answer = await worker.fetch(
-      new Request(`https://storage/storage/${op}`, { method: 'POST', body: JSON.stringify({ key: who.pub, message, sig: hex(sig) }) }),
+      new Request(`https://storage/storage/${op}`, { method: 'POST', headers, body: JSON.stringify({ key: who.pub, message, sig: hex(sig) }) }),
       env,
     );
     const text = await answer.text();
@@ -1021,12 +1022,15 @@ test('a box record is anyone\'s to read and only its slot\'s to change', async (
   assert.deepEqual((await list())[0], { id: idA, sealed: sealed(4) });
   // the listing carries only ids and sealed bytes: no key, no time, no box
   assert.ok(!JSON.stringify(await list()).includes(next.pub));
-  // there is room for so many slots, and a removed one frees its room
+  // there is room for so many slots; with all taken, a new one takes the
+  // place of the oldest never written again (idB), not one written since (idA)
   assert.equal((await call(stranger, 'mine-put', { id: 'c3'.repeat(32), slot: stranger.pub, sealed: sealed(6) }))[0], 200);
   const fourth = key(seed(0x24));
-  assert.equal((await call(fourth, 'mine-put', { id: 'd4'.repeat(32), slot: fourth.pub, sealed: sealed(7) }))[0], 403);
-  assert.equal((await call(next, 'mine-put', { id: idA, slot: next.pub, sealed: '' }))[0], 200);
   assert.equal((await call(fourth, 'mine-put', { id: 'd4'.repeat(32), slot: fourth.pub, sealed: sealed(7) }))[0], 200);
+  assert.deepEqual((await list()).map((r) => r.id), [idA, 'c3'.repeat(32), 'd4'.repeat(32)]);
+  // a removed one frees its room
+  assert.equal((await call(next, 'mine-put', { id: idA, slot: next.pub, sealed: '' }))[0], 200);
+  assert.equal((await call(slotB, 'mine-put', { id: idB, slot: slotB.pub, sealed: sealed(2) }))[0], 200);
   assert.deepEqual((await list()).map((r) => r.id), [idB, 'c3'.repeat(32), 'd4'.repeat(32)]);
   // a message is taken once
   const fixed = { nonce: 'ee'.repeat(16) };
@@ -1037,7 +1041,7 @@ test('a box record is anyone\'s to read and only its slot\'s to change', async (
 // nothing proves a new slot is a member's, so new slots are rationed, and the
 // fleet's owner clears a flood
 test('new box record slots are rationed, and the fleet\'s owner clears a flood', async () => {
-  const { call, env } = await service({ MINE_PER_ADDRESS: '3', MINE_PER_HOUR: '4' });
+  const { call, env } = await service({ MINE_PER_ADDRESS: '3' });
   const sealed = 'ab'.repeat(259);
   const slot = (n) => key(seed(0x40 + n));
   const id = (n) => (n + 0x10).toString(16).repeat(64).slice(0, 64);
@@ -1060,4 +1064,44 @@ test('new box record slots are rationed, and the fleet\'s owner clears a flood',
   assert.equal(answer.cleared, 2);
   const list = await worker.fetch(new Request('https://storage/storage/mine-list', { method: 'POST', body: '{}' }), env);
   assert.deepEqual((await list.json()).records.map((r) => r.id), [id(0), id(1), id(2)]);
+});
+
+// a flood from many addresses: each address spends its own ration, and the
+// slots members' devices keep writing are never the ones pushed out
+test('a flood of box record slots locks no member out', async () => {
+  const { call, env } = await service({ MINE_MOST: '4', MINE_PER_ADDRESS: '2' });
+  const list = async () => (await (await worker.fetch(new Request('https://storage/storage/mine-list', { method: 'POST', body: '{}' }), env)).json()).records.map((r) => r.id);
+  const sealed = 'ab'.repeat(259);
+  let n = 0;
+  const make = async (ip) => {
+    n += 1;
+    const k = key(seed(0x60 + n));
+    const id = (0x100 + n).toString(16).repeat(22).slice(0, 64);
+    return [(await call(k, 'mine-put', { id, slot: k.pub, sealed }, {}, ip))[0], k, id];
+  };
+  // a member's two slots, written again the next day by their device
+  const [s1, m1, a] = await make('2001:db8:1:1::5');
+  const [s2, m2, b] = await make('2001:db8:1:1::6');
+  assert.deepEqual([s1, s2], [200, 200]);
+  // one IPv6 /64 (and its /56) is one address: its ration is spent
+  assert.equal((await make('2001:db8:1:1:ffff::1'))[0], 403);
+  assert.equal((await make('2001:db8:1:2::1'))[0], 403);
+  later(86400);
+  assert.equal((await call(m1, 'mine-put', { id: a, slot: m1.pub, sealed }, {}, '2001:db8:1:1::5'))[0], 200);
+  assert.equal((await call(m2, 'mine-put', { id: b, slot: m2.pub, sealed }, {}, '2001:db8:1:1::5'))[0], 200);
+  // a flood from many addresses fills the rest and keeps going
+  for (let i = 0; i < 6; i += 1) assert.equal((await make(`198.51.100.${i + 1}`))[0], 200);
+  const ids = await list();
+  assert.equal(ids.length, 4);
+  assert.ok(ids.includes(a) && ids.includes(b), 'the member\'s slots stay');
+  // a new member still gets a slot, from an address of their own
+  const [s3, , c] = await make('203.0.113.9');
+  assert.equal(s3, 200);
+  assert.ok((await list()).includes(c));
+  // slots never written again are gone after a week; written ones stay
+  later(7 * 86400 + 1);
+  assert.deepEqual((await list()).sort(), [a, b].sort());
+  // and those after a month unwritten
+  later(30 * 86400);
+  assert.deepEqual(await list(), []);
 });

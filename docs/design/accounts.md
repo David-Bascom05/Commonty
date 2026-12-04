@@ -350,10 +350,18 @@ Not yet:
   account, an anonymous token per account (the upload tokens) or a ring
   signature over the accounts' devices, and either signed by a device or
   sent with an account it would say whose the record is. Meanwhile new
-  slots are rationed (16 a day from one address, 64 an hour in all, at most
-  four per box and 64 more), and the fleet's owner clears those made since a
-  time (`commonty-storage fleet mine-clear`); members whose records go add
-  their boxes again. Until upload tokens, the
+  slots are rationed per address (16 a day; an IPv6 /56 is one address),
+  with no rate counting everyone together. There are at most four slots per
+  box and 64 more; with all taken, a new slot takes the place of the oldest
+  never written again, and members' devices write each of theirs again
+  daily, so a flood pushes out its own slots. A slot never written again
+  goes after a week, any slot after a month unwritten. The fleet's owner
+  clears those made since a time (`commonty-storage fleet mine-clear`).
+  Each device keeps its own copy of the account's records and writes one
+  that goes, or comes back older, into a new slot: a device that left, or
+  a clear, removes nothing for good. A device that left keeps its
+  generation's slot keys until the records are sealed under the next, and
+  may delete or take those slots meanwhile; the records move to new slots. Until upload tokens, the
   limit a member's boxes give is counted on their device and enforced
   nowhere. The admin's enrolment does not write the record: it holds no
   owner's key; the owner adds the box from a device.
