@@ -170,10 +170,21 @@ pub fn asked_for(names: &Names, k: &Key) -> bool {
 
 // the key is in the names log: an account, the owner, invited or asked for
 pub fn named(names: &Names, k: &Key) -> bool {
-    same_key(&names.owner, k)
-        || contains_key(&names.invited, k)
-        || asked_for(names, k)
-        || !matches!(account_of(&names.accounts, k), None)
+    if same_key(&names.owner, k) {
+        return true;
+    }
+    if contains_key(&names.invited, k) {
+        return true;
+    }
+    if asked_for(names, k) {
+        return true;
+    }
+    has_account(names, k)
+}
+
+// (a match inside `||` does not translate for Aeneas)
+fn has_account(names: &Names, k: &Key) -> bool {
+    !matches!(account_of(&names.accounts, k), None)
 }
 
 // a key no account is using: anything else invited or claiming would let one
