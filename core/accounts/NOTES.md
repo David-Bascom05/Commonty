@@ -19,8 +19,10 @@
 - An invite names the invitee's key: the app makes a key at install and shows it
   as a join code; a member's invite request names that key too. A stolen invite
   link is then useless to anyone else.
-- An account is its key for now. Device keys and revocation come with sign-in;
-  the seam is `Entry.signer`, which the core only compares with `Account.key`.
+- An account is a key in the names log: the key its invite named (from the
+  invite's code) or, for the fleet owner, the owner's storage key. Who speaks
+  for it is the sign-in rules' business (below): `Entry.signer` stays the
+  account, the record carries `by`.
 - The fleet owner's key claims a name without an invite (the first account), and
   counts as an admin even before it has one; its account is an admin.
 - Replays: every key has a strictly increasing sequence number. A refused entry
@@ -32,6 +34,78 @@
   show as someone (`null`, `guest`). Each is a well-formed name, tested.
 - Not built: removing an admin, clearing approved proposals (an approved key stays
   in `proposed`; approving again is `AlreadyAdmin`).
+
+## Signing in (core/src/signin.rs, hold.rs, guess.rs; 2026-12-04)
+
+- Ways in: at sign-up the account registers its root (the storage owner key:
+  the recovery key speaks with it) and its first way, a device, in one batch
+  with the claim. From then on only the root and listed ways speak for it
+  (`speaker_ok`): the invite's key, whose secret was in an email, speaks for
+  nobody. A way is a device, a security key, a passkey or a password; the
+  last three are key pairs made from what they give back (hmac-secret, PRF,
+  OPAQUE's export key), so each also joins the storage account as a member
+  and opens the files alone.
+- An added key (and a root other than the account's key) co-signs its step
+  (`proven`; `way_bytes`, `root_bytes`), and is never a key in use or waiting
+  in the names log (the owner, invited, asked for, an account): nobody lists
+  someone else's key or squats one (security review, 2026-12-04).
+- A removed way never comes back and is never refused for room: growth is
+  bounded on adding (`MAX_WAYS` listed, `MAX_KEYS` ever). A way does not
+  remove itself.
+- The reminder (accounts.md: one device and the recovery key at sign-up)
+  stays while fewer than two ways besides the recovery key and a password.
+- Holds (`hold.rs`): one name per invite, `HOLD_SECS` (30 minutes) from when
+  placed, never extended (holding the same name again keeps the old end),
+  dropped when the invite holds another name or claims. They live in the
+  Worker only, never in the log; claims check them (`may_claim`).
+- Password guesses (`guess.rs`): counted when a login starts (OPAQUE's answer
+  alone lets a client test a password); 5 free, then locked an hour, doubling
+  per guess up to a week; a finished login resets.
+
+## The users Worker (worker/, 2026-12-04)
+
+- Renamed from the names Worker: it answers at `users.commonty.org`
+  (`worker/wrangler.toml`), Durable Object `USERS` (class `Users`, one object
+  named "users"), bindings `FLEET_OWNER`, `ADMIN_KEYS` (fleet.json's
+  adminKeys), secret `OUTBOX_TOKEN`, optional service `MAIL_HOOK`.
+- Records: names-log entries and sign-in steps share one hash chain. Signed
+  bytes carry the record's account, who signed (`by`) and its sequence;
+  admin records carry an SSH signature (`ssh-keygen -Y sign -n
+  commonty-users`) by a fleet.json admin key, standing for the owner's key.
+  The owner's account is made that way, only while the log has no account.
+- `POST /v1/batch`: several records at once or none (sign-up, the owner's
+  bootstrap). Private fields never enter the log: `email` (an invite's
+  address, or a new account's at its claim), `code` (the invite's code, for
+  its email), `password` (an OPAQUE upload, with the password way it
+  belongs to). An existing account changes its address only on its own
+  (`POST /v1/email`, signed by a way, with its own counter), and the old
+  address is told.
+- `POST /v1/hold`, signed by the invite's key.
+- `PUT/GET/DELETE /v1/mailbox/<32 hex>`: a new device's join request and its
+  answer, written once, gone after 15 minutes or when it has joined; at most
+  1000 waiting, 16 KiB each.
+- `POST /v1/password/{register,login,finish}`: OPAQUE (opaque-ke 4:
+  Ristretto255, 3DH, Argon2id on the device). The server setup is made at the
+  first password request and stored with that request whatever its outcome.
+- Emails (the hook for the mail side): `invite-created` (to, code, index),
+  `device-added` (to, username, way: device / security key / passkey /
+  password, index) to the address on file before the batch, and
+  `address-changed` to the old address. Each is stored in the outbox
+  (`o:<n>`), handed to `MAIL_HOOK` when bound (acked one by one), else read
+  with `GET /v1/outbox` and `POST /v1/outbox/ack {upto}` with `Authorization:
+  Bearer <OUTBOX_TOKEN>`. Cost: the invite's code passes through the Worker
+  on its way to the mail side; a lying Worker could use it to claim a name
+  through that invite (it can refuse the real invitee anyway, and the claim
+  is in the log the admin checks).
+- Storage keys: `e:` records, `h:` holds, `g:` guesses, `p:` password files,
+  `m:` addresses, `n:` address counters, `j:` mailbox, `o:` outbox,
+  `s:opaque`, `s:events`. `handle` returns what to store; the object stores
+  it before answering and drops its memory if storing fails.
+- `local.rs`: the same logic behind plain HTTP on 127.0.0.1, for tests.
+- Clients (`client/`, crate `commonty-accounts`) fetch the log from where they
+  stopped and check it whole (`check_log`); the owner's key comes from
+  fleet.json (`usersOwner`, written by `commonty account create-owner`) or
+  the admin, never from the Worker; https only, but for this machine.
 
 ## Organisations (core/src/org.rs)
 
@@ -75,7 +149,7 @@
 - A shared organisation charges each counting member ceil(add / n); the caller
   leaves guests out. If one member is full nothing is charged.
 
-## Worker (worker/)
+## Worker (worker/, before sign-in; still true unless said above)
 
 - Requests: `POST /v1/{claim,rename,invite,request-invite,propose-admin,
   approve-admin,decline-request,heartbeat}` with JSON `{action, signer, seq, name|key,

@@ -1,8 +1,9 @@
 # Accounts
 
-Status: the rules and the names Worker are built (`core/accounts/`), not deployed;
-items 1, 2, 3, 7 and 8 below are proved, in the model and on the Rust. What is
-and is not yet is listed at the end.
+Status: the rules, the users Worker and signing in are built (`core/accounts/`,
+`app/`), not deployed; items 1, 2, 3, 7 and 8 below are proved, in the model
+and on the Rust, and so are the sign-in rules (holds, ways in, revokes,
+password guesses). What is and is not yet is listed at the end.
 
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.
@@ -27,7 +28,8 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 ## Names
 
-- One Cloudflare Worker keeps the list of names, as a Durable Object: it takes
+- One Cloudflare Worker, the users Worker at `users.commonty.org`, keeps the
+  list of names and each account's ways in, as a Durable Object: it takes
   one request at a time, so two people cannot claim one name.
 - Every claim is signed by the claimer's key and every invite by an admin, and
   the list is an append-only log the clients check. A Worker that lies can
@@ -44,13 +46,27 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 ## Signing in
 
+- The first account is the fleet owner's, made from the admin's machine with
+  the `commonty` command, signed by an admin key fleet.json trusts, and only
+  while no account exists. The owner's storage key becomes the account's, so
+  what the owner already stores stays theirs.
+- Every later account joins by an invite an admin signs, with a code the
+  invitee is emailed. Sign-up picks the username first: it is held for that
+  invite for 30 minutes (one name per invite; picking another drops the old
+  hold), never written into the log until sign-up completes, and nobody else
+  can take it meanwhile. Then the ways in.
+- At sign-up one device is enough: the recovery key, shown once and typed
+  back in part, counts as the second way in, and the account reminds its
+  owner until a second device or a security key is added.
+
 - Two ways in from the start, on different devices: each unlocks the account
   on its own, and the account warns while it is down to one. A way in is an
   approved device (the app on a computer or phone), a security key, or a
   passkey where the app can use one itself.
 - A new device is approved from one already in, with a QR code or a typed
-  code (as storage's device join), as Signal, WhatsApp and Apple do. It then
-  unlocks with its own login: Face ID, fingerprint, Windows Hello or PIN.
+  code (as storage's device join), as Signal, WhatsApp and Apple do: the new
+  device shows both, the device already in scans or types it and decides. It
+  then unlocks with its own login: Face ID, fingerprint, Windows Hello or PIN.
 - Passkeys only where the app runs them itself: Android (Google Password
   Manager and others) and Windows (Windows Hello, a phone). Security keys
   (YubiKey and similar) everywhere, talked to directly. A passkey or security
@@ -60,7 +76,7 @@ about them. Git (git.md) and storage (storage.md) build on it.
   passkey step ever runs in a web page.
 - A password, optionally, through OPAQUE: the password never leaves the
   device, and every guess goes through the Worker, which allows a few tries
-  and then locks. It must be at least 12 characters, pass a strength estimate
+  (five) and then locks (an hour, doubling with each try after, up to a week). It must be at least 12 characters, pass a strength estimate
   of 10^12 guesses (zxcvbn), and not be on a common or leaked password list
   shipped with the app.
 - A recovery key, saved by the person.
@@ -73,6 +89,9 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - Some actions ask again even while unlocked: revoking a device, deleting for
   good, changing passkeys, and sharing private data with someone new.
 - Keys are only unlocked by the Commonty app (app.md).
+- Email goes to a member's own outside address for two things only: an
+  invite, and a new way in added to the account (accounts' Worker hands each
+  to the mail side; email.md).
 
 ## Losing things
 
@@ -224,17 +243,49 @@ Nobody should be able to put an account, a box and a place together.
 Built:
 
 - The rules (`core/accounts/core`): usernames, reserved names, the names log,
-  invites, invite requests, admin proposals, renames and their limits.
+  invites, invite requests, admin proposals, renames and their limits; name
+  holds, ways in and their revokes, password guesses.
 - Organisation rules: roles, the family and work presets, key epochs,
   ownership passing on.
 - Storage limit arithmetic, spares included, and shared organisations.
-- The names Worker (`core/accounts/worker`), built for Cloudflare, not deployed.
-- Proofs of items 1, 2, 3, 7 and 8, in the model and on the Rust.
+- The users Worker (`core/accounts/worker`, `wrangler.toml` for
+  `users.commonty.org`), built for Cloudflare, not deployed: the log of names
+  and ways in, holds, the owner's account by admin key, the join mailbox,
+  OPAQUE passwords with the guess lock, and the outbox of invite and
+  new-way emails for the mail side (`core/accounts/NOTES.md`).
+- Clients check the whole log (`core/accounts/client`), and take the owner's
+  key only from fleet.json or the admin.
+- `commonty account create-owner`, `invite` and `list`.
+- Signing in, in the app: sign-up with an invite and a held name, the
+  recovery key shown once and confirmed, a new device approved with a QR or
+  typed code, security keys (CTAP2 hmac-secret over USB on Linux and Mac,
+  webauthn.dll on Windows) and passkeys (Windows, Android) that unlock with
+  the person verified, a password, the recovery key, the reminder, revoking
+  a device or way at the users Worker and the boxes, asked again for
+  revokes and changes to the ways in.
+- A test from end to end, headless: the command makes the owner's account
+  and an invite, a device signs up with a held name, a second joins by code
+  and is approved, others sign in with a security key, a password and the
+  recovery key, and a revoke cuts one off (`app/tauri/src/e2e.rs`).
+- Proofs of items 1, 2, 3, 7 and 8, and of the sign-in rules: a held name is
+  never taken by another while held and no hold outlives 30 minutes, a key
+  speaks for one account, a revoked way never speaks again, the invite's key
+  is silent after sign-up, a revoke always succeeds, every added key
+  co-signed, no guess while locked (`proofs/model/README.md`).
 
 Not yet:
 
-- Signing in: approved devices, passkeys, security keys, OPAQUE passwords.
-- Recovering an account, and replacing a lost device or passkey.
+- Scanning the QR code with a phone's camera: the code is shown as a QR code
+  and typed; the Android app is not built (app.md).
+- Security keys and passkeys on real hardware: compile-checked for Linux,
+  Windows and Android, tested with a stand-in key only; Mac compiles on
+  GitHub's runners only.
+- A new device signing in with a security key, a passkey, a password or the
+  recovery key learns its boxes from the storage Worker, which is not
+  deployed; approval by a device already in brings the boxes with it.
+- Asking again before deleting for good and before sharing with someone new:
+  with those features.
+- The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
 - Closing an account.
 - Organisations' MLS keys, and teams.
