@@ -3139,8 +3139,24 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
+            name = "commonty-mail-box";
+            packageId = "commonty-mail-box";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "proptest";
             packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -3221,6 +3237,12 @@ rec {
             packageId = "ssh-key";
             usesDefaultFeatures = false;
             features = [ "std" "ed25519" "p256" ];
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!("wasm32" == target."arch" or null));
           }
           {
             name = "wasm-bindgen";
