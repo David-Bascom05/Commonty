@@ -1,0 +1,445 @@
+// The users Worker, from a client: every answer about who holds a name or
+// speaks for an account comes from the whole log, fetched and checked here
+// (service::check_log: the chain, every signature, every rule), never from
+// the Worker's word. The log seen is kept, and each fetch must extend it.
+
+use crate::transport::{Http, Transport};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use commonty_accounts_core::log::{last_seq, Action, Entry, Key, HEARTBEAT_GAP};
+use commonty_accounts_core::signin::{self, Change, Step, Way, PASSWORD};
+use commonty_accounts_core::username::Name;
+use commonty_accounts_worker::password;
+use commonty_accounts_worker::service::{check_log, State, PAGE};
+use commonty_accounts_worker::wire::{
+    hold_bytes, request, root_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
+};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+// a key that signs: a device's (in its key store), a way's, the recovery
+// key's root, an invite's
+pub trait Speaker: Send + Sync {
+    fn public(&self) -> Key;
+    fn sign(&self, msg: &[u8]) -> [u8; 64];
+}
+
+impl Speaker for SigningKey {
+    fn public(&self) -> Key {
+        self.verifying_key().to_bytes()
+    }
+    fn sign(&self, msg: &[u8]) -> [u8; 64] {
+        Signer::sign(self, msg).to_bytes()
+    }
+}
+
+pub struct Users {
+    t: Box<dyn Transport>,
+    owner: Key,
+    admins: Vec<String>,
+    // the log as last checked
+    known: Mutex<Vec<Record>>,
+}
+
+fn answer(r: crate::transport::Answer) -> Result<Value, String> {
+    let text = String::from_utf8_lossy(&r.body).into_owned();
+    if r.status != 200 {
+        let why = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(String::from))
+            .unwrap_or(text);
+        return Err(format!("the users service refused ({}): {why}", r.status));
+    }
+    serde_json::from_str(&text).map_err(|_| "the users service answered something else".into())
+}
+
+pub fn hex32(s: &str) -> Result<Key, String> {
+    let mut k = [0u8; 32];
+    hex::decode_to_slice(s.trim(), &mut k).map_err(|_| format!("{s} is not a key"))?;
+    Ok(k)
+}
+
+impl Users {
+    // `owner`: the fleet owner's account key; `admins`: fleet.json's adminKeys
+    pub fn new(t: Box<dyn Transport>, owner: Key, admins: Vec<String>) -> Users {
+        Users {
+            t,
+            owner,
+            admins,
+            known: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn http(base: &str, owner: Key, admins: Vec<String>) -> Users {
+        Users::new(Box::new(Http::new(base)), owner, admins)
+    }
+
+    pub fn owner(&self) -> Key {
+        self.owner
+    }
+
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
+        answer(self.t.call(method, path, body)?)
+    }
+
+    // the Worker's own word on whose fleet it serves: checked, not trusted
+    pub fn info(&self) -> Result<Value, String> {
+        let v = self.call("GET", "/v1/info", b"")?;
+        if v["owner"].as_str() != Some(hex::encode(self.owner).as_str()) {
+            return Err("the users service serves another fleet".into());
+        }
+        Ok(v)
+    }
+
+    // The log, fetched from where the last fetch ended and checked whole.
+    pub fn state(&self) -> Result<State, String> {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = known.clone();
+        loop {
+            let v = self.call("GET", &format!("/v1/log?from={}&limit={PAGE}", all.len()), b"")?;
+            let page: Vec<Record> = serde_json::from_value(v["entries"].clone())
+                .map_err(|_| "the users service's log is not a log")?;
+            let count = v["count"].as_u64().unwrap_or(0);
+            if count < all.len() as u64 {
+                return Err("the users service's log got shorter: it is not to be trusted".into());
+            }
+            let got = page.len();
+            all.extend(page);
+            if got == 0 || all.len() as u64 >= count {
+                break;
+            }
+        }
+        let st = check_log(self.owner, &self.admins, &all).map_err(|f| {
+            format!("the users service's log does not check out: {}", f.message())
+        })?;
+        *known = all;
+        Ok(st)
+    }
+
+    pub fn records(&self) -> Vec<Record> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn signed(&self, act: &Act, by: &dyn Speaker) -> Signed {
+        let sig = by.sign(&signed_bytes(&self.owner, act, &by.public()));
+        request(act, &by.public(), &Sig::Ed(sig))
+    }
+
+    // what an admin's SSH key signs for the owner's key (`ssh-keygen -Y sign`)
+    pub fn admin_bytes(&self, act: &Act) -> Vec<u8> {
+        signed_bytes(&self.owner, act, &self.owner)
+    }
+
+    pub fn admin_signed(&self, act: &Act, armour: String) -> Signed {
+        request(act, &self.owner, &Sig::Ssh(armour))
+    }
+
+    pub fn proof(&self, account: &Key, w: &Way, key: &dyn Speaker) -> String {
+        hex::encode(key.sign(&way_bytes(&self.owner, account, w)))
+    }
+
+    pub fn root_proof(&self, account: &Key, root: &dyn Speaker) -> String {
+        hex::encode(root.sign(&root_bytes(&self.owner, account, &root.public())))
+    }
+
+    pub fn submit(&self, entries: Vec<Signed>, extra: Value) -> Result<Vec<Record>, String> {
+        let mut b = json!({ "entries": entries });
+        if let Value::Object(m) = extra {
+            for (k, v) in m {
+                b[k] = v;
+            }
+        }
+        let v = self.call("POST", "/v1/batch", b.to_string().as_bytes())?;
+        serde_json::from_value(v["entries"].clone()).map_err(|_| "an odd answer".into())
+    }
+
+    pub fn next_names_seq(st: &State, account: &Key) -> u64 {
+        last_seq(&st.names.counters, account) + 1
+    }
+
+    pub fn next_signin_seq(st: &State, account: &Key) -> u64 {
+        signin::find(&st.signin, account).map_or(1, |i| st.signin.accounts[i].last + 1)
+    }
+
+    fn names_act(signer: Key, seq: u64, action: Action) -> Act {
+        Act::Names(Entry {
+            signer,
+            seq,
+            action,
+            at: 0,
+        })
+    }
+
+    // the account a key speaks for: its root or a listed way
+    pub fn account_of_way(st: &State, key: &Key) -> Option<Key> {
+        st.signin
+            .accounts
+            .iter()
+            .find(|w| signin::speaks(w, key))
+            .map(|w| w.account)
+    }
+
+    // Hold a name for 30 minutes with the invite's key; when it ends
+    pub fn hold(&self, invite: &dyn Speaker, name: &str) -> Result<u64, String> {
+        let n = Name::new(name.as_bytes()).ok_or(
+            "a username is 2 to 39 lowercase letters, numbers and single hyphens, not a reserved word",
+        )?;
+        let sig = invite.sign(&hold_bytes(&self.owner, &invite.public(), n.bytes()));
+        let v = self.call(
+            "POST",
+            "/v1/hold",
+            json!({ "invite": hex::encode(invite.public()), "name": name,
+                    "signature": hex::encode(sig) })
+            .to_string()
+            .as_bytes(),
+        )?;
+        v["until"].as_u64().ok_or_else(|| "an odd answer".into())
+    }
+
+    // Sign-up: the held name claimed with the invite's key and the ways in
+    // registered, at once: the recovery key's root, this device. From then
+    // on the invite's key speaks for nobody.
+    pub fn sign_up(
+        &self,
+        invite: &dyn Speaker,
+        name: &str,
+        root: &dyn Speaker,
+        device: &dyn Speaker,
+        email: Option<&str>,
+    ) -> Result<Key, String> {
+        let n = Name::new(name.as_bytes()).ok_or("that username is not allowed")?;
+        let account = invite.public();
+        let st = self.state()?;
+        let claim = self.signed(
+            &Self::names_act(account, Self::next_names_seq(&st, &account), Action::Claim(n)),
+            invite,
+        );
+        let w = Way {
+            key: device.public(),
+            kind: signin::DEVICE,
+        };
+        let reg_act = Act::SignIn(Step {
+            account,
+            by: account,
+            seq: 1,
+            change: Change::Register(root.public(), w),
+            proven: true,
+        });
+        let mut reg = self.signed(&reg_act, invite);
+        reg.proof = Some(self.proof(&account, &w, device));
+        reg.root_proof = Some(self.root_proof(&account, root));
+        let extra = match email {
+            Some(e) => json!({ "email": e }),
+            None => json!({}),
+        };
+        self.submit(vec![claim, reg], extra)?;
+        Ok(account)
+    }
+
+    // a way in added by one already in, co-signed by the new way's own key
+    pub fn add_way(
+        &self,
+        account: &Key,
+        by: &dyn Speaker,
+        way: &dyn Speaker,
+        kind: u8,
+        password_upload: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let st = self.state()?;
+        let w = Way {
+            key: way.public(),
+            kind,
+        };
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(&st, account),
+            change: Change::Add(w),
+            proven: true,
+        });
+        let mut s = self.signed(&act, by);
+        s.proof = Some(self.proof(account, &w, way));
+        let extra = match password_upload {
+            Some(up) => json!({ "password": B64.encode(up) }),
+            None => json!({}),
+        };
+        self.submit(vec![s], extra).map(|_| ())
+    }
+
+    // the same with a co-signature made elsewhere (a new device's, through the mailbox)
+    pub fn add_way_proven(
+        &self,
+        account: &Key,
+        by: &dyn Speaker,
+        w: Way,
+        proof: String,
+    ) -> Result<(), String> {
+        let st = self.state()?;
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(&st, account),
+            change: Change::Add(w),
+            proven: true,
+        });
+        let mut s = self.signed(&act, by);
+        s.proof = Some(proof);
+        self.submit(vec![s], json!({})).map(|_| ())
+    }
+
+    // a way cut off: the Worker refuses it from this record on, for good
+    pub fn remove_way(&self, account: &Key, by: &dyn Speaker, key: &Key) -> Result<(), String> {
+        let st = self.state()?;
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(&st, account),
+            change: Change::Remove(*key),
+            proven: true,
+        });
+        self.submit(vec![self.signed(&act, by)], json!({}))
+            .map(|_| ())
+    }
+
+    // "signed in today", at most once a day (organisations count it as active)
+    pub fn heartbeat_if_due(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<bool, String> {
+        let st = self.state()?;
+        let Some(i) = commonty_accounts_core::log::account_of(&st.names.accounts, account) else {
+            return Ok(false);
+        };
+        if now < st.names.accounts[i].seen.saturating_add(HEARTBEAT_GAP) {
+            return Ok(false);
+        }
+        let act = Self::names_act(*account, Self::next_names_seq(&st, account), Action::Heartbeat);
+        self.submit(vec![self.signed(&act, by)], json!({}))?;
+        Ok(true)
+    }
+
+    // an admin's invite, through one of its account's ways
+    pub fn invite(
+        &self,
+        account: &Key,
+        by: &dyn Speaker,
+        invite: &Key,
+        email: Option<&str>,
+        code: Option<&str>,
+    ) -> Result<(), String> {
+        let st = self.state()?;
+        let act = Self::names_act(*account, Self::next_names_seq(&st, account), Action::Invite(*invite));
+        let mut extra = json!({});
+        if let Some(e) = email {
+            extra["email"] = json!(e);
+        }
+        if let Some(c) = code {
+            extra["code"] = json!(c);
+        }
+        self.submit(vec![self.signed(&act, by)], extra).map(|_| ())
+    }
+
+    // the account's outside address, changed on its own; the old one is told
+    pub fn change_email(&self, account: &Key, by: &dyn Speaker, seq: u64, email: &str) -> Result<(), String> {
+        let sig = by.sign(&commonty_accounts_worker::wire::email_bytes(
+            &self.owner,
+            account,
+            &by.public(),
+            seq,
+            email,
+        ));
+        self.call(
+            "POST",
+            "/v1/email",
+            json!({ "account": hex::encode(account), "email": email, "by": hex::encode(by.public()),
+                    "seq": seq, "signature": hex::encode(sig) })
+            .to_string()
+            .as_bytes(),
+        )
+        .map(|_| ())
+    }
+
+    pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String> {
+        let r = self.t.call("PUT", &format!("/v1/mailbox/{id}"), body)?;
+        answer(r).map(|_| ())
+    }
+
+    pub fn mailbox_get(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
+        let r = self.t.call("GET", &format!("/v1/mailbox/{id}"), b"")?;
+        if r.status == 404 {
+            return Ok(None);
+        }
+        if r.status != 200 {
+            return Err(format!("the mailbox: {}", r.status));
+        }
+        B64.decode(&r.body)
+            .map(Some)
+            .map_err(|_| "the mailbox answered something else".into())
+    }
+
+    pub fn mailbox_delete(&self, id: &str) -> Result<(), String> {
+        answer(self.t.call("DELETE", &format!("/v1/mailbox/{id}"), b"")?).map(|_| ())
+    }
+
+    // A password for the account: the OPAQUE upload and the password's way
+    // secret (from the export key). The caller adds the way with the upload.
+    pub fn password_register(
+        &self,
+        account: &Key,
+        pw: &str,
+    ) -> Result<(Vec<u8>, zeroize::Zeroizing<[u8; 32]>), String> {
+        let mut rng = rand_core::OsRng;
+        let start = password::client_register_start(&mut rng, pw.as_bytes())?;
+        let v = self.call(
+            "POST",
+            "/v1/password/register",
+            json!({ "account": hex::encode(account), "request": B64.encode(&start.message) })
+                .to_string()
+                .as_bytes(),
+        )?;
+        let resp = B64
+            .decode(v["response"].as_str().unwrap_or_default())
+            .map_err(|_| "an odd answer")?;
+        let (upload, export) =
+            password::client_register_finish(&mut rng, &start.state, pw.as_bytes(), &resp)?;
+        Ok((upload, crate::ways::way_secret(PASSWORD, &export)))
+    }
+
+    // One guess: the account and the password's way secret, or why not
+    // (wrong, or locked for a while after a few tries).
+    pub fn password_login(
+        &self,
+        name: &str,
+        pw: &str,
+    ) -> Result<(Key, zeroize::Zeroizing<[u8; 32]>), String> {
+        let mut rng = rand_core::OsRng;
+        let start = password::client_login_start(&mut rng, pw.as_bytes())?;
+        let v = self.call(
+            "POST",
+            "/v1/password/login",
+            json!({ "name": name, "request": B64.encode(&start.message) })
+                .to_string()
+                .as_bytes(),
+        )?;
+        let resp = B64
+            .decode(v["response"].as_str().unwrap_or_default())
+            .map_err(|_| "an odd answer")?;
+        let account = hex32(v["account"].as_str().unwrap_or_default())?;
+        let (fin, export) = password::client_login_finish(&mut rng, &start.state, pw.as_bytes(), &resp)
+            .map_err(|_| {
+                let left = v["left"].as_u64().unwrap_or(0);
+                format!("wrong password ({left} tries before it locks for a while)")
+            })?;
+        self.call(
+            "POST",
+            "/v1/password/finish",
+            json!({ "id": v["id"], "finalization": B64.encode(&fin) })
+                .to_string()
+                .as_bytes(),
+        )?;
+        // the account the Worker named must be the one the log gives the name to
+        let st = self.state()?;
+        if st.account_named(name) != Some(account) {
+            return Err("the users service named another account".into());
+        }
+        Ok((account, crate::ways::way_secret(PASSWORD, &export)))
+    }
+}
