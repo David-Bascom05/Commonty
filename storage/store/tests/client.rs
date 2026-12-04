@@ -409,6 +409,62 @@ fn random_access_reads_only_what_it_needs() {
     assert_eq!(&rest[..], &movie[63_000_000..]);
 }
 
+// a box is far: data pieces it holds are decoded from nearer pieces
+struct FarBox(u64);
+
+impl commonty_storage::client::Ranker for FarBox {
+    fn distance(&self, place: u64) -> u64 {
+        if place == self.0 {
+            1000
+        } else {
+            1
+        }
+    }
+}
+
+// Range reads come from the nearest pieces: a far data piece is rebuilt from
+// the same range of nearer pieces, and the far box is not asked at all.
+#[test]
+fn range_reads_take_the_nearest_pieces() {
+    let mut w = world(3);
+    let movie = data(24_000_000, 71);
+    w.c.put("movie.mkv", &movie).unwrap();
+    w.c.flush().unwrap();
+    let (_d, mut r) = fresh_reader(&mut w);
+    // the box holding data piece 0 of the first bundle is far
+    let st = r
+        .cat
+        .bundles
+        .values()
+        .find_map(|b| b.stripe.clone())
+        .unwrap();
+    let far = st.holders.iter().find(|h| h.piece == 0).unwrap().place;
+    r.ranker = Arc::new(FarBox(far));
+    let far_box = &w.boxes[(far - 100) as usize];
+    for b in &w.boxes {
+        b.reads.store(0, Ordering::SeqCst);
+    }
+    let mut f = r.reader("movie.mkv").unwrap();
+    for at in [0u64, 5_000_123, 11_999_000, 23_000_000] {
+        f.seek(SeekFrom::Start(at)).unwrap();
+        let mut buf = vec![0u8; 300_001];
+        let n = f.read(&mut buf).unwrap();
+        assert!(n > 0);
+        assert_eq!(&buf[..n], &movie[at as usize..at as usize + n]);
+    }
+    assert_eq!(
+        far_box.reads.load(Ordering::SeqCst),
+        0,
+        "the far box was read"
+    );
+    // all near: the data pieces alone, as before
+    r.ranker = Arc::new(commonty_storage::client::Flat);
+    let mut f = r.reader("movie.mkv").unwrap();
+    let mut all = Vec::new();
+    f.read_to_end(&mut all).unwrap();
+    assert_eq!(all, movie);
+}
+
 #[test]
 fn one_box_says_so_loudly() {
     let mut w = world(1);
@@ -471,6 +527,101 @@ fn history_thins_by_the_rules() {
     assert_eq!(big.len(), 90 + 30, "forgot {gone}");
     assert_eq!(w.c.history("small.txt").unwrap().len(), 180);
     assert!(w.c.get("big.bin").unwrap()[0] == 179);
+}
+
+// the places holding data pieces of each stored bundle
+fn data_places(c: &Client) -> Vec<Vec<u64>> {
+    c.cat
+        .bundles
+        .values()
+        .filter_map(|b| b.stripe.as_ref())
+        .map(|st| {
+            st.holders
+                .iter()
+                .filter(|h| h.piece < st.k as u64)
+                .map(|h| h.place)
+                .collect()
+        })
+        .collect()
+}
+
+// A large file keeps one data piece on a box in the owner's own home while
+// that box is no fuller than the others on average; a small file ignores
+// where the owner lives; a home box fuller than the rest takes none.
+#[test]
+fn large_files_keep_a_data_piece_at_home() {
+    let mut w = world(6);
+    // the home box is the largest, so it stays below the others' fill
+    for (i, b) in w.boxes.iter().enumerate() {
+        let cap = if i == 3 { 8 << 30 } else { 1 << 30 };
+        b.capacity.store(cap, Ordering::SeqCst);
+    }
+    w.c.set_own_home(Some("box3")).unwrap();
+    w.c.put("movie.mkv", &data(70 << 20, 7)).unwrap();
+    w.c.flush().unwrap();
+    let all = data_places(&w.c);
+    assert!(all.len() >= 4);
+    for d in &all {
+        assert!(d.contains(&103), "no data piece at home: {d:?}");
+    }
+    let s = w.c.status();
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+
+    let mut small = world(6);
+    small.c.set_own_home(Some("box3")).unwrap();
+    for i in 0..8 {
+        small.c.put(&format!("note{i}"), &data(100_000, i)).unwrap();
+    }
+    small.c.flush().unwrap();
+    // nothing moved for ownership: the same places as with no home named
+    let mut plain = world(6);
+    for i in 0..8 {
+        plain.c.put(&format!("note{i}"), &data(100_000, i)).unwrap();
+    }
+    plain.c.flush().unwrap();
+    let holders = |c: &Client| {
+        let mut v: Vec<Vec<u64>> = c
+            .cat
+            .bundles
+            .values()
+            .filter_map(|b| b.stripe.as_ref())
+            .map(|st| st.holders.iter().map(|h| h.place).collect())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(holders(&small.c), holders(&plain.c));
+
+    // the home box is fuller than the others on average: no local piece
+    let mut full = world(6);
+    full.boxes[3].capacity.store(128 << 20, Ordering::SeqCst);
+    full.boxes[3].put("filler", &vec![0u8; 100 << 20]).unwrap();
+    full.c.set_own_home(Some("box3")).unwrap();
+    full.c.put("movie.mkv", &data(70 << 20, 7)).unwrap();
+    full.c.flush().unwrap();
+    for d in data_places(&full.c) {
+        assert!(!d.contains(&103), "a full home box took a piece: {d:?}");
+    }
+}
+
+// A large file that rarely changes is kept whole: the default thins only
+// large files saved at least once a week over the last 13 weeks.
+#[test]
+fn large_files_that_rarely_change_keep_every_version() {
+    let mut w = world(3);
+    let day = 86_400;
+    let t0 = 10_000 * day;
+    let base = data(9_000_000, 81);
+    // once a fortnight for a year: 26 versions, under one a week
+    for i in 0..26u64 {
+        w.c.clock = Some(t0 + i * 14 * day);
+        let mut v = base.clone();
+        v[0] = i as u8;
+        w.c.put("movie.mkv", &v).unwrap();
+    }
+    w.c.clock = Some(t0 + 26 * 14 * day);
+    assert_eq!(w.c.thin_history().unwrap(), 0);
+    assert_eq!(w.c.history("movie.mkv").unwrap().len(), 26);
 }
 
 #[test]

@@ -34,7 +34,8 @@ OS (os.md): each box gives it room on its ZFS data pool.
 
 - A file is cut into chunks named by a fingerprint keyed to its owner.
   Identical chunks are stored once; a box learns nothing from the names.
-- Small files and git repositories are packed into larger bundles first.
+- Small files are packed into larger bundles first. Packing a git
+  repository's objects together, apart from other files, is later.
 - Each chunk is compressed before it is encrypted, with zstd, and kept as it
   is where that does not shrink it (photos, video and music mostly). Each chunk
   records its codec in one byte, so codecs can be added later; only lossless,
@@ -99,14 +100,16 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - Configurable per folder.
 - The default keeps everything forever, and thins large files that change
   often: every version for 30 days, then one a day for a year, then one a
-  month. Deleted files are kept the same way.
+  month. Large is 8 MB or more; often is at least once a week over the last
+  13 weeks. Deleted files are kept the same way.
 - Deleting something for good is possible, and needs a deliberate
   confirmation, so a bad sync or ransomware cannot do it quietly. It is
   recorded as a deletion that syncs like everything else, so another device
   cannot bring the file back.
 - Cleaning up chunks no version uses has a write barrier: an upload pins a
   chunk before it relies on one already stored.
-- An alert says when history takes a lot of room.
+- An alert says when history takes a lot of room: 1 GB or more, and half of
+  everything the owner stores or more.
 
 ## Placement
 
@@ -137,8 +140,10 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - Reads come from the nearest pieces.
 - Large files (over about 64 MB) put one data piece on a box in the owner's
   own home, for speed, when that box has room: not if it is fuller than the
-  fleet's average or past its fill limit. Small files ignore ownership. The
-  rules above always come first; this only picks which piece is local.
+  fleet's average or past its fill limit (90%). Small files ignore ownership.
+  The rules above always come first; this only picks which piece is local,
+  and a change is kept only when the stripe is spread no less. The owner
+  names their home on the device, by one of its boxes.
 - A box holds anyone's encrypted pieces and is not set up with an owner. Each
   owner's pieces and records are kept apart, and checked against that owner's
   own account. Until accounts' upload tokens, each box serves a list of
@@ -146,11 +151,20 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - With fewer places than pieces, pieces share regions, homes or boxes, never a
   disk, and an alert says what is missing until there are enough. On one box,
   the ratio only protects against a disk failing.
+- Each box's alerts (missing pieces, files below their ratio, history's room)
+  come as numbers its box report reads, from its own repair rounds and from a
+  record each owner's device signs at every sync; nothing names an owner or a
+  file.
 
 ## Repair
 
-- Each piece carries a list of where its siblings are, signed with a key
-  derived from the owner's. Each box checks the siblings of the pieces it holds.
+- Each piece's stripe record carries a list of where its siblings are. What
+  the owner's device signs is what cannot change: the bundle, ratio, sizes
+  and every piece's fingerprint and Merkle root. The list of holders changes
+  as boxes rebuild pieces, which they do without any key, so it is a hint,
+  never proof: a box checks a sibling by reading its piece against the signed
+  fingerprint, and readers join the lists of every valid record. Each box
+  checks the siblings of the pieces it holds.
   A fixed rule picks one surviving holder to rebuild a missing piece, and the
   rebuilt piece is only kept under a lease for that piece, so two boxes that see
   different silences never both rebuild it.
@@ -180,7 +194,12 @@ OS (os.md): each box gives it room on its ZFS data pool.
 
 ## Speed
 
-Each of these is a test the code must pass:
+Each of these is a test the code must pass. Those one machine can measure
+run in the `storage-speed` check, those over a network in the
+`storage-speed-net` VM test; each is checked against a yardstick measured in
+the same run (plain TCP, the cipher alone, a plain read), so a slower machine
+does not fail them and slower code does. Reading from boxes elsewhere is
+measured through the relay, not checked. Numbers: storage/BENCHMARKS.md.
 
 | Measure | Target |
 | --- | --- |
@@ -234,7 +253,8 @@ Only the owner reads, and nothing is faked:
 Not proofs, and as important:
 
 - Deterministic simulation: thousands of boxes, failures, slow links and
-  crashes in one program, each failure replayable exactly.
+  crashes in one program, each failure replayable exactly. Every check runs
+  three fleets of 1,000 to 5,000 boxes.
 - Crashing a box at every point of a write, and checking nothing is corrupted.
 - The speed targets, on every change.
 
@@ -250,37 +270,47 @@ Not proofs, and as important:
 - Sharing with other people.
 - How much a friend's box stores for others, against what it is given.
 - Moving data from the old system.
+- Packing git repositories' objects together. Bundles have no kind today
+  (the catalog would need one, and a second open bundle), and a repository
+  saved at once already lands in bundles of its own; it is worth it once a
+  git service keeps repositories here.
 
 ## Built and not yet
 
 Built (`storage/NOTES.md` has where it differs from this page):
 
 - Chunks, zstd, Padmé padding, encryption on the device, k+m pieces.
-- Placement by region, home, box and disk; the ratio below the target.
+- Placement by region, home, box and disk; the ratio below the target; the
+  local data piece of large files in the owner's home.
 - Device keys, generations, approving a device by code, revoke, the
   recovery key, the account chain on the boxes.
-- History, thinned by age; deleting for good; deletions that sync.
+- History, thinned by age and by how often a file changes; deleting for
+  good; deletions that sync.
 - Sync with conflicts kept, offline first; saving while locked.
 - Cleanup with the write barrier, and repacking.
 - Repair with leases, the owner's signed keep records, a repair budget.
+- Range reads from the nearest pieces, decoded from parity when nearer.
 - The relay, signed requests between boxes, and the storage Worker's spot
   checks, leases and where boxes are.
 - Several owners per box, from a list in its secrets.
-- The history warning in the device's status.
+- The history warning in the device's status; box alerts as JSON
+  (`commonty-storage-box status --json`) for the box report.
+- The speed targets as checks on every change (`storage-speed`,
+  `storage-speed-net`).
 - The proofs of 1-12 in the model, and of the core's code; crash tests at
-  every write step; seeded simulation.
+  every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
+  every check.
 
 Not yet:
 
-- The speed targets as tests on every change: in progress.
-- Storage alerts in the box reports: in progress.
-- The local piece of large files: in progress.
-- Thinning by how often a file changes: in progress.
-- Range reads from the nearest pieces: in progress.
-- Simulation of 1,000 boxes and more: in progress.
 - Running on real boxes; the storage Worker is not deployed.
+- A device set up from its recovery key cannot join through the relay
+  alone (storage/NOTES.md).
 - Upload tokens in place of each box's owner list (accounts.md).
 - Expiry of a lost device: it is retired by hand.
+- Holder lists are not signed per box: a lying box can cost availability,
+  not data, until the owner's next keep record.
 - Device keys in secure hardware for the storage command: the app's are
   (app.md), the command's are in a file.
-- Sharing, a friend's box, moving the old system's data: later.
+- Packing git objects; sharing, a friend's box, moving the old system's
+  data: later.

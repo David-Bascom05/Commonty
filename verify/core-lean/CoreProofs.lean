@@ -32,3 +32,6 @@ import CoreProofs.GroupSizes
 import CoreProofs.GiveWay
 import CoreProofs.Account
 import CoreProofs.Pad
+import CoreProofs.Rate
+import CoreProofs.Local
+import CoreProofs.Inbox

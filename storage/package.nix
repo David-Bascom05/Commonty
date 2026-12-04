@@ -3,6 +3,8 @@
   pkgs,
   # the check runs every test of every crate; the package alone skips them
   runTests ? false,
+  # the speed checks alone (store/tests/speed.rs), one at a time
+  speedTests ? false,
 }:
 let
   rust = import ../nix/rust.nix { inherit pkgs lib; };
@@ -20,7 +22,18 @@ let
   members = crates.workspaceMembers;
   net = members.commonty-storage-net;
 in
-if runTests then
+if speedTests then
+  (members.commonty-storage.build.override {
+    runTests = true;
+    testPreRun = "set -o pipefail";
+    testCrateFlags = [
+      "--ignored"
+      "--test-threads=1"
+      "--nocapture"
+      "speed_"
+    ];
+  }).test
+else if runTests then
   pkgs.linkFarm "commonty-storage-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;

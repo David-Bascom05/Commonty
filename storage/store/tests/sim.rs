@@ -96,16 +96,26 @@ struct World {
     aborted: u64,
     removed: u64,
     failures: u64,
+    // thousands of boxes: bitmap counts, healthy stripes not planned
+    fast: bool,
+    steps: u64,
 }
+
+const CHECK_EVERY: u64 = 50;
 
 impl World {
     fn new(seed: u64) -> World {
         let mut rng = Rng(seed);
         let count = 24 + rng.below(24);
+        World::build(rng, count, 120, 4, 4)
+    }
+
+    // `count` boxes in `regions` regions of `homes` homes each, `stripes` stripes
+    fn build(mut rng: Rng, count: u64, stripes: usize, regions: u64, homes: u64) -> World {
         let places: Vec<Place> = (0..count)
             .map(|i| {
-                let region = rng.below(4);
-                let home = region * 100 + rng.below(4);
+                let region = rng.below(regions);
+                let home = region * 100_000 + rng.below(homes);
                 // some boxes have two disks
                 let box_id = if i > 0 && rng.chance(200) { i - 1 } else { i };
                 Place {
@@ -118,8 +128,9 @@ impl World {
                 }
             })
             .collect();
+        let count_stripes = stripes;
         let mut stripes = Vec::new();
-        for _ in 0..120 {
+        for _ in 0..count_stripes {
             let k = 1 + rng.below(4);
             let m = 1 + rng.below(3);
             let chosen = choose(&places, &[], k + m, 1).unwrap();
@@ -145,6 +156,8 @@ impl World {
             aborted: 0,
             removed: 0,
             failures: 0,
+            fast: false,
+            steps: 0,
         }
     }
 
@@ -159,9 +172,42 @@ impl World {
         s.k + s.m - surviving(&s.holders, s.k + s.m, &down)
     }
 
+    // the same as missing_with, counted with a bitmap: for thousands of boxes
+    fn missing_fast(&self, s: &Stripe, extra_down: u64) -> u64 {
+        let mut held = 0u64;
+        for h in &s.holders {
+            if h.piece < s.k + s.m && h.place != extra_down && self.up(h.place) {
+                held |= 1 << h.piece;
+            }
+        }
+        s.k + s.m - held.count_ones() as u64
+    }
+
     // only failures the ratios allow: no stripe ever misses more than m pieces
     fn may_fail(&self, p: u64) -> bool {
+        if self.fast {
+            return self.up(p) && self.stripes.iter().all(|s| self.missing_fast(s, p) <= s.m);
+        }
         self.up(p) && self.stripes.iter().all(|s| self.missing_with(s, p) <= s.m)
+    }
+
+    // every holder up, each piece once on a place of its own: planning it
+    // gives nothing to do (checked in the large run every CHECK_EVERY steps)
+    fn healthy(&self, si: usize) -> bool {
+        let s = &self.stripes[si];
+        let n = s.k + s.m;
+        let mut pieces = 0u64;
+        let mut places: Vec<u64> = Vec::with_capacity(s.holders.len());
+        for h in &s.holders {
+            if !self.up(h.place) || h.piece >= n || places.contains(&h.place) {
+                return false;
+            }
+            places.push(h.place);
+            pieces |= 1 << h.piece;
+        }
+        s.holders.len() as u64 == n
+            && pieces.count_ones() as u64 == n
+            && !self.flights.iter().any(|f| f.stripe == si)
     }
 
     fn reports(&self, s: &Stripe) -> Vec<Report> {
@@ -231,8 +277,16 @@ impl World {
             }
         }
         self.flights = still;
-        // every stripe planned by the core, as its boxes would
+        // every stripe planned by the core, as its boxes would; the large run
+        // skips healthy stripes, and checks now and then that it may
+        self.steps += 1;
+        let audit = self.fast && self.steps % CHECK_EVERY == 0;
+        let in_flight: BTreeSet<usize> = self.flights.iter().map(|f| f.stripe).collect();
         for si in 0..self.stripes.len() {
+            let skip = self.fast && !in_flight.contains(&si) && self.healthy(si);
+            if skip && !audit {
+                continue;
+            }
             let reports = self.reports(&self.stripes[si]);
             let (k, m) = (self.stripes[si].k, self.stripes[si].m);
             let reserved: Vec<u64> = self
@@ -242,6 +296,13 @@ impl World {
                 .map(|f| f.target)
                 .collect();
             let p = plan(k, m, &reports, &self.places, 1, &reserved).unwrap();
+            if skip {
+                assert!(
+                    p.tasks.is_empty() && p.remove.is_empty(),
+                    "a healthy stripe had work"
+                );
+                continue;
+            }
             let mut starts = Vec::new();
             for t in &p.tasks {
                 // one claim per piece: a rebuild already under way is not started twice
@@ -275,6 +336,16 @@ impl World {
     }
 
     fn check_nothing_lost(&self, seed: u64, step: u64) {
+        if self.fast {
+            for (i, s) in self.stripes.iter().enumerate() {
+                let alive = s.k + s.m - self.missing_fast(s, u64::MAX);
+                assert!(
+                    alive >= s.k,
+                    "seed {seed} step {step}: stripe {i} has {alive} live pieces"
+                );
+            }
+            return;
+        }
         let down: Vec<u64> = (0..self.places.len() as u64)
             .filter(|&p| !self.up(p))
             .collect();
@@ -292,17 +363,16 @@ impl World {
     // never two different pieces of one stripe on one disk
     fn check_one_piece_per_disk(&self, seed: u64, step: u64) {
         for (i, s) in self.stripes.iter().enumerate() {
-            for p in 0..self.places.len() as u64 {
-                let pieces: BTreeSet<u64> = s
-                    .holders
-                    .iter()
-                    .filter(|h| h.place == p)
-                    .map(|h| h.piece)
-                    .collect();
-                assert!(
-                    pieces.len() <= 1,
-                    "seed {seed} step {step}: stripe {i} has pieces {pieces:?} on disk {p}"
-                );
+            for a in &s.holders {
+                for b in &s.holders {
+                    assert!(
+                        a.place != b.place || a.piece == b.piece,
+                        "seed {seed} step {step}: stripe {i} has pieces {} and {} on disk {}",
+                        a.piece,
+                        b.piece,
+                        a.place
+                    );
+                }
             }
         }
     }
@@ -319,12 +389,15 @@ impl World {
     }
 }
 
-#[test]
-fn simulated_fleet_never_loses_a_stripe_and_repair_converges() {
+fn run_fleet(
+    seeds: Vec<u64>,
+    steps: u64,
+    make: &dyn Fn(u64) -> World,
+) -> (u64, u64, u64, u64, u64) {
     let mut totals = (0u64, 0u64, 0u64, 0u64, 0u64);
-    for seed in seeds(0..12) {
-        let mut w = World::new(seed);
-        for step in 0..1500 {
+    for seed in seeds {
+        let mut w = make(seed);
+        for step in 0..steps {
             w.step(false);
             w.check_nothing_lost(seed, step);
             w.check_one_piece_per_disk(seed, step);
@@ -332,7 +405,7 @@ fn simulated_fleet_never_loses_a_stripe_and_repair_converges() {
         let mut settle = 0;
         while !w.converged() {
             w.step(true);
-            w.check_nothing_lost(seed, 1500 + settle);
+            w.check_nothing_lost(seed, steps + settle);
             settle += 1;
             assert!(settle < 100, "seed {seed}: repair did not converge");
         }
@@ -340,8 +413,14 @@ fn simulated_fleet_never_loses_a_stripe_and_repair_converges() {
         totals.1 += w.rebuilt;
         totals.2 += w.aborted;
         totals.3 += w.removed;
-        totals.4 += 1500 + settle;
+        totals.4 += steps + settle;
     }
+    totals
+}
+
+#[test]
+fn simulated_fleet_never_loses_a_stripe_and_repair_converges() {
+    let totals = run_fleet(seeds(0..12), 1500, &World::new);
     eprintln!(
         "simulated {} steps: {} failures, {} pieces rebuilt, {} transfers cut off, {} stale copies removed",
         totals.4, totals.0, totals.1, totals.2, totals.3
@@ -349,6 +428,46 @@ fn simulated_fleet_never_loses_a_stripe_and_repair_converges() {
     assert!(
         totals.0 > 100 && totals.1 > 100,
         "the simulation did not exercise repair"
+    );
+}
+
+// a fleet of one to five thousand boxes in 8 regions, 4000 stripes
+fn large_world(seed: u64) -> World {
+    let mut rng = Rng(seed ^ 0x5eed_1000);
+    let count = 1000 + rng.below(4000);
+    let mut w = World::build(rng, count, 4000, 8, count / 16);
+    w.fast = true;
+    w
+}
+
+// Thousands of boxes (docs/design/storage.md, What is proved: "Deterministic
+// simulation: thousands of boxes"): three seeded fleets in every check; more
+// with the ignored test below and SIM_LARGE_SEEDS=<n> (SIM_SEED=<n> replays one).
+#[test]
+fn simulated_thousand_box_fleet_never_loses_a_stripe() {
+    let start = std::time::Instant::now();
+    let totals = run_fleet(seeds(0..3), 1500, &large_world);
+    eprintln!(
+        "thousands of boxes: {} steps, {} failures, {} pieces rebuilt, {} transfers cut off, {} stale copies removed, {:?}",
+        totals.4, totals.0, totals.1, totals.2, totals.3, start.elapsed()
+    );
+    assert!(
+        totals.0 > 100 && totals.1 > 100,
+        "the simulation did not exercise repair"
+    );
+}
+
+#[test]
+#[ignore]
+fn simulated_thousand_box_fleets_many_seeds() {
+    let n = std::env::var("SIM_LARGE_SEEDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10);
+    let totals = run_fleet(seeds(0..n), 1500, &large_world);
+    eprintln!(
+        "{n} fleets of a thousand boxes: {} steps, {} failures, {} rebuilt",
+        totals.4, totals.0, totals.1
     );
 }
 

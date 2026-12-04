@@ -61,3 +61,37 @@ Notes on the numbers:
   measured here: there is no network layer yet (the relay is later work). The
   range-read path fetches only the blocks of the data pieces it needs (a 100 KB
   read from a 64 MB file fetched under 5 MB in `random_access_reads_only_what_it_needs`).
+
+## The targets as checks (2026-12-03)
+
+`nix build .#checks.x86_64-linux.storage-speed` runs `store/tests/speed.rs`
+alone, one test at a time (the tests are ignored in the ordinary run). Each
+is held against a yardstick measured in the same run, at half the ratio the
+laptop showed, so a slower or busier machine passes and code twice as slow
+fails. Each figure is the best of 3-5 runs, taken in three sittings.
+
+| Measure | Yardstick | Laptop ratio | Fails below | Measured (cargo, load ~14) | Measured (Nix build, other builds running) |
+| --- | --- | --- | --- | --- | --- |
+| Encrypting and splitting, 256 MB random | the cipher alone over the same bytes, every thread (13-15 GB/s) | 0.10 | 0.05 of it | 1280-1461 MB/s | 791-820 MB/s (1 GB/s not met in that sitting) |
+| A file on the device | a plain read of its cache files (16-22 GB/s) | 0.24 | 0.12 of it | 4862-5198 MB/s | 4050-4260 MB/s |
+| Listing 10,000 files | 100 ms | | 100 ms | 0.80-0.84 ms (open + list 8-9 ms) | 0.63-0.71 ms (7.4-8.0 ms) |
+| A movie starting, boxes on this disk | 1 s | | 1 s | worst of 3: 2.75 ms | 1.61 ms |
+
+Over a network, `nix build .#checks.x86_64-linux.storage-speed-net` (the
+machines of the `storage-boxes` test: four boxes in two homes, a laptop, the
+Worker as relay; `tests/storage/speed-net.py`). The VMs' network is a QEMU
+virtual LAN, much slower than gigabit, so reads are held against plain TCP
+from the same box, measured first; each measure three times:
+
+| Measure | Check | 2026-12-03 (three runs; the last passed whole) |
+| --- | --- | --- |
+| Plain TCP from a box in the house (yardstick) | | 22.9-24.6 MB/s |
+| Reading from boxes in the house (256 MB, 2 boxes, a new device) | >= min(0.4 x TCP, 55 MB/s) | 17.2-20.1 MB/s (0.73-0.84 of TCP) |
+| A movie starting, house (first 64 KB from the middle, command start to end) | < 1 s | 0.097-0.136 s |
+| A movie starting through the relay (boxes in the other home only) | < 1 s | 0.099-0.380 s |
+| Reading through the relay (64 MB) | not checked | 7.5-12.0 MB/s |
+| A device back after a week away (700 changes of another device; files aside) | < 10 s | 1.08-2.02 s |
+
+Gigabit ("about 110 MB/s") cannot be shown in these VMs; the check says
+reads take most of what the link gives. Reading from boxes elsewhere ("what
+their upload allows") needs real links and is measured, not checked.

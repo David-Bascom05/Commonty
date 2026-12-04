@@ -28,7 +28,13 @@ fn legacy(dir: &Path, files: &[(&str, &[u8])]) -> Keys {
     }
     c.save().unwrap();
     drop(c);
-    for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+    for f in [
+        "recovery-pending",
+        "account",
+        "ring",
+        "device-key",
+        "inbox-key",
+    ] {
         let _ = fs::remove_file(dir.join(f));
     }
     fs::write(dir.join("key"), keys.master()).unwrap();
@@ -64,7 +70,10 @@ fn an_old_device_adds_its_held_key_and_stops_reading_the_master_key() {
     c.sync().unwrap();
     drop(c);
     no_secret_files(&dir);
-    assert!(dir.join("key").exists(), "the app never deletes it; the owner does");
+    assert!(
+        dir.join("key").exists(),
+        "the app never deletes it; the owner does"
+    );
 
     // the file is not read any more: another owner's key there changes nothing
     fs::write(dir.join("key"), Keys::generate().unwrap().master()).unwrap();
@@ -93,11 +102,17 @@ fn a_recovery_pending_file_is_taken_the_same_way() {
     assert!(c.account().member(&device.public()).is_some());
     assert_eq!(c.get("a").unwrap(), b"1");
     // left for the owner to remove, never written again
-    let before = fs::metadata(dir.join("recovery-pending")).unwrap().modified().unwrap();
+    let before = fs::metadata(dir.join("recovery-pending"))
+        .unwrap()
+        .modified()
+        .unwrap();
     drop(c);
     Client::open_with(&dir, device).unwrap();
     assert_eq!(
-        fs::metadata(dir.join("recovery-pending")).unwrap().modified().unwrap(),
+        fs::metadata(dir.join("recovery-pending"))
+            .unwrap()
+            .modified()
+            .unwrap(),
         before
     );
 }
@@ -191,7 +206,11 @@ fn no_names_on_disk(dir: &Path, names: &[&[u8]]) {
     all_bytes(dir, &mut files);
     for (f, b) in files {
         for n in names {
-            assert!(!b.windows(n.len()).any(|w| w == *n), "{} in {f}", String::from_utf8_lossy(n));
+            assert!(
+                !b.windows(n.len()).any(|w| w == *n),
+                "{} in {f}",
+                String::from_utf8_lossy(n)
+            );
         }
     }
 }
@@ -216,7 +235,10 @@ fn the_catalog_is_sealed_at_rest_and_a_plain_one_is_sealed_at_first_open() {
     c.sync().unwrap();
     c.put("letters/more-plans.txt", b"words 2").unwrap();
     drop(c);
-    no_names_on_disk(&dir, &[b"tax-return", b"secret-plans", b"more-plans", b"letters"]);
+    no_names_on_disk(
+        &dir,
+        &[b"tax-return", b"secret-plans", b"more-plans", b"letters"],
+    );
 
     // it all opens again with the device key, and with no other
     let mut c = Client::open_with(&dir, device).unwrap();

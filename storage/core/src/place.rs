@@ -332,3 +332,166 @@ pub fn roomy_disks(places: &[Place], size: u64) -> u64 {
     }
     ids.len() as u64
 }
+
+// Large files put one data piece on a box in the owner's own home, for speed
+// (docs/design/storage.md, Placement). Smaller files ignore ownership.
+pub const LOCAL_FILE: u64 = 64 * 1024 * 1024;
+// a box this full takes no local piece
+pub const FILL_LIMIT_PERCENT: u64 = 90;
+
+// A box in the owner's home has room for the local piece: it is not past its
+// fill limit and not fuller than the fleet on average (used/total against
+// fleet_used/fleet_total, compared exactly). A box of unknown size has none.
+pub fn may_take_local(used: u64, total: u64, fleet_used: u64, fleet_total: u64) -> bool {
+    if total == 0 {
+        return false;
+    }
+    let u = used as u128;
+    let t = total as u128;
+    if u * 100 > t * (FILL_LIMIT_PERCENT as u128) {
+        return false;
+    }
+    u * (fleet_total as u128) <= (fleet_used as u128) * t
+}
+
+// `a` spreads a stripe at least as far as `b`: the same pieces, and at every
+// level at least as many groups and at least as many that can be lost
+pub fn no_worse(a: &Spread, b: &Spread) -> bool {
+    a.pieces == b.pieces
+        && a.regions >= b.regions
+        && a.homes >= b.homes
+        && a.boxes >= b.boxes
+        && a.disks >= b.disks
+        && a.region_failures >= b.region_failures
+        && a.home_failures >= b.home_failures
+        && a.box_failures >= b.box_failures
+        && a.disk_failures >= b.disk_failures
+}
+
+fn copy_ids(xs: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < xs.len() {
+        out.push(xs[i]);
+        i += 1;
+    }
+    out
+}
+
+// a data piece (index below k) is already on a local place
+fn local_data(chosen: &[u64], k: u64, local: &[u64]) -> bool {
+    let mut i = 0;
+    while i < chosen.len() && (i as u64) < k {
+        if contains_u64(local, chosen[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// the first spare piece (index k or more) on a local place
+fn local_parity(chosen: &[u64], k: u64, local: &[u64]) -> Option<usize> {
+    let mut i = 0;
+    while i < chosen.len() {
+        if (i as u64) >= k && contains_u64(local, chosen[i]) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+// a local place the stripe does not use yet, up and with room for a piece
+fn fits_local(p: &Place, existing: &[u64], chosen: &[u64], size: u64, local: &[u64]) -> bool {
+    p.up && has_room(p.free, 0, size)
+        && contains_u64(local, p.id)
+        && !contains_u64(chosen, p.id)
+        && !contains_u64(existing, p.id)
+}
+
+// `id` in place of one piece, the first whose spread is no worse; in place
+// of a spare piece, it then trades places with data piece 0
+fn try_slots(
+    places: &[Place],
+    chosen: &[u64],
+    k: u64,
+    m: u64,
+    id: u64,
+    base: &Spread,
+) -> Option<Vec<u64>> {
+    let mut i = 0;
+    while i < chosen.len() {
+        let mut c = copy_ids(chosen);
+        c[i] = id;
+        if (i as u64) >= k {
+            c.swap(0, i);
+        }
+        let s = spread(places, &c, m);
+        if no_worse(&s, base) {
+            return Some(c);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn try_places(
+    places: &[Place],
+    existing: &[u64],
+    chosen: &[u64],
+    k: u64,
+    m: u64,
+    size: u64,
+    local: &[u64],
+    base: &Spread,
+) -> Option<Vec<u64>> {
+    let mut j = 0;
+    while j < places.len() {
+        if fits_local(&places[j], existing, chosen, size, local) {
+            match try_slots(places, chosen, k, m, places[j].id, base) {
+                Some(c) => return Some(c),
+                None => {}
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+// Which of the chosen places take the data pieces, for a large file: one on a
+// `local` place (in the owner's home, with room) when that spreads the stripe
+// no worse. `chosen` is what `choose` gave, piece i on chosen[i]; a local
+// spare piece trades places with data piece 0, or else a local place the
+// stripe does not use takes one piece's place (a spare's, then moved to 0). The spread rules come
+// first: every change is checked against them, and kept only if no level
+// loses a group or a loss it survives.
+pub fn local_first(
+    places: &[Place],
+    existing: &[u64],
+    chosen: &[u64],
+    k: u64,
+    m: u64,
+    size: u64,
+    local: &[u64],
+) -> Vec<u64> {
+    if k == 0 || local_data(chosen, k, local) {
+        return copy_ids(chosen);
+    }
+    let base = spread(places, chosen, m);
+    match local_parity(chosen, k, local) {
+        Some(j) => {
+            let mut c = copy_ids(chosen);
+            c.swap(0, j);
+            let s = spread(places, &c, m);
+            if no_worse(&s, &base) {
+                return c;
+            }
+        }
+        None => {}
+    }
+    match try_places(places, existing, chosen, k, m, size, local, &base) {
+        Some(c) => c,
+        None => copy_ids(chosen),
+    }
+}

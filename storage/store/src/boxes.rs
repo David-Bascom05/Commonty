@@ -18,6 +18,10 @@ pub trait PieceStore: Send + Sync {
     // names under a directory prefix such as "stripes/"
     fn list(&self, prefix: &str) -> io::Result<Vec<String>>;
     fn free(&self) -> io::Result<u64>;
+    // free and total bytes; a total of 0 is a box that does not say
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
 }
 
 fn check_name(name: &str) -> io::Result<()> {
@@ -171,6 +175,21 @@ impl DirStore {
         })
     }
 
+    // a box another process serves, only to read: its temp files stay
+    pub fn reading(root: &Path) -> io::Result<DirStore> {
+        if !root.join(MARKER).is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "not a box (no marker)",
+            ));
+        }
+        Ok(DirStore {
+            root: root.to_path_buf(),
+            faults: None,
+            offline: AtomicBool::new(false),
+        })
+    }
+
     pub fn with_faults(mut self, faults: Arc<Faults>) -> DirStore {
         self.faults = Some(faults);
         self
@@ -238,6 +257,14 @@ impl PieceStore for DirStore {
         self.up()?;
         let s = rustix::fs::statvfs(&self.root).map_err(io::Error::from)?;
         Ok(s.f_bavail.saturating_mul(s.f_frsize))
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.up()?;
+        let s = rustix::fs::statvfs(&self.root).map_err(io::Error::from)?;
+        Ok((
+            s.f_bavail.saturating_mul(s.f_frsize),
+            s.f_blocks.saturating_mul(s.f_frsize),
+        ))
     }
 }
 
@@ -384,6 +411,10 @@ impl PieceStore for MemStore {
             .load(Ordering::SeqCst)
             .saturating_sub(self.used()))
     }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        let free = self.free()?;
+        Ok((free, self.capacity.load(Ordering::SeqCst)))
+    }
 }
 
 // "o/<owner hex>/": where an owner's blobs live on a box that keeps many
@@ -451,5 +482,8 @@ impl PieceStore for Scoped {
     }
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        self.inner.space()
     }
 }

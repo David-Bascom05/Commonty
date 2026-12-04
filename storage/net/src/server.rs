@@ -320,7 +320,10 @@ impl PieceServer {
             Op::Get => s.get(&req.name),
             Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),
             Op::Exists => s.exists(&req.name).map(|b| vec![b as u8]),
-            Op::Free => s.free().map(|f| f.to_le_bytes().to_vec()),
+            // free bytes, then the total: older callers read only the first
+            Op::Free => s
+                .space()
+                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes()].concat()),
             Op::List => s
                 .list(&req.name)
                 .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
