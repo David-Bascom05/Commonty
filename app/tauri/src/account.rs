@@ -692,7 +692,7 @@ impl Device {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Device {
     pub(crate) fn test_add_box(&self, path: &Path) -> Result<(), String> {
         self.with_client_mut(|c| {
