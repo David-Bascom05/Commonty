@@ -38,11 +38,11 @@ pub fn seen_status() {
 const PNG: &[u8] = include_bytes!("../../core/src/message/fixtures/pixel.png");
 
 // One hostile element each, so a connection says which: links first, each
-// a 900x100 block, clicked at y = 58, 162, 266, 370
+// a 600x100 block, clicked at y = 58, 162, 266, 370
 fn pieces(port: u16, img: &str) -> Vec<(&'static str, String)> {
     let at = format!("http://127.0.0.1:{port}");
     let block = |href: &str, extra: &str| {
-        format!("<a href=\"{href}\"{extra}><img src=\"{img}\" width=\"900\" height=\"100\" alt=\"link\"></a><br>")
+        format!("<a href=\"{href}\"{extra}><img src=\"{img}\" width=\"600\" height=\"100\" alt=\"link\"></a><br>")
     };
     vec![
         ("links", [
@@ -171,7 +171,13 @@ pub fn run(app: tauri::AppHandle) {
         });
         port
     };
-    let (raw, _) = documents(listen("raw".into()));
+    let port = listen("raw".into());
+    let (mut raw, _) = documents(port);
+    // each link of the raw document to a listener of its own
+    for link in ["nav-self", "nav-top", "nav-blank"] {
+        let own = listen(format!("raw link {link}"));
+        raw = raw.replace(&format!("127.0.0.1:{port}/{link}"), &format!("127.0.0.1:{own}/{link}"));
+    }
     let (_, cleaned) = documents(listen("cleaned".into()));
     // the raw elements in groups, each group with a listener of its own
     let count = pieces(0, "").len();
@@ -203,8 +209,8 @@ pub fn run(app: tauri::AppHandle) {
              window.__clicks = []; window.__phases = [];\
              const f = document.getElementById('mail-html'); document.body.append(f); f.hidden = false;\
              window.addEventListener('message', (e) => { if (e.source === f.contentWindow) window.__ran.push(String(e.data)); });\
-             document.addEventListener('mousedown', (e) => { window.__clicks.push([e.clientX, e.clientY]); if (e.clientX > 920) window.__control = true; }, true);\
-             Object.assign(f.style, { position: 'fixed', left: '0', top: '0', width: '910px', height: '660px', zIndex: '99999', border: '0', margin: '0' });\
+             document.addEventListener('mousedown', (e) => { window.__clicks.push([e.clientX, e.clientY]); if (e.clientX > 700) window.__control = true; }, true);\
+             Object.assign(f.style, { position: 'fixed', left: '0', top: '0', width: '640px', height: '660px', zIndex: '99999', border: '0', margin: '0' });\
              f.addEventListener('load', () => { window.__loads += 1; window.__phases.push(['load', Math.round(performance.now())]); });\
              document.addEventListener('mousemove', () => { window.__moved = (window.__moved || 0) + 1; }, true); })();",
         );
@@ -239,11 +245,12 @@ pub fn run(app: tauri::AppHandle) {
             let _ = w.eval(&format!("window.__phases.push(['{name} clicked', window.__loads, Math.round(performance.now()), window.__moved || 0]);"));
         }
         // the control: beside the frame, on the page itself
-        click(940, 300);
+        click(850, 300);
         let _ = w.eval(
             "window.__TAURI__.core.invoke('set_setting', { name: 'frame-test', value: \
              { ran: window.__ran, loads: window.__loads, control: window.__control, moved: location.href !== window.__start,\
-             clicks: window.__clicks, phases: window.__phases } })",
+             clicks: window.__clicks, phases: window.__phases,\
+             frame: (() => { const r = document.getElementById('mail-html').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })() } })",
         );
     });
 }
