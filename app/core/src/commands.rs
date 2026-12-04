@@ -186,8 +186,10 @@ pub enum Mail {
     Open { id: String },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     Label { id: String, label: String, on: bool },
-    /// to a member: sealed for them on this device
-    Send { to: String, subject: String, body: String },
+    /// to a member: sealed for them on this device. To an alias, only once
+    /// the person confirms the username it reaches (`confirm`): the mail
+    /// service alone says whose an alias is
+    Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String> },
     Aliases,
     MakeAlias { name: String },
     SwitchAlias { name: String, on: bool },

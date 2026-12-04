@@ -415,8 +415,14 @@ $("mail-compose").addEventListener("click", () => {
 });
 $("mail-write").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const sent = await mailDo({ do: "send", to: $("mail-to-addr").value.trim(), subject: $("mail-subj").value, body: $("mail-body").value });
-  if (sent) { $("mail-body").value = ""; show("mail-write", false); }
+  const message = { do: "send", to: $("mail-to-addr").value.trim(), subject: $("mail-subj").value, body: $("mail-body").value, confirm: null };
+  let sent = await mailDo(message);
+  // an alias: only the mail service says whose it is, so the sender confirms
+  if (sent && sent.ok === false && sent.aliasOf) {
+    const yes = window.confirm(`${message.to} is an alias. Commonty cannot confirm whose it is; the mail service says it reaches ${sent.aliasOf}. Send it to ${sent.aliasOf}?`);
+    sent = yes ? await mailDo({ ...message, confirm: sent.aliasOf }) : null;
+  }
+  if (sent?.ok) { $("mail-body").value = ""; show("mail-write", false); }
 });
 
 async function listAliases() {

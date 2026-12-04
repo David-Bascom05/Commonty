@@ -323,9 +323,11 @@ impl Device {
                 })?;
                 json!({ "ok": true })
             }
-            Mail::Send { to, subject, body } => {
-                self.send_member_mail(&account, key, to, subject, body)?;
-                json!({ "ok": true })
+            Mail::Send { to, subject, body, confirm } => {
+                match self.send_member_mail(&account, key, to, subject, body, confirm.as_deref())? {
+                    None => json!({ "ok": true }),
+                    Some(who) => json!({ "ok": false, "aliasOf": who }),
+                }
             }
             Mail::Aliases => json!(self.aliases(&account, &key)?),
             Mail::MakeAlias { name } => self.alias_call(key, "alias-make", json!({ "account": hex::encode(account), "name": name }))?,
@@ -396,7 +398,8 @@ impl Device {
         to: &str,
         subject: &str,
         body: &str,
-    ) -> Result<(), String> {
+        confirm: Option<&str>,
+    ) -> Result<Option<String>, String> {
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
         let address = to.strip_suffix(&domain).unwrap_or(&to).to_string();
@@ -425,7 +428,18 @@ impl Device {
             named
         }
         .ok_or_else(|| format!("{to} is not a member"))?;
-        let (gen, recipient) = users.verified_mail_key(&st, &to_account)?;
+        // An alias's owner only the mail service knows: the person confirms
+        // the username it reaches before anything is sealed
+        if address.contains('.') {
+            let who = st.username(&to_account).unwrap_or_default();
+            if confirm != Some(who.as_str()) {
+                return Ok(Some(who));
+            }
+        }
+        self.load_seen_keys(&users);
+        let verified = users.verified_mail_key(&st, &to_account);
+        self.save_seen_keys(&users);
+        let (gen, recipient) = verified?;
         if !found["mail"].is_null() && found["mail"]["key"].as_str() != Some(hex::encode(recipient).as_str()) {
             return Err("the mail service holds another key for that member: not sent".into());
         }
@@ -467,6 +481,28 @@ impl Device {
                 a.body_mut().read_to_string().unwrap_or_default()
             ));
         }
-        Ok(())
+        Ok(None)
+    }
+
+    // the newest member mail keys seen, kept in the app's data folder
+    fn load_seen_keys(&self, users: &crate::signin::Users) {
+        let Ok(b) = std::fs::read(self.dir.join("mail-keys-seen.json")) else {
+            return;
+        };
+        let v: Vec<(String, u64, u64)> = serde_json::from_slice(&b).unwrap_or_default();
+        let seen: Vec<(Key, u64, u64)> = v
+            .into_iter()
+            .filter_map(|(k, s, g)| commonty_accounts::users::hex32(&k).ok().map(|k| (k, s, g)))
+            .collect();
+        users.remember_mail_keys(&seen);
+    }
+
+    fn save_seen_keys(&self, users: &crate::signin::Users) {
+        let v: Vec<(String, u64, u64)> = users
+            .mail_keys_seen()
+            .into_iter()
+            .map(|(k, s, g)| (hex::encode(k), s, g))
+            .collect();
+        let _ = std::fs::write(self.dir.join("mail-keys-seen.json"), serde_json::to_vec(&v).unwrap_or_default());
     }
 }

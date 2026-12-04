@@ -40,6 +40,9 @@ pub struct Users {
     admins: Vec<String>,
     // the log as last checked
     known: Mutex<Vec<Record>>,
+    // the newest (sequence, generation) of each member's mail key seen: an
+    // older one, however well signed, is refused
+    seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
 }
 
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
@@ -68,6 +71,7 @@ impl Users {
             owner,
             admins,
             known: Mutex::new(Vec::new()),
+            seen_keys: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -115,6 +119,25 @@ impl Users {
         })?;
         *known = all;
         Ok(st)
+    }
+
+    // the newest mail key sequence and generation seen per member, to keep
+    // across runs (the app keeps them in its data folder)
+    pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)> {
+        self.seen_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(k, (s, g))| (*k, *s, *g))
+            .collect()
+    }
+
+    pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)]) {
+        let mut m = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, s, g) in seen {
+            let e = m.entry(*k).or_insert((*s, *g));
+            *e = ((*e).0.max(*s), (*e).1.max(*g));
+        }
     }
 
     pub fn records(&self) -> Vec<Record> {
@@ -401,6 +424,15 @@ impl Users {
         if !ok {
             return Err("that mail key's signature does not check out".into());
         }
+        // never back: a replayed older key (an earlier generation, from a
+        // device listed then) is refused once a newer one was seen
+        let mut seen = self.seen_keys.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((s, g)) = seen.get(account) {
+            if seq < *s || gen < *g {
+                return Err("that mail key is older than one seen before: not sent".into());
+            }
+        }
+        seen.insert(*account, (seq, gen));
         Ok((gen, key))
     }
 

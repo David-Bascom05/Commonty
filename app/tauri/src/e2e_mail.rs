@@ -178,9 +178,9 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob
-    ann.mail(&Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into() })
+    ann.mail(&Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None })
         .unwrap();
-    assert!(ann.mail(&Mail::Send { to: "nobody".into(), subject: "x".into(), body: "y".into() }).is_err());
+    assert!(ann.mail(&Mail::Send { to: "nobody".into(), subject: "x".into(), body: "y".into(), confirm: None }).is_err());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
     let e = &l["entries"][0];
@@ -202,7 +202,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         s.serve_mail_key_unchecked(bob_account, forged);
         drop(s);
         let err = ann
-            .mail(&Mail::Send { to: "bob".into(), subject: "secret".into(), body: "x".into() })
+            .mail(&Mail::Send { to: "bob".into(), subject: "secret".into(), body: "x".into(), confirm: None })
             .unwrap_err();
         assert!(err.contains("signature") || err.contains("another key"), "{err}");
         svc.lock().unwrap().serve_mail_key_unchecked(bob_account, real);
@@ -249,6 +249,36 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert!(ann.mail(&Mail::MakeAlias { name: "nodot".into() }).is_err());
     let a = ann.mail(&Mail::Aliases).unwrap();
     assert_eq!(a[0]["name"], "shop.x7f2");
+    // mail to an alias: sealed only once the sender confirms whose it is
+    let to_alias = |confirm: Option<&str>| Mail::Send {
+        to: "shop.x7f2@commonty.org".into(),
+        subject: "to an alias".into(),
+        body: "hello".into(),
+        confirm: confirm.map(String::from),
+    };
+    let asked = bob.mail(&to_alias(None)).unwrap();
+    assert_eq!(asked["ok"], false);
+    assert_eq!(asked["aliasOf"], "ann");
+    assert_eq!(bob.mail(&to_alias(Some("bob"))).unwrap()["aliasOf"], "ann", "a wrong name is asked again");
+    assert_eq!(bob.mail(&to_alias(Some("ann"))).unwrap()["ok"], true);
+    assert_eq!(ann.test_box_fetch(ann_box), 1);
+
     ann.mail(&Mail::SwitchAlias { name: "shop.x7f2".into(), on: false }).unwrap();
     assert_eq!(ann.mail(&Mail::Aliases).unwrap()[0]["on"], false);
+
+    // an older mail key of bob's, signed as it was then, replayed after a newer one: refused
+    {
+        use commonty_accounts_worker::mailside::MailKey;
+        let bob_account = u.state().unwrap().account_named("bob").unwrap();
+        let old = svc.lock().unwrap().mail_key(&bob_account).unwrap();
+        // bob's device moves on (a revoke would): seq and generation one up
+        let (public, gen, _) = bob.test_mail_key();
+        bob.test_publish_mail_key(gen + 1, public);
+        ann.mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None }).unwrap();
+        svc.lock().unwrap().serve_mail_key_unchecked(bob_account, MailKey { ..old });
+        let err = ann
+            .mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None })
+            .unwrap_err();
+        assert!(err.contains("older"), "{err}");
+    }
 }

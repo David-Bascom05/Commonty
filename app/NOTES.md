@@ -156,9 +156,18 @@ Not done: showing a box that is away.
   `filtered`, which a mark of the member's replaces. Member mail is never
   filtered. Two devices' training is merged by keeping the larger counts.
 - Search: the summaries, then each message's text, on the device.
-- Member mail: the recipient's mail key from the mail Worker's `lookup`,
-  sealed here (`seal_for_member`), handed to `/mail/deliver`. Not kept on
-  the sender's devices yet.
+- Member mail: the recipient's account from this device's own checked users
+  log, and its mail key as one of its devices signed it (checked against
+  that log; never older than one seen before, kept in
+  `mail-keys-seen.json`); the mail Worker's `lookup` only routes, and a send
+  stops if it routes a username elsewhere or holds another key. To an alias,
+  whose owner only the mail service knows, the person confirms the username
+  it reaches before anything is sealed. Sealed here (`seal_for_member`),
+  handed to `/mail/deliver`. Not kept on the sender's devices yet. Cost: the
+  sender cannot see the recipient's storage chain, so the generation is the
+  one the recipient's device signed, not checked against their boxes.
+- A message taken in is kept as `mail/<id>.<hash>.eml`; an id already in the
+  index is dropped unread from the box, so nothing replaces a message taken in.
 - The account's mail key is published to the users Worker at each unlock and
   after a revoke (the generation moved); the names table carries it.
 - fleet.json's `mailUrl` and `mailWorkerKey` are built in; without them the

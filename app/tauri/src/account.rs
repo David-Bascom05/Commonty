@@ -743,6 +743,13 @@ impl Device {
         .unwrap()
     }
 
+    /// a mail key published as this device would after the generation moved
+    pub(crate) fn test_publish_mail_key(&self, gen: u64, key: [u8; 32]) {
+        let account = self.bound().and_then(|b| b.key()).unwrap();
+        let me = self.with_client(|c| Ok(c.device_key())).unwrap();
+        self.users().unwrap().publish_mail_key(&account, &Speak(me.as_ref()), gen, &key).unwrap();
+    }
+
     pub(crate) fn test_device_key(&self) -> String {
         self.with_client(|c| Ok(hex::encode(c.device_key().public())))
             .unwrap_or_default()
