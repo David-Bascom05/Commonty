@@ -14,6 +14,15 @@ def waits_saying(machine, text):
     retry(lambda _: f"unlock: {text}" in machine.get_console_log(), 300)
 
 
+def types_at_prompt(machine, text):
+    # only once the next prompt shows: the asking agent drops what was typed
+    # before it opened the line, and the box can take a while between saying
+    # why it waits and asking (it reports the wait first)
+    seen = len(machine.get_console_log())
+    retry(lambda _: "Disk key, or wait:" in machine.get_console_log()[seen:], 300)
+    machine.send_console(text + "\n")
+
+
 def up():
     waits_saying(box, "unlocked (")
     box.connect()
@@ -45,9 +54,9 @@ with subtest("marked stolen it stays shut, and only its own disk key opens it"):
     admin(laptop, "stolen box")
     power_cycle()
     waits_saying(box, "the unlock service refused this box")
-    box.send_console("0" * 64 + "\n")
+    types_at_prompt(box, "0" * 64)
     waits_saying(box, "that is not this box's disk key")
-    box.send_console(disk_key + "\n")
+    types_at_prompt(box, disk_key)
     up()
     unlocked_by("typed")
     assert "STOLEN" in admin(laptop, "status")
