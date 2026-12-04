@@ -30,10 +30,17 @@ let
   signers = pkgs.writeText "allowed-signers" (
     lib.concatMapStrings (key: "admin namespaces=\"commonty-release,commonty-release-index\" ${key}\n") fleet.releaseKeys
   );
+  # one update at a time, whichever service started it
+  lock = [
+    "${pkgs.util-linux}/bin/flock"
+    "--close"
+    "/run/commonty-update.lock"
+  ];
   command =
-    step:
+    step: extra:
     lib.escapeShellArgs (
-      [
+      lib.optionals (step == "update") lock
+      ++ [
         (lib.getExe' agent "commonty-agent")
         "--name=${config.networking.hostName}"
         "--signers=${signers}"
@@ -51,8 +58,30 @@ let
       ) "--rollout=${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe ask}"
       ++ lib.optional (!cfg.proveBoot) "--no-boot-proof"
       ++ lib.optional config.commonty.tunnel.enable "--tunnel=http://${config.commonty.tunnel.metrics}/ready"
+      ++ extra
       ++ [ step ]
     );
+  updater = description: extra: {
+    inherit description;
+    environment = {
+      TZ = cfg.timeZone;
+      TZDIR = "${pkgs.tzdata}/share/zoneinfo";
+    };
+    wants = [ "network-online.target" ];
+    after = [
+      "network-online.target"
+      "commonty-boot-check.service"
+    ];
+    path = needs;
+    # it switches the system it is part of: never restarted by that
+    restartIfChanged = false;
+    unitConfig.X-StopOnRemoval = false;
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = command "update" extra;
+      TimeoutStartSec = "infinity";
+    };
+  };
   needs = [
     config.nix.package
     config.systemd.package
@@ -129,32 +158,15 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = command "boot-check";
+        ExecStart = command "boot-check" [ ];
         TimeoutStartSec = cfg.deadline + 120;
       };
     };
 
-    systemd.services.commonty-update = {
-      description = "Look for a newer release and try it";
-      environment = {
-        TZ = cfg.timeZone;
-        TZDIR = "${pkgs.tzdata}/share/zoneinfo";
-      };
-      wants = [ "network-online.target" ];
-      after = [
-        "network-online.target"
-        "commonty-boot-check.service"
-      ];
-      path = needs;
-      # it switches the system it is part of: never restarted by that
-      restartIfChanged = false;
-      unitConfig.X-StopOnRemoval = false;
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = command "update";
-        TimeoutStartSec = "infinity";
-      };
-    };
+    systemd.services.commonty-update = updater "Look for a newer release and try it" [ ];
+    # the same, started by the admin (`commonty update`): it restarts now if
+    # a release needs it, instead of waiting for the window
+    systemd.services.commonty-update-now = updater "Take the newest release now, outside the restart window" [ "--now" ];
     systemd.timers.commonty-update = {
       wantedBy = [ "timers.target" ];
       timerConfig = {

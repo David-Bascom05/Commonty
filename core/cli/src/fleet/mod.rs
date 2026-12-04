@@ -5,3 +5,4 @@ pub mod secrets;
 pub mod storage;
 pub mod tunnel;
 pub mod unlock;
+pub mod update;

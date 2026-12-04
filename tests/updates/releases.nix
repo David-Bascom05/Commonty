@@ -60,6 +60,10 @@ let
     # switched to, then restarted into in the window to prove it boots
     boot-proof = release "boot-proof" { commonty.update.proveBoot = lib.mkForce true; };
     boot-proof-2 = release "boot-proof-2" { commonty.update.proveBoot = lib.mkForce true; };
+    # restarts only from 0:00 to 1:00, or from 12:00 to 13:00: one of them is
+    # hours away whenever the test runs (tests/updates/releases-now.py)
+    window-0 = release "window-0" { commonty.update.window = lib.mkForce "0-1"; };
+    window-12 = release "window-12" { commonty.update.window = lib.mkForce "12-13"; };
     no-unlock = release "no-unlock" {
       commonty.fleet.unlockUrl = lib.mkForce "http://192.168.1.250:9";
     };

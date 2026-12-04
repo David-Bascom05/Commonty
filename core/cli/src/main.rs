@@ -3,7 +3,7 @@ mod install;
 mod releases;
 
 use clap::{Parser, Subcommand};
-use fleet::{account, alerts, secrets, storage, tunnel, unlock};
+use fleet::{account, alerts, secrets, storage, tunnel, unlock, update};
 use install::{enrol, finish, machine, ssh, stick};
 use releases::{approve, publish};
 
@@ -44,6 +44,9 @@ enum Command {
     Tunnel(tunnel::Tunnel),
     /// Log in to a box from anywhere, through its tunnel
     Ssh(tunnel::Ssh),
+    /// Have a box take the newest release now, restarting outside its window
+    /// if the release needs it, and follow it until it is back up
+    Update(update::Update),
     /// The service that emails when a box is unwell or silent
     #[command(subcommand)]
     Alerts(alerts::Alerts),
@@ -68,6 +71,7 @@ fn main() -> anyhow::Result<()> {
         Command::Storage(command) => storage::run(&command),
         Command::Tunnel(command) => tunnel::run(&command),
         Command::Ssh(args) => tunnel::ssh(&args),
+        Command::Update(args) => update::run(&args),
         Command::Release(args) => publish::run(&args),
         Command::Stick(args) => stick::run(&args),
         Command::Finish(args) => finish::run(&args),

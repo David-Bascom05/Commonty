@@ -41,6 +41,25 @@ source's address among `releaseCaches` stands for that release's files. During
 a trial, "a release can still be fetched" means that release's own
 `release.json`, never the index.
 
+## Updating a box now
+
+A box restarts for a release only in its window (3 to 5 in the morning where it
+is). To have one take the newest release now:
+
+```
+commonty update <box> -i <admin key>                  # through its tunnel
+commonty update <box> -i <admin key> --address <ip>   # at home
+```
+
+It logs in as the admin, held to `fleet/boxes/<box>.hostkey` (required with
+`--address`), starts `commonty-update-now` on the box and prints its progress:
+downloading, switched, restarting, then back up on release N, or rolled back.
+It waits for the box through its restarts (`--wait`, 45 minutes). It exits
+non-zero if the release was rolled back, failed, or waits for the boxes before
+this one in the order, which it does not skip: release a fix that cannot wait
+with `--urgent`. A box on a release from before the command says so and keeps
+updating in its window.
+
 ## App releases
 
 The app's update key is a minisign key (Tauri's), kept offline. It is not the

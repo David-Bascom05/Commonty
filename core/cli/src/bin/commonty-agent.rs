@@ -47,6 +47,10 @@ struct Cli {
     /// 3-5. Any, if unset
     #[arg(long)]
     window: Option<String>,
+    /// Restart now if a release needs it, whatever the window says: the
+    /// admin asked for it (`commonty update`). Nothing else is skipped
+    #[arg(long)]
+    now: bool,
     /// A command that must succeed before a restart: that the disks can be
     /// opened again
     #[arg(long)]
@@ -102,45 +106,58 @@ fn update(cli: &Cli) -> Result<()> {
         }
     }
 
-    if take_newest(cli, &mut state, &running)? {
-        return Ok(());
+    match take_newest(cli, &mut state, &running)? {
+        Taken::Nothing => {}
+        Taken::Restarting => return Ok(()),
+        // asked for now: booting it is part of taking it
+        Taken::Switched if cli.now => {}
+        Taken::Switched => return Ok(()),
     }
-    boot_tonight(cli, &mut state, &running)
+    boot_tonight(cli, &mut state, &current()?)
 }
 
-/// Try the newest release, if there is one to try now. Whether it did
-fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<bool> {
+enum Taken {
+    Nothing,
+    /// on trial, through a restart that has begun
+    Restarting,
+    /// switched to and kept
+    Switched,
+}
+
+/// Try the newest release, if there is one to try now
+fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
     let Some((release, place)) = newest(cli, state.counter)? else {
         println!("no release can be had from any source");
-        return Ok(false);
+        return Ok(Taken::Nothing);
     };
     let Some(system) = release.boxes.get(&cli.name) else {
         println!("release {} has nothing for this box", release.counter);
-        return Ok(false);
+        return Ok(Taken::Nothing);
     };
     match state.plan(release.counter) {
         Plan::Try => {}
-        Plan::Old => return Ok(false),
+        Plan::Old => return Ok(Taken::Nothing),
         Plan::Failed => {
             println!("release {} failed here before", release.counter);
-            return Ok(false);
+            return Ok(Taken::Nothing);
         }
     }
     if system.system == running {
         state.counter = Some(release.counter);
         state.save(&cli.state)?;
-        return Ok(false);
+        return Ok(Taken::Nothing);
     }
     if !may_start(cli, &release) {
-        return Ok(false);
+        return Ok(Taken::Nothing);
     }
 
+    println!("release {}: downloading", release.counter);
     fetch(cli, system, &place)?;
     let restart =
         update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
-    if restart && !in_window(cli.window.as_deref())? {
+    if restart && !may_restart(cli)? {
         println!("release {} waits for the restart window", release.counter);
-        return Ok(false);
+        return Ok(Taken::Nothing);
     }
     let before = health::Before {
         failed: health::failed_units()?,
@@ -167,7 +184,7 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<bool> {
         make_default(&system.system)?;
         println!("release {}: restarting into it", release.counter);
         run("systemctl", &["reboot"])?;
-        return Ok(true);
+        return Ok(Taken::Restarting);
     }
 
     // if this program dies in the middle, the old system comes back anyway
@@ -186,7 +203,10 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<bool> {
     state.save(&cli.state)?;
     println!("release {}: switching to it on trial", release.counter);
     let switched = switch(&system.system, "test");
-    let healthy = switched.and_then(|()| prove(cli, &trial));
+    let healthy = switched.and_then(|()| {
+        println!("release {}: switched, proving it healthy", release.counter);
+        prove(cli, &trial)
+    });
     match healthy {
         Ok(()) => {
             make_default(&system.system)?;
@@ -194,7 +214,7 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<bool> {
             state.save(&cli.state)?;
             run("systemctl", &["stop", "commonty-revert.timer"])?;
             println!("release {} is kept", release.counter);
-            Ok(true)
+            Ok(Taken::Switched)
         }
         Err(why) => {
             println!("release {}: {why:#}; going back", release.counter);
@@ -260,7 +280,7 @@ fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
         state.booted();
         return state.save(&cli.state);
     }
-    if !in_window(cli.window.as_deref())? {
+    if !may_restart(cli)? {
         println!("release {counter} is to be booted in the restart window");
         return Ok(());
     }
@@ -499,8 +519,9 @@ fn current() -> Result<String> {
         .into_owned())
 }
 
-fn in_window(window: Option<&str>) -> Result<bool> {
-    let Some(window) = window else {
+/// In the window, or asked to update now
+fn may_restart(cli: &Cli) -> Result<bool> {
+    let Some(window) = cli.window.as_deref().filter(|_| !cli.now) else {
         return Ok(true);
     };
     // the hour where the box is, summer time and all

@@ -323,31 +323,69 @@ fn add(args: &Add) -> Result<()> {
 }
 
 pub fn ssh(args: &Ssh) -> Result<()> {
-    let host = host(&args.repo, &args.name)?;
-    let work = Scratch::new()?;
-    let mut ssh = Command::new("ssh");
-    // ssh puts in the host itself, already checked
-    ssh.args(["-o", "ProxyCommand=cloudflared access ssh --hostname %h"]);
-    // the box's own key, as its install kept it, where there is one
-    let kept = args
-        .repo
-        .join(FLEET)
-        .join("boxes")
-        .join(format!("{}.hostkey", args.name));
-    if let Ok(key) = fs::read_to_string(&kept) {
-        let known = work.0.join("known");
-        fs::write(&known, format!("{host} {}", key.trim()))?;
-        ssh.arg("-o")
-            .arg(format!("UserKnownHostsFile={}", known.display()))
-            .args(["-o", "StrictHostKeyChecking=yes"]);
-    }
-    if let Some(identity) = &args.identity {
-        ssh.arg("-i").arg(identity);
-    }
-    ssh.arg(format!("admin@{host}")).args(&args.command);
+    let (mut ssh, work) = connect(&args.repo, &args.name, args.identity.as_deref(), None, &[])?;
+    ssh.args(&args.command);
     let status = ssh.status().context("running ssh")?;
     drop(work);
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// ssh to the admin on a box: through its tunnel, or at `address` on the
+/// house's network. It holds the box to its own key, as its install kept it,
+/// where there is one; at an address there must be one. The command ends with
+/// the destination, ready for what to run there; the scratch holds the key
+/// while it runs
+pub fn connect(
+    repo: &Path,
+    name: &str,
+    identity: Option<&Path>,
+    address: Option<&str>,
+    options: &[&str],
+) -> Result<(Command, Scratch)> {
+    let mut ssh = Command::new("ssh");
+    for option in options {
+        ssh.args(["-o", option]);
+    }
+    let host = match address {
+        Some(address) => {
+            check_name(name)?;
+            address
+                .parse::<std::net::IpAddr>()
+                .with_context(|| format!("{address} is not an IP address"))?;
+            address.to_string()
+        }
+        None => {
+            // ssh puts in the host itself, already checked
+            ssh.args(["-o", "ProxyCommand=cloudflared access ssh --hostname %h"]);
+            host(repo, name)?
+        }
+    };
+    let work = Scratch::new()?;
+    let kept = repo
+        .join(FLEET)
+        .join("boxes")
+        .join(format!("{name}.hostkey"));
+    match fs::read_to_string(&kept) {
+        Ok(key) => {
+            let known = work.0.join("known");
+            fs::write(&known, format!("{host} {}", key.trim()))?;
+            ssh.arg("-o")
+                .arg(format!("UserKnownHostsFile={}", known.display()))
+                .args(["-o", "StrictHostKeyChecking=yes"]);
+        }
+        Err(_) if address.is_some() => {
+            bail!(
+                "{} is missing: nothing to hold {address:?} to",
+                kept.display()
+            )
+        }
+        Err(_) => {}
+    }
+    if let Some(identity) = identity {
+        ssh.arg("-i").arg(identity);
+    }
+    ssh.arg(format!("admin@{host}"));
+    Ok((ssh, work))
 }
 
 #[cfg(test)]

@@ -192,6 +192,14 @@ returns to the previous one by itself.
   starting. One that started, or went silent once the rollout began, stops the
   rollout, and an email says so.
 - A release can be signed for all boxes at once, for urgent fixes.
+- The admin can have one box update now: `commonty update <box>` starts its
+  `commonty-update-now`, the timer's update without the window, holding the
+  same lock so only one runs. A release that needs a restart is restarted into
+  at once, and one switched to is restarted into to prove it boots. Nothing
+  else is skipped: the signature, room for both releases, confirming the disks
+  unlock again, the trial and going back, and the box's place in the order. A
+  box waiting for those before it waits; there is no override for one box. A
+  fix that cannot wait is signed urgent.
 - Old and new releases must work side by side.
 
 ## Reporting and alerts

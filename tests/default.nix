@@ -382,6 +382,8 @@ in
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
   releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
+  # the admin's `commonty update`: outside the window, and still going back
+  releases-now = fromEnrolled "updates" "releases-now" [ ./updates/releases.py ];
   # boxes taking a release in order, through the alerts service's own code
   rollout = fromEnrolled "updates" "rollout" [ ./updates/releases.py ];
 }
