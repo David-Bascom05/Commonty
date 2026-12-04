@@ -246,6 +246,9 @@ The window's commands, none of which carries a key:
 Each answers an error string when locked or when the storage Worker is not
 known (no box reached through the relay). Adding a box is the storage
 command's for now (`commonty-storage mine add <box> <name>`).
+The tab shows the storage bar, then the boxes with Rename (in place) and
+Remove (confirmed in the row); a box that did not answer is marked Away.
+It has no Add a box button until the app can add one.
 
 ## The page
 

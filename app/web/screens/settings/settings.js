@@ -1,5 +1,5 @@
-// Settings: the account's ways in, the fleet's members for admins, and this
-// device. Each change that asks for more has a page of its own
+// Settings: the account's ways in, the fleet's members for admins, the
+// member's boxes, and this device. Each change that asks for more has a page of its own
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
@@ -107,6 +107,64 @@ function admin() {
     section("Members", members));
 }
 
+const units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
+function size(n) {
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i += 1; }
+  return i ? `${n < 10 ? n.toFixed(1).replace(/\.0$/u, "") : Math.round(n)} ${units[i]}` : `${n} bytes`;
+}
+
+// the member's own boxes and what the account stores; adding a box is the
+// storage command's for now (app/NOTES.md, Hardware)
+function hardware() {
+  const used = el("span", { className: "used" });
+  const fill = el("div", { className: "fill" });
+  const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
+  const storage = el("section", { className: "card storage", hidden: true },
+    el("div", { className: "storage-head" }, el("h2", { text: "Storage" }), used), meter);
+  const boxes = rows(el("div", { className: "empty", text: "Loading…" }));
+  const drawUsage = async () => {
+    let u;
+    try { u = await invoke("storage_usage"); } catch { storage.hidden = true; return; }
+    used.replaceChildren(size(u.used), el("span", { text: ` of ${size(u.limit)}` }));
+    const pct = u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0;
+    fill.style.width = `${pct}%`;
+    meter.ariaValueMin = "0";
+    meter.ariaValueMax = String(u.limit);
+    meter.ariaValueNow = String(u.used);
+    storage.hidden = false;
+  };
+  const draw = async () => {
+    let list;
+    try { list = await invoke("my_boxes"); }
+    catch (e) { boxes.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    if (!list.length) { boxes.replaceChildren(el("div", { className: "empty", text: "No boxes yet" })); return; }
+    boxes.replaceChildren(...list.map((b) => {
+      const row = el("c-row", {
+        icon: "box", title: b.name,
+        badge: b.up ? undefined : "Away", badgeTone: "grey",
+        action2: "Rename", rename: true,
+        action: "Remove", danger: true, confirm: `Remove ${b.name} from your account?`,
+      });
+      row.onrename = async (name) => {
+        try { await invoke("rename_box", { id: b.id, name }); await draw(); }
+        catch (e) { fail(e); }
+      };
+      row.onaction = async () => {
+        try {
+          await invoke("remove_box", { id: b.id });
+          toast(`${b.name} removed`);
+          await Promise.all([draw(), drawUsage()]);
+        } catch (e) { fail(e); }
+      };
+      return row;
+    }));
+  };
+  drawUsage();
+  draw();
+  return el("div", { className: "tab" }, storage, section("Your boxes", boxes));
+}
+
 async function setting(name, value) {
   try { await invoke("set_setting", { name, value }); }
   catch (e) { fail(e); }
@@ -143,13 +201,14 @@ export const settings = {
   render(p) {
     const tabs = [{ key: "account", label: "Account" }];
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin" });
+    if (status.account) tabs.push({ key: "hardware", label: "Hardware" });
     tabs.push({ key: "device", label: "This device" });
     let tab = p.tab ?? lastTab;
     if (!tabs.some((t) => t.key === tab) || (tab === "account" && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     const bar = el("c-tabs", { tabs: status.account ? tabs : tabs.filter((t) => t.key === "device"), active: tab });
     bar.addEventListener("change", (e) => go("settings", { tab: e.detail }));
-    const body = { account, admin, device }[tab]();
+    const body = { account, admin, hardware, device }[tab]();
     return el("div", { className: "settings" }, bar, body);
   },
 };

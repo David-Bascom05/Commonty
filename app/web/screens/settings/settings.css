@@ -10,6 +10,13 @@
 .invite-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .invite-form c-field { flex: 1; min-width: 200px; }
 .card c-notice.problem { margin: 0 20px 16px; width: auto; }
+.storage { padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+.storage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.storage-head h2 { font-size: 17px; font-weight: 700; }
+.storage .used { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.storage .used span { color: var(--ink-2); font-weight: 500; }
+.storage .meter { height: 10px; border-radius: 5px; background: var(--line-soft); overflow: hidden; }
+.storage .meter .fill { height: 100%; min-width: 6px; background: var(--green); border-radius: 5px; }
 .lock-after { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 9px; background: var(--paper); font: 500 14px var(--sans); color: var(--ink); }
 
 .flow { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 56px 16px 40px; gap: 20px; }

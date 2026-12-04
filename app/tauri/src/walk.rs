@@ -199,6 +199,13 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
         "admin" => admin(args["action"].clone()),
+        "my_boxes" => Ok(boxes().clone().into()),
+        "rename_box" => rename_box(&text("id"), &text("name")),
+        "remove_box" => {
+            boxes().retain(|b| b["id"] != text("id"));
+            Ok(Value::Null)
+        }
+        "storage_usage" => Ok(json!({ "used": 4_120_000_000_u64, "limit": 189_000_000_000_u64 })),
         "set_setting" => set_setting(text("name"), args["value"].clone()),
         other => Err(format!("no command {other}")),
     };
@@ -308,6 +315,24 @@ fn admin(action: Value) -> Result<Value, String> {
     }
 }
 
+static BOXES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
+    let mut b = BOXES.lock().unwrap_or_else(|e| e.into_inner());
+    if b.is_empty() {
+        b.push(json!({ "id": "box-7f3a", "name": "home1", "added": 1_796_000_000, "up": true }));
+        b.push(json!({ "id": "box-c21e", "name": "cabin", "added": 1_796_100_000, "up": false }));
+    }
+    b
+}
+
+fn rename_box(id: &str, name: &str) -> Result<Value, String> {
+    let mut b = boxes();
+    let found = b.iter_mut().find(|x| x["id"] == id).ok_or("no such box")?;
+    found["name"] = json!(name);
+    Ok(found.clone())
+}
+
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk" {
         verdict(&value);
@@ -369,7 +394,11 @@ fn desktop() -> Vec<Step> {
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-tabs button', 'Admin')", ".invite-form"),
         s("StateToast", "__w.click('c-row .act', 'Make admin')", "#toast:not([hidden])"),
-        s("SettingsDevice", "__w.click('c-tabs button', 'This device')", "c-toggle"),
+        s("SettingsHardware", "__w.click('c-tabs button', 'Hardware')", ".storage:not([hidden]) .meter"),
+        s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
+        s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),
+        s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
+        s("SettingsDevice", "__w.click('c-row .act', 'Keep'); __w.click('c-tabs button', 'This device')", "c-toggle"),
         s("AddDevice", "__w.click('c-tabs button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
         s("AddKey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300)", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),
@@ -436,10 +465,12 @@ pub fn run(app: tauri::AppHandle) {
                     let _ = w.eval(st.act);
                 }
                 std::thread::sleep(Duration::from_millis(1400));
-                let _ = w.eval(&format!(
-                    "window.__steps.push([{:?}, Boolean(document.querySelector({:?}))]);",
-                    st.name, st.expect
-                ));
+                // a selector that must match, or after "=" an expression that must hold
+                let check = match st.expect.strip_prefix('=') {
+                    Some(js) => js.to_string(),
+                    None => format!("document.querySelector({:?})", st.expect),
+                };
+                let _ = w.eval(&format!("window.__steps.push([{:?}, Boolean({check})]);", st.name));
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
             }
