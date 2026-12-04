@@ -138,7 +138,7 @@ fn allow_list(owners: &[String]) -> String {
 }
 
 /// `text` (fleet.json) with `key` set to the string `value`, the rest untouched
-fn set_field(text: &str, key: &str, value: &str) -> Result<String> {
+pub(super) fn set_field(text: &str, key: &str, value: &str) -> Result<String> {
     let mut parsed: Value = serde_json::from_str(text).context("fleet.json")?;
     let quoted = json!(value).to_string();
     let field = format!("\"{key}\":");

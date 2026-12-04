@@ -46,8 +46,8 @@ pub struct Admin {
     #[arg(long, default_value = DEFAULT_URL)]
     pub url: String,
     /// The fleet owner's account key (64 hex digits): their storage owner key,
-    /// as the users Worker's FLEET_OWNER. Asked of the Worker and checked
-    /// against the device code when not given
+    /// as the users Worker's FLEET_OWNER. fleet.json's usersOwner when not
+    /// given; never taken from the Worker
     #[arg(long)]
     pub owner: Option<String>,
 }
@@ -84,14 +84,14 @@ pub struct Invite {
 #[serde(rename_all = "camelCase")]
 struct Fleet {
     admin_keys: Vec<String>,
+    #[serde(default)]
+    users_owner: Option<String>,
 }
 
-fn admin_keys(repo: &Path) -> Result<Vec<String>> {
+fn fleet(repo: &Path) -> Result<Fleet> {
     let text =
         fs::read_to_string(repo.join(FLEET).join("fleet.json")).context("reading fleet.json")?;
-    Ok(serde_json::from_str::<Fleet>(&text)
-        .context("fleet.json")?
-        .admin_keys)
+    serde_json::from_str::<Fleet>(&text).context("fleet.json")
 }
 
 pub fn run(command: &Account) -> Result<()> {
@@ -102,18 +102,24 @@ pub fn run(command: &Account) -> Result<()> {
     }
 }
 
+// The owner's key from what the admin holds (the argument, fleet.json),
+// never from the Worker: a Worker naming another owner is refused.
 fn users(a: &Admin, owner: Option<[u8; 32]>) -> Result<Users> {
-    let admins = admin_keys(&a.repo)?;
-    let owner = match (owner, &a.owner) {
-        (Some(o), _) => o,
-        (None, Some(o)) => hex32(o).map_err(anyhow::Error::msg)?,
-        // the Worker's word, then held to by every check of its log
-        (None, None) => commonty_accounts::users::served_owner(
-            &commonty_accounts::transport::Http::new(&a.url),
-        )
-        .map_err(anyhow::Error::msg)?,
+    commonty_accounts::transport::safe_url(&a.url).map_err(anyhow::Error::msg)?;
+    let f = fleet(&a.repo)?;
+    let owner = match (owner, &a.owner, &f.users_owner) {
+        (Some(o), _, _) => o,
+        (None, Some(o), _) | (None, None, Some(o)) => hex32(o).map_err(anyhow::Error::msg)?,
+        (None, None, None) => bail!(
+            "fleet.json has no usersOwner: give --owner (the users Worker's FLEET_OWNER), or make the owner's account first"
+        ),
     };
-    let u = Users::http(&a.url, owner, admins);
+    if let Some(pinned) = &f.users_owner {
+        if hex32(pinned).map_err(anyhow::Error::msg)? != owner {
+            bail!("that is not the owner key fleet.json names");
+        }
+    }
+    let u = Users::http(&a.url, owner, f.admin_keys);
     u.info().map_err(anyhow::Error::msg)?;
     Ok(u)
 }
@@ -184,11 +190,21 @@ fn create_owner(args: &CreateOwner) -> Result<()> {
     u.submit(vec![claim, register], extra)
         .map_err(anyhow::Error::msg)?;
     let st = u.state().map_err(anyhow::Error::msg)?;
+    // the owner key, kept in the fleet's own file: the app is built with it
+    // and every later command checks the Worker against it
+    let path = args.admin.repo.join(FLEET).join("fleet.json");
+    let text = fs::read_to_string(&path).context("reading fleet.json")?;
+    let mut text = super::storage::set_field(&text, "usersOwner", &hex::encode(owner))?;
+    if args.admin.url != DEFAULT_URL {
+        text = super::storage::set_field(&text, "usersUrl", &args.admin.url)?;
+    }
+    fs::write(&path, text).context("writing fleet.json")?;
     println!(
         "{} is the fleet owner's account, with one device and the recovery key.",
         st.username(&owner).unwrap_or_default()
     );
     println!("Add a second device or a security key in the app: until then it keeps reminding.");
+    println!("fleet.json now names the owner's key (usersOwner): commit it, and build the app with it.");
     Ok(())
 }
 

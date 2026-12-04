@@ -100,6 +100,23 @@ fn the_owner_once_then_invites() {
     assert_eq!(ev[0].event, "invite-created");
     assert_eq!(ev[0].code.as_deref(), Some(code.as_str()));
 
+    // the owner key is pinned in fleet.json now
+    let fleet: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(tmp.path().join("fleet/fleet.json")).unwrap()).unwrap();
+    assert_eq!(fleet["usersOwner"], hex::encode(owner));
+
+    // a Worker serving another owner's log is refused, whatever it says
+    let other_owner = SigningKey::from_bytes(&[8; 32]).public();
+    let (addr2, _) = serve(Service::new(other_owner, vec![public.clone()])).unwrap();
+    let url2 = format!("http://{addr2}");
+    let (ok, _, err) = commonty(&["account", "list", "--repo", repo, "--url", &url2]);
+    assert!(!ok);
+    assert!(err.contains("another fleet"), "{err}");
+    // and not over plain http to anywhere but this machine
+    let (ok, _, err) = commonty(&["account", "list", "--repo", repo, "--url", "http://users.example.org"]);
+    assert!(!ok);
+    assert!(err.contains("https"), "{err}");
+
     // a key that is not fleet.json's is refused
     drop(s);
     let other = tmp.path().join("other");
