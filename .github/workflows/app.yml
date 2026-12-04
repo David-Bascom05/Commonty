@@ -6,10 +6,10 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "core/storage/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "core/accounts/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
     tags: ["app-v*"]
   pull_request:
-    paths: ["app/**", "core/storage/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "core/accounts/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 permissions:
