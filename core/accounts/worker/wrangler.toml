@@ -38,4 +38,4 @@ LINK_ORIGIN = "https://commonty.org"
 # and notices asked of it, after each request and at the object's alarm
 [[services]]
 binding = "MAIL"
-service = "commonty-mail"
+service = "commonty-mail-v2"

@@ -53,11 +53,12 @@ Deployed 2026-12-04 (from ed3f4ad):
   NAMES_KEY 8e9a863458b25e0dc2df629a508c49a0cf71163b708b2998ddba7ded59f1677b
   USERS_KEY 8c4bcdcc18edd7958ab6dab2313da6a8f7f09fe58067de35f0134961c005a747
   ```
-  Deployed with no `MAIL` binding: the Worker name in wrangler.toml,
-  `commonty-mail`, is still the old system's mail Worker. Until the new one is
-  live and bound, nothing is mailed. Invites, new-device and address notices
-  wait in the outbox, and are sent once `MAIL` is bound (they are dropped
-  14 days after they were made). The log is empty. `commonty account list --owner <key>` checks it whole.
+  Its `MAIL` service binding was added once the mail Worker was live (below).
+- Mail (`commonty-mail-v2`, https://mail.commonty.org; [mail.md](mail.md),
+  Deployed): Email Routing's catch-all sends to it, the users Worker reaches
+  it as `MAIL`, fleet.json has `mailUrl` and `mailWorkerKey`. The old
+  system's `commonty-mail` Worker and its KV namespace are deleted, with no
+  forwarding kept. Waiting on David: the checks in mail.md's "Check at deploy".
 - Storage (`commonty-os-storage`, https://storage.commonty.org, and its
   workers.dev address), deployed by `commonty storage deploy`. Its own key is
   fleet.json's `storageWorkerKey`, and its seed exists only on Cloudflare.
@@ -152,7 +153,7 @@ Tested (`nix build .#checks.x86_64-linux.accounts`): property tests of every
 rule, and the Worker's logic with real Ed25519 signatures. The wasm Worker
 builds (`nix build .#accounts-worker`) and runs on Cloudflare, with an empty log so far.
 
-## Mail (branch email, nothing deployed)
+## Mail (deployed 2026-12-04)
 
 Design in [../design/email.md](../design/email.md), deploying in [mail.md](mail.md).
 Built: the mail Worker (receiving into a sealing hold, the directory and

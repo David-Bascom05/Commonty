@@ -18,5 +18,7 @@
   "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases"],
   "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases", "https://cache.nixos.org"],
   "storageWorkerKey": "0f295e7914f46531b8fcb0c80997db77efb3ee78f5d4742f2429c50c420fc879",
-  "storageUrl": "https://storage.commonty.org"
+  "storageUrl": "https://storage.commonty.org",
+  "mailUrl": "https://mail.commonty.org",
+  "mailWorkerKey": "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d"
 }

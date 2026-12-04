@@ -176,6 +176,5 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
 
 Not yet:
 
-- Deploying: the Worker, Email Routing, the fleet's `mailUrl`.
 - Counting mail against the member's whole storage limit (upload tokens).
 - Sending to outside addresses, organisation addresses, forwarding: later.

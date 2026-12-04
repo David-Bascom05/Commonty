@@ -1,6 +1,7 @@
 # Mail: deploying, and the interfaces
 
-The design is [../design/email.md](../design/email.md). Nothing here is deployed yet.
+The design is [../design/email.md](../design/email.md). Deployed 2026-12-04:
+see Deployed below.
 
 ## The pieces
 
@@ -16,13 +17,15 @@ The design is [../design/email.md](../design/email.md). Nothing here is deployed
 
 ## Cloudflare
 
-Worker `commonty-mail`, main `workers/mail/worker.js` (it imports `arc.js`).
-A `wrangler.toml` along these lines:
+Worker `commonty-mail-v2` (the old system's `commonty-mail` was deleted; the
+name stays), main `workers/mail/worker.js` (it imports `arc.js`). Its
+settings, as a `wrangler.toml`:
 
 ```toml
-name = "commonty-mail"
+name = "commonty-mail-v2"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+routes = [{ pattern = "mail.commonty.org", custom_domain = true }]
 
 [[durable_objects.bindings]]
 name = "HOLD"
@@ -44,10 +47,11 @@ name = "NOTICE"
 DOMAIN = "commonty.org"
 NOTICE_FROM = "notices@commonty.org"
 LINK_ORIGIN = "https://commonty.org"
-WORKER_KEY = "<hex Ed25519 public key of WORKER_SEED>"
-NAMES_KEY = "<hex: the key the users Worker signs the names table with>"
-USERS_KEY = "<hex: the key the users Worker signs notice requests with>"
-CF_ACCOUNT = "<account id>"
+WORKER_KEY = "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d"
+# the users Worker's NAMES_SEED and USERS_SEED, public halves
+NAMES_KEY = "8e9a863458b25e0dc2df629a508c49a0cf71163b708b2998ddba7ded59f1677b"
+USERS_KEY = "8c4bcdcc18edd7958ab6dab2313da6a8f7f09fe58067de35f0134961c005a747"
+CF_ACCOUNT = "dc8a3af40ebd4827dc8f7f77afe1d23e"
 ```
 
 Secrets (`wrangler secret put`): `WORKER_SEED` (32 random bytes, hex: the
@@ -55,7 +59,7 @@ hold signs summaries with it), `CF_API_TOKEN` (Email Routing Addresses: Read
 and Edit, this account only).
 
 Email Routing on `commonty.org`: enable it, then one catch-all rule, action
-"Send to a Worker", `commonty-mail`. No per-address rules: the Worker decides
+"Send to a Worker", `commonty-mail-v2`. No per-address rules: the Worker decides
 and bounces (`setReject`) what nobody holds. Email sending for notices: the
 `send_email` binding, from `NOTICE_FROM` on the same domain.
 
@@ -73,7 +77,37 @@ limit. Measured 2026-12-03: a Durable Object sealed 24 MB in 8 of 8 runs.
 - The box's fetching key is its storage key (`commonty-mail-box key` prints
   it); a member's device names it in their hold's fetchers.
 
+## Deployed
+
+2026-12-04, from the API (no wrangler):
+
+- `commonty-mail-v2` at https://mail.commonty.org (custom domain), Durable
+  Objects `Hold` and `Directory` (SQLite, migration v1), `send_email` `NOTICE`.
+  `WORKER_SEED` was made on the admin laptop and is kept in
+  `~/.config/commonty-os/keys/mail-worker-seed` (mode 600) with its `WORKER_KEY`.
+  `CF_API_TOKEN` is the token in `~/.config/commonty-os/keys/cf-mail-token`
+  (Account Email Routing Addresses: Edit, and Zone commonty.org Email Routing
+  Rules: Edit).
+- `fleet/fleet.json` has `mailUrl` and `mailWorkerKey`.
+- The users Worker `commonty-users` has its `MAIL` service binding to
+  `commonty-mail-v2`; nothing else about it changed.
+- Email Routing on commonty.org: the catch-all ("Commonty mail") sends to
+  `commonty-mail-v2`. The rules for david@ and security@ forward to the
+  admin's Gmail, as before.
+- The old system's Worker `commonty-mail` (with its `Hold` objects; its
+  `mail.commonty.org` moved to the new one) and its KV namespace
+  `commonty-mail-pinned` are deleted.
+  Nothing of the old system is kept or forwarded: mail to alerts@ or any
+  other address nobody holds bounces.
+
+Checked: `worker.test.mjs`, `mail` and `mail-vm`; the Worker refuses unsigned
+requests on each path; a `status` notice signed by `USERS_KEY` came back
+`{"confirmed": true}` for a confirmed address (so `USERS_KEY` and the token
+work).
+
 ## Check at deploy
+
+David's to do, from outside accounts:
 
 - Send a message from an outside account with DKIM and DMARC: its summary
   should carry real checks. If it shows `unverified`, Email Routing did not
