@@ -87,6 +87,15 @@ impl State {
         }
     }
 
+    // the record at `index` of the log: its rules, and the name rule of its place in the log
+    pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
+        self.apply(act, by)?;
+        if let Act::Names(e) = act {
+            log::fresh_at(e, index).map_err(Failure::Refused)?;
+        }
+        Ok(())
+    }
+
     pub fn username(&self, account: &Key) -> Option<String> {
         log::account_of(&self.names.accounts, account)
             .map(|i| String::from_utf8_lossy(self.names.accounts[i].name.bytes()).into_owned())
@@ -113,7 +122,7 @@ pub fn check_log(owner: Key, admins: &[String], records: &[Record]) -> Result<St
         if r.index != i || hex::encode(head) != r.hash {
             return Err(Failure::Corrupt(i));
         }
-        st.apply(&p.act, &p.by)?;
+        st.apply_at(&p.act, &p.by, i)?;
     }
     Ok(st)
 }
@@ -445,7 +454,7 @@ impl Service {
             if i != s.len() || hex::encode(head) != r.hash {
                 return Err(Failure::Corrupt(i));
             }
-            s.state.apply(&p.act, &p.by).map_err(|_| Failure::Corrupt(i))?;
+            s.state.apply_at(&p.act, &p.by, i).map_err(|_| Failure::Corrupt(i))?;
             s.records.push(r);
             s.head = head;
         }
@@ -515,7 +524,7 @@ impl Service {
                 }
             }
             state.apply(&p.act, &p.by)?;
-            // a new name meets today's rule; the log replays with the rule its names were claimed under
+            // a new name meets today's rule, wherever it lands in the log
             if let Act::Names(e) = &p.act {
                 log::fresh(e).map_err(Failure::Refused)?;
             }

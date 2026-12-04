@@ -325,34 +325,51 @@ fn signed_requests_build_a_checkable_log_that_restarts() {
     assert!(check_log(public(9), &admins(), &records).is_err());
 }
 
-// A name claimed before a rule grew still replays: clients check the log, and
-// the Worker restarts from it, though a new claim of it is refused
+// the record an older Worker took, chained on as it would have
+fn older_record(w: &World, act: &Act, by: u8) -> Record {
+    let index = w.s.len();
+    let bytes = signed_bytes(&fleet(), act, &public(by));
+    let head = chain(&w.s.head(), index, w.now, &bytes, &signing(by).sign(&bytes).to_bytes());
+    Record { index, at: w.now, signed: signed(act, by), hash: hex::encode(head) }
+}
+
+// A name claimed before the rule grew (before log::RULE_CUTOVER) still
+// replays, for clients and for the Worker restarting; a new claim of it is
+// refused, and so is one a Worker slips in after the cutover
 #[test]
 fn a_name_refused_now_still_replays() {
     let mut w = World::new();
-    owner_in(&mut w);
-    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER))
-        .unwrap();
+    w.one(first_invite(OWNER)).unwrap();
     for n in ["c0mmonty", "notices", "badminton"] {
         assert!(Name::new(n.as_bytes()).is_none(), "{n}");
-        let act = names_act(1, 1, Action::Claim(Name::stored(n.as_bytes()).unwrap()));
-        refused(w.one(signed(&act, 1)), "BadName");
-        refused(w.hold(1, n), "Name");
+        let act = names_act(OWNER, 1, Action::Claim(Name::stored(n.as_bytes()).unwrap()));
+        refused(w.one(signed(&act, OWNER)), "BadName");
+        refused(w.hold(OWNER, n), "Name");
     }
-    // the record an older Worker took, chained on as it would have
-    let act = names_act(1, 1, Action::Claim(Name::stored(b"c0mmonty").unwrap()));
-    let s = signed(&act, 1);
-    let index = w.s.len();
-    let head = chain(&w.s.head(), index, w.now, &signed_bytes(&fleet(), &act, &public(1)), &signing(1).sign(&signed_bytes(&fleet(), &act, &public(1))).to_bytes());
-    let r = Record { index, at: w.now, signed: s, hash: hex::encode(head) };
+    let act = names_act(OWNER, 1, Action::Claim(Name::stored(b"c0mmonty").unwrap()));
+    let r = older_record(&w, &act, OWNER);
+    assert_eq!(r.index, 1);
     let mut records = w.records();
     records.push(r.clone());
     let st = check_log(fleet(), &admins(), &records).unwrap();
-    assert_eq!(st.account_named("c0mmonty"), Some(public(1)));
-    w.store.0.insert(record_key(index), serde_json::to_string(&r).unwrap());
-    let again = w.restarted();
-    assert_eq!(again.len(), index + 1);
-    assert_eq!(again.state().username(&public(1)).as_deref(), Some("c0mmonty"));
+    assert_eq!(st.account_named("c0mmonty"), Some(public(OWNER)));
+    w.store.0.insert(record_key(r.index), serde_json::to_string(&r).unwrap());
+    let mut w = World { s: w.restarted(), store: w.store, now: w.now };
+    assert_eq!(w.s.state().username(&public(OWNER)).as_deref(), Some("c0mmonty"));
+
+    // after the cutover a stem name never replays, whoever wrote it
+    w.one(register(OWNER, 2, OWNER, 50)).unwrap();
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(1))), OWNER)).unwrap();
+    let act = names_act(1, 1, Action::Claim(Name::stored(b"adm1n").unwrap()));
+    refused(w.one(signed(&act, 1)), "BadName");
+    let r = older_record(&w, &act, 1);
+    assert!(r.index >= 3);
+    let mut records = w.records();
+    records.push(r.clone());
+    assert!(matches!(check_log(fleet(), &admins(), &records), Err(_)));
+    w.store.0.insert(record_key(r.index), serde_json::to_string(&r).unwrap());
+    let stored = w.store.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    assert!(Service::restore(fleet(), vec![], stored).is_err());
 }
 
 #[test]

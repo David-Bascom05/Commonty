@@ -442,8 +442,8 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
     }
 }
 
-// A new entry's names meet today's rule (`valid`); replay asks only that a name
-// still stands under the rule it was claimed by
+// A new entry's names meet today's rule (`valid`); `check` asks only that a
+// name stands, the rule of the log's first records
 pub fn fresh(e: &Entry) -> Result<(), Refused> {
     match &e.action {
         Action::Claim(n) => {
@@ -459,6 +459,20 @@ pub fn fresh(e: &Entry) -> Result<(), Refused> {
         _ => {}
     }
     Ok(())
+}
+
+// The log's records before this index were taken under the first rule and
+// need only stand; every later one is held to today's rule on replay too, so a
+// Worker cannot slip a refused name in after the rule grew
+pub const RULE_CUTOVER: u64 = 3;
+
+// the name rule the record at `index` of the log meets
+pub fn fresh_at(e: &Entry, index: u64) -> Result<(), Refused> {
+    if index < RULE_CUTOVER {
+        Ok(())
+    } else {
+        fresh(e)
+    }
 }
 
 // whether a new entry may be added to the log

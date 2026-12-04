@@ -1,5 +1,5 @@
 use commonty_accounts_core::log::{
-    admit, apply, check, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
+    admit, apply, check, fresh_at, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
     Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
 };
 use commonty_accounts_core::username::{valid, Name};
@@ -77,6 +77,10 @@ fn older_names_still_replay() {
     }
     // a word reserved from the start never stood
     assert!(Name::stored(b"admin").is_none());
+    // in the log, only records before the cutover are spared today's rule
+    assert_eq!(fresh_at(&entries[3], 2), Ok(()));
+    assert_eq!(fresh_at(&entries[3], 3), Err(Refused::BadName));
+    assert_eq!(fresh_at(&entries[0], 3), Ok(()));
 }
 
 #[test]
