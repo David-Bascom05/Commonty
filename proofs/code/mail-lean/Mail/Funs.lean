@@ -720,10 +720,10 @@ def directory.holder
     Source: 'core/mail/core/src/directory.rs', lines 110:0-129:1
     Visibility: public -/
 def directory.deliver
-  (d : directory.Directory) (address : Slice Std.U8) :
+  (d : directory.Directory) («to» : Slice Std.U8) :
   Result (Option (Array Std.U8 32#usize))
   := do
-  let s ← address.lower address
+  let s ← address.lower «to»
   let s1 := alloc.vec.Vec.deref s
   let k ← address.kind s1
   match k with
@@ -1091,9 +1091,9 @@ def directory.alias_seen_before
   (aliases : Slice directory.Alias) (i : Std.Usize) : Result Bool := do
   directory.alias_seen_before_loop aliases i 0#usize
 
-/-- [commonty_mail_core::directory::ok]:
+/-- [commonty_mail_core::directory::passed]:
     Source: 'core/mail/core/src/directory.rs', lines 300:0-305:1 -/
-def directory.ok
+def directory.passed
   (r : core.result.Result Unit directory.Refused) : Result Bool := do
   match r with
   | core.result.Result.Ok _ => ok true
@@ -1131,12 +1131,12 @@ partial_fixpoint
 def directory.well_kept (d : directory.Directory) : Result Bool := do
   let s := alloc.vec.Vec.deref d.names
   let r ← directory.names_shaped s
-  let b ← directory.ok r
+  let b ← directory.passed r
   if b
   then
     let s1 := alloc.vec.Vec.deref d.names
     let r1 ← directory.names_once s1
-    let b1 ← directory.ok r1
+    let b1 ← directory.passed r1
     if b1
     then directory.well_kept_loop d.aliases 0#usize
     else ok false
