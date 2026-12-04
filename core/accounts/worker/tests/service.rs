@@ -648,3 +648,103 @@ proptest! {
         prop_assert!(st.names.accounts.len() <= 3);
     }
 }
+
+fn email_change(w: &mut World, account: u8, by: u8, seq: u64, email: &str) -> Result<Value, (u16, String)> {
+    let sig = signing(by).sign(&commonty_accounts_worker::wire::email_bytes(
+        &owner(),
+        &public(account),
+        &public(by),
+        seq,
+        email,
+    ));
+    w.post(
+        "/v1/email",
+        json!({ "account": hex::encode(public(account)), "email": email,
+                "by": hex::encode(public(by)), "seq": seq,
+                "signature": hex::encode(sig.to_bytes()) }),
+    )
+}
+
+#[test]
+fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
+    let mut w = World::new();
+    w.batch(
+        vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)],
+        json!({ "email": "david@example.org" }),
+    )
+    .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    // one batch cannot both change the address and add a way
+    refused(
+        w.batch(vec![add_way(OWNER, 50, 2, 51, DEVICE)], json!({ "email": "thief@example.org" })),
+        "malformed",
+    );
+    // changing it is its own step, and the old address hears of it
+    refused(email_change(&mut w, OWNER, 77, 1, "thief@example.org"), "NotSpeaker");
+    email_change(&mut w, OWNER, 50, 1, "new@example.org").unwrap();
+    refused(email_change(&mut w, OWNER, 50, 1, "old@example.org"), "Replayed");
+    let ev = w.s.outbox();
+    assert_eq!(ev[0].event, "address-changed");
+    assert_eq!(ev[0].to, "david@example.org");
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    assert_eq!(w.s.outbox()[1].to, "new@example.org");
+    // a removed way cannot change it
+    w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
+    refused(email_change(&mut w, OWNER, 51, 2, "thief@example.org"), "NotSpeaker");
+    // a restart keeps the address and the change count
+    let mut again = w.restarted();
+    let sig = signing(50).sign(&commonty_accounts_worker::wire::email_bytes(
+        &owner(), &owner(), &public(50), 1, "x@example.org"));
+    let r = again.handle("POST", "/v1/email", None, None,
+        json!({ "account": hex::encode(owner()), "email": "x@example.org", "by": hex::encode(public(50)),
+                "seq": 1, "signature": hex::encode(sig.to_bytes()) }).to_string().as_bytes(), w.now, &mut OsRng);
+    assert_eq!(r.status, 409, "{}", r.body);
+}
+
+#[test]
+fn the_opaque_setup_is_stored_even_when_its_first_request_fails() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let bad = w.post("/v1/password/register", json!({ "account": hex::encode(owner()), "request": "AAAA" }));
+    assert!(bad.is_err());
+    let setup = w.store.0.get("s:opaque").cloned().expect("stored");
+    // a password registered now still opens after a restart
+    let pw = b"correct horse battery staple";
+    let start = password::client_register_start(&mut OsRng, pw).unwrap();
+    let ans = w
+        .post("/v1/password/register",
+              json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message) }))
+        .unwrap();
+    let (upload, _) = password::client_register_finish(&mut OsRng, &start.state, pw,
+        &B64.decode(ans["response"].as_str().unwrap()).unwrap()).unwrap();
+    let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
+    add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
+    w.batch(vec![add], json!({ "password": B64.encode(&upload) })).unwrap();
+    assert_eq!(w.store.0.get("s:opaque"), Some(&setup));
+    let mut again = w.restarted();
+    let start = password::client_login_start(&mut OsRng, pw).unwrap();
+    let r = again.handle("POST", "/v1/password/login", None, None,
+        json!({ "name": "david", "request": B64.encode(&start.message) }).to_string().as_bytes(),
+        w.now, &mut OsRng);
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert!(password::client_login_finish(&mut OsRng, &start.state, pw,
+        &B64.decode(v["response"].as_str().unwrap()).unwrap()).is_ok());
+}
+
+#[test]
+fn handing_over_one_email_keeps_the_ones_before_it() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    for (i, k) in [1u8, 2, 3].iter().enumerate() {
+        w.batch(
+            vec![signed(&names_act(OWNER, i as u64 + 2, Action::Invite(public(*k))), 50)],
+            json!({ "email": format!("p{k}@example.org") }),
+        )
+        .unwrap();
+    }
+    let ns: Vec<u64> = w.s.outbox().iter().map(|e| e.n).collect();
+    w.s.ack_one(ns[1]);
+    let left: Vec<u64> = w.s.outbox().iter().map(|e| e.n).collect();
+    assert_eq!(left, vec![ns[0], ns[2]]);
+}

@@ -10,7 +10,7 @@
 
 use crate::password;
 use crate::wire::{
-    chain, hex32, hold_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
+    chain, email_bytes, hex32, hold_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
     Record, Sig, Signed,
 };
 use base64::engine::general_purpose::STANDARD as B64;
@@ -132,7 +132,7 @@ pub const EMAIL_MAX: usize = 254;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Event {
     pub n: u64,
-    // "invite-created" or "device-added"
+    // "invite-created", "device-added" or "address-changed" (to the old address)
     pub event: String,
     pub to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,6 +256,8 @@ pub struct Service {
     holds: Vec<Hold>,
     guesses: BTreeMap<Key, Guesses>,
     emails: BTreeMap<Key, String>,
+    // the last address change's sequence number, per account
+    email_seq: BTreeMap<Key, u64>,
     passwords: BTreeMap<Key, Vec<u8>>,
     logins: BTreeMap<String, Login>,
     mailbox: BTreeMap<String, Mail>,
@@ -290,6 +292,7 @@ impl Service {
             holds: Vec::new(),
             guesses: BTreeMap::new(),
             emails: BTreeMap::new(),
+            email_seq: BTreeMap::new(),
             passwords: BTreeMap::new(),
             logins: BTreeMap::new(),
             mailbox: BTreeMap::new(),
@@ -346,6 +349,8 @@ impl Service {
                 records.push(r);
             } else if let Some(key) = k.strip_prefix("m:") {
                 s.emails.insert(hex32(key).map_err(|_| bad())?, v);
+            } else if let Some(key) = k.strip_prefix("n:") {
+                s.email_seq.insert(hex32(key).map_err(|_| bad())?, v.parse().map_err(|_| bad())?);
             } else if let Some(key) = k.strip_prefix("p:") {
                 s.passwords.insert(hex32(key).map_err(|_| bad())?, b64(&v).map_err(|_| bad())?);
             } else if let Some(key) = k.strip_prefix("g:") {
@@ -493,18 +498,32 @@ impl Service {
         for r in &made {
             w.put.insert(record_key(r.index), serde_json::to_string(r).unwrap_or_default());
         }
-        // the private address: an invite's, or else the account's
+        // the private address: an invite's, or a new account's at its claim.
+        // An existing account changes it only on its own (POST /v1/email), so
+        // a notice of a new way in always goes to the address already on file.
+        let mut new_email = None;
         if let Some(email) = &b.email {
-            let target = acts.iter().find_map(|a| match a {
-                Act::Names(e) => match e.action {
-                    Action::Invite(k) => Some(k),
+            let target = acts
+                .iter()
+                .find_map(|a| match a {
+                    Act::Names(e) => match e.action {
+                        Action::Invite(k) => Some(k),
+                        Action::Claim(_) => Some(e.signer),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            });
-            let target = target.unwrap_or_else(|| acts[0].signer());
-            self.emails.insert(target, email.clone());
+                })
+                .ok_or(Failure::Malformed(Malformed::Action))?;
+            if self.emails.contains_key(&target) && log::account_of(&self.state.names.accounts, &target).is_some() {
+                return Err(Failure::Malformed(Malformed::Action));
+            }
+            new_email = Some((target, email.clone()));
+        }
+        // notices go to the address on file before this batch
+        let on_file = self.emails.clone();
+        if let Some((target, email)) = new_email {
             w.put.insert(format!("m:{}", hex::encode(target)), email.clone());
+            self.emails.insert(target, email);
         }
         if let Some((account, file)) = password {
             w.put.insert(format!("p:{}", hex::encode(account)), B64.encode(&file));
@@ -517,7 +536,7 @@ impl Service {
                     _ => None,
                 },
                 Act::SignIn(st) => match st.change {
-                    Change::Add(way) => self.emails.get(&st.account).map(|to| {
+                    Change::Add(way) => on_file.get(&st.account).map(|to| {
                         ("device-added", to.clone(), state.username(&st.account), None, Some(way_name(way.kind).to_string()))
                     }),
                     _ => None,
@@ -639,6 +658,72 @@ impl Service {
         }
     }
 
+    // POST /v1/email {account, email, by, seq, signature}: an account's
+    // outside address changed on its own, by one of its ways (seq above the
+    // last change's); the old address is told
+    fn email(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        #[derive(Deserialize)]
+        struct Req {
+            account: String,
+            email: String,
+            by: String,
+            seq: u64,
+            signature: String,
+        }
+        let r: Req = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let account = hex32(&r.account).map_err(Failure::Malformed)?;
+        let by = hex32(&r.by).map_err(Failure::Malformed)?;
+        if !good_email(&r.email) {
+            return Err(Failure::Malformed(Malformed::Json));
+        }
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
+        key.verify_strict(
+            &email_bytes(&self.owner, &account, &by, r.seq, &r.email),
+            &ed25519_dalek::Signature::from_bytes(&sig),
+        )
+        .map_err(|_| Failure::BadSignature)?;
+        if signin::find(&self.state.signin, &account).is_none()
+            || !signin::speaker_ok(&self.state.signin, &account, &by)
+        {
+            return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+        }
+        if r.seq <= self.email_seq.get(&account).copied().unwrap_or(0) {
+            return Err(Failure::SignIn(SignInRefused::Replayed));
+        }
+        let mut w = Writes::default();
+        let mut events = Vec::new();
+        if let Some(old) = self.emails.get(&account) {
+            let e = Event {
+                n: self.next_event,
+                event: "address-changed".into(),
+                to: old.clone(),
+                username: self.state.username(&account),
+                code: None,
+                way: None,
+                index: self.len(),
+                at: now,
+            };
+            w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
+            w.put.insert("s:events".into(), (self.next_event + 1).to_string());
+            events.push(e);
+        }
+        w.put.insert(format!("m:{}", hex::encode(account)), r.email.clone());
+        w.put.insert(format!("n:{}", hex::encode(account)), r.seq.to_string());
+        for e in &events {
+            self.outbox.insert(e.n, e.clone());
+            self.next_event = e.n + 1;
+        }
+        self.emails.insert(account, r.email);
+        self.email_seq.insert(account, r.seq);
+        Ok(Reply {
+            writes: w,
+            events,
+            ..Reply::json(json!({ "ok": true }))
+        })
+    }
+
     // whoever knows the name may clear it: a joined device clears its request
     // and answer at once rather than leave them 15 minutes
     fn mailbox_delete(&mut self, id: &str) -> Reply {
@@ -661,29 +746,31 @@ impl Service {
         }
     }
 
-    fn opaque_setup<R: RngCore + CryptoRng>(&mut self, rng: &mut R, w: &mut Writes) -> Vec<u8> {
-        if let Some(s) = &self.opaque {
-            return s.clone();
+    // The OPAQUE server setup, made once at the first password request and
+    // stored with that request's writes whatever its outcome (`handle` adds
+    // them to every reply), so memory and storage never hold two setups.
+    fn ensure_setup<R: RngCore + CryptoRng>(&mut self, rng: &mut R) -> Writes {
+        let mut w = Writes::default();
+        if self.opaque.is_none() {
+            let s = password::new_setup(rng);
+            w.put.insert("s:opaque".into(), B64.encode(&s));
+            self.opaque = Some(s);
         }
-        let s = password::new_setup(rng);
-        w.put.insert("s:opaque".into(), B64.encode(&s));
-        self.opaque = Some(s.clone());
-        s
+        w
+    }
+
+    fn setup(&self) -> Result<Vec<u8>, Failure> {
+        self.opaque.clone().ok_or(Failure::Corrupt(u64::MAX))
     }
 
     // POST /v1/password/register {account, request}: the server's half, stateless
-    fn password_register<R: RngCore + CryptoRng>(&mut self, rng: &mut R, body: &[u8]) -> Result<Reply, Failure> {
+    fn password_register(&mut self, body: &[u8]) -> Result<Reply, Failure> {
         let v: Value = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
         let account = hex32(v["account"].as_str().unwrap_or_default()).map_err(Failure::Malformed)?;
         let req = b64(v["request"].as_str().unwrap_or_default())?;
-        let mut w = Writes::default();
-        let setup = self.opaque_setup(rng, &mut w);
-        let answer = password::register_answer(&setup, &req, &account)
+        let answer = password::register_answer(&self.setup()?, &req, &account)
             .map_err(|_| Failure::Malformed(Malformed::Json))?;
-        Ok(Reply {
-            writes: w,
-            ..Reply::json(json!({ "response": B64.encode(answer) }))
-        })
+        Ok(Reply::json(json!({ "response": B64.encode(answer) })))
     }
 
     // POST /v1/password/login {name, request}: one guess, counted now
@@ -702,6 +789,10 @@ impl Service {
             ));
         }
         let g = guess::guessed(&g, now);
+        let file = self.passwords.get(&account).cloned();
+        // everything that can fail first; memory changes after
+        let (state, answer) = password::login_answer(rng, &self.setup()?, file.as_deref(), &req, &account)
+            .map_err(|_| Failure::Malformed(Malformed::Json))?;
         let mut w = Writes::default();
         w.put.insert(
             format!("g:{}", hex::encode(account)),
@@ -712,10 +803,6 @@ impl Service {
             .unwrap_or_default(),
         );
         self.guesses.insert(account, g);
-        let setup = self.opaque_setup(rng, &mut w);
-        let file = self.passwords.get(&account).cloned();
-        let (state, answer) = password::login_answer(rng, &setup, file.as_deref(), &req, &account)
-            .map_err(|_| Failure::Malformed(Malformed::Json))?;
         let mut id = [0u8; 16];
         rng.fill_bytes(&mut id);
         let id = hex::encode(id);
@@ -761,6 +848,15 @@ impl Service {
 
     // the mail side took events up to `upto`; also what the object does
     // after handing them over itself
+    // one event handed over; any before it stay until handed over too
+    pub fn ack_one(&mut self, n: u64) -> Writes {
+        let mut w = Writes::default();
+        if self.outbox.remove(&n).is_some() {
+            w.delete.push(event_key(n));
+        }
+        w
+    }
+
     pub fn ack(&mut self, upto: u64) -> Writes {
         let mut w = Writes::default();
         let done: Vec<u64> = self.outbox.range(..=upto).map(|(n, _)| *n).collect();
@@ -807,8 +903,15 @@ impl Service {
             }
             "batch" if post => got(self.batch(body, now)),
             "hold" if post => got(self.hold(body, now)),
-            "password/register" if post => got(self.password_register(rng, body)),
-            "password/login" if post => got(self.password_login(rng, body, now)),
+            "password/register" if post => {
+                let made = self.ensure_setup(rng);
+                with_writes(got(self.password_register(body)), made)
+            }
+            "password/login" if post => {
+                let made = self.ensure_setup(rng);
+                with_writes(got(self.password_login(rng, body, now)), made)
+            }
+            "email" if post => got(self.email(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "outbox" if method == "GET" => {
                 if !self.authorized(auth) {
@@ -867,6 +970,12 @@ impl Service {
             }
         }
     }
+}
+
+fn with_writes(mut r: Reply, w: Writes) -> Reply {
+    r.writes.put.extend(w.put);
+    r.writes.delete.extend(w.delete);
+    r
 }
 
 // the request's kind from its path, for tests and the glue

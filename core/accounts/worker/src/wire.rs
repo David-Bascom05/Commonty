@@ -443,6 +443,19 @@ pub fn root_bytes(owner: &Key, account: &Key, root: &Key) -> Vec<u8> {
     b
 }
 
+pub const EMAIL_DOMAIN: &[u8] = b"commonty-accounts-email/v1\0";
+
+// what a way signs to change its account's outside address
+pub fn email_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, email: &str) -> Vec<u8> {
+    let mut b = EMAIL_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(&seq.to_be_bytes());
+    b.extend_from_slice(email.as_bytes());
+    b
+}
+
 // what an invite's key signs to hold a name for 30 minutes
 pub fn hold_bytes(owner: &Key, invite: &Key, name: &[u8]) -> Vec<u8> {
     let mut b = HOLD_DOMAIN.to_vec();

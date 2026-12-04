@@ -102,7 +102,7 @@ impl Users {
                         .service
                         .borrow_mut()
                         .as_mut()
-                        .map(|s| s.ack(e.n))
+                        .map(|s| s.ack_one(e.n))
                         .unwrap_or_default();
                     if self.store(w).await.is_err() {
                         *self.service.borrow_mut() = None;
