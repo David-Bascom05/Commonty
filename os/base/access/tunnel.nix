@@ -47,6 +47,10 @@ in
         DynamicUser = true;
         Restart = "always";
         RestartSec = 10;
+        # the core: last for the kernel to kill, and kept from systemd-oomd
+        # (os/base/system/memory.nix)
+        OOMScoreAdjust = -900;
+        ManagedOOMPreference = "avoid";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

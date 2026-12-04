@@ -35,6 +35,14 @@ let
       systemd.timers.commonty-update.enable = lib.mkForce false;
     };
     no-ssh = release "no-ssh" { services.openssh.enable = lib.mkForce false; };
+    # the kernel hangs once it is switched to: only the watchdog gets it back
+    hangs = release "hangs" {
+      systemd.services.hang = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.Type = "oneshot";
+        script = "echo 0 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger";
+      };
+    };
     # the running system alone cannot reach where releases come from
     no-network = release "no-network" {
       systemd.services.cut-off = {
@@ -71,6 +79,11 @@ let
 in
 {
   nodes = installed.nodes // {
+    # with a hardware watchdog, which resets the machine
+    box = {
+      imports = [ installed.nodes.box ];
+      virtualisation.qemu.options = [ "-device i6300esb" ];
+    };
     worker = {
       imports = [ installed.nodes.worker ];
       # also where releases are published, and a builder

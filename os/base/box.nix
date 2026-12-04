@@ -43,6 +43,8 @@
         inputs.lanzaboote.nixosModules.lanzaboote
         ./options.nix
         ./system/base.nix
+        ./system/memory.nix
+        ./system/watchdog.nix
         ./access/access.nix
         ./disks
         ./system/boot.nix

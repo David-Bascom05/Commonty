@@ -80,6 +80,10 @@ let
       Type = "oneshot";
       ExecStart = command "update" extra;
       TimeoutStartSec = "infinity";
+      # the core: last for the kernel to kill, and kept from systemd-oomd
+      # (os/base/system/memory.nix)
+      OOMScoreAdjust = -900;
+      ManagedOOMPreference = "avoid";
     };
   };
   needs = [
@@ -159,6 +163,10 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = command "boot-check" [ ];
+        # the core: last for the kernel to kill, and kept from systemd-oomd
+        # (os/base/system/memory.nix)
+        OOMScoreAdjust = -900;
+        ManagedOOMPreference = "avoid";
         TimeoutStartSec = cfg.deadline + 120;
       };
     };

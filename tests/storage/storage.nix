@@ -184,6 +184,11 @@ let
           addrs = lib.optional (p.home == b.home) "http://${p.ip}:7480";
         }) (lib.filterAttrs (n: _: n != name) boxes);
       };
+      # restarted sooner than on a box, as the test kills it
+      commonty.shed.commonty-storage = {
+        restartSec = "1s";
+        maxDelay = "4s";
+      };
       # started by the test, once the Worker knows the boxes' TPM keys
       systemd.services.commonty-storage = {
         wantedBy = lib.mkForce [ ];

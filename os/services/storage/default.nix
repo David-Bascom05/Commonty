@@ -74,6 +74,8 @@ let
   };
 in
 {
+  imports = [ ../../base/system/memory.nix ];
+
   options.commonty.storage = {
     enable = lib.mkEnableOption "the piece server";
     package = lib.mkOption {
@@ -194,6 +196,11 @@ in
       };
     };
     networking.firewall.allowedTCPPorts = lib.optional cfg.openFirewall cfg.port;
+    # restarted with backoff, and the last service shed for memory
+    commonty.shed.commonty-storage = {
+      keep = true;
+      cover = "the other boxes serve its pieces (2+1) and repair rebuilds what it held";
+    };
     environment.systemPackages = [ cfg.package ];
     environment.etc."commonty-storage/box.json".source = file;
     systemd.services.commonty-storage = {
@@ -218,8 +225,6 @@ in
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
         User = "commonty-storage";
         Group = "commonty-storage";
-        Restart = "always";
-        RestartSec = 5;
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [

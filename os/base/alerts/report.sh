@@ -6,7 +6,8 @@
 # From the wrapper: BOX, ALERTS, PCR_BANK; TUNNEL_READY where the box has a
 # tunnel, STORAGE=1 where it keeps the owner's files, STORAGE_ALONE=1 where no
 # other box stores with it, RESTARTS (how many in an hour is "keeps
-# restarting").
+# restarting"), SHED (a file: each service that may be shed, and what covers
+# it while it is down).
 dir=/boot/commonty/unlock
 [ -e "$dir/enrolled" ] || exit 0
 
@@ -57,6 +58,35 @@ storage() {
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
 }
 
+# Services left down after failing again and again: how often, how many of
+# those were kills for memory, and what does their job meanwhile
+shed() {
+  local u log n oom
+  for u in $1; do
+    log=$(journalctl -u "$u" -o cat --since -1h)
+    n=$(grep -c "Failed with result" <<<"$log" || true)
+    oom=$(grep -c "Failed with result 'oom-kill'" <<<"$log" || true)
+    printf '%s is down: it failed %s times in the last hour (%s killed for memory); the box runs without it and tries it again hourly. Meanwhile %s. ' \
+      "$u" "$n" "$oom" "$(jq -r --arg u "$u" '.[$u]' "$SHED")"
+  done
+}
+
+# The first hour after a boot the last one did not end cleanly
+# (os/base/system/watchdog.nix)
+restart() {
+  local why at boot
+  read -r why at boot </var/lib/commonty/watchdog/last 2>/dev/null || true
+  if [ "${boot:-}" != "$(cat /proc/sys/kernel/random/boot_id)" ] || [ "$(cut -d. -f1 /proc/uptime)" -ge 3600 ]; then
+    check restart true
+  elif [ "$why" = watchdog ]; then
+    check restart false "restarted by the watchdog at $(date -u -d "@$at" '+%F %T') UTC: it had hung"
+  elif [ "$why" = unclean ]; then
+    check restart false "restarted at $(date -u -d "@$at" '+%F %T') UTC without shutting down: a power cut, crash or hang"
+  else
+    check restart true
+  fi
+}
+
 checks() {
   if [ "$(zpool status -x 2>&1)" = "all pools are healthy" ]; then
     check disks true
@@ -70,10 +100,15 @@ checks() {
     if [ -z "$full" ]; then check "space-$level" true; else check "space-$level" false "$full"; fi
   done
 
-  local failed
-  failed=$(systemctl list-units --state=failed --plain --no-legend |
-    awk '$1 !~ /^commonty-(report|enrol)\./ {printf "%s ", $1}')
-  if [ -z "$failed" ]; then check services true; else check services false "failed: $failed"; fi
+  local failed down
+  failed=$(systemctl list-units --state=failed --plain --no-legend | awk '{print $1}' |
+    grep -vE '^commonty-(report|enrol)\.' || true)
+  down=$(grep -xFf <(jq -r 'keys[]' "$SHED") <<<"$failed" || true)
+  failed=$(grep -vxFf <(jq -r 'keys[]' "$SHED") <<<"$failed" | tr '\n' ' ' || true)
+  if [ -z "${failed// /}" ]; then check services true; else check services false "failed: $failed"; fi
+  if [ -z "$down" ]; then check shed true; else check shed false "$(shed "$down")"; fi
+
+  restart
 
   local state=/var/lib/commonty/update/state.json rolled=
   if [ -s "$state" ]; then
