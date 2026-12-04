@@ -26,7 +26,10 @@ let
       config.systemd.package
     ];
     text = ''
-      for m in ${toString hardware}; do modprobe -q "$m" || true; done
+      # the first that finds its timer; one is all systemd feeds
+      for m in ${toString hardware}; do
+        [ -e /sys/class/watchdog/watchdog0 ] || modprobe -q "$m" || true
+      done
       if ! [ -e /sys/class/watchdog/watchdog0 ]; then
         echo "no hardware watchdog: the kernel's software one stands in"
         modprobe softdog
