@@ -5,7 +5,9 @@ reporting()
 with subtest("the machine's own watchdog is fed, and the last boot ended cleanly"):
     assert box.succeed("cat /sys/class/watchdog/watchdog0/identity").strip() == "i6300ESB timer"
     assert box.succeed("cat /sys/class/watchdog/watchdog0/state").strip() == "active"
-    box.fail("test -e /sys/class/watchdog/watchdog1")
+    # the chipset's own timer is found too, later, and left alone
+    assert box.succeed("cat /sys/class/watchdog/watchdog1/identity").strip() == "iTCO_wdt"
+    assert box.succeed("cat /sys/class/watchdog/watchdog1/state").strip() == "inactive"
     box.succeed("grep -q '^clean ' /var/lib/commonty/watchdog/last")
     report()
     assert "restart:" not in mail(), mail()
