@@ -183,10 +183,6 @@ impl Device {
         inner.synced = now();
         inner.network = network;
         drop(inner);
-        // the owner's device from before accounts finds its account
-        if let Err(e) = crate::account::bind_owner(self) {
-            eprintln!("the owner's account: {e}");
-        }
         Ok(())
     }
 

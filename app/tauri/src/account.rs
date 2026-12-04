@@ -539,9 +539,6 @@ impl Device {
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {
-        if let Manage::OwnerCode = m {
-            return self.owner_code();
-        }
         let b = self
             .bound()
             .filter(|b| !b.joining)
@@ -643,30 +640,9 @@ impl Device {
                 let (upload, cid, secret) = users.password_register(&account, &Speak(me.as_ref()), password)?;
                 self.add_way(&users, &account, me.as_ref(), PASSWORD, secret, Some((&upload, cid.as_str())))?
             }
-            Manage::OwnerCode => return self.owner_code(),
         };
         let _ = self.fresh_state();
         Ok(step)
-    }
-
-    // The code `commonty account create-owner --device` takes: this
-    // device's key and its signature as a way in of the owner's account.
-    // Only on the device whose storage is the fleet owner's
-    fn owner_code(&self) -> Result<Step, String> {
-        let owner = self.users()?.owner();
-        let (mine, me) = self.with_client(|c| Ok((c.owner(), c.device_key())))?;
-        if mine != owner {
-            return Err("this device's storage is not the fleet owner's".into());
-        }
-        let w = Way {
-            key: me.public(),
-            kind: DEVICE,
-        };
-        let sig = me.sign(&way_bytes(&owner, &owner, &w));
-        Ok(Step {
-            owner_code: Some(format!("{}:{}", hex::encode(me.public()), hex::encode(sig))),
-            ..Step::default()
-        })
     }
 
     // a way that is not a device: a member at the boxes, then a way at the users service
@@ -693,33 +669,6 @@ impl Device {
     }
 }
 
-/// The owner's first device, set up before accounts by the storage command,
-/// is bound to the owner's account once `commonty account create-owner`
-/// made it: the account is its storage key, and its device is listed
-pub(crate) fn bind_owner(device: &Device) -> Result<(), String> {
-    if device.bound().is_some() {
-        return Ok(());
-    }
-    let users = device.users()?;
-    let owner = users.owner();
-    let me = device.with_client(|c| Ok((c.owner(), c.device_key().public())))?;
-    if me.0 != owner {
-        return Ok(());
-    }
-    let st = device.fresh_state()?;
-    if rules::speaker_ok(&st.signin, &owner, &me.1) && rules::find(&st.signin, &owner).is_some() {
-        write_bound(
-            &device.dir,
-            &Bound {
-                username: st.username(&owner).unwrap_or_default(),
-                account: hex::encode(owner),
-                joining: false,
-            },
-        )?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 impl Device {
     pub(crate) fn test_add_box(&self, path: &Path) -> Result<(), String> {
@@ -741,6 +690,20 @@ impl Device {
             Ok((commonty_mail::keys::mail_public(k).unwrap(), g, hex::encode(c.owner())))
         })
         .unwrap()
+    }
+
+    /// an invite from this device's account (an admin's), and its code
+    pub(crate) fn test_invite(&self, email: Option<&str>) -> String {
+        let account = self.bound().and_then(|b| b.key()).unwrap();
+        let me = self.with_client(|c| Ok(c.device_key())).unwrap();
+        let secret = commonty_accounts::codes::new_secret().unwrap();
+        let code = commonty_accounts::codes::invite_code(&secret);
+        let invitee = invite_key(&secret).public();
+        self.users()
+            .unwrap()
+            .invite(&account, &Speak(me.as_ref()), &invitee, email, email.map(|_| code.as_str()))
+            .unwrap();
+        code
     }
 
     /// a mail key published as this device would after the generation moved

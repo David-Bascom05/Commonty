@@ -1,13 +1,12 @@
 // `commonty account` against the users Worker's logic on this machine: the
-// owner's account made once with an admin SSH key (made here with
-// ssh-keygen), an invite, the listing, and everything a client checks.
+// fleet's first invite, made with an admin SSH key (made here with
+// ssh-keygen) while there is no account, the listing, and everything a
+// client checks.
 use commonty_accounts::codes::{invite_key, parse_invite_code};
 use commonty_accounts::Speaker;
-use commonty_accounts_core::signin::{Way, DEVICE};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::way_bytes;
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::SigningKey;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -38,7 +37,7 @@ fn commonty(args: &[&str]) -> (bool, String, String) {
 }
 
 #[test]
-fn the_owner_once_then_invites() {
+fn the_first_invite_then_the_first_account_owns_the_fleet() {
     let tmp = tempfile::tempdir().unwrap();
     let (key, public) = ssh_key(tmp.path());
     fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -47,67 +46,76 @@ fn the_owner_once_then_invites() {
         serde_json::json!({ "adminKeys": [public] }).to_string(),
     )
     .unwrap();
-    // the owner's storage key, and their app's device key and its signature
-    let storage = SigningKey::from_bytes(&[5; 32]);
-    let owner = storage.public();
-    let device = SigningKey::from_bytes(&[6; 32]);
-    let w = Way { key: device.public(), kind: DEVICE };
-    let code = format!(
-        "{}:{}",
-        hex::encode(device.public()),
-        hex::encode(Signer::sign(&device, &way_bytes(&owner, &owner, &w)).to_bytes())
-    );
-    let (addr, service) = serve(Service::new(owner, vec![public.clone()])).unwrap();
+    // the fleet's key: no one's
+    let fleet = [5; 32];
+    let (addr, service) = serve(Service::new(fleet, vec![public.clone()])).unwrap();
     let url = format!("http://{addr}");
     let repo = tmp.path().to_str().unwrap();
     let key = key.to_str().unwrap();
     let base = ["--repo", repo, "--url", &url, "--key", key];
+    let hexed = hex::encode(fleet);
+    let code_of = |out: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix("Invite code: "))
+            .unwrap()
+            .to_string()
+    };
 
-    let mut args = vec!["account", "create-owner", "--name", "david", "--storage-key"];
-    let hexed = hex::encode(owner);
-    args.extend([hexed.as_str(), "--device", &code, "--email", "david@example.org"]);
+    // fleet.json does not name the fleet's key yet: it must be given
+    let mut args = vec!["account", "first-invite"];
     args.extend(base);
-    let (ok, out, err) = commonty(&args);
-    assert!(ok, "{out}{err}");
-    assert!(out.contains("david is the fleet owner's account"), "{out}");
-
-    // only once
     let (ok, _, err) = commonty(&args);
     assert!(!ok);
-    assert!(err.contains("already has accounts"), "{err}");
+    assert!(err.contains("give --owner"), "{err}");
 
-    let mut args = vec!["account", "invite", "--email", "ann@example.org"];
+    args.extend(["--owner", hexed.as_str()]);
+    let (ok, out, err) = commonty(&args);
+    assert!(ok, "{out}{err}");
+    let code = code_of(&out);
+    let first = invite_key(&parse_invite_code(&code).unwrap());
+    assert!(out.contains("fleet.json now names the fleet's key"), "{out}");
+    let fleet_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(tmp.path().join("fleet/fleet.json")).unwrap()).unwrap();
+    assert_eq!(fleet_json["usersOwner"], hexed);
+    assert_eq!(fleet_json["usersUrl"], url);
+
+    // a lost code: another, while nobody has joined
+    let mut args = vec!["account", "first-invite"];
     args.extend(base);
     let (ok, out, err) = commonty(&args);
     assert!(ok, "{out}{err}");
-    let code = out
-        .lines()
-        .find_map(|l| l.strip_prefix("Invite code: "))
-        .unwrap()
-        .to_string();
-    let invitee = invite_key(&parse_invite_code(&code).unwrap()).public();
+    assert_ne!(code_of(&out), code);
+    assert!(!out.contains("fleet.json now"), "{out}");
 
-    let mut args = vec!["account", "list"];
-    args.extend(base);
-    let (ok, out, err) = commonty(&args);
+    let mut list = vec!["account", "list"];
+    list.extend(base);
+    let (ok, out, err) = commonty(&list);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("2 open invites"), "{out}");
+
+    // the first person joins with the code, as anyone does
+    let u = commonty_accounts::Users::http(&url, fleet, vec![public.clone()]);
+    u.hold(&first, "david").unwrap();
+    let root = SigningKey::from_bytes(&[6; 32]);
+    let device = SigningKey::from_bytes(&[7; 32]);
+    let david = u.sign_up(&first, "david", &root, &device, None).unwrap();
+    assert_eq!(david, Speaker::public(&first));
+    {
+        let s = service.lock().unwrap();
+        assert_eq!(s.state().names.owner, david, "the first account owns the fleet");
+    }
+    let (ok, out, err) = commonty(&list);
     assert!(ok, "{out}{err}");
     assert!(out.contains("david  admin  1 ways in + recovery key  (reminded: one device)"), "{out}");
     assert!(out.contains("1 open invites"), "{out}");
 
-    let s = service.lock().unwrap();
-    assert!(s.state().names.invited.contains(&invitee));
-    let ev = s.outbox();
-    assert_eq!(ev[0].event, "invite-created");
-    assert_eq!(ev[0].code.as_deref(), Some(code.as_str()));
+    // only before the first account
+    let (ok, _, err) = commonty(&args);
+    assert!(!ok);
+    assert!(err.contains("already has accounts"), "{err}");
 
-    // the owner key is pinned in fleet.json now
-    let fleet: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(tmp.path().join("fleet/fleet.json")).unwrap()).unwrap();
-    assert_eq!(fleet["usersOwner"], hex::encode(owner));
-
-    // a Worker serving another owner's log is refused, whatever it says
-    let other_owner = SigningKey::from_bytes(&[8; 32]).public();
-    let (addr2, _) = serve(Service::new(other_owner, vec![public.clone()])).unwrap();
+    // a Worker serving another fleet's log is refused, whatever it says
+    let (addr2, _) = serve(Service::new([8; 32], vec![public.clone()])).unwrap();
     let url2 = format!("http://{addr2}");
     let (ok, _, err) = commonty(&["account", "list", "--repo", repo, "--url", &url2]);
     assert!(!ok);
@@ -116,15 +124,28 @@ fn the_owner_once_then_invites() {
     let (ok, _, err) = commonty(&["account", "list", "--repo", repo, "--url", "http://users.example.org"]);
     assert!(!ok);
     assert!(err.contains("https"), "{err}");
+}
 
-    // a key that is not fleet.json's is refused
-    drop(s);
+#[test]
+fn a_key_fleet_json_does_not_list_makes_no_invite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, public) = ssh_key(tmp.path());
+    fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    fs::write(
+        tmp.path().join("fleet/fleet.json"),
+        serde_json::json!({ "adminKeys": [public], "usersOwner": hex::encode([5; 32]) }).to_string(),
+    )
+    .unwrap();
+    let (addr, service) = serve(Service::new([5; 32], vec![public.clone()])).unwrap();
+    let url = format!("http://{addr}");
     let other = tmp.path().join("other");
     fs::create_dir_all(&other).unwrap();
     let (stranger, _) = ssh_key(&other);
-    let mut args = vec!["account", "invite", "--repo", repo, "--url", &url, "--key"];
-    args.push(stranger.to_str().unwrap());
-    let (ok, _, err) = commonty(&args);
+    let repo = tmp.path().to_str().unwrap();
+    let (ok, _, err) = commonty(&[
+        "account", "first-invite", "--repo", repo, "--url", &url, "--key", stranger.to_str().unwrap(),
+    ]);
     assert!(!ok);
     assert!(err.contains("bad signature"), "{err}");
+    assert!(service.lock().unwrap().is_empty());
 }

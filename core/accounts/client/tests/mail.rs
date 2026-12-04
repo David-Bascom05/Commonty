@@ -10,12 +10,11 @@
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry, Key};
-use commonty_accounts_core::signin::{Change, Step, Way, DEVICE};
-use commonty_accounts_core::username::Name;
+use commonty_accounts_core::signin::DEVICE;
 use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::Act;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
 use commonty_mail::keys::{mail_public, mail_secret};
 use commonty_mail::sealed::{open, Head, Sealed};
 use commonty_mail_box::{Answer, Hold, HttpHold};
@@ -23,6 +22,7 @@ use commonty_storage::client::Client;
 use commonty_storage::keys::{FileDeviceKey, KeySigner, Keys};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -108,6 +108,41 @@ fn post(url: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String) {
     (a.status().as_u16(), a.body_mut().read_to_string().unwrap_or_default())
 }
 
+fn ssh_key(dir: &Path) -> (PathBuf, String) {
+    let key = dir.join("admin");
+    assert!(Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "admin", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success());
+    let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    (key, public.trim().to_string())
+}
+
+// `commonty account first-invite`: the admin key signs an invite for the fleet's key
+fn first_invite(u: &Users, admin: &Path, invitee: Key) {
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry {
+        signer: u.owner(),
+        seq: Users::next_names_seq(&st, &u.owner()),
+        action: Action::Invite(invitee),
+        at: 0,
+    });
+    let mut sign = Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-q", "-n", SSH_NAMESPACE, "-f"])
+        .arg(admin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sign.stdin.take().unwrap().write_all(&u.admin_bytes(&act)).unwrap();
+    let out = sign.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let armour = String::from_utf8(out.stdout).unwrap();
+    u.submit(vec![u.admin_signed(&act, armour)], json!({})).unwrap();
+}
+
 #[test]
 fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     let tmp = tempfile::tempdir().unwrap();
@@ -118,34 +153,28 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     let _node = mail_worker(port, &notices_file, &names, &users_key);
     let mail = format!("http://127.0.0.1:{port}");
 
-    let owner = SigningKey::from_bytes(&[5; 32]);
-    let owner_key = Speaker::public(&owner);
-    let mut service = Service::new(owner_key, vec![]);
+    // the fleet's key: no one's
+    let fleet = [5; 32];
+    let (admin, admin_public) = ssh_key(tmp.path());
+    let mut service = Service::new(fleet, vec![admin_public.clone()]);
     service.set_mail(Some(MailSide { names, users: users_key, link_origin: "https://commonty.org".into() }));
     let (addr, svc) = serve(service).unwrap();
-    let u = Users::http(&format!("http://{addr}"), owner_key, vec![]);
+    let u = Users::http(&format!("http://{addr}"), fleet, vec![admin_public]);
     let pumped = |at: u64| pump(&svc, &mail, at);
 
-    // the owner: its own key claims, one device, an address
+    // the first invite, by the admin key; david joins with it, one device and an address
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&u, &admin, Speaker::public(&first));
+    u.hold(&first, "david").unwrap();
     let laptop = SigningKey::from_bytes(&[6; 32]);
-    let st = u.state().unwrap();
-    let claim = u.signed(
-        &Act::Names(Entry { signer: owner_key, seq: Users::next_names_seq(&st, &owner_key), action: Action::Claim(Name::new(b"david").unwrap()), at: 0 }),
-        &owner,
-    );
-    let w = Way { key: Speaker::public(&laptop), kind: DEVICE };
-    let mut reg = u.signed(
-        &Act::SignIn(Step { account: owner_key, by: owner_key, seq: 1, change: Change::Register(owner_key, w), proven: true }),
-        &owner,
-    );
-    reg.proof = Some(u.proof(&owner_key, &w, &laptop));
-    u.submit(vec![claim, reg], json!({ "email": "david@example.org" })).unwrap();
+    let david_root = SigningKey::from_bytes(&[4; 32]);
+    let david = u.sign_up(&first, "david", &david_root, &laptop, Some("david@example.org")).unwrap();
 
-    // an invite, emailed
+    // an invite, emailed: david owns the fleet, as the first account
     let secret = new_secret().unwrap();
     let code = invite_code(&secret);
     let ik = invite_key(&secret);
-    u.invite(&owner_key, &laptop, &Speaker::public(&ik), Some("ann@example.org"), Some(&code)).unwrap();
+    u.invite(&david, &laptop, &Speaker::public(&ik), Some("ann@example.org"), Some(&code)).unwrap();
     let t = now();
     assert!(pumped(t) >= 3, "the table, and both addresses asked to be confirmed");
     assert!(notices(&notices_file).is_empty(), "nothing to unconfirmed addresses");

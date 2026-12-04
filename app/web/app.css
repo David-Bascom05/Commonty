@@ -33,7 +33,7 @@ button {
 #way-list { list-style: none; margin: 0 0 1rem; padding: 0; }
 #way-list li { display: flex; gap: 1rem; align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--line); }
 #way-list .kind { color: #6b6b5e; min-width: 7rem; }
-#recovery-key, #join-code, #owner-code { font-size: 1.15rem; letter-spacing: 0.04em; user-select: all; }
+#recovery-key, #join-code { font-size: 1.15rem; letter-spacing: 0.04em; user-select: all; }
 #qr { image-rendering: pixelated; background: #fff; }
 .warn { color: var(--error); }
 

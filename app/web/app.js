@@ -24,7 +24,6 @@ async function refresh() {
   show("join", !status.setUp);
   show("account", status.setUp && status.unlocked && status.account !== null);
   show("inbox", status.setUp && status.unlocked && status.account !== null);
-  show("owner-code-button", status.setUp && status.unlocked && status.account === null);
   for (const el of document.querySelectorAll(".needs-pin")) el.hidden = !status.needsPin;
   renderJoin();
   renderAccount(status.account);
@@ -253,10 +252,6 @@ $("add-passkey").addEventListener("click", () => manage({ do: "addPasskey",
   pin: status.needsPin ? take("again") : null }));
 $("set-password").addEventListener("click", () => manage({ do: "setPassword",
   password: take("new-password"), pin: status.needsPin ? take("again") : null }));
-$("owner-code-button").addEventListener("click", async () => {
-  try { $("owner-code").textContent = (await invoke("manage", { action: { do: "ownerCode" } })).ownerCode; }
-  catch (e) { $("settings-error").textContent = String(e); }
-});
 
 $("unlock").addEventListener("submit", async (e) => {
   e.preventDefault();

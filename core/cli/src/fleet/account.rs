@@ -1,6 +1,6 @@
-//! Accounts from the admin's machine (docs/design/accounts.md): the fleet
-//! owner's account, made once with the admin key fleet.json trusts, and
-//! invites. Everything shown is read from the users Worker's log and checked
+//! Accounts from the admin's machine (docs/design/accounts.md): the fleet's
+//! first invite, signed with the admin key fleet.json trusts, and the list of
+//! accounts. Everything shown is read from the users Worker's log and checked
 //! here, never taken on the Worker's word.
 use super::unlock::piped;
 use anyhow::{bail, Context, Result};
@@ -9,10 +9,8 @@ use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::users::hex32;
 use commonty_accounts::Users;
 use commonty_accounts_core::log::{Action, Entry};
-use commonty_accounts_core::signin::{self, Change, Step, Way, DEVICE};
-use commonty_accounts_core::username::Name;
+use commonty_accounts_core::signin;
 use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
-use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
@@ -23,12 +21,11 @@ pub const DEFAULT_URL: &str = "https://users.commonty.org";
 
 #[derive(clap::Subcommand)]
 pub enum Account {
-    /// Make the fleet owner's account: the first one, signed with the admin
-    /// key. The owner's storage key becomes the account's, so what it stores
-    /// stays its own. Refused once an owner exists
-    CreateOwner(CreateOwner),
-    /// Invite someone: a code for them, emailed when the mail side is there
-    Invite(Invite),
+    /// The fleet's first invite, signed with the admin key while the fleet
+    /// has no account: a code for the first person, who joins with it in the
+    /// app like anyone. Whoever joins first owns the fleet and invites the
+    /// rest; the admin key invites no one after that
+    FirstInvite(Admin),
     /// Every account, its ways in, and the open invites, from the checked log
     List(Admin),
 }
@@ -45,39 +42,11 @@ pub struct Admin {
     /// The users service
     #[arg(long, default_value = DEFAULT_URL)]
     pub url: String,
-    /// The fleet owner's account key (64 hex digits): their storage owner key,
-    /// as the users Worker's FLEET_OWNER. fleet.json's usersOwner when not
-    /// given; never taken from the Worker
+    /// The fleet's key (64 hex digits), as the users Worker's FLEET_OWNER:
+    /// no one's account, named in every signature. fleet.json's usersOwner
+    /// when not given; never taken from the Worker
     #[arg(long)]
     pub owner: Option<String>,
-}
-
-#[derive(clap::Args)]
-pub struct CreateOwner {
-    /// The owner's username
-    #[arg(long)]
-    name: String,
-    /// The owner's storage owner key (`commonty-storage fleet owner`)
-    #[arg(long)]
-    storage_key: String,
-    /// The code the owner's app shows under "This device" (its key and its
-    /// signature): the account's first way in
-    #[arg(long)]
-    device: String,
-    /// The owner's own outside address, for sign-in notices
-    #[arg(long)]
-    email: Option<String>,
-    #[command(flatten)]
-    admin: Admin,
-}
-
-#[derive(clap::Args)]
-pub struct Invite {
-    /// Where the invite email goes
-    #[arg(long)]
-    email: Option<String>,
-    #[command(flatten)]
-    admin: Admin,
 }
 
 #[derive(Deserialize)]
@@ -96,27 +65,23 @@ fn fleet(repo: &Path) -> Result<Fleet> {
 
 pub fn run(command: &Account) -> Result<()> {
     match command {
-        Account::CreateOwner(args) => create_owner(args),
-        Account::Invite(args) => invite(args),
+        Account::FirstInvite(args) => first_invite(args),
         Account::List(args) => list(args),
     }
 }
 
-// The owner's key from what the admin holds (the argument, fleet.json),
-// never from the Worker: a Worker naming another owner is refused.
-fn users(a: &Admin, owner: Option<[u8; 32]>) -> Result<Users> {
+// The fleet's key from what the admin holds (the argument, fleet.json),
+// never from the Worker: a Worker naming another is refused.
+fn users(a: &Admin) -> Result<Users> {
     commonty_accounts::transport::safe_url(&a.url).map_err(anyhow::Error::msg)?;
     let f = fleet(&a.repo)?;
-    let owner = match (owner, &a.owner, &f.users_owner) {
-        (Some(o), _, _) => o,
-        (None, Some(o), _) | (None, None, Some(o)) => hex32(o).map_err(anyhow::Error::msg)?,
-        (None, None, None) => bail!(
-            "fleet.json has no usersOwner: give --owner (the users Worker's FLEET_OWNER), or make the owner's account first"
-        ),
+    let owner = match (&a.owner, &f.users_owner) {
+        (Some(o), _) | (None, Some(o)) => hex32(o).map_err(anyhow::Error::msg)?,
+        (None, None) => bail!("fleet.json has no usersOwner: give --owner (the users Worker's FLEET_OWNER)"),
     };
     if let Some(pinned) = &f.users_owner {
         if hex32(pinned).map_err(anyhow::Error::msg)? != owner {
-            bail!("that is not the owner key fleet.json names");
+            bail!("that is not the fleet key fleet.json names");
         }
     }
     let u = Users::http(&a.url, owner, f.admin_keys);
@@ -131,115 +96,50 @@ fn ssh_sign(key: &Path, message: &[u8]) -> Result<String> {
     piped(sign, message).context("signing with the admin key")
 }
 
-/// The device code an app shows: its way key and its signature of
-/// way_bytes for the account, hex, joined by a colon
-pub fn parse_device(code: &str) -> Result<([u8; 32], String)> {
-    let (k, sig) = code
-        .trim()
-        .split_once(':')
-        .context("a device code is <key>:<signature>")?;
-    let key = hex32(k).map_err(anyhow::Error::msg)?;
-    if sig.len() != 128 || hex::decode(sig).is_err() {
-        bail!("the device code's signature is not 64 bytes of hex");
-    }
-    Ok((key, sig.to_string()))
-}
-
-fn key_path(a: &Admin) -> Result<&Path> {
-    a.key
+fn first_invite(args: &Admin) -> Result<()> {
+    let u = users(args)?;
+    let key = args
+        .key
         .as_deref()
-        .context("give --key: the admin's SSH key (or its public half, held by an agent)")
-}
-
-fn create_owner(args: &CreateOwner) -> Result<()> {
-    let owner = hex32(&args.storage_key).map_err(anyhow::Error::msg)?;
-    VerifyingKey::from_bytes(&owner).context("the storage key is not a key")?;
-    let name = Name::new(args.name.as_bytes())
-        .context("a username is 2 to 39 lowercase letters, numbers and single hyphens, not a reserved word")?;
-    let (device, proof) = parse_device(&args.device)?;
-    let u = users(&args.admin, Some(owner))?;
-    let key = key_path(&args.admin)?;
+        .context("give --key: the admin's SSH key (or its public half, held by an agent)")?;
     let st = u.state().map_err(anyhow::Error::msg)?;
     if !st.names.accounts.is_empty() {
-        bail!("the fleet already has accounts: the owner's is made once");
+        bail!("the fleet already has accounts: its first account invites now, in the app");
     }
-    let claim = Act::Names(Entry {
-        signer: owner,
-        seq: Users::next_names_seq(&st, &owner),
-        action: Action::Claim(name),
-        at: 0,
-    });
-    let w = Way {
-        key: device,
-        kind: DEVICE,
-    };
-    let register = Act::SignIn(Step {
-        account: owner,
-        by: owner,
-        seq: 1,
-        change: Change::Register(owner, w),
-        proven: true,
-    });
-    let claim = u.admin_signed(&claim, ssh_sign(key, &u.admin_bytes(&claim))?);
-    let mut register = u.admin_signed(&register, ssh_sign(key, &u.admin_bytes(&register))?);
-    register.proof = Some(proof);
-    let extra = match &args.email {
-        Some(e) => json!({ "email": e }),
-        None => json!({}),
-    };
-    u.submit(vec![claim, register], extra)
-        .map_err(anyhow::Error::msg)?;
-    let st = u.state().map_err(anyhow::Error::msg)?;
-    // the owner key, kept in the fleet's own file: the app is built with it
-    // and every later command checks the Worker against it
-    let path = args.admin.repo.join(FLEET).join("fleet.json");
-    let text = fs::read_to_string(&path).context("reading fleet.json")?;
-    let mut text = super::storage::set_field(&text, "usersOwner", &hex::encode(owner))?;
-    if args.admin.url != DEFAULT_URL {
-        text = super::storage::set_field(&text, "usersUrl", &args.admin.url)?;
-    }
-    fs::write(&path, text).context("writing fleet.json")?;
-    println!(
-        "{} is the fleet owner's account, with one device and the recovery key.",
-        st.username(&owner).unwrap_or_default()
-    );
-    println!("Add a second device or a security key in the app: until then it keeps reminding.");
-    println!("fleet.json now names the owner's key (usersOwner): commit it, and build the app with it.");
-    Ok(())
-}
-
-fn invite(args: &Invite) -> Result<()> {
-    let u = users(&args.admin, None)?;
-    let key = key_path(&args.admin)?;
-    let st = u.state().map_err(anyhow::Error::msg)?;
-    let owner = u.owner();
+    let fleet_key = u.owner();
     let secret = new_secret().map_err(anyhow::Error::msg)?;
     let code = invite_code(&secret);
     let invitee = commonty_accounts::Speaker::public(&invite_key(&secret));
     let act = Act::Names(Entry {
-        signer: owner,
-        seq: Users::next_names_seq(&st, &owner),
+        signer: fleet_key,
+        seq: Users::next_names_seq(&st, &fleet_key),
         action: Action::Invite(invitee),
         at: 0,
     });
     let signed = u.admin_signed(&act, ssh_sign(key, &u.admin_bytes(&act))?);
-    let mut extra = json!({});
-    if let Some(e) = &args.email {
-        // the email side sends the code; without it, nothing is sent
-        extra = json!({ "email": e, "code": code });
+    u.submit(vec![signed], json!({})).map_err(anyhow::Error::msg)?;
+    // the fleet's key, kept in the fleet's own file: the app is built with it
+    // and every later command checks the Worker against it
+    let path = args.repo.join(FLEET).join("fleet.json");
+    let before = fs::read_to_string(&path).context("reading fleet.json")?;
+    let mut text = super::storage::set_field(&before, "usersOwner", &hex::encode(fleet_key))?;
+    if args.url != DEFAULT_URL {
+        text = super::storage::set_field(&text, "usersUrl", &args.url)?;
     }
-    u.submit(vec![signed], extra).map_err(anyhow::Error::msg)?;
+    let pinned = text != before;
+    if pinned {
+        fs::write(&path, text).context("writing fleet.json")?;
+    }
     println!("Invite code: {code}");
-    if args.email.is_some() {
-        println!("It is queued for the invite email. It holds a name for 30 minutes at a time until used.");
-    } else {
-        println!("Give it to them: the app asks for it when they join.");
+    println!("Give it to the first person: they join with it in the app. Whoever joins first owns the fleet.");
+    if pinned {
+        println!("fleet.json now names the fleet's key (usersOwner): commit it, and build the app with it.");
     }
     Ok(())
 }
 
 fn list(args: &Admin) -> Result<()> {
-    let u = users(args, None)?;
+    let u = users(args)?;
     let st = u.state().map_err(anyhow::Error::msg)?;
     print!("{}", table(&st));
     Ok(())

@@ -19,8 +19,8 @@ use std::sync::Arc;
 pub use commonty_accounts::Users;
 
 /// fleet.json as the app was built with it: the users service's address
-/// (`usersUrl`), the owner's account key once known (`usersOwner`), and the
-/// admin keys whose SSH signatures the log may carry
+/// (`usersUrl`), the fleet's key once known (`usersOwner`), and the admin
+/// keys whose SSH signatures (the first invite) the log may carry
 pub const FLEET: &str = include_str!("../../../fleet/fleet.json");
 
 pub const DEFAULT_URL: &str = "https://users.commonty.org";
@@ -156,8 +156,8 @@ pub fn write_bound(dir: &Path, b: &Bound) -> Result<(), String> {
     fs::rename(&tmp, dir.join(BOUND)).map_err(|e| e.to_string())
 }
 
-/// The users service's owner key: fleet.json's `usersOwner`, as the app was
-/// built (`commonty account create-owner` writes it), never the service's
+/// The users service's fleet key: fleet.json's `usersOwner`, as the app was
+/// built (`commonty account first-invite` writes it), never the service's
 /// own word. Without it there is no signing in yet
 pub fn owner_key(cfg: &Config) -> Result<Key, String> {
     cfg.owner

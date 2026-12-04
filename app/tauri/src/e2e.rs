@@ -1,9 +1,10 @@
 //! Signing in from end to end, headless: the users service's logic on this
-//! machine over HTTP, the `commonty` command making the owner's account and
-//! an invite, and app devices (their key stores in files) signing up with a
-//! held name, joining by code with the approval on a device already in,
-//! signing in with a security key, a password and the recovery key, and a
-//! revoke cutting a device off at the users service and at the boxes.
+//! machine over HTTP, the `commonty` command making the fleet's first
+//! invite, and app devices (their key stores in files) signing up with a
+//! held name (the first of them then inviting), joining by code with the
+//! approval on a device already in, signing in with a security key, a
+//! password and the recovery key, and a revoke cutting a device off at the
+//! users service and at the boxes.
 //!
 //! The command is found at COMMONTY_CLI, else beside this test's binary
 //! (`cargo build -p commonty` first).
@@ -18,7 +19,6 @@ use commonty_app_core::commands::{Manage, SignIn};
 use commonty_app_core::lock::Why;
 use commonty_app_keystore::FileStore;
 use commonty_storage::catalog::BoxRec;
-use commonty_storage::client::Client;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -104,7 +104,7 @@ fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
     text
 }
 
-fn ssh_key(dir: &Path) -> (PathBuf, String) {
+pub(crate) fn ssh_key(dir: &Path) -> (PathBuf, String) {
     let key = dir.join("admin");
     assert!(Command::new("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-C", "admin", "-f"])
@@ -122,7 +122,7 @@ fn recovery_groups(key: &str, asked: &[usize]) -> Vec<String> {
 }
 
 #[test]
-fn owner_invite_sign_up_join_approve_ways_in_and_revoke() {
+fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -132,21 +132,8 @@ fn owner_invite_sign_up_join_approve_ways_in_and_revoke() {
     )
     .unwrap();
 
-    // the owner's laptop, set up before accounts by the storage command: its
-    // storage key becomes the owner's account
-    let laptop_dir = tmp.path().join("laptop");
-    let owner_box = tmp.path().join("owner-box");
-    let owner = {
-        let store = FileStore::new(laptop_dir.join("keys"));
-        let key = crate::devkey::HeldKey::load(&store, Some(PIN)).unwrap();
-        let root = commonty_storage::keys::Keys::generate().unwrap();
-        let mut c = Client::init_keys_with(&laptop_dir.join(crate::device::STORAGE), "laptop", &root, Arc::new(key)).unwrap();
-        c.add_box(&owner_box, "r", "h", "box").unwrap();
-        c.put("plans.txt", b"the owner's").unwrap();
-        c.save().unwrap();
-        c.sync().unwrap();
-        c.owner()
-    };
+    // the fleet's key: no one's
+    let owner = [3; 32];
     let (addr, service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
     let url = format!("http://{addr}");
     let ann_box = tmp.path().join("ann-box");
@@ -161,26 +148,34 @@ fn owner_invite_sign_up_join_approve_ways_in_and_revoke() {
     };
     let repo = w.tmp.path();
 
+    // the admin key makes the first invite; the first person joins like anyone
+    let out = commonty(repo, &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = w.device("laptop");
-    laptop.unlock(Some(PIN)).unwrap();
-    let code = laptop.manage(&Manage::OwnerCode).unwrap().owner_code.unwrap();
-    let out = commonty(repo, &url, &admin, &[
-        "account", "create-owner", "--name", "david", "--storage-key", &hex::encode(owner),
-        "--device", &code, "--email", "david@example.org",
-    ]);
-    assert!(out.contains("david is the fleet owner's account"), "{out}");
-    laptop.lock(Why::Asked);
-    laptop.unlock(Some(PIN)).unwrap();
-    let a = laptop.status().account.expect("the laptop found its account");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    let s = laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    let recovery = s.recovery.clone().unwrap();
+    laptop
+        .sign_in(&SignIn::ConfirmRecovery { groups: recovery_groups(&recovery, &s.confirm) })
+        .unwrap();
+    let a = laptop.status().account.expect("the laptop has its account");
     assert_eq!(a.username, "david");
     assert!(a.reminder);
-    assert_eq!(laptop.view("plans.txt").unwrap().text.as_deref(), Some("the owner's"));
+    // whoever joined first owns the fleet; the admin key invites no one now
+    {
+        let st = service.lock().unwrap().state().clone();
+        assert_eq!(Some(st.names.owner), st.account_named("david"));
+    }
+    let again = Command::new(cli())
+        .args(["account", "first-invite", "--repo", repo.to_str().unwrap(), "--url", &url, "--key", admin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already has accounts"));
 
-    // an invite, by email
-    let out = commonty(repo, &url, &admin, &["account", "invite", "--email", "ann@example.org"]);
-    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
-    let out = commonty(repo, &url, &admin, &["account", "invite"]);
-    let other_invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    // david invites, one by email
+    let invite = laptop.test_invite(Some("ann@example.org"));
+    let other_invite = laptop.test_invite(None);
 
     // sign-up: the name first, held; nobody else gets it meanwhile
     let phone = w.device("phone");

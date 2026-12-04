@@ -56,10 +56,44 @@ fn public(i: u8) -> Key {
     signing(i).verifying_key().to_bytes()
 }
 
+// the first account's key: invited by the admin key, so the fleet's owner
 const OWNER: u8 = 0;
+// the fleet's key: no one's, named in every signature
+const FLEET: u8 = 200;
 
-fn owner() -> Key {
-    public(OWNER)
+fn fleet() -> Key {
+    public(FLEET)
+}
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+
+// fleet.json's adminKeys
+fn admins() -> Vec<String> {
+    vec![admin().public_key().to_openssh().unwrap()]
+}
+
+// a record about the fleet's key, signed by an admin SSH key
+fn by_admin(k: &ssh_key::PrivateKey, act: &Act) -> Signed {
+    use ssh_key::{HashAlg, SshSig};
+    let msg = signed_bytes(&fleet(), act, &fleet());
+    let sig = SshSig::sign(k, SSH_NAMESPACE, HashAlg::Sha512, &msg).unwrap();
+    request(act, &fleet(), &Sig::Ssh(sig.to_pem(ssh_key::LineEnding::LF).unwrap()))
+}
+
+fn fleet_act(seq: u64, action: Action) -> Act {
+    Act::Names(Entry {
+        signer: fleet(),
+        seq,
+        action,
+        at: 0,
+    })
+}
+
+// `commonty account first-invite`: the admin key invites key `i`
+fn first_invite(i: u8) -> Signed {
+    by_admin(&admin(), &fleet_act(1, Action::Invite(public(i))))
 }
 
 fn name(s: &str) -> Name {
@@ -78,13 +112,13 @@ fn names_act(signer: u8, seq: u64, action: Action) -> Act {
 // a record signed by `by` (a test key index) about `act`
 fn signed(act: &Act, by: u8) -> Signed {
     let sig = signing(by)
-        .sign(&signed_bytes(&owner(), act, &public(by)))
+        .sign(&signed_bytes(&fleet(), act, &public(by)))
         .to_bytes();
     request(act, &public(by), &Sig::Ed(sig))
 }
 
 fn way_proof(account: Key, w: &Way, by: u8) -> String {
-    hex::encode(signing(by).sign(&way_bytes(&owner(), &account, w)).to_bytes())
+    hex::encode(signing(by).sign(&way_bytes(&fleet(), &account, w)).to_bytes())
 }
 
 fn register(account: u8, seq: u64, root: u8, device: u8) -> Signed {
@@ -104,7 +138,7 @@ fn register(account: u8, seq: u64, root: u8, device: u8) -> Signed {
     if root != account {
         s.root_proof = Some(hex::encode(
             signing(root)
-                .sign(&root_bytes(&owner(), &public(account), &public(root)))
+                .sign(&root_bytes(&fleet(), &public(account), &public(root)))
                 .to_bytes(),
         ));
     }
@@ -151,11 +185,11 @@ struct World {
 
 impl World {
     fn new() -> World {
-        World::with_admins(vec![])
+        World::with_admins(admins())
     }
 
     fn with_admins(admins: Vec<String>) -> World {
-        let s = Service::new(owner(), admins);
+        let s = Service::new(fleet(), admins);
         World {
             s,
             store: Store::default(),
@@ -199,7 +233,7 @@ impl World {
     }
 
     fn hold(&mut self, invite: u8, n: &str) -> Result<Value, (u16, String)> {
-        let sig = signing(invite).sign(&hold_bytes(&owner(), &public(invite), n.as_bytes()));
+        let sig = signing(invite).sign(&hold_bytes(&fleet(), &public(invite), n.as_bytes()));
         self.post(
             "/v1/hold",
             json!({ "invite": hex::encode(public(invite)), "name": n,
@@ -218,7 +252,7 @@ impl World {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        Service::restore(owner(), vec![], stored).unwrap()
+        Service::restore(fleet(), vec![], stored).unwrap()
     }
 }
 
@@ -229,11 +263,13 @@ fn refused(r: Result<Value, (u16, String)>, why: &str) {
     }
 }
 
-// the owner claims with its own key, signs itself in with one device, and invites
+// the first invite, by the admin key; its key claims, so owns the fleet, and
+// signs itself in with one device
 fn owner_in(w: &mut World) {
+    w.one(first_invite(OWNER)).unwrap();
     w.one(signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER))
         .unwrap();
-    // the owner's account key is its root (the storage owner key)
+    // here the account's key is its own root
     w.one(register(OWNER, 1, OWNER, 50)).unwrap();
 }
 
@@ -254,10 +290,10 @@ fn signed_requests_build_a_checkable_log_that_restarts() {
     );
     w.one(signed(&names_act(1, 2, Action::Rename(name("anna"))), 1))
         .unwrap();
-    assert_eq!(w.s.len(), 6);
+    assert_eq!(w.s.len(), 7);
 
     let records = w.records();
-    let st = check_log(owner(), &[], &records).unwrap();
+    let st = check_log(fleet(), &admins(), &records).unwrap();
     assert_eq!(st.names.accounts.len(), 2);
     assert_eq!(st.signin.accounts.len(), 1);
 
@@ -275,30 +311,31 @@ fn signed_requests_build_a_checkable_log_that_restarts() {
 
     // a Worker that rewrites, drops or reorders records is caught by clients
     let mut tampered = records.clone();
-    tampered[2].signed.key = Some(hex::encode(public(7)));
-    assert!(check_log(owner(), &[], &tampered).is_err());
+    tampered[3].signed.key = Some(hex::encode(public(7)));
+    assert!(check_log(fleet(), &admins(), &tampered).is_err());
     let mut retimed = records.clone();
-    retimed[3].at += 1;
-    assert!(check_log(owner(), &[], &retimed).is_err());
+    retimed[4].at += 1;
+    assert!(check_log(fleet(), &admins(), &retimed).is_err());
     let mut dropped = records.clone();
-    dropped.remove(1);
-    assert!(check_log(owner(), &[], &dropped).is_err());
+    dropped.remove(2);
+    assert!(check_log(fleet(), &admins(), &dropped).is_err());
     let mut swapped = records.clone();
-    swapped.swap(3, 4);
-    assert!(check_log(owner(), &[], &swapped).is_err());
-    assert!(check_log(public(9), &[], &records).is_err());
+    swapped.swap(4, 5);
+    assert!(check_log(fleet(), &admins(), &swapped).is_err());
+    assert!(check_log(public(9), &admins(), &records).is_err());
 }
 
 #[test]
 fn replays_and_forgeries_are_refused() {
     let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
     let claim = signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER);
     w.one(claim.clone()).unwrap();
     refused(w.one(claim), "Replayed");
     // signed by someone else than it says
     let act = names_act(OWNER, 2, Action::Invite(public(3)));
-    let sig = signing(3).sign(&signed_bytes(&owner(), &act, &owner())).to_bytes();
-    refused(w.one(request(&act, &owner(), &Sig::Ed(sig))), "bad signature");
+    let sig = signing(3).sign(&signed_bytes(&fleet(), &act, &public(OWNER))).to_bytes();
+    refused(w.one(request(&act, &public(OWNER), &Sig::Ed(sig))), "bad signature");
     // sent to the wrong endpoint
     let invite = signed(&act, OWNER);
     refused(
@@ -308,7 +345,7 @@ fn replays_and_forgeries_are_refused() {
     // an unchecked name never gets in
     let bad = json!({"action":"claim","signer":"00","seq":1,"name":"Admin/../x","signature":"00"});
     refused(w.post("/v1/claim", bad), "malformed");
-    assert_eq!(w.s.len(), 1);
+    assert_eq!(w.s.len(), 2);
 }
 
 #[test]
@@ -337,7 +374,7 @@ fn a_held_name_waits_for_its_invite_and_the_invite_key_dies_at_sign_up() {
         "HeldByOther",
     );
     // nothing about the hold is in the log
-    assert_eq!(w.s.len(), 4);
+    assert_eq!(w.s.len(), 5);
     assert!(!w.store.0.keys().any(|k| k.starts_with("e:") && w.store.0[k].contains("ann")));
 
     // the restarted object still holds it
@@ -378,7 +415,7 @@ fn a_held_name_waits_for_its_invite_and_the_invite_key_dies_at_sign_up() {
     // addresses and codes are never in the log
     let log = serde_json::to_string(&w.records()).unwrap();
     assert!(!log.contains("ann@example.org") && !log.contains(&code()));
-    assert!(check_log(owner(), &[], &w.records()).is_ok());
+    assert!(check_log(fleet(), &admins(), &w.records()).is_ok());
 }
 
 #[test]
@@ -427,57 +464,56 @@ fn an_added_key_must_cosign() {
     s.proof = None;
     refused(w.one(s), "NotProven");
     let mut s = add_way(OWNER, 50, 2, 51, DEVICE);
-    s.proof = Some(way_proof(owner(), &Way { key: public(51), kind: DEVICE }, 52));
+    s.proof = Some(way_proof(public(OWNER), &Way { key: public(51), kind: DEVICE }, 52));
     refused(w.one(s), "bad signature");
 }
 
 #[test]
-fn the_owner_bootstraps_with_an_admin_ssh_key() {
-    use ssh_key::{private::Ed25519Keypair, HashAlg, PrivateKey, SshSig};
-    let admin = PrivateKey::from(Ed25519Keypair::from_seed(&[42; 32]));
+fn the_admin_key_makes_the_first_invite_and_nothing_else() {
+    use ssh_key::{private::Ed25519Keypair, PrivateKey};
     let other = PrivateKey::from(Ed25519Keypair::from_seed(&[43; 32]));
-    let line = admin.public_key().to_openssh().unwrap();
-    let mut w = World::with_admins(vec![line]);
-    let ssh = |k: &PrivateKey, act: &Act| -> Signed {
-        let msg = signed_bytes(&owner(), act, &owner());
-        let sig = SshSig::sign(k, SSH_NAMESPACE, HashAlg::Sha512, &msg).unwrap();
-        request(
-            act,
-            &owner(),
-            &Sig::Ssh(sig.to_pem(ssh_key::LineEnding::LF).unwrap()),
-        )
-    };
-    let claim = names_act(OWNER, 1, Action::Claim(name("david")));
-    let reg_act = Act::SignIn(Step {
-        account: owner(),
-        by: owner(),
+    let mut w = World::new();
+    let invite = fleet_act(1, Action::Invite(public(OWNER)));
+    // a key fleet.json does not list
+    refused(w.one(by_admin(&other, &invite)), "bad signature");
+    // the fleet's key is no one's: it never claims, signs in or is invited,
+    // and its own Ed25519 signature counts for nothing
+    refused(w.one(by_admin(&admin(), &fleet_act(1, Action::Claim(name("david"))))), "bad signature");
+    let fleet_in = Act::SignIn(Step {
+        account: fleet(),
+        by: fleet(),
         seq: 1,
-        change: Change::Register(owner(), Way { key: public(50), kind: DEVICE }),
+        change: Change::Register(fleet(), Way { key: public(50), kind: DEVICE }),
         proven: true,
     });
-    let reg = |k: &PrivateKey| {
-        let mut r = ssh(k, &reg_act);
-        r.proof = Some(way_proof(owner(), &Way { key: public(50), kind: DEVICE }, 50));
-        r
-    };
-    refused(w.batch(vec![ssh(&other, &claim), reg(&other)], json!({})), "bad signature");
+    let mut r = by_admin(&admin(), &fleet_in);
+    r.proof = Some(way_proof(fleet(), &Way { key: public(50), kind: DEVICE }, 50));
+    refused(w.one(r), "bad signature");
+    refused(w.one(by_admin(&admin(), &fleet_act(1, Action::Invite(fleet())))), "bad signature");
+    refused(w.one(signed(&invite, FLEET)), "bad signature");
+    refused(w.hold(FLEET, "david"), "NotInvited");
+    // the first invite's code is handed over, not emailed: no one sends it
+    refused(w.batch(vec![by_admin(&admin(), &invite)], json!({ "email": "david@example.org" })), "malformed");
+    w.one(by_admin(&admin(), &invite)).unwrap();
+    // its holder joins like anyone: an ordinary account, which owns the fleet as the first
+    w.hold(OWNER, "david").unwrap();
     w.batch(
-        vec![ssh(&admin, &claim), reg(&admin)],
+        vec![
+            signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER),
+            register(OWNER, 1, 60, 50),
+        ],
         json!({ "email": "david@example.org" }),
     )
     .unwrap();
-    // only while no owner exists: a second claim is refused by the rules
-    refused(
-        w.batch(vec![ssh(&admin, &names_act(OWNER, 2, Action::Claim(name("dave"))))], json!({})),
-        "Taken",
-    );
-    // the admin key invites
-    w.one(ssh(&admin, &names_act(OWNER, 2, Action::Invite(public(1)))))
-        .unwrap();
-    let admins = vec![admin.public_key().to_openssh().unwrap()];
-    let st = check_log(owner(), &admins, &w.records()).unwrap();
+    assert_eq!(w.s.state().names.owner, public(OWNER));
+    assert!(w.s.state().names.accounts[0].admin);
+    // from then on the admin key invites nothing: the first account does
+    refused(w.one(by_admin(&admin(), &fleet_act(2, Action::Invite(public(1))))), "NotAdmin");
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
     assert_eq!(st.names.accounts.len(), 1);
-    assert!(check_log(owner(), &[], &w.records()).is_err(), "clients check the admin keys");
+    assert_eq!(st.names.owner, public(OWNER));
+    assert!(check_log(fleet(), &[], &w.records()).is_err(), "clients check the admin keys");
 }
 
 #[test]
@@ -511,7 +547,7 @@ fn passwords_go_through_opaque_and_lock_after_a_few_guesses() {
     // the password's way key comes from the export key; key 70 stands in for it
     let _ = export;
     let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
-    add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
+    add.proof = Some(way_proof(public(OWNER), &Way { key: public(70), kind: PASSWORD }, 70));
     w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
     assert!(w.store.0.keys().any(|k| k.starts_with("p:")));
 
@@ -638,7 +674,7 @@ fn a_request_is_cheap() {
             action: Action::Claim(name(&format!("user-{i}"))),
             at: 0,
         });
-        let sig = k.sign(&signed_bytes(&owner(), &act, &pk)).to_bytes();
+        let sig = k.sign(&signed_bytes(&fleet(), &act, &pk)).to_bytes();
         w.one(request(&act, &pk, &Sig::Ed(sig))).unwrap();
     }
     // a heartbeat too soon: every check runs, nothing is taken
@@ -650,7 +686,7 @@ fn a_request_is_cheap() {
         action: Action::Heartbeat,
         at: 0,
     });
-    let sig = k.sign(&signed_bytes(&owner(), &act, &pk)).to_bytes();
+    let sig = k.sign(&signed_bytes(&fleet(), &act, &pk)).to_bytes();
     let b = serde_json::to_vec(&request(&act, &pk, &Sig::Ed(sig))).unwrap();
     let t = std::time::Instant::now();
     for _ in 0..20 {
@@ -668,8 +704,9 @@ proptest! {
     // drops or repeats, the log it can show holds each name once and passes
     // every client's check.
     #[test]
-    fn any_delivery_order(order in prop::collection::vec(0usize..10, 1..30)) {
+    fn any_delivery_order(order in prop::collection::vec(0usize..11, 1..30)) {
         let made = [
+            first_invite(OWNER),
             signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER),
             signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER),
             signed(&names_act(OWNER, 3, Action::Invite(public(2))), OWNER),
@@ -685,7 +722,7 @@ proptest! {
         for i in order {
             let _ = w.one(made[i].clone());
         }
-        let st = check_log(owner(), &[], &w.records()).unwrap();
+        let st = check_log(fleet(), &admins(), &w.records()).unwrap();
         let mut held: Vec<Vec<u8>> = vec![];
         for a in &st.names.accounts {
             for n in std::iter::once(&a.name).chain(a.old.iter()) {
@@ -699,7 +736,7 @@ proptest! {
 
 fn email_change(w: &mut World, account: u8, by: u8, seq: u64, email: &str) -> Result<Value, (u16, String)> {
     let sig = signing(by).sign(&commonty_accounts_worker::wire::email_bytes(
-        &owner(),
+        &fleet(),
         &public(account),
         &public(by),
         seq,
@@ -716,6 +753,7 @@ fn email_change(w: &mut World, account: u8, by: u8, seq: u64, email: &str) -> Re
 #[test]
 fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
     let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
     w.batch(
         vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)],
         json!({ "email": "david@example.org" }),
@@ -750,9 +788,9 @@ fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
     // a restart keeps the address and the change count
     let mut again = w.restarted();
     let sig = signing(50).sign(&commonty_accounts_worker::wire::email_bytes(
-        &owner(), &owner(), &public(50), 1, "x@example.org"));
+        &fleet(), &public(OWNER), &public(50), 1, "x@example.org"));
     let r = again.handle("POST", "/v1/email", None,
-        json!({ "account": hex::encode(owner()), "email": "x@example.org", "by": hex::encode(public(50)),
+        json!({ "account": hex::encode(public(OWNER)), "email": "x@example.org", "by": hex::encode(public(50)),
                 "seq": 1, "signature": hex::encode(sig.to_bytes()) }).to_string().as_bytes(), w.now, &mut OsRng);
     assert_eq!(r.status, 409, "{}", r.body);
 }
@@ -761,14 +799,14 @@ fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
 fn the_opaque_setup_is_stored_even_when_its_first_request_fails() {
     let mut w = World::new();
     owner_in(&mut w);
-    let bad = w.post("/v1/password/register", json!({ "account": hex::encode(owner()), "request": "AAAA" }));
+    let bad = w.post("/v1/password/register", json!({ "account": hex::encode(public(OWNER)), "request": "AAAA" }));
     assert!(bad.is_err());
     let setup = w.store.0.get("s:opaque").cloned().expect("stored");
     // a password registered now still opens after a restart
     let pw = b"correct horse battery staple";
     let (upload, _, cid) = register_password(&mut w, 50, 1, pw).unwrap();
     let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
-    add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
+    add.proof = Some(way_proof(public(OWNER), &Way { key: public(70), kind: PASSWORD }, 70));
     w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
     assert_eq!(w.store.0.get("s:opaque"), Some(&setup));
     let mut again = w.restarted();
@@ -824,8 +862,8 @@ fn a_mail_key_only_from_a_device_one_step_at_a_time_and_gone_with_it() {
     w.one(add_way(OWNER, 50, 3, 52, SECURITY_KEY)).unwrap();
     let publish = |w: &mut World, by: u8, seq: u64, gen: u64, key: u8| {
         let k = [key; 32];
-        let sig = signing(by).sign(&mail_key_bytes(&owner(), &owner(), &public(by), seq, gen, &k));
-        w.post("/v1/mail-key", json!({ "account": hex::encode(owner()), "gen": gen, "key": hex::encode(k),
+        let sig = signing(by).sign(&mail_key_bytes(&fleet(), &public(OWNER), &public(by), seq, gen, &k));
+        w.post("/v1/mail-key", json!({ "account": hex::encode(public(OWNER)), "gen": gen, "key": hex::encode(k),
             "by": hex::encode(public(by)), "seq": seq, "signature": hex::encode(sig.to_bytes()) }))
     };
     refused(publish(&mut w, 52, 1, 0, 9), "NotSpeaker");
@@ -840,7 +878,7 @@ fn a_mail_key_only_from_a_device_one_step_at_a_time_and_gone_with_it() {
     // the device that published it is removed: the key goes, a device still in publishes again
     publish(&mut w, 51, 4, 5, 6).unwrap();
     w.one(remove_way(OWNER, 50, 4, 51)).unwrap();
-    assert_eq!(w.call("GET", &format!("/v1/mail-key/{}", hex::encode(owner())), None, b"").status, 404);
+    assert_eq!(w.call("GET", &format!("/v1/mail-key/{}", hex::encode(public(OWNER))), None, b"").status, 404);
     assert!(!w.store.0.keys().any(|k| k.starts_with("x:")));
     publish(&mut w, 50, 1, 5, 5).unwrap();
 }
@@ -883,10 +921,10 @@ type Registered = (Vec<u8>, [u8; 64], String);
 
 fn register_password(w: &mut World, by: u8, seq: u64, pw: &[u8]) -> Result<Registered, (u16, String)> {
     let start = password::client_register_start(&mut OsRng, pw).unwrap();
-    let sig = signing(by).sign(&commonty_accounts_worker::wire::register_bytes(&owner(), &owner(), &public(by), seq, &start.message));
+    let sig = signing(by).sign(&commonty_accounts_worker::wire::register_bytes(&fleet(), &public(OWNER), &public(by), seq, &start.message));
     let ans = w.post(
         "/v1/password/register",
-        json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message),
+        json!({ "account": hex::encode(public(OWNER)), "request": B64.encode(&start.message),
                 "by": hex::encode(public(by)), "seq": seq, "signature": hex::encode(sig.to_bytes()) }),
     )?;
     let (upload, export) = password::client_register_finish(
@@ -907,7 +945,7 @@ fn registering_a_password_is_signed_counted_and_never_the_login_key() {
     // unsigned, or by a stranger: refused
     let start = password::client_register_start(&mut OsRng, pw).unwrap();
     refused(
-        w.post("/v1/password/register", json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message) })),
+        w.post("/v1/password/register", json!({ "account": hex::encode(public(OWNER)), "request": B64.encode(&start.message) })),
         "malformed",
     );
     refused(register_password(&mut w, 77, 1, pw).map(|_| Value::Null), "NotSpeaker");
@@ -915,7 +953,7 @@ fn registering_a_password_is_signed_counted_and_never_the_login_key() {
     refused(register_password(&mut w, 50, 1, pw).map(|_| Value::Null), "Replayed");
     // committed only with the id its registration was given
     let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
-    add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
+    add.proof = Some(way_proof(public(OWNER), &Way { key: public(70), kind: PASSWORD }, 70));
     refused(w.batch(vec![add.clone()], json!({ "password": B64.encode(&upload), "password_cid": "00".repeat(32) })), "malformed");
     w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
     // a login with the right password gives the registration's export key

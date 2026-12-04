@@ -68,7 +68,8 @@ pub fn hex32(s: &str) -> Result<Key, String> {
 pub type Registered = (Vec<u8>, String, zeroize::Zeroizing<[u8; 32]>);
 
 impl Users {
-    // `owner`: the fleet owner's account key; `admins`: fleet.json's adminKeys
+    // `owner`: the fleet's key (fleet.json's usersOwner, no one's account);
+    // `admins`: fleet.json's adminKeys, which sign the first invite for it
     pub fn new(t: Box<dyn Transport>, owner: Key, admins: Vec<String>) -> Users {
         Users {
             t,
@@ -153,7 +154,7 @@ impl Users {
         request(act, &by.public(), &Sig::Ed(sig))
     }
 
-    // what an admin's SSH key signs for the owner's key (`ssh-keygen -Y sign`)
+    // what an admin's SSH key signs for the fleet's key (`ssh-keygen -Y sign`)
     pub fn admin_bytes(&self, act: &Act) -> Vec<u8> {
         signed_bytes(&self.owner, act, &self.owner)
     }

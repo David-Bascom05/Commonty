@@ -3,8 +3,9 @@
 // client can rebuild them exactly. A record is either a names-log entry
 // (accounts-core's log) or a sign-in step (accounts-core's signin). Each is
 // signed by `by`: the account's key itself, its root, or one of its ways in.
-// The fleet's admin keys (fleet.json, SSH keys) sign for the fleet owner's
-// key instead, with an SSH signature (`ssh`).
+// The fleet's key (the Worker's FLEET_OWNER) is no one's: the fleet's admin
+// keys (fleet.json, SSH keys) sign for it, with an SSH signature (`ssh`), and
+// only invites. The rules let it invite only before the first account.
 
 use crate::sshsig;
 use commonty_accounts_core::log::{Action, Entry, Key};
@@ -203,7 +204,7 @@ pub struct Parsed {
     pub act: Act,
     // the co-signatures of the keys the record adds, by key and signed bytes
     pub proofs: Vec<(Key, Vec<u8>, Signature)>,
-    // the key that signed; for an SSH signature, the fleet owner's key it speaks for
+    // the key that signed; for an SSH signature, the fleet's key it speaks for
     pub by: Key,
     pub sig: Sig,
 }
@@ -539,7 +540,7 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
 }
 
 // Whether `sig` is good: an Ed25519 signature by `by`, or an SSH signature
-// by one of `admins` (fleet.json's adminKeys lines) for the owner's key.
+// by one of `admins` (fleet.json's adminKeys lines) for the fleet's key.
 fn ed_ok(key: &Key, msg: &[u8], sig: &Signature) -> bool {
     match ed25519_dalek::VerifyingKey::from_bytes(key) {
         Ok(k) => k
@@ -550,6 +551,9 @@ fn ed_ok(key: &Key, msg: &[u8], sig: &Signature) -> bool {
 }
 
 pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
+    if !fleet_key_ok(owner, p) {
+        return false;
+    }
     for (k, msg, sig) in &p.proofs {
         if !ed_ok(k, msg, sig) {
             return false;
@@ -558,11 +562,35 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
     let msg = signed_bytes(owner, &p.act, &p.by);
     match &p.sig {
         Sig::Ed(signature) => ed_ok(&p.by, &msg, signature),
-        Sig::Ssh(armour) => {
-            p.by == *owner
-                && p.act.signer() == *owner
-                && sshsig::verify(admins, SSH_NAMESPACE, &msg, armour)
-        }
+        Sig::Ssh(armour) => sshsig::verify(admins, SSH_NAMESPACE, &msg, armour),
+    }
+}
+
+// The fleet's key never becomes an account, a way in or a root, and is never
+// invited: it signs invites, by an admin key, and nothing else.
+fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
+    let named: Vec<Key> = match &p.act {
+        Act::Names(e) => match &e.action {
+            Action::Invite(k)
+            | Action::RequestInvite(k)
+            | Action::ProposeAdmin(k)
+            | Action::ApproveAdmin(k)
+            | Action::DeclineRequest(k) => vec![*k],
+            _ => vec![],
+        },
+        Act::SignIn(st) => match &st.change {
+            Change::Register(root, w) => vec![*root, w.key],
+            Change::Add(w) => vec![w.key],
+            Change::Remove(k) => vec![*k],
+        },
+    };
+    if named.iter().chain(p.proofs.iter().map(|(k, _, _)| k)).any(|k| k == owner) {
+        return false;
+    }
+    let invite = matches!(&p.act, Act::Names(e) if matches!(e.action, Action::Invite(_)));
+    match p.sig {
+        Sig::Ssh(_) => invite && p.by == *owner && p.act.signer() == *owner,
+        Sig::Ed(_) => p.by != *owner && p.act.signer() != *owner,
     }
 }
 

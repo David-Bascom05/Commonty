@@ -2,9 +2,10 @@
 # Signing in). Build: `nix build .#accounts-worker` (core/accounts/worker.nix),
 # then deploy from that output with this file beside it:
 #   wrangler deploy --config core/accounts/worker/wrangler.toml
-# Before the first deploy set FLEET_OWNER to the fleet owner's storage owner
-# key (`commonty-storage fleet owner`; it becomes the owner's account key),
-# and the secrets, two Ed25519 seeds (64 hex digits each; their public halves
+# Before the first deploy set FLEET_OWNER to the fleet's key: 32 random bytes
+# in hex that are no one's key (`openssl rand -hex 32`). Every signature names
+# it; the admin keys below sign for it, and only the first invite
+# (`commonty account first-invite`). Then the secrets, two Ed25519 seeds (64 hex digits each; their public halves
 # are the mail Worker's NAMES_KEY and USERS_KEY):
 #   wrangler secret put NAMES_SEED   (signs the names table the mail Worker routes by)
 #   wrangler secret put USERS_SEED   (signs notice requests: invites, new devices, address changes)
@@ -25,7 +26,7 @@ new_sqlite_classes = ["Users"]
 [vars]
 # 64 lowercase hex digits; empty refuses every request until set
 FLEET_OWNER = ""
-# fleet/fleet.json adminKeys, one per line: they sign the owner's bootstrap and invites
+# fleet/fleet.json adminKeys, one per line: they sign the first invite
 ADMIN_KEYS = """
 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare

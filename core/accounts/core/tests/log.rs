@@ -169,6 +169,43 @@ fn join_rename_and_admins() {
 }
 
 #[test]
+fn the_first_account_is_the_owner_and_the_fleet_key_falls_silent() {
+    let mut s = new_names(OWNER);
+    let (ann, bob, cat) = (key(1), key(2), key(3));
+    // before any account the fleet's key invites (the first invite)
+    assert_eq!(apply(&mut s, &entry(OWNER, 1, Action::Invite(ann))), Ok(()));
+    assert_eq!(apply(&mut s, &entry(OWNER, 2, Action::Invite(bob))), Ok(()));
+    assert_eq!(
+        apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))),
+        Ok(())
+    );
+    // whoever claims first is the owner, and an admin
+    assert_eq!(s.owner, ann);
+    assert!(s.accounts[0].admin);
+    // the fleet's key invites nothing more, approves nothing
+    assert_eq!(
+        apply(&mut s, &entry(OWNER, 3, Action::Invite(cat))),
+        Err(Refused::NotAdmin)
+    );
+    // an invite made before still lets its holder in, as an ordinary member
+    assert_eq!(
+        apply(&mut s, &entry(bob, 1, Action::Claim(name("bob")))),
+        Ok(())
+    );
+    assert_eq!(s.owner, ann);
+    assert!(!s.accounts[1].admin);
+    // the owner invites, proposes and approves
+    assert_eq!(apply(&mut s, &entry(ann, 2, Action::Invite(cat))), Ok(()));
+    assert_eq!(apply(&mut s, &entry(ann, 3, Action::ProposeAdmin(bob))), Ok(()));
+    assert_eq!(
+        apply(&mut s, &entry(OWNER, 4, Action::ApproveAdmin(bob))),
+        Err(Refused::NotOwner)
+    );
+    assert_eq!(apply(&mut s, &entry(ann, 4, Action::ApproveAdmin(bob))), Ok(()));
+    assert!(s.accounts[1].admin);
+}
+
+#[test]
 fn limits_on_names_and_requests() {
     let mut s = new_names(OWNER);
     let ann = key(1);
@@ -321,6 +358,7 @@ proptest! {
             let before_whole = whole(&s);
             let last = last_seq(&s.counters, &e.signer);
             let now = s.now;
+            let owner = s.owner;
             let seen: Vec<u64> = s.accounts.iter().map(|a| a.seen).collect();
             let renamed: Vec<(u64, usize)> = s.accounts.iter().map(|a| (a.renamed_at, a.old.len())).collect();
             let r = apply(&mut s, &e);
@@ -371,13 +409,19 @@ proptest! {
                         }
                         // only the owner makes admins, and never undoes one
                         if a.2 != b.2 {
-                            prop_assert!(a.2 && e.signer == OWNER);
+                            prop_assert!(a.2 && e.signer == owner);
                         }
                     }
                     // a new account is the signer's own
                     for a in &after[before.len()..] {
                         prop_assert_eq!(a.0, e.signer);
-                        prop_assert_eq!(a.2, e.signer == OWNER);
+                        prop_assert_eq!(a.2, before.is_empty());
+                    }
+                    // the owner is the fleet's key until the first claim, then the first account
+                    if before.is_empty() && !after.is_empty() {
+                        prop_assert_eq!(s.owner, after[0].0);
+                    } else {
+                        prop_assert_eq!(s.owner, owner);
                     }
                 }
             }

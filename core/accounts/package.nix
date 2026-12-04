@@ -32,8 +32,10 @@ if runTests then
       inherit name;
       path =
         if name == "commonty-accounts" then
-          # tests/mail.rs runs the mail Worker beside the users Worker
+          # tests/mail.rs runs the mail Worker beside the users Worker, and
+          # signs the first invite with an admin key ssh-keygen makes
           ((rust.tested m).override {
+            testInputs = [ pkgs.openssh ];
             testPreRun = ''
               set -o pipefail
               export NODE=${pkgs.nodejs}/bin/node COMMONTY_MAIL_WORKER=${../../workers/mail}

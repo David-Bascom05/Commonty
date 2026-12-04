@@ -96,8 +96,6 @@ pub struct Step {
     pub joining: Option<Joining>,
     /// signed in: the device is set up and unlocked
     pub done: bool,
-    /// what `commonty account create-owner --device` takes, on the owner's first device
-    pub owner_code: Option<String>,
     /// the fingerprint both devices show when one approves the other
     pub fingerprint: Option<String>,
 }
@@ -171,8 +169,6 @@ pub enum Manage {
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },
-    /// the code `commonty account create-owner --device` takes
-    OwnerCode,
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a

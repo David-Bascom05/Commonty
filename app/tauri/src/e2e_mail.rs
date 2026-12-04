@@ -13,17 +13,16 @@ use crate::signin::Config;
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
-use commonty_accounts_core::log::{Action, Entry};
-use commonty_accounts_core::signin::{Change, Step, Way, DEVICE};
-use commonty_accounts_core::username::Name;
+use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::Act;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
 use commonty_app_core::commands::{Mail, MailFilter, SignIn};
 use commonty_app_keystore::FileStore;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -84,6 +83,28 @@ fn list(d: &Device, f: MailFilter) -> Value {
     d.mail(&Mail::List { filter: f }).unwrap()
 }
 
+// `commonty account first-invite`: the admin key signs an invite for the fleet's key
+fn first_invite(u: &Users, admin: &Path, invitee: Key) {
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry {
+        signer: u.owner(),
+        seq: Users::next_names_seq(&st, &u.owner()),
+        action: Action::Invite(invitee),
+        at: 0,
+    });
+    let mut sign = Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-q", "-n", SSH_NAMESPACE, "-f"])
+        .arg(admin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sign.stdin.take().unwrap().write_all(&u.admin_bytes(&act)).unwrap();
+    let out = sign.wait_with_output().unwrap();
+    assert!(out.status.success());
+    u.submit(vec![u.admin_signed(&act, String::from_utf8(out.stdout).unwrap())], json!({})).unwrap();
+}
+
 #[test]
 fn outside_mail_member_mail_spam_search_and_aliases() {
     let tmp = tempfile::tempdir().unwrap();
@@ -94,26 +115,19 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let _node = mail_worker(port, &tmp.path().join("notices"), &names, &users_key, &hold);
     let mail = format!("http://127.0.0.1:{port}");
 
-    let owner = SigningKey::from_bytes(&[5; 32]);
-    let owner_key = Speaker::public(&owner);
-    let mut service = Service::new(owner_key, vec![]);
+    // the fleet's key: no one's; the admin key makes the first invite, david joins with it
+    let owner_key = [5; 32];
+    let (admin, admin_public) = crate::e2e::ssh_key(tmp.path());
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
     service.set_mail(Some(MailSide { names, users: users_key, link_origin: "https://commonty.org".into() }));
     let (addr, svc) = serve(service).unwrap();
     let url = format!("http://{addr}");
-    let u = Users::http(&url, owner_key, vec![]);
+    let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&u, &admin, Speaker::public(&first));
+    u.hold(&first, "david").unwrap();
     let laptop = SigningKey::from_bytes(&[6; 32]);
-    let st = u.state().unwrap();
-    let claim = u.signed(
-        &Act::Names(Entry { signer: owner_key, seq: Users::next_names_seq(&st, &owner_key), action: Action::Claim(Name::new(b"david").unwrap()), at: 0 }),
-        &owner,
-    );
-    let w = Way { key: Speaker::public(&laptop), kind: DEVICE };
-    let mut reg = u.signed(
-        &Act::SignIn(Step { account: owner_key, by: owner_key, seq: 1, change: Change::Register(owner_key, w), proven: true }),
-        &owner,
-    );
-    reg.proof = Some(u.proof(&owner_key, &w, &laptop));
-    u.submit(vec![claim, reg], json!({})).unwrap();
+    let david = u.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
 
     let device = |name: &str| {
         let dir = tmp.path().join(name);
@@ -123,7 +137,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
             Config {
                 transport: Arc::new(Http::new(&url)),
                 owner: Some(owner_key),
-                admins: vec![],
+                admins: vec![admin_public.clone()],
                 boxes: vec![],
                 mail_url: Some(mail.clone()),
                 mail_keys: vec![hold.verifying_key().to_bytes()],
@@ -138,7 +152,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     for name in ["ann", "bob"] {
         let secret = new_secret().unwrap();
         let ik = invite_key(&secret);
-        u.invite(&owner_key, &laptop, &Speaker::public(&ik), None, None).unwrap();
+        u.invite(&david, &laptop, &Speaker::public(&ik), None, None).unwrap();
         let code = commonty_accounts::codes::invite_code(&secret);
         let d = device(name);
         d.sign_in(&SignIn::Hold { invite: code, name: name.into() }).unwrap();

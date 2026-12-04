@@ -1,5 +1,5 @@
 // Cloudflare bindings (wrangler.toml): USERS (the Durable Object),
-// FLEET_OWNER (the fleet owner's account key, hex: their storage owner key),
+// FLEET_OWNER (the fleet's key, hex: no one's account; every signature names it),
 // ADMIN_KEYS (fleet.json's adminKeys, one per line), MAIL (the mail Worker,
 // a service binding), NAMES_SEED and USERS_SEED (secrets: the Ed25519 seeds
 // the names table and notice requests are signed with; the mail Worker holds

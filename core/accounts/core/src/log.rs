@@ -50,7 +50,8 @@ pub struct Request {
 
 #[derive(Clone, Debug)]
 pub struct Names {
-    // the fleet's owner: approves admins, and claims the first name
+    // the fleet's owner, who approves admins: the fleet's key until the
+    // first claim (it can only invite then), the first account from then on
     pub owner: Key,
     pub accounts: Vec<Account>,
     pub invited: Vec<Key>,
@@ -477,6 +478,10 @@ fn make_admin(accounts: &mut Vec<Account>, a: usize) {
 fn effect(s: &mut Names, e: &Entry) {
     match &e.action {
         Action::Claim(n) => {
+            // the first account is the owner: the fleet's key has no say after it
+            if s.accounts.len() == 0 {
+                s.owner = e.signer;
+            }
             let admin = same_key(&s.owner, &e.signer);
             s.accounts.push(Account {
                 key: e.signer,

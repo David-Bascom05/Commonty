@@ -248,7 +248,7 @@ struct Login {
 }
 
 // several records taken in at once, or none: a sign-up's claim and its ways
-// in, an owner's bootstrap. Private fields never enter the log.
+// in, an invite and its email. Private fields never enter the log.
 #[derive(Deserialize)]
 struct Batch {
     entries: Vec<Signed>,
@@ -583,6 +583,12 @@ impl Service {
             if self.emails.contains_key(&target) && log::account_of(&self.state.names.accounts, &target).is_some() {
                 return Err(Failure::Malformed(Malformed::Action));
             }
+            // an invite email says who invited: the fleet's key is no one, so
+            // the first invite's code is handed over, never emailed
+            let by_fleet = acts.iter().any(|a| matches!(a, Act::Names(e) if e.signer == self.owner));
+            if by_fleet {
+                return Err(Failure::Malformed(Malformed::Action));
+            }
             new_email = Some((target, email.clone()));
         }
         // notices go to the address on file before this batch
@@ -709,6 +715,10 @@ impl Service {
         }
         let r: Req = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
         let invite = hex32(&r.invite).map_err(Failure::Malformed)?;
+        // the fleet's key is never invited, so never holds a name
+        if invite == self.owner {
+            return Err(Failure::Hold(HoldRefused::NotInvited));
+        }
         let name = Name::new(r.name.as_bytes()).ok_or(Failure::Malformed(Malformed::Name))?;
         let mut sig = [0u8; 64];
         hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
