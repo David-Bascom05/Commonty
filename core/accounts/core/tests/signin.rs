@@ -27,11 +27,12 @@ fn entry(signer: Key, seq: u64, action: Action) -> Entry {
     }
 }
 
-// the owner, and invites for keys 1..=n
+// the owner's account (the fleet's key claimed first here), and its invites for keys 1..=n
 fn invited(n: u8) -> Names {
     let mut s = new_names(OWNER);
+    log_apply(&mut s, &entry(OWNER, 1, Action::Claim(name("david")))).unwrap();
     for i in 1..=n {
-        log_apply(&mut s, &entry(OWNER, i as u64, Action::Invite(key(i)))).unwrap();
+        log_apply(&mut s, &entry(OWNER, 1 + i as u64, Action::Invite(key(i)))).unwrap();
     }
     s
 }
@@ -75,7 +76,6 @@ fn only_invites_hold_and_never_a_taken_name() {
         check_hold(&s, &[], &key(9), &name("ann"), 0),
         Err(HoldRefused::NotInvited)
     );
-    log_apply(&mut s, &entry(OWNER, 10, Action::Claim(name("david")))).unwrap();
     assert_eq!(
         check_hold(&s, &[], &key(1), &name("david"), 0),
         Err(HoldRefused::NameHeld)
@@ -168,8 +168,7 @@ proptest! {
 
 // the owner's account (its own key is its root) with one device
 fn owner_signed_in() -> (Names, SignIn) {
-    let mut s = invited(2);
-    log_apply(&mut s, &entry(OWNER, 10, Action::Claim(name("david")))).unwrap();
+    let s = invited(2);
     let mut w = new_sign_in();
     apply(
         &mut w,
@@ -260,8 +259,7 @@ proptest! {
     fn keys_speak_for_one_account_and_removed_ones_never(steps in prop::collection::vec(
         (0u8..3, 0u8..8, 0u8..3, 40u8..56), 1..60)) {
         let mut s = invited(2);
-        log_apply(&mut s, &entry(OWNER, 10, Action::Claim(name("david")))).unwrap();
-        log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+            log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
         log_apply(&mut s, &entry(key(2), 1, Action::Claim(name("bob")))).unwrap();
         let accounts = [OWNER, key(1), key(2)];
         let mut w = new_sign_in();

@@ -72,29 +72,32 @@ fn the_first_invite_then_the_first_account_owns_the_fleet() {
     let (ok, out, err) = commonty(&args);
     assert!(ok, "{out}{err}");
     let code = code_of(&out);
-    let first = invite_key(&parse_invite_code(&code).unwrap());
+    let lost = invite_key(&parse_invite_code(&code).unwrap());
     assert!(out.contains("fleet.json now names the fleet's key"), "{out}");
     let fleet_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(tmp.path().join("fleet/fleet.json")).unwrap()).unwrap();
     assert_eq!(fleet_json["usersOwner"], hexed);
     assert_eq!(fleet_json["usersUrl"], url);
 
-    // a lost code: another, while nobody has joined
+    // a lost code: another, while nobody has joined, replaces it
     let mut args = vec!["account", "first-invite"];
     args.extend(base);
     let (ok, out, err) = commonty(&args);
     assert!(ok, "{out}{err}");
     assert_ne!(code_of(&out), code);
+    assert!(out.contains("replaces"), "{out}");
     assert!(!out.contains("fleet.json now"), "{out}");
+    let first = invite_key(&parse_invite_code(&code_of(&out)).unwrap());
 
     let mut list = vec!["account", "list"];
     list.extend(base);
     let (ok, out, err) = commonty(&list);
     assert!(ok, "{out}{err}");
-    assert!(out.contains("2 open invites"), "{out}");
+    assert!(out.contains("1 open invites"), "{out}");
 
-    // the first person joins with the code, as anyone does
+    // the first person joins with the code, as anyone does; the lost one is dead
     let u = commonty_accounts::Users::http(&url, fleet, vec![public.clone()]);
+    assert!(u.hold(&lost, "david").is_err());
     u.hold(&first, "david").unwrap();
     let root = SigningKey::from_bytes(&[6; 32]);
     let device = SigningKey::from_bytes(&[7; 32]);
@@ -107,7 +110,7 @@ fn the_first_invite_then_the_first_account_owns_the_fleet() {
     let (ok, out, err) = commonty(&list);
     assert!(ok, "{out}{err}");
     assert!(out.contains("david  admin  1 ways in + recovery key  (reminded: one device)"), "{out}");
-    assert!(out.contains("1 open invites"), "{out}");
+    assert!(out.contains("0 open invites"), "{out}");
 
     // only before the first account
     let (ok, _, err) = commonty(&args);

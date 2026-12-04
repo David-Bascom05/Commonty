@@ -69,7 +69,8 @@ pub enum Action {
     Claim(Name),
     // signer's account changes name; the old one stays its own
     Rename(Name),
-    // an admin lets this key claim a name
+    // an admin lets this key claim a name (before any account, the fleet's
+    // key, whose newest invite is the only one open)
     Invite(Key),
     // a member asks for this key to be invited
     RequestInvite(Key),
@@ -478,9 +479,11 @@ fn make_admin(accounts: &mut Vec<Account>, a: usize) {
 fn effect(s: &mut Names, e: &Entry) {
     match &e.action {
         Action::Claim(n) => {
-            // the first account is the owner: the fleet's key has no say after it
+            // the first account is the owner: the fleet's key has no say after
+            // it, and no other first invite is left open
             if s.accounts.len() == 0 {
                 s.owner = e.signer;
+                s.invited = Vec::new();
             }
             let admin = same_key(&s.owner, &e.signer);
             s.accounts.push(Account {
@@ -497,6 +500,11 @@ fn effect(s: &mut Names, e: &Entry) {
             None => {}
         },
         Action::Invite(k) => {
+            // before any account only the fleet's key invites: one first
+            // invite open at a time, a new one replacing it
+            if s.accounts.len() == 0 {
+                s.invited = Vec::new();
+            }
             s.invited.push(*k);
             // the invite answers any requests for this key
             s.requests = without_requests(&s.requests, k);

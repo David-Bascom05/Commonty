@@ -172,36 +172,42 @@ fn join_rename_and_admins() {
 fn the_first_account_is_the_owner_and_the_fleet_key_falls_silent() {
     let mut s = new_names(OWNER);
     let (ann, bob, cat) = (key(1), key(2), key(3));
-    // before any account the fleet's key invites (the first invite)
-    assert_eq!(apply(&mut s, &entry(OWNER, 1, Action::Invite(ann))), Ok(()));
-    assert_eq!(apply(&mut s, &entry(OWNER, 2, Action::Invite(bob))), Ok(()));
+    // before any account the fleet's key invites (the first invite); a new
+    // one replaces it, so one is open at a time
+    assert_eq!(apply(&mut s, &entry(OWNER, 1, Action::Invite(bob))), Ok(()));
+    assert_eq!(apply(&mut s, &entry(OWNER, 2, Action::Invite(ann))), Ok(()));
+    assert_eq!(s.invited, vec![ann]);
+    assert_eq!(
+        apply(&mut s, &entry(bob, 1, Action::Claim(name("bob")))),
+        Err(Refused::NotInvited)
+    );
     assert_eq!(
         apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))),
         Ok(())
     );
-    // whoever claims first is the owner, and an admin
+    // whoever claims first is the owner, and an admin; no first invite is left
     assert_eq!(s.owner, ann);
     assert!(s.accounts[0].admin);
+    assert!(s.invited.is_empty());
     // the fleet's key invites nothing more, approves nothing
     assert_eq!(
         apply(&mut s, &entry(OWNER, 3, Action::Invite(cat))),
         Err(Refused::NotAdmin)
     );
-    // an invite made before still lets its holder in, as an ordinary member
+    // the owner invites, proposes and approves
+    assert_eq!(apply(&mut s, &entry(ann, 2, Action::Invite(bob))), Ok(()));
     assert_eq!(
         apply(&mut s, &entry(bob, 1, Action::Claim(name("bob")))),
         Ok(())
     );
-    assert_eq!(s.owner, ann);
     assert!(!s.accounts[1].admin);
-    // the owner invites, proposes and approves
-    assert_eq!(apply(&mut s, &entry(ann, 2, Action::Invite(cat))), Ok(()));
-    assert_eq!(apply(&mut s, &entry(ann, 3, Action::ProposeAdmin(bob))), Ok(()));
+    assert_eq!(apply(&mut s, &entry(ann, 3, Action::Invite(cat))), Ok(()));
+    assert_eq!(apply(&mut s, &entry(ann, 4, Action::ProposeAdmin(bob))), Ok(()));
     assert_eq!(
         apply(&mut s, &entry(OWNER, 4, Action::ApproveAdmin(bob))),
         Err(Refused::NotOwner)
     );
-    assert_eq!(apply(&mut s, &entry(ann, 4, Action::ApproveAdmin(bob))), Ok(()));
+    assert_eq!(apply(&mut s, &entry(ann, 5, Action::ApproveAdmin(bob))), Ok(()));
     assert!(s.accounts[1].admin);
 }
 
@@ -417,6 +423,13 @@ proptest! {
                         prop_assert_eq!(a.0, e.signer);
                         prop_assert_eq!(a.2, before.is_empty());
                     }
+                    // one first invite open at most; none once the first account claimed
+                    if s.accounts.is_empty() {
+                        prop_assert!(s.invited.len() <= 1);
+                    }
+                    if before.is_empty() && !after.is_empty() {
+                        prop_assert!(s.invited.is_empty());
+                    }
                     // the owner is the fleet's key until the first claim, then the first account
                     if before.is_empty() && !after.is_empty() {
                         prop_assert_eq!(s.owner, after[0].0);
@@ -454,12 +467,13 @@ proptest! {
     fn interleaved_claims(first in 1u8..4, off in 1u8..3, n in 0..POOL.len()) {
         let second = (first - 1 + off) % 3 + 1;
         let mut s = new_names(OWNER);
-        apply(&mut s, &entry(OWNER, 1, Action::Invite(key(first)))).unwrap();
-        apply(&mut s, &entry(OWNER, 2, Action::Invite(key(second)))).unwrap();
+        apply(&mut s, &entry(OWNER, 1, Action::Claim(name("first-one")))).unwrap();
+        apply(&mut s, &entry(OWNER, 2, Action::Invite(key(first)))).unwrap();
+        apply(&mut s, &entry(OWNER, 3, Action::Invite(key(second)))).unwrap();
         let a = apply(&mut s, &entry(key(first), 1, Action::Claim(name(POOL[n]))));
         let b = apply(&mut s, &entry(key(second), 1, Action::Claim(name(POOL[n]))));
         prop_assert_eq!(a, Ok(()));
         prop_assert_eq!(b, Err(Refused::NameHeld));
-        prop_assert_eq!(holder(&s.accounts, POOL[n].as_bytes()), Some(0));
+        prop_assert_eq!(holder(&s.accounts, POOL[n].as_bytes()), Some(1));
     }
 }

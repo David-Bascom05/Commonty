@@ -520,6 +520,8 @@ impl Service {
                     holds = hold::release(&holds, &e.signer, at);
                 }
             }
+            // a replaced or spent first invite's hold goes with it
+            holds.retain(|h| log::contains_key(&state.names.invited, &h.invite));
             let index = self.len() + made.len() as u64;
             head = chain(&head, index, at, &signed_bytes(&self.owner, &p.act, &p.by), &p.sig.bytes());
             let mut signed = signed.clone();

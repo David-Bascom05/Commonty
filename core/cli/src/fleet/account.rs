@@ -23,8 +23,8 @@ pub const DEFAULT_URL: &str = "https://users.commonty.org";
 pub enum Account {
     /// The fleet's first invite, signed with the admin key while the fleet
     /// has no account: a code for the first person, who joins with it in the
-    /// app like anyone. Whoever joins first owns the fleet and invites the
-    /// rest; the admin key invites no one after that
+    /// app like anyone and owns the fleet. A new one replaces the last; once
+    /// they join, the admin key invites no one
     FirstInvite(Admin),
     /// Every account, its ways in, and the open invites, from the checked log
     List(Admin),
@@ -131,7 +131,8 @@ fn first_invite(args: &Admin) -> Result<()> {
         fs::write(&path, text).context("writing fleet.json")?;
     }
     println!("Invite code: {code}");
-    println!("Give it to the first person: they join with it in the app. Whoever joins first owns the fleet.");
+    println!("Give it to the first person: they join with it in the app and own the fleet.");
+    println!("It replaces any earlier first invite; once they join, the admin key invites no one.");
     if pinned {
         println!("fleet.json now names the fleet's key (usersOwner): commit it, and build the app with it.");
     }

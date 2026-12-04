@@ -494,7 +494,14 @@ fn the_admin_key_makes_the_first_invite_and_nothing_else() {
     refused(w.hold(FLEET, "david"), "NotInvited");
     // the first invite's code is handed over, not emailed: no one sends it
     refused(w.batch(vec![by_admin(&admin(), &invite)], json!({ "email": "david@example.org" })), "malformed");
-    w.one(by_admin(&admin(), &invite)).unwrap();
+    // one first invite open at a time: a new one replaces it, and its hold goes
+    w.one(by_admin(&admin(), &fleet_act(1, Action::Invite(public(2))))).unwrap();
+    w.hold(2, "david").unwrap();
+    w.one(by_admin(&admin(), &fleet_act(2, Action::Invite(public(OWNER))))).unwrap();
+    assert_eq!(w.s.state().names.invited, vec![public(OWNER)]);
+    assert!(w.s.holds().is_empty());
+    refused(w.hold(2, "david"), "NotInvited");
+    refused(w.one(signed(&names_act(2, 1, Action::Claim(name("bob"))), 2)), "NotInvited");
     // its holder joins like anyone: an ordinary account, which owns the fleet as the first
     w.hold(OWNER, "david").unwrap();
     w.batch(
@@ -507,8 +514,9 @@ fn the_admin_key_makes_the_first_invite_and_nothing_else() {
     .unwrap();
     assert_eq!(w.s.state().names.owner, public(OWNER));
     assert!(w.s.state().names.accounts[0].admin);
+    assert!(w.s.state().names.invited.is_empty(), "no first invite outlives the first account");
     // from then on the admin key invites nothing: the first account does
-    refused(w.one(by_admin(&admin(), &fleet_act(2, Action::Invite(public(1))))), "NotAdmin");
+    refused(w.one(by_admin(&admin(), &fleet_act(3, Action::Invite(public(1))))), "NotAdmin");
     w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)).unwrap();
     let st = check_log(fleet(), &admins(), &w.records()).unwrap();
     assert_eq!(st.names.accounts.len(), 1);
