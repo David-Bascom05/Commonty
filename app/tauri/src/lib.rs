@@ -5,8 +5,12 @@ mod background;
 mod commands;
 mod device;
 mod devkey;
-#[cfg(test)]
+mod mail;
+// the admin's command runs on Linux and Mac only
+#[cfg(all(test, unix))]
 mod e2e;
+#[cfg(test)]
+mod e2e_mail;
 mod net;
 mod oslock;
 mod signin;
@@ -93,6 +97,7 @@ pub fn run() {
             commands::activity,
             commands::sign_in,
             commands::manage,
+            commands::mail,
             commands::set_setting,
         ])
         .run(context)

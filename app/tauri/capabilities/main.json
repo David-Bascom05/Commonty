@@ -12,6 +12,7 @@
     "allow-activity",
     "allow-sign-in",
     "allow-manage",
+    "allow-mail",
     "allow-set-setting"
   ]
 }

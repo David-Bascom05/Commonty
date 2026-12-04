@@ -213,6 +213,7 @@ impl Device {
         write_bound(&self.dir, &b)?;
         let mut client = client;
         self.net.connect(&mut client);
+        self.publish_mail_key(&client);
         let ticket = self.inner().lock.begin_unlock();
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
@@ -528,7 +529,7 @@ impl Device {
         Ok(())
     }
 
-    fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let mut inner = self.inner();
         let unlocked = inner.lock.is_unlocked();
         match inner.client.as_mut() {
@@ -595,6 +596,11 @@ impl Device {
                         None => Ok(None),
                     }
                 })?;
+                // the generation moved: the account's mail key with it
+                let _ = self.with_client(|c| {
+                    self.publish_mail_key(c);
+                    Ok(())
+                });
                 if let Some(r) = report {
                     if !r.pending.is_empty() {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
@@ -731,5 +737,53 @@ impl Device {
     pub(crate) fn test_device_key(&self) -> String {
         self.with_client(|c| Ok(hex::encode(c.device_key().public())))
             .unwrap_or_default()
+    }
+
+    /// what a box does for this account: its hold's mail kept in the
+    /// account's space on the box at `dir`
+    pub(crate) fn test_box_fetch(&self, dir: &Path) -> usize {
+        let account = self.bound().and_then(|b| b.key()).unwrap();
+        let (owner, key) = self.with_client(|c| Ok((c.owner(), c.device_key()))).unwrap();
+        struct K(Arc<dyn DeviceKey>);
+        impl KeySigner for K {
+            fn public(&self) -> Key {
+                self.0.public()
+            }
+            fn sign(&self, m: &[u8]) -> [u8; 64] {
+                self.0.sign(m)
+            }
+        }
+        // a box keeps each owner's blobs under o/<owner>/; this test's boxes
+        // are folders the devices use as that owner's space directly
+        struct Space(DirStore, String);
+        impl PieceStore for Space {
+            fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+                self.0.put(n.strip_prefix(&self.1).unwrap_or(n), b)
+            }
+            fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+                self.0.get(n.strip_prefix(&self.1).unwrap_or(n))
+            }
+            fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
+                self.0.get_range(n.strip_prefix(&self.1).unwrap_or(n), o, l)
+            }
+            fn exists(&self, n: &str) -> std::io::Result<bool> {
+                self.0.exists(n.strip_prefix(&self.1).unwrap_or(n))
+            }
+            fn delete(&self, n: &str) -> std::io::Result<()> {
+                self.0.delete(n.strip_prefix(&self.1).unwrap_or(n))
+            }
+            fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
+                let inner = p.strip_prefix(&self.1).unwrap_or(p);
+                Ok(self.0.list(inner)?.into_iter().map(|n| format!("{}{n}", self.1)).collect())
+            }
+            fn free(&self) -> std::io::Result<u64> {
+                self.0.free()
+            }
+        }
+        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), Box::new(K(key)));
+        let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
+        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None)
+            .unwrap()
+            .stored
     }
 }

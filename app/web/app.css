@@ -54,3 +54,16 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 0; }
 
 /* Tauri's isolation frame: its own style element is refused by the content policy */
 #__tauri_isolation__ { display: none !important; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+.bar h2 { margin: 0 1rem 0 0; }
+#mail-list { list-style: none; margin: 0; padding: 0; }
+#mail-list li { padding: 0.4rem; border-radius: 4px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; }
+#mail-list li:hover, #mail-list li.on { background: #e9e4d6; }
+#mail-list li.unread .subject { font-weight: 600; }
+#mail-list .who { color: #3b4a45; }
+.badge { font-size: 0.8rem; padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 3px; color: #3b4a45; }
+.badge.e2e { border-color: var(--accent); color: var(--accent); }
+.badge.unverified { border-color: var(--error); color: var(--error); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+textarea { font: inherit; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; padding: 0.4rem; }

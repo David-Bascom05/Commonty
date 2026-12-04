@@ -24,6 +24,7 @@
   # the admin's command, for the sign-in test from end to end
   commonty ? null,
   openssh,
+  nodejs,
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
@@ -83,6 +84,10 @@ let
     ''
     + lib.optionalString (commonty != null) ''
       export COMMONTY_CLI=${commonty}/bin/commonty
+    ''
+    # the inbox test runs the mail Worker beside the app's devices
+    + ''
+      export NODE=${nodejs}/bin/node COMMONTY_MAIL_WORKER=${../workers/mail}
     '';
     # ssh-keygen makes the test's admin key
     nativeCheckInputs = [ openssh ];

@@ -16,6 +16,7 @@ pub const COMMANDS: &[&str] = &[
     "activity",
     "sign_in",
     "manage",
+    "mail",
     "set_setting",
 ];
 
@@ -174,6 +175,86 @@ pub enum Manage {
     OwnerCode,
 }
 
+/// The inbox (docs/design/email.md, Reading): one list with filters, a
+/// message, marks that train the spam filter, member mail, aliases. Mail is
+/// opened in the app; the window gets what it shows
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Mail {
+    /// what the boxes hold is taken in first, then the list
+    List { filter: MailFilter },
+    Open { id: String },
+    Mark { id: String, read: Option<bool>, spam: Option<bool> },
+    Label { id: String, label: String, on: bool },
+    /// to a member: sealed for them on this device
+    Send { to: String, subject: String, body: String },
+    Aliases,
+    MakeAlias { name: String },
+    SwitchAlias { name: String, on: bool },
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MailFilter {
+    pub unread: bool,
+    pub members_only: bool,
+    pub label: Option<String>,
+    /// one of the member's addresses
+    pub to: Option<String>,
+    /// the spam view instead of the inbox
+    pub spam: bool,
+    /// searched on the device, in the summaries and the messages themselves
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailEntry {
+    pub id: String,
+    /// a member's username (end to end), or the From header of outside mail
+    pub from: String,
+    pub from_address: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub received: u64,
+    pub size: u64,
+    /// from a member, its signature checked: end to end
+    pub member: bool,
+    /// outside mail: "verified" when the sender passed DMARC as Cloudflare
+    /// saw it, else "unverified"; empty for member mail
+    pub label: String,
+    pub read: bool,
+    pub spam: bool,
+    pub labels: Vec<String>,
+    /// Reply works for member mail only
+    pub can_reply: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailList {
+    pub entries: Vec<MailEntry>,
+    pub unread: usize,
+    /// the member's addresses: username, earlier names, aliases
+    pub addresses: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMessage {
+    pub entry: MailEntry,
+    pub text: String,
+    /// the tooltip on the greyed-out Reply of outside mail
+    pub no_reply: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Alias {
+    pub name: String,
+    pub on: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,7 +262,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 9);
+        assert_eq!(COMMANDS.len(), 10);
     }
 
     #[test]
@@ -205,5 +286,8 @@ mod tests {
         assert!(serde_json::from_str::<SignIn>(r#"{"way":"approve","code":"x"}"#).is_err());
         let m: Manage = serde_json::from_str(r#"{"do":"revoke","key":"ab","pin":"1"}"#).unwrap();
         assert!(matches!(m, Manage::Revoke { .. }));
+        let l: Mail = serde_json::from_str(r#"{"do":"list","filter":{"membersOnly":true,"text":"x"}}"#).unwrap();
+        assert!(matches!(l, Mail::List { filter } if filter.members_only && filter.text.as_deref() == Some("x")));
+        assert!(serde_json::from_str::<Mail>(r#"{"do":"delete","id":"x"}"#).is_err());
     }
 }

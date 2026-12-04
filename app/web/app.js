@@ -23,6 +23,7 @@ async function refresh() {
   status = await invoke("status");
   show("join", !status.setUp);
   show("account", status.setUp && status.unlocked && status.account !== null);
+  show("inbox", status.setUp && status.unlocked && status.account !== null);
   show("owner-code-button", status.setUp && status.unlocked && status.account === null);
   for (const el of document.querySelectorAll(".needs-pin")) el.hidden = !status.needsPin;
   renderJoin();
@@ -39,6 +40,7 @@ async function refresh() {
   $("idle").value = status.settings.idleMinutes;
   renderWays(status.signIn);
   if (status.unlocked) await listThings();
+  if (status.unlocked && status.account) await listMail();
 }
 
 function renderWays(ways) {
@@ -309,3 +311,136 @@ setInterval(async () => {
 }, 15000);
 
 refresh();
+
+// ---- mail: one inbox with filters; opened, searched and filtered in the app
+
+let mailOpen = null;
+
+function mailFilter() {
+  const v = $("mail-view").value;
+  return {
+    unread: v === "unread",
+    membersOnly: v === "members",
+    spam: v === "spam",
+    to: $("mail-to").value || null,
+    label: $("mail-label").value.trim() || null,
+    text: $("mail-search").value.trim() || null,
+  };
+}
+
+function badge(e) {
+  const b = document.createElement("span");
+  b.className = "badge";
+  if (e.member) { b.classList.add("e2e"); b.textContent = "end to end"; }
+  else { b.classList.add(e.label); b.textContent = e.label; }
+  return b;
+}
+
+async function listMail() {
+  let list;
+  try { list = await invoke("mail", { action: { do: "list", filter: mailFilter() } }); }
+  catch (e) { $("mail-error").textContent = String(e); return; }
+  const to = $("mail-to");
+  const chosen = to.value;
+  to.replaceChildren(to.options[0], ...list.addresses.map((a) => {
+    const o = document.createElement("option");
+    o.value = a; o.textContent = a; return o;
+  }));
+  to.value = chosen;
+  show("mail-empty", list.entries.length === 0);
+  $("mail-list").replaceChildren(...list.entries.map((e) => {
+    const li = document.createElement("li");
+    if (!e.read) li.classList.add("unread");
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = e.member ? e.from : (e.from || e.fromAddress || "unknown sender");
+    const when = document.createElement("span");
+    when.className = "quiet";
+    when.textContent = new Date(e.received * 1000).toLocaleString();
+    const subject = document.createElement("span");
+    subject.className = "subject";
+    subject.textContent = e.subject || "(no subject)";
+    li.append(who, when, subject, badge(e));
+    li.addEventListener("click", () => openMail(e.id, li));
+    return li;
+  }));
+}
+
+async function openMail(id, li) {
+  for (const other of $("mail-list").children) other.classList.toggle("on", other === li);
+  show("mail-write", false);
+  show("mail-aliases", false);
+  $("mail-error").textContent = "";
+  try {
+    const m = await invoke("mail", { action: { do: "open", id } });
+    mailOpen = m.entry;
+    $("mail-subject").textContent = m.entry.subject || "(no subject)";
+    $("mail-from").replaceChildren(
+      document.createTextNode(m.entry.member ? `${m.entry.from} ` : `${m.entry.from} <${m.entry.fromAddress}> `),
+      badge(m.entry));
+    $("mail-text").textContent = m.text;
+    const reply = $("mail-reply");
+    reply.hidden = false;
+    reply.disabled = !m.entry.canReply;
+    reply.title = m.noReply ?? "";
+    show("mail-spam", !m.entry.spam);
+    show("mail-not-spam", m.entry.spam);
+    show("mail-add-label", true);
+  } catch (e) { $("mail-error").textContent = String(e); }
+}
+
+async function mailDo(action) {
+  $("mail-error").textContent = "";
+  try { const r = await invoke("mail", { action }); await listMail(); return r; }
+  catch (e) { $("mail-error").textContent = String(e); return null; }
+}
+
+for (const id of ["mail-view", "mail-to"]) $(id).addEventListener("change", listMail);
+for (const id of ["mail-label", "mail-search"]) $(id).addEventListener("change", listMail);
+$("mail-spam").addEventListener("click", () => mailOpen && mailDo({ do: "mark", id: mailOpen.id, read: null, spam: true }));
+$("mail-not-spam").addEventListener("click", () => mailOpen && mailDo({ do: "mark", id: mailOpen.id, read: null, spam: false }));
+$("mail-add-label").addEventListener("change", (e) => {
+  if (mailOpen && e.target.value.trim()) mailDo({ do: "label", id: mailOpen.id, label: e.target.value.trim(), on: true });
+  e.target.value = "";
+});
+$("mail-reply").addEventListener("click", () => {
+  if (!mailOpen?.canReply) return;
+  show("mail-write", true);
+  $("mail-to-addr").value = mailOpen.from;
+  $("mail-subj").value = mailOpen.subject.startsWith("Re: ") ? mailOpen.subject : `Re: ${mailOpen.subject}`;
+});
+$("mail-compose").addEventListener("click", () => {
+  show("mail-aliases", false);
+  show("mail-write", true);
+});
+$("mail-write").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const sent = await mailDo({ do: "send", to: $("mail-to-addr").value.trim(), subject: $("mail-subj").value, body: $("mail-body").value });
+  if (sent) { $("mail-body").value = ""; show("mail-write", false); }
+});
+
+async function listAliases() {
+  const list = await mailDo({ do: "aliases" });
+  if (!list) return;
+  $("alias-list").replaceChildren(...list.map((a) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = a.name;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = a.on ? "Switch off" : "Switch on";
+    b.addEventListener("click", async () => { await mailDo({ do: "switchAlias", name: a.name, on: !a.on }); await listAliases(); });
+    li.append(name, b);
+    return li;
+  }));
+}
+$("mail-aliases-open").addEventListener("click", () => {
+  show("mail-write", false);
+  show("mail-aliases", true);
+  listAliases();
+});
+$("alias-make").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (await mailDo({ do: "makeAlias", name: $("alias-name").value.trim() })) $("alias-name").value = "";
+  await listAliases();
+});

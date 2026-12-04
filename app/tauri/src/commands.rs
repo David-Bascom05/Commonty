@@ -1,7 +1,7 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
 use crate::device::Device;
-use commonty_app_core::commands::{Manage, SignIn, Status, Step, Thing, View};
+use commonty_app_core::commands::{Mail, Manage, SignIn, Status, Step, Thing, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
 use tauri::State;
@@ -63,4 +63,12 @@ pub fn set_setting(
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
     Ok(settings)
+}
+
+/// The inbox: listing (after taking in what the boxes hold), opening,
+/// marking, labels, member mail, aliases
+#[tauri::command(async)]
+pub fn mail(device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.mail(&action)
 }

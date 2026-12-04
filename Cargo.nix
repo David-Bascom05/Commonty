@@ -3311,6 +3311,14 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
+            name = "commonty-mail-box";
+            packageId = "commonty-mail-box";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -3384,6 +3392,12 @@ rec {
             name = "tauri-plugin-updater";
             packageId = "tauri-plugin-updater";
             target = { target, features }: (("linux" == target."os" or null) || (target."windows" or false) || ("macos" == target."os" or null));
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
           {
             name = "windows";

@@ -32,6 +32,12 @@ pub struct Config {
     /// boxes a device signing in with a way that is not a device starts
     /// from, besides those the storage service names (tests set them)
     pub boxes: Vec<commonty_storage::catalog::BoxRec>,
+    /// the mail Worker (fleet.json `mailUrl`) and its keys (`mailWorkerKey`):
+    /// mail from outside is believed only under them
+    pub mail_url: Option<String>,
+    pub mail_keys: Vec<Key>,
+    /// the mail domain (fleet.json `sshDomain`)
+    pub domain: String,
 }
 
 impl Config {
@@ -45,11 +51,22 @@ impl Config {
             .as_array()
             .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
             .unwrap_or_default();
+        let mail_keys = match &fleet["mailWorkerKey"] {
+            serde_json::Value::String(k) => vec![k.clone()],
+            serde_json::Value::Array(a) => a.iter().filter_map(|k| k.as_str().map(String::from)).collect(),
+            _ => vec![],
+        }
+        .iter()
+        .filter_map(|k| commonty_accounts::users::hex32(k).ok())
+        .collect();
         Config {
             transport: Arc::new(Http::new(url)),
             owner,
             admins,
             boxes: Vec::new(),
+            mail_url: fleet["mailUrl"].as_str().map(String::from),
+            mail_keys,
+            domain: fleet["sshDomain"].as_str().unwrap_or("commonty.org").to_string(),
         }
     }
 }

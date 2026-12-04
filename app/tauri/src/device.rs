@@ -169,6 +169,7 @@ impl Device {
         let network = crate::net::network_now();
         self.sync_client(&mut client)?;
         self.check_standing(client.device_key().as_ref())?;
+        self.publish_mail_key(&client);
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
@@ -285,6 +286,8 @@ impl Device {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
+                // the inbox's own files show in the inbox
+                .filter(|l| !l.name.starts_with("mail/"))
                 .map(|l| Thing {
                     name: l.name,
                     size: l.size,

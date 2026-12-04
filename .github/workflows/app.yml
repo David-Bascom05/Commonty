@@ -6,10 +6,10 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
     tags: ["app-v*"]
   pull_request:
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -48,6 +48,10 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
       - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app --all-targets -- -D warnings
+      # the sign-in test runs the admin's command (Linux and Mac)
+      - name: The admin's command, for the sign-in test
+        if: runner.os != 'Windows'
+        run: cargo build -p commonty
       - name: Tests
         if: runner.os != 'Linux'
         run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app

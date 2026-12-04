@@ -100,6 +100,55 @@
       </div>
     </section>
 
+    <section id="inbox" hidden>
+      <div class="bar">
+        <h2>Mail</h2>
+        <select id="mail-view">
+          <option value="all">Inbox</option>
+          <option value="unread">Unread</option>
+          <option value="members">From members</option>
+          <option value="spam">Spam</option>
+        </select>
+        <select id="mail-to"><option value="">Every address</option></select>
+        <input id="mail-label" placeholder="Label" autocomplete="off" spellcheck="false">
+        <input id="mail-search" type="search" placeholder="Search" autocomplete="off">
+        <button type="button" id="mail-compose">Write</button>
+        <button type="button" id="mail-aliases-open">Aliases</button>
+      </div>
+      <div class="split">
+        <div class="pane"><ul id="mail-list"></ul><p id="mail-empty" hidden>No mail.</p></div>
+        <div class="pane" id="mail-read">
+          <h2 id="mail-subject"></h2>
+          <p id="mail-from"></p>
+          <div class="bar">
+            <button type="button" id="mail-reply" hidden>Reply</button>
+            <button type="button" id="mail-spam" hidden>Spam</button>
+            <button type="button" id="mail-not-spam" hidden>Not spam</button>
+            <input id="mail-add-label" placeholder="Add a label" autocomplete="off" hidden>
+          </div>
+          <pre id="mail-text"></pre>
+          <form id="mail-write" hidden>
+            <label for="mail-to-addr">To (a member)</label>
+            <input id="mail-to-addr" autocomplete="off" spellcheck="false" required>
+            <label for="mail-subj">Subject</label>
+            <input id="mail-subj" autocomplete="off">
+            <textarea id="mail-body" rows="10"></textarea>
+            <button>Send</button>
+          </form>
+          <div id="mail-aliases" hidden>
+            <h2>Aliases</h2>
+            <ul id="alias-list"></ul>
+            <form id="alias-make">
+              <label for="alias-name">New alias (with a dot, as shop.x7f2)</label>
+              <input id="alias-name" autocomplete="off" spellcheck="false" required>
+              <button>Make it</button>
+            </form>
+          </div>
+          <p class="error" id="mail-error"></p>
+        </div>
+      </div>
+    </section>
+
     <section id="account" hidden>
       <h2 id="account-name"></h2>
       <p class="warn" id="reminder" hidden>Only one device and the recovery key can open this account. Add a second device or a security key.</p>
