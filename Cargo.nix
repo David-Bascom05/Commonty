@@ -3282,6 +3282,10 @@ rec {
         libName = "commonty_app";type = [ "staticlib" "cdylib" "rlib" ];
         dependencies = [
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "block2";
             packageId = "block2";
             target = { target, features }: ("macos" == target."os" or null);
