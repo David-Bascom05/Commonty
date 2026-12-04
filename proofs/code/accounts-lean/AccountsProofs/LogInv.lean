@@ -10,7 +10,7 @@ valid, at most 5 earlier names per account and 5 open requests per member. -/
 
 def AccInv (l : List log.Account) : Prop :=
   l.Pairwise (fun a b => a.key ≠ b.key ∧ ∀ x, Holds a x → ¬ Holds b x) ∧
-  ∀ a ∈ l, (∀ x, Holds a x → Accounts.ValidName (x.map (·.val))) ∧ a.old.val.length ≤ 5
+  ∀ a ∈ l, (∀ x, Holds a x → Accounts.StandingName (x.map (·.val))) ∧ a.old.val.length ≤ 5
 
 def ReqInv (r : List log.Request) : Prop := ∀ k, openBy r k ≤ 5
 
@@ -22,7 +22,7 @@ theorem NamesInv.unique {s : log.Names} (h : NamesInv s) : UniqueNames s :=
 theorem accInv_iff (l : List log.Account) : AccInv l ↔
     (∀ i j (hi : i < l.length) (hj : j < l.length), i < j →
       l[i].key ≠ l[j].key ∧ ∀ x, Holds l[i] x → ¬ Holds l[j] x) ∧
-    ∀ i (hi : i < l.length), (∀ x, Holds l[i] x → Accounts.ValidName (x.map (·.val))) ∧
+    ∀ i (hi : i < l.length), (∀ x, Holds l[i] x → Accounts.StandingName (x.map (·.val))) ∧
       l[i].old.val.length ≤ 5 := by
   unfold AccInv
   rw [List.pairwise_iff_getElem]

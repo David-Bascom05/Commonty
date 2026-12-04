@@ -260,7 +260,7 @@ def guess.find
 def hold.HOLD_SECS : Result Std.U64 := 30#u64 * 60#u64
 
 /-- [commonty_accounts_core::username::{impl core::clone::Clone for commonty_accounts_core::username::Name}::clone]:
-    Source: 'core/accounts/core/src/username.rs', lines 167:9-167:14
+    Source: 'core/accounts/core/src/username.rs', lines 287:9-287:14
     Visibility: public -/
 def username.Name.Insts.CoreCloneClone.clone
   (self : username.Name) : Result username.Name := do
@@ -285,7 +285,7 @@ def hold.Hold.Insts.CoreCloneClone : core.clone.Clone hold.Hold := {
 }
 
 /-- [commonty_accounts_core::username::{impl core::fmt::Debug for commonty_accounts_core::username::Name}::fmt]:
-    Source: 'core/accounts/core/src/username.rs', lines 167:16-167:21
+    Source: 'core/accounts/core/src/username.rs', lines 287:16-287:21
     Visibility: public -/
 def username.Name.Insts.CoreFmtDebug.fmt
   (self : username.Name) (f : core.fmt.Formatter) :
@@ -297,7 +297,7 @@ def username.Name.Insts.CoreFmtDebug.fmt
   core.fmt.Formatter.debug_struct_field1_finish f (toStr "Name bytes") dyn
 
 /-- Trait implementation: [commonty_accounts_core::username::{impl core::fmt::Debug for commonty_accounts_core::username::Name}]
-    Source: 'core/accounts/core/src/username.rs', lines 167:16-167:21 -/
+    Source: 'core/accounts/core/src/username.rs', lines 287:16-287:21 -/
 @[reducible]
 def username.Name.Insts.CoreFmtDebug : core.fmt.Debug username.Name := {
   fmt := username.Name.Insts.CoreFmtDebug.fmt
@@ -427,14 +427,14 @@ def hold.by
   log.same_key h.invite invite
 
 /-- [commonty_accounts_core::username::{commonty_accounts_core::username::Name}::bytes]:
-    Source: 'core/accounts/core/src/username.rs', lines 193:4-195:5
+    Source: 'core/accounts/core/src/username.rs', lines 323:4-325:5
     Visibility: public -/
 def username.Name.impl.bytes
   (self : username.Name) : Result (Slice Std.U8) := do
   ok (alloc.vec.Vec.deref self.bytes)
 
 /-- [commonty_accounts_core::username::same]: loop 0:
-    Source: 'core/accounts/core/src/username.rs', lines 47:4-54:1
+    Source: 'core/accounts/core/src/username.rs', lines 51:4-58:1
     Visibility: public -/
 @[rust_loop]
 def username.same_loop
@@ -452,7 +452,7 @@ def username.same_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::username::same]:
-    Source: 'core/accounts/core/src/username.rs', lines 42:0-54:1
+    Source: 'core/accounts/core/src/username.rs', lines 46:0-58:1
     Visibility: public -/
 def username.same (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
   let i := Slice.len a
@@ -593,8 +593,164 @@ def hold.may_hold
   else let s1 := alloc.vec.Vec.deref s.invited
        log.contains_key s1 invite
 
+/-- [commonty_accounts_core::username::looks]:
+    Source: 'core/accounts/core/src/username.rs', lines 199:0-222:1
+    Visibility: public -/
+def username.looks (b : Std.U8) (c : Std.U8) : Result Bool := do
+  if b = c
+  then ok true
+  else
+    if b = 48#u8
+    then ok (c = 111#u8)
+    else
+      if b = 49#u8
+      then if c = 105#u8
+           then ok true
+           else ok (c = 108#u8)
+      else
+        if b = 51#u8
+        then ok (c = 101#u8)
+        else
+          if b = 52#u8
+          then ok (c = 97#u8)
+          else
+            if b = 53#u8
+            then ok (c = 115#u8)
+            else if b = 55#u8
+                 then ok (c = 116#u8)
+                 else ok false
+
+/-- [commonty_accounts_core::username::stem_at]: loop 0:
+    Source: 'core/accounts/core/src/username.rs', lines 227:4-234:1 -/
+@[rust_loop]
+def username.stem_at_loop
+  (s : Slice Std.U8) («at» : Std.Usize) (w : Slice Std.U8) (j : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len w
+  if j < i
+  then
+    let i1 ← «at» + j
+    let i2 ← Slice.index_usize s i1
+    let i3 ← Slice.index_usize w j
+    let b ← username.looks i2 i3
+    if b
+    then let j1 ← j + 1#usize
+         username.stem_at_loop s «at» w j1
+    else ok false
+  else ok true
+partial_fixpoint
+
+/-- [commonty_accounts_core::username::stem_at]:
+    Source: 'core/accounts/core/src/username.rs', lines 225:0-234:1 -/
+@[reducible]
+def username.stem_at
+  (s : Slice Std.U8) («at» : Std.Usize) (w : Slice Std.U8) :
+  Result Bool
+  := do
+  username.stem_at_loop s «at» w 0#usize
+
+/-- [commonty_accounts_core::username::contains]: loop 0:
+    Source: 'core/accounts/core/src/username.rs', lines 241:4-248:1
+    Visibility: public -/
+@[rust_loop]
+def username.contains_loop
+  (s : Slice Std.U8) (w : Slice Std.U8) («at» : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len s
+  let i1 := Slice.len w
+  let i2 ← i - i1
+  if «at» <= i2
+  then
+    let b ← username.stem_at s «at» w
+    if b
+    then ok true
+    else let at1 ← «at» + 1#usize
+         username.contains_loop s w at1
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::username::contains]:
+    Source: 'core/accounts/core/src/username.rs', lines 236:0-248:1
+    Visibility: public -/
+def username.contains (s : Slice Std.U8) (w : Slice Std.U8) : Result Bool := do
+  let i := Slice.len w
+  let i1 := Slice.len s
+  if i > i1
+  then ok false
+  else username.contains_loop s w 0#usize
+
+/-- [commonty_accounts_core::username::stem_is]:
+    Source: 'core/accounts/core/src/username.rs', lines 252:0-261:1
+    Visibility: public -/
+def username.stem_is (s : Slice Std.U8) (i : Std.Usize) : Result Bool := do
+  match i.val with
+  | 0 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 8#usize [
+          99#u8, 111#u8, 109#u8, 109#u8, 111#u8, 110#u8, 116#u8, 121#u8
+          ]))
+    username.contains s s1
+  | 1 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 5#usize [ 97#u8, 100#u8, 109#u8, 105#u8, 110#u8 ]))
+    username.contains s s1
+  | 2 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 7#usize [
+          115#u8, 117#u8, 112#u8, 112#u8, 111#u8, 114#u8, 116#u8
+          ]))
+    username.contains s s1
+  | 3 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 8#usize [
+          115#u8, 101#u8, 99#u8, 117#u8, 114#u8, 105#u8, 116#u8, 121#u8
+          ]))
+    username.contains s s1
+  | 4 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 8#usize [
+          111#u8, 102#u8, 102#u8, 105#u8, 99#u8, 105#u8, 97#u8, 108#u8
+          ]))
+    username.contains s s1
+  | _ => ok false
+
+/-- [commonty_accounts_core::username::STEM_COUNT]
+    Source: 'core/accounts/core/src/username.rs', lines 250:0-250:32
+    Visibility: public -/
+@[global_simps, irreducible] def username.STEM_COUNT : Std.Usize := 5#usize
+
+/-- [commonty_accounts_core::username::has_stem]: loop 0:
+    Source: 'core/accounts/core/src/username.rs', lines 265:4-272:1
+    Visibility: public -/
+@[rust_loop]
+def username.has_stem_loop
+  (s : Slice Std.U8) (i : Std.Usize) : Result Bool := do
+  if i < username.STEM_COUNT
+  then
+    let b ← username.stem_is s i
+    if b
+    then ok true
+    else let i1 ← i + 1#usize
+         username.has_stem_loop s i1
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::username::has_stem]:
+    Source: 'core/accounts/core/src/username.rs', lines 263:0-272:1
+    Visibility: public -/
+@[reducible]
+def username.has_stem (s : Slice Std.U8) : Result Bool := do
+  username.has_stem_loop s 0#usize
+
 /-- [commonty_accounts_core::username::www]:
-    Source: 'core/accounts/core/src/username.rs', lines 62:0-64:1 -/
+    Source: 'core/accounts/core/src/username.rs', lines 67:0-69:1 -/
 def username.www (s : Slice Std.U8) : Result Bool := do
   let i := Slice.len s
   if i = 3#usize
@@ -611,7 +767,7 @@ def username.www (s : Slice Std.U8) : Result Bool := do
   else ok false
 
 /-- [commonty_accounts_core::username::reserved_is]:
-    Source: 'core/accounts/core/src/username.rs', lines 68:0-148:1
+    Source: 'core/accounts/core/src/username.rs', lines 75:0-175:1
     Visibility: public -/
 def username.reserved_is (s : Slice Std.U8) (i : Std.Usize) : Result Bool := do
   match i.val with
@@ -1050,44 +1206,174 @@ def username.reserved_is (s : Slice Std.U8) (i : Std.Usize) : Result Bool := do
       lift (Array.to_slice
         (Array.make 4#usize [ 115#u8, 101#u8, 108#u8, 102#u8 ]))
     username.same s s1
+  | 76 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 7#usize [
+          110#u8, 111#u8, 116#u8, 105#u8, 99#u8, 101#u8, 115#u8
+          ]))
+    username.same s s1
+  | 77 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 110#u8, 111#u8, 116#u8, 105#u8, 99#u8, 101#u8 ]))
+    username.same s s1
+  | 78 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 4#usize [ 105#u8, 110#u8, 102#u8, 111#u8 ]))
+    username.same s s1
+  | 79 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 7#usize [
+          99#u8, 111#u8, 110#u8, 116#u8, 97#u8, 99#u8, 116#u8
+          ]))
+    username.same s s1
+  | 80 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 5#usize [ 104#u8, 101#u8, 108#u8, 108#u8, 111#u8 ]))
+    username.same s s1
+  | 81 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 7#usize [
+          98#u8, 105#u8, 108#u8, 108#u8, 105#u8, 110#u8, 103#u8
+          ]))
+    username.same s s1
+  | 82 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 118#u8, 101#u8, 114#u8, 105#u8, 102#u8, 121#u8 ]))
+    username.same s s1
+  | 83 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 12#usize [
+          118#u8, 101#u8, 114#u8, 105#u8, 102#u8, 105#u8, 99#u8, 97#u8, 116#u8,
+          105#u8, 111#u8, 110#u8
+          ]))
+    username.same s s1
+  | 84 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 13#usize [
+          109#u8, 97#u8, 105#u8, 108#u8, 101#u8, 114#u8, 45#u8, 100#u8, 97#u8,
+          101#u8, 109#u8, 111#u8, 110#u8
+          ]))
+    username.same s s1
+  | 85 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 109#u8, 97#u8, 105#u8, 108#u8, 101#u8, 114#u8 ]))
+    username.same s s1
+  | 86 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 100#u8, 97#u8, 101#u8, 109#u8, 111#u8, 110#u8 ]))
+    username.same s s1
+  | 87 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 98#u8, 111#u8, 117#u8, 110#u8, 99#u8, 101#u8 ]))
+    username.same s s1
+  | 88 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 7#usize [
+          98#u8, 111#u8, 117#u8, 110#u8, 99#u8, 101#u8, 115#u8
+          ]))
+    username.same s s1
+  | 89 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 4#usize [ 110#u8, 101#u8, 119#u8, 115#u8 ]))
+    username.same s s1
+  | 90 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 10#usize [
+          110#u8, 101#u8, 119#u8, 115#u8, 108#u8, 101#u8, 116#u8, 116#u8,
+          101#u8, 114#u8
+          ]))
+    username.same s s1
+  | 91 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 7#usize [
+          117#u8, 112#u8, 100#u8, 97#u8, 116#u8, 101#u8, 115#u8
+          ]))
+    username.same s s1
+  | 92 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 117#u8, 112#u8, 100#u8, 97#u8, 116#u8, 101#u8 ]))
+    username.same s s1
+  | 93 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 8#usize [
+          111#u8, 102#u8, 102#u8, 105#u8, 99#u8, 105#u8, 97#u8, 108#u8
+          ]))
+    username.same s s1
+  | 94 =>
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 13#usize [
+          116#u8, 101#u8, 97#u8, 109#u8, 45#u8, 99#u8, 111#u8, 109#u8, 109#u8,
+          111#u8, 110#u8, 116#u8, 121#u8
+          ]))
+    username.same s s1
+  | 95 =>
+    let s1 ←
+      lift (Array.to_slice (Array.make 3#usize [ 111#u8, 112#u8, 115#u8 ]))
+    username.same s s1
   | _ => ok false
 
-/-- [commonty_accounts_core::username::RESERVED_COUNT]
-    Source: 'core/accounts/core/src/username.rs', lines 66:0-66:37
-    Visibility: public -/
-@[global_simps, irreducible]
-def username.RESERVED_COUNT : Std.Usize := 76#usize
-
-/-- [commonty_accounts_core::username::reserved]: loop 0:
-    Source: 'core/accounts/core/src/username.rs', lines 152:4-159:1
+/-- [commonty_accounts_core::username::reserved_below]: loop 0:
+    Source: 'core/accounts/core/src/username.rs', lines 180:4-187:1
     Visibility: public -/
 @[rust_loop]
-def username.reserved_loop
-  (s : Slice Std.U8) (i : Std.Usize) : Result Bool := do
-  if i < username.RESERVED_COUNT
+def username.reserved_below_loop
+  (s : Slice Std.U8) (n : Std.Usize) (i : Std.Usize) : Result Bool := do
+  if i < n
   then
     let b ← username.reserved_is s i
     if b
     then ok true
     else let i1 ← i + 1#usize
-         username.reserved_loop s i1
+         username.reserved_below_loop s n i1
   else ok false
 partial_fixpoint
 
-/-- [commonty_accounts_core::username::reserved]:
-    Source: 'core/accounts/core/src/username.rs', lines 150:0-159:1
+/-- [commonty_accounts_core::username::reserved_below]:
+    Source: 'core/accounts/core/src/username.rs', lines 178:0-187:1
     Visibility: public -/
 @[reducible]
+def username.reserved_below
+  (s : Slice Std.U8) (n : Std.Usize) : Result Bool := do
+  username.reserved_below_loop s n 0#usize
+
+/-- [commonty_accounts_core::username::RESERVED_COUNT]
+    Source: 'core/accounts/core/src/username.rs', lines 71:0-71:37
+    Visibility: public -/
+@[global_simps, irreducible]
+def username.RESERVED_COUNT : Std.Usize := 96#usize
+
+/-- [commonty_accounts_core::username::reserved]:
+    Source: 'core/accounts/core/src/username.rs', lines 189:0-191:1
+    Visibility: public -/
 def username.reserved (s : Slice Std.U8) : Result Bool := do
-  username.reserved_loop s 0#usize
+  username.reserved_below s username.RESERVED_COUNT
 
 /-- [commonty_accounts_core::username::HYPHEN]
-    Source: 'core/accounts/core/src/username.rs', lines 9:0-9:26
+    Source: 'core/accounts/core/src/username.rs', lines 13:0-13:26
     Visibility: public -/
 @[global_simps, irreducible] def username.HYPHEN : Std.U8 := 45#u8
 
 /-- [commonty_accounts_core::username::name_byte]:
-    Source: 'core/accounts/core/src/username.rs', lines 11:0-13:1
+    Source: 'core/accounts/core/src/username.rs', lines 15:0-17:1
     Visibility: public -/
 def username.name_byte (b : Std.U8) : Result Bool := do
   if b >= 97#u8
@@ -1108,7 +1394,7 @@ def username.name_byte (b : Std.U8) : Result Bool := do
     else ok (b = username.HYPHEN)
 
 /-- [commonty_accounts_core::username::bytes_ok]: loop 0:
-    Source: 'core/accounts/core/src/username.rs', lines 18:4-28:1 -/
+    Source: 'core/accounts/core/src/username.rs', lines 22:4-32:1 -/
 @[rust_loop]
 def username.bytes_ok_loop
   (s : Slice Std.U8) (i : Std.Usize) : Result Bool := do
@@ -1137,23 +1423,23 @@ def username.bytes_ok_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::username::bytes_ok]:
-    Source: 'core/accounts/core/src/username.rs', lines 16:0-28:1 -/
+    Source: 'core/accounts/core/src/username.rs', lines 20:0-32:1 -/
 @[reducible]
 def username.bytes_ok (s : Slice Std.U8) : Result Bool := do
   username.bytes_ok_loop s 0#usize
 
 /-- [commonty_accounts_core::username::MAX_LEN]
-    Source: 'core/accounts/core/src/username.rs', lines 7:0-7:30
+    Source: 'core/accounts/core/src/username.rs', lines 11:0-11:30
     Visibility: public -/
 @[global_simps, irreducible] def username.MAX_LEN : Std.Usize := 39#usize
 
 /-- [commonty_accounts_core::username::MIN_LEN]
-    Source: 'core/accounts/core/src/username.rs', lines 6:0-6:29
+    Source: 'core/accounts/core/src/username.rs', lines 10:0-10:29
     Visibility: public -/
 @[global_simps, irreducible] def username.MIN_LEN : Std.Usize := 2#usize
 
 /-- [commonty_accounts_core::username::well_formed]:
-    Source: 'core/accounts/core/src/username.rs', lines 31:0-40:1
+    Source: 'core/accounts/core/src/username.rs', lines 35:0-44:1
     Visibility: public -/
 def username.well_formed (s : Slice Std.U8) : Result Bool := do
   let n := Slice.len s
@@ -1174,13 +1460,17 @@ def username.well_formed (s : Slice Std.U8) : Result Bool := do
         else username.bytes_ok s
 
 /-- [commonty_accounts_core::username::valid]:
-    Source: 'core/accounts/core/src/username.rs', lines 161:0-163:1
+    Source: 'core/accounts/core/src/username.rs', lines 275:0-277:1
     Visibility: public -/
 def username.valid (s : Slice Std.U8) : Result Bool := do
   let b ← username.well_formed s
   if b
-  then let b1 ← username.reserved s
-       ok (¬ b1)
+  then
+    let b1 ← username.reserved s
+    if b1
+    then ok false
+    else let b2 ← username.has_stem s
+         ok (¬ b2)
   else ok false
 
 /-- [commonty_accounts_core::log::account_of]: loop 0:
@@ -1457,7 +1747,7 @@ def log.HEARTBEAT_GAP : Result Std.U64 := do
   i * 60#u64
 
 /-- Trait implementation: [commonty_accounts_core::username::{impl core::clone::Clone for commonty_accounts_core::username::Name}]
-    Source: 'core/accounts/core/src/username.rs', lines 167:9-167:14 -/
+    Source: 'core/accounts/core/src/username.rs', lines 287:9-287:14 -/
 @[reducible]
 def username.Name.Insts.CoreCloneClone : core.clone.Clone username.Name := {
   clone := username.Name.Insts.CoreCloneClone.clone
@@ -2121,6 +2411,22 @@ def log.may_join
   else let s1 := alloc.vec.Vec.deref s.invited
        log.contains_key s1 k
 
+/-- [commonty_accounts_core::username::RESERVED_BEFORE]
+    Source: 'core/accounts/core/src/username.rs', lines 73:0-73:38
+    Visibility: public -/
+@[global_simps, irreducible]
+def username.RESERVED_BEFORE : Std.Usize := 76#usize
+
+/-- [commonty_accounts_core::username::standing]:
+    Source: 'core/accounts/core/src/username.rs', lines 280:0-282:1
+    Visibility: public -/
+def username.standing (s : Slice Std.U8) : Result Bool := do
+  let b ← username.well_formed s
+  if b
+  then let b1 ← username.reserved_below s username.RESERVED_BEFORE
+       ok (¬ b1)
+  else ok false
+
 /-- [commonty_accounts_core::log::check_claim]:
     Source: 'core/accounts/core/src/log.rs', lines 272:0-286:1 -/
 def log.check_claim
@@ -2128,7 +2434,7 @@ def log.check_claim
   Result (core.result.Result Unit log.Refused)
   := do
   let s1 ← username.Name.impl.bytes n
-  let b ← username.valid s1
+  let b ← username.standing s1
   if b
   then
     let s2 := alloc.vec.Vec.deref s.accounts
@@ -2184,7 +2490,7 @@ def log.check_rename
   Result (core.result.Result Unit log.Refused)
   := do
   let s1 ← username.Name.impl.bytes n
-  let b ← username.valid s1
+  let b ← username.standing s1
   if b
   then
     let s2 := alloc.vec.Vec.deref s.accounts
@@ -2410,8 +2716,64 @@ def log.check
       | log.Action.DeclineRequest k => log.check_decline s e.signer k
       | log.Action.Heartbeat => log.check_heartbeat s e.signer e.at
 
+/-- [commonty_accounts_core::log::fresh]:
+    Source: 'core/accounts/core/src/log.rs', lines 447:0-462:1
+    Visibility: public -/
+def log.fresh
+  (e : log.Entry) : Result (core.result.Result Unit log.Refused) := do
+  match e.action with
+  | log.Action.Claim n =>
+    let s ← username.Name.impl.bytes n
+    let b ← username.valid s
+    if b
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err log.Refused.BadName)
+  | log.Action.Rename n =>
+    let s ← username.Name.impl.bytes n
+    let b ← username.valid s
+    if b
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err log.Refused.BadName)
+  | log.Action.Invite _ => ok (core.result.Result.Ok ())
+  | log.Action.RequestInvite _ => ok (core.result.Result.Ok ())
+  | log.Action.ProposeAdmin _ => ok (core.result.Result.Ok ())
+  | log.Action.ApproveAdmin _ => ok (core.result.Result.Ok ())
+  | log.Action.DeclineRequest _ => ok (core.result.Result.Ok ())
+  | log.Action.Heartbeat => ok (core.result.Result.Ok ())
+
+/-- [commonty_accounts_core::log::RULE_CUTOVER]
+    Source: 'core/accounts/core/src/log.rs', lines 467:0-467:32
+    Visibility: public -/
+@[global_simps, irreducible] def log.RULE_CUTOVER : Std.U64 := 3#u64
+
+/-- [commonty_accounts_core::log::fresh_at]:
+    Source: 'core/accounts/core/src/log.rs', lines 470:0-476:1
+    Visibility: public -/
+def log.fresh_at
+  (e : log.Entry) (index : Std.U64) :
+  Result (core.result.Result Unit log.Refused)
+  := do
+  if index < log.RULE_CUTOVER
+  then ok (core.result.Result.Ok ())
+  else log.fresh e
+
+/-- [commonty_accounts_core::log::admit]:
+    Source: 'core/accounts/core/src/log.rs', lines 479:0-482:1
+    Visibility: public -/
+def log.admit
+  (s : log.Names) (e : log.Entry) :
+  Result (core.result.Result Unit log.Refused)
+  := do
+  let r ← log.fresh e
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ => log.check s e
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame log.Refused) residual
+
 /-- [commonty_accounts_core::log::set_seq]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 447:4-455:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 486:4-494:1 -/
 @[rust_loop]
 def log.set_seq_loop
   (counters : alloc.vec.Vec log.Counter) (k : Array Std.U8 32#usize)
@@ -2437,7 +2799,7 @@ def log.set_seq_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::set_seq]:
-    Source: 'core/accounts/core/src/log.rs', lines 445:0-455:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 484:0-494:1 -/
 @[reducible]
 def log.set_seq
   (counters : alloc.vec.Vec log.Counter) (k : Array Std.U8 32#usize)
@@ -2447,7 +2809,7 @@ def log.set_seq
   log.set_seq_loop counters k seq 0#usize
 
 /-- [commonty_accounts_core::log::rename_account]:
-    Source: 'core/accounts/core/src/log.rs', lines 457:0-464:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 496:0-503:1 -/
 def log.rename_account
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) (n : username.Name)
   («at» : Std.U64) :
@@ -2477,7 +2839,7 @@ def log.rename_account
   else ok accounts
 
 /-- [commonty_accounts_core::log::mark_seen]:
-    Source: 'core/accounts/core/src/log.rs', lines 466:0-470:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 505:0-509:1 -/
 def log.mark_seen
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) («at» : Std.U64) :
   Result (alloc.vec.Vec log.Account)
@@ -2492,7 +2854,7 @@ def log.mark_seen
   else ok accounts
 
 /-- [commonty_accounts_core::log::make_admin]:
-    Source: 'core/accounts/core/src/log.rs', lines 472:0-476:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 511:0-515:1 -/
 def log.make_admin
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) :
   Result (alloc.vec.Vec log.Account)
@@ -2507,7 +2869,7 @@ def log.make_admin
   else ok accounts
 
 /-- [commonty_accounts_core::log::effect]:
-    Source: 'core/accounts/core/src/log.rs', lines 479:0-527:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 518:0-566:1 -/
 def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
   match e.action with
   | log.Action.Claim n =>
@@ -2577,7 +2939,7 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
       ok { s with accounts := v }
 
 /-- [commonty_accounts_core::log::apply]:
-    Source: 'core/accounts/core/src/log.rs', lines 530:0-536:1
+    Source: 'core/accounts/core/src/log.rs', lines 569:0-575:1
     Visibility: public -/
 def log.apply
   (s : log.Names) (e : log.Entry) :
@@ -2597,7 +2959,7 @@ def log.apply
     ok (r1, s)
 
 /-- [commonty_accounts_core::log::replay]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 542:4-550:1
+    Source: 'core/accounts/core/src/log.rs', lines 581:4-589:1
     Visibility: public -/
 @[rust_loop]
 def log.replay_loop
@@ -2618,7 +2980,7 @@ def log.replay_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::replay]:
-    Source: 'core/accounts/core/src/log.rs', lines 539:0-550:1
+    Source: 'core/accounts/core/src/log.rs', lines 578:0-589:1
     Visibility: public -/
 def log.replay
   (owner : Array Std.U8 32#usize) (entries : Slice log.Entry) :
@@ -5101,7 +5463,7 @@ def usage.charge_shared
       else ok none
 
 /-- [commonty_accounts_core::username::copy_bytes]: loop 0:
-    Source: 'core/accounts/core/src/username.rs', lines 175:4-178:5 -/
+    Source: 'core/accounts/core/src/username.rs', lines 295:4-298:5 -/
 @[rust_loop]
 def username.copy_bytes_loop
   (s : Slice Std.U8) (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
@@ -5118,14 +5480,14 @@ def username.copy_bytes_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::username::copy_bytes]:
-    Source: 'core/accounts/core/src/username.rs', lines 172:0-180:1 -/
+    Source: 'core/accounts/core/src/username.rs', lines 292:0-300:1 -/
 @[reducible]
 def username.copy_bytes
   (s : Slice Std.U8) : Result (alloc.vec.Vec Std.U8) := do
   username.copy_bytes_loop s (alloc.vec.Vec.new Std.U8) 0#usize
 
 /-- [commonty_accounts_core::username::{commonty_accounts_core::username::Name}::new]:
-    Source: 'core/accounts/core/src/username.rs', lines 183:4-191:5
+    Source: 'core/accounts/core/src/username.rs', lines 303:4-311:5
     Visibility: public -/
 def username.Name.new (s : Slice Std.U8) : Result (Option username.Name) := do
   let b ← username.valid s
@@ -5134,8 +5496,19 @@ def username.Name.new (s : Slice Std.U8) : Result (Option username.Name) := do
        ok (some { bytes := v })
   else ok none
 
+/-- [commonty_accounts_core::username::{commonty_accounts_core::username::Name}::stored]:
+    Source: 'core/accounts/core/src/username.rs', lines 313:4-321:5
+    Visibility: public -/
+def username.Name.stored
+  (s : Slice Std.U8) : Result (Option username.Name) := do
+  let b ← username.standing s
+  if b
+  then let v ← username.copy_bytes s
+       ok (some { bytes := v })
+  else ok none
+
 /-- [commonty_accounts_core::username::same_name]:
-    Source: 'core/accounts/core/src/username.rs', lines 198:0-200:1
+    Source: 'core/accounts/core/src/username.rs', lines 328:0-330:1
     Visibility: public -/
 def username.same_name
   (a : username.Name) (b : username.Name) : Result Bool := do

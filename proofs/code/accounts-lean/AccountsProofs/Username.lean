@@ -260,19 +260,224 @@ theorem username.reserved_is_spec (s : Slice U8) (i : Usize) :
        rw [hr]
        exact reserved_at ‹i.val = _› (by decide) (by rfl))
     | (rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists]
-       intro h; have : Accounts.reservedWords.length = 76 := rfl
+       intro h; have : Accounts.reservedWords.length = 96 := rfl
        simp only [imp_false] at *
        omega)
 
-theorem reserved_length : Accounts.reservedWords.length = 76 := rfl
+theorem reserved_length : Accounts.reservedWords.length = 96 := rfl
 
 @[step]
-theorem username.reserved_loop_spec (s : Slice U8) (i : Usize) (hi : i.val ≤ 76) :
-    username.reserved_loop s i ⦃ r => r = true ↔
-      ∃ j, i.val ≤ j ∧ ∃ h : j < Accounts.reservedWords.length,
+theorem username.reserved_below_loop_spec (s : Slice U8) (n i : Usize) (hn : n.val ≤ 96)
+    (hi : i.val ≤ n.val) :
+    username.reserved_below_loop s n i ⦃ r => r = true ↔
+      ∃ j, i.val ≤ j ∧ j < n.val ∧ ∃ h : j < Accounts.reservedWords.length,
         bv s = Accounts.reservedWords[j] ⦄ := by
-  unfold username.reserved_loop
+  unfold username.reserved_below_loop
+  split
+  · step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      rw [WP.spec_ok]; simp only [true_iff]
+      obtain ⟨h, he⟩ := hb.1 hbt
+      exact ⟨i.val, le_rfl, by scalar_tac, h, he⟩
+    · rename_i hbf
+      step as ⟨ i1, hi1 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr]
+      constructor
+      · rintro ⟨j, hj, hjn, h, he⟩; exact ⟨j, by omega, hjn, h, he⟩
+      · rintro ⟨j, hj, hjn, h, he⟩
+        refine ⟨j, ?_, hjn, h, he⟩
+        rcases Nat.lt_or_ge j (i.val + 1) with hlt | hge
+        · have : j = i.val := by omega
+          subst this; exact absurd (hb.2 ⟨h, he⟩) hbf
+        · omega
+  · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
+    intro j hj hjn; scalar_tac
+termination_by n.val - i.val
+decreasing_by all_goals scalar_decr_tac
+
+theorem mem_take_iff (l : List (List ℕ)) (n : ℕ) (x : List ℕ) :
+    x ∈ l.take n ↔ ∃ j, j < n ∧ ∃ h : j < l.length, x = l[j] := by
+  rw [List.mem_iff_getElem]
+  constructor
+  · rintro ⟨j, hj, he⟩
+    simp only [List.length_take] at hj
+    exact ⟨j, by omega, by omega, by rw [← he, List.getElem_take]⟩
+  · rintro ⟨j, hjn, hj, he⟩
+    exact ⟨j, by simp; omega, by rw [he, List.getElem_take]⟩
+
+/-- `reserved_below s n`: `s` is one of the first `n` reserved words. -/
+@[step]
+theorem username.reserved_below_spec (s : Slice U8) (n : Usize) (hn : n.val ≤ 96) :
+    username.reserved_below s n ⦃ r => r = true ↔ bv s ∈ Accounts.reservedWords.take n.val ⦄ := by
+  unfold username.reserved_below
+  step as ⟨ r, hr ⟩
+  rw [hr, mem_take_iff]
+  constructor
+  · rintro ⟨j, -, hjn, h, he⟩; exact ⟨j, hjn, h, he⟩
+  · rintro ⟨j, hjn, h, he⟩; exact ⟨j, by simp, hjn, h, he⟩
+
+/-- `reserved` is membership in the model's reserved words. -/
+@[step]
+theorem username.reserved_spec (s : Slice U8) :
+    username.reserved s ⦃ r => r = true ↔ bv s ∈ Accounts.reservedWords ⦄ := by
+  unfold username.reserved
   simp only [username.RESERVED_COUNT]
+  step as ⟨ r, hr ⟩
+  rw [hr, List.take_of_length_le (by simp [reserved_length])]
+
+/-- `looks` is the model's `Looks`. -/
+@[step]
+theorem username.looks_spec (b c : U8) :
+    username.looks b c ⦃ r => r = true ↔ Accounts.Looks b.val c.val ⦄ := by
+  unfold username.looks Accounts.Looks
+  have e : ∀ x y : U8, x = y ↔ x.val = y.val := fun x y =>
+    ⟨fun h => by rw [h], fun h => (UScalar.eq_equiv x y).2 h⟩
+  split_ifs <;> simp_all [e] <;> omega
+
+theorem bv_getD (s : Slice U8) (n : ℕ) (h : n < s.length) :
+    (bv s).getD n 0 = (s.val[n]'(by scalar_tac)).val := by
+  simp [bv, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem (by scalar_tac : n < s.val.length)]
+
+@[step]
+theorem username.stem_at_loop_spec (s w : Slice U8) (k j : Usize) (hj : j.val ≤ w.length)
+    (hfit : w.length + k.val ≤ s.length) :
+    username.stem_at_loop s k w j ⦃ r => r = true ↔ ∀ i < w.length, j.val ≤ i →
+      Accounts.Looks ((bv s).getD (i + k.val) 0) ((bv w).getD i 0) ⦄ := by
+  unfold username.stem_at_loop
+  simp only []
+  split
+  · rename_i hjl
+    step as ⟨ n, hn ⟩
+    step as ⟨ x, hx ⟩
+    step as ⟨ y, hy ⟩
+    step as ⟨ b, hb ⟩
+    have hgx : (bv s).getD (j.val + k.val) 0 = x.val := by
+      rw [bv_getD s _ (by scalar_tac), hx]; congr 2; scalar_tac
+    have hgy : (bv w).getD j.val 0 = y.val := by
+      rw [bv_getD w _ (by scalar_tac), hy]
+    split
+    · rename_i hbt
+      step as ⟨ j1, hj1 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr]
+      constructor
+      · intro hall i hi hji
+        rcases Nat.lt_or_ge i (j.val + 1) with hlt | hge
+        · have : i = j.val := by omega
+          subst this; rw [hgx, hgy]; exact hb.1 hbt
+        · exact hall i hi (by omega)
+      · intro hall i hi hji; exact hall i hi (by omega)
+    · rename_i hbf
+      rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_forall]
+      refine ⟨j.val, by scalar_tac, le_rfl, ?_⟩
+      rw [hgx, hgy]; intro hl; exact hbf (hb.2 hl)
+  · rw [WP.spec_ok]; simp only [true_iff]
+    intro i hi hji; scalar_tac
+termination_by w.length - j.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem username.stem_at_spec (s w : Slice U8) (k : Usize)
+    (hfit : w.length + k.val ≤ s.length) :
+    username.stem_at s k w ⦃ r => r = true ↔ Accounts.StemAt (bv s) (bv w) k.val ⦄ := by
+  unfold username.stem_at
+  step as ⟨ r, hr ⟩
+  rw [hr]; unfold Accounts.StemAt
+  simp only [bv_length]
+  constructor
+  · intro h; exact ⟨hfit, fun i hi => h i hi (by simp)⟩
+  · rintro ⟨-, h⟩ i hi _; exact h i hi
+
+@[step]
+theorem username.contains_loop_spec (s w : Slice U8) (k : Usize) (hw0 : 0 < w.length)
+    (hw : w.length ≤ s.length)
+    (hk : k.val + w.length ≤ s.length + 1) :
+    username.contains_loop s w k ⦃ r => r = true ↔
+      ∃ m, k.val ≤ m ∧ Accounts.StemAt (bv s) (bv w) m ⦄ := by
+  unfold username.contains_loop
+  simp only []
+  step as ⟨ d, hd ⟩
+  split
+  · rename_i hkd
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      rw [WP.spec_ok]; simp only [true_iff]
+      exact ⟨k.val, le_rfl, hb.1 hbt⟩
+    · rename_i hbf
+      have : s.length ≤ Usize.max := by scalar_tac
+      step as ⟨ k1, hk1 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr]
+      constructor
+      · rintro ⟨m, hm, h⟩; exact ⟨m, by omega, h⟩
+      · rintro ⟨m, hm, h⟩
+        refine ⟨m, ?_, h⟩
+        rcases Nat.lt_or_ge m (k.val + 1) with hlt | hge
+        · have : m = k.val := by omega
+          subst this; exact absurd (hb.2 h) hbf
+        · omega
+  · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
+    rintro m hm ⟨hl, -⟩
+    simp only [bv_length] at hl
+    scalar_tac
+termination_by s.length + 1 - k.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- `contains s w`: `w` can be read somewhere in `s`. -/
+@[step]
+theorem username.contains_spec (s w : Slice U8) (hw0 : 0 < w.length) :
+    username.contains s w ⦃ r => r = true ↔
+      ∃ k < (bv s).length + 1, Accounts.StemAt (bv s) (bv w) k ⦄ := by
+  unfold username.contains
+  simp only []
+  split
+  · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
+    rintro k - ⟨hl, -⟩; simp only [bv_length] at hl; scalar_tac
+  · step as ⟨ r, hr ⟩
+    rw [hr]
+    constructor
+    · rintro ⟨m, -, h⟩; exact ⟨m, by have := h.1; simp only [bv_length] at this ⊢; omega, h⟩
+    · rintro ⟨m, -, h⟩; exact ⟨m, by omega, h⟩
+
+theorem stem_lit {s : Slice U8} {i : Usize} {k : ℕ} (heq : i.val = k)
+    (hk : k < Accounts.stems.length) {w : Slice U8}
+    (hl : Accounts.stems[k] = bv w) :
+    ((∃ m < (bv s).length + 1, Accounts.StemAt (bv s) (bv w) m) ↔
+      ∃ h : i.val < Accounts.stems.length,
+        ∃ m < (bv s).length + 1, Accounts.StemAt (bv s) Accounts.stems[i.val] m) := by
+  subst heq; rw [← hl]
+  exact ⟨fun h => ⟨hk, h⟩, fun ⟨_, h⟩ => h⟩
+
+/-- `stem_is s i`: `s` holds the `i`-th stem. -/
+@[step]
+theorem username.stem_is_spec (s : Slice U8) (i : Usize) :
+    username.stem_is s i ⦃ r => r = true ↔ ∃ h : i.val < Accounts.stems.length,
+      ∃ m < (bv s).length + 1, Accounts.StemAt (bv s) Accounts.stems[i.val] m ⦄ := by
+  unfold username.stem_is
+  split
+  all_goals first
+    | (simp only [lift, bind_ok]
+       step with username.contains_spec as ⟨ r, hr ⟩
+       all_goals first
+         | (rw [hr]; exact stem_lit ‹i.val = _› (by decide) (by simp [bv, Array.to_slice]; rfl))
+         | simp [Array.to_slice])
+    | (rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists]
+       intro h; have : Accounts.stems.length = 5 := rfl
+       simp only [imp_false] at *
+       omega)
+
+theorem stems_length : Accounts.stems.length = 5 := rfl
+
+@[step]
+theorem username.has_stem_loop_spec (s : Slice U8) (i : Usize) (hi : i.val ≤ 5) :
+    username.has_stem_loop s i ⦃ r => r = true ↔
+      ∃ j, i.val ≤ j ∧ ∃ h : j < Accounts.stems.length,
+        ∃ m < (bv s).length + 1, Accounts.StemAt (bv s) Accounts.stems[j] m ⦄ := by
+  unfold username.has_stem_loop
+  simp only [username.STEM_COUNT]
   split
   · step as ⟨ b, hb ⟩
     split
@@ -293,22 +498,25 @@ theorem username.reserved_loop_spec (s : Slice U8) (i : Usize) (hi : i.val ≤ 7
           subst this; exact absurd (hb.2 ⟨h, he⟩) hbf
         · omega
   · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
-    intro j hj h; rw [reserved_length] at h; scalar_tac
-termination_by 76 - i.val
+    intro j hj h; rw [stems_length] at h; scalar_tac
+termination_by 5 - i.val
 decreasing_by all_goals scalar_decr_tac
 
-/-- `reserved` is membership in the model's reserved words. -/
+/-- `has_stem` is the model's `HasStem`. -/
 @[step]
-theorem username.reserved_spec (s : Slice U8) :
-    username.reserved s ⦃ r => r = true ↔ bv s ∈ Accounts.reservedWords ⦄ := by
-  unfold username.reserved
+theorem username.has_stem_spec (s : Slice U8) :
+    username.has_stem s ⦃ r => r = true ↔ Accounts.HasStem (bv s) ⦄ := by
+  unfold username.has_stem Accounts.HasStem
   step as ⟨ r, hr ⟩
-  rw [hr, List.mem_iff_getElem]
+  rw [hr]
   constructor
-  · rintro ⟨j, -, h, he⟩; exact ⟨j, h, he.symm⟩
-  · rintro ⟨j, h, he⟩; exact ⟨j, by simp, h, he.symm⟩
+  · rintro ⟨j, -, h, he⟩; exact ⟨_, List.getElem_mem h, he⟩
+  · rintro ⟨t, ht, he⟩
+    obtain ⟨j, h, rfl⟩ := List.getElem_of_mem ht
+    exact ⟨j, by simp, h, he⟩
 
-/-- The tie to the model: `username::valid` decides exactly `Accounts.ValidName`. -/
+/-- The tie to the model: `username::valid` decides exactly `Accounts.ValidName`, the rule for a
+new name. -/
 @[step]
 theorem username.valid_spec (s : Slice U8) :
     username.valid s ⦃ r => r = true ↔ Accounts.ValidName (bv s) ⦄ := by
@@ -316,9 +524,32 @@ theorem username.valid_spec (s : Slice U8) :
   step as ⟨ b, hb ⟩
   split
   · step as ⟨ c, hc ⟩
+    split
+    · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
+      exact fun _ h => absurd (hc.1 ‹_›) h
+    · step as ⟨ d, hd ⟩
+      simp only [decide_eq_true_eq]
+      constructor
+      · intro h
+        exact ⟨hb.1 ‹_›, fun hm => ‹¬ c = true› (hc.2 hm), fun hs => h (hd.2 hs)⟩
+      · rintro ⟨-, -, hs⟩ hd'; exact hs (hd.1 hd')
+  · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
+    exact fun h => absurd (hb.2 h) ‹_›
+
+/-- `username::standing` decides exactly `Accounts.StandingName`, the rule a name in the log
+keeps. -/
+@[step]
+theorem username.standing_spec (s : Slice U8) :
+    username.standing s ⦃ r => r = true ↔ Accounts.StandingName (bv s) ⦄ := by
+  unfold username.standing Accounts.StandingName Accounts.reservedBefore
+  step as ⟨ b, hb ⟩
+  split
+  · simp only [username.RESERVED_BEFORE]
+    step as ⟨ c, hc ⟩
     simp only [decide_eq_true_eq]
-    rw [← hc]
-    exact ⟨fun h => ⟨hb.1 ‹_›, by simpa using h⟩, fun h => by simpa using h.2⟩
+    constructor
+    · intro h; exact ⟨hb.1 ‹_›, fun hm => h (hc.2 hm)⟩
+    · rintro ⟨-, hm⟩ hc'; exact hm (hc.1 hc')
   · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
     exact fun h => absurd (hb.2 h) ‹_›
 
@@ -353,6 +584,21 @@ theorem username.Name.new_spec (s : Slice U8) :
     username.Name.new s ⦃ r => (∀ n, r = some n → n.bytes.val = s.val ∧ Accounts.ValidName (bv s)) ∧
       (r = none ↔ ¬ Accounts.ValidName (bv s)) ⦄ := by
   unfold username.Name.new
+  step as ⟨ b, hb ⟩
+  split
+  · step as ⟨ v, hv ⟩
+    simp only [Option.some.injEq, reduceCtorEq, false_iff, not_not]
+    exact ⟨fun n hn => by subst hn; exact ⟨hv, hb.1 ‹_›⟩, hb.1 ‹_›⟩
+  · rw [WP.spec_ok]
+    simp only [reduceCtorEq, false_imp_iff, implies_true, true_iff, true_and]
+    exact fun h => ‹¬ b = true› (hb.2 h)
+
+/-- `Name::stored`: a name exactly when the bytes stand, holding those bytes. -/
+@[step]
+theorem username.Name.stored_spec (s : Slice U8) :
+    username.Name.stored s ⦃ r => (∀ n, r = some n → n.bytes.val = s.val ∧ Accounts.StandingName (bv s)) ∧
+      (r = none ↔ ¬ Accounts.StandingName (bv s)) ⦄ := by
+  unfold username.Name.stored
   step as ⟨ b, hb ⟩
   split
   · step as ⟨ v, hv ⟩

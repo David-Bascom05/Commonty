@@ -21,9 +21,23 @@ about them. Git (git.md) and storage (storage.md) build on it.
 ## What an account has
 
 - A username: the person picks it at sign-up and may change it. Lowercase
-  letters, numbers and hyphens, 2 to 39 characters. Names like `admin`, `git`,
-  `api` and `www` are reserved. A changed name stays reserved for its account
-  and redirects, so links do not break and nobody can take it.
+  letters, numbers and hyphens, 2 to 39 characters. A changed name stays
+  reserved for its account and redirects, so links do not break and nobody can
+  take it. Nobody can pose as the system:
+  - Reserved words are refused outright: roles (`admin`, `support`, `staff`),
+    the fleet's services and pages (`git`, `api`, `www`, `docs`, `login`), and
+    every mailbox the system sends from or RFC 2142 names (`notices`, `alerts`,
+    `storage`, `postmaster`, `mailer-daemon`, `billing`, `info`).
+  - A name holding `commonty`, `admin`, `support`, `security` or `official`
+    anywhere is refused, a digit standing for the letter it looks like (`0` o,
+    `1` i or l, `3` e, `4` a, `5` s, `7` t): `commonty-support`, `admin2`,
+    `c0mmonty`, `adm1n` and `5upport` are all refused. Innocent names that hold
+    a stem, like `badminton` and `supportive`, are refused too, by choice.
+  - The rule binds new claims, renames and holds. A name already in the log
+    keeps the rule it was claimed under, so a word reserved later never stops
+    the log from replaying; the log's first three records (the first claim)
+    are the only ones under the older rule, and clients hold every later record
+    to today's rule.
 - A display name, and a profile photo if they want one.
 - An email address, private unless they choose to show it.
 - The boxes they own.

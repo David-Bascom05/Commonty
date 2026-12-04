@@ -11,7 +11,8 @@ only thing nobody can do is sign for a key they do not hold; that is the hypothe
 (signer, sequence number, action). The time stamp is the Worker's and is not signed.
 
 * `names_unique`: in every state any run reaches, no two accounts hold one name (current or
-  earlier), every name held is valid, keys are distinct; item 1.
+  earlier), every name held stands (`StandingName`; new ones are `ValidName` at admission,
+  `Admit`), keys are distinct; item 1.
 * `names_at_most_six`, `requests_at_most_five`: an account holds at most 6 names (its name
   and at most 5 earlier ones) and a member has at most 5 open invite requests, in every state.
 * `holds_signed`, `worker_cannot_give_name`: an account holds a name only if its own key
@@ -100,9 +101,9 @@ def RenameOK (a : Account Key) (t : ℕ) : Prop :=
   a.old.length < maxOld ∧ (a.old = [] ∨ a.renamedAt + gap ≤ t)
 
 def ActionOK (s : State Key) (m : Msg Key) : Action Key → Prop
-  | .claim n => ValidName n ∧ ¬ HasAccount s m.signer ∧
+  | .claim n => StandingName n ∧ ¬ HasAccount s m.signer ∧
       (m.signer = s.owner ∨ m.signer ∈ s.invited) ∧ ¬ Held s n
-  | .rename n => ValidName n ∧ (∃ a ∈ s.accounts, a.key = m.signer ∧ n ≠ a.name ∧
+  | .rename n => StandingName n ∧ (∃ a ∈ s.accounts, a.key = m.signer ∧ n ≠ a.name ∧
       RenameOK a m.time) ∧ ∀ b ∈ s.accounts, b.Holds n → b.key = m.signer
   | .invite k => IsAdmin s m.signer ∧ ¬ HasAccount s k ∧ k ∉ s.invited
   | .request k => HasAccount s m.signer ∧ ¬ HasAccount s k ∧ k ∉ s.invited ∧
@@ -117,6 +118,17 @@ def ActionOK (s : State Key) (m : Msg Key) : Action Key → Prop
 /-- `log::check`: fresh sequence number, time not going back, then the action's rules. -/
 def Allowed (s : State Key) (m : Msg Key) : Prop :=
   s.last m.signer < m.seq ∧ s.now ≤ m.time ∧ ActionOK s m m.action
+
+/-- A new message's name meets today's rule (`log::fresh`). Replay asks only `Allowed`, whose
+names need only stand, so a log written under an older rule still replays. -/
+def Fresh (m : Msg Key) : Prop :=
+  match m.action with
+  | .claim n => ValidName n
+  | .rename n => ValidName n
+  | _ => True
+
+/-- What the Worker adds (`log::admit`): fresh, and allowed. -/
+def Admit (s : State Key) (m : Msg Key) : Prop := Fresh m ∧ Allowed s m
 
 /-- The owner after a claim: the claimer when it is the first account. -/
 def claimOwner (s : State Key) (m : Msg Key) : Key := if s.accounts = [] then m.signer else s.owner
@@ -271,7 +283,7 @@ theorem key_unique {l : List (Account Key)} {R : Account Key → Account Key →
 
 def Inv (s : State Key) : Prop :=
   s.accounts.Pairwise (fun a b => a.key ≠ b.key ∧ ∀ n, a.Holds n → ¬ b.Holds n) ∧
-  (∀ a ∈ s.accounts, (∀ n, a.Holds n → ValidName n) ∧ a.old.length ≤ maxOld) ∧
+  (∀ a ∈ s.accounts, (∀ n, a.Holds n → StandingName n) ∧ a.old.length ≤ maxOld) ∧
   (∀ k, openRequests s k ≤ maxOpen)
 
 theorem inv_init (o : Key) : Inv (init o) := by
@@ -283,7 +295,7 @@ theorem filter_filter_le (l : List (Key × Key)) (p q : Key × Key → Bool) :
 
 theorem accountsAfter_inv {s : State Key} {m : Msg Key} (hi : Inv s) (h : Allowed s m) :
     (accountsAfter s m).Pairwise (fun a b => a.key ≠ b.key ∧ ∀ n, a.Holds n → ¬ b.Holds n) ∧
-    ∀ a ∈ accountsAfter s m, (∀ n, a.Holds n → ValidName n) ∧ a.old.length ≤ maxOld := by
+    ∀ a ∈ accountsAfter s m, (∀ n, a.Holds n → StandingName n) ∧ a.old.length ≤ maxOld := by
   obtain ⟨hp, hv, -⟩ := hi
   obtain ⟨-, -, ha⟩ := h
   unfold accountsAfter
@@ -417,7 +429,7 @@ theorem names_unique (o : Key) (ms : List (Msg Key)) :
   · exact (hp j i hj hi h).2 n hb ha
 
 theorem names_valid (o : Key) (ms : List (Msg Key)) :
-    ∀ a ∈ (run (init o) ms).accounts, ∀ n, a.Holds n → ValidName n :=
+    ∀ a ∈ (run (init o) ms).accounts, ∀ n, a.Holds n → StandingName n :=
   fun a ha => ((run_inv (inv_init o) ms).2.1 a ha).1
 
 /-- The squatting limit: an account holds at most 6 names. -/

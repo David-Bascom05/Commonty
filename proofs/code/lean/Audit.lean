@@ -100,6 +100,12 @@ open StorageCore
 #print axioms AccountsCore.username.valid_spec
 #print axioms AccountsCore.username.well_formed_spec
 #print axioms AccountsCore.username.reserved_spec
+#print axioms AccountsCore.username.standing_spec
+#print axioms AccountsCore.username.has_stem_spec
+#print axioms AccountsCore.username.looks_spec
+#print axioms AccountsCore.username.Name.stored_spec
+#print axioms AccountsCore.log.fresh_spec
+#print axioms AccountsCore.log.fresh_at_spec
 #print axioms AccountsCore.username.Name.new_spec
 #print axioms AccountsCore.log.check_spec
 #print axioms AccountsCore.log.apply_spec

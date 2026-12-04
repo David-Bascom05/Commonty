@@ -16,14 +16,14 @@ def NoAccount (s : log.Names) (k : Key) : Prop := ∀ a ∈ s.accounts.val, a.ke
 def HasAccount (s : log.Names) (k : Key) : Prop := ∃ a ∈ s.accounts.val, a.key = k
 
 def ClaimOK (s : log.Names) (signer : Key) (n : username.Name) : Prop :=
-  Accounts.ValidName (nameBytes n) ∧ NoAccount s signer ∧ (s.owner = signer ∨ signer ∈ s.invited.val) ∧
+  Accounts.StandingName (nameBytes n) ∧ NoAccount s signer ∧ (s.owner = signer ∨ signer ∈ s.invited.val) ∧
     ∀ a ∈ s.accounts.val, ¬ Holds a n.bytes.val
 
 def RenameAllowed (a : log.Account) (t : U64) : Prop :=
   a.old.length < 5 ∧ (a.old.length = 0 ∨ a.renamed_at.val + gap ≤ t.val)
 
 def RenameOK (s : log.Names) (signer : Key) (n : username.Name) (t : U64) : Prop :=
-  Accounts.ValidName (nameBytes n) ∧ ∃ i, FirstKey s.accounts.val signer i ∧
+  Accounts.StandingName (nameBytes n) ∧ ∃ i, FirstKey s.accounts.val signer i ∧
     ∃ h : i < s.accounts.length, s.accounts.val[i].name.bytes.val ≠ n.bytes.val ∧
       RenameAllowed s.accounts.val[i] t ∧
       ∀ j (hj : j < s.accounts.length), Holds s.accounts.val[j] n.bytes.val → j = i
@@ -451,5 +451,45 @@ theorem log.check_spec (s : log.Names) (e : log.Entry) (hu : UniqueNames s) :
       have hnr : ¬ e.seq.val ≤ (lastOf s.counters.val e.signer).val := by scalar_tac
       split <;> rename_i heq <;> simp only [heq] <;> step as ⟨ r, hr ⟩ <;>
         exact ⟨by rw [hr]; exact ⟨fun h => ⟨hf.1, hf.2, h⟩, fun h => h.2.2⟩, fun h => absurd h hnr⟩
+
+/-- A new entry's name meets today's rule (`log::fresh`). -/
+def FreshEntry (e : log.Entry) : Prop :=
+  match e.action with
+  | .Claim n => Accounts.ValidName (nameBytes n)
+  | .Rename n => Accounts.ValidName (nameBytes n)
+  | _ => True
+
+@[step]
+theorem log.fresh_spec (e : log.Entry) :
+    log.fresh e ⦃ r => r = .Ok () ↔ FreshEntry e ⦄ := by
+  unfold log.fresh FreshEntry
+  split <;> rename_i heq <;> simp only [heq]
+  all_goals first
+    | (simp only [WP.spec_ok])
+    | (step with username.Name.impl.bytes_spec as ⟨ b, hb ⟩
+       step with username.valid_spec as ⟨ v, hv ⟩
+       have hbv : bv b = nameBytes ‹username.Name› := by simp [bv, nameBytes, hb]
+       rw [hbv] at hv
+       split
+       · rw [WP.spec_ok]; simp only [true_iff]; exact hv.1 ‹_›
+       · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+         exact fun h => ‹¬ v = true› (hv.2 h))
+
+/-- `log::fresh_at`: records before the cutover (index 3) need only stand; every later record
+meets today's rule, on replay as when it was added. -/
+@[step]
+theorem log.fresh_at_spec (e : log.Entry) (index : U64) :
+    log.fresh_at e index ⦃ r => r = .Ok () ↔ (index.val < 3 ∨ FreshEntry e) ⦄ := by
+  unfold log.fresh_at
+  simp only [log.RULE_CUTOVER]
+  split
+  · rw [WP.spec_ok]; simp only [true_iff]; left; scalar_tac
+  · step as ⟨ r, hr ⟩
+    rw [hr]
+    constructor
+    · exact Or.inr
+    · rintro (h | h)
+      · scalar_tac
+      · exact h
 
 end AccountsCore

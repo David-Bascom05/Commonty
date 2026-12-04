@@ -29,7 +29,7 @@ structure guess.Guesses where
   locked_until : Std.U64
 
 /-- [commonty_accounts_core::username::Name]
-    Source: 'core/accounts/core/src/username.rs', lines 168:0-170:1
+    Source: 'core/accounts/core/src/username.rs', lines 288:0-290:1
     Visibility: public -/
 structure username.Name where
   bytes : alloc.vec.Vec Std.U8

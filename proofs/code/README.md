@@ -316,8 +316,9 @@ The model's username rule and succession rule are copied verbatim into
 `AccountsProofs/Model.lean` and `AccountsProofs/Succession.lean` from `proofs/model/Accounts`;
 `org.successor_spec` proves `org::successor` computes the model's `successor`, and
 `username.valid_spec` proves the Rust decides exactly
-`Accounts.ValidName` on the same bytes: the model's item 2 (`Accounts.name_safe`) holds of
-every name the code accepts.
+`Accounts.ValidName` (a new name) and `username.standing_spec` `Accounts.StandingName` (a name
+in the log) on the same bytes: the model's item 2 (`Accounts.name_safe`) holds of every name
+the code accepts.
 
 ```
 module    function                status  property                                          theorem
@@ -325,11 +326,19 @@ username  valid                   proved  true <-> Accounts.ValidName (the model
           well_formed             proved  true <-> Accounts.WellFormed                      username.well_formed_spec
           reserved                proved  true <-> bytes in Accounts.reservedWords          username.reserved_spec
           reserved_is             proved  true <-> the i-th reserved word                   username.reserved_is_spec
+          reserved_below          proved  true <-> bytes in the first n reserved words      username.reserved_below_spec
+          standing                proved  true <-> Accounts.StandingName (the log's rule)   username.standing_spec
+          has_stem                proved  true <-> Accounts.HasStem (a stem, look-alikes)   username.has_stem_spec
+          contains, stem_at,
+          stem_is, looks          proved  a stem read at an index, Accounts.Looks           username.*_spec
           Name::new               proved  some exactly when valid, holding those bytes      username.Name.new_spec
+          Name::stored            proved  some exactly when standing, holding those bytes   username.Name.stored_spec
           bytes_ok, name_byte,
           www, same, copy_bytes,
           same_name, Name::bytes  spec    loop/byte facts, equality, copy                   username.*_spec
-log       apply                   proved  Ok <-> check allows; refused changes nothing;     log.apply_spec
+log       fresh                   proved  Ok <-> a claimed or renamed name is ValidName     log.fresh_spec
+          fresh_at                proved  Ok <-> index < 3 (the cutover) or fresh           log.fresh_at_spec
+          apply                   proved  Ok <-> check allows; refused changes nothing;     log.apply_spec
                                           old seq -> Replayed; Ok does effect + seq + time
                                   proved  keeps NamesInv: no two accounts hold one name,    log.apply_inv
                                           keys distinct, names valid, <= 5 old names,

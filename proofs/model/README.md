@@ -422,13 +422,16 @@ messages). It cannot forge a signature: `Log.Unforged` (a hypothesis, never an a
 every message carrying an honest key was signed by it.
 
 - Item 1, `Accounts.Log.names_unique`: in every reachable state no two accounts hold one
-  name, current or earlier (renames included); `names_valid`: every name held is valid.
+  name, current or earlier (renames included); `names_valid`: every name held stands (`StandingName`).
   Limits: `names_at_most_six` (a name and at most 5 earlier ones; renames 30 days apart),
   `requests_at_most_five` (open invite requests per member).
-- Item 2, `Accounts.name_safe`: a `Name` (a byte list with a proof of `ValidName`) holds only
+- Item 2, `Accounts.name_safe`: a `Name` (a byte list with a proof of `StandingName`) holds only
   `a-z`, `0-9`, `-`: no `/`, `\`, `.`, NUL or any other byte special to a path, a page, a URL
-  or a shell, never empty, `.` or `..`, never starting with `-`. `ValidName` is the predicate
-  the extracted Rust `username::valid` is proved to decide. Passwords are not modelled yet (no
+  or a shell, never empty, `.` or `..`, never starting with `-`. `ValidName`, the rule for a
+  new name (reserved words, and no stem such as `admin` or `c0mmonty` anywhere:
+  `validName_no_stem`), and `StandingName`, the looser rule a name in the log keeps
+  (`ValidName.standing`; `Log.Admit` adds a message only when it is `Fresh`), are the predicates
+  the extracted Rust `username::valid` and `username::standing` are proved to decide. Passwords are not modelled yet (no
   sign-in).
 - Item 3, `Accounts.Log.worker_cannot_give_name`: an honest key's account holds a name only
   if that key signed a claim or rename of exactly it (`holds_signed` without the signature

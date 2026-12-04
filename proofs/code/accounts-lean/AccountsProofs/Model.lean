@@ -29,11 +29,51 @@ def reservedStrings : List String :=
    "settings", "profile", "new", "explore", "search", "about", "invite", "invites",
    "org", "orgs", "organisation", "organization", "team", "teams", "commonty", "fleet",
    "box", "boxes", "worker", "null", "undefined", "anonymous", "guest", "everyone",
-   "public", "private", "me", "self"]
+   "public", "private", "me", "self",
+   "notices", "notice", "info", "contact", "hello", "billing", "verify", "verification",
+   "mailer-daemon", "mailer", "daemon", "bounce", "bounces", "news", "newsletter", "updates",
+   "update", "official", "team-commonty", "ops"]
 
 def reservedWords : List (List ℕ) := reservedStrings.map fun w => w.toList.map Char.toNat
 
-def ValidName (s : List ℕ) : Prop := WellFormed s ∧ s ∉ reservedWords
+/-- The words reserved since the first claims (`username::RESERVED_BEFORE`): a name in the log
+needs only to avoid these. -/
+def reservedBefore : List (List ℕ) := reservedWords.take 76
+
+/-- Name byte `b` may stand for stem byte `c` (`username::looks`): itself, or a digit for the
+letter it looks like (0 o, 1 i or l, 3 e, 4 a, 5 s, 7 t). -/
+def Looks (b c : ℕ) : Prop :=
+  b = c ∨ (b = 48 ∧ c = 111) ∨ (b = 49 ∧ (c = 105 ∨ c = 108)) ∨ (b = 51 ∧ c = 101) ∨
+    (b = 52 ∧ c = 97) ∨ (b = 53 ∧ c = 115) ∨ (b = 55 ∧ c = 116)
+
+instance (b c : ℕ) : Decidable (Looks b c) := by unfold Looks; infer_instance
+
+/-- The stems, in `username::stem_is` order: no new name holds one anywhere. -/
+def stemStrings : List String := ["commonty", "admin", "support", "security", "official"]
+
+def stems : List (List ℕ) := stemStrings.map fun w => w.toList.map Char.toNat
+
+/-- `t` can be read in `s` from byte `k` on. -/
+def StemAt (s t : List ℕ) (k : ℕ) : Prop :=
+  t.length + k ≤ s.length ∧ ∀ i < t.length, Looks (s.getD (i + k) 0) (t.getD i 0)
+
+instance (s t : List ℕ) (k : ℕ) : Decidable (StemAt s t k) := by unfold StemAt; infer_instance
+
+def HasStem (s : List ℕ) : Prop := ∃ t ∈ stems, ∃ k < s.length + 1, StemAt s t k
+
+instance (s : List ℕ) : Decidable (HasStem s) := by unfold HasStem; infer_instance
+
+/-- The rule for a new name: a claim, a rename or a hold. -/
+def ValidName (s : List ℕ) : Prop := WellFormed s ∧ s ∉ reservedWords ∧ ¬ HasStem s
+
+/-- The rule a name in the log keeps: the rule of the first claims, so a word reserved later never
+stops a log from replaying. -/
+def StandingName (s : List ℕ) : Prop := WellFormed s ∧ s ∉ reservedBefore
+
+instance (s : List ℕ) : Decidable (StandingName s) := by unfold StandingName; infer_instance
+
+theorem ValidName.standing {s : List ℕ} (h : ValidName s) : StandingName s :=
+  ⟨h.1, fun hm => h.2.1 (List.mem_of_mem_take hm)⟩
 
 instance (s : List ℕ) : Decidable (ValidName s) := by unfold ValidName; infer_instance
 
