@@ -75,6 +75,9 @@ open StorageCore
 #print axioms place.try_slots_spec
 #print axioms place.try_places_spec
 #print axioms place.local_first_spec
+#print axioms inbox.seal_gen_spec
+#print axioms inbox.seal_gen_current
+#print axioms inbox.takes_spec
 #print axioms repair.give_way_to_spec
 #print axioms repair.give_way_to_never_both
 #print axioms account.same_hash_spec

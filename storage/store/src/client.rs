@@ -1,18 +1,18 @@
 use crate::account::{newer, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
-    frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
-    Entry, Setting, Stray,
+    frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
+    BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
 };
 use crate::codec::Writer;
 use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
 use crate::health::{Health, HEALTH};
+use crate::inbox;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
     KeySigner, Keys, Ring, Signers,
 };
-use crate::inbox;
 use crate::locate;
 use crate::piece::{self, Header};
 use crate::pipeline::{self, BUNDLE_TARGET};
@@ -273,7 +273,12 @@ fn local_key(dir: &Path, device: &dyn DeviceKey) -> Result<Key, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let k: Key = random_bytes()?;
             let sealed = seal_to(&device.seal_public(), &k)?;
-            atomic_write(dir, "local-key", &[&LOCAL_MAGIC[..], &sealed].concat(), None)?;
+            atomic_write(
+                dir,
+                "local-key",
+                &[&LOCAL_MAGIC[..], &sealed].concat(),
+                None,
+            )?;
             Ok(k)
         }
         Err(e) => Err(e.into()),
@@ -535,7 +540,11 @@ impl Client {
         // at the first save, below
         let sealed = raw.starts_with(LOCAL_MAGIC);
         let cat = if sealed {
-            Catalog::decode(&crypto::open(&local, CATALOG_AAD, &raw[LOCAL_MAGIC.len()..])?)?
+            Catalog::decode(&crypto::open(
+                &local,
+                CATALOG_AAD,
+                &raw[LOCAL_MAGIC.len()..],
+            )?)?
         } else {
             Catalog::decode(&raw)?
         };
@@ -575,12 +584,10 @@ impl Client {
                 ring.gens.entry(0).or_insert_with(|| root.gen0());
                 (a, ring)
             }
-            _ => {
-                return Err(Error::Refused(
-                    "this device's key is not in the account here: approve it from a device already in"
-                        .into(),
-                ))
-            }
+            _ => return Err(Error::Refused(
+                "this device's key is not in the account here: approve it from a device already in"
+                    .into(),
+            )),
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
         c.held = true;
@@ -628,7 +635,9 @@ impl Client {
         let (records, valid) = read_log_with(
             &log,
             snapshot,
-            local.is_some().then_some(&open as &crate::catalog::OpenRecord),
+            local
+                .is_some()
+                .then_some(&open as &crate::catalog::OpenRecord),
         );
         for r in records {
             for e in r {

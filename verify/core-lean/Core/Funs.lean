@@ -1242,6 +1242,21 @@ def history.default_policy
     else ok history.Policy.Forever
   else ok history.Policy.Forever
 
+/-- [commonty_storage_core::inbox::seal_gen]:
+    Source: 'core/src/inbox.rs', lines 9:0-15:1
+    Visibility: public -/
+def inbox.seal_gen
+  (inbox : Std.U64) (account : Std.U64) : Result (Option Std.U64) := do
+  if inbox = account
+  then ok (some inbox)
+  else ok none
+
+/-- [commonty_storage_core::inbox::takes]:
+    Source: 'core/src/inbox.rs', lines 19:0-21:1
+    Visibility: public -/
+def inbox.takes (held_newest : Std.U64) (item : Std.U64) : Result Bool := do
+  ok (item <= held_newest)
+
 /-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::VersionId}::clone]:
     Source: 'core/src/index.rs', lines 5:9-5:14
     Visibility: public -/

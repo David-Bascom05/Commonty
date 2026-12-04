@@ -124,6 +124,9 @@ history   thin                    proved  keeps pinned, in-window, and a newest 
                                           #versions at or after since
           LARGE_FILE, WEEK,
           RATE_WINDOW             spec    8 MiB, 7 days, 13 weeks                           history.*_spec
+inbox     seal_gen                proved  the account's generation exactly when the inbox  inbox.seal_gen_spec,
+                                          key's is it, else none; never another one        inbox.seal_gen_current
+          takes                   proved  true <-> item generation <= newest held           inbox.takes_spec
 index     compare_id              proved  three-way lexicographic order on (device, seq)    index.compare_id_spec
           compare_version         proved  three-way lexicographic order on all fields       index.compare_version_spec
           compare_parent          spec    order on Option id                                index.compare_parent_spec
