@@ -85,6 +85,11 @@ page's garbage collector takes it, and cannot be wiped; Tauri's IPC buffers
 not wiped. A native prompt would avoid the page but not the toolkit's own
 buffers; it is not built.
 
+A new PIN is exactly 6 digits: the page's field takes digits only, 6 at
+most, and its form does not submit short (`kit/pin.js`); the app refuses
+anything else when it makes the device key (`devkey::check_new_pin`). An
+existing key opens with the PIN it was made with, whatever its length.
+
 ## Connections to boxes
 
 Boxes in the catalog named by network address (`net:<key>?direct=...&relay=...`,
