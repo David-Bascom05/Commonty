@@ -338,6 +338,10 @@ log       apply                   proved  Ok <-> check allows; refused changes n
                                   proved  after Ok the seq is the signer's last             log.apply_records_seq
                                   proved  names change only on the signer's account,       log.apply_own_key
                                           admin flags only when the owner signed
+                                  proved  the owner moves only at the first claim, to the   log.apply_owner
+                                          claimer
+                                  proved  before any account an invite leaves only its own  log.apply_first_invites
+                                          key invited; the first claim leaves none
           replay                  proved  any log that replays builds a NamesInv state;     log.replay_spec
                                           no hypothesis, never panics
           check                   proved  Ok <-> fresh seq, time not back, action's rules   log.check_spec

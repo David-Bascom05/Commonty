@@ -69,12 +69,22 @@
   named "users"), bindings `FLEET_OWNER`, `ADMIN_KEYS` (fleet.json's
   adminKeys), `LINK_ORIGIN`, service `MAIL`, secrets `NAMES_SEED`, `USERS_SEED`.
 - Records: names-log entries and sign-in steps share one hash chain. Signed
-  bytes carry the record's account, who signed (`by`) and its sequence;
-  admin records carry an SSH signature (`ssh-keygen -Y sign -n
-  commonty-users`) by a fleet.json admin key, standing for the owner's key.
-  The owner's account is made that way, only while the log has no account.
-- `POST /v1/batch`: several records at once or none (sign-up, the owner's
-  bootstrap). Private fields never enter the log: `email` (an invite's
+  bytes carry the record's account, who signed (`by`) and its sequence.
+- First invite (David, 2026-12-04: no owner setup, no UI for it):
+  `FLEET_OWNER` is the fleet's key, no one's account; every signature names
+  it. The admin keys sign for it with an SSH signature (`ssh-keygen -Y sign
+  -n commonty-users`), and only invites (`commonty account first-invite`):
+  `wire::verify` refuses an SSH signature on anything else, any Ed25519
+  signature by or for the fleet's key, and any record naming it (invitee,
+  way, root), and clients check the same in `check_log`. The rules let the
+  fleet's key invite only before the first account: a new first invite
+  replaces the open one, and the first claim moves the names log's `owner`
+  to the claimer (admin, approves admins) and clears every invite left. So
+  "owner" only means whoever joined first; the admin key invites no one
+  after that. A first invite carries no email (no inviter to name), and the
+  Worker drops the hold of an invite no longer open.
+- `POST /v1/batch`: several records at once or none (sign-up, an invite
+  and its email). Private fields never enter the log: `email` (an invite's
   address, or a new account's at its claim), `code` (the invite's code, for
   its email), `password` (an OPAQUE upload, with the password way it
   belongs to). An existing account changes its address only on its own
@@ -112,8 +122,8 @@
   it before answering and drops its memory if storing fails.
 - `local.rs`: the same logic behind plain HTTP on 127.0.0.1, for tests.
 - Clients (`client/`, crate `commonty-accounts`) fetch the log from where they
-  stopped and check it whole (`check_log`); the owner's key comes from
-  fleet.json (`usersOwner`, written by `commonty account create-owner`) or
+  stopped and check it whole (`check_log`); the fleet's key comes from
+  fleet.json (`usersOwner`, written by `commonty account first-invite`) or
   the admin, never from the Worker; https only, but for this machine.
 
 ## Organisations (core/src/org.rs)

@@ -31,7 +31,7 @@ fn signing(i: u8) -> SigningKey {
 
 const INVITE_SECRET: [u8; 16] = [0x5a; 16];
 
-// the invite's code, as `commonty account invite` writes it
+// the invite's code, as commonty-accounts' codes::invite_code writes it
 fn code() -> String {
     use sha2::{Digest, Sha256};
     const A: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

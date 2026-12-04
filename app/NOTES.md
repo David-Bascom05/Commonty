@@ -112,16 +112,16 @@ Not done: showing a box that is away.
 - The window's `sign_in` takes the steps (hold, create, confirm the recovery
   key, join, poll, recovery key, security key, passkey, password) and returns
   what to show (`commands::Step`); `manage` approves a new device, revokes a
-  device or way, adds a security key or passkey, sets the password, and on
-  the fleet owner's first device makes the code `commonty account
-  create-owner --device` takes. Revokes and changes to the ways in ask
-  again: the key store's own check runs again (`HeldKey::load`).
+  device or way, adds a security key or passkey, sets the password. Revokes
+  and changes to the ways in ask again: the key store's own check runs again
+  (`HeldKey::load`). There is no owner setup: the first person joins with the
+  first invite's code (`commonty account first-invite`) like anyone.
 - The page reads every secret field (PINs, the password, the recovery key)
   through `take()`, which empties it as it reads, straight into the call
   (checked by `core/tests/config.rs`). The recovery key is the one secret
   sent to the window, once, to be written down; then two groups of it are
   typed back.
-- The users service's address and the owner's key are fleet.json's
+- The users service's address and the fleet's key are fleet.json's
   `usersUrl` and `usersOwner`, built in; a build without `usersOwner` cannot
   sign in. The account this device belongs to is `account.json` in the app's
   data folder (public: the username and the account key).
@@ -136,8 +136,6 @@ Not done: showing a box that is away.
   users service. Signing in with one on a new device adds the device with a
   link that way signs (storage's `join_with_way`). The boxes come from the
   storage Worker, else none (tests give them).
-- The owner's device set up before accounts finds its account at the first
-  unlock after `create-owner` (its storage key is the account's).
 - Each unlock checks the device is still a way of the account at the users
   service (a revoke there locks it) and records a sign-in at most once a day.
 

@@ -45,7 +45,9 @@ Deployed 2026-12-04 (from ed3f4ad):
   home1's reports are still taken.
 - Users (`commonty-users`, https://users.commonty.org, Durable Object `Users`,
   migration v1). `FLEET_OWNER` is the owner's storage owner key
-  (`commonty-storage fleet owner`). `NAMES_SEED` and `USERS_SEED` were made on
+  (`commonty-storage fleet owner`); since the first-invite change it is only
+  the fleet's key, no one's account, and the running Worker predates that
+  change (redeploy pending). `NAMES_SEED` and `USERS_SEED` were made on
   the admin laptop and are kept in `~/.config/commonty-os/keys/users-worker-seeds`
   (mode 600). Their public halves, which become the mail Worker's
   `NAMES_KEY` and `USERS_KEY`:
@@ -152,6 +154,8 @@ Accounts; `proofs/code/README.md`):
 Tested (`nix build .#checks.x86_64-linux.accounts`): property tests of every
 rule, and the Worker's logic with real Ed25519 signatures. The wasm Worker
 builds (`nix build .#accounts-worker`) and runs on Cloudflare, with an empty log so far.
+The first account comes from `commonty account first-invite` (no owner setup:
+whoever joins first owns the fleet).
 
 ## Mail (deployed 2026-12-04)
 

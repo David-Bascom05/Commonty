@@ -104,7 +104,7 @@ fn first_invite(args: &Admin) -> Result<()> {
         .context("give --key: the admin's SSH key (or its public half, held by an agent)")?;
     let st = u.state().map_err(anyhow::Error::msg)?;
     if !st.names.accounts.is_empty() {
-        bail!("the fleet already has accounts: its first account invites now, in the app");
+        bail!("the fleet already has accounts: its first account invites from now on");
     }
     let fleet_key = u.owner();
     let secret = new_secret().map_err(anyhow::Error::msg)?;

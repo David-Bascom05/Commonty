@@ -434,7 +434,14 @@ every message carrying an honest key was signed by it.
   if that key signed a claim or rename of exactly it (`holds_signed` without the signature
   hypothesis). `run_frame`: an account none of whose messages was applied keeps its names;
   its admin flag changes only by an applied approval the owner signed
-  (`admin_needs_owner`). `applied_increasing`, `applied_once`: per key the applied sequence
+  (`admin_needs_owner`: from the empty log an admin is the owner, i.e. the first account, or
+  the owner approved it). `owner_is_first`: the owner is the fleet's key while there is no
+  account and the first account's key from then on, for good ("owner" only means whoever was
+  first). `first_invites`, `first_claim`: before any account at most one invite is open (a new
+  first invite replaces the last), and the first claim leaves none, so no invite the fleet's
+  key signed outlives the first account. The rules would let the fleet's key claim a name
+  itself; the users Worker and every client refuse anything it signs but invites
+  (`wire::verify`), so in a served log the first account is an invited key. `applied_increasing`, `applied_once`: per key the applied sequence
   numbers strictly increase, so a replayed message never takes effect twice.
 - Item 4, `Accounts.Wrapping.files_need_way` (`Accounts/Wrapping.lean`): key wrapping,
   symbolic (Dolev-Yao, as `Storage.Generations`): a secret is learned by holding it, opening a
@@ -505,7 +512,9 @@ every message carrying an honest key was signed by it.
   `hold_short`, `hold_ends`: every hold ends exactly 30 minutes after it was placed and is not
   live after. `hold_again_no_extension`: holding the same name again keeps the hold unchanged.
   `holds_not_logged`: a hold never writes the log. The model checks holds on renames as well as
-  claims (the Worker must too).
+  claims (the Worker must too). The Worker also drops the hold of an invite that is no longer
+  open (a replaced first invite, or every invite at the first claim); the model keeps it until
+  it ends, so the Worker frees such a name sooner for invites that can still claim.
 - Ways in (`Accounts/SignIn.lean`; item 3 and the Worker half of item 5): the names log is
   abstracted to the keys it names and its accounts. `speaks_for_one_reachable`: every key speaks
   for at most one account. `removed_never_speaks`, `revoked_entries_refused`: a revoked way never

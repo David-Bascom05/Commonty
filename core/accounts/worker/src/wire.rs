@@ -604,7 +604,7 @@ pub struct Record {
     pub hash: String,
 }
 
-// An invite's code, exactly as `commonty account invite` makes it
+// An invite's code, exactly as `commonty account first-invite` and admins' devices make it
 // (commonty-accounts' codes::invite_code): 128 random bits and a check byte
 // in Crockford base32, upper case, in groups of five; and the invite key it
 // gives. Anything else is refused, so an invite email carries nothing else.

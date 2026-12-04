@@ -3,7 +3,8 @@ import Mathlib
 /-!
 Ways in (accounts.md, Signing in and Losing things; `accounts-core`'s `signin.rs`).
 
-An account in the names log is a key: the key its invite named, or the fleet owner's. At
+An account in the names log is a key: the key its invite named (the rules would also take the
+fleet's key itself, which the Worker and clients refuse: it only signs the first invite). At
 sign-up it registers its root (the storage owner key, held by the recovery key) and a first
 way in; ways already in add and remove others. Once registered the account speaks only through
 its root or a listed way (`SpeakerOk`, the Rust `speaker_ok`), which every names-log entry and
@@ -99,7 +100,7 @@ noncomputable def step (s : S Key) (e : Ev Key) : S Key := if Allowed s e then e
 
 noncomputable def run (s : S Key) (es : List (Ev Key)) : S Key := es.foldl step s
 
-/-- The owner's key named; nothing registered. -/
+/-- The fleet's key named; nothing registered. -/
 def init (o : Key) : S Key := ⟨{o}, ∅, fun _ => none⟩
 
 /-! ## The invariant -/

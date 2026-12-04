@@ -13,7 +13,10 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - Invites only, for now. Joining by bringing a qualifying box comes later.
 - Admins invite. Members can ask for someone to be invited; an admin approves.
 - Admins can propose that someone becomes an admin. Only the fleet's owner
-  (David) approves that.
+  approves that.
+- The fleet's owner is whoever joined first, nothing more: every account is
+  made the same way and is an ordinary account. The first is an admin and
+  approves admins.
 
 ## What an account has
 
@@ -46,10 +49,14 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 ## Signing in
 
-- The first account is the fleet owner's, made from the admin's machine with
-  the `commonty` command, signed by an admin key fleet.json trusts, and only
-  while no account exists. The owner's storage key becomes the account's, so
-  what the owner already stores stays theirs.
+- There is no owner setup, in the app or anywhere. The admin's machine makes
+  the first invite with `commonty account first-invite`, signed by an admin
+  key fleet.json trusts, only while no account exists; it prints the code,
+  which the admin hands over. The first person joins with it like everyone
+  and so owns the fleet. A new first invite replaces the open one (a lost
+  code), and the first account's sign-up ends any left, so the admin key
+  invites no one after that. The admin key signs for the fleet's key, which
+  is no one's account and only ever signs that invite.
 - Every later account joins by an invite an admin signs, with a code the
   invitee is emailed. Sign-up picks the username first: it is held for that
   invite for 30 minutes (one name per invite; picking another drops the old
@@ -249,13 +256,14 @@ Built:
   ownership passing on.
 - Storage limit arithmetic, spares included, and shared organisations.
 - The users Worker (`core/accounts/worker`, `wrangler.toml` for
-  `users.commonty.org`), built for Cloudflare, not deployed: the log of names
-  and ways in, holds, the owner's account by admin key, the join mailbox,
+  `users.commonty.org`), built for Cloudflare: the log of names and ways in,
+  holds, the first invite by admin key, the join mailbox,
   OPAQUE passwords with the guess lock, and the outbox of invite and
   new-way emails for the mail side (`core/accounts/NOTES.md`).
-- Clients check the whole log (`core/accounts/client`), and take the owner's
+- Clients check the whole log (`core/accounts/client`), and take the fleet's
   key only from fleet.json or the admin.
-- `commonty account create-owner`, `invite` and `list`.
+- `commonty account first-invite` and `list`. Later invites come from admins'
+  devices (`Users::invite`); the app has no page for them yet.
 - Signing in, in the app: sign-up with an invite and a held name, the
   recovery key shown once and confirmed, a new device approved with a QR or
   typed code, security keys (CTAP2 hmac-secret over USB on Linux and Mac,
@@ -263,8 +271,9 @@ Built:
   the person verified, a password, the recovery key, the reminder, revoking
   a device or way at the users Worker and the boxes, asked again for
   revokes and changes to the ways in.
-- A test from end to end, headless: the command makes the owner's account
-  and an invite, a device signs up with a held name, a second joins by code
+- A test from end to end, headless: the command makes the first invite, the
+  first person signs up with it and invites, a device signs up with a held
+  name, a second joins by code
   and is approved, others sign in with a security key, a password and the
   recovery key, and a revoke cuts one off (`app/tauri/src/e2e.rs`).
 - Proofs of items 4 (key wrapping: only an account's ways in open its
@@ -279,7 +288,9 @@ Built:
   never taken by another while held and no hold outlives 30 minutes, a key
   speaks for one account, a revoked way never speaks again, the invite's key
   is silent after sign-up, a revoke always succeeds, every added key
-  co-signed, no guess while locked (`proofs/model/README.md`).
+  co-signed, no guess while locked; the owner is the fleet's key until the
+  first account and that account from then on, at most one first invite is
+  open and none outlives the first account (`proofs/model/README.md`).
 
 Not yet:
 

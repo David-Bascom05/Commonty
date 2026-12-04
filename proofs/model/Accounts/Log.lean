@@ -21,8 +21,12 @@ only thing nobody can do is sign for a key they do not hold; that is the hypothe
   admin flag changes only by the owner's approval; item 3.
 * `applied_once`: whatever the adversary replays, each signed message takes effect at most
   once (per key, applied sequence numbers strictly increase); item 3, "old messages replayed".
-* `admin_needs_owner`: an account is admin only if it was, is the owner, or the owner signed
-  its approval.
+* `admin_needs_owner`: an account is admin only if it is the first account (the fleet's
+  owner, or the fleet's key itself had it claimed first) or the owner signed its approval.
+* `owner_is_first`: the owner is the fleet's key until the first claim, then the first
+  account, for good. `first_invites`: before any account at most one invite is open (a new
+  one replaces the last; only the fleet's key invites then), and the first claim leaves none
+  open, so no first invite outlives the first account.
 -/
 
 set_option linter.unusedSectionVars false
@@ -70,6 +74,7 @@ structure Account (Key : Type) where
 def Account.Holds {Key : Type} (a : Account Key) (n : List ℕ) : Prop := n = a.name ∨ n ∈ a.old
 
 structure State (Key : Type) where
+  /-- the fleet's key until the first claim, the first account from then on -/
   owner : Key
   accounts : List (Account Key)
   invited : List Key
@@ -113,6 +118,12 @@ def ActionOK (s : State Key) (m : Msg Key) : Action Key → Prop
 def Allowed (s : State Key) (m : Msg Key) : Prop :=
   s.last m.signer < m.seq ∧ s.now ≤ m.time ∧ ActionOK s m m.action
 
+/-- The owner after a claim: the claimer when it is the first account. -/
+def claimOwner (s : State Key) (m : Msg Key) : Key := if s.accounts = [] then m.signer else s.owner
+
+/-- The invites a claim or an invite keeps: none before the first account. -/
+def keptInvites (s : State Key) : List Key := if s.accounts = [] then [] else s.invited
+
 def renameAcc (k : Key) (n : List ℕ) (t : ℕ) (a : Account Key) : Account Key :=
   if a.key = k then { a with name := n, old := a.old ++ [a.name], renamedAt := t } else a
 
@@ -124,7 +135,7 @@ def seeAcc (k : Key) (t : ℕ) (a : Account Key) : Account Key :=
 
 def accountsAfter (s : State Key) (m : Msg Key) : List (Account Key) :=
   match m.action with
-  | .claim n => s.accounts ++ [⟨m.signer, n, [], decide (m.signer = s.owner), 0, m.time⟩]
+  | .claim n => s.accounts ++ [⟨m.signer, n, [], decide (claimOwner s m = m.signer), 0, m.time⟩]
   | .heartbeat => s.accounts.map (seeAcc m.signer m.time)
   | .rename n => s.accounts.map (renameAcc m.signer n m.time)
   | .approve k => s.accounts.map (approveAcc k)
@@ -139,10 +150,13 @@ def requestsAfter (s : State Key) (m : Msg Key) : List (Key × Key) :=
 
 /-- `log::effect` and the counter and clock updates of `log::apply`. -/
 def effect (s : State Key) (m : Msg Key) : State Key where
-  owner := s.owner
+  owner := match m.action with
+    | .claim _ => claimOwner s m
+    | _ => s.owner
   accounts := accountsAfter s m
   invited := match m.action with
-    | .invite k => s.invited ++ [k]
+    | .invite k => keptInvites s ++ [k]
+    | .claim _ => keptInvites s
     | _ => s.invited
   requests := requestsAfter s m
   proposed := match m.action with
@@ -169,8 +183,22 @@ def Unforged (honest : Key → Prop) (issued : Set (Key × ℕ × Action Key))
 
 /-! ## Basic facts about one step -/
 
-theorem step_owner (s : State Key) (m : Msg Key) : (step s m).owner = s.owner := by
-  unfold step; split <;> rfl
+theorem accountsAfter_ne_nil {s : State Key} {m : Msg Key} (h : s.accounts ≠ []) :
+    accountsAfter s m ≠ [] := by
+  unfold accountsAfter; split <;> simp [h]
+
+theorem step_accounts_ne_nil {s : State Key} {m : Msg Key} (h : s.accounts ≠ []) :
+    (step s m).accounts ≠ [] := by
+  unfold step; split
+  · exact accountsAfter_ne_nil h
+  · exact h
+
+/-- Once there is an account, the owner never moves. -/
+theorem step_owner {s : State Key} (m : Msg Key) (h : s.accounts ≠ []) :
+    (step s m).owner = s.owner := by
+  unfold step; split
+  · simp only [effect]; split <;> simp [claimOwner, h]
+  · rfl
 
 theorem step_accounts (s : State Key) (m : Msg Key) :
     (step s m).accounts = if Allowed s m then accountsAfter s m else s.accounts := by
@@ -552,17 +580,17 @@ theorem run_frame {s : State Key} (hi : Inv s) (ms : List (Msg Key)) {a : Accoun
       · rcases hba with hba | ⟨-, hs, hact⟩
         · exact Or.inl (hadm.trans hba)
         · exact Or.inr ⟨m, self_mem_applied hal, hs, hact⟩
-      · exact Or.inr ⟨m', mem_applied_cons hm', hs'.trans (step_owner s m), hbk ▸ ha'⟩
+      · exact Or.inr ⟨m', mem_applied_cons hm', hs'.trans (step_owner m (List.ne_nil_of_mem ha)), hbk ▸ ha'⟩
     · have hs : step s m = s := by simp [step, hal]
       obtain ⟨a', ha', h1, h2, h3, hadm⟩ := ih (step_inv hi m) (by rw [hs]; exact ha) hk'
       refine ⟨a', ha', h1, h2, h3, ?_⟩
       rcases hadm with hadm | ⟨m', hm', hs', ha'⟩
       · exact Or.inl hadm
-      · exact Or.inr ⟨m', mem_applied_cons hm', hs'.trans (step_owner s m), ha'⟩
+      · exact Or.inr ⟨m', mem_applied_cons hm', hs'.trans (step_owner m (List.ne_nil_of_mem ha)), ha'⟩
 
 theorem step_admin {s : State Key} {m : Msg Key} {a' : Account Key}
     (ha : a' ∈ (step s m).accounts) (hadm : a'.admin = true) :
-    (∃ a ∈ s.accounts, a.key = a'.key ∧ a.admin = true) ∨ a'.key = s.owner ∨
+    (∃ a ∈ s.accounts, a.key = a'.key ∧ a.admin = true) ∨ a'.key = (step s m).owner ∨
       (Allowed s m ∧ m.signer = s.owner ∧ m.action = .approve a'.key) := by
   rw [step_accounts] at ha
   split at ha
@@ -575,7 +603,9 @@ theorem step_admin {s : State Key} {m : Msg Key} {a' : Account Key}
       simp only [List.mem_append, List.mem_singleton] at ha
       rcases ha with ha | rfl
       · exact Or.inl ⟨a', ha, rfl, hadm⟩
-      · simp only [decide_eq_true_eq] at hadm; exact Or.inr (Or.inl hadm)
+      · simp only [decide_eq_true_eq] at hadm
+        refine Or.inr (Or.inl ?_)
+        simp only [step, h, if_true, effect, hm]; exact hadm.symm
     | rename x =>
       try dsimp only at *
       rw [hm] at ha
@@ -604,30 +634,127 @@ theorem step_admin {s : State Key} {m : Msg Key} {a' : Account Key}
       unfold seeAcc at hadm; split at hadm <;> exact hadm
   · exact Or.inl ⟨a', ha, rfl, hadm⟩
 
-/-- Only the fleet's owner makes admins: from the empty log, an admin account is the owner's
-own or the owner signed its approval. -/
+/-- Once there is an account, no run moves the owner. -/
+theorem run_owner {s : State Key} (ms : List (Msg Key)) (h : s.accounts ≠ []) :
+    (run s ms).owner = s.owner := by
+  induction ms generalizing s with
+  | nil => rfl
+  | cons m ms ih =>
+    show (run (step s m) ms).owner = s.owner
+    rw [ih (step_accounts_ne_nil h), step_owner m h]
+
+/-- An approval is about an account, so there is one. -/
+theorem approve_has_account {s : State Key} {m : Msg Key} {k : Key} (hal : Allowed s m)
+    (hm : m.action = .approve k) : s.accounts ≠ [] := by
+  have h3 := hal.2.2; rw [hm] at h3
+  obtain ⟨a, ha, -⟩ := h3.2.1
+  exact List.ne_nil_of_mem ha
+
+/-- Only the fleet's owner makes admins: from the empty log, an admin account is the owner
+(the first account) or the owner signed its approval. -/
 theorem admin_needs_owner (o : Key) (ms : List (Msg Key)) {a : Account Key}
     (ha : a ∈ (run (init o) ms).accounts) (hadm : a.admin = true) :
-    a.key = o ∨ ∃ m ∈ applied (init o) ms, m.signer = o ∧ m.action = .approve a.key := by
-  suffices ∀ (s : State Key), s.owner = o → ∀ a ∈ (run s ms).accounts, a.admin = true →
-      (∃ b ∈ s.accounts, b.key = a.key ∧ b.admin = true) ∨ a.key = o ∨
-        ∃ m ∈ applied s ms, m.signer = o ∧ m.action = .approve a.key by
-    rcases this (init o) rfl a ha hadm with ⟨b, hb, -⟩ | h
+    a.key = (run (init o) ms).owner ∨
+      ∃ m ∈ applied (init o) ms, m.signer = (run (init o) ms).owner ∧ m.action = .approve a.key := by
+  suffices ∀ (s : State Key), ∀ a ∈ (run s ms).accounts, a.admin = true →
+      (∃ b ∈ s.accounts, b.key = a.key ∧ b.admin = true) ∨ a.key = (run s ms).owner ∨
+        ∃ m ∈ applied s ms, m.signer = (run s ms).owner ∧ m.action = .approve a.key by
+    rcases this (init o) a ha hadm with ⟨b, hb, -⟩ | h
     · simp [init] at hb
     · exact h
-  intro s hs
   clear ha hadm a
-  induction ms generalizing s with
-  | nil => intro a ha hadm; exact Or.inl ⟨a, ha, rfl, hadm⟩
+  induction ms with
+  | nil => intro s a ha hadm; exact Or.inl ⟨a, ha, rfl, hadm⟩
   | cons m ms ih =>
-    intro a ha hadm
-    rcases ih (step s m) (by rw [step_owner, hs]) a ha hadm with ⟨b, hb, hbk, hba⟩ | h | ⟨m', hm', h1, h2⟩
+    intro s a ha hadm
+    have hrun : run s (m :: ms) = run (step s m) ms := rfl
+    rw [hrun] at ha ⊢
+    rcases ih (step s m) a ha hadm with ⟨b, hb, hbk, hba⟩ | h | ⟨m', hm', h1, h2⟩
     · rcases step_admin hb hba with ⟨c, hc, hck, hca⟩ | hbo | ⟨hal, h1, h2⟩
       · exact Or.inl ⟨c, hc, hck.trans hbk, hca⟩
-      · exact Or.inr (Or.inl (hbk ▸ hbo.trans hs))
-      · exact Or.inr (Or.inr ⟨m, self_mem_applied hal, h1.trans hs, hbk ▸ h2⟩)
+      · refine Or.inr (Or.inl ?_)
+        rw [run_owner ms (List.ne_nil_of_mem hb), ← hbk, hbo]
+      · have hne := approve_has_account hal h2
+        refine Or.inr (Or.inr ⟨m, self_mem_applied hal, ?_, hbk ▸ h2⟩)
+        rw [run_owner ms (step_accounts_ne_nil hne), step_owner m hne, h1]
     · exact Or.inr (Or.inl h)
     · exact Or.inr (Or.inr ⟨m', mem_applied_cons hm', h1, h2⟩)
+
+/-- The owner is the fleet's key `o` while there is no account, then the first account's key. -/
+def OwnerFirst (o : Key) (s : State Key) : Prop :=
+  (s.accounts = [] → s.owner = o) ∧ (s.accounts.head?.map Account.key = some s.owner ∨ s.accounts = [])
+
+theorem head_key_map {f : Account Key → Account Key} (hf : ∀ a, (f a).key = a.key)
+    (l : List (Account Key)) : (l.map f).head?.map Account.key = l.head?.map Account.key := by
+  cases l <;> simp [hf]
+
+theorem step_ownerFirst {o : Key} {s : State Key} (h : OwnerFirst o s) (m : Msg Key) :
+    OwnerFirst o (step s m) := by
+  obtain ⟨h1, h2⟩ := h
+  unfold step; split
+  · rename_i hal
+    by_cases h0 : s.accounts = []
+    · cases hm : m.action with
+      | claim n =>
+        refine ⟨fun hn => by simp [effect, accountsAfter, hm] at hn, Or.inl ?_⟩
+        simp [effect, accountsAfter, hm, claimOwner, h0]
+      | _ =>
+        refine ⟨fun _ => ?_, Or.inr ?_⟩ <;>
+          simp_all [effect, accountsAfter]
+    · have hd := h2.resolve_right h0
+      refine ⟨fun hn => absurd hn (accountsAfter_ne_nil h0), Or.inl ?_⟩
+      cases hm : m.action with
+      | claim n =>
+        cases hs : s.accounts with
+        | nil => exact absurd hs h0
+        | cons a l => simp_all [effect, accountsAfter, claimOwner]
+      | rename n => simp only [effect, accountsAfter, hm]; rw [head_key_map (renameAcc_key _ _ _)]; exact hd
+      | approve k => simp only [effect, accountsAfter, hm]; rw [head_key_map (approveAcc_key _)]; exact hd
+      | heartbeat => simp only [effect, accountsAfter, hm]; rw [head_key_map (seeAcc_key _ _)]; exact hd
+      | invite k => simp only [effect, accountsAfter, hm]; exact hd
+      | request k => simp only [effect, accountsAfter, hm]; exact hd
+      | propose k => simp only [effect, accountsAfter, hm]; exact hd
+      | decline k => simp only [effect, accountsAfter, hm]; exact hd
+  · exact ⟨h1, h2⟩
+
+/-- "Owner" only means whoever was first: from the empty log the owner is the fleet's key
+until an account exists, and from then on the first account's key, for good. -/
+theorem owner_is_first (o : Key) (ms : List (Msg Key)) : OwnerFirst o (run (init o) ms) := by
+  suffices ∀ s, OwnerFirst o s → OwnerFirst o (run s ms) from this _ ⟨fun _ => rfl, Or.inr rfl⟩
+  induction ms with
+  | nil => exact fun s h => h
+  | cons m ms ih => exact fun s h => ih _ (step_ownerFirst h m)
+
+/-- At most one first invite open while there is no account. -/
+def FirstInvites (s : State Key) : Prop := s.accounts = [] → s.invited.length ≤ 1
+
+theorem step_firstInvites {s : State Key} (h : FirstInvites s) (m : Msg Key) :
+    FirstInvites (step s m) := by
+  intro he
+  have h0 : s.accounts = [] := by
+    by_contra hne; exact step_accounts_ne_nil hne he
+  unfold step at he ⊢; split
+  · rename_i hal
+    simp only [hal, ↓reduceIte] at he
+    cases hm : m.action with
+    | claim n => simp [effect, accountsAfter, hm] at he
+    | invite k => simp [effect, hm, keptInvites, h0]
+    | _ => simp only [effect, hm]; exact h h0
+  · exact h h0
+
+/-- First invites: before any account at most one invite is open (a new one replaces the
+last), and the first claim takes the fleet's ownership to the claimer and leaves no invite
+open, so no first invite outlives the first account. -/
+theorem first_invites (o : Key) (ms : List (Msg Key)) : FirstInvites (run (init o) ms) := by
+  suffices ∀ s, FirstInvites s → FirstInvites (run s ms) from this _ (by simp [FirstInvites, init])
+  induction ms with
+  | nil => exact fun s h => h
+  | cons m ms ih => exact fun s h => ih _ (step_firstInvites h m)
+
+theorem first_claim {s : State Key} {m : Msg Key} {n : List ℕ} (hal : Allowed s m)
+    (hm : m.action = .claim n) (h0 : s.accounts = []) :
+    (step s m).owner = m.signer ∧ (step s m).invited = [] := by
+  simp [step, hal, effect, hm, claimOwner, keptInvites, h0]
 
 /-! ## Item 3: replays -/
 

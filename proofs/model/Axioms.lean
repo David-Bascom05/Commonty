@@ -142,6 +142,9 @@ import Mail
 #print axioms Accounts.Log.worker_cannot_give_name
 #print axioms Accounts.Log.run_frame
 #print axioms Accounts.Log.admin_needs_owner
+#print axioms Accounts.Log.owner_is_first
+#print axioms Accounts.Log.first_invites
+#print axioms Accounts.Log.first_claim
 #print axioms Accounts.Log.applied_increasing
 #print axioms Accounts.Log.applied_once
 #print axioms Accounts.Organisation.guest_changes_nothing
