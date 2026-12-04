@@ -21,9 +21,11 @@ with subtest("the ZFS cache is capped by the box's memory"):
     assert c_max == floor, c_max
     box.succeed("journalctl -u commonty-arc -o cat | grep -F 'ZFS cache at most 256 MiB'")
 
-with subtest("no hardware watchdog: the kernel's software one is fed"):
-    assert box.succeed("cat /sys/class/watchdog/watchdog0/identity").strip() == "Software Watchdog"
+with subtest("the chipset's watchdog is found and fed, and only it"):
+    # QEMU's q35 machine has the Intel chipset's TCO timer
+    assert box.succeed("cat /sys/class/watchdog/watchdog0/identity").strip() == "iTCO_wdt"
     assert box.succeed("cat /sys/class/watchdog/watchdog0/state").strip() == "active"
+    box.fail("test -e /sys/class/watchdog/watchdog1")
     box.succeed("test \"$(systemctl show -p RuntimeWatchdogUSec --value)\" = 30s")
 
 addr = box.succeed(
