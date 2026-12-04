@@ -7,5 +7,6 @@
 pub mod index;
 pub mod keys;
 pub mod member;
+pub mod open;
 pub mod sealed;
 pub mod summary;

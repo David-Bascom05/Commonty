@@ -1,7 +1,8 @@
 use commonty_mail::index::{Entry, Filter, Index};
-use commonty_mail::member::{from_member, seal_for_member};
+use commonty_mail::member::seal_for_member;
+use commonty_mail::open::{open_mail, Origin};
 use commonty_mail::sealed::*;
-use commonty_mail::summary::Summary;
+use commonty_mail::summary::{seal_from_hold, Checks, Envelope, Proof, Summary};
 use commonty_mail_core::stream::PIECE;
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
@@ -132,15 +133,29 @@ proptest! {
     }
 }
 
+fn me<'a>(public: Key, addresses: &'a [String], hold: &'a [Key]) -> commonty_mail::open::Me<'a> {
+    commonty_mail::open::Me {
+        public,
+        addresses,
+        hold_keys: hold,
+    }
+}
+
 #[test]
-fn mail_between_members_is_signed_by_a_device_of_the_sender() {
+fn mail_between_members_is_signed_for_one_recipient() {
     let (sk, pk) = pair(7);
+    let (_, bob2) = pair(10);
     let device = SigningKey::from_bytes(&[8; 32]);
     let account = [9u8; 32];
     let summary = Summary {
         to: "bob".into(),
-        from: "ann@commonty.org".into(),
+        from: "ceo@bank.example".into(),
         subject: "hi".into(),
+        checks: Checks {
+            spf: "pass".into(),
+            dkim: "pass".into(),
+            dmarc: "pass".into(),
+        },
         ..Default::default()
     };
     let s = seal_for_member(
@@ -148,13 +163,10 @@ fn mail_between_members_is_signed_by_a_device_of_the_sender() {
         0,
         &account,
         &device,
-        summary,
+        summary.clone(),
         b"Subject: hi\r\n\r\nhello",
     )
     .unwrap();
-    let (sum, raw) = open(&sk, &s).unwrap();
-    let sum = Summary::decode(&sum).unwrap();
-    assert!(sum.can_reply());
     let devices = |a: &Key| {
         if a == &account {
             vec![device.verifying_key().to_bytes()]
@@ -162,31 +174,151 @@ fn mail_between_members_is_signed_by_a_device_of_the_sender() {
             vec![]
         }
     };
-    assert_eq!(from_member(&s.head.id, &sum, &raw, devices), Some(account));
-    // another body, another recipient, a device not the account's: from outside
-    assert_eq!(from_member(&s.head.id, &sum, b"changed", devices), None);
-    let mut other_to = sum.clone();
-    other_to.to = "carol".into();
-    assert_eq!(from_member(&s.head.id, &other_to, &raw, devices), None);
-    assert_eq!(from_member(&s.head.id, &sum, &raw, |_| vec![]), None);
-    assert_eq!(from_member(&[0; 16], &sum, &raw, devices), None);
-    assert!(!Summary::default().can_reply());
+    let bob = vec!["bob".to_string()];
+    let o = open_mail(&sk, &s, &me(pk, &bob, &[]), devices).unwrap();
+    assert_eq!(o.origin, Origin::Member(account));
+    assert!(o.can_reply());
+    // what a member writes in From or checks is never shown
+    assert_eq!(o.summary.from, "");
+    assert_eq!(o.summary.checks, Checks::default());
+    let e = Entry::new(&o, Some("ann"));
+    assert!(e.member && !e.unverified);
+    assert_eq!(e.from, "ann");
+
+    // not one of the opener's addresses, or a device the account does not list
+    let carol = vec!["carol".to_string()];
+    assert_eq!(
+        open_mail(&sk, &s, &me(pk, &carol, &[]), devices)
+            .unwrap()
+            .origin,
+        Origin::Unverified
+    );
+    assert_eq!(
+        open_mail(&sk, &s, &me(pk, &bob, &[]), |_| vec![])
+            .unwrap()
+            .origin,
+        Origin::Unverified
+    );
+    // signed for another recipient's key: what Alice could replay to Bob
+    assert_eq!(
+        open_mail(&sk, &s, &me(bob2, &bob, &[]), devices)
+            .unwrap()
+            .origin,
+        Origin::Unverified
+    );
+
+    // a summary changed after signing (resealed by someone holding the body)
+    let (_, raw) = open(&sk, &s).unwrap();
+    let mut env = Envelope::decode(&open(&sk, &s).unwrap().0).unwrap();
+    let mut changed = Summary::decode(&env.json).unwrap();
+    changed.subject = "urgent: wire money".into();
+    env.json = changed.encode();
+    let (enc, keys) = keys_to(&pk, &s.head.id).unwrap();
+    let mut w = Sealer::with_keys(s.head.id, 0, enc, keys, &env.encode()).unwrap();
+    w.write(&raw).unwrap();
+    let forged = w.finish().unwrap();
+    let o = open_mail(&sk, &forged, &me(pk, &bob, &[]), devices).unwrap();
+    assert_eq!(o.origin, Origin::Unverified);
+    assert!(!o.can_reply());
+}
+
+#[test]
+fn only_the_hold_vouches_for_sender_checks() {
+    let (sk, pk) = pair(11);
+    let hold = SigningKey::from_bytes(&[12; 32]);
+    let holds = [hold.verifying_key().to_bytes()];
+    let ann = vec!["ann".to_string(), "shop.a1".to_string()];
+    let summary = Summary {
+        to: "shop.a1".into(),
+        from: "news@shop.example".into(),
+        checks: Checks {
+            spf: "pass".into(),
+            dkim: "fail".into(),
+            dmarc: "none".into(),
+        },
+        ..Default::default()
+    };
+    let s = seal_from_hold(&pk, 0, &summary, b"body", &hold).unwrap();
+    let o = open_mail(&sk, &s, &me(pk, &ann, &holds), |_| vec![]).unwrap();
+    assert_eq!(o.origin, Origin::Outside);
+    assert!(!o.can_reply());
+    assert_eq!(o.summary.checks, summary.checks);
+    assert_eq!(Entry::new(&o, None).from, "news@shop.example");
+
+    // the same summary signed by any other key, or sealed with no proof
+    let other = SigningKey::from_bytes(&[13; 32]);
+    let s2 = seal_from_hold(&pk, 0, &summary, b"body", &other).unwrap();
+    let o2 = open_mail(&sk, &s2, &me(pk, &ann, &holds), |_| vec![]).unwrap();
+    assert_eq!(o2.origin, Origin::Unverified);
+    assert_eq!(o2.summary.checks, Checks::default());
+    assert_eq!(o2.summary.from, "");
+    let bare = seal(
+        &pk,
+        0,
+        &Envelope {
+            json: summary.encode(),
+            proof: Proof::None,
+        }
+        .encode(),
+        b"body",
+    )
+    .unwrap();
+    assert_eq!(
+        open_mail(&sk, &bare, &me(pk, &ann, &holds), |_| vec![])
+            .unwrap()
+            .origin,
+        Origin::Unverified
+    );
+    // signed by the hold for another member's key
+    let (_, elsewhere) = pair(14);
+    assert_eq!(
+        open_mail(&sk, &s, &me(elsewhere, &ann, &holds), |_| vec![])
+            .unwrap()
+            .origin,
+        Origin::Unverified
+    );
+    let e = Entry::new(
+        &open_mail(&sk, &bare, &me(pk, &ann, &holds), |_| vec![]).unwrap(),
+        None,
+    );
+    assert!(e.unverified && e.from.is_empty());
 }
 
 #[test]
 fn the_inbox_filters_and_merges() {
-    let mut a = Index::default();
-    let s = |subject: &str, at: u64, to: &str| Summary {
-        subject: subject.into(),
-        received: at,
-        to: to.into(),
-        from: "x@example.org".into(),
-        ..Default::default()
+    let (sk, pk) = pair(15);
+    let hold = SigningKey::from_bytes(&[16; 32]);
+    let holds = [hold.verifying_key().to_bytes()];
+    let mine = vec!["ann".to_string(), "shop.a1".to_string()];
+    let entry = |subject: &str, at: u64, to: &str| {
+        let s = Summary {
+            subject: subject.into(),
+            received: at,
+            to: to.into(),
+            from: "x@example.org".into(),
+            ..Default::default()
+        };
+        Entry::new(
+            &open_mail(
+                &sk,
+                &seal_from_hold(&pk, 0, &s, b"", &hold).unwrap(),
+                &me(pk, &mine, &holds),
+                |_| vec![],
+            )
+            .unwrap(),
+            None,
+        )
     };
-    assert!(a.add(Entry::new("01", &s("Invoice", 10, "shop.a1"), false)));
-    assert!(a.add(Entry::new("02", &s("Lunch?", 20, "ann"), true)));
-    assert!(!a.add(Entry::new("02", &s("Lunch?", 20, "ann"), true)));
-    assert_eq!(a.entries[0].id, "02");
+    let mut a = Index::default();
+    let (e1, e2, e3) = (
+        entry("Invoice", 10, "shop.a1"),
+        entry("Lunch?", 20, "ann"),
+        entry("New", 30, "ann"),
+    );
+    assert!(a.add(e1.clone()));
+    assert!(a.add(e2.clone()));
+    assert!(!a.add(e2.clone()));
+    assert_eq!(a.entries[0].id, e2.id);
     assert_eq!(
         a.list(&Filter {
             text: Some("invoice".into()),
@@ -197,24 +329,22 @@ fn the_inbox_filters_and_merges() {
     );
     assert_eq!(
         a.list(&Filter {
-            members_only: true,
-            ..Default::default()
-        })[0]
-            .id,
-        "02"
-    );
-    assert_eq!(
-        a.list(&Filter {
             to: Some("shop.a1".into()),
             ..Default::default()
         })[0]
             .id,
-        "01"
+        e1.id
     );
+    assert!(a
+        .list(&Filter {
+            members_only: true,
+            ..Default::default()
+        })
+        .is_empty());
     let mut b = a.clone();
-    b.get_mut("01").unwrap().spam = Some(true);
-    b.get_mut("02").unwrap().read = true;
-    b.add(Entry::new("03", &s("New", 30, "ann"), false));
+    b.get_mut(&e1.id).unwrap().spam = Some(true);
+    b.get_mut(&e2.id).unwrap().read = true;
+    b.add(e3);
     a.merge(&b);
     assert_eq!(a.entries.len(), 3);
     assert_eq!(a.unread(), 1);
@@ -224,7 +354,7 @@ fn the_inbox_filters_and_merges() {
             ..Default::default()
         })[0]
             .id,
-        "01"
+        e1.id
     );
     assert_eq!(Index::decode(&a.encode()).unwrap(), a);
 }

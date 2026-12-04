@@ -3,7 +3,9 @@
 // other and synced between their devices. One inbox, with filters; search
 // runs here, on the device.
 
-use crate::summary::{Checks, Summary};
+use crate::member::hex;
+use crate::open::{Opened, Origin};
+use crate::summary::Checks;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -17,8 +19,12 @@ pub struct Entry {
     pub date: String,
     pub size: u64,
     pub checks: Checks,
-    // from a member, signature checked (member::from_member): end to end
+    // from a member, signature checked (open.rs): end to end, and `from`
+    // is their username
     pub member: bool,
+    // neither the hold nor a member vouched for it (open.rs)
+    #[serde(default)]
+    pub unverified: bool,
     #[serde(default)]
     pub read: bool,
     // marked by the member, which trains their filter
@@ -45,17 +51,27 @@ pub struct Index {
 }
 
 impl Entry {
-    pub fn new(id: &str, s: &Summary, member: bool) -> Entry {
+    // `username`: the member's current username, from the names table, for
+    // mail from a member; the summary's From is never shown for it
+    pub fn new(o: &Opened, username: Option<&str>) -> Entry {
+        let s = &o.summary;
+        let member = matches!(o.origin, Origin::Member(_));
+        let from = match o.origin {
+            Origin::Outside => s.from.clone(),
+            Origin::Member(_) => username.unwrap_or_default().to_string(),
+            Origin::Unverified => String::new(),
+        };
         Entry {
-            id: id.to_string(),
+            id: hex(&o.id),
             received: s.received,
-            from: s.from.clone(),
+            from,
             to: s.to.clone(),
             subject: s.subject.clone(),
             date: s.date.clone(),
             size: s.size,
             checks: s.checks.clone(),
             member,
+            unverified: o.origin == Origin::Unverified,
             read: false,
             spam: None,
             labels: vec![],
