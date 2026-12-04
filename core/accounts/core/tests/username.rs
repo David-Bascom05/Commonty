@@ -14,6 +14,21 @@ fn reference(s: &[u8]) -> bool {
         && !t.contains("--")
 }
 
+// the stems written the plain way: fold 0 to o and 1 to l, then look for each
+fn stem_reference(s: &[u8]) -> bool {
+    let folded: String = s
+        .iter()
+        .map(|&b| match b {
+            b'0' => 'o',
+            b'1' => 'l',
+            _ => b as char,
+        })
+        .collect();
+    ["commonty", "admin", "support", "security", "official"]
+        .iter()
+        .any(|w| folded.contains(w))
+}
+
 const SOME_RESERVED: &[&str] = &[
     "admin",
     "git",
@@ -70,8 +85,13 @@ fn examples() {
             "{r}"
         );
     }
-    assert!(!reserved(b"admins") && !reserved(b"admi") && valid(b"admins"));
-    assert_eq!(RESERVED_COUNT, 76);
+    assert!(!reserved(b"roots") && !reserved(b"roo") && valid(b"roots"));
+    // a stem anywhere, through 0 for o and 1 for l, is refused although not reserved
+    for s in ["admins", "c0mmonty", "my-supp0rt", "securityteam", "0fficial", "c0mm0nty1"] {
+        assert!(!reserved(s.as_bytes()) && !valid(s.as_bytes()), "{s}");
+    }
+    assert!(valid(b"admi") && valid(b"common") && valid(b"lingyun"));
+    assert_eq!(RESERVED_COUNT, 96);
 }
 
 fn alphabet() -> impl Strategy<Value = u8> {
@@ -87,7 +107,7 @@ proptest! {
     #[test]
     fn valid_is_the_rule(s in prop::collection::vec(alphabet(), 0..45)) {
         prop_assert_eq!(well_formed(&s), reference(&s));
-        prop_assert_eq!(valid(&s), reference(&s) && !reserved(&s));
+        prop_assert_eq!(valid(&s), reference(&s) && !reserved(&s) && !stem_reference(&s));
         // a name is only a name: nothing a path, page or command treats specially
         if let Some(n) = Name::new(&s) {
             let b = n.bytes();

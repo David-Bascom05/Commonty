@@ -56,14 +56,15 @@ pub fn same(a: &[u8], b: &[u8]) -> bool {
 // Reserved: roles and staff words people trust (admin, support), the mailbox
 // names of RFC 2142 (postmaster, abuse), the fleet's own service and page
 // names (git, api, www, id, docs, login), and words a page could show as if
-// they were someone (null, guest, everyone).
+// they were someone (null, guest, everyone), and the senders and mailbox names a
+// notice could come from (notices, billing, mailer-daemon).
 // "www" spelled out: a literal of one repeated byte reaches Aeneas as an array repeat, which it
 // does not translate
 fn www(s: &[u8]) -> bool {
     s.len() == 3 && s[0] == 119 && s[1] == 119 && s[2] == 119
 }
 
-pub const RESERVED_COUNT: usize = 76;
+pub const RESERVED_COUNT: usize = 96;
 
 pub fn reserved_is(s: &[u8], i: usize) -> bool {
     match i {
@@ -143,6 +144,26 @@ pub fn reserved_is(s: &[u8], i: usize) -> bool {
         73 => same(s, b"private"),
         74 => same(s, b"me"),
         75 => same(s, b"self"),
+        76 => same(s, b"notices"),
+        77 => same(s, b"notice"),
+        78 => same(s, b"info"),
+        79 => same(s, b"contact"),
+        80 => same(s, b"hello"),
+        81 => same(s, b"billing"),
+        82 => same(s, b"verify"),
+        83 => same(s, b"verification"),
+        84 => same(s, b"mailer-daemon"),
+        85 => same(s, b"mailer"),
+        86 => same(s, b"daemon"),
+        87 => same(s, b"bounce"),
+        88 => same(s, b"bounces"),
+        89 => same(s, b"news"),
+        90 => same(s, b"newsletter"),
+        91 => same(s, b"updates"),
+        92 => same(s, b"update"),
+        93 => same(s, b"official"),
+        94 => same(s, b"team-commonty"),
+        95 => same(s, b"ops"),
         _ => false,
     }
 }
@@ -158,8 +179,71 @@ pub fn reserved(s: &[u8]) -> bool {
     false
 }
 
+// Stems: a name holding one of these anywhere is refused, after reading 0 as o
+// and 1 as l, so c0mmonty and admin1 are caught. Innocent names that hold one
+// (badminton, supportive) are refused too, by choice.
+pub fn fold(b: u8) -> u8 {
+    if b == 48 {
+        111
+    } else if b == 49 {
+        108
+    } else {
+        b
+    }
+}
+
+// w sits in s at byte `at`, read through fold
+fn stem_at(s: &[u8], at: usize, w: &[u8]) -> bool {
+    let mut j = 0;
+    while j < w.len() {
+        if fold(s[at + j]) != w[j] {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+pub fn contains(s: &[u8], w: &[u8]) -> bool {
+    if w.len() > s.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at <= s.len() - w.len() {
+        if stem_at(s, at, w) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+pub const STEM_COUNT: usize = 5;
+
+pub fn stem_is(s: &[u8], i: usize) -> bool {
+    match i {
+        0 => contains(s, b"commonty"),
+        1 => contains(s, b"admin"),
+        2 => contains(s, b"support"),
+        3 => contains(s, b"security"),
+        4 => contains(s, b"official"),
+        _ => false,
+    }
+}
+
+pub fn has_stem(s: &[u8]) -> bool {
+    let mut i = 0;
+    while i < STEM_COUNT {
+        if stem_is(s, i) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn valid(s: &[u8]) -> bool {
-    well_formed(s) && !reserved(s)
+    well_formed(s) && !reserved(s) && !has_stem(s)
 }
 
 // A checked name: the only way to make one is `Name::new`, so a `Name` held
@@ -280,6 +364,26 @@ mod tests {
         "private",
         "me",
         "self",
+        "notices",
+        "notice",
+        "info",
+        "contact",
+        "hello",
+        "billing",
+        "verify",
+        "verification",
+        "mailer-daemon",
+        "mailer",
+        "daemon",
+        "bounce",
+        "bounces",
+        "news",
+        "newsletter",
+        "updates",
+        "update",
+        "official",
+        "team-commonty",
+        "ops",
     ];
 
     // each reserved word is itself a well-formed name, and is the word at its index
@@ -293,5 +397,32 @@ mod tests {
             );
         }
         assert!(!reserved_is(b"admin", RESERVED_COUNT));
+    }
+
+    #[test]
+    fn stems() {
+        for w in [
+            "commonty-support",
+            "admin2",
+            "security-team",
+            "c0mmonty",
+            "0fficial",
+            "notices",
+            "mailer-daemon",
+            "admin1",
+            "my-c0mm0nty",
+            "supp0rt",
+            "badminton",
+            "supportive",
+        ] {
+            assert!(well_formed(w.as_bytes()), "{w}");
+            assert!(!valid(w.as_bytes()), "{w}");
+        }
+        for w in ["david", "lingyun", "sam", "commont", "adm1n", "o1"] {
+            assert!(valid(w.as_bytes()), "{w}");
+        }
+        assert!(contains(b"xadmin", b"admin") && contains(b"adminx", b"admin"));
+        assert!(!contains(b"adm", b"admin"));
+        assert!(!stem_is(b"admin", STEM_COUNT));
     }
 }
