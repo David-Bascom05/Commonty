@@ -16,5 +16,7 @@
   "alertsUrl": "https://alerts.commonty.org",
   "unlockUrl": "https://unlock.commonty.org",
   "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases"],
-  "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases", "https://cache.nixos.org"]
+  "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases", "https://cache.nixos.org"],
+  "storageWorkerKey": "0f295e7914f46531b8fcb0c80997db77efb3ee78f5d4742f2429c50c420fc879",
+  "storageUrl": "https://storage.commonty.org"
 }

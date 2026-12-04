@@ -12,3 +12,8 @@ paths = ['''^tests/storage/storage\.nix$''', '''^workers/storage/fixture\.json$'
 [[allowlists]]
 description = "a made-up recovery key in a unit test"
 regexes = ['''CRK1-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC''']
+
+[[allowlists]]
+description = "the storage Worker's public key in fleet.json"
+regexTarget = "line"
+regexes = ['''^\s*"storageWorkerKey": "[0-9a-f]{64}",?$''']

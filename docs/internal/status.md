@@ -37,6 +37,35 @@ on an ordinary machine:
 The unlock service is live at `fleet.json`'s `unlockUrl`. It accepts orders signed
 by either admin key and refuses others.
 
+Deployed 2026-12-04 (from ed3f4ad):
+
+- Alerts (`commonty-os-alerts`, `alertsUrl`): redeployed with `RELEASE_KEYS`
+  (fleet.json `releaseKeys`), so a box's signed rollout question is answered.
+  Every other binding kept as it was (`OWNERS` and the mail address unchanged).
+  home1's reports are still taken.
+- Users (`commonty-users`, https://users.commonty.org, Durable Object `Users`,
+  migration v1). `FLEET_OWNER` is the owner's storage owner key
+  (`commonty-storage fleet owner`). `NAMES_SEED` and `USERS_SEED` were made on
+  the admin laptop and are kept in `~/.config/commonty-os/keys/users-worker-seeds`
+  (mode 600). Their public halves, which become the mail Worker's
+  `NAMES_KEY` and `USERS_KEY`:
+  ```
+  NAMES_KEY 8e9a863458b25e0dc2df629a508c49a0cf71163b708b2998ddba7ded59f1677b
+  USERS_KEY 8c4bcdcc18edd7958ab6dab2313da6a8f7f09fe58067de35f0134961c005a747
+  ```
+  Deployed with no `MAIL` binding: the Worker name in wrangler.toml,
+  `commonty-mail`, is still the old system's mail Worker. Until the new one is
+  live and bound, nothing is mailed. Invites, new-device and address notices
+  wait in the outbox, and are sent once `MAIL` is bound (they are dropped
+  14 days after they were made). The log is empty. `commonty account list --owner <key>` checks it whole.
+- Storage (`commonty-os-storage`, https://storage.commonty.org, and its
+  workers.dev address), deployed by `commonty storage deploy`. Its own key is
+  fleet.json's `storageWorkerKey`, and its seed exists only on Cloudflare.
+  Alerts go to the admin's alerts address, from `storage@commonty.org`. No box
+  stores yet: no box's facts have a storage section, so no box was given the owner key.
+  A later `commonty storage deploy` sets `storageUrl` back to the workers.dev
+  address: set it to the custom domain again afterwards.
+
 ## To prove before relying on it
 
 - The rest of the above on real hardware, including typing a disk key at a real
@@ -85,14 +114,14 @@ from local boxes, house-network transfer 250 MB/s up and 680 MB/s down.
 
 Not done:
 
-- Nothing has run on real boxes or real Cloudflare; the storage Worker is not
-  deployed.
+- Nothing has run on real boxes; the storage Worker is deployed (see Deployed)
+  but no box uses it yet.
 - The relay fits about 1 TB a day on the free plan: enough for normal repair,
   not for rebuilding a whole multi-terabyte box through it.
 - One owner per box; sharing; what a friend's box gives against what it gets;
   moving data from the old system.
 
-## Accounts (branch accounts, nothing deployed)
+## Accounts (users Worker deployed, see Deployed)
 
 Design in [../design/accounts.md](../design/accounts.md). Built: the pure rules
 (`core/accounts/core`), the users Worker (`core/accounts/worker`, for
@@ -111,7 +140,7 @@ Accounts; `proofs/code/README.md`):
 
 Tested (`nix build .#checks.x86_64-linux.accounts`): property tests of every
 rule, and the Worker's logic with real Ed25519 signatures. The wasm Worker
-builds (`nix build .#accounts-worker`) but has not run on Cloudflare.
+builds (`nix build .#accounts-worker`) and runs on Cloudflare, with an empty log so far.
 
 ## Mail (branch email, nothing deployed)
 
