@@ -654,3 +654,28 @@ fn a_stale_holder_in_the_list_does_not_block_the_move() {
     assert_eq!(pieces(&w.boxes[x]), 0);
     reads_all(&mut w, &fs);
 }
+
+#[test]
+fn repair_never_rebuilds_onto_a_drained_box() {
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).min_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let held = pieces(&w.boxes[x]);
+    w.c.set_drained(BTreeMap::from([(100 + x as u64, 0)])).unwrap();
+    // another box lost: its pieces are rebuilt, none of them on the drained one
+    let y = (0..5).filter(|i| *i != x).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    w.boxes[y].offline.store(true, Ordering::SeqCst);
+    let r = w.c.repair(true).unwrap();
+    assert!(r.rebuilt > 0, "{r:?}");
+    assert_eq!(pieces(&w.boxes[x]), held);
+    // and new files go elsewhere too
+    w.c.put("later", &data(900_000, 97)).unwrap();
+    w.c.flush().unwrap();
+    assert_eq!(pieces(&w.boxes[x]), held);
+    w.boxes[y].offline.store(false, Ordering::SeqCst);
+    reads_all(&mut w, &fs);
+}

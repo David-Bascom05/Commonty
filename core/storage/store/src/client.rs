@@ -1756,10 +1756,12 @@ impl Client {
     }
 
     // the places as placement sees them: a drained box takes nothing new
+    // (no room: every piece has a header), and is still read while its
+    // pieces move off
     fn without_drained(&self, mut places: Vec<Place>) -> Vec<Place> {
         for p in &mut places {
             if self.drained.contains_key(&p.id) {
-                p.up = false;
+                p.free = 0;
             }
         }
         places
@@ -1951,7 +1953,8 @@ impl Client {
             .iter()
             .zip(totals)
             .filter(|(p, &t)| {
-                p.up && p.home == home && may_take_local(t.saturating_sub(p.free), t, used, total)
+                p.up && p.home == home && !self.drained.contains_key(&p.id)
+                    && may_take_local(t.saturating_sub(p.free), t, used, total)
             })
             .map(|(p, _)| p.id)
             .collect()
@@ -2889,7 +2892,7 @@ impl Client {
         }
         let wanted = self.wanted_ratios();
         let default = ratio_for(&self.cat.rules(), b"");
-        let places = self.places();
+        let places = self.without_drained(self.places());
         let sealed: Vec<Hash> = self
             .cat
             .bundles
@@ -3766,8 +3769,9 @@ impl Client {
         }
     }
 
+    // what repair runs on: a drained box is read, never chosen
     pub fn fleet(&self) -> Fleet {
-        let places = self.places();
+        let places = self.without_drained(self.places());
         let stores = places
             .iter()
             .map(|p| self.stores.get(&p.id).cloned())
