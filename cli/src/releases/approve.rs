@@ -51,6 +51,10 @@ pub struct Approve {
     /// Do not ask before signing (tests)
     #[arg(long)]
     pub yes: bool,
+    /// For an urgent fix: every box takes it at once, without waiting for
+    /// the boxes before it
+    #[arg(long)]
+    pub urgent: bool,
 }
 
 /// A builder's words are shown to the admin, handed to git and run on boxes:
@@ -138,6 +142,8 @@ pub fn approve(args: &Approve) -> Result<()> {
         rev: build.rev.clone(),
         created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         boxes: build.boxes.clone(),
+        order: order(&args.repo, build.boxes.keys()),
+        urgent: args.urgent,
     };
 
     println!("release {} of commit {}", release.version(), release.rev);
@@ -150,6 +156,11 @@ pub fn approve(args: &Approve) -> Result<()> {
     for (name, system) in &release.boxes {
         println!("  {name}: {}", system.system);
     }
+    if release.urgent {
+        println!("URGENT: every box takes it at once.");
+    } else {
+        println!("in this order: {}", release.order.join(", "));
+    }
     if !args.yes {
         print!("Type the release's version to sign it: ");
         std::io::stdout().flush()?;
@@ -160,6 +171,24 @@ pub fn approve(args: &Approve) -> Result<()> {
         }
     }
     sign(&args.out, &args.key, &release)
+}
+
+/// The boxes, least important first: by the `importance` in each box's facts
+/// (boxes/<name>.json; 0 where it says none), then by name
+pub fn order<'a>(repo: &Path, names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let importance = |name: &str| -> i64 {
+        fs::read(repo.join("boxes").join(format!("{name}.json")))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|facts| facts["importance"].as_i64())
+            .unwrap_or(0)
+    };
+    let mut out: Vec<(i64, String)> = names
+        .into_iter()
+        .map(|n| (importance(n), n.clone()))
+        .collect();
+    out.sort();
+    out.into_iter().map(|(_, n)| n).collect()
 }
 
 fn show_changes(repo: &Path, previous: Option<&Release>, release: &Release) {
@@ -254,6 +283,19 @@ mod tests {
         let system = named.remove("one").unwrap();
         named.insert("one\u{1b}[2J".into(), system);
         assert!(check_shape(&rev, &named).is_err());
+    }
+
+    #[test]
+    fn the_least_important_box_goes_first() {
+        let repo = std::env::temp_dir().join(format!("commonty-order-{}", std::process::id()));
+        fs::create_dir_all(repo.join("boxes")).unwrap();
+        fs::write(repo.join("boxes/main.json"), r#"{"importance": 10}"#).unwrap();
+        fs::write(repo.join("boxes/spare.json"), r#"{"importance": -1}"#).unwrap();
+        fs::write(repo.join("boxes/b.json"), "{}").unwrap();
+        let names: Vec<String> = ["main", "b", "a", "spare"].map(String::from).to_vec();
+        // a box with no facts here counts as 0, as does one that says nothing
+        assert_eq!(order(&repo, &names), ["spare", "a", "b", "main"]);
+        let _ = fs::remove_dir_all(&repo);
     }
 
     #[test]

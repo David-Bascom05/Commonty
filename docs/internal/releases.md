@@ -23,6 +23,12 @@ plain downloads.
   "base": "https://github.com/David-Bascom05/Commonty/releases/download/v0.N" }
 ```
 
+`release.json` carries `order`, the boxes least important first (each box's
+`importance` in `boxes/<name>.json`, 0 if unset, then the name), which boxes
+follow through the alerts Worker (docs/design/os.md, Update order and
+reboots). `commonty release --urgent` signs one with `"urgent": true`, which
+every box takes at once. Agents from before the order ignore both.
+
 `os.json` is signed with the same release key under its own SSH namespace,
 `commonty-release-index`, so a release's signature is never an index's and the
 other way round. It goes up only after the release is whole.

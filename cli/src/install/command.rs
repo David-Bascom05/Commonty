@@ -49,6 +49,17 @@ pub struct Install {
     /// Do not ask before erasing
     #[arg(long)]
     pub yes: bool,
+    /// Where what the disks hold is backed up, when they hold anything: a
+    /// machine holding data is not installed over until it is backed up
+    /// elsewhere and a restore of it has been tested
+    #[arg(long, value_name = "WHERE", requires = "restore_tested")]
+    pub backed_up: Option<String>,
+    /// That restoring from that backup has been tried, and worked
+    #[arg(long, requires = "backed_up")]
+    pub restore_tested: bool,
+    /// Nothing on the disks is worth keeping (a failed install, say)
+    #[arg(long, conflicts_with = "backed_up")]
+    pub nothing_to_keep: bool,
     /// Stop once installed: no restart, enrolling or commit
     #[arg(long)]
     pub only_install: bool,
@@ -118,6 +129,10 @@ pub struct Facts {
     /// where the box is, for the hours it may restart in
     #[serde(default = "utc")]
     pub time_zone: String,
+    /// what else the admin wrote there, such as `importance` (the release
+    /// order) or `storage`: kept as it is when the box is installed again
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 fn utc() -> String {
@@ -340,6 +355,33 @@ fn confirm(
             disk.model
         );
     }
+    let holding: Vec<&str> = system
+        .iter()
+        .chain(&args.data)
+        .filter(|id| {
+            machine
+                .disks
+                .iter()
+                .any(|d| &d.id == *id && !d.holds.is_empty())
+        })
+        .map(String::as_str)
+        .collect();
+    if let Some(line) = data_gate(
+        &holding,
+        args.backed_up.as_deref(),
+        args.restore_tested,
+        args.nothing_to_keep,
+    )? {
+        println!("{line}");
+    }
+    if let Some(found) = &machine.firmware {
+        println!("firmware {found}");
+        if found.contains("newer firmware is published") {
+            println!("note: {}", machine::FIRMWARE);
+        }
+    }
+    // nothing on the machine says how it is set: only someone at it can look
+    println!("note: {}", machine::POWER);
     if args.yes {
         return Ok(());
     }
@@ -353,6 +395,38 @@ fn confirm(
     Ok(())
 }
 
+/// A machine holding data is installed over only once the admin says where it
+/// is backed up and that a restore from there worked, or that nothing on it is
+/// worth keeping. What is said is shown back; nothing can check it from here
+fn data_gate(
+    holding: &[&str],
+    backed_up: Option<&str>,
+    restore_tested: bool,
+    nothing_to_keep: bool,
+) -> Result<Option<String>> {
+    if holding.is_empty() {
+        return Ok(None);
+    }
+    if nothing_to_keep {
+        return Ok(Some(format!(
+            "You said nothing on {} is worth keeping.",
+            holding.join(", ")
+        )));
+    }
+    match backed_up {
+        Some(place) if restore_tested && !place.trim().is_empty() => Ok(Some(format!(
+            "You said what {} holds is backed up at {place}, and a restore from there worked.",
+            holding.join(", ")
+        ))),
+        _ => bail!(
+            "nothing was erased: {} already holds something. Back it up elsewhere and test \
+             restoring it, then say so with --backed-up <where> --restore-tested; or, if \
+             nothing on it is worth keeping, --nothing-to-keep",
+            holding.join(", ")
+        ),
+    }
+}
+
 fn write_facts(args: &Install, path: &Path, system: &[String], machine: &Machine) -> Result<Facts> {
     let old: Option<Facts> = match fs::read_to_string(path) {
         Ok(old) => Some(serde_json::from_str(&old)?),
@@ -364,11 +438,11 @@ fn write_facts(args: &Install, path: &Path, system: &[String], machine: &Machine
         Some(old) => old.host_id.clone(),
         None => hex(&random::<4>()?),
     };
-    let time_zone = args
-        .time_zone
-        .clone()
-        .or_else(|| old.map(|o| o.time_zone))
-        .unwrap_or_else(here);
+    let (old_zone, more) = match old {
+        Some(o) => (Some(o.time_zone), o.more),
+        None => (None, Default::default()),
+    };
+    let time_zone = args.time_zone.clone().or(old_zone).unwrap_or_else(here);
     check_zone(&time_zone)?;
     let facts = Facts {
         system: format!("{}-linux", machine.arch),
@@ -380,6 +454,7 @@ fn write_facts(args: &Install, path: &Path, system: &[String], machine: &Machine
         initrd_modules: machine.modules.iter().cloned().collect(),
         pcr_bank: machine.pcr_bank().context("no boot measurements")?.into(),
         time_zone,
+        more,
     };
     save_facts(path, &facts)?;
     Ok(facts)
@@ -572,6 +647,44 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_holding_data_is_erased_only_once_it_is_said_to_be_safe() {
+        let held = ["/dev/disk/by-id/a"];
+        assert_eq!(data_gate(&[], None, false, false).unwrap(), None);
+        let refused = data_gate(&held, None, false, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("nothing was erased") && refused.contains("--backed-up"),
+            "{refused}"
+        );
+        // a place without a tested restore is not enough, nor an empty place
+        assert!(data_gate(&held, Some("the NAS"), false, false).is_err());
+        assert!(data_gate(&held, Some(" "), true, false).is_err());
+        let said = data_gate(&held, Some("the NAS"), true, false)
+            .unwrap()
+            .unwrap();
+        assert!(
+            said.contains("the NAS") && said.contains("restore"),
+            "{said}"
+        );
+        assert!(data_gate(&held, None, false, true)
+            .unwrap()
+            .unwrap()
+            .contains("nothing"));
+    }
+
+    #[test]
+    fn facts_the_install_does_not_write_are_kept() {
+        let text = r#"{"system":"x86_64-linux","hostId":"1","disks":{"system":[],"data":[]},
+            "initrdModules":[],"importance":5,"storage":{"region":"r"}}"#;
+        let facts: Facts = serde_json::from_str(text).unwrap();
+        assert_eq!(facts.more["importance"], 5);
+        let again = serde_json::to_value(&facts).unwrap();
+        assert_eq!(again["storage"]["region"], "r");
+        assert_eq!(again["timeZone"], "UTC");
+    }
 
     #[test]
     fn a_zone_is_a_name_not_a_path() {

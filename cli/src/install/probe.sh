@@ -13,6 +13,8 @@ for bank in sha256 sha1; do
   if [ -e "/sys/class/tpm/tpm0/pcr-$bank/7" ]; then echo "pcr $bank"; fi
 done
 echo "threads $(nproc)"
+# what the installer found out about newer firmware (nix/installer/firmware.nix)
+if [ -r /run/commonty-firmware.issue ]; then head -n1 /run/commonty-firmware.issue; fi
 awk '/^MemTotal:/ {print "memory " $2 * 1024}' /proc/meminfo
 
 # the module a device's driver is in; a driver built into the kernel has none

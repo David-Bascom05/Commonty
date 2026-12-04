@@ -23,11 +23,35 @@ pub enum Network {
     Unreached,
 }
 
+/// The way in from outside (nix/access/tunnel.nix): its unit, and the
+/// address that answers once it is connected
+pub const TUNNEL: &str = "commonty-tunnel.service";
+
 /// How the box was just before the release
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Before {
     pub failed: Vec<String>,
     pub network: Network,
+    /// whether the tunnel was connected. None: the box has no tunnel, or the
+    /// trial began on an older agent
+    #[serde(default)]
+    pub tunnel: Option<bool>,
+}
+
+/// Whether the tunnel says it is connected, at `ready` (its /ready address)
+pub fn tunnel_ready(ready: &str) -> bool {
+    Command::new("curl")
+        .args([
+            "--silent",
+            "--fail",
+            "--max-time",
+            "5",
+            "--output",
+            "/dev/null",
+        ])
+        .arg(ready)
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 pub fn failed_units() -> Result<Vec<String>> {
@@ -51,9 +75,19 @@ pub fn newly_failed(before: &Before) -> Result<Vec<String>> {
         .collect())
 }
 
-/// `reaches` says whether a release can be fetched now
-pub fn check(before: &Before, created: u64, reaches: impl Fn() -> bool) -> Result<()> {
-    for unit in NEEDED {
+/// `reaches` says whether a release can be fetched now; `tunnel`, where the
+/// box has one, whether it is connected
+pub fn check(
+    before: &Before,
+    created: u64,
+    reaches: impl Fn() -> bool,
+    tunnel: Option<&dyn Fn() -> bool>,
+) -> Result<()> {
+    let needed = NEEDED
+        .iter()
+        .copied()
+        .chain(tunnel.is_some().then_some(TUNNEL));
+    for unit in needed {
         let active = Command::new("systemctl")
             .args(["is-active", "--quiet", unit])
             .status()?;
@@ -72,6 +106,12 @@ pub fn check(before: &Before, created: u64, reaches: impl Fn() -> bool) -> Resul
     }
     if before.network == Network::Reached && !reaches() {
         bail!("no release can be fetched any more");
+    }
+    // a network check, so it counts only if it passed before the switch
+    if let Some(connected) = tunnel {
+        if before.tunnel == Some(true) && !connected() {
+            bail!("the tunnel no longer connects");
+        }
     }
     Ok(())
 }

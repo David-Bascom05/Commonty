@@ -1,13 +1,21 @@
 // The alerts service (docs/design/os.md, Alerts). Each box reports every few
 // minutes, signed with its TPM key, as a list of named checks. An email goes out
-// when a check starts failing, when it passes again, when a box falls silent or
-// comes back, and once a week to say how things are. It runs outside the house.
+// when a check starts failing, once a day while it stays so, when it passes
+// again, when a box falls silent or comes back, and once a week to say how
+// things are. It runs outside the house.
+//
+// It also says when a box may start a release (Update order and reboots): once
+// every box before it in the release's order has been healthy on that release
+// for a while, or was already silent when the rollout began. A box that went
+// silent during it, or rolled it back, stops it, and that is mailed.
 //
 // Storage: one object per box (its key and owner, when it last reported, what is
-// wrong), and one for the fleet (the admin's signed list).
+// wrong, which release it keeps), and one for the fleet (the admin's signed
+// list, when each release's rollout began).
 //
 // Bindings: BOX, FLEET (Durable Objects), MAIL (send_email), ADMIN_KEYS, FROM,
-// OWNERS (JSON: owner to address). SILENCE and WEEK, in seconds, for tests.
+// OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND and SETTLE, in seconds,
+// for tests.
 import { signedByAdmin, signedByBox } from '../unlock/worker.js';
 
 const PURPOSE = 'commonty-alerts';
@@ -15,8 +23,16 @@ const SKEW = 600;
 const SILENCE = 15 * 60;
 const WEEK = 7 * 24 * 60 * 60;
 const RETRY = 60;
+// a problem that stays open is said again this often
+const REMIND = 24 * 60 * 60;
+// how long a box must have been healthy on a release before the next one starts
+const SETTLE = 30 * 60;
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const MOST_CHECKS = 32;
+const MOST_BEFORE = 64;
+// checks that do not hold a rollout up: a warning, and the owner's storage,
+// which a box restarting for a release disturbs by itself
+const NOT_HEALTH = new Set(['space-80', 'storage']);
 
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
@@ -38,13 +54,25 @@ async function tell(space, name, path, body) {
   return object(space, name).fetch(`https://object${path}`, { method: 'POST', body: JSON.stringify(body ?? {}) });
 }
 
+const counter = (n) => n === null || n === undefined || (Number.isSafeInteger(n) && n >= 0);
+
+// The checks, and the release the box keeps: a check named "release", always
+// well, so a service from before it takes it as one more check
 function checksOf(report) {
   const list = JSON.parse(report);
   if (!Array.isArray(list) || list.length > MOST_CHECKS) throw new Error('not a report');
-  return list.map(({ name, ok, detail }) => {
+  let release = null;
+  const checks = [];
+  for (const { name, ok, detail, kept, trial, booted, failed } of list) {
     if (typeof name !== 'string' || !NAME.test(name) || typeof ok !== 'boolean') throw new Error('not a check');
-    return { name, ok, detail: plain(detail ?? '') };
-  });
+    if (name === 'release') {
+      if (![kept, trial, failed].every(counter) || typeof booted !== 'boolean') throw new Error('not a release');
+      release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null };
+    } else {
+      checks.push({ name, ok, detail: plain(detail ?? '') });
+    }
+  }
+  return { checks, release };
 }
 
 export class Box {
@@ -58,6 +86,7 @@ export class Box {
     const body = await request.json();
     if (path === '/report') return this.report(body);
     if (path === '/expect') return this.expect(body);
+    if (path === '/rollout') return text(200, JSON.stringify(await this.view()));
     if (path === '/forget') {
       await this.storage.deleteAlarm();
       await this.storage.deleteAll();
@@ -72,7 +101,7 @@ export class Box {
     await this.storage.put('box', { name, key, owner });
     if (box?.key !== key) {
       // a new key is a new box: nothing known of the old one holds
-      await this.storage.delete('open');
+      for (const part of ['open', 'reminded', 'release', 'healthy']) await this.storage.delete(part);
       await this.storage.put('seen', { at: 0, when: now(), silent: false });
       await this.watch(now());
     }
@@ -93,8 +122,9 @@ export class Box {
     const seen = await this.storage.get('seen');
     if (!fresh(at) || at <= seen.at) return text(403, 'stale');
     let checks;
+    let release;
     try {
-      checks = checksOf(report);
+      ({ checks, release } = checksOf(report));
     } catch {
       return text(400, 'not a report');
     }
@@ -103,44 +133,86 @@ export class Box {
     const broke = checks.filter((c) => !c.ok && !Object.hasOwn(open, c.name));
     const mended = checks.filter((c) => c.ok && Object.hasOwn(open, c.name));
     let silent = seen.silent;
-    if (broke.length || mended.length || silent) {
+    const reminded = (await this.storage.get('reminded')) ?? 0;
+    const remind = !broke.length && !mended.length && Object.keys(open).length > 0 &&
+      now() - reminded >= seconds(this.env.REMIND, REMIND);
+    if (broke.length || mended.length || silent || remind) {
+      const still = Object.entries(open)
+        .filter(([name]) => !mended.some((c) => c.name === name))
+        .map(([name, detail]) => `still wrong: ${name}: ${detail}`);
       const lines = [
         ...(silent ? [`${box.name} is reporting again.`] : []),
         ...broke.map((c) => `wrong: ${c.name}: ${c.detail}`),
         ...mended.map((c) => `well again: ${c.name}`),
+        ...(remind || broke.length ? still : []),
       ];
-      const subject = broke.length ? `${box.name} needs a look` : `${box.name} is well again`;
+      const subject = broke.length || remind ? `${box.name} needs a look` : `${box.name} is well again`;
       try {
-        await send(this.env, box.owner, subject, lines);
+        await send(this.env, box.owner, remind ? `${subject} (still)` : subject, lines);
         // only what was said is remembered: what was not is said next time
         for (const c of broke) open[c.name] = c.detail;
         for (const c of mended) delete open[c.name];
         if (broke.length || mended.length) await this.storage.put('open', open);
+        if (broke.length || mended.length || remind) await this.storage.put('reminded', now());
         silent = false;
       } catch (error) {
         console.error(`not mailed: ${error.message}`);
       }
     }
+    if (release) await this.kept(release, checks, open);
     await this.storage.put('seen', { at, when: now(), silent });
     await this.watch(now());
     return text(200);
   }
 
+  // Which release the box keeps, and since when it has been healthy on it:
+  // nothing on trial, what it keeps booted, and nothing wrong that counts
+  async kept(release, checks, open) {
+    await this.storage.put('release', release);
+    const wrong = [...checks.filter((c) => !c.ok).map((c) => c.name), ...Object.keys(open)]
+      .filter((name) => !NOT_HEALTH.has(name));
+    const healthy = release.kept !== null && release.trial === null && release.booted && wrong.length === 0;
+    const was = await this.storage.get('healthy');
+    if (!healthy) await this.storage.delete('healthy');
+    else if (was?.counter !== release.kept) await this.storage.put('healthy', { counter: release.kept, since: now() });
+  }
+
+  // what the rollout needs to know of this box
+  async view() {
+    const box = await this.storage.get('box');
+    const seen = await this.storage.get('seen');
+    return {
+      known: Boolean(box),
+      when: seen?.when ?? 0,
+      release: (await this.storage.get('release')) ?? null,
+      healthy: (await this.storage.get('healthy')) ?? null,
+    };
+  }
+
   async alarm() {
     const box = await this.storage.get('box');
     const seen = await this.storage.get('seen');
-    if (!box || seen.silent) return;
+    if (!box) return;
     const limit = seconds(this.env.SILENCE, SILENCE);
-    if (now() - seen.when < limit) {
+    const remind = seconds(this.env.REMIND, REMIND);
+    if (!seen.silent && now() - seen.when < limit) {
       await this.watch(seen.when);
       return;
     }
+    if (seen.silent && now() - seen.reminded < remind) {
+      await this.storage.setAlarm((seen.reminded + remind) * 1000);
+      return;
+    }
+    const hours = Math.round((now() - seen.when) / 3600);
     try {
-      await send(this.env, box.owner, `${box.name} is silent`, [
-        `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes.`,
-        'It may be off, cut off, or waiting to be allowed to unlock.',
+      await send(this.env, box.owner, `${box.name} is silent${seen.silent ? ' (still)' : ''}`, [
+        seen.silent
+          ? `${box.name} has not reported for ${hours} hours.`
+          : `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes.`,
+        'It may be off or cut off. A box waiting at boot to unlock says so, when it can.',
       ]);
-      await this.storage.put('seen', { ...seen, silent: true });
+      await this.storage.put('seen', { ...seen, silent: true, reminded: now() });
+      await this.storage.setAlarm((now() + remind) * 1000);
     } catch (error) {
       console.error(`not mailed: ${error.message}`);
       await this.storage.setAlarm((now() + RETRY) * 1000);
@@ -155,6 +227,7 @@ export class Box {
       lastReport: seen?.at || null,
       silent: Boolean(seen?.silent),
       open: (await this.storage.get('open')) ?? {},
+      release: (await this.storage.get('release')) ?? null,
     };
   }
 }
@@ -169,6 +242,7 @@ export class Fleet {
     const path = new URL(request.url).pathname;
     const body = await request.json();
     if (path === '/boxes') return this.boxes(body);
+    if (path === '/rollout') return this.rollout(body);
     return this.admin(body);
   }
 
@@ -200,6 +274,78 @@ export class Fleet {
     await this.storage.put('list', { at, boxes });
     if ((await this.storage.getAlarm()) === null) await this.next(seconds(this.env.WEEK, WEEK));
     return text(200, `${Object.keys(boxes).length} boxes`);
+  }
+
+  // May `box` start release `counter` now? `before` is what the signed release
+  // puts ahead of it. Asked without a signature: the answer says only which
+  // boxes are ready, by name, and a box only ever holds itself back by it
+  async rollout({ box, counter, before }) {
+    const list = await this.storage.get('list');
+    const good = Number.isSafeInteger(counter) && counter >= 0 && Array.isArray(before) &&
+      before.length <= MOST_BEFORE && before.every((n) => typeof n === 'string' && NAME.test(n));
+    if (!good) return text(400, 'not a question about a rollout');
+    if (!list || !Object.hasOwn(list.boxes, box)) return text(403, 'not a box I know');
+    const rollouts = (await this.storage.get('rollouts')) ?? {};
+    if (!Object.hasOwn(rollouts, counter)) {
+      rollouts[counter] = now();
+      // the last few are plenty
+      for (const old of Object.keys(rollouts).map(Number).sort((a, b) => a - b).slice(0, -16)) delete rollouts[old];
+      await this.storage.put('rollouts', rollouts);
+    }
+    const began = rollouts[counter];
+    const silence = seconds(this.env.SILENCE, SILENCE);
+    const settle = seconds(this.env.SETTLE, SETTLE);
+    const waiting = [];
+    const skipped = [];
+    const stopped = [];
+    for (const name of before) {
+      if (!Object.hasOwn(list.boxes, name)) {
+        skipped.push(`${name} (not watched)`);
+        continue;
+      }
+      const v = await (await tell(this.env.BOX, name, '/rollout')).json();
+      const on = v.healthy && v.healthy.counter >= counter;
+      if (on && now() - v.healthy.since >= settle) continue;
+      if (now() - v.when >= silence) {
+        // offline before it began, and it never said it started: skipped.
+        // One that started, or went silent since, may be stuck in it:
+        // everything after it waits
+        const started = Math.max(v.release?.trial ?? -1, v.release?.kept ?? -1) >= counter;
+        if (!started && v.when + silence <= began) skipped.push(name);
+        else stopped.push([name, 'went silent during the rollout']);
+      } else if ((v.release?.failed ?? -1) >= counter && !((v.release?.kept ?? -1) >= counter)) {
+        stopped.push([name, 'rolled it back']);
+      } else {
+        waiting.push(on ? `${name} to stay healthy a while` : name);
+      }
+    }
+    await this.stopped(counter, stopped);
+    const go = !waiting.length && !stopped.length;
+    const why = go
+      ? (skipped.length ? `skipped, offline before it began: ${skipped.join(', ')}` : '')
+      : [...stopped.map(([n, w]) => `stopped at ${n}: it ${w}`), ...waiting.map((w) => `waiting for ${w}`)].join('; ');
+    return text(200, JSON.stringify({ go, why }));
+  }
+
+  // a rollout that stops is mailed once, for each box that stops it
+  async stopped(counter, stopped) {
+    if (!stopped.length) return;
+    const list = await this.storage.get('list');
+    const told = (await this.storage.get('stopped')) ?? [];
+    for (const [name, why] of stopped) {
+      const key = `${counter}:${name}`;
+      if (told.includes(key)) continue;
+      try {
+        await send(this.env, list.boxes[name].owner, `the rollout of 0.${counter} stopped at ${name}`, [
+          `${name} ${why}: the boxes after it wait.`,
+          'To go on: bring it back, take it off the list, or sign the release again as urgent.',
+        ]);
+        told.push(key);
+      } catch (error) {
+        console.error(`not mailed: ${error.message}`);
+      }
+    }
+    await this.storage.put('stopped', told.slice(-64));
   }
 
   async statuses() {
@@ -268,6 +414,9 @@ export default {
     try {
       if (path === '/api/boxes') return await tell(env.FLEET, 'fleet', '/boxes', body);
       if (path === '/api/admin') return await tell(env.FLEET, 'fleet', '/admin', body);
+      if (path === '/api/rollout' && typeof body.box === 'string' && NAME.test(body.box)) {
+        return await tell(env.FLEET, 'fleet', '/rollout', body);
+      }
       if (path === '/api/report' && typeof body.box === 'string' && NAME.test(body.box)) {
         return await tell(env.BOX, body.box, '/report', body);
       }

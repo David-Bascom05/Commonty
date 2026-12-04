@@ -31,6 +31,8 @@ pub struct Machine {
     pub wired: Vec<String>,
     pub modules: BTreeSet<String>,
     pub disks: Vec<Disk>,
+    /// what the installer found about newer firmware, where it looked
+    pub firmware: Option<String>,
 }
 
 pub fn probe(target: &Target) -> Result<Machine> {
@@ -53,6 +55,7 @@ pub fn parse(text: &str) -> Result<Machine> {
             "threads" => m.threads = value.parse().context("threads")?,
             "memory" => m.memory = value.parse().context("memory")?,
             "wired" => m.wired.push(value.into()),
+            "firmware" => m.firmware = Some(value.chars().filter(|c| !c.is_control()).collect()),
             "module" => {
                 m.modules.insert(value.into());
             }
@@ -78,6 +81,15 @@ pub fn parse(text: &str) -> Result<Machine> {
     }
     Ok(m)
 }
+
+/// Said beside what the installer found about firmware
+pub const FIRMWARE: &str = "update firmware before installing, by hand: an update \
+afterwards can change the boot measurements the disk key is tied to, and the key would have to be typed";
+
+/// Nothing a machine says tells whether it starts again by itself after a
+/// power cut: only its firmware settings do
+pub const POWER: &str = "set the firmware to power on after a power cut: this cannot be \
+read from here, so check it by hand";
 
 pub const OLD_BANK: &str = "its TPM keeps no SHA-256 boot measurements, and the firmware \
 did not turn them on: this box would use the older SHA-1 ones";
@@ -205,6 +217,21 @@ impl Machine {
         if self.pcr_bank() == Some("sha1") {
             let _ = writeln!(out, "note: {OLD_BANK}");
         }
+        match &self.firmware {
+            Some(found) if found.contains("newer firmware is published") => {
+                let _ = writeln!(out, "firmware {found}\nnote: {FIRMWARE}");
+            }
+            Some(found) => {
+                let _ = writeln!(out, "firmware {found}");
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "firmware: the installer has not looked for newer firmware"
+                );
+            }
+        }
+        let _ = writeln!(out, "note: {POWER}");
         let problems = self.problems(false);
         if problems.is_empty() {
             out.push_str("it can be a box\n");
@@ -256,7 +283,7 @@ disk /dev/disk/by-id/usb-B 32000000000 1 Stick\n";
     fn sha1_is_used_only_where_there_is_nothing_better_and_is_said() {
         let good = parse(GOOD).unwrap();
         assert_eq!(good.pcr_bank(), Some("sha256"));
-        assert!(!good.report().contains("note:"));
+        assert!(!good.report().contains("SHA-1"));
         let old = parse(&GOOD.replace("pcr sha256\n", "")).unwrap();
         assert_eq!(old.pcr_bank(), Some("sha1"));
         assert!(old.problems(false).is_empty());
@@ -279,6 +306,28 @@ disk /dev/disk/by-id/usb-B 32000000000 1 Stick\n";
             .unwrap()
             .only_system_disk(false)
             .is_err());
+    }
+
+    #[test]
+    fn firmware_is_said_with_what_to_do_and_power_is_left_to_a_person() {
+        let m = parse(&format!(
+            "{GOOD}firmware V1.07: newer firmware is published: System Firmware: 1.14\n"
+        ))
+        .unwrap();
+        let report = m.report();
+        assert!(
+            report.contains("firmware V1.07: newer firmware"),
+            "{report}"
+        );
+        assert!(
+            report.contains(FIRMWARE) && report.contains(POWER),
+            "{report}"
+        );
+        let quiet = parse(GOOD).unwrap().report();
+        assert!(
+            quiet.contains("has not looked") && !quiet.contains(FIRMWARE),
+            "{quiet}"
+        );
     }
 
     #[test]

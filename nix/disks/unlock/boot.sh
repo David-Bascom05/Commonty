@@ -3,8 +3,8 @@
 # wait takes a key typed at the box. A wrong key opens nothing, so each one is
 # simply tried. Waits for as long as it takes.
 #
-# From the unit: BOX, URL, WAIT (seconds between asks), and POOLS, the system
-# pool first.
+# From the unit: BOX, URL, WAIT (seconds between asks), POOLS, the system
+# pool first, and ALERTS, the alerts service, told while the box waits.
 CONSOLE=1
 read -r -a pools <<<"$POOLS"
 system=${pools[0]}
@@ -38,6 +38,26 @@ done_with() {
   exit 0
 }
 
+# Waiting is an alert of its own, not just silence: a report signed as the
+# running box signs them (nix/alerts/report.sh), at most every five minutes.
+# The running box's own reports say when it stopped waiting.
+told=-300
+waiting() {
+  say "$1"
+  [ -n "${ALERTS:-}" ] && [ -e "$files/sig.priv" ] && [ $((SECONDS - told)) -ge 300 ] || return 0
+  told=$SECONDS
+  local report at sig
+  report="[{\"name\":\"unlock-wait\",\"ok\":false,\"detail\":\"waiting at boot to unlock: $1\"}]"
+  at=$(date +%s)
+  printf 'commonty report v1\0%s\0%s\0%s' "$BOX" "$at" \
+    "$(printf '%s' "$report" | sha256sum | cut -d' ' -f1)" >"$work/message"
+  sign "$files/sig" || return 0
+  sig=$(base64 -w0 <"$work/signature" | tr '+/' '-_' | tr -d '=')
+  curl -sS --max-time 10 -o /dev/null -H 'content-type: application/json' \
+    --data "{\"box\":\"$BOX\",\"at\":$at,\"sig\":\"$sig\",\"report\":\"${report//\"/\\\"}\"}" \
+    "$ALERTS/api/report" || true
+}
+
 if install_key_present; then
   if key=$(install_key_read) && opens "$key"; then done_with "$key" "the install's key"; fi
 fi
@@ -60,14 +80,14 @@ while true; do
           key=$(xor "$half" "$(cat "$work/answer")") && opens "$key"; then
           done_with "$key" "both halves"
         fi
-        say "the two halves do not make this disk's key"
+        waiting "the two halves do not make this disk's key"
         ;;
-      202) say "this box started somewhere new: approve it, or type its disk key" ;;
-      403) say "the unlock service refused this box" ;;
-      404) say "the unlock service keeps no half for this box" ;;
-      000) say "the unlock service cannot be reached" ;;
+      202) waiting "this box started somewhere new: approve it, or type its disk key" ;;
+      403) waiting "the unlock service refused this box" ;;
+      404) waiting "the unlock service keeps no half for this box" ;;
+      000) waiting "the unlock service cannot be reached" ;;
       tpm) say "the TPM will not sign under this boot" ;;
-      *) say "the unlock service gave an unexpected answer" ;;
+      *) waiting "the unlock service gave an unexpected answer" ;;
     esac
   else
     say "this box is not enrolled with the unlock service"

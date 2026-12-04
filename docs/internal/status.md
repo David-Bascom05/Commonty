@@ -25,6 +25,12 @@ on an ordinary machine:
   cache has, taken by a box.
 - One command from a booted installer to a box that has restarted by itself and
   is committed, finding the machine by its stick's ticket.
+- Releases taken in order through the alerts service's own code: waiting for
+  the box before, skipping one that was offline, stopping for one that went
+  silent, urgent releases, and restarting once to prove a switched release
+  boots (`rollout`).
+- Mail for a unit that keeps restarting and for a box waiting at boot to
+  unlock (`alerts`).
 
 ## Deployed
 
@@ -107,5 +113,5 @@ builds (`nix build .#accounts-worker`) but has not run on Cloudflare.
 
 ## Not built yet
 
-- Rollout order between boxes.
-- The graphical installer.
+- The graphical installer. The rest is listed in
+  [../design/os.md](../design/os.md), Built and not yet.
