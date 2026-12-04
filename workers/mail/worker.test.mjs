@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  CONTEXT, MOST, NAMES_CONTEXT, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
+  CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, senderChecks, switchAlias, unhex,
 } from './worker.js';
 
@@ -213,10 +213,11 @@ test('the names table is taken only signed, newer, and keeping every name', asyn
 test('a 24 MB message streams in, is sealed in pieces, and nothing unsealed is kept', async () => {
   const { env } = service();
   await publish(env, ANN_AND_BOB(1, ['anna', 'ann']));
-  const raw = bytes(24 * 1024 * 1024 + 12345);
-  const msg = incoming('Ann@Commonty.org', raw, {
-    headers: { 'authentication-results': 'mx.cloudflare.net; spf=pass smtp.mailfrom=example.net; dkim=fail header.d=example.net; dmarc=none' },
-  });
+  // Cloudflare's result on top; the sender's forgery below it does not count
+  const top = 'ARC-Authentication-Results: i=1; mx.cloudflare.net;\r\n dkim=fail header.d=example.net; dmarc=none;\r\n spf=pass smtp.mailfrom=example.net\r\n'
+    + 'Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nSubject: Your order\r\n\r\n';
+  const raw = join(encoder.encode(top), bytes(24 * 1024 * 1024 + 12345));
+  const msg = incoming('Ann@Commonty.org', raw);
   await worker.email(msg, env);
   assert.equal(msg.rejected, null);
   const [status, list] = await call(env, annPhone, 'list', { account: ANN });
@@ -225,7 +226,7 @@ test('a 24 MB message streams in, is sealed in pieces, and nothing unsealed is k
   const { id, pieces, size } = list[0];
   assert.equal(size, raw.length);
   assert.equal(pieces, 25);
-  // the marker the body starts with, the subject and the sender: nowhere in storage
+  // the body's marker, the subject and the sender: nowhere in storage
   for (const v of everythingStored(env)) {
     assert.ok(!contains(v, encoder.encode('PLAINTEXT-MARKER')));
     assert.ok(!contains(v, encoder.encode('Your order')));
@@ -402,6 +403,38 @@ test('a member\'s sealed mail is kept as it came, and only from a member', async
   assert.equal((await deliverAs(bobPhone, encoder.encode('not sealed')))[0], 400);
   assert.equal((await deliverAs(bobPhone, sealed))[0], 200);
   assert.equal((await deliverAs(bobPhone, sealed))[0], 409);
+
+  // no length, a length that is not one, or one too large: refused before a byte is read
+  let pulled = 0;
+  const endless = () => new ReadableStream({
+    pull(c) {
+      pulled += 1;
+      c.enqueue(new Uint8Array(1024 * 1024));
+    },
+  });
+  const raw = async (who, length, signedOk = true) => {
+    const message = JSON.stringify({ op: 'deliver', at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(8))), to: 'ann', sha256: '00'.repeat(32) });
+    const headers = { 'x-commonty-signed': JSON.stringify({ key: who.pub, message, sig: signedOk ? hex(who.sign(encoder.encode(CONTEXT + message))) : '00'.repeat(64) }) };
+    if (length !== null) headers['content-length'] = length;
+    const a = await env.HOLD.get(ANN).fetch(new Request('https://mail/mail/deliver', {
+      method: 'POST', body: endless(), duplex: 'half', headers: { ...headers, 'x-account': JSON.stringify({ id: ANN, devices: [annPhone.pub], sender: bobPhone.pub }) },
+    }));
+    return a.status;
+  };
+  const before = pulled;
+  assert.equal(await raw(bobPhone, null), 411);
+  assert.equal(await raw(bobPhone, '1e9'), 411);
+  assert.equal(await raw(bobPhone, String(MOST * 2)), 411);
+  assert.equal(await raw(bobPhone, '-1'), 411);
+  assert.equal(await raw(bobPhone, '100', false), 403);
+  assert.equal(await raw(stranger, '100'), 403);
+  // a stream is pulled one chunk ahead at most when the request is made
+  assert.ok(pulled - before <= 6, `pulled ${pulled - before}`);
+  // longer than it said: cut off as it passes the length
+  const p0 = pulled;
+  assert.equal(await raw(bobPhone, String(3 * 1024 * 1024)), 413);
+  assert.ok(pulled - p0 <= 6);
+  await assert.rejects(readAtMost(endless(), 5 * 1024 * 1024), /longer than it said/);
   const [, [m]] = await call(env, annPhone, 'list', { account: ANN });
   assert.equal(m.from, 'member');
   const parts = await messageOf(env, ANN, m.id);
@@ -461,7 +494,31 @@ test('notices: invites and new devices only, to addresses Cloudflare confirmed, 
   assert.ok(sent.every((m) => m.from === 'notices@commonty.org' && m.to === email));
 });
 
-test('sender checks are read as labels from Cloudflare\'s headers', () => {
-  assert.deepEqual(senderChecks(new Headers({ 'received-spf': 'softfail (domain does not designate)', 'arc-authentication-results': 'i=1; dkim=pass; dmarc=fail' })), { spf: 'softfail', dkim: 'pass', dmarc: 'fail' });
-  assert.deepEqual(senderChecks(new Headers()), { spf: '', dkim: '', dmarc: '' });
+test('only Cloudflare\'s own result, topmost, gives sender checks', () => {
+  const head = (t) => encoder.encode(`${t}Subject: x\r\n\r\nbody`);
+  assert.deepEqual(senderChecks(head('Authentication-Results: mx.cloudflare.net; spf=softfail smtp.mailfrom=a.b; dkim=pass header.d=a.b; dmarc=fail\r\n')), { spf: 'softfail', dkim: 'pass', dmarc: 'fail' });
+  assert.deepEqual(senderChecks(head('ARC-Authentication-Results: i=1; mx.cloudflare.net; dkim=pass\r\n')), { spf: 'none', dkim: 'pass', dmarc: 'none' });
+  // the sender's own copy, with Cloudflare's name, below another topmost result
+  const forged = 'Authentication-Results: mail.example.net; spf=fail\r\nAuthentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\n';
+  assert.deepEqual(senderChecks(head(forged)), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+  // a header named like it, a pass hidden in a comment or a value, an ARC hop that is not the first
+  assert.deepEqual(senderChecks(head('X-Authentication-Results: mx.cloudflare.net; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+  assert.deepEqual(senderChecks(head('Authentication-Results: mx.cloudflare.net; spf=fail (dkim=pass) x=dmarc=pass\r\n')), { spf: 'fail', dkim: 'none', dmarc: 'none' });
+  assert.deepEqual(senderChecks(head('ARC-Authentication-Results: i=2; mx.cloudflare.net; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+  assert.deepEqual(senderChecks(head('Authentication-Results: mx.cloudflare.net.evil.example; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+  assert.deepEqual(senderChecks(head('')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+  // a header block after the body starts is not the message's
+  assert.deepEqual(senderChecks(encoder.encode('Subject: x\r\n\r\nAuthentication-Results: mx.cloudflare.net; spf=pass\r\n')), { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+});
+
+test('a forged result in a message from outside reaches the inbox as unverified', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const raw = encoder.encode('Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\nSubject: hi\r\n\r\nhello');
+  // what reaches the Worker: Cloudflare's own result was not added on top (or was some other server's)
+  await worker.email(incoming('ann@commonty.org', join(encoder.encode('Authentication-Results: relay.example; spf=none\r\n'), raw)), env);
+  const [, [m]] = await call(env, annPhone, 'list', { account: ANN });
+  const parts = await messageOf(env, ANN, m.id);
+  const opened = await openSealed(annMail.secret, encodeSealed(parts.head, parts.pieces));
+  assert.deepEqual(JSON.parse(decoder.decode(opened.json)).checks, { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
 });

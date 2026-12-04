@@ -44,6 +44,14 @@ const MOST_FETCHERS = 16;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
+// how far into a message its header block is looked for
+const HEAD_MOST = 64 * 1024;
+const headerEnd = (b) => {
+  for (let i = 0; i + 1 < b.length; i += 1) {
+    if (b[i] === 10 && (b[i + 1] === 10 || (b[i + 1] === 13 && b[i + 2] === 10))) return true;
+  }
+  return false;
+};
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -298,20 +306,28 @@ export function decodeSealed(b) {
 // Seals a message as it streams in: a full piece is sealed only once more
 // follows, since it may be the last.
 export class StreamSealer {
-  static async start({ recipient, gen, summary, sign }) {
+  static async start({ recipient, gen, summary = null, sign = null }) {
     const s = new StreamSealer();
     s.id = crypto.getRandomValues(new Uint8Array(16));
     const { enc, keys } = await keysTo(recipient, s.id);
     s.keys = keys;
-    const proof = sign ? { key: sign.key, sig: await sign.sign(holdSigned(s.id, recipient, summary)) } : null;
-    const sealedSummary = await gcm(keys.summary, new Uint8Array(12), join(MAGIC, s.id, encoder.encode('summary')), envelope(summary, proof));
-    s.head = encodeHead({ id: s.id, gen, enc, summary: sealedSummary });
+    s.recipient = recipient;
+    s.gen = gen;
+    s.enc = enc;
     s.aad = join(MAGIC, s.id);
     s.buf = new Uint8Array(PIECE);
     s.fill = 0;
     s.count = 0;
     s.size = 0;
+    if (summary) await s.summarize(summary, sign);
     return s;
+  }
+
+  // the summary, signed by the hold when `sign` is given: the head is ready after it
+  async summarize(summary, sign) {
+    const proof = sign ? { key: sign.key, sig: await sign.sign(holdSigned(this.id, this.recipient, summary)) } : null;
+    const sealedSummary = await gcm(this.keys.summary, new Uint8Array(12), join(MAGIC, this.id, encoder.encode('summary')), envelope(summary, proof));
+    this.head = encodeHead({ id: this.id, gen: this.gen, enc: this.enc, summary: sealedSummary });
   }
 
   async seal(plain, last) {
@@ -625,6 +641,25 @@ export async function sendNotice(env, msg) {
 
 // ---- the hold: one object per account
 
+// a body read as it streams, refused the moment it passes `most` bytes
+export async function readAtMost(body, most) {
+  const parts = [];
+  let n = 0;
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > most) {
+      await reader.cancel();
+      throw new Error('longer than it said');
+    }
+    parts.push(value);
+  }
+  return join(...parts);
+}
+
 export class Hold {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -675,26 +710,43 @@ export class Hold {
   // listed only once its last piece is stored; one cut off is swept.
   async receive(request) {
     const { gen, key, summary } = JSON.parse(request.headers.get('x-mail'));
-    const s = await StreamSealer.start({ recipient: unhex(key), gen, summary: encoder.encode(JSON.stringify(summary)), sign: await signer(this.env) });
+    const s = await StreamSealer.start({ recipient: unhex(key), gen });
     const id = hex(s.id);
     const meta = { id, gen, size: 0, pieces: 0, at: now(), complete: false, acks: [], took: false, from: 'outside' };
     await this.storage.put(`m:${id}`, meta);
-    await this.storage.put(`h:${id}`, s.head);
     await this.sweepSoon();
     const store = async (piece) => {
       await this.storage.put(`p:${id}:${meta.pieces}`, piece);
       meta.pieces += 1;
+    };
+    // the header block, kept in memory only until the summary is sealed
+    let head = [];
+    let headLength = 0;
+    const sealHead = async () => {
+      const bytes = join(...head);
+      summary.checks = senderChecks(bytes);
+      await s.summarize(encoder.encode(JSON.stringify(summary)), await signer(this.env));
+      await this.storage.put(`h:${id}`, s.head);
+      for (const chunk of head) for (const piece of await s.push(chunk)) await store(piece);
+      head = null;
     };
     try {
       const reader = request.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        for (const piece of await s.push(value)) await store(piece);
+        if (head) {
+          head.push(value);
+          headLength += value.length;
+          const sofar = join(...head);
+          if (headLength >= HEAD_MOST || headerEnd(sofar)) await sealHead();
+        } else {
+          for (const piece of await s.push(value)) await store(piece);
+        }
       }
+      if (head) await sealHead();
       await store(await s.finish());
     } catch (e) {
-      meta.complete = false;
       await this.storage.put(`m:${id}`, meta);
       await this.drop(id);
       return text(e.message === 'too large' ? 413 : 500, e.message);
@@ -707,12 +759,23 @@ export class Hold {
 
   // A member's app drops mail it sealed to this member: kept as it came.
   async deliverSealed(request, account) {
-    const signed = JSON.parse(request.headers.get('x-commonty-signed') ?? '{}');
-    if (!(Number(request.headers.get('content-length')) <= MOST_SEALED)) return text(413, 'too large');
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    if (bytes.length > MOST_SEALED) return text(413, 'too large');
+    let signed;
+    try {
+      signed = JSON.parse(request.headers.get('x-commonty-signed') ?? '');
+    } catch {
+      return text(400, 'not a signed message');
+    }
+    // who sent it and how long it is, before a byte of it is read
     const [msg, refused] = await checkSigned(this.storage, signed, async (key, m) => m.op === 'deliver' && account.sender === key);
     if (refused) return refused;
+    const length = request.headers.get('content-length');
+    if (!/^(0|[1-9]\d{0,9})$/.test(length ?? '') || Number(length) > MOST_SEALED) return text(411, 'a length of at most 26 MB');
+    let bytes;
+    try {
+      bytes = await readAtMost(request.body, Number(length));
+    } catch (e) {
+      return text(413, e.message);
+    }
     const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
     if (msg.sha256 !== digest) return text(400, 'not the bytes signed for');
     let s;
@@ -779,13 +842,52 @@ export class Hold {
 const directory = (env) => env.DIRECTORY.get(env.DIRECTORY.idFromName('directory'));
 const hold = (env, account) => env.HOLD.get(env.HOLD.idFromName(account));
 
-// Cloudflare's sender checks, as labels: the first result each header gives
-export function senderChecks(headers) {
-  const all = ['authentication-results', 'arc-authentication-results'].map((h) => headers.get(h) ?? '').join(';');
-  const find = (what) => new RegExp(`\\b${what}=([a-z]+)`, 'i').exec(all)?.[1]?.toLowerCase() ?? '';
-  let spf = find('spf');
-  if (!spf) spf = /^\s*([a-z]+)/i.exec(headers.get('received-spf') ?? '')?.[1]?.toLowerCase() ?? '';
-  return { spf, dkim: find('dkim'), dmarc: find('dmarc') };
+// Cloudflare's sender checks, as labels. Only the topmost authentication
+// result in the message counts, and only when it is Cloudflare's own
+// (authserv-id mx.cloudflare.net): Email Routing adds its result above
+// everything the sender wrote, so any copy lower down, or under another
+// name, may be the sender's own forgery. Without it every check is
+// "unverified". Read from the raw header block, in order: Headers objects
+// join repeated fields and lose which came first.
+export const TRUSTED_AUTHSERV = 'mx.cloudflare.net';
+const UNVERIFIED = { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' };
+
+// the header fields of a raw message head, unfolded, topmost first
+export function headerFields(head) {
+  const lines = decoder.decode(head).split(/\r?\n/);
+  const out = [];
+  for (const line of lines) {
+    if (line === '') break;
+    if (/^[ \t]/.test(line) && out.length) out[out.length - 1][1] += ` ${line.trim()}`;
+    else {
+      const at = line.indexOf(':');
+      if (at > 0) out.push([line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()]);
+    }
+  }
+  return out;
+}
+
+export function senderChecks(head) {
+  const top = headerFields(head).find(([name]) => name === 'authentication-results' || name === 'arc-authentication-results');
+  if (!top) return { ...UNVERIFIED };
+  const parts = top[1].split(';').map((p) => p.trim());
+  if (top[0] === 'arc-authentication-results') {
+    if (!/^i=1$/.test(parts[0] ?? '')) return { ...UNVERIFIED };
+    parts.shift();
+  }
+  // the authserv-id, and an optional version after it
+  if ((parts.shift() ?? '').split(/\s+/)[0].toLowerCase() !== TRUSTED_AUTHSERV) return { ...UNVERIFIED };
+  const out = { spf: 'none', dkim: 'none', dmarc: 'none' };
+  const seen = new Set();
+  for (const p of parts) {
+    const m = /^(spf|dkim|dmarc)\s*=\s*([a-z]+)\b/i.exec(p);
+    if (!m) continue;
+    const method = m[1].toLowerCase();
+    if (seen.has(method)) continue;
+    seen.add(method);
+    out[method] = m[2].toLowerCase();
+  }
+  return out;
 }
 
 const field = (v) => String(v ?? '').replace(/[\r\n]+\s*/g, ' ').slice(0, MOST_SUMMARY_FIELD);
@@ -816,7 +918,6 @@ export async function receive(message, env) {
     date: field(message.headers.get('date')),
     received: now(),
     size: message.rawSize,
-    checks: senderChecks(message.headers),
   };
   const answer = await hold(env, found.account).fetch('https://mail/internal/receive', {
     method: 'POST',
