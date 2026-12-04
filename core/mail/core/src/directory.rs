@@ -202,11 +202,19 @@ pub fn take_names(d: &mut Directory, new: Vec<Name>) -> Result<(), Refused> {
     }
 }
 
+fn alias_of(a: &Alias, account: &Key) -> bool {
+    same_key(&a.account, account)
+}
+
+fn alias_made(a: &Alias, account: &Key, day: u64) -> bool {
+    same_key(&a.account, account) && a.day == day
+}
+
 pub fn aliases_of(aliases: &[Alias], account: &Key) -> u64 {
     let mut n = 0;
     let mut i = 0;
     while i < aliases.len() {
-        if same_key(&aliases[i].account, account) {
+        if alias_of(&aliases[i], account) {
             n += 1;
         }
         i += 1;
@@ -218,7 +226,7 @@ pub fn made_on(aliases: &[Alias], account: &Key, day: u64) -> u64 {
     let mut n = 0;
     let mut i = 0;
     while i < aliases.len() {
-        if same_key(&aliases[i].account, account) && aliases[i].day == day {
+        if alias_made(&aliases[i], account, day) {
             n += 1;
         }
         i += 1;
