@@ -83,14 +83,14 @@ Worker as relay; `tests/storage/speed-net.py`). The VMs' network is a QEMU
 virtual LAN, much slower than gigabit, so reads are held against plain TCP
 from the same box, measured first; each measure three times:
 
-| Measure | Check | Run 2026-12-03 (two runs) |
+| Measure | Check | 2026-12-03 (three runs; the last passed whole) |
 | --- | --- | --- |
-| Plain TCP from a box in the house (yardstick) | | 23.4-24.6 MB/s |
-| Reading from boxes in the house (256 MB, 2 boxes, a new device) | >= min(0.4 x TCP, 55 MB/s) | 17.2-19.6 MB/s (0.73-0.81 of TCP) |
+| Plain TCP from a box in the house (yardstick) | | 22.9-24.6 MB/s |
+| Reading from boxes in the house (256 MB, 2 boxes, a new device) | >= min(0.4 x TCP, 55 MB/s) | 17.2-20.1 MB/s (0.73-0.84 of TCP) |
 | A movie starting, house (first 64 KB from the middle, command start to end) | < 1 s | 0.097-0.136 s |
-| A movie starting through the relay (boxes in the other home only) | < 1 s | 0.116-0.216 s |
-| Reading through the relay (64 MB) | not checked | 7.5-10.6 MB/s |
-| A device back after a week away (700 changes of another device; files aside) | < 10 s | 1.83-2.02 s |
+| A movie starting through the relay (boxes in the other home only) | < 1 s | 0.099-0.380 s |
+| Reading through the relay (64 MB) | not checked | 7.5-12.0 MB/s |
+| A device back after a week away (700 changes of another device; files aside) | < 10 s | 1.08-2.02 s |
 
 Gigabit ("about 110 MB/s") cannot be shown in these VMs; the check says
 reads take most of what the link gives. Reading from boxes elsewhere ("what
