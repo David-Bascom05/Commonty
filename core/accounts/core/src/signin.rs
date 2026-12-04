@@ -6,9 +6,12 @@
 // any way already in. From registration on, the account speaks only through
 // its root or a listed way: whatever key its invite named no longer counts,
 // and a removed way never comes back, so a revoked device is refused for good.
-// Every key speaks for at most one account.
+// Every key speaks for at most one account. A key is added only when it
+// co-signed the step (`proven`, checked by the caller like every signature),
+// so nobody lists someone else's key, and a removal is never refused for
+// room: growth is bounded when adding.
 
-use crate::log::{account_of, contains_key, same_key, Action, Entry, Key, Names};
+use crate::log::{account_of, contains_key, same_key, Action, Entry, Key, Names, Request};
 
 pub const DEVICE: u8 = 0;
 pub const SECURITY_KEY: u8 = 1;
@@ -17,8 +20,9 @@ pub const PASSWORD: u8 = 3;
 
 // at most this many ways listed at once, so the log stays small
 pub const MAX_WAYS: usize = 32;
-// and at most this many removed over the account's life
-pub const MAX_REMOVED: usize = 256;
+// and at most this many ways ever added (listed and removed), so the state
+// stays small; removing is never refused for it
+pub const MAX_KEYS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Way {
@@ -58,6 +62,8 @@ pub struct Step {
     pub by: Key,
     pub seq: u64,
     pub change: Change,
+    // every key the step adds, besides the account's own, co-signed it
+    pub proven: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +81,8 @@ pub enum SignInRefused {
     Itself,
     BadKind,
     TooManyWays,
+    // a key the step adds did not co-sign it
+    NotProven,
 }
 
 pub fn new_sign_in() -> SignIn {
@@ -144,10 +152,40 @@ pub fn speaker_ok(s: &SignIn, signer: &Key, by: &Key) -> bool {
     }
 }
 
+fn request_names(r: &Request, k: &Key) -> bool {
+    same_key(&r.key, k)
+}
+
+// an open request for the key to be invited
+pub fn asked_for(names: &Names, k: &Key) -> bool {
+    let mut i = 0;
+    while i < names.requests.len() {
+        if request_names(&names.requests[i], k) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// the key is in the names log: an account, the owner, invited or asked for
+pub fn named(names: &Names, k: &Key) -> bool {
+    same_key(&names.owner, k)
+        || contains_key(&names.invited, k)
+        || asked_for(names, k)
+        || !matches!(account_of(&names.accounts, k), None)
+}
+
 // a key no account is using: anything else invited or claiming would let one
 // key speak for two accounts
 fn fresh(s: &SignIn, names: &Names, k: &Key) -> bool {
     !taken(s, k) && matches!(account_of(&names.accounts, k), None)
+}
+
+// a key that may become a way in: nobody's, and not waiting in the names log
+// to become someone's
+fn free_way(s: &SignIn, names: &Names, k: &Key) -> bool {
+    !taken(s, k) && !named(names, k)
 }
 
 // The sign-in rule on a names-log entry, beside log::check: who signed it
@@ -196,36 +234,44 @@ fn check_register(
     if !kind_ok(w.kind) {
         return Err(SignInRefused::BadKind);
     }
-    if same_key(root, &w.key) || taken(s, root) || taken(s, &w.key) {
+    if !st.proven {
+        return Err(SignInRefused::NotProven);
+    }
+    if same_key(root, &w.key) || !free_way(s, names, &w.key) {
         return Err(SignInRefused::Taken);
     }
-    // another account's names-log key never becomes this one's root or way;
-    // the account's own key may be its root (the fleet owner's is)
-    match account_of(&names.accounts, root) {
-        Some(_) => {
-            if !same_key(root, &st.account) {
-                return Err(SignInRefused::Taken);
-            }
-        }
-        None => {}
-    }
-    if !matches!(account_of(&names.accounts, &w.key), None) {
+    // the account's own key may be its root (the fleet owner's is); any
+    // other root is a key nobody uses
+    if !same_key(root, &st.account) && !free_way(s, names, root) {
         return Err(SignInRefused::Taken);
     }
     Ok(())
 }
 
-fn check_add(s: &SignIn, names: &Names, a: usize, w: &Way, by: &Key) -> Result<(), SignInRefused> {
+fn check_add(
+    s: &SignIn,
+    names: &Names,
+    a: usize,
+    w: &Way,
+    by: &Key,
+    proven: bool,
+) -> Result<(), SignInRefused> {
     if !speaks(&s.accounts[a], by) {
         return Err(SignInRefused::NotSpeaker);
     }
     if !kind_ok(w.kind) {
         return Err(SignInRefused::BadKind);
     }
-    if !fresh(s, names, &w.key) {
+    if !proven {
+        return Err(SignInRefused::NotProven);
+    }
+    if !free_way(s, names, &w.key) {
         return Err(SignInRefused::Taken);
     }
     if s.accounts[a].ways.len() >= MAX_WAYS {
+        return Err(SignInRefused::TooManyWays);
+    }
+    if s.accounts[a].ways.len() + s.accounts[a].removed.len() >= MAX_KEYS {
         return Err(SignInRefused::TooManyWays);
     }
     Ok(())
@@ -241,9 +287,6 @@ fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key) -> Result<(), SignInRef
     if same_key(k, by) {
         return Err(SignInRefused::Itself);
     }
-    if s.accounts[a].removed.len() >= MAX_REMOVED {
-        return Err(SignInRefused::TooManyWays);
-    }
     Ok(())
 }
 
@@ -255,7 +298,7 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
                 if st.seq <= s.accounts[a].last {
                     return Err(SignInRefused::Replayed);
                 }
-                check_add(s, names, a, w, &st.by)
+                check_add(s, names, a, w, &st.by, st.proven)
             }
             None => Err(SignInRefused::NotRegistered),
         },

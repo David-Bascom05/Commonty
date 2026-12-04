@@ -179,6 +179,7 @@ fn owner_signed_in() -> (Names, SignIn) {
             by: OWNER,
             seq: 1,
             change: Change::Register(OWNER, Way { key: key(50), kind: DEVICE }),
+            proven: true,
         },
     )
     .unwrap();
@@ -191,6 +192,7 @@ fn step(account: Key, by: Key, seq: u64, change: Change) -> Step {
         by,
         seq,
         change,
+        proven: true,
     }
 }
 
@@ -331,5 +333,95 @@ proptest! {
             }
             prop_assert!(unlocked_run <= FREE_GUESSES);
         }
+    }
+}
+
+#[test]
+fn an_added_key_must_cosign_and_never_be_someone_elses_to_be() {
+    let (mut s, mut w) = owner_signed_in();
+    let mut st = step(OWNER, key(50), 2, Change::Add(Way { key: key(51), kind: DEVICE }));
+    st.proven = false;
+    assert_eq!(apply(&mut w, &s, &st), Err(SignInRefused::NotProven));
+    // invited (key 1, 2), the owner, and a key someone asked to invite are not squatted
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    log_apply(&mut s, &entry(key(1), 2, Action::RequestInvite(key(70)))).unwrap();
+    for k in [key(2), OWNER, key(70), key(1)] {
+        assert_eq!(
+            apply(&mut w, &s, &step(OWNER, key(50), 2, Change::Add(Way { key: k, kind: DEVICE }))),
+            Err(SignInRefused::Taken),
+            "{k:?}"
+        );
+    }
+    assert_eq!(
+        apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(2), Way { key: key(80), kind: DEVICE }))),
+        Err(SignInRefused::Taken)
+    );
+    let mut reg = step(key(1), key(1), 1, Change::Register(key(81), Way { key: key(80), kind: DEVICE }));
+    reg.proven = false;
+    assert_eq!(apply(&mut w, &s, &reg), Err(SignInRefused::NotProven));
+}
+
+#[test]
+fn adding_stops_at_the_limit_and_removing_never_does() {
+    use commonty_accounts_core::signin::{MAX_KEYS, MAX_WAYS};
+    let (s, mut w) = owner_signed_in();
+    let mut seq = 2;
+    let mut next = 0u32;
+    let k = |n: u32| {
+        let mut b = [7u8; 32];
+        b[..4].copy_from_slice(&n.to_be_bytes());
+        b
+    };
+    loop {
+        next += 1;
+        let r = apply(&mut w, &s, &step(OWNER, key(50), seq, Change::Add(Way { key: k(next), kind: DEVICE })));
+        seq += 1;
+        if r.is_err() {
+            assert_eq!(r, Err(SignInRefused::TooManyWays));
+            break;
+        }
+        if w.accounts[0].ways.len() >= MAX_WAYS {
+            // the root revokes one: always allowed
+            apply(&mut w, &s, &step(OWNER, OWNER, seq, Change::Remove(k(next)))).unwrap();
+            seq += 1;
+        }
+        assert!(next < 1000);
+    }
+    assert!(w.accounts[0].ways.len() + w.accounts[0].removed.len() >= MAX_KEYS);
+    // still every listed way can be revoked, by the root or another way
+    let listed: Vec<Key> = w.accounts[0].ways.iter().map(|x| x.key).filter(|x| *x != key(50)).collect();
+    for x in listed {
+        apply(&mut w, &s, &step(OWNER, key(50), seq, Change::Remove(x))).unwrap();
+        seq += 1;
+    }
+    apply(&mut w, &s, &step(OWNER, OWNER, seq, Change::Remove(key(50)))).unwrap();
+}
+
+proptest! {
+    // From any state the steps reach, revoking a listed way by the root, or
+    // by another listed way, with a fresh sequence number succeeds.
+    #[test]
+    fn a_revoke_always_succeeds(steps in prop::collection::vec((0u8..3, 0u8..4, 40u8..72), 0..80),
+                                pick in 0usize..64, by_root in any::<bool>()) {
+        let (s, mut w) = owner_signed_in();
+        let mut seq = 1;
+        for (what, by, k) in steps {
+            seq += 1;
+            let by = if by == 0 { OWNER } else { key(46 + by) };
+            let change = match what {
+                0 | 1 => Change::Add(Way { key: key(k), kind: DEVICE }),
+                _ => Change::Remove(key(k)),
+            };
+            let by = if by == OWNER || speaker_ok(&w, &OWNER, &by) { by } else { key(50) };
+            let _ = apply(&mut w, &s, &step(OWNER, by, seq, change));
+        }
+        let ways = w.accounts[0].ways.clone();
+        let target = ways[pick % ways.len()].key;
+        let by = if by_root { OWNER } else {
+            match ways.iter().find(|x| x.key != target) { Some(x) => x.key, None => OWNER }
+        };
+        let last = w.accounts[0].last;
+        prop_assert_eq!(apply(&mut w, &s, &step(OWNER, by, last + 1, Change::Remove(target))), Ok(()));
+        prop_assert!(!speaker_ok(&w, &OWNER, &target));
     }
 }
