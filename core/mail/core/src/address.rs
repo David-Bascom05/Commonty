@@ -11,7 +11,7 @@ pub const MIN_ALIAS: usize = 3;
 // RFC 5321's limit on the part before the @
 pub const MAX_ALIAS: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Username,
     Alias,

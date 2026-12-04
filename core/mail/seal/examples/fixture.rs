@@ -53,7 +53,17 @@ const WORDS: [&str; 24] = [
 fn err(r: Result<(), Refusal>) -> Value {
     match r {
         Ok(()) => Value::Null,
-        Err(e) => json!(format!("{e:?}")),
+        Err(e) => json!(match e {
+            Refusal::NotAUsername => "NotAUsername",
+            Refusal::NameTwice => "NameTwice",
+            Refusal::NameMoved => "NameMoved",
+            Refusal::NotAnAlias => "NotAnAlias",
+            Refusal::Taken => "Taken",
+            Refusal::TooMany => "TooMany",
+            Refusal::TooManyToday => "TooManyToday",
+            Refusal::NoSuchAlias => "NoSuchAlias",
+            Refusal::NotYours => "NotYours",
+        }),
     }
 }
 

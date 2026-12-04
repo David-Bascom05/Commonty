@@ -4,13 +4,27 @@ use commonty_mail_core::hold::*;
 use commonty_mail_core::stream::*;
 use proptest::prelude::*;
 
+fn name(r: Refusal) -> &'static str {
+    match r {
+        Refusal::NotAUsername => "NotAUsername",
+        Refusal::NameTwice => "NameTwice",
+        Refusal::NameMoved => "NameMoved",
+        Refusal::NotAnAlias => "NotAnAlias",
+        Refusal::Taken => "Taken",
+        Refusal::TooMany => "TooMany",
+        Refusal::TooManyToday => "TooManyToday",
+        Refusal::NoSuchAlias => "NoSuchAlias",
+        Refusal::NotYours => "NotYours",
+    }
+}
+
 #[test]
 fn usernames_and_aliases() {
     for ok in ["david", "d2", "a-b", "x".repeat(39).as_str()] {
-        assert_eq!(kind(ok.as_bytes()), Kind::Username, "{ok}");
+        assert!(kind(ok.as_bytes()) == Kind::Username, "{ok}");
     }
     for ok in ["shop.x7f2", "a.b", "a-b.c-d", "news.2026.dec"] {
-        assert_eq!(kind(ok.as_bytes()), Kind::Alias, "{ok}");
+        assert!(kind(ok.as_bytes()) == Kind::Alias, "{ok}");
     }
     for bad in [
         "",
@@ -28,7 +42,7 @@ fn usernames_and_aliases() {
         "é",
         &"x".repeat(40),
     ] {
-        assert_ne!(kind(bad.as_bytes()), Kind::Username, "{bad}");
+        assert!(kind(bad.as_bytes()) != Kind::Username, "{bad}");
     }
     for bad in [
         "ab",
@@ -40,7 +54,7 @@ fn usernames_and_aliases() {
         "a@b.c",
         &format!("{}.b", "x".repeat(63)),
     ] {
-        assert_ne!(kind(bad.as_bytes()), Kind::Alias, "{bad}");
+        assert!(kind(bad.as_bytes()) != Kind::Alias, "{bad}");
     }
     assert_eq!(lower(b"Shop.X7F2"), b"shop.x7f2");
 }
@@ -164,35 +178,46 @@ fn alias_limits() {
     let mut d = new_directory();
     let me = acct(1);
     for i in 0..10 {
-        make_alias(&mut d, &me, format!("a.{i}").as_bytes(), 5).unwrap();
+        make_alias(&mut d, &me, format!("a.{i}").as_bytes(), 5)
+            .map_err(name)
+            .unwrap();
     }
     assert_eq!(
-        make_alias(&mut d, &me, b"a.x", 5),
-        Err(Refusal::TooManyToday)
+        make_alias(&mut d, &me, b"a.x", 5).map_err(name),
+        Err("TooManyToday")
     );
-    make_alias(&mut d, &me, b"a.x", 6).unwrap();
+    make_alias(&mut d, &me, b"a.x", 6).map_err(name).unwrap();
     for day in 7..16 {
         for i in 0..10 {
             if aliases_of(&d.aliases, &me) < 100 {
-                make_alias(&mut d, &me, format!("b{day}.{i}").as_bytes(), day).unwrap();
+                make_alias(&mut d, &me, format!("b{day}.{i}").as_bytes(), day)
+                    .map_err(name)
+                    .unwrap();
             }
         }
     }
     assert_eq!(aliases_of(&d.aliases, &me), 100);
-    assert_eq!(make_alias(&mut d, &me, b"c.c", 99), Err(Refusal::TooMany));
+    assert_eq!(
+        make_alias(&mut d, &me, b"c.c", 99).map_err(name),
+        Err("TooMany")
+    );
     // switched off, still counted and never free
-    switch_alias(&mut d, &me, b"a.1", false).unwrap();
+    switch_alias(&mut d, &me, b"a.1", false)
+        .map_err(name)
+        .unwrap();
     assert_eq!(deliver(&d, b"a.1"), None);
     assert_eq!(holder(&d, b"a.1"), Some(me));
     assert_eq!(
-        make_alias(&mut d, &acct(2), b"a.1", 99),
-        Err(Refusal::Taken)
+        make_alias(&mut d, &acct(2), b"a.1", 99).map_err(name),
+        Err("Taken")
     );
     assert_eq!(
-        switch_alias(&mut d, &acct(2), b"a.2", false),
-        Err(Refusal::NotYours)
+        switch_alias(&mut d, &acct(2), b"a.2", false).map_err(name),
+        Err("NotYours")
     );
-    switch_alias(&mut d, &me, b"a.1", true).unwrap();
+    switch_alias(&mut d, &me, b"a.1", true)
+        .map_err(name)
+        .unwrap();
     assert_eq!(deliver(&d, b"A.1"), Some(me));
 }
 
@@ -203,25 +228,27 @@ fn names_are_kept_through_renames() {
         name: s.as_bytes().to_vec(),
         account: acct(a),
     };
-    take_names(&mut d, vec![n("ann", 1)]).unwrap();
+    take_names(&mut d, vec![n("ann", 1)]).map_err(name).unwrap();
     // renamed: the old name stays hers
-    take_names(&mut d, vec![n("anna", 1), n("ann", 1)]).unwrap();
+    take_names(&mut d, vec![n("anna", 1), n("ann", 1)])
+        .map_err(name)
+        .unwrap();
     assert_eq!(deliver(&d, b"ann"), Some(acct(1)));
     assert_eq!(
-        take_names(&mut d, vec![n("anna", 1)]),
-        Err(Refusal::NameMoved)
+        take_names(&mut d, vec![n("anna", 1)]).map_err(name),
+        Err("NameMoved")
     );
     assert_eq!(
-        take_names(&mut d, vec![n("anna", 1), n("ann", 2)]),
-        Err(Refusal::NameMoved)
+        take_names(&mut d, vec![n("anna", 1), n("ann", 2)]).map_err(name),
+        Err("NameMoved")
     );
     assert_eq!(
-        take_names(&mut d, vec![n("anna", 1), n("ann", 1), n("ann", 1)]),
-        Err(Refusal::NameTwice)
+        take_names(&mut d, vec![n("anna", 1), n("ann", 1), n("ann", 1)]).map_err(name),
+        Err("NameTwice")
     );
     assert_eq!(
-        take_names(&mut d, vec![n("anna", 1), n("ann", 1), n("a.b", 2)]),
-        Err(Refusal::NotAUsername)
+        take_names(&mut d, vec![n("anna", 1), n("ann", 1), n("a.b", 2)]).map_err(name),
+        Err("NotAUsername")
     );
     assert_eq!(deliver(&d, b"nobody"), None);
     assert_eq!(deliver(&d, b"ann+x"), None);

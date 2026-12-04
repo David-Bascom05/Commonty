@@ -36,7 +36,8 @@ pub struct Directory {
     pub aliases: Vec<Alias>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// no Debug: a derived Debug of a field-less enum is a std function Aeneas has no model of
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     // the table holds something that is not a username
     NotAUsername,

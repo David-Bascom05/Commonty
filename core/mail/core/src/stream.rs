@@ -37,7 +37,7 @@ pub struct Opening {
     pub done: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Broken {
     // a piece after the last one
     AfterLast,
