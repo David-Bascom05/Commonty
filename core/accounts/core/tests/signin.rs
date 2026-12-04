@@ -1,0 +1,335 @@
+use commonty_accounts_core::guess::{self, FREE_GUESSES, LOCK_SECS, MAX_LOCK_SECS};
+use commonty_accounts_core::hold::{self, check_hold, place, Hold, HoldRefused, HOLD_SECS};
+use commonty_accounts_core::log::{apply as log_apply, new_names, Action, Entry, Key, Names};
+use commonty_accounts_core::signin::{
+    self, apply, check_entry, new_sign_in, reminder, speaker_ok, Change, SignIn, SignInRefused,
+    Step, Way, DEVICE, PASSWORD, SECURITY_KEY,
+};
+use commonty_accounts_core::username::Name;
+use proptest::prelude::*;
+
+const OWNER: Key = [0; 32];
+
+fn key(i: u8) -> Key {
+    [i; 32]
+}
+
+fn name(s: &str) -> Name {
+    Name::new(s.as_bytes()).unwrap()
+}
+
+fn entry(signer: Key, seq: u64, action: Action) -> Entry {
+    Entry {
+        signer,
+        seq,
+        action,
+        at: 0,
+    }
+}
+
+// the owner, and invites for keys 1..=n
+fn invited(n: u8) -> Names {
+    let mut s = new_names(OWNER);
+    for i in 1..=n {
+        log_apply(&mut s, &entry(OWNER, i as u64, Action::Invite(key(i)))).unwrap();
+    }
+    s
+}
+
+#[test]
+fn a_hold_keeps_the_name_from_everyone_else_for_thirty_minutes() {
+    let s = invited(2);
+    let holds = place(&s, &[], &key(1), &name("ann"), 100).unwrap();
+    assert_eq!(holds[0].until, 100 + HOLD_SECS);
+    assert_eq!(
+        check_hold(&s, &holds, &key(2), &name("ann"), 100 + HOLD_SECS - 1),
+        Err(HoldRefused::HeldByOther)
+    );
+    assert!(!hold::may_claim(&holds, &key(2), b"ann", 100 + HOLD_SECS - 1));
+    assert!(hold::may_claim(&holds, &key(1), b"ann", 100));
+    // over at thirty minutes
+    assert!(hold::may_claim(&holds, &key(2), b"ann", 100 + HOLD_SECS));
+    let later = place(&s, &holds, &key(2), &name("ann"), 100 + HOLD_SECS).unwrap();
+    assert_eq!(later.len(), 1);
+    assert_eq!(later[0].invite, key(2));
+}
+
+#[test]
+fn one_invite_holds_one_name_and_holding_again_does_not_extend() {
+    let s = invited(2);
+    let h = place(&s, &[], &key(1), &name("ann"), 0).unwrap();
+    let again = place(&s, &h, &key(1), &name("ann"), 600).unwrap();
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].until, HOLD_SECS);
+    let other = place(&s, &again, &key(1), &name("anna"), 700).unwrap();
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].name.bytes(), b"anna");
+    // the old name is free again at once
+    assert!(place(&s, &other, &key(2), &name("ann"), 701).is_ok());
+}
+
+#[test]
+fn only_invites_hold_and_never_a_taken_name() {
+    let mut s = invited(1);
+    assert_eq!(
+        check_hold(&s, &[], &key(9), &name("ann"), 0),
+        Err(HoldRefused::NotInvited)
+    );
+    log_apply(&mut s, &entry(OWNER, 10, Action::Claim(name("david")))).unwrap();
+    assert_eq!(
+        check_hold(&s, &[], &key(1), &name("david"), 0),
+        Err(HoldRefused::NameHeld)
+    );
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    assert_eq!(
+        check_hold(&s, &[], &key(1), &name("bob"), 0),
+        Err(HoldRefused::HasAccount)
+    );
+    assert_eq!(
+        place(&invited(1), &[], &key(1), &name("ann"), u64::MAX - 5).unwrap_err(),
+        HoldRefused::Clock
+    );
+}
+
+#[derive(Debug, Clone)]
+enum Op {
+    Hold(u8, u8, u64),
+    Claim(u8, u8, u64),
+}
+
+fn names() -> [&'static str; 3] {
+    ["ann", "bob", "cat"]
+}
+
+proptest! {
+    // Whatever invites do in whatever order: no claim gets a name another
+    // invite holds live, and no hold ever lasts past 30 minutes from when it
+    // was placed.
+    #[test]
+    fn holds_are_exclusive_and_short(ops in prop::collection::vec(
+        prop_oneof![
+            (1u8..4, 0u8..3, 0u64..200).prop_map(|(i, n, d)| Op::Hold(i, n, d)),
+            (1u8..4, 0u8..3, 0u64..200).prop_map(|(i, n, d)| Op::Claim(i, n, d)),
+        ], 1..40)) {
+        let mut s = invited(3);
+        let mut holds: Vec<Hold> = vec![];
+        let mut placed: Vec<(Key, Vec<u8>, u64)> = vec![];
+        let mut now = 0u64;
+        for op in ops {
+            match op {
+                Op::Hold(i, n, d) => {
+                    now += d * 20;
+                    let nm = name(names()[n as usize]);
+                    if let Ok(h) = place(&s, &holds, &key(i), &nm, now) {
+                        let was = hold::hold_of(&holds, &key(i), now)
+                            .map(|j| holds[j].clone());
+                        holds = h;
+                        if !matches!(&was, Some(w) if w.name.bytes() == nm.bytes()) {
+                            placed.push((key(i), nm.bytes().to_vec(), now));
+                        }
+                    }
+                }
+                Op::Claim(i, n, d) => {
+                    now += d * 20;
+                    let nm = names()[n as usize];
+                    let other_live = holds.iter().any(|h| hold::live(h, now)
+                        && h.name.bytes() == nm.as_bytes() && h.invite != key(i));
+                    if hold::may_claim(&holds, &key(i), nm.as_bytes(), now) {
+                        prop_assert!(!other_live);
+                        let seq = 1;
+                        if log_apply(&mut s, &entry(key(i), seq, Action::Claim(name(nm)))).is_ok() {
+                            holds = hold::release(&holds, &key(i), now);
+                        }
+                    } else {
+                        prop_assert!(other_live);
+                    }
+                }
+            }
+            for h in &holds {
+                // each hold was placed at most 30 minutes before it ends
+                let at = placed.iter().rev()
+                    .find(|(k, n, _)| *k == h.invite && n.as_slice() == h.name.bytes())
+                    .map(|p| p.2).unwrap();
+                prop_assert_eq!(h.until, at + HOLD_SECS);
+                prop_assert!(h.until <= now + HOLD_SECS);
+            }
+            // at most one live hold per name and per invite
+            for (a, ha) in holds.iter().enumerate() {
+                for hb in holds.iter().skip(a + 1) {
+                    if hold::live(ha, now) && hold::live(hb, now) {
+                        prop_assert!(ha.name.bytes() != hb.name.bytes());
+                        prop_assert!(ha.invite != hb.invite);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// the owner's account (its own key is its root) with one device
+fn owner_signed_in() -> (Names, SignIn) {
+    let mut s = invited(2);
+    log_apply(&mut s, &entry(OWNER, 10, Action::Claim(name("david")))).unwrap();
+    let mut w = new_sign_in();
+    apply(
+        &mut w,
+        &s,
+        &Step {
+            account: OWNER,
+            by: OWNER,
+            seq: 1,
+            change: Change::Register(OWNER, Way { key: key(50), kind: DEVICE }),
+        },
+    )
+    .unwrap();
+    (s, w)
+}
+
+fn step(account: Key, by: Key, seq: u64, change: Change) -> Step {
+    Step {
+        account,
+        by,
+        seq,
+        change,
+    }
+}
+
+#[test]
+fn an_invited_account_registers_once_and_then_its_invite_key_is_silent() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    let reg = step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }));
+    apply(&mut w, &s, &reg).unwrap();
+    assert_eq!(apply(&mut w, &s, &reg), Err(SignInRefused::Registered));
+    assert!(!speaker_ok(&w, &key(1), &key(1)), "the emailed invite key no longer speaks");
+    assert!(speaker_ok(&w, &key(1), &key(60)), "the recovery key does");
+    assert!(speaker_ok(&w, &key(1), &key(61)));
+    assert!(reminder(&w, &key(1)));
+    // a password is not a second way in
+    apply(&mut w, &s, &step(key(1), key(61), 2, Change::Add(Way { key: key(62), kind: PASSWORD }))).unwrap();
+    assert!(reminder(&w, &key(1)));
+    apply(&mut w, &s, &step(key(1), key(61), 3, Change::Add(Way { key: key(63), kind: SECURITY_KEY }))).unwrap();
+    assert!(!reminder(&w, &key(1)));
+}
+
+#[test]
+fn a_removed_way_is_refused_for_good() {
+    let (s, mut w) = owner_signed_in();
+    apply(&mut w, &s, &step(OWNER, key(50), 2, Change::Add(Way { key: key(51), kind: DEVICE }))).unwrap();
+    assert_eq!(
+        apply(&mut w, &s, &step(OWNER, key(51), 3, Change::Remove(key(51)))),
+        Err(SignInRefused::Itself)
+    );
+    apply(&mut w, &s, &step(OWNER, key(50), 3, Change::Remove(key(51)))).unwrap();
+    assert!(!speaker_ok(&w, &OWNER, &key(51)));
+    assert_eq!(
+        apply(&mut w, &s, &step(OWNER, key(51), 4, Change::Add(Way { key: key(52), kind: DEVICE }))),
+        Err(SignInRefused::NotSpeaker)
+    );
+    assert_eq!(
+        apply(&mut w, &s, &step(OWNER, key(50), 4, Change::Add(Way { key: key(51), kind: DEVICE }))),
+        Err(SignInRefused::Taken),
+        "never added back"
+    );
+    // replays
+    assert_eq!(
+        apply(&mut w, &s, &step(OWNER, key(50), 3, Change::Add(Way { key: key(53), kind: DEVICE }))),
+        Err(SignInRefused::Replayed)
+    );
+    // a names-log entry signed by the removed device is refused
+    let e = entry(OWNER, 20, Action::Heartbeat);
+    assert_eq!(check_entry(&w, &s, &e, &key(51)), Err(SignInRefused::NotSpeaker));
+    assert_eq!(check_entry(&w, &s, &e, &key(50)), Ok(()));
+}
+
+#[test]
+fn a_key_in_use_is_never_invited_or_claims() {
+    let (s, w) = owner_signed_in();
+    let e = entry(OWNER, 20, Action::Invite(key(50)));
+    assert_eq!(check_entry(&w, &s, &e, &OWNER), Err(SignInRefused::Taken));
+    let e = entry(key(50), 1, Action::Claim(name("zed")));
+    assert_eq!(check_entry(&w, &s, &e, &key(50)), Err(SignInRefused::Taken));
+}
+
+proptest! {
+    // Through any steps: every key speaks for at most one account, and a
+    // removed key never speaks again.
+    #[test]
+    fn keys_speak_for_one_account_and_removed_ones_never(steps in prop::collection::vec(
+        (0u8..3, 0u8..8, 0u8..3, 40u8..56), 1..60)) {
+        let mut s = invited(2);
+        log_apply(&mut s, &entry(OWNER, 10, Action::Claim(name("david")))).unwrap();
+        log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+        log_apply(&mut s, &entry(key(2), 1, Action::Claim(name("bob")))).unwrap();
+        let accounts = [OWNER, key(1), key(2)];
+        let mut w = new_sign_in();
+        let mut removed: Vec<(Key, Key)> = vec![];
+        let mut seq = 1;
+        for (a, by, what, k) in steps {
+            let account = accounts[a as usize];
+            let by = if by == 0 { account } else { key(40 + by) };
+            seq += 1;
+            let change = match what {
+                0 => Change::Register(key(k), Way { key: key(k.wrapping_add(16)), kind: DEVICE }),
+                1 => Change::Add(Way { key: key(k), kind: DEVICE }),
+                _ => Change::Remove(key(k)),
+            };
+            if apply(&mut w, &s, &step(account, by, seq, change)).is_ok() {
+                if let Change::Remove(k) = change {
+                    removed.push((account, k));
+                }
+            }
+            for k in 0..=255u8 {
+                let n = accounts.iter().filter(|acc| {
+                    signin::find(&w, acc).is_some() && speaker_ok(&w, acc, &key(k))
+                }).count();
+                prop_assert!(n <= 1, "key {} speaks for {} accounts", k, n);
+            }
+            for (acc, k) in &removed {
+                prop_assert!(!speaker_ok(&w, acc, k));
+            }
+        }
+    }
+}
+
+#[test]
+fn guesses_lock_after_five_and_the_lock_doubles() {
+    let mut g = guess::fresh(&key(1));
+    let mut now = 0;
+    for _ in 0..FREE_GUESSES - 1 {
+        assert!(guess::may_guess(&g, now));
+        g = guess::guessed(&g, now);
+    }
+    assert!(guess::may_guess(&g, now));
+    g = guess::guessed(&g, now);
+    assert!(!guess::may_guess(&g, now));
+    assert!(!guess::may_guess(&g, LOCK_SECS - 1));
+    now = LOCK_SECS;
+    assert!(guess::may_guess(&g, now));
+    g = guess::guessed(&g, now);
+    assert_eq!(g.locked_until, now + 2 * LOCK_SECS);
+    assert_eq!(guess::lock_for(1000), MAX_LOCK_SECS);
+    assert!(guess::may_guess(&guess::finished(&g), now));
+}
+
+proptest! {
+    // In any run, between two finished logins, at most FREE_GUESSES guesses
+    // come before the first lock, and none while locked.
+    #[test]
+    fn no_guess_while_locked(gaps in prop::collection::vec(0u64..5000, 1..100)) {
+        let mut g = guess::fresh(&key(1));
+        let mut now = 0;
+        let mut unlocked_run = 0;
+        for d in gaps {
+            now += d;
+            if guess::may_guess(&g, now) {
+                let before = g;
+                g = guess::guessed(&g, now);
+                if before.locked_until == 0 {
+                    unlocked_run += 1;
+                }
+            }
+            prop_assert!(unlocked_run <= FREE_GUESSES);
+        }
+    }
+}
