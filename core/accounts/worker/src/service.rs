@@ -1,17 +1,37 @@
-// The Durable Object's logic, without Cloudflare: check a signed request, run
-// it through accounts-core, extend the hash chain. `prepare` changes nothing,
-// so the object writes the record to storage first and `commit`s after.
+// The users Worker's logic, without Cloudflare (docs/design/accounts.md,
+// Names and Signing in). `handle` answers one request and says what the
+// Durable Object must store: the object stores it before answering, and
+// drops its state if storing fails, so storage and memory never part.
+//
+// What it keeps: the log (names and sign-in records, signed, hash-chained,
+// append-only), and beside it, never in the log: name holds (30 minutes),
+// password files and guess counts, the join mailbox new devices use, each
+// account's outside email address (private) and the outbox of emails to send.
 
-use crate::wire::{chain, parse, request, signed_bytes, to_entry, Hash, Kind, Malformed, Record};
-use commonty_accounts_core::log::{apply, check, new_names, Entry, Key, Names, Refused};
-use ed25519_dalek::{Signature, VerifyingKey};
-use serde::Serialize;
+use crate::password;
+use crate::wire::{
+    chain, hex32, hold_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
+    Record, Sig, Signed,
+};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use commonty_accounts_core::guess::{self, Guesses};
+use commonty_accounts_core::hold::{self, Hold, HoldRefused};
+use commonty_accounts_core::log::{self, holder, new_names, Action, Key, Names, Refused};
+use commonty_accounts_core::signin::{self, new_sign_in, Change, SignIn, SignInRefused, PASSWORD};
+use commonty_accounts_core::username::Name;
+use rand_core::{CryptoRng, RngCore};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
     Malformed(Malformed),
     BadSignature,
     Refused(Refused),
+    SignIn(SignInRefused),
+    Hold(HoldRefused),
     // the stored log does not replay: never expected, the object refuses to serve
     Corrupt(u64),
 }
@@ -21,7 +41,7 @@ impl Failure {
         match self {
             Failure::Malformed(_) => 400,
             Failure::BadSignature => 403,
-            Failure::Refused(_) => 409,
+            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) => 409,
             Failure::Corrupt(_) => 500,
         }
     }
@@ -31,51 +51,266 @@ impl Failure {
             Failure::Malformed(m) => format!("malformed: {m:?}"),
             Failure::BadSignature => "bad signature".into(),
             Failure::Refused(r) => format!("refused: {r:?}"),
+            Failure::SignIn(r) => format!("refused: {r:?}"),
+            Failure::Hold(r) => format!("refused: {r:?}"),
             Failure::Corrupt(i) => format!("stored log does not replay at {i}"),
         }
     }
 }
 
-pub fn verify(owner: &Key, e: &Entry, signature: &[u8; 64]) -> bool {
-    let Ok(key) = VerifyingKey::from_bytes(&e.signer) else {
-        return false;
-    };
-    key.verify_strict(&signed_bytes(owner, e), &Signature::from_bytes(signature))
-        .is_ok()
+// What the log builds: names, and who speaks for each account
+#[derive(Clone, Debug)]
+pub struct State {
+    pub names: Names,
+    pub signin: SignIn,
 }
 
-pub struct Prepared {
-    pub record: Record,
-    entry: Entry,
-    head: Hash,
+impl State {
+    pub fn new(owner: Key) -> State {
+        State {
+            names: new_names(owner),
+            signin: new_sign_in(),
+        }
+    }
+
+    // One record's rules: who signed speaks for the account, then the names
+    // log's or the sign-in rules. Holds are the Worker's own, checked apart.
+    pub fn apply(&mut self, act: &Act, by: &Key) -> Result<(), Failure> {
+        match act {
+            Act::Names(e) => {
+                signin::check_entry(&self.signin, &self.names, e, by).map_err(Failure::SignIn)?;
+                log::apply(&mut self.names, e).map_err(Failure::Refused)
+            }
+            Act::SignIn(st) => {
+                signin::apply(&mut self.signin, &self.names, st).map_err(Failure::SignIn)
+            }
+        }
+    }
+
+    pub fn username(&self, account: &Key) -> Option<String> {
+        log::account_of(&self.names.accounts, account)
+            .map(|i| String::from_utf8_lossy(self.names.accounts[i].name.bytes()).into_owned())
+    }
+
+    // the account holding a name, now or as an earlier name
+    pub fn account_named(&self, name: &str) -> Option<Key> {
+        holder(&self.names.accounts, name.as_bytes()).map(|i| self.names.accounts[i].key)
+    }
+}
+
+// a check of a log as served: the chain from zero, every signature, every rule
+pub fn check_log(owner: Key, admins: &[String], records: &[Record]) -> Result<State, Failure> {
+    let mut st = State::new(owner);
+    let mut head = [0u8; 32];
+    for (i, r) in records.iter().enumerate() {
+        let i = i as u64;
+        let kind = Kind::from_path(&r.signed.action).ok_or(Failure::Corrupt(i))?;
+        let p = to_entry(&owner, kind, &r.signed, r.at).map_err(Failure::Malformed)?;
+        if !verify(&owner, admins, &p) {
+            return Err(Failure::BadSignature);
+        }
+        head = chain(&head, i, r.at, &signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
+        if r.index != i || hex::encode(head) != r.hash {
+            return Err(Failure::Corrupt(i));
+        }
+        st.apply(&p.act, &p.by)?;
+    }
+    Ok(st)
+}
+
+pub const PAGE: u64 = 500;
+// a join request or answer waits this long in the mailbox
+pub const MAILBOX_SECS: u64 = 15 * 60;
+pub const MAILBOX_MAX: usize = 1000;
+pub const MAILBOX_BYTES: usize = 16 * 1024;
+// a login started and not finished is forgotten after this long
+pub const LOGIN_SECS: u64 = 120;
+pub const EMAIL_MAX: usize = 254;
+
+// An email for the mail side to send (docs/design/email.md, Notices): only
+// invites and a new way in added to an account.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Event {
+    pub n: u64,
+    // "invite-created" or "device-added"
+    pub event: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    // the invite's code, for the invite email only
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    // the kind of way added: device, security key, passkey, password
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
+    pub index: u64,
+    pub at: u64,
+}
+
+pub fn way_name(kind: u8) -> &'static str {
+    match kind {
+        signin::DEVICE => "device",
+        signin::SECURITY_KEY => "security key",
+        signin::PASSKEY => "passkey",
+        _ => "password",
+    }
+}
+
+// what the object must store, in one put, before it answers
+#[derive(Debug, Default, PartialEq)]
+pub struct Writes {
+    pub put: BTreeMap<String, String>,
+    pub delete: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub body: String,
+    pub writes: Writes,
+    // new events, for the object to hand to the mail side if it is bound
+    pub events: Vec<Event>,
+}
+
+impl Reply {
+    fn json(v: Value) -> Reply {
+        Reply {
+            status: 200,
+            body: v.to_string(),
+            writes: Writes::default(),
+            events: Vec::new(),
+        }
+    }
+
+    fn error(status: u16, message: &str) -> Reply {
+        Reply {
+            status,
+            body: json!({ "error": message }).to_string(),
+            writes: Writes::default(),
+            events: Vec::new(),
+        }
+    }
+
+    fn failure(f: Failure) -> Reply {
+        Reply::error(f.status(), &f.message())
+    }
+}
+
+pub fn record_key(index: u64) -> String {
+    // fixed width, so the storage's key order is the log's order
+    format!("e:{index:020}")
+}
+
+fn event_key(n: u64) -> String {
+    format!("o:{n:020}")
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct HoldJson {
+    invite: String,
+    name: String,
+    until: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Mail {
+    at: u64,
+    body: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct GuessJson {
+    spent: u64,
+    locked_until: u64,
+}
+
+struct Login {
+    account: Key,
+    state: Vec<u8>,
+    at: u64,
+}
+
+// several records taken in at once, or none: a sign-up's claim and its ways
+// in, an owner's bootstrap. Private fields never enter the log.
+#[derive(Deserialize)]
+struct Batch {
+    entries: Vec<Signed>,
+    // the outside address: of the invited person (with an invite), else of
+    // the account the batch is about
+    #[serde(default)]
+    email: Option<String>,
+    // the invite's code, for the invite email
+    #[serde(default)]
+    code: Option<String>,
+    // an OPAQUE registration upload, for the password way the batch adds
+    #[serde(default)]
+    password: Option<String>,
 }
 
 pub struct Service {
     owner: Key,
-    names: Names,
+    admins: Vec<String>,
+    state: State,
     records: Vec<Record>,
     head: Hash,
+    holds: Vec<Hold>,
+    guesses: BTreeMap<Key, Guesses>,
+    emails: BTreeMap<Key, String>,
+    passwords: BTreeMap<Key, Vec<u8>>,
+    logins: BTreeMap<String, Login>,
+    mailbox: BTreeMap<String, Mail>,
+    outbox: BTreeMap<u64, Event>,
+    next_event: u64,
+    opaque: Option<Vec<u8>>,
+    outbox_token: Option<String>,
 }
 
-#[derive(Serialize)]
-pub struct Page<'a> {
-    pub count: u64,
-    pub head: String,
-    pub entries: &'a [Record],
+fn b64(s: &str) -> Result<Vec<u8>, Failure> {
+    B64.decode(s).map_err(|_| Failure::Malformed(Malformed::Json))
+}
+
+fn good_email(e: &str) -> bool {
+    e.len() <= EMAIL_MAX
+        && e.contains('@')
+        && !e.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '<' || c == '>')
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 impl Service {
-    pub fn new(owner: Key) -> Service {
+    pub fn new(owner: Key, admins: Vec<String>) -> Service {
         Service {
             owner,
-            names: new_names(owner),
+            admins,
+            state: State::new(owner),
             records: Vec::new(),
             head: [0; 32],
+            holds: Vec::new(),
+            guesses: BTreeMap::new(),
+            emails: BTreeMap::new(),
+            passwords: BTreeMap::new(),
+            logins: BTreeMap::new(),
+            mailbox: BTreeMap::new(),
+            outbox: BTreeMap::new(),
+            next_event: 0,
+            opaque: None,
+            outbox_token: None,
         }
     }
 
-    pub fn names(&self) -> &Names {
-        &self.names
+    // the token the mail side shows to read the outbox (a Worker secret)
+    pub fn set_outbox_token(&mut self, token: Option<String>) {
+        self.outbox_token = token.filter(|t| t.len() >= 32);
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn records(&self) -> &[Record] {
+        &self.records
     }
 
     pub fn head(&self) -> Hash {
@@ -90,148 +325,550 @@ impl Service {
         self.records.is_empty()
     }
 
-    // `now`: the Worker's clock in seconds; the log's time never goes back
-    pub fn prepare(&self, kind: Kind, body: &[u8], now: u64) -> Result<Prepared, Failure> {
-        let at = now.max(self.names.now);
-        let (_, p) = parse(kind, body, at).map_err(Failure::Malformed)?;
-        if !verify(&self.owner, &p.entry, &p.signature) {
-            return Err(Failure::BadSignature);
+    pub fn holds(&self) -> &[Hold] {
+        &self.holds
+    }
+
+    pub fn outbox(&self) -> Vec<Event> {
+        self.outbox.values().cloned().collect()
+    }
+
+    // The object's storage, every key and value, as `handle`'s writes left
+    // it. Records replay through the rules and the chain without checking
+    // signatures again (each was checked when taken in).
+    pub fn restore(owner: Key, admins: Vec<String>, stored: Vec<(String, String)>) -> Result<Service, Failure> {
+        let mut s = Service::new(owner, admins);
+        let mut records = Vec::new();
+        for (k, v) in stored {
+            let bad = || Failure::Corrupt(u64::MAX);
+            if k.starts_with("e:") {
+                let r: Record = serde_json::from_str(&v).map_err(|_| bad())?;
+                records.push(r);
+            } else if let Some(key) = k.strip_prefix("m:") {
+                s.emails.insert(hex32(key).map_err(|_| bad())?, v);
+            } else if let Some(key) = k.strip_prefix("p:") {
+                s.passwords.insert(hex32(key).map_err(|_| bad())?, b64(&v).map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("g:") {
+                let account = hex32(key).map_err(|_| bad())?;
+                let g: GuessJson = serde_json::from_str(&v).map_err(|_| bad())?;
+                s.guesses.insert(
+                    account,
+                    Guesses {
+                        account,
+                        spent: g.spent,
+                        locked_until: g.locked_until,
+                    },
+                );
+            } else if k == "h:" {
+                let hs: Vec<HoldJson> = serde_json::from_str(&v).map_err(|_| bad())?;
+                for h in hs {
+                    s.holds.push(Hold {
+                        invite: hex32(&h.invite).map_err(|_| bad())?,
+                        name: Name::new(h.name.as_bytes()).ok_or_else(bad)?,
+                        until: h.until,
+                    });
+                }
+            } else if let Some(id) = k.strip_prefix("j:") {
+                s.mailbox.insert(id.to_string(), serde_json::from_str(&v).map_err(|_| bad())?);
+            } else if k.starts_with("o:") {
+                let e: Event = serde_json::from_str(&v).map_err(|_| bad())?;
+                s.next_event = s.next_event.max(e.n + 1);
+                s.outbox.insert(e.n, e);
+            } else if k == "s:opaque" {
+                s.opaque = Some(b64(&v).map_err(|_| bad())?);
+            } else if k == "s:events" {
+                s.next_event = s.next_event.max(v.parse().map_err(|_| bad())?);
+            }
         }
-        check(&self.names, &p.entry).map_err(Failure::Refused)?;
-        let index = self.len();
-        let head = chain(
-            &self.head,
-            index,
-            at,
-            &signed_bytes(&self.owner, &p.entry),
-            &p.signature,
-        );
-        Ok(Prepared {
-            record: Record {
-                index,
-                at,
-                signed: request(&p.entry, &p.signature),
-                hash: hex::encode(head),
-            },
-            entry: p.entry,
-            head,
-        })
-    }
-
-    // the record is stored: take it in
-    pub fn commit(&mut self, p: Prepared) -> Result<(), Failure> {
-        if p.record.index != self.len() {
-            return Err(Failure::Corrupt(p.record.index));
-        }
-        apply(&mut self.names, &p.entry).map_err(Failure::Refused)?;
-        self.records.push(p.record);
-        self.head = p.head;
-        Ok(())
-    }
-
-    pub fn submit(&mut self, kind: Kind, body: &[u8], now: u64) -> Result<Record, Failure> {
-        let p = self.prepare(kind, body, now)?;
-        let r = p.record.clone();
-        self.commit(p)?;
-        Ok(r)
-    }
-
-    // Rebuilds the state from stored records, in index order. Signatures were
-    // checked when each was taken in and are not checked again (CPU); the
-    // rules and the chain are.
-    pub fn restore(owner: Key, records: Vec<Record>) -> Result<Service, Failure> {
-        let mut s = Service::new(owner);
+        records.sort_by_key(|r| r.index);
         for r in records {
             let i = r.index;
             let kind = Kind::from_path(&r.signed.action).ok_or(Failure::Corrupt(i))?;
-            let p = to_entry(kind, &r.signed, r.at).map_err(|_| Failure::Corrupt(i))?;
-            let head = chain(
-                &s.head,
-                i,
-                r.at,
-                &signed_bytes(&owner, &p.entry),
-                &p.signature,
-            );
+            let p = to_entry(&owner, kind, &r.signed, r.at).map_err(|_| Failure::Corrupt(i))?;
+            let head = chain(&s.head, i, r.at, &signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
             if i != s.len() || hex::encode(head) != r.hash {
                 return Err(Failure::Corrupt(i));
             }
-            apply(&mut s.names, &p.entry).map_err(|_| Failure::Corrupt(i))?;
+            s.state.apply(&p.act, &p.by).map_err(|_| Failure::Corrupt(i))?;
             s.records.push(r);
             s.head = head;
         }
         Ok(s)
     }
 
-    pub fn page(&self, from: u64, limit: u64) -> Page<'_> {
-        let start = (from.min(self.len())) as usize;
+    pub fn page(&self, from: u64, limit: u64) -> Value {
+        let start = from.min(self.len()) as usize;
         let end = (start as u64).saturating_add(limit).min(self.len()) as usize;
-        Page {
-            count: self.len(),
-            head: hex::encode(self.head),
-            entries: &self.records[start..end],
-        }
+        json!({
+            "count": self.len(),
+            "head": hex::encode(self.head),
+            "entries": &self.records[start..end],
+        })
     }
-}
 
-// a client's check of a log page sequence: the chain from zero, every
-// signature, every rule; returns the state it builds
-pub fn check_log(owner: Key, records: &[Record]) -> Result<Names, Failure> {
-    let mut names = new_names(owner);
-    let mut head = [0u8; 32];
-    for (i, r) in records.iter().enumerate() {
-        let i = i as u64;
-        let kind = Kind::from_path(&r.signed.action).ok_or(Failure::Corrupt(i))?;
-        let p = to_entry(kind, &r.signed, r.at).map_err(Failure::Malformed)?;
-        if !verify(&owner, &p.entry, &p.signature) {
-            return Err(Failure::BadSignature);
-        }
-        head = chain(
-            &head,
-            i,
-            r.at,
-            &signed_bytes(&owner, &p.entry),
-            &p.signature,
-        );
-        if r.index != i || hex::encode(head) != r.hash {
-            return Err(Failure::Corrupt(i));
-        }
-        apply(&mut names, &p.entry).map_err(Failure::Refused)?;
+    fn holds_write(&self, w: &mut Writes) {
+        let hs: Vec<HoldJson> = self
+            .holds
+            .iter()
+            .map(|h| HoldJson {
+                invite: hex::encode(h.invite),
+                name: String::from_utf8_lossy(h.name.bytes()).into_owned(),
+                until: h.until,
+            })
+            .collect();
+        w.put.insert("h:".into(), serde_json::to_string(&hs).unwrap_or_default());
     }
-    Ok(names)
-}
 
-pub const PAGE: u64 = 500;
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Route {
-    Submit(Kind),
-    Log { from: u64, limit: u64 },
-    NotFound,
-    Method,
-}
-
-pub fn route(method: &str, path: &str, query: Option<&str>) -> Route {
-    let Some(rest) = path.strip_prefix("/v1/") else {
-        return Route::NotFound;
-    };
-    if rest == "log" {
-        if method != "GET" {
-            return Route::Method;
+    // Records taken in together, or none.
+    pub fn batch(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let b: Batch = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        if b.entries.is_empty() || b.entries.len() > 16 {
+            return Err(Failure::Malformed(Malformed::Json));
         }
-        let mut from = 0;
-        let mut limit = PAGE;
-        for pair in query.unwrap_or("").split('&') {
-            match pair.split_once('=') {
-                Some(("from", v)) => from = v.parse().unwrap_or(0),
-                Some(("limit", v)) => limit = v.parse().unwrap_or(PAGE).min(PAGE),
-                _ => {}
+        if let Some(e) = &b.email {
+            if !good_email(e) {
+                return Err(Failure::Malformed(Malformed::Json));
             }
         }
-        return Route::Log { from, limit };
+        let at = now.max(self.state.names.now);
+        let mut state = self.state.clone();
+        let mut holds = self.holds.clone();
+        let mut head = self.head;
+        let mut made = Vec::new();
+        let mut acts = Vec::new();
+        for signed in &b.entries {
+            let raw = serde_json::to_vec(signed).map_err(|_| Failure::Malformed(Malformed::Json))?;
+            let (_, p) = parse(&self.owner, &raw, at).map_err(Failure::Malformed)?;
+            if !verify(&self.owner, &self.admins, &p) {
+                return Err(Failure::BadSignature);
+            }
+            if let Act::Names(e) = &p.act {
+                if let Action::Claim(n) = &e.action {
+                    // a held name goes only to the invite holding it
+                    if !hold::may_claim(&holds, &e.signer, n.bytes(), at) {
+                        return Err(Failure::Hold(HoldRefused::HeldByOther));
+                    }
+                }
+            }
+            state.apply(&p.act, &p.by)?;
+            if let Act::Names(e) = &p.act {
+                if matches!(e.action, Action::Claim(_)) {
+                    holds = hold::release(&holds, &e.signer, at);
+                }
+            }
+            let index = self.len() + made.len() as u64;
+            head = chain(&head, index, at, &signed_bytes(&self.owner, &p.act, &p.by), &p.sig.bytes());
+            let mut signed = signed.clone();
+            if let Sig::Ssh(_) = p.sig {
+                signed.by = None;
+            }
+            made.push(Record {
+                index,
+                at,
+                signed,
+                hash: hex::encode(head),
+            });
+            acts.push(p.act);
+        }
+        // a password file only with the password way it belongs to
+        let mut password = None;
+        if let Some(up) = &b.password {
+            let account = acts
+                .iter()
+                .find_map(|a| match a {
+                    Act::SignIn(st) => match st.change {
+                        Change::Add(w) if w.kind == PASSWORD => Some(st.account),
+                        Change::Register(_, w) if w.kind == PASSWORD => Some(st.account),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .ok_or(Failure::Malformed(Malformed::Action))?;
+            let file = password::password_file(&b64(up)?).map_err(|_| Failure::Malformed(Malformed::Json))?;
+            password = Some((account, file));
+        }
+
+        let mut w = Writes::default();
+        let mut events = Vec::new();
+        for r in &made {
+            w.put.insert(record_key(r.index), serde_json::to_string(r).unwrap_or_default());
+        }
+        // the private address: an invite's, or else the account's
+        if let Some(email) = &b.email {
+            let target = acts.iter().find_map(|a| match a {
+                Act::Names(e) => match e.action {
+                    Action::Invite(k) => Some(k),
+                    _ => None,
+                },
+                _ => None,
+            });
+            let target = target.unwrap_or_else(|| acts[0].signer());
+            self.emails.insert(target, email.clone());
+            w.put.insert(format!("m:{}", hex::encode(target)), email.clone());
+        }
+        if let Some((account, file)) = password {
+            w.put.insert(format!("p:{}", hex::encode(account)), B64.encode(&file));
+            self.passwords.insert(account, file);
+        }
+        for (r, act) in made.iter().zip(&acts) {
+            let ev = match act {
+                Act::Names(e) => match e.action {
+                    Action::Invite(k) => self.emails.get(&k).map(|to| ("invite-created", to.clone(), None, b.code.clone(), None)),
+                    _ => None,
+                },
+                Act::SignIn(st) => match st.change {
+                    Change::Add(way) => self.emails.get(&st.account).map(|to| {
+                        ("device-added", to.clone(), state.username(&st.account), None, Some(way_name(way.kind).to_string()))
+                    }),
+                    _ => None,
+                },
+            };
+            if let Some((event, to, username, code, way)) = ev {
+                let e = Event {
+                    n: self.next_event,
+                    event: event.into(),
+                    to,
+                    username,
+                    code,
+                    way,
+                    index: r.index,
+                    at,
+                };
+                self.next_event += 1;
+                w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
+                self.outbox.insert(e.n, e.clone());
+                events.push(e);
+            }
+        }
+        if !events.is_empty() {
+            w.put.insert("s:events".into(), self.next_event.to_string());
+        }
+        // a password way removed takes its file with it
+        for a in &acts {
+            if let Act::SignIn(st) = a {
+                let left = signin::find(&state.signin, &st.account)
+                    .map(|i| state.signin.accounts[i].ways.iter().any(|w| w.kind == PASSWORD))
+                    .unwrap_or(false);
+                if !left && self.passwords.remove(&st.account).is_some() {
+                    w.delete.push(format!("p:{}", hex::encode(st.account)));
+                }
+            }
+        }
+        let holds_changed = holds.len() != self.holds.len();
+        self.state = state;
+        self.holds = holds;
+        self.head = head;
+        self.records.extend(made.iter().cloned());
+        if holds_changed {
+            self.holds_write(&mut w);
+        }
+        Ok(Reply {
+            status: 200,
+            body: json!({ "entries": made }).to_string(),
+            writes: w,
+            events,
+        })
     }
-    match Kind::from_path(rest) {
-        Some(k) if method == "POST" => Route::Submit(k),
-        Some(_) => Route::Method,
-        None => Route::NotFound,
+
+    // POST /v1/hold {invite, name, signature}: 30 minutes, never in the log
+    fn hold(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        #[derive(Deserialize)]
+        struct Req {
+            invite: String,
+            name: String,
+            signature: String,
+        }
+        let r: Req = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let invite = hex32(&r.invite).map_err(Failure::Malformed)?;
+        let name = Name::new(r.name.as_bytes()).ok_or(Failure::Malformed(Malformed::Name))?;
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&invite).map_err(|_| Failure::BadSignature)?;
+        key.verify_strict(
+            &hold_bytes(&self.owner, &invite, name.bytes()),
+            &ed25519_dalek::Signature::from_bytes(&sig),
+        )
+        .map_err(|_| Failure::BadSignature)?;
+        let at = now.max(self.state.names.now);
+        let holds = hold::place(&self.state.names, &self.holds, &invite, &name, at).map_err(Failure::Hold)?;
+        self.holds = holds;
+        let until = hold::hold_of(&self.holds, &invite, at).map(|i| self.holds[i].until).unwrap_or(at);
+        let mut reply = Reply::json(json!({ "name": r.name, "until": until }));
+        self.holds_write(&mut reply.writes);
+        Ok(reply)
     }
+
+    // the join mailbox: a new device's request and its answer, each written
+    // once under a name only those shown the code know, gone after 15 minutes
+    fn mailbox_put(&mut self, id: &str, body: &[u8], now: u64) -> Reply {
+        if body.len() > MAILBOX_BYTES {
+            return Reply::error(413, "too large");
+        }
+        let mut w = Writes::default();
+        let gone: Vec<String> = self
+            .mailbox
+            .iter()
+            .filter(|(_, m)| now >= m.at.saturating_add(MAILBOX_SECS))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in gone {
+            self.mailbox.remove(&k);
+            w.delete.push(format!("j:{k}"));
+        }
+        if self.mailbox.contains_key(id) {
+            return Reply {
+                writes: w,
+                ..Reply::error(409, "already written")
+            };
+        }
+        if self.mailbox.len() >= MAILBOX_MAX {
+            return Reply {
+                writes: w,
+                ..Reply::error(503, "the mailbox is full: try again in a few minutes")
+            };
+        }
+        let m = Mail {
+            at: now,
+            body: B64.encode(body),
+        };
+        w.put.insert(format!("j:{id}"), serde_json::to_string(&m).unwrap_or_default());
+        self.mailbox.insert(id.to_string(), m);
+        Reply {
+            writes: w,
+            ..Reply::json(json!({ "ok": true }))
+        }
+    }
+
+    // whoever knows the name may clear it: a joined device clears its request
+    // and answer at once rather than leave them 15 minutes
+    fn mailbox_delete(&mut self, id: &str) -> Reply {
+        let mut r = Reply::json(json!({ "ok": true }));
+        if self.mailbox.remove(id).is_some() {
+            r.writes.delete.push(format!("j:{id}"));
+        }
+        r
+    }
+
+    fn mailbox_get(&self, id: &str, now: u64) -> Reply {
+        match self.mailbox.get(id) {
+            Some(m) if now < m.at.saturating_add(MAILBOX_SECS) => Reply {
+                status: 200,
+                body: m.body.clone(),
+                writes: Writes::default(),
+                events: Vec::new(),
+            },
+            _ => Reply::error(404, "nothing there"),
+        }
+    }
+
+    fn opaque_setup<R: RngCore + CryptoRng>(&mut self, rng: &mut R, w: &mut Writes) -> Vec<u8> {
+        if let Some(s) = &self.opaque {
+            return s.clone();
+        }
+        let s = password::new_setup(rng);
+        w.put.insert("s:opaque".into(), B64.encode(&s));
+        self.opaque = Some(s.clone());
+        s
+    }
+
+    // POST /v1/password/register {account, request}: the server's half, stateless
+    fn password_register<R: RngCore + CryptoRng>(&mut self, rng: &mut R, body: &[u8]) -> Result<Reply, Failure> {
+        let v: Value = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let account = hex32(v["account"].as_str().unwrap_or_default()).map_err(Failure::Malformed)?;
+        let req = b64(v["request"].as_str().unwrap_or_default())?;
+        let mut w = Writes::default();
+        let setup = self.opaque_setup(rng, &mut w);
+        let answer = password::register_answer(&setup, &req, &account)
+            .map_err(|_| Failure::Malformed(Malformed::Json))?;
+        Ok(Reply {
+            writes: w,
+            ..Reply::json(json!({ "response": B64.encode(answer) }))
+        })
+    }
+
+    // POST /v1/password/login {name, request}: one guess, counted now
+    fn password_login<R: RngCore + CryptoRng>(&mut self, rng: &mut R, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let v: Value = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let name = v["name"].as_str().unwrap_or_default();
+        let req = b64(v["request"].as_str().unwrap_or_default())?;
+        let Some(account) = self.state.account_named(name) else {
+            return Ok(Reply::error(404, "no such account"));
+        };
+        let g = self.guesses.get(&account).copied().unwrap_or_else(|| guess::fresh(&account));
+        if !guess::may_guess(&g, now) {
+            return Ok(Reply::error(
+                429,
+                &format!("too many tries: the password is locked until {}", g.locked_until),
+            ));
+        }
+        let g = guess::guessed(&g, now);
+        let mut w = Writes::default();
+        w.put.insert(
+            format!("g:{}", hex::encode(account)),
+            serde_json::to_string(&GuessJson {
+                spent: g.spent,
+                locked_until: g.locked_until,
+            })
+            .unwrap_or_default(),
+        );
+        self.guesses.insert(account, g);
+        let setup = self.opaque_setup(rng, &mut w);
+        let file = self.passwords.get(&account).cloned();
+        let (state, answer) = password::login_answer(rng, &setup, file.as_deref(), &req, &account)
+            .map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let mut id = [0u8; 16];
+        rng.fill_bytes(&mut id);
+        let id = hex::encode(id);
+        self.logins.retain(|_, l| now < l.at.saturating_add(LOGIN_SECS));
+        self.logins.insert(id.clone(), Login { account, state, at: now });
+        Ok(Reply {
+            writes: w,
+            ..Reply::json(json!({
+                "id": id,
+                "account": hex::encode(account),
+                "response": B64.encode(answer),
+                "left": guess::FREE_GUESSES.saturating_sub(g.spent),
+            }))
+        })
+    }
+
+    // POST /v1/password/finish {id, finalization}: a right password starts the count again
+    fn password_finish(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let v: Value = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let id = v["id"].as_str().unwrap_or_default();
+        let fin = b64(v["finalization"].as_str().unwrap_or_default())?;
+        let Some(login) = self.logins.remove(id) else {
+            return Ok(Reply::error(404, "that login is over: start again"));
+        };
+        if now >= login.at.saturating_add(LOGIN_SECS) {
+            return Ok(Reply::error(404, "that login is over: start again"));
+        }
+        if password::login_check(&login.state, &fin).is_err() {
+            return Ok(Reply::error(403, "wrong password"));
+        }
+        self.guesses.insert(login.account, guess::fresh(&login.account));
+        let mut reply = Reply::json(json!({ "ok": true }));
+        reply.writes.delete.push(format!("g:{}", hex::encode(login.account)));
+        Ok(reply)
+    }
+
+    fn authorized(&self, auth: Option<&str>) -> bool {
+        match (&self.outbox_token, auth.and_then(|a| a.strip_prefix("Bearer "))) {
+            (Some(t), Some(given)) => ct_eq(t.as_bytes(), given.trim().as_bytes()),
+            _ => false,
+        }
+    }
+
+    // the mail side took events up to `upto`; also what the object does
+    // after handing them over itself
+    pub fn ack(&mut self, upto: u64) -> Writes {
+        let mut w = Writes::default();
+        let done: Vec<u64> = self.outbox.range(..=upto).map(|(n, _)| *n).collect();
+        for n in done {
+            self.outbox.remove(&n);
+            w.delete.push(event_key(n));
+        }
+        w
+    }
+
+    pub fn handle<R: RngCore + CryptoRng>(
+        &mut self,
+        method: &str,
+        path: &str,
+        query: Option<&str>,
+        auth: Option<&str>,
+        body: &[u8],
+        now: u64,
+        rng: &mut R,
+    ) -> Reply {
+        let Some(rest) = path.strip_prefix("/v1/") else {
+            return Reply::error(404, "not found");
+        };
+        let post = method == "POST";
+        let got = |r: Result<Reply, Failure>| r.unwrap_or_else(Reply::failure);
+        match rest {
+            "info" if method == "GET" => Reply::json(json!({
+                "owner": hex::encode(self.owner),
+                "count": self.len(),
+                "head": hex::encode(self.head),
+            })),
+            "log" if method == "GET" => {
+                let mut from = 0;
+                let mut limit = PAGE;
+                for pair in query.unwrap_or("").split('&') {
+                    match pair.split_once('=') {
+                        Some(("from", v)) => from = v.parse().unwrap_or(0),
+                        Some(("limit", v)) => limit = v.parse().unwrap_or(PAGE).min(PAGE),
+                        _ => {}
+                    }
+                }
+                Reply::json(self.page(from, limit))
+            }
+            "batch" if post => got(self.batch(body, now)),
+            "hold" if post => got(self.hold(body, now)),
+            "password/register" if post => got(self.password_register(rng, body)),
+            "password/login" if post => got(self.password_login(rng, body, now)),
+            "password/finish" if post => got(self.password_finish(body, now)),
+            "outbox" if method == "GET" => {
+                if !self.authorized(auth) {
+                    return Reply::error(403, "not the mail side");
+                }
+                Reply::json(json!({ "events": self.outbox() }))
+            }
+            "outbox/ack" if post => {
+                if !self.authorized(auth) {
+                    return Reply::error(403, "not the mail side");
+                }
+                let upto = serde_json::from_slice::<Value>(body)
+                    .ok()
+                    .and_then(|v| v["upto"].as_u64());
+                match upto {
+                    Some(u) => Reply {
+                        writes: self.ack(u),
+                        ..Reply::json(json!({ "ok": true }))
+                    },
+                    None => Reply::error(400, "upto"),
+                }
+            }
+            _ => {
+                if let Some(id) = rest.strip_prefix("mailbox/") {
+                    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                        return Reply::error(400, "a mailbox name is 32 hex digits");
+                    }
+                    return match method {
+                        "PUT" => self.mailbox_put(id, body, now),
+                        "GET" => self.mailbox_get(id, now),
+                        "DELETE" => self.mailbox_delete(id),
+                        _ => Reply::error(405, "method not allowed"),
+                    };
+                }
+                match Kind::from_path(rest) {
+                    // one record: a batch of one
+                    Some(_) if post => {
+                        let one = match serde_json::from_slice::<Value>(body) {
+                            Ok(v) if v["action"].as_str() == Some(rest) => {
+                                json!({ "entries": [v] }).to_string()
+                            }
+                            _ => return Reply::error(400, "malformed: Action"),
+                        };
+                        let mut r = got(self.batch(one.as_bytes(), now));
+                        if r.status == 200 {
+                            // the record itself, as before batches
+                            if let Ok(v) = serde_json::from_str::<Value>(&r.body) {
+                                r.body = v["entries"][0].to_string();
+                            }
+                        }
+                        r
+                    }
+                    Some(_) => Reply::error(405, "method not allowed"),
+                    None => Reply::error(404, "not found"),
+                }
+            }
+        }
+    }
+}
+
+// the request's kind from its path, for tests and the glue
+pub fn kind_of(path: &str) -> Option<Kind> {
+    Kind::from_path(path.strip_prefix("/v1/")?)
 }

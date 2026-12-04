@@ -1269,6 +1269,19 @@ impl Client {
                         "the join request was changed on its way: approve nothing, ask again",
                     ));
                 }
+                // a key once removed from the account never comes back: an
+                // old request seen again cannot re-admit a revoked device
+                if self.account.member(&req.sign).is_some()
+                    || self
+                        .account
+                        .links
+                        .iter()
+                        .any(|l| l.devices.iter().any(|m| m.sign == req.sign || m.seal == req.public))
+                {
+                    return Err(Error::Refused(
+                        "that device was in this account before: it joins again with a new key".into(),
+                    ));
+                }
                 let (g, keys) = self.ring.current();
                 let (g, keys) = (g, keys.clone());
                 let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
@@ -4204,6 +4217,10 @@ pub fn finish_join_in(
         c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);
     }
     c.save()?;
+    // the one-time request and answer are spent: cleared from the mailbox
+    for n in [format!("{jname}.answer"), format!("{jname}.boxes"), jname.clone()] {
+        let _ = mailbox.delete(&n);
+    }
     let _ = fs::remove_file(dir.join("joining"));
     if let Err(e) = c.sync() {
         eprintln!("first sync: {e}");

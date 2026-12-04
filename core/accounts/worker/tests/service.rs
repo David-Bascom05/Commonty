@@ -1,9 +1,21 @@
-use commonty_accounts_core::log::{Action, Entry, Key, Refused};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use commonty_accounts_core::guess::FREE_GUESSES;
+use commonty_accounts_core::hold::HOLD_SECS;
+use commonty_accounts_core::log::{Action, Entry, Key};
+use commonty_accounts_core::signin::{Change, Step, Way, DEVICE, PASSWORD, SECURITY_KEY};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::service::{check_log, route, Failure, Route, Service};
-use commonty_accounts_worker::wire::{request, signed_bytes, Kind, Record};
+use commonty_accounts_worker::password;
+use commonty_accounts_worker::service::{check_log, record_key, Reply, Service, MAILBOX_SECS};
+use commonty_accounts_worker::wire::{
+    hold_bytes, request, root_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
+    SSH_NAMESPACE,
+};
 use ed25519_dalek::{Signer, SigningKey};
 use proptest::prelude::*;
+use rand_core::OsRng;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 fn signing(i: u8) -> SigningKey {
     SigningKey::from_bytes(&[i + 1; 32])
@@ -15,159 +27,552 @@ fn public(i: u8) -> Key {
 
 const OWNER: u8 = 0;
 
-fn body(owner: &Key, by: u8, seq: u64, action: Action) -> (Kind, Vec<u8>) {
-    let e = Entry {
-        signer: public(by),
-        seq,
-        action,
-        at: 0,
-    };
-    let sig = signing(by).sign(&signed_bytes(owner, &e)).to_bytes();
-    (
-        Kind::of(&e.action),
-        serde_json::to_vec(&request(&e, &sig)).unwrap(),
-    )
+fn owner() -> Key {
+    public(OWNER)
 }
 
 fn name(s: &str) -> Name {
     Name::new(s.as_bytes()).unwrap()
 }
 
-fn submit(s: &mut Service, by: u8, seq: u64, action: Action) -> Result<Record, Failure> {
-    let (k, b) = body(&public(OWNER), by, seq, action);
-    s.submit(k, &b, 0)
+fn names_act(signer: u8, seq: u64, action: Action) -> Act {
+    Act::Names(Entry {
+        signer: public(signer),
+        seq,
+        action,
+        at: 0,
+    })
+}
+
+// a record signed by `by` (a test key index) about `act`
+fn signed(act: &Act, by: u8) -> Signed {
+    let sig = signing(by)
+        .sign(&signed_bytes(&owner(), act, &public(by)))
+        .to_bytes();
+    request(act, &public(by), &Sig::Ed(sig))
+}
+
+fn way_proof(account: Key, w: &Way, by: u8) -> String {
+    hex::encode(signing(by).sign(&way_bytes(&owner(), &account, w)).to_bytes())
+}
+
+fn register(account: u8, seq: u64, root: u8, device: u8) -> Signed {
+    let w = Way {
+        key: public(device),
+        kind: DEVICE,
+    };
+    let act = Act::SignIn(Step {
+        account: public(account),
+        by: public(account),
+        seq,
+        change: Change::Register(public(root), w),
+        proven: true,
+    });
+    let mut s = signed(&act, account);
+    s.proof = Some(way_proof(public(account), &w, device));
+    if root != account {
+        s.root_proof = Some(hex::encode(
+            signing(root)
+                .sign(&root_bytes(&owner(), &public(account), &public(root)))
+                .to_bytes(),
+        ));
+    }
+    s
+}
+
+fn add_way(account: u8, by: u8, seq: u64, key: u8, kind: u8) -> Signed {
+    let w = Way {
+        key: public(key),
+        kind,
+    };
+    let act = Act::SignIn(Step {
+        account: public(account),
+        by: public(by),
+        seq,
+        change: Change::Add(w),
+        proven: true,
+    });
+    let mut s = signed(&act, by);
+    s.proof = Some(way_proof(public(account), &w, key));
+    s
+}
+
+fn remove_way(account: u8, by: u8, seq: u64, key: u8) -> Signed {
+    let act = Act::SignIn(Step {
+        account: public(account),
+        by: public(by),
+        seq,
+        change: Change::Remove(public(key)),
+        proven: true,
+    });
+    signed(&act, by)
+}
+
+// the object's storage, as the glue keeps it
+#[derive(Default)]
+struct Store(BTreeMap<String, String>);
+
+struct World {
+    s: Service,
+    store: Store,
+    now: u64,
+}
+
+impl World {
+    fn new() -> World {
+        World::with_admins(vec![])
+    }
+
+    fn with_admins(admins: Vec<String>) -> World {
+        let mut s = Service::new(owner(), admins);
+        s.set_outbox_token(Some("t".repeat(40)));
+        World {
+            s,
+            store: Store::default(),
+            now: 1000,
+        }
+    }
+
+    fn call(&mut self, method: &str, path: &str, auth: Option<&str>, body: &[u8]) -> Reply {
+        let r = self.s.handle(method, path, None, auth, body, self.now, &mut OsRng);
+        for (k, v) in &r.writes.put {
+            self.store.0.insert(k.clone(), v.clone());
+        }
+        for k in &r.writes.delete {
+            self.store.0.remove(k);
+        }
+        r
+    }
+
+    fn post(&mut self, path: &str, body: Value) -> Result<Value, (u16, String)> {
+        let r = self.call("POST", path, None, body.to_string().as_bytes());
+        if r.status == 200 {
+            Ok(serde_json::from_str(&r.body).unwrap_or(Value::Null))
+        } else {
+            Err((r.status, r.body))
+        }
+    }
+
+    fn one(&mut self, s: Signed) -> Result<Value, (u16, String)> {
+        let path = format!("/v1/{}", s.action);
+        self.post(&path, serde_json::to_value(s).unwrap())
+    }
+
+    fn batch(&mut self, entries: Vec<Signed>, extra: Value) -> Result<Value, (u16, String)> {
+        let mut b = json!({ "entries": entries });
+        if let Value::Object(m) = extra {
+            for (k, v) in m {
+                b[k] = v;
+            }
+        }
+        self.post("/v1/batch", b)
+    }
+
+    fn hold(&mut self, invite: u8, n: &str) -> Result<Value, (u16, String)> {
+        let sig = signing(invite).sign(&hold_bytes(&owner(), &public(invite), n.as_bytes()));
+        self.post(
+            "/v1/hold",
+            json!({ "invite": hex::encode(public(invite)), "name": n,
+                    "signature": hex::encode(sig.to_bytes()) }),
+        )
+    }
+
+    fn records(&self) -> Vec<Record> {
+        self.s.records().to_vec()
+    }
+
+    fn restarted(&self) -> Service {
+        let stored = self
+            .store
+            .0
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        Service::restore(owner(), vec![], stored).unwrap()
+    }
+}
+
+fn refused(r: Result<Value, (u16, String)>, why: &str) {
+    match r {
+        Err((_, body)) => assert!(body.contains(why), "{body} is not {why}"),
+        Ok(v) => panic!("taken, not refused with {why}: {v}"),
+    }
+}
+
+// the owner claims with its own key, signs itself in with one device, and invites
+fn owner_in(w: &mut World) {
+    w.one(signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER))
+        .unwrap();
+    // the owner's account key is its root (the storage owner key)
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
 }
 
 #[test]
-fn signed_requests_build_a_checkable_log() {
-    let owner = public(OWNER);
-    let mut s = Service::new(owner);
-    submit(&mut s, OWNER, 1, Action::Claim(name("david"))).unwrap();
-    submit(&mut s, OWNER, 2, Action::Invite(public(1))).unwrap();
-    submit(&mut s, 1, 1, Action::Claim(name("ann"))).unwrap();
-    assert_eq!(
-        submit(&mut s, 2, 1, Action::Claim(name("bob"))),
-        Err(Failure::Refused(Refused::NotInvited))
+fn signed_requests_build_a_checkable_log_that_restarts() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    // the owner's devices speak for it now
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50))
+        .unwrap();
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(2))), OWNER))
+        .unwrap();
+    w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1))
+        .unwrap();
+    refused(
+        w.one(signed(&names_act(3, 1, Action::Claim(name("bob"))), 3)),
+        "NotInvited",
     );
-    // a member asks; only an admin's invite counts
-    submit(&mut s, 1, 2, Action::RequestInvite(public(2))).unwrap();
-    assert_eq!(
-        submit(&mut s, 1, 3, Action::Invite(public(2))),
-        Err(Failure::Refused(Refused::NotAdmin))
-    );
-    submit(&mut s, OWNER, 3, Action::ProposeAdmin(public(1))).unwrap();
-    assert_eq!(
-        submit(&mut s, 1, 4, Action::ApproveAdmin(public(1))),
-        Err(Failure::Refused(Refused::NotOwner))
-    );
-    submit(&mut s, OWNER, 4, Action::ApproveAdmin(public(1))).unwrap();
-    submit(&mut s, 1, 5, Action::Invite(public(2))).unwrap();
-    submit(&mut s, 2, 1, Action::Claim(name("bob"))).unwrap();
-    submit(&mut s, 1, 6, Action::Rename(name("anna"))).unwrap();
-    assert_eq!(
-        submit(&mut s, 2, 2, Action::Rename(name("ann"))),
-        Err(Failure::Refused(Refused::NameHeld))
-    );
-    // an admin declines a request; the Worker's time stamp is in the chain
-    submit(&mut s, 1, 7, Action::RequestInvite(public(5))).unwrap();
-    submit(&mut s, OWNER, 5, Action::DeclineRequest(public(5))).unwrap();
-    assert_eq!(s.len(), 11);
+    w.one(signed(&names_act(1, 2, Action::Rename(name("anna"))), 1))
+        .unwrap();
+    assert_eq!(w.s.len(), 6);
 
-    let page = s.page(0, 100);
-    let json = serde_json::to_string(&page).unwrap();
-    let records: Vec<Record> = page.entries.to_vec();
-    let names = check_log(owner, &records).unwrap();
-    assert_eq!(names.accounts.len(), 3);
-    assert!(json.contains("\"head\""));
+    let records = w.records();
+    let st = check_log(owner(), &[], &records).unwrap();
+    assert_eq!(st.names.accounts.len(), 2);
+    assert_eq!(st.signin.accounts.len(), 1);
 
-    // the object restarts from storage and carries on where it was
-    let mut again = Service::restore(owner, records.clone()).unwrap();
-    assert_eq!(again.head(), s.head());
-    submit(&mut again, 2, 2, Action::Rename(name("bobby"))).unwrap();
+    // the object restarts from what it stored and carries on
+    let mut again = w.restarted();
+    assert_eq!(again.head(), w.s.head());
+    let r = again.handle(
+        "POST",
+        "/v1/claim",
+        None,
+        None,
+        serde_json::to_string(&signed(&names_act(2, 1, Action::Claim(name("bob"))), 2))
+            .unwrap()
+            .as_bytes(),
+        2000,
+        &mut OsRng,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
 
     // a Worker that rewrites, drops or reorders records is caught by clients
     let mut tampered = records.clone();
-    tampered[2].signed.name = Some("anne".into());
-    assert!(check_log(owner, &tampered).is_err());
+    tampered[2].signed.key = Some(hex::encode(public(7)));
+    assert!(check_log(owner(), &[], &tampered).is_err());
     let mut retimed = records.clone();
     retimed[3].at += 1;
-    assert!(check_log(owner, &retimed).is_err());
+    assert!(check_log(owner(), &[], &retimed).is_err());
     let mut dropped = records.clone();
     dropped.remove(1);
-    assert!(check_log(owner, &dropped).is_err());
+    assert!(check_log(owner(), &[], &dropped).is_err());
     let mut swapped = records.clone();
     swapped.swap(3, 4);
-    assert!(check_log(owner, &swapped).is_err());
-    // another fleet's owner key: nothing verifies
-    assert!(check_log(public(9), &records).is_err());
+    assert!(check_log(owner(), &[], &swapped).is_err());
+    assert!(check_log(public(9), &[], &records).is_err());
 }
 
 #[test]
 fn replays_and_forgeries_are_refused() {
-    let owner = public(OWNER);
-    let mut s = Service::new(owner);
-    let (k, claim) = body(&owner, OWNER, 1, Action::Claim(name("david")));
-    s.submit(k, &claim, 0).unwrap();
-    // the same signed request again
-    assert_eq!(
-        s.submit(k, &claim, 0),
-        Err(Failure::Refused(Refused::Replayed))
-    );
+    let mut w = World::new();
+    let claim = signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER);
+    w.one(claim.clone()).unwrap();
+    refused(w.one(claim), "Replayed");
     // signed by someone else than it says
-    let e = Entry {
-        signer: owner,
-        seq: 2,
-        action: Action::Invite(public(3)),
-        at: 0,
-    };
-    let sig = signing(3).sign(&signed_bytes(&owner, &e)).to_bytes();
-    let forged = serde_json::to_vec(&request(&e, &sig)).unwrap();
-    assert_eq!(
-        s.submit(Kind::Invite, &forged, 0),
-        Err(Failure::BadSignature)
-    );
-    // signed for another fleet
-    let (k, other) = body(&public(9), OWNER, 2, Action::Invite(public(3)));
-    assert_eq!(s.submit(k, &other, 0), Err(Failure::BadSignature));
+    let act = names_act(OWNER, 2, Action::Invite(public(3)));
+    let sig = signing(3).sign(&signed_bytes(&owner(), &act, &owner())).to_bytes();
+    refused(w.one(request(&act, &owner(), &Sig::Ed(sig))), "bad signature");
     // sent to the wrong endpoint
-    let (_, invite) = body(&owner, OWNER, 2, Action::Invite(public(3)));
-    assert!(matches!(
-        s.submit(Kind::ProposeAdmin, &invite, 0),
-        Err(Failure::Malformed(_))
-    ));
+    let invite = signed(&act, OWNER);
+    refused(
+        w.post("/v1/propose-admin", serde_json::to_value(&invite).unwrap()),
+        "malformed",
+    );
     // an unchecked name never gets in
-    let bad = br#"{"action":"claim","signer":"00","seq":1,"name":"Admin/../x","signature":"00"}"#;
-    assert!(matches!(
-        s.submit(Kind::Claim, bad, 0),
-        Err(Failure::Malformed(_))
-    ));
-    assert_eq!(s.len(), 1);
+    let bad = json!({"action":"claim","signer":"00","seq":1,"name":"Admin/../x","signature":"00"});
+    refused(w.post("/v1/claim", bad), "malformed");
+    assert_eq!(w.s.len(), 1);
 }
 
 #[test]
-fn routes() {
-    assert_eq!(route("POST", "/v1/claim", None), Route::Submit(Kind::Claim));
-    assert_eq!(
-        route("POST", "/v1/request-invite", None),
-        Route::Submit(Kind::RequestInvite)
+fn a_held_name_waits_for_its_invite_and_the_invite_key_dies_at_sign_up() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    // the admin invites, with the address the invite email goes to
+    w.batch(
+        vec![signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)],
+        json!({ "email": "ann@example.org", "code": "INVITE-CODE" }),
+    )
+    .unwrap();
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(2))), 50))
+        .unwrap();
+    let held = w.hold(1, "ann").unwrap();
+    assert_eq!(held["until"], w.now + HOLD_SECS);
+    refused(w.hold(2, "ann"), "HeldByOther");
+    refused(
+        w.one(signed(&names_act(2, 1, Action::Claim(name("ann"))), 2)),
+        "HeldByOther",
     );
-    assert_eq!(route("GET", "/v1/claim", None), Route::Method);
-    assert_eq!(
-        route("GET", "/v1/log", Some("from=3&limit=9999")),
-        Route::Log {
-            from: 3,
-            limit: 500
-        }
+    refused(w.hold(9, "zed"), "NotInvited");
+    // nothing about the hold is in the log
+    assert_eq!(w.s.len(), 4);
+    assert!(!w.store.0.keys().any(|k| k.starts_with("e:") && w.store.0[k].contains("ann")));
+
+    // the restarted object still holds it
+    let again = w.restarted();
+    assert_eq!(again.holds().len(), 1);
+
+    // sign-up: the claim and the ways in, at once
+    let joined = w
+        .batch(
+            vec![
+                signed(&names_act(1, 1, Action::Claim(name("ann"))), 1),
+                register(1, 1, 60, 61),
+            ],
+            json!({}),
+        )
+        .unwrap();
+    assert_eq!(joined["entries"].as_array().unwrap().len(), 2);
+    assert!(w.s.holds().is_empty(), "the hold goes with the claim");
+    // the emailed invite key no longer speaks; the device and recovery key do
+    refused(
+        w.one(signed(&names_act(1, 2, Action::Heartbeat), 1)),
+        "NotSpeaker",
     );
-    assert_eq!(route("GET", "/v2/log", None), Route::NotFound);
+    w.now += 86400;
+    w.one(signed(&names_act(1, 2, Action::Heartbeat), 61))
+        .unwrap();
+
+    // a second device: added by the first, and the mail side hears of it
+    w.one(add_way(1, 61, 2, 62, DEVICE)).unwrap();
+    let events = w.s.outbox();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].event, "invite-created");
+    assert_eq!(events[0].to, "ann@example.org");
+    assert_eq!(events[0].code.as_deref(), Some("INVITE-CODE"));
+    assert_eq!(events[1].event, "device-added");
+    assert_eq!(events[1].username.as_deref(), Some("ann"));
+    assert_eq!(events[1].way.as_deref(), Some("device"));
+    // addresses and codes are never in the log
+    let log = serde_json::to_string(&w.records()).unwrap();
+    assert!(!log.contains("ann@example.org") && !log.contains("INVITE-CODE"));
+    assert!(check_log(owner(), &[], &w.records()).is_ok());
 }
 
-// the request the free plan's 10 ms has to cover: one signature check, one
-// core check against a log of thousands of accounts, one hash
+#[test]
+fn a_hold_ends_at_thirty_minutes() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50))
+        .unwrap();
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(2))), 50))
+        .unwrap();
+    w.hold(1, "ann").unwrap();
+    w.now += HOLD_SECS - 1;
+    refused(w.hold(2, "ann"), "HeldByOther");
+    // holding again does not extend it
+    w.hold(1, "ann").unwrap();
+    w.now += 1;
+    w.hold(2, "ann").unwrap();
+    refused(
+        w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1)),
+        "HeldByOther",
+    );
+}
+
+#[test]
+fn a_revoked_device_is_refused_by_the_worker() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
+    w.now += 86400;
+    refused(
+        w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 51)),
+        "NotSpeaker",
+    );
+    refused(w.one(add_way(OWNER, 51, 4, 52, DEVICE)), "NotSpeaker");
+    // the recovery key (the root) still speaks
+    w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), OWNER))
+        .unwrap();
+}
+
+#[test]
+fn an_added_key_must_cosign() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let mut s = add_way(OWNER, 50, 2, 51, DEVICE);
+    s.proof = None;
+    refused(w.one(s), "NotProven");
+    let mut s = add_way(OWNER, 50, 2, 51, DEVICE);
+    s.proof = Some(way_proof(owner(), &Way { key: public(51), kind: DEVICE }, 52));
+    refused(w.one(s), "bad signature");
+}
+
+#[test]
+fn the_owner_bootstraps_with_an_admin_ssh_key() {
+    use ssh_key::{private::Ed25519Keypair, HashAlg, PrivateKey, SshSig};
+    let admin = PrivateKey::from(Ed25519Keypair::from_seed(&[42; 32]));
+    let other = PrivateKey::from(Ed25519Keypair::from_seed(&[43; 32]));
+    let line = admin.public_key().to_openssh().unwrap();
+    let mut w = World::with_admins(vec![line]);
+    let ssh = |k: &PrivateKey, act: &Act| -> Signed {
+        let msg = signed_bytes(&owner(), act, &owner());
+        let sig = SshSig::sign(k, SSH_NAMESPACE, HashAlg::Sha512, &msg).unwrap();
+        request(
+            act,
+            &owner(),
+            &Sig::Ssh(sig.to_pem(ssh_key::LineEnding::LF).unwrap()),
+        )
+    };
+    let claim = names_act(OWNER, 1, Action::Claim(name("david")));
+    let reg_act = Act::SignIn(Step {
+        account: owner(),
+        by: owner(),
+        seq: 1,
+        change: Change::Register(owner(), Way { key: public(50), kind: DEVICE }),
+        proven: true,
+    });
+    let reg = |k: &PrivateKey| {
+        let mut r = ssh(k, &reg_act);
+        r.proof = Some(way_proof(owner(), &Way { key: public(50), kind: DEVICE }, 50));
+        r
+    };
+    refused(w.batch(vec![ssh(&other, &claim), reg(&other)], json!({})), "bad signature");
+    w.batch(
+        vec![ssh(&admin, &claim), reg(&admin)],
+        json!({ "email": "david@example.org" }),
+    )
+    .unwrap();
+    // only while no owner exists: a second claim is refused by the rules
+    refused(
+        w.batch(vec![ssh(&admin, &names_act(OWNER, 2, Action::Claim(name("dave"))))], json!({})),
+        "Taken",
+    );
+    // the admin key invites
+    w.one(ssh(&admin, &names_act(OWNER, 2, Action::Invite(public(1)))))
+        .unwrap();
+    let admins = vec![admin.public_key().to_openssh().unwrap()];
+    let st = check_log(owner(), &admins, &w.records()).unwrap();
+    assert_eq!(st.names.accounts.len(), 1);
+    assert!(check_log(owner(), &[], &w.records()).is_err(), "clients check the admin keys");
+}
+
+#[test]
+fn the_mailbox_is_write_once_and_forgets() {
+    let mut w = World::new();
+    let id = "0123456789abcdef0123456789abcdef";
+    let path = format!("/v1/mailbox/{id}");
+    assert_eq!(w.call("PUT", &path, None, b"request").status, 200);
+    assert_eq!(w.call("PUT", &path, None, b"other").status, 409);
+    let r = w.call("GET", &path, None, b"");
+    assert_eq!(B64.decode(r.body).unwrap(), b"request");
+    assert_eq!(w.call("GET", "/v1/mailbox/XYZ", None, b"").status, 400);
+    assert_eq!(w.call("PUT", &path, None, &vec![0; 20000]).status, 413);
+    let gone = format!("/v1/mailbox/{}", "e".repeat(32));
+    assert_eq!(w.call("PUT", &gone, None, b"answer").status, 200);
+    assert_eq!(w.call("DELETE", &gone, None, b"").status, 200);
+    assert_eq!(w.call("GET", &gone, None, b"").status, 404);
+    w.now += MAILBOX_SECS;
+    assert_eq!(w.call("GET", &path, None, b"").status, 404);
+    let other = "f".repeat(32);
+    assert_eq!(w.call("PUT", &format!("/v1/mailbox/{other}"), None, b"x").status, 200);
+    assert!(!w.store.0.contains_key(&format!("j:{id}")), "expired ones are dropped");
+}
+
+#[test]
+fn passwords_go_through_opaque_and_lock_after_a_few_guesses() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let pw = b"correct horse battery staple";
+    let start = password::client_register_start(&mut OsRng, pw).unwrap();
+    let ans = w
+        .post(
+            "/v1/password/register",
+            json!({ "account": hex::encode(owner()), "request": B64.encode(&start.message) }),
+        )
+        .unwrap();
+    let (upload, export) = password::client_register_finish(
+        &mut OsRng,
+        &start.state,
+        pw,
+        &B64.decode(ans["response"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    // the password's way key comes from the export key; key 70 stands in for it
+    let _ = export;
+    let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
+    add.proof = Some(way_proof(owner(), &Way { key: public(70), kind: PASSWORD }, 70));
+    w.batch(vec![add], json!({ "password": B64.encode(&upload) })).unwrap();
+    assert!(w.store.0.keys().any(|k| k.starts_with("p:")));
+
+    let login = |w: &mut World, pw: &[u8]| -> Result<[u8; 64], (u16, String)> {
+        let start = password::client_login_start(&mut OsRng, pw).unwrap();
+        let a = w.post(
+            "/v1/password/login",
+            json!({ "name": "david", "request": B64.encode(&start.message) }),
+        )?;
+        let resp = B64.decode(a["response"].as_str().unwrap()).unwrap();
+        match password::client_login_finish(&mut OsRng, &start.state, pw, &resp) {
+            Ok((fin, export)) => {
+                w.post(
+                    "/v1/password/finish",
+                    json!({ "id": a["id"], "finalization": B64.encode(&fin) }),
+                )?;
+                Ok(export)
+            }
+            Err(e) => Err((403, e)),
+        }
+    };
+    assert_eq!(login(&mut w, pw).unwrap(), export, "the same export key every time");
+    for _ in 0..FREE_GUESSES {
+        assert_eq!(login(&mut w, b"wrong password guess").unwrap_err().0, 403);
+    }
+    let locked = login(&mut w, pw).unwrap_err();
+    assert_eq!(locked.0, 429, "{}", locked.1);
+    // the lock survives a restart
+    let mut again = w.restarted();
+    let start = password::client_login_start(&mut OsRng, pw).unwrap();
+    let r = again.handle(
+        "POST",
+        "/v1/password/login",
+        None,
+        None,
+        json!({ "name": "david", "request": B64.encode(&start.message) }).to_string().as_bytes(),
+        w.now,
+        &mut OsRng,
+    );
+    assert_eq!(r.status, 429);
+    w.now += 3600;
+    assert!(login(&mut w, pw).is_ok());
+    // removing the password way removes the file
+    w.one(remove_way(OWNER, 50, 3, 70)).unwrap();
+    assert!(!w.store.0.keys().any(|k| k.starts_with("p:")));
+}
+
+#[test]
+fn the_outbox_is_for_the_mail_side_only() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.batch(vec![], json!({})).unwrap_err();
+    w.batch(
+        vec![signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)],
+        json!({ "email": "ann@example.org", "code": "C" }),
+    )
+    .unwrap();
+    assert_eq!(w.call("GET", "/v1/outbox", None, b"").status, 403);
+    assert_eq!(w.call("GET", "/v1/outbox", Some("Bearer nope"), b"").status, 403);
+    let token = format!("Bearer {}", "t".repeat(40));
+    let r = w.call("GET", "/v1/outbox", Some(&token), b"");
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["events"][0]["to"], "ann@example.org");
+    let r = w.call("POST", "/v1/outbox/ack", Some(&token), br#"{"upto":0}"#);
+    assert_eq!(r.status, 200);
+    assert!(w.s.outbox().is_empty());
+    assert!(!w.store.0.keys().any(|k| k.starts_with("o:")));
+    // a way added to an account with no address sends nothing
+    w.one(add_way(OWNER, 50, 2, 51, SECURITY_KEY)).unwrap();
+    assert!(w.s.outbox().is_empty());
+    assert!(w.store.0.contains_key(&record_key(0)));
+}
+
+// the request the free plan's 10 ms has to cover: signature checks, the core
+// checks against a log of hundreds of accounts, one hash
 #[test]
 fn a_request_is_cheap() {
-    let owner = public(OWNER);
-    let mut s = Service::new(owner);
+    let mut w = World::new();
+    owner_in(&mut w);
     let keys: Vec<SigningKey> = (0..300u32)
         .map(|i| {
             let mut b = [7u8; 32];
@@ -175,97 +580,71 @@ fn a_request_is_cheap() {
             SigningKey::from_bytes(&b)
         })
         .collect();
-    let mut oseq = 0;
     for (i, k) in keys.iter().enumerate() {
-        oseq += 1;
-        submit(
-            &mut s,
-            OWNER,
-            oseq,
-            Action::Invite(k.verifying_key().to_bytes()),
-        )
-        .unwrap();
-        let e = Entry {
-            signer: k.verifying_key().to_bytes(),
+        let pk = k.verifying_key().to_bytes();
+        w.one(signed(&names_act(OWNER, i as u64 + 2, Action::Invite(pk)), 50))
+            .unwrap();
+        let act = Act::Names(Entry {
+            signer: pk,
             seq: 1,
             action: Action::Claim(name(&format!("user-{i}"))),
             at: 0,
-        };
-        let sig = k.sign(&signed_bytes(&owner, &e)).to_bytes();
-        s.submit(
-            Kind::Claim,
-            &serde_json::to_vec(&request(&e, &sig)).unwrap(),
-            0,
-        )
-        .unwrap();
+        });
+        let sig = k.sign(&signed_bytes(&owner(), &act, &pk)).to_bytes();
+        w.one(request(&act, &pk, &Sig::Ed(sig))).unwrap();
     }
+    // a heartbeat too soon: every check runs, nothing is taken
     let k = &keys[0];
-    let e = Entry {
-        signer: k.verifying_key().to_bytes(),
+    let pk = k.verifying_key().to_bytes();
+    let act = Act::Names(Entry {
+        signer: pk,
         seq: 2,
-        action: Action::Rename(name("user-new")),
+        action: Action::Heartbeat,
         at: 0,
-    };
-    let sig = k.sign(&signed_bytes(&owner, &e)).to_bytes();
-    let b = serde_json::to_vec(&request(&e, &sig)).unwrap();
+    });
+    let sig = k.sign(&signed_bytes(&owner(), &act, &pk)).to_bytes();
+    let b = serde_json::to_vec(&request(&act, &pk, &Sig::Ed(sig))).unwrap();
     let t = std::time::Instant::now();
     for _ in 0..20 {
-        s.prepare(Kind::Rename, &b, 0).unwrap();
+        let r = w.call("POST", "/v1/heartbeat", None, &b);
+        assert_eq!(r.status, 409);
     }
     let each = t.elapsed() / 20;
-    // native, debug-ish build: generous next to wasm's cost, still well under 10 ms
     assert!(each.as_millis() < 5, "{each:?}");
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    // whatever order the Worker takes signed requests in, and whatever it
-    // drops or repeats, the log it can show holds each name once and every
-    // change is signed by its account's key
+    // Whatever order the Worker takes signed requests in, and whatever it
+    // drops or repeats, the log it can show holds each name once and passes
+    // every client's check.
     #[test]
-    fn any_delivery_order(order in prop::collection::vec(0usize..8, 1..30)) {
-        let owner = public(OWNER);
+    fn any_delivery_order(order in prop::collection::vec(0usize..10, 1..30)) {
         let made = [
-            body(&owner, OWNER, 1, Action::Claim(name("david"))),
-            body(&owner, OWNER, 2, Action::Invite(public(1))),
-            body(&owner, OWNER, 3, Action::Invite(public(2))),
-            body(&owner, 1, 1, Action::Claim(name("ann"))),
-            body(&owner, 2, 1, Action::Claim(name("ann"))),
-            body(&owner, 2, 2, Action::Claim(name("bob"))),
-            body(&owner, 1, 2, Action::Rename(name("bob"))),
-            body(&owner, 2, 3, Action::Rename(name("ann"))),
+            signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER),
+            signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER),
+            signed(&names_act(OWNER, 3, Action::Invite(public(2))), OWNER),
+            signed(&names_act(1, 1, Action::Claim(name("ann"))), 1),
+            signed(&names_act(2, 1, Action::Claim(name("ann"))), 2),
+            signed(&names_act(2, 2, Action::Claim(name("bob"))), 2),
+            signed(&names_act(1, 2, Action::Rename(name("bob"))), 1),
+            register(1, 1, 60, 61),
+            add_way(1, 61, 2, 62, DEVICE),
+            signed(&names_act(1, 3, Action::Rename(name("cat"))), 1),
         ];
-        let mut s = Service::new(owner);
+        let mut w = World::new();
         for i in order {
-            let _ = s.submit(made[i].0, &made[i].1, 0);
+            let _ = w.one(made[i].clone());
         }
-        let records = s.page(0, 500).entries.to_vec();
-        let names = check_log(owner, &records).unwrap();
+        let st = check_log(owner(), &[], &w.records()).unwrap();
         let mut held: Vec<Vec<u8>> = vec![];
-        for a in &names.accounts {
+        for a in &st.names.accounts {
             for n in std::iter::once(&a.name).chain(a.old.iter()) {
                 prop_assert!(!held.contains(&n.bytes().to_vec()));
                 held.push(n.bytes().to_vec());
             }
         }
-        prop_assert!(names.accounts.len() <= 3);
+        prop_assert!(st.names.accounts.len() <= 3);
     }
-}
-
-#[test]
-fn heartbeats() {
-    let owner = public(OWNER);
-    let mut s = Service::new(owner);
-    let (k, b) = body(&owner, OWNER, 1, Action::Claim(name("david")));
-    s.submit(k, &b, 1000).unwrap();
-    let (k, b) = body(&owner, OWNER, 2, Action::Heartbeat);
-    assert_eq!(
-        s.submit(k, &b, 2000),
-        Err(Failure::Refused(Refused::TooSoon))
-    );
-    s.submit(k, &b, 1000 + 86400).unwrap();
-    assert_eq!(s.names().accounts[0].seen, 1000 + 86400);
-    let records = s.page(0, 10).entries.to_vec();
-    assert!(check_log(owner, &records).is_ok());
 }

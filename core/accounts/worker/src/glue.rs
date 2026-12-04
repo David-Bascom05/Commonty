@@ -1,9 +1,11 @@
-// Cloudflare bindings: NAMES (the Durable Object), FLEET_OWNER (the fleet
-// owner's Ed25519 public key, hex). Every request goes to the one object
-// named "names"; it serves the log and takes signed requests.
+// Cloudflare bindings (wrangler.toml): USERS (the Durable Object),
+// FLEET_OWNER (the fleet owner's account key, hex: their storage owner key),
+// ADMIN_KEYS (fleet.json's adminKeys, one per line), OUTBOX_TOKEN (a secret
+// the mail side shows to read the outbox), MAIL_HOOK (optional: the mail
+// Worker, as a service binding, handed each new email at once). Every request
+// goes to the one object named "users".
 
-use crate::service::{route, Route, Service};
-use crate::wire::Kind;
+use crate::service::{Event, Service, Writes};
 use std::cell::RefCell;
 use worker::*;
 
@@ -15,45 +17,52 @@ fn owner(env: &Env) -> Result<[u8; 32]> {
     Ok(k)
 }
 
-fn record_key(index: u64) -> String {
-    // fixed width, so the storage's key order is the log's order
-    format!("e:{index:020}")
+fn admins(env: &Env) -> Vec<String> {
+    env.var("ADMIN_KEYS")
+        .map(|v| v.to_string())
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    env.durable_object("NAMES")?
-        .get_by_name("names")?
+    env.durable_object("USERS")?
+        .get_by_name("users")?
         .fetch_with_request(req)
         .await
 }
 
 #[durable_object]
-pub struct Names {
+pub struct Users {
     state: State,
     env: Env,
     service: RefCell<Option<Service>>,
 }
 
-impl Names {
+impl Users {
     async fn load(&self) -> Result<()> {
         if self.service.borrow().is_some() {
             return Ok(());
         }
-        let owner = owner(&self.env)?;
-        let map = self
-            .state
-            .storage()
-            .list_with_options(ListOptions::new().prefix("e:"))
-            .await?;
-        let mut records = Vec::new();
-        for v in map.values() {
-            let text = v?
+        let map = self.state.storage().list().await?;
+        let mut stored = Vec::new();
+        for key in map.keys() {
+            let key = key?
                 .as_string()
-                .ok_or_else(|| Error::RustError("record is not text".into()))?;
-            records.push(serde_json::from_str(&text).map_err(|e| Error::RustError(e.to_string()))?);
+                .ok_or_else(|| Error::RustError("a key is not text".into()))?;
+            let value = map
+                .get(&key.clone().into())
+                .as_string()
+                .ok_or_else(|| Error::RustError("a value is not text".into()))?;
+            stored.push((key, value));
         }
-        let s = Service::restore(owner, records).map_err(|f| Error::RustError(f.message()))?;
+        let mut s = Service::restore(owner(&self.env)?, admins(&self.env), stored)
+            .map_err(|f| Error::RustError(f.message()))?;
+        s.set_outbox_token(self.env.secret("OUTBOX_TOKEN").ok().map(|t| t.to_string()));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
             *slot = Some(s);
@@ -61,41 +70,53 @@ impl Names {
         Ok(())
     }
 
-    async fn submit(&self, kind: Kind, body: Vec<u8>) -> Result<Response> {
-        let prepared = {
-            let slot = self.service.borrow();
-            let s = slot
-                .as_ref()
-                .ok_or_else(|| Error::RustError("not loaded".into()))?;
-            s.prepare(kind, &body, Date::now().as_millis() / 1000)
+    async fn store(&self, w: Writes) -> Result<()> {
+        if !w.put.is_empty() {
+            self.state.storage().put_multiple(w.put).await?;
+        }
+        if !w.delete.is_empty() {
+            self.state.storage().delete_multiple(w.delete).await?;
+        }
+        Ok(())
+    }
+
+    // each new email straight to the mail Worker when it is bound; what it
+    // takes leaves the outbox, the rest waits there for it to read
+    async fn hand_over(&self, events: Vec<Event>) {
+        let Ok(mail) = self.env.service("MAIL_HOOK") else {
+            return;
         };
-        let p = match prepared {
-            Ok(p) => p,
-            Err(f) => return Response::error(f.message(), f.status()),
-        };
-        let text = serde_json::to_string(&p.record).map_err(|e| Error::RustError(e.to_string()))?;
-        // stored before it is taken in: a failed write leaves the state as it was
-        self.state
-            .storage()
-            .put(&record_key(p.record.index), text)
-            .await?;
-        let record = p.record.clone();
-        let committed = self
-            .service
-            .borrow_mut()
-            .as_mut()
-            .ok_or_else(|| Error::RustError("not loaded".into()))?
-            .commit(p);
-        match committed {
-            Ok(()) => Response::from_json(&record),
-            Err(f) => Response::error(f.message(), f.status()),
+        for e in events {
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post);
+            let headers = Headers::new();
+            let _ = headers.set("content-type", "application/json");
+            init.with_headers(headers);
+            init.with_body(Some(serde_json::to_string(&e).unwrap_or_default().into()));
+            let Ok(req) = Request::new_with_init("https://mail/hook/users", &init) else {
+                continue;
+            };
+            match mail.fetch_request(req).await {
+                Ok(r) if r.status_code() == 200 => {
+                    let w = self
+                        .service
+                        .borrow_mut()
+                        .as_mut()
+                        .map(|s| s.ack(e.n))
+                        .unwrap_or_default();
+                    if self.store(w).await.is_err() {
+                        *self.service.borrow_mut() = None;
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }
 
-impl DurableObject for Names {
+impl DurableObject for Users {
     fn new(state: State, env: Env) -> Self {
-        Names {
+        Users {
             state,
             env,
             service: RefCell::new(None),
@@ -103,28 +124,37 @@ impl DurableObject for Names {
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
-        let url = req.url()?;
-        let r = route(req.method().as_ref(), url.path(), url.query());
-        if matches!(r, Route::NotFound) {
-            return Response::error("not found", 404);
-        }
-        if matches!(r, Route::Method) {
-            return Response::error("method not allowed", 405);
-        }
         self.load().await?;
-        match r {
-            Route::Submit(kind) => {
-                let body = req.bytes().await?;
-                self.submit(kind, body).await
-            }
-            Route::Log { from, limit } => {
-                let slot = self.service.borrow();
-                let s = slot
-                    .as_ref()
-                    .ok_or_else(|| Error::RustError("not loaded".into()))?;
-                Response::from_json(&s.page(from, limit))
-            }
-            _ => Response::error("not found", 404),
+        let url = req.url()?;
+        let method = req.method().to_string();
+        let auth = req.headers().get("authorization")?;
+        let body = if method == "POST" || method == "PUT" {
+            req.bytes().await?
+        } else {
+            Vec::new()
+        };
+        let now = Date::now().as_millis() / 1000;
+        let mut rng = rand_core::OsRng;
+        let reply = {
+            let mut slot = self.service.borrow_mut();
+            let s = slot
+                .as_mut()
+                .ok_or_else(|| Error::RustError("not loaded".into()))?;
+            s.handle(&method, url.path(), url.query(), auth.as_deref(), &body, now, &mut rng)
+        };
+        // stored before the answer goes out; if storing fails, memory is
+        // dropped and read again from storage
+        if let Err(e) = self.store(reply.writes).await {
+            *self.service.borrow_mut() = None;
+            return Err(e);
         }
+        if !reply.events.is_empty() {
+            self.hand_over(reply.events).await;
+        }
+        let headers = Headers::new();
+        headers.set("content-type", "application/json")?;
+        Ok(Response::ok(reply.body)?
+            .with_status(reply.status)
+            .with_headers(headers))
     }
 }
