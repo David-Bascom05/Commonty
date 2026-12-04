@@ -277,8 +277,10 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
         Kind::Claim | Kind::Rename => {
             none(&s.key)?;
             let raw = s.name.as_deref().ok_or(Malformed::Name)?;
-            // the one place a name enters: checked before anything else sees it
-            let n = Name::new(raw.as_bytes()).ok_or(Malformed::Name)?;
+            // the one place a name enters: checked before anything else sees it.
+            // Read back from the log it need only stand; a new one is held to
+            // today's rule by log::admit
+            let n = Name::stored(raw.as_bytes()).ok_or(Malformed::Name)?;
             let action = if kind == Kind::Claim {
                 Action::Claim(n)
             } else {

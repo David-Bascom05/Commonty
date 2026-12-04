@@ -211,7 +211,7 @@ impl Users {
     // Hold a name for 30 minutes with the invite's key; when it ends
     pub fn hold(&self, invite: &dyn Speaker, name: &str) -> Result<u64, String> {
         let n = Name::new(name.as_bytes()).ok_or(
-            "a username is 2 to 39 lowercase letters, numbers and single hyphens, not a reserved word",
+            "a username is 2 to 39 lowercase letters, numbers and single hyphens, not a reserved word, and holds no word like commonty, admin, support, security or official",
         )?;
         let sig = invite.sign(&hold_bytes(&self.owner, &invite.public(), n.bytes()));
         let v = self.call(

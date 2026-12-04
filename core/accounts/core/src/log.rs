@@ -10,7 +10,7 @@
 // are refused, never freed: a freed name could be taken to impersonate), and a
 // member has at most 5 invite requests open.
 
-use crate::username::{same, valid, Name};
+use crate::username::{same, standing, valid, Name};
 
 pub type Key = [u8; 32];
 
@@ -270,7 +270,7 @@ fn may_join(s: &Names, k: &Key) -> bool {
 }
 
 fn check_claim(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
-    if !valid(n.bytes()) {
+    if !standing(n.bytes()) {
         return Err(Refused::BadName);
     }
     if !matches!(account_of(&s.accounts, signer), None) {
@@ -304,7 +304,7 @@ fn rename_allowed(a: &Account, at: u64) -> Result<(), Refused> {
 }
 
 fn check_rename(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refused> {
-    if !valid(n.bytes()) {
+    if !standing(n.bytes()) {
         return Err(Refused::BadName);
     }
     let a = match account_of(&s.accounts, signer) {
@@ -440,6 +440,31 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         Action::DeclineRequest(k) => check_decline(s, &e.signer, k),
         Action::Heartbeat => check_heartbeat(s, &e.signer, e.at),
     }
+}
+
+// A new entry's names meet today's rule (`valid`); replay asks only that a name
+// still stands under the rule it was claimed by
+pub fn fresh(e: &Entry) -> Result<(), Refused> {
+    match &e.action {
+        Action::Claim(n) => {
+            if !valid(n.bytes()) {
+                return Err(Refused::BadName);
+            }
+        }
+        Action::Rename(n) => {
+            if !valid(n.bytes()) {
+                return Err(Refused::BadName);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+// whether a new entry may be added to the log
+pub fn admit(s: &Names, e: &Entry) -> Result<(), Refused> {
+    fresh(e)?;
+    check(s, e)
 }
 
 fn set_seq(counters: &mut Vec<Counter>, k: &Key, seq: u64) {

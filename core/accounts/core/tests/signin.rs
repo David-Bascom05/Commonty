@@ -414,6 +414,10 @@ proptest! {
             let _ = apply(&mut w, &s, &step(OWNER, by, seq, change));
         }
         let ways = w.accounts[0].ways.clone();
+        // the steps may have revoked every way: then there is none left to revoke
+        if ways.is_empty() {
+            return Ok(());
+        }
         let target = ways[pick % ways.len()].key;
         let by = if by_root { OWNER } else {
             match ways.iter().find(|x| x.key != target) { Some(x) => x.key, None => OWNER }

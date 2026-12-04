@@ -1,7 +1,11 @@
 // The username rule (docs/design/accounts.md, What an account has): lowercase
 // letters, digits and hyphens, 2 to 39 bytes, no hyphen first, last or twice in
-// a row (as GitHub), and not a reserved word. Names are bytes: the check never
-// decodes text, so a name that passes is plain ASCII.
+// a row (as GitHub), not a reserved word and holding no stem. Names are bytes:
+// the check never decodes text, so a name that passes is plain ASCII.
+//
+// Two rules: `valid` for a new claim, rename or hold, and the older, looser
+// `standing` for a name already in the log, so a word reserved later never
+// stops a log from replaying.
 
 pub const MIN_LEN: usize = 2;
 pub const MAX_LEN: usize = 39;
@@ -65,6 +69,8 @@ fn www(s: &[u8]) -> bool {
 }
 
 pub const RESERVED_COUNT: usize = 96;
+// the words reserved when the first names were claimed: 0 to 75
+pub const RESERVED_BEFORE: usize = 76;
 
 pub fn reserved_is(s: &[u8], i: usize) -> bool {
     match i {
@@ -168,9 +174,10 @@ pub fn reserved_is(s: &[u8], i: usize) -> bool {
     }
 }
 
-pub fn reserved(s: &[u8]) -> bool {
+// one of the first n reserved words
+pub fn reserved_below(s: &[u8], n: usize) -> bool {
     let mut i = 0;
-    while i < RESERVED_COUNT {
+    while i < n {
         if reserved_is(s, i) {
             return true;
         }
@@ -179,24 +186,46 @@ pub fn reserved(s: &[u8]) -> bool {
     false
 }
 
-// Stems: a name holding one of these anywhere is refused, after reading 0 as o
-// and 1 as l, so c0mmonty and admin1 are caught. Innocent names that hold one
-// (badminton, supportive) are refused too, by choice.
-pub fn fold(b: u8) -> u8 {
-    if b == 48 {
-        111
-    } else if b == 49 {
-        108
-    } else {
-        b
-    }
+pub fn reserved(s: &[u8]) -> bool {
+    reserved_below(s, RESERVED_COUNT)
 }
 
-// w sits in s at byte `at`, read through fold
+// Stems: a name holding one of these anywhere is refused, a digit standing for
+// the letter it looks like (0 o, 1 i or l, 3 e, 4 a, 5 s, 7 t), so c0mmonty,
+// adm1n and 5upport are caught. Innocent names that hold one (badminton,
+// supportive) are refused too, by choice.
+
+// name byte b may stand for stem byte c
+pub fn looks(b: u8, c: u8) -> bool {
+    if b == c {
+        return true;
+    }
+    if b == 48 {
+        return c == 111;
+    }
+    if b == 49 {
+        return c == 105 || c == 108;
+    }
+    if b == 51 {
+        return c == 101;
+    }
+    if b == 52 {
+        return c == 97;
+    }
+    if b == 53 {
+        return c == 115;
+    }
+    if b == 55 {
+        return c == 116;
+    }
+    false
+}
+
+// w sits in s at byte `at`, read through looks
 fn stem_at(s: &[u8], at: usize, w: &[u8]) -> bool {
     let mut j = 0;
     while j < w.len() {
-        if fold(s[at + j]) != w[j] {
+        if !looks(s[at + j], w[j]) {
             return false;
         }
         j += 1;
@@ -242,12 +271,19 @@ pub fn has_stem(s: &[u8]) -> bool {
     false
 }
 
+// the rule for a new name
 pub fn valid(s: &[u8]) -> bool {
     well_formed(s) && !reserved(s) && !has_stem(s)
 }
 
-// A checked name: the only way to make one is `Name::new`, so a `Name` held
-// anywhere passed `valid`.
+// the rule a name in the log keeps: the rule it was claimed under
+pub fn standing(s: &[u8]) -> bool {
+    well_formed(s) && !reserved_below(s, RESERVED_BEFORE)
+}
+
+// A checked name: made by `Name::new` (a new name, `valid`) or `Name::stored`
+// (read back from the log or the holds, `standing`), so a `Name` held anywhere
+// passed `standing`.
 #[derive(Clone, Debug)]
 pub struct Name {
     bytes: Vec<u8>,
@@ -266,6 +302,16 @@ fn copy_bytes(s: &[u8]) -> Vec<u8> {
 impl Name {
     pub fn new(s: &[u8]) -> Option<Name> {
         if valid(s) {
+            Some(Name {
+                bytes: copy_bytes(s),
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn stored(s: &[u8]) -> Option<Name> {
+        if standing(s) {
             Some(Name {
                 bytes: copy_bytes(s),
             })
@@ -414,13 +460,26 @@ mod tests {
             "supp0rt",
             "badminton",
             "supportive",
+            "adm1n",
+            "secur1ty",
+            "5upport",
+            "c0mm0nty",
+            "0ff1c1al",
+            "4dmin",
+            "securi7y",
+            "s3curity",
         ] {
             assert!(well_formed(w.as_bytes()), "{w}");
             assert!(!valid(w.as_bytes()), "{w}");
         }
-        for w in ["david", "lingyun", "sam", "commont", "adm1n", "o1"] {
+        for w in ["david", "lingyun", "sam", "commont", "adm2n", "o1"] {
             assert!(valid(w.as_bytes()), "{w}");
         }
+        // a name the log already holds keeps standing under the older rule
+        for w in ["c0mmonty", "notices", "badminton", "david"] {
+            assert!(standing(w.as_bytes()) && Name::stored(w.as_bytes()).is_some(), "{w}");
+        }
+        assert!(Name::new(b"notices").is_none() && !standing(b"admin"));
         assert!(contains(b"xadmin", b"admin") && contains(b"adminx", b"admin"));
         assert!(!contains(b"adm", b"admin"));
         assert!(!stem_is(b"admin", STEM_COUNT));

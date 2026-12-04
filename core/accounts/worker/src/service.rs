@@ -414,7 +414,7 @@ impl Service {
                 for h in hs {
                     s.holds.push(Hold {
                         invite: hex32(&h.invite).map_err(|_| bad())?,
-                        name: Name::new(h.name.as_bytes()).ok_or_else(bad)?,
+                        name: Name::stored(h.name.as_bytes()).ok_or_else(bad)?,
                         until: h.until,
                     });
                 }
@@ -515,6 +515,10 @@ impl Service {
                 }
             }
             state.apply(&p.act, &p.by)?;
+            // a new name meets today's rule; the log replays with the rule its names were claimed under
+            if let Act::Names(e) = &p.act {
+                log::fresh(e).map_err(Failure::Refused)?;
+            }
             if let Act::Names(e) = &p.act {
                 if matches!(e.action, Action::Claim(_)) {
                     holds = hold::release(&holds, &e.signer, at);

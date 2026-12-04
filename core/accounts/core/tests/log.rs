@@ -1,5 +1,5 @@
 use commonty_accounts_core::log::{
-    apply, check, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
+    admit, apply, check, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
     Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
 };
 use commonty_accounts_core::username::{valid, Name};
@@ -46,6 +46,37 @@ fn view(s: &Names) -> Vec<(Key, Vec<Vec<u8>>, bool)> {
 
 fn whole(s: &Names) -> String {
     format!("{s:?}")
+}
+
+// today's rule binds new entries only: a log holding a name claimed before
+// the rule grew replays, and admit refuses the same claim made now
+#[test]
+fn older_names_still_replay() {
+    let old = |s: &str| Name::stored(s.as_bytes()).unwrap();
+    let (ann, bob) = (key(1), key(2));
+    let entries = [
+        entry(OWNER, 1, Action::Claim(name("david"))),
+        entry(OWNER, 2, Action::Invite(ann)),
+        entry(OWNER, 3, Action::Invite(bob)),
+        entry(ann, 1, Action::Claim(old("c0mmonty"))),
+        entry(bob, 1, Action::Claim(old("notices"))),
+        entry(bob, 2, Action::Rename(old("adm1n"))),
+    ];
+    let s = replay(OWNER, &entries).unwrap();
+    assert_eq!(view(&s).len(), 3);
+    assert_eq!(holder(&s.accounts, b"c0mmonty"), Some(1));
+    // admitted fresh, the same entries are refused for the name alone
+    let mut t = new_names(OWNER);
+    for e in &entries[..3] {
+        assert_eq!(admit(&t, e), Ok(()));
+        apply(&mut t, e).unwrap();
+    }
+    for e in &entries[3..5] {
+        assert_eq!(admit(&t, e), Err(Refused::BadName));
+        assert_eq!(check(&t, e), Ok(()));
+    }
+    // a word reserved from the start never stood
+    assert!(Name::stored(b"admin").is_none());
 }
 
 #[test]
