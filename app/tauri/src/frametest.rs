@@ -117,7 +117,7 @@ fn xdotool() -> std::process::Command {
 
 // the windows named Commonty and where they are, for the log
 fn windows() {
-    let out = xdotool().args(["search", "--name", "Commonty"]).output();
+    let out = xdotool().args(["search", "--onlyvisible", "--name", ""]).output();
     for id in out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default().lines() {
         let g = xdotool().args(["getwindowgeometry", id]).output();
         let name = xdotool().args(["getwindowname", id]).output();
@@ -220,7 +220,8 @@ pub fn run(app: tauri::AppHandle) {
             mark(&format!("raw {label} alone set"));
             let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
             let _ = w.eval(&set);
-            std::thread::sleep(Duration::from_millis(2500));
+            // long enough for slow loads (media, a refresh) to start
+            std::thread::sleep(Duration::from_secs(6));
         }
         for (name, doc) in [("raw", &raw), ("cleaned", &cleaned)] {
             let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());

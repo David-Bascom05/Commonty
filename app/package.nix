@@ -144,6 +144,8 @@ if runTests then
         export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
         export FRAME_TEST_XDOTOOL=${xdotool}/bin/xdotool
+        # GTK takes xdotool's pointer only as core events
+        export GDK_CORE_DEVICE_EVENTS=1
         timeout 300 xvfb-run -a -s "-screen 0 1280x800x24" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --frame-test > $out
