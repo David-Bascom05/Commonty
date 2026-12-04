@@ -15,8 +15,8 @@ box.succeed(f"echo '{nix['account']} {nix['space']}' > /var/lib/box/accounts")
 
 # a message from outside: a header block, then 3 MiB marked in plain text
 cloud.succeed(
-    "python3 -c \"import sys; h=b'From: Shop <shop@example.net>\\r\\nSubject: Your order\\r\\n\\r\\n'; "
-    "sys.stdout.buffer.write(h + b'VM-PLAINTEXT-MARKER ' + bytes((i * 7) % 256 for i in range(3 * 1024 * 1024)))\" > /tmp/msg.eml"
+    "node -e \"const b = Buffer.alloc(3 * 1024 * 1024, 0).map((_, i) => (i * 7) % 256); "
+    "process.stdout.write(Buffer.concat([Buffer.from('From: Shop <shop@example.net>\\r\\nSubject: Your order\\r\\n\\r\\nVM-PLAINTEXT-MARKER '), b]))\" > /tmp/msg.eml"
 )
 out = json.loads(cloud.succeed(
     "curl -sf -X POST --data-binary @/tmp/msg.eml -H 'x-to: Ann@commonty.org' -H 'x-from: shop@example.net' localhost:8790/test/email"

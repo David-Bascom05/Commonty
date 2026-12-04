@@ -27,7 +27,10 @@ in
     cloud = {
       virtualisation.memorySize = 1024;
       networking.firewall.allowedTCPPorts = [ 8790 ];
-      environment.systemPackages = [ pkgs.nodejs ];
+      environment.systemPackages = [
+        pkgs.nodejs
+        pkgs.curl
+      ];
       systemd.services.mail-worker = {
         wantedBy = [ "multi-user.target" ];
         environment = {
