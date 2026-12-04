@@ -87,9 +87,26 @@ pub fn start() {
     });
 }
 
+fn xdotool() -> std::process::Command {
+    std::process::Command::new(std::env::var_os("FRAME_TEST_XDOTOOL").unwrap_or_else(|| "xdotool".into()))
+}
+
+// the windows named Commonty and where they are, for the log
+fn windows() {
+    let out = xdotool().args(["search", "--name", "Commonty"]).output();
+    for id in out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default().lines() {
+        let g = xdotool().args(["getwindowgeometry", id]).output();
+        let name = xdotool().args(["getwindowname", id]).output();
+        eprintln!(
+            "frame test: window {id} {:?} {}",
+            name.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default(),
+            g.map(|o| String::from_utf8_lossy(&o.stdout).replace('\n', " ")).unwrap_or_default()
+        );
+    }
+}
+
 fn click(x: u32, y: u32) {
-    let xdotool = std::env::var_os("FRAME_TEST_XDOTOOL").unwrap_or_else(|| "xdotool".into());
-    let ok = std::process::Command::new(xdotool)
+    let ok = xdotool()
         .args(["search", "--sync", "--onlyvisible", "--name", "^Commonty$"])
         .args(["mousemove", "--window", "%1", &x.to_string(), &y.to_string(), "click", "1"])
         .status()
@@ -113,7 +130,7 @@ pub fn run(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         for s in listener.incoming().flatten() {
             let mut s = s;
-            let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+            let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
             let mut buf = [0u8; 512];
             let n = s.read(&mut buf).unwrap_or(0);
             let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("(nothing sent)").to_string();
@@ -135,29 +152,34 @@ pub fn run(app: tauri::AppHandle) {
         // left; what reaches the page is recorded beside it
         let _ = w.eval(
             "(() => { window.__ran = []; window.__loads = 0; window.__control = false; window.__start = location.href;\
-             window.addEventListener('message', (e) => window.__ran.push(String(e.data)));\
-             document.addEventListener('click', (e) => { if (e.clientX > 920) window.__control = true; });\
+             window.__clicks = []; window.__phases = [];\
              const f = document.getElementById('mail-html'); document.body.append(f); f.hidden = false;\
+             window.addEventListener('message', (e) => { if (e.source === f.contentWindow) window.__ran.push(String(e.data)); });\
+             document.addEventListener('mousedown', (e) => { window.__clicks.push([e.clientX, e.clientY]); if (e.clientX > 920) window.__control = true; }, true);\
              Object.assign(f.style, { position: 'fixed', left: '0', top: '0', width: '910px', height: '660px', zIndex: '99999', border: '0', margin: '0' });\
              f.addEventListener('load', () => { window.__loads += 1; }); })();",
         );
         // moving the frame loads it empty once: counted from here
         std::thread::sleep(Duration::from_secs(1));
         let _ = w.eval("window.__loads = 0;");
-        for doc in [&raw, &cleaned] {
+        windows();
+        for (name, doc) in [("raw", &raw), ("cleaned", &cleaned)] {
             let set = format!("document.getElementById('mail-html').srcdoc = {};", serde_json::to_string(doc).unwrap_or_default());
             let _ = w.eval(&set);
             std::thread::sleep(Duration::from_secs(3));
+            let _ = w.eval(&format!("window.__phases.push(['{name} loaded', window.__loads]);"));
             for y in [58, 162, 266, 370] {
                 click(100, y);
             }
             std::thread::sleep(Duration::from_secs(2));
+            let _ = w.eval(&format!("window.__phases.push(['{name} clicked', window.__loads]);"));
         }
         // the control: beside the frame, on the page itself
         click(940, 300);
         let _ = w.eval(
             "window.__TAURI__.core.invoke('set_setting', { name: 'frame-test', value: \
-             { ran: window.__ran, loads: window.__loads, control: window.__control, moved: location.href !== window.__start } })",
+             { ran: window.__ran, loads: window.__loads, control: window.__control, moved: location.href !== window.__start,\
+             clicks: window.__clicks, phases: window.__phases } })",
         );
     });
 }
@@ -189,6 +211,7 @@ pub fn verdict(name: &str, value: &serde_json::Value) -> bool {
         println!("frame test: no script ran, nothing remote was asked for, no link navigated ({value})");
         std::process::exit(0);
     }
+    eprintln!("frame test: the page reported {value}");
     for b in &bad {
         eprintln!("frame test: {b}");
     }
