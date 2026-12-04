@@ -404,3 +404,34 @@ Assumptions in the statements: inputs fit in memory (`Caps`: every list of the s
 `usize::MAX`; `replay` needs none, since a state grows by at most one per entry), and for
 `check`/`apply` that no two accounts hold one name, which `apply` itself keeps
 (`log.apply_inv`) and `replay` starts from. Not proved: the derived `Debug` impls (formatting).
+
+## What is proved about core/mail/core (SOURCE_REV in mail-lean/)
+
+`./extract-mail.sh` translates `core/mail/core` into `mail-lean/Mail/` (namespace `MailCore`);
+`mail-lean/MailProofs/` proves it, built as the `Mail` and `MailProofs` libraries. Every
+function translates with no patch; `FunsExternal.lean` holds the one `Debug` axiom no proved
+function reaches. `./check.sh` refuses an out-of-date `mail-lean` and audits the theorems below.
+The model is `proofs/model/Mail`: these show the Rust's steps are the model's steps.
+
+```
+module     function          property                                                   theorem
+hold       may_drop          a device took it in, or 2 boxes (1 when only 1 is named)   hold.may_drop_spec
+stream     take              opens only before the last, at the next index, at most 26  stream.take_spec
+           nonce             3 zeros, the index big-endian, the last flag; injective    stream.nonce_spec, stream.nonce_inj
+address    has_dot           true <-> 46 in the bytes                                   address.has_dot_spec
+           username_ok       true -> no dot                                             address.username_ok_no_dot
+           alias_ok          true -> a dot                                              address.alias_ok_dot
+directory  holder            none <-> free; some k -> the model's Holds                 directory.holder_spec
+           make_alias        Ok: was free, has a dot, appended on for the asker,         directory.make_alias_spec
+                             names untouched; refused: unchanged
+           switch_alias      names, and every alias's name and account, unchanged;      directory.switch_alias_spec
+                             refused: unchanged
+           take_names        Ok: every old name kept for its account, no dot, each       directory.take_names_spec
+                             once (the model's Step.names guards); refused: unchanged
+```
+
+Helpers proved on the way (specs): `same`, `same_key`, `name_at`, `alias_at`, the counting
+loops (no overflow), `names_shaped`, `names_once`, `names_kept`, `seen_before`. Not proved:
+`deliver`, `kind`, `lower`, `well_kept`, `pieces_for`, `fits` (property tests in
+`core/mail/core/tests/rules.rs`). `make_alias_spec` assumes the aliases vector is below
+`usize::MAX` long.

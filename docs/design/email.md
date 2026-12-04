@@ -1,7 +1,8 @@
 # Email
 
-Status: design, nothing built yet. Mail between members first; sending to
-outside addresses later.
+Status: receiving, the hold, aliases, mail between members and notices are
+built and tested, not deployed; the app's inbox is not built. Sending to
+outside addresses later. What is and is not yet is listed at the end.
 
 ## Addresses
 
@@ -12,7 +13,9 @@ outside addresses later.
   never can, so the two never meet; an alias is never reused, even once
   switched off.
 - Mail to an address no one holds, or to a switched-off alias, is refused with
-  an ordinary bounce.
+  an ordinary bounce. So is `name+tag@`: there is no plus addressing, aliases
+  do that job. Reserved names (`postmaster`, `abuse`) are held by nobody and
+  bounce too.
 
 ## Receiving
 
@@ -27,9 +30,24 @@ outside addresses later.
 - Messages up to 25 MB, Email Routing's limit. Measured on the free plan
   (2026-12-03): a Durable Object sealed 24 MB in each of 8 runs; it has the
   time for it, the Worker alone does not.
+- The key mail is sealed to is the mail key of the account's current key
+  generation (storage.md, Keys), published in the names table the users
+  Worker signs; newer generations open older mail. After a revoke, mail is
+  sealed to the old key until the table carries the new one, so the revoking
+  device publishes it at once.
+- The hold signs the summary with its own key, in the fleet's public files;
+  the app believes the sender checks and the From address only under that
+  signature. The checks themselves come only from the Cloudflare ARC set whose
+  seal and message signature verify for this very message, From and envelope
+  sender; anything else is shown as unverified, never as passed.
 - The member's boxes take the sealed message from the hold and keep it in the
   member's storage, where it counts against their limit; the hold then drops
-  it.
+  it, once two of the boxes the member named have it (one, if only one is
+  named) or one of their devices took it in. A box keeps it sealed in the
+  member's space until the app, unlocked, takes it in as a file of its own.
+  Until accounts' upload tokens, a box counts mail against a mail budget its
+  secrets give per member, and never fills past the fill limit; over either,
+  mail waits in the hold.
 - Mail is kept in Commonty only. Forwarding to an outside inbox may come later.
 
 ## Reading
@@ -47,7 +65,13 @@ outside addresses later.
 
 - No mail servers. The sender's app seals the message to the recipient's key
   and stores it in their inbox through the boxes. Nothing between them can read
-  it.
+  it. The sealed message goes by way of the recipient's hold (a sender's
+  device cannot write in another member's space on the boxes), which keeps it
+  as it came; their boxes take it as any other.
+- The sender's device signs the message, its summary, the address and the
+  recipient's key: the recipient's app shows it as from that member's
+  username only when a device the names table lists for them signed it for
+  this very recipient, else as unverified.
 
 ## Notices to members' own inboxes
 
@@ -95,13 +119,31 @@ no reverse DNS, residential blocklists). The options, for when it is decided:
 
 ## Built and not yet
 
-Built: nothing.
+Deploying and the interfaces: [../internal/mail.md](../internal/mail.md).
+
+Built (`workers/mail`, `core/mail`, `os/services/mail`):
+
+- Addresses and aliases: the rules in `core/mail/core`, the directory in the
+  mail Worker, with the limits; the names table the users Worker publishes.
+- Receiving: Email Routing to the Worker, streamed into the hold and sealed
+  in 1 MiB pieces as it arrives, the signed sealed summary, bounces, the size
+  limit, sender checks from Cloudflare's verified ARC set.
+- The hold: signed list, fetch and acknowledge by the member's devices and
+  the boxes they name; the box's fetcher keeping sealed mail in the member's
+  space within its budget.
+- Mail between members: sealed and signed by the sender's app
+  (`commonty-mail`), delivered through the hold.
+- Notices: invites and new devices, to addresses Cloudflare confirmed, asked
+  for by the users Worker.
+- The three proofs above, in the model (`proofs/model/Mail`), and the
+  directory's steps, the hold's drop rule and the pieces' order on the Rust
+  (`proofs/code/mail-lean`).
+- The opening, filters and index the app will use (`commonty-mail`).
 
 Not yet:
 
-- Addresses and aliases.
-- Receiving, sealing and storing mail.
-- Reading in the app.
-- Mail between members, and notices to members' own inboxes.
-- The proofs.
+- Deploying: the Worker, Email Routing, the fleet's `mailUrl`.
+- Reading in the app: the inbox, filters, the learning spam filter, search.
+  After sign-in, which also publishes the names table and sends the notices.
+- Counting mail against the member's whole storage limit (upload tokens).
 - Sending to outside addresses, organisation addresses, forwarding: later.
