@@ -7,7 +7,7 @@ use crate::keys::Keys;
 use crate::Error;
 use clap::{Parser, Subcommand};
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -59,6 +59,12 @@ enum Command {
     Get {
         path: String,
         out: Option<PathBuf>,
+        /// start this many bytes in
+        #[arg(long, default_value_t = 0)]
+        at: u64,
+        /// at most this many bytes
+        #[arg(long)]
+        len: Option<u64>,
     },
     Ls,
     Rm {
@@ -90,6 +96,12 @@ enum Command {
     /// only rebuilds it signed count as seen in this device's keep records
     Worker {
         key: String,
+    },
+    /// The owner's own home, named by one of its boxes: large files keep a
+    /// data piece there when it has room (no box: forget it)
+    OwnHome {
+        #[arg(name = "box")]
+        box_name: Option<String>,
     },
     /// Bytes per second repair may move (0: no limit)
     RepairRate {
@@ -358,8 +370,17 @@ pub fn run(
                 }
             }
         }
-        Command::Get { path, out: file } => {
+        Command::Get {
+            path,
+            out: file,
+            at,
+            len,
+        } => {
             let mut reader = c.reader(&path)?;
+            if at > 0 {
+                reader.seek(SeekFrom::Start(at))?;
+            }
+            let mut reader = reader.take(len.unwrap_or(u64::MAX));
             match file {
                 Some(f) if f != Path::new("-") => {
                     io::copy(&mut reader, &mut BufWriter::new(File::create(f)?))?;
@@ -530,6 +551,18 @@ pub fn run(
             w(
                 &mut out,
                 "rebuilds count when the Worker signed them".to_string(),
+            )?;
+        }
+        Command::OwnHome { box_name } => {
+            c.set_own_home(box_name.as_deref())?;
+            w(
+                &mut out,
+                match &box_name {
+                    Some(b) => {
+                        format!("large files keep a data piece in {b}'s home when it has room")
+                    }
+                    None => "no home of the owner's: pieces go by spread alone".to_string(),
+                },
             )?;
         }
         Command::RepairRate { bytes_per_second } => {

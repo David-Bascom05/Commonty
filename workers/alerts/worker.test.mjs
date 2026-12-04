@@ -231,13 +231,26 @@ test('a box waiting at boot to unlock is its own alert, mended when it runs', as
 // the release a box keeps, as os/base/alerts/report.sh says it
 const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, failed: null, ...more });
 
+// a release as the admin signs it, ordering `before` and then `box`
+function signedRelease(counter, order, { key = admin, urgent = false } = {}) {
+  const release = JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order, ...(urgent ? { urgent } : {}) });
+  return { release, releaseSig: key.sign(release, 'commonty-release') };
+}
+
+// a box's TPM-signed question about a signed release
+function question(name, key, signed, at = (later(1), now())) {
+  const text = JSON.stringify(signed);
+  const hex = createHash('sha256').update(text).digest('hex');
+  return { box: name, at, question: text, sig: key.sign(`commonty rollout v1\0${name}\0${at}\0${hex}`) };
+}
+
 async function fleet(...names) {
   const s = service();
   const keys = Object.fromEntries(names.map((n) => [n, boxKey()]));
   const boxes = Object.fromEntries(names.map((n) => [n, { key: keys[n].public, owner: 'admin' }]));
   assert.equal((await s.publish(boxes))[0], 200);
   const may = async (box, counter, before) => {
-    const [status, body] = await s.post('/api/rollout', { box, counter, before });
+    const [status, body] = await s.post('/api/rollout', question(box, keys[box], signedRelease(counter, [...before, box])));
     assert.equal(status, 200, body);
     return JSON.parse(body);
   };
@@ -303,19 +316,60 @@ test('a release rolled back on a box before stops the rollout', async () => {
   assert.ok(s.mail.some((m) => /rollout of 0.5 stopped at a/.test(m.subject)));
 });
 
-test('only boxes on the list ask, and only sensible questions', async () => {
-  const [s] = await fleet('a', 'b');
-  assert.equal((await s.post('/api/rollout', { box: 'z', counter: 1, before: [] }))[0], 403);
-  assert.equal((await s.post('/api/rollout', { box: 'a', counter: -1, before: [] }))[0], 400);
-  assert.equal((await s.post('/api/rollout', { box: 'a', counter: 1, before: ['Bad'] }))[0], 400);
-  assert.equal((await s.post('/api/rollout', { box: 'a', counter: 1, before: 'b' }))[0], 400);
-  // a box not watched any more is passed over
-  const [, body] = await s.post('/api/rollout', { box: 'b', counter: 1, before: ['gone'] });
-  assert.match(JSON.parse(body).why, /gone \(not watched\)/);
-  // a release entry that is not one is refused with the report
-  const key = boxKey();
-  await s.publish({ c: { key: key.public, owner: 'admin' } });
-  assert.equal((await s.report('c', key, [release('x')]))[0], 400);
+test('only a box asks, signed, about a release the admin signed, and nothing else changes anything', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  const signed = signedRelease(5, ['a', 'b']);
+  const refused = [
+    // unsigned, as before
+    { box: 'b', counter: 5, before: ['a'] },
+    // signed by another box's key
+    question('b', k.a, signed),
+    // a box not on the list
+    question('z', boxKey(), signed),
+    // a release no release key signed
+    question('b', k.b, signedRelease(5, ['a', 'b'], { key: stranger })),
+    // a release signed for something else
+    question('b', k.b, { ...signed, releaseSig: admin.sign(signed.release, 'commonty-alerts') }),
+    // the box's words changed after the release was signed: a later counter
+    question('b', k.b, { ...signed, release: signed.release.replace('"counter":5', '"counter":99') }),
+    // stale
+    question('b', k.b, signed, now() - 3600),
+  ];
+  for (const body of refused) {
+    const [status] = await s.post('/api/rollout', body);
+    assert.ok(status >= 400 && status < 500, `${status} for ${JSON.stringify(body).slice(0, 80)}`);
+  }
+  // a release that does not name the box orders nothing
+  assert.equal((await s.post('/api/rollout', question('b', k.b, signedRelease(5, ['a']))))[0], 400);
+  // none of that began a rollout or mailed anyone: a's silence since long
+  // before counts as offline before the rollout began only if it began now
+  assert.equal(s.mail.length, 0);
+  await s.report('a', k.a, [...well, release(4)]);
+  later(20 * 60);
+  const answer = await may('b', 5, ['a']);
+  assert.match(answer.why, /skipped, offline before it began: a/);
+  // the same signed question twice: the second is a replay
+  const once = question('b', k.b, signed);
+  assert.equal((await s.post('/api/rollout', once))[0], 200);
+  assert.equal((await s.post('/api/rollout', once))[0], 403);
+  // the order is the signed release's, not the box's: an urgent one waits for nobody
+  await s.report('a', k.a, [...well, release(5, { trial: 6 })]);
+  const urgent = await s.post('/api/rollout', question('b', k.b, signedRelease(6, ['a', 'b'], { urgent: true })));
+  assert.equal(JSON.parse(urgent[1]).go, true);
+});
+
+test('the newest rollout is never dropped, however many older ones are asked about', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(40, { trial: 50 })]);
+  later(16 * 60);
+  // a started 50 and fell silent: b waits
+  assert.match((await may('b', 50, ['a'])).why, /stopped at a/);
+  // releases long superseded are not kept, and are said to be
+  for (let n = 1; n <= 30; n += 1) {
+    const [status] = await s.post('/api/rollout', question('b', k.b, signedRelease(n, ['a', 'b'])));
+    assert.equal(status, n <= 34 ? 409 : 200);
+  }
+  assert.match((await may('b', 50, ['a'])).why, /stopped at a/);
 });
 
 test('a box that said it started and then fell silent stops the rollout, however long ago', async () => {

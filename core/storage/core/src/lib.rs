@@ -17,7 +17,9 @@
     clippy::implicit_saturating_sub,
     clippy::manual_range_contains,
     clippy::manual_unwrap_or_default,
-    clippy::question_mark
+    clippy::question_mark,
+    clippy::too_many_arguments,
+    clippy::single_match
 )]
 
 pub mod account;

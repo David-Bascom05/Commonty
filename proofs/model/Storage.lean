@@ -4,6 +4,7 @@ import Storage.Durability
 import Storage.PlacementRule
 import Storage.EffectiveRatio
 import Storage.PlacementDistinct
+import Storage.LocalPiece
 import Storage.Repair
 import Storage.RepairCleanup
 import Storage.Migration

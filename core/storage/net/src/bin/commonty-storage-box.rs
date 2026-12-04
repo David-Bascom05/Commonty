@@ -4,6 +4,7 @@ use commonty_storage::Error;
 use commonty_storage_net::config::{load_or_make_key, BoxConfig};
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::service::{describe, direct, relay, Repairer};
+use commonty_storage_net::status;
 use commonty_storage_net::wire::{hex, unhex32};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -34,6 +35,12 @@ enum Command {
     Serve,
     /// One repair round now
     Repair,
+    /// Storage alerts: missing pieces, files below their ratio, history's room
+    Status {
+        /// machine-readable, for the box report
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
@@ -79,7 +86,28 @@ fn run(cli: Cli) -> Result<(), Error> {
         Command::Repair => {
             let (store, key) = open(&cfg)?;
             let r = Repairer::new(&cfg, &key, store)?;
-            println!("{}", describe(&r.round()));
+            let report = r.round();
+            let _ = status::save_round(&cfg, commonty_storage_net::wire::now(), &report);
+            println!("{}", describe(&report));
+        }
+        Command::Status { json } => {
+            let store = Arc::new(DirStore::reading(&cfg.data)?) as Arc<dyn PieceStore>;
+            let s = status::now_status(&cfg, store, &cfg.owner_keys()?);
+            if json {
+                println!("{s}");
+            } else {
+                let alerts = s["alerts"].as_array().cloned().unwrap_or_default();
+                println!(
+                    "{} missing piece(s), {} file(s) below their ratio, history {} bytes ({:.0}%)",
+                    s["missing_pieces"],
+                    s["under_target_files"],
+                    s["history_bytes"],
+                    s["history_share"].as_f64().unwrap_or(0.0) * 100.0
+                );
+                for a in alerts {
+                    println!("ALERT: {}", a.as_str().unwrap_or(""));
+                }
+            }
         }
         Command::Serve => {
             let (store, key) = open(&cfg)?;
@@ -124,6 +152,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     tokio::spawn(relay(server.clone(), key.clone(), base));
                 }
                 let every = Duration::from_secs(cfg.repair_every.max(1));
+                let round_cfg = cfg.clone();
                 let s = server.clone();
                 tokio::spawn(async move {
                     loop {
@@ -136,6 +165,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                         .await;
                         if let Ok(report) = done {
                             eprintln!("repair: {}", describe(&report));
+                            let at = commonty_storage_net::wire::now();
+                            if let Err(e) = status::save_round(&round_cfg, at, &report) {
+                                eprintln!("repair: status not written: {e}");
+                            }
                         }
                     }
                 });

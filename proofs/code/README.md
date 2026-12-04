@@ -73,7 +73,7 @@ The namespace must not be a Lean keyword (`example` failed).
 - `./check.sh`: builds everything and audits that the headline theorems use
   only Lean's standard axioms (no `sorry`, no axiom from an untranslated body).
 
-## What is proved about core/storage/core (ede6d84)
+## What is proved about core/storage/core (core-lean/SOURCE_REV)
 
 Every theorem is about the Lean that Aeneas generated from the Rust (`core-lean/Core`,
 source commit in `core-lean/SOURCE_REV`), extracted with no patch and no hand-written std
@@ -117,6 +117,16 @@ history   thin                    proved  keeps pinned, in-window, and a newest 
           age, tier, bucket,
           newest_in_bucket        spec    exact values, total                               history.{age,tier,bucket,newest_in_bucket}_spec
           MONTH, DEFAULT_THIN     proved  30 days; Thin 30 days / 365 days, no overflow     history.MONTH_spec, history.DEFAULT_THIN_spec
+          default_policy          proved  DEFAULT_THIN exactly for 8 MiB or more that       history.default_policy_spec
+                                          changes often, else Forever
+          changes_often,
+          count_since             proved  >= 1 version a week over 13 weeks, exact (u128);  history.{changes_often,count_since}_spec
+                                          #versions at or after since
+          LARGE_FILE, WEEK,
+          RATE_WINDOW             spec    8 MiB, 7 days, 13 weeks                           history.*_spec
+inbox     seal_gen                proved  the account's generation exactly when the inbox  inbox.seal_gen_spec,
+                                          key's is it, else none; never another one        inbox.seal_gen_current
+          takes                   proved  true <-> item generation <= newest held           inbox.takes_spec
 index     compare_id              proved  three-way lexicographic order on (device, seq)    index.compare_id_spec
           compare_version         proved  three-way lexicographic order on all fields       index.compare_version_spec
           compare_parent          spec    order on Option id                                index.compare_parent_spec
@@ -178,6 +188,17 @@ place     choose                  proved  never reuses a disk (all distinct, non
           roomy_disks             proved  = #distinct up disks with room                    place.roomy_disks_spec
           find_place, crowding,
           less_crowded, has_room  spec                                                      place.*_spec
+          local_first             proved  the places choose gave, or changed only when the  place.local_first_spec
+                                          spread is no worse at any level (SpreadOf: what
+                                          spread_spec says; NoWorse: every count >=)
+          may_take_local          proved  exact: size known, <= 90% full, no fuller than    place.may_take_local_spec
+                                          the fleet (cross-multiplied in u128)
+          no_worse, copy_ids      proved  every field >=; a copy                            place.{no_worse,copy_ids}_spec
+          local_parity,
+          try_slots, try_places   spec    a spare index on a local place; a change kept     place.*_spec
+                                          only with its spread no worse
+          local_data, fits_local,
+          LOCAL_FILE              spec    returns; exact fits; 64 MiB                       place.*_spec
 ratio     effective_ratio         proved  = the model's effectiveSafe, every input:         ratio.effective_ratio_spec
                                           none <-> bad ratio or no disks
                                   proved  spare never drops as disks are added              ratio.effective_ratio_spare_mono

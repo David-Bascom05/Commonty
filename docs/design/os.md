@@ -174,6 +174,9 @@ returns to the previous one by itself.
   name.
 - A box starts only after the earlier ones have reported healthy for a while
   (half an hour), through the alerts Worker. If it cannot read that, it waits.
+  The box asks with its TPM key, as it reports, carrying the release as the
+  admin signed it: the Worker takes the release's number and order from that
+  signature, never from the box, and keeps nothing for a question it refuses.
   Healthy on a release means its report says it keeps that release or a newer
   one, nothing is on trial, it has booted what it keeps, and no check fails
   but the 80% space warning and storage.
@@ -321,6 +324,3 @@ Not yet:
   mailed. Boxes report only pieces that are missing.
 - Whether a machine powers on after a power cut cannot be read; it stays a
   check by hand.
-- The rollout question is not signed: anyone can ask whether a named box is
-  healthy on a release. The answer gives names and numbers only, and a box
-  only holds itself back by it.

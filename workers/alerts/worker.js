@@ -7,13 +7,16 @@
 // It also says when a box may start a release (Update order and reboots): once
 // every box before it in the release's order has been healthy on that release
 // for a while, or was already silent when the rollout began. A box that went
-// silent during it, or rolled it back, stops it, and that is mailed.
+// silent during it, or rolled it back, stops it, and that is mailed. The box
+// asks with its TPM key, carrying the release as the admin signed it: the
+// release's counter and order come from that signature, never from the box.
 //
 // Storage: one object per box (its key and owner, when it last reported, what is
 // wrong, which release it keeps), and one for the fleet (the admin's signed
 // list, when each release's rollout began).
 //
-// Bindings: BOX, FLEET (Durable Objects), MAIL (send_email), ADMIN_KEYS, FROM,
+// Bindings: BOX, FLEET (Durable Objects), MAIL (send_email), ADMIN_KEYS,
+// RELEASE_KEYS (what releases are signed with; ADMIN_KEYS if unset), FROM,
 // OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND and SETTLE, in seconds,
 // for tests.
 import { signedByAdmin, signedByBox } from '../unlock/worker.js';
@@ -30,6 +33,10 @@ const SETTLE = 30 * 60;
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const MOST_CHECKS = 32;
 const MOST_BEFORE = 64;
+// a release, as `ssh-keygen -Y sign` signed it (core/cli/src/shared/release.rs)
+const RELEASE_PURPOSE = 'commonty-release';
+// start times kept: older releases' are dropped, never the newest's
+const KEEP_ROLLOUTS = 16;
 // checks that do not hold a rollout up: a warning, and the owner's storage,
 // which a box restarting for a release disturbs by itself
 const NOT_HEALTH = new Set(['space-80', 'storage']);
@@ -87,6 +94,7 @@ export class Box {
     if (path === '/report') return this.report(body);
     if (path === '/expect') return this.expect(body);
     if (path === '/rollout') return text(200, JSON.stringify(await this.view()));
+    if (path === '/question') return this.question(body);
     if (path === '/forget') {
       await this.storage.deleteAlarm();
       await this.storage.deleteAll();
@@ -175,6 +183,39 @@ export class Box {
     const was = await this.storage.get('healthy');
     if (!healthy) await this.storage.delete('healthy');
     else if (was?.counter !== release.kept) await this.storage.put('healthy', { counter: release.kept, since: now() });
+  }
+
+  // May this box start a release? Asked as a report is: signed with its TPM
+  // key, fresh, and each question newer than the last. The release comes as the
+  // admin signed it, and only what it says is used
+  async question({ at, sig, question }) {
+    const box = await this.storage.get('box');
+    if (!box || typeof question !== 'string') return text(403, 'not a box I know');
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(question)));
+    const hex = [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (!(await signedByBox(box.key, `commonty rollout v1\0${box.name}\0${at}\0${hex}`, sig))) {
+      return text(403, 'not signed by that box');
+    }
+    if (!fresh(at) || at <= ((await this.storage.get('asked')) ?? 0)) return text(403, 'stale');
+    let release;
+    try {
+      const { release: words, releaseSig } = JSON.parse(question);
+      const keys = this.env.RELEASE_KEYS ?? this.env.ADMIN_KEYS ?? '';
+      if (typeof words !== 'string' || !(await signedByAdmin(keys, words, String(releaseSig), RELEASE_PURPOSE))) {
+        return text(403, 'not a signed release');
+      }
+      release = JSON.parse(words);
+    } catch {
+      return text(400, 'not a question about a rollout');
+    }
+    const order = Array.isArray(release.order) ? release.order : [];
+    const place = order.indexOf(box.name);
+    if (!Number.isSafeInteger(release.counter) || release.counter < 0 || place < 0) {
+      return text(400, 'that release does not order this box');
+    }
+    await this.storage.put('asked', at);
+    const before = release.urgent ? [] : order.slice(0, place);
+    return tell(this.env.FLEET, 'fleet', '/rollout', { box: box.name, counter: release.counter, before });
   }
 
   // what the rollout needs to know of this box
@@ -285,13 +326,18 @@ export class Fleet {
       before.length <= MOST_BEFORE && before.every((n) => typeof n === 'string' && NAME.test(n));
     if (!good) return text(400, 'not a question about a rollout');
     if (!list || !Object.hasOwn(list.boxes, box)) return text(403, 'not a box I know');
+    // only ever a release the admin signed (Box.question): the newest such
+    // rollout is never dropped, only ones older than the last few
     const rollouts = (await this.storage.get('rollouts')) ?? {};
     if (!Object.hasOwn(rollouts, counter)) {
       rollouts[counter] = now();
-      // the last few are plenty
-      for (const old of Object.keys(rollouts).map(Number).sort((a, b) => a - b).slice(0, -16)) delete rollouts[old];
+      const newest = Math.max(...Object.keys(rollouts).map(Number));
+      for (const old of Object.keys(rollouts).map(Number)) {
+        if (old <= newest - KEEP_ROLLOUTS) delete rollouts[old];
+      }
       await this.storage.put('rollouts', rollouts);
     }
+    if (!Object.hasOwn(rollouts, counter)) return text(409, 'that release is long superseded');
     const began = rollouts[counter];
     const silence = seconds(this.env.SILENCE, SILENCE);
     const settle = seconds(this.env.SETTLE, SETTLE);
@@ -415,7 +461,7 @@ export default {
       if (path === '/api/boxes') return await tell(env.FLEET, 'fleet', '/boxes', body);
       if (path === '/api/admin') return await tell(env.FLEET, 'fleet', '/admin', body);
       if (path === '/api/rollout' && typeof body.box === 'string' && NAME.test(body.box)) {
-        return await tell(env.FLEET, 'fleet', '/rollout', body);
+        return await tell(env.BOX, body.box, '/question', body);
       }
       if (path === '/api/report' && typeof body.box === 'string' && NAME.test(body.box)) {
         return await tell(env.BOX, body.box, '/report', body);

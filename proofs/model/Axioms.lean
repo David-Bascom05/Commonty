@@ -26,6 +26,15 @@ import Accounts
 #print axioms Storage.Thinning.thin_keeps_window
 #print axioms Storage.Thinning.thin_idem
 #print axioms Storage.Thinning.thin_keeps_bucket
+#print axioms Storage.Thinning.byRate_sublist
+#print axioms Storage.Thinning.byRate_keeps_newest
+#print axioms Storage.Thinning.byRate_keeps_window
+#print axioms Storage.Thinning.byRate_idem
+#print axioms Storage.Thinning.byRate_rare_kept
+#print axioms Storage.LocalPiece.survivesLevelLosses_perm
+#print axioms Storage.LocalPiece.pick_survives
+#print axioms Storage.LocalPiece.pick_placeDistinct_survives_all_levels
+#print axioms Storage.LocalPiece.pick_keeps_every_guarantee
 #print axioms Storage.Index.merge_comm
 #print axioms Storage.Index.merge_assoc
 #print axioms Storage.Index.merge_idem

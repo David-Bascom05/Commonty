@@ -34,6 +34,12 @@ rules and their theorems" below. Assumptions: evaluation points distinct (`n ≤
 256 for GF(256)); pieces modelled as one field symbol (a real piece is many symbols, each
 position independently). The earlier regions-first rule, which could share a disk, is kept in
 `Storage/PlacementRule.lean` as the record of finding 1.
+Large files then keep a data piece in the owner's home (Rust `place::local_first`):
+`Storage.LocalPiece.Pick` is what it may do (keep, reorder, or put one unused place in a slot
+when the stripe survives at least what it did, the Rust `no_worse` check);
+`pick_placeDistinct_survives_all_levels` and `pick_keeps_every_guarantee`: a pick of the rule's
+placement survives every loss the placement did, with one piece per disk, so the preference
+never reduces the spread `placeDistinct` guarantees.
 
 ## 2. Repair never makes things worse (`Storage/Repair.lean`, `Storage/RepairCleanup.lean`)
 
@@ -97,7 +103,11 @@ assumptions.
 `default_keeps_30_days`: every version inside the full-keep window is kept. Also `thin_idem`
 (thinning twice at the same time is thinning once) and `thin_keeps_bucket` (every day or month
 that had a version keeps one, its newest). Assumption: "newest" is by the version timestamps
-recorded.
+recorded. The default chooses by size and change rate (Rust `history::default_policy`: 8 MB or
+more, saved at least once a week over the last 13 weeks); `Storage.Thinning.byRate` is that
+choice over any policy, and `byRate_sublist`, `byRate_keeps_newest`, `byRate_keeps_window`,
+`byRate_idem` keep the guarantees whichever it chooses (idempotent even though thinning can take
+a file below the rate); `byRate_rare_kept`: a file under the rate is kept whole.
 
 ## 7. Syncing converges (`Storage/Index.lean`)
 

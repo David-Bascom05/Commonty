@@ -1152,6 +1152,111 @@ def history.thin
   history.thin_loop times must_keep now policy top (alloc.vec.Vec.new Bool)
     0#usize
 
+/-- [commonty_storage_core::history::LARGE_FILE]
+    Source: 'core/src/history.rs', lines 114:0-114:44
+    Visibility: public -/
+@[global_simps, irreducible]
+def history.LARGE_FILE : Result Std.U64 := do
+  let i ← 8#u64 * 1024#u64
+  i * 1024#u64
+
+/-- [commonty_storage_core::history::WEEK]
+    Source: 'core/src/history.rs', lines 115:0-115:30
+    Visibility: public -/
+@[global_simps, irreducible]
+def history.WEEK : Result Std.U64 := 7#u64 * history.DAY
+
+/-- [commonty_storage_core::history::RATE_WINDOW]
+    Source: 'core/src/history.rs', lines 116:0-116:39
+    Visibility: public -/
+@[global_simps, irreducible]
+def history.RATE_WINDOW : Result Std.U64 := do
+  let i ← history.WEEK
+  13#u64 * i
+
+/-- [commonty_storage_core::history::OFTEN_PER_WEEK]
+    Source: 'core/src/history.rs', lines 117:0-117:34
+    Visibility: public -/
+@[global_simps, irreducible] def history.OFTEN_PER_WEEK : Std.U64 := 1#u64
+
+/-- [commonty_storage_core::history::count_since]: loop 0:
+    Source: 'core/src/history.rs', lines 123:4-128:5
+    Visibility: public -/
+@[rust_loop]
+def history.count_since_loop
+  (times : Slice Std.U64) (since : Std.U64) (n : Std.U64) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  let i1 := Slice.len times
+  if i < i1
+  then
+    let i2 ← Slice.index_usize times i
+    let n1 ← if i2 >= since
+               then n + 1#u64
+               else ok n
+    let i3 ← i + 1#usize
+    history.count_since_loop times since n1 i3
+  else ok n
+partial_fixpoint
+
+/-- [commonty_storage_core::history::count_since]:
+    Source: 'core/src/history.rs', lines 120:0-130:1
+    Visibility: public -/
+@[reducible]
+def history.count_since
+  (times : Slice Std.U64) (since : Std.U64) : Result Std.U64 := do
+  history.count_since_loop times since 0#u64 0#usize
+
+/-- [commonty_storage_core::history::changes_often]:
+    Source: 'core/src/history.rs', lines 133:0-141:1
+    Visibility: public -/
+def history.changes_often
+  (times : Slice Std.U64) (now : Std.U64) : Result Bool := do
+  let i ← history.RATE_WINDOW
+  let since ← if now > i
+                then now - i
+                else ok 0#u64
+  let i1 ← history.count_since times since
+  let n ← lift (UScalar.cast .U128 i1)
+  let i2 ← history.WEEK
+  let i3 ← lift (UScalar.cast .U128 i2)
+  let i4 ← n * i3
+  let i5 ← lift (UScalar.cast .U128 history.OFTEN_PER_WEEK)
+  let i6 ← lift (UScalar.cast .U128 i)
+  let i7 ← i5 * i6
+  ok (i4 >= i7)
+
+/-- [commonty_storage_core::history::default_policy]:
+    Source: 'core/src/history.rs', lines 145:0-151:1
+    Visibility: public -/
+def history.default_policy
+  (largest : Std.U64) (times : Slice Std.U64) (now : Std.U64) :
+  Result history.Policy
+  := do
+  let i ← history.LARGE_FILE
+  if largest >= i
+  then
+    let b ← history.changes_often times now
+    if b
+    then history.DEFAULT_THIN
+    else ok history.Policy.Forever
+  else ok history.Policy.Forever
+
+/-- [commonty_storage_core::inbox::seal_gen]:
+    Source: 'core/src/inbox.rs', lines 9:0-15:1
+    Visibility: public -/
+def inbox.seal_gen
+  (inbox : Std.U64) (account : Std.U64) : Result (Option Std.U64) := do
+  if inbox = account
+  then ok (some inbox)
+  else ok none
+
+/-- [commonty_storage_core::inbox::takes]:
+    Source: 'core/src/inbox.rs', lines 19:0-21:1
+    Visibility: public -/
+def inbox.takes (held_newest : Std.U64) (item : Std.U64) : Result Bool := do
+  ok (item <= held_newest)
+
 /-- [commonty_storage_core::index::{impl core::clone::Clone for commonty_storage_core::index::VersionId}::clone]:
     Source: 'core/storage/core/src/index.rs', lines 5:9-5:14
     Visibility: public -/
@@ -3902,6 +4007,314 @@ def place.roomy_disks
     place.roomy_disks_loop places size (alloc.vec.Vec.new Std.U64) 0#usize
   let i := alloc.vec.Vec.len ids
   ok (UScalar.cast .U64 i)
+
+/-- [commonty_storage_core::place::LOCAL_FILE]
+    Source: 'core/src/place.rs', lines 338:0-338:45
+    Visibility: public -/
+@[global_simps, irreducible]
+def place.LOCAL_FILE : Result Std.U64 := do
+  let i ← 64#u64 * 1024#u64
+  i * 1024#u64
+
+/-- [commonty_storage_core::place::FILL_LIMIT_PERCENT]
+    Source: 'core/src/place.rs', lines 340:0-340:39
+    Visibility: public -/
+@[global_simps, irreducible] def place.FILL_LIMIT_PERCENT : Std.U64 := 90#u64
+
+/-- [commonty_storage_core::place::may_take_local]:
+    Source: 'core/src/place.rs', lines 345:0-355:1
+    Visibility: public -/
+def place.may_take_local
+  (used : Std.U64) (total : Std.U64) (fleet_used : Std.U64)
+  (fleet_total : Std.U64) :
+  Result Bool
+  := do
+  if total = 0#u64
+  then ok false
+  else
+    let u ← lift (UScalar.cast .U128 used)
+    let t ← lift (UScalar.cast .U128 total)
+    let i ← u * 100#u128
+    let i1 ← lift (UScalar.cast .U128 place.FILL_LIMIT_PERCENT)
+    let i2 ← t * i1
+    if i > i2
+    then ok false
+    else
+      let i3 ← lift (UScalar.cast .U128 fleet_total)
+      let i4 ← u * i3
+      let i5 ← lift (UScalar.cast .U128 fleet_used)
+      let i6 ← i5 * t
+      ok (i4 <= i6)
+
+/-- [commonty_storage_core::place::no_worse]:
+    Source: 'core/src/place.rs', lines 359:0-369:1
+    Visibility: public -/
+def place.no_worse (a : place.Spread) (b : place.Spread) : Result Bool := do
+  if a.pieces = b.pieces
+  then
+    if a.regions >= b.regions
+    then
+      if a.homes >= b.homes
+      then
+        if a.boxes >= b.boxes
+        then
+          if a.disks >= b.disks
+          then
+            if a.region_failures >= b.region_failures
+            then
+              if a.home_failures >= b.home_failures
+              then
+                if a.box_failures >= b.box_failures
+                then ok (a.disk_failures >= b.disk_failures)
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_storage_core::place::copy_ids]: loop 0:
+    Source: 'core/src/place.rs', lines 374:4-377:5 -/
+@[rust_loop]
+def place.copy_ids_loop
+  (xs : Slice Std.U64) (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize xs i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    place.copy_ids_loop xs out1 i3
+  else ok out
+partial_fixpoint
+
+/-- [commonty_storage_core::place::copy_ids]:
+    Source: 'core/src/place.rs', lines 371:0-379:1 -/
+@[reducible]
+def place.copy_ids (xs : Slice Std.U64) : Result (alloc.vec.Vec Std.U64) := do
+  place.copy_ids_loop xs (alloc.vec.Vec.new Std.U64) 0#usize
+
+/-- [commonty_storage_core::place::local_data]: loop 0:
+    Source: 'core/src/place.rs', lines 384:4-391:1 -/
+@[rust_loop]
+def place.local_data_loop
+  (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len chosen
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .U64 i)
+    if i2 < k
+    then
+      let i3 ← Slice.index_usize chosen i
+      let b ← order.contains_u64 «local» i3
+      if b
+      then ok true
+      else let i4 ← i + 1#usize
+           place.local_data_loop chosen k «local» i4
+    else ok false
+  else ok false
+partial_fixpoint
+
+/-- [commonty_storage_core::place::local_data]:
+    Source: 'core/src/place.rs', lines 382:0-391:1 -/
+@[reducible]
+def place.local_data
+  (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64) :
+  Result Bool
+  := do
+  place.local_data_loop chosen k «local» 0#usize
+
+/-- [commonty_storage_core::place::local_parity]: loop 0:
+    Source: 'core/src/place.rs', lines 396:4-403:1 -/
+@[rust_loop]
+def place.local_parity_loop
+  (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64)
+  (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len chosen
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .U64 i)
+    if i2 >= k
+    then
+      let i3 ← Slice.index_usize chosen i
+      let b ← order.contains_u64 «local» i3
+      if b
+      then ok (some i)
+      else let i4 ← i + 1#usize
+           place.local_parity_loop chosen k «local» i4
+    else let i3 ← i + 1#usize
+         place.local_parity_loop chosen k «local» i3
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::place::local_parity]:
+    Source: 'core/src/place.rs', lines 394:0-403:1 -/
+@[reducible]
+def place.local_parity
+  (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64) :
+  Result (Option Std.Usize)
+  := do
+  place.local_parity_loop chosen k «local» 0#usize
+
+/-- [commonty_storage_core::place::fits_local]:
+    Source: 'core/src/place.rs', lines 406:0-411:1 -/
+def place.fits_local
+  (p : place.Place) (existing : Slice Std.U64) (chosen : Slice Std.U64)
+  (size : Std.U64) («local» : Slice Std.U64) :
+  Result Bool
+  := do
+  if p.up
+  then
+    let b ← place.has_room p.free 0#u64 size
+    if b
+    then
+      let b1 ← order.contains_u64 «local» p.id
+      if b1
+      then
+        let b2 ← order.contains_u64 chosen p.id
+        if b2
+        then ok false
+        else let b3 ← order.contains_u64 existing p.id
+             ok (¬ b3)
+      else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_storage_core::place::try_slots]: loop 0:
+    Source: 'core/src/place.rs', lines 424:4-437:1 -/
+@[rust_loop]
+def place.try_slots_loop
+  (places : Slice place.Place) (chosen : Slice Std.U64) (k : Std.U64)
+  (m : Std.U64) (id : Std.U64) (base : place.Spread) (i : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U64))
+  := do
+  let i1 := Slice.len chosen
+  if i < i1
+  then
+    let c ← place.copy_ids chosen
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64) c
+        i
+    let i2 ← lift (UScalar.cast .U64 i)
+    let c1 ←
+      if i2 >= k
+      then
+        do
+        let c2 := index_mut_back id
+        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut c2)
+        let s1 ← core.slice.Slice.swap s 0#usize i
+        ok (deref_mut_back s1)
+      else ok (index_mut_back id)
+    let s := alloc.vec.Vec.deref c1
+    let s1 ← place.spread places s m
+    let b ← place.no_worse s1 base
+    if b
+    then ok (some c1)
+    else
+      let i3 ← i + 1#usize
+      place.try_slots_loop places chosen k m id base i3
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::place::try_slots]:
+    Source: 'core/src/place.rs', lines 415:0-437:1 -/
+@[reducible]
+def place.try_slots
+  (places : Slice place.Place) (chosen : Slice Std.U64) (k : Std.U64)
+  (m : Std.U64) (id : Std.U64) (base : place.Spread) :
+  Result (Option (alloc.vec.Vec Std.U64))
+  := do
+  place.try_slots_loop places chosen k m id base 0#usize
+
+/-- [commonty_storage_core::place::try_places]: loop 0:
+    Source: 'core/src/place.rs', lines 450:4-460:1 -/
+@[rust_loop]
+def place.try_places_loop
+  (places : Slice place.Place) (existing : Slice Std.U64)
+  (chosen : Slice Std.U64) (k : Std.U64) (m : Std.U64) (size : Std.U64)
+  («local» : Slice Std.U64) (base : place.Spread) (j : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U64))
+  := do
+  let i := Slice.len places
+  if j < i
+  then
+    let p ← Slice.index_usize places j
+    let b ← place.fits_local p existing chosen size «local»
+    if b
+    then
+      let o ← place.try_slots places chosen k m p.id base
+      match o with
+      | none =>
+        let j1 ← j + 1#usize
+        place.try_places_loop places existing chosen k m size «local» base j1
+      | some _ => ok o
+    else
+      let j1 ← j + 1#usize
+      place.try_places_loop places existing chosen k m size «local» base j1
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::place::try_places]:
+    Source: 'core/src/place.rs', lines 439:0-460:1 -/
+@[reducible]
+def place.try_places
+  (places : Slice place.Place) (existing : Slice Std.U64)
+  (chosen : Slice Std.U64) (k : Std.U64) (m : Std.U64) (size : Std.U64)
+  («local» : Slice Std.U64) (base : place.Spread) :
+  Result (Option (alloc.vec.Vec Std.U64))
+  := do
+  place.try_places_loop places existing chosen k m size «local» base 0#usize
+
+/-- [commonty_storage_core::place::local_first]:
+    Source: 'core/src/place.rs', lines 469:0-497:1
+    Visibility: public -/
+def place.local_first
+  (places : Slice place.Place) (existing : Slice Std.U64)
+  (chosen : Slice Std.U64) (k : Std.U64) (m : Std.U64) (size : Std.U64)
+  («local» : Slice Std.U64) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  if k = 0#u64
+  then place.copy_ids chosen
+  else
+    let b ← place.local_data chosen k «local»
+    if b
+    then place.copy_ids chosen
+    else
+      let base ← place.spread places chosen m
+      let o ← place.local_parity chosen k «local»
+      match o with
+      | none =>
+        let o1 ←
+          place.try_places places existing chosen k m size «local» base
+        match o1 with
+        | none => place.copy_ids chosen
+        | some c => ok c
+      | some j =>
+        let c ← place.copy_ids chosen
+        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut c)
+        let s1 ← core.slice.Slice.swap s 0#usize j
+        let c1 := deref_mut_back s1
+        let s2 := alloc.vec.Vec.deref c1
+        let s3 ← place.spread places s2 m
+        let b1 ← place.no_worse s3 base
+        if b1
+        then ok c1
+        else
+          let o1 ←
+            place.try_places places existing chosen k m size «local» base
+          match o1 with
+          | none => ok c
+          | some c2 => ok c2
 
 /-- [commonty_storage_core::ratio::DEFAULT_K]
     Source: 'core/storage/core/src/ratio.rs', lines 4:0-4:29

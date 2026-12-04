@@ -14,6 +14,10 @@ slots (`time / day`, `time / month`), so repeated runs agree with each other.
 * `thin_keeps_window`: every version inside the window is kept.
 * `thin_idem`: thinning twice at the same time is thinning once.
 * `thin_keeps_bucket`: every bucket that had a version still has one.
+* `byRate_*`: the default chooses by size and change rate (Rust `history::default_policy`):
+  a large file saved at least `often` times in the last `window` seconds is thinned by the
+  policy, anything else kept whole. Whichever it chooses, the guarantees above hold: the
+  newest and the window are kept, the result is a sublist, and choosing again is the same.
 -/
 
 namespace Storage.Thinning
@@ -111,5 +115,58 @@ theorem thin_keeps_bucket (p : Policy) (now : ℕ) (vs : List Version) (v : Vers
   refine ⟨w, (mem_thin p now vs w).mpr ⟨hwB.1, Or.inr fun u hu hb => ?_⟩, hwB.2, ?_⟩
   · exact hmax u (by simp [B, hu, hb, hwB.2])
   · exact hmax v hvB
+
+/-! ### Choosing by change rate -/
+
+/-- Versions saved in the last `window` seconds (Rust `count_since`, `since = now - window`
+floored at 0). -/
+def recent (window now : ℕ) (vs : List Version) : ℕ :=
+  (vs.filter fun v => decide (now - window ≤ v.time)).length
+
+/-- The default for a file: thinned by `p` when it is large and changes often, else kept. -/
+def byRate (p : Policy) (large : Bool) (window often now : ℕ) (vs : List Version) :
+    List Version :=
+  if large = true ∧ often ≤ recent window now vs then thin p now vs else vs
+
+theorem byRate_sublist (p : Policy) (large : Bool) (window often now : ℕ) (vs : List Version) :
+    (byRate p large window often now vs).Sublist vs := by
+  unfold byRate; split
+  · exact thin_sublist p now vs
+  · exact List.Sublist.refl vs
+
+theorem byRate_keeps_newest (p : Policy) (large : Bool) (window often now : ℕ)
+    (vs : List Version) (v : Version) (hv : v ∈ vs) (hnew : ∀ w ∈ vs, w.time ≤ v.time) :
+    v ∈ byRate p large window often now vs := by
+  unfold byRate; split
+  · exact thin_keeps_newest p now vs v hv hnew
+  · exact hv
+
+theorem byRate_keeps_window (p : Policy) (large : Bool) (window often now : ℕ)
+    (vs : List Version) (v : Version) (hv : v ∈ vs) (hw : now - v.time ≤ p.fullKeep) :
+    v ∈ byRate p large window often now vs := by
+  unfold byRate; split
+  · exact thin_keeps_window p now vs v hv hw
+  · exact hv
+
+/-- Choosing again at the same time changes nothing, though thinning may have taken the file
+below the rate: what was thinned is already thin. -/
+theorem byRate_idem (p : Policy) (large : Bool) (window often now : ℕ) (vs : List Version) :
+    byRate p large window often now (byRate p large window often now vs) =
+      byRate p large window often now vs := by
+  by_cases h : large = true ∧ often ≤ recent window now vs
+  · have e : byRate p large window often now vs = thin p now vs := by simp [byRate, h]
+    rw [e]
+    unfold byRate; split
+    · exact thin_idem p now vs
+    · rfl
+  · have e : byRate p large window often now vs = vs := by simp [byRate, h]
+    rw [e, e]
+
+/-- The default policy and the Rust window: a file under the rate is never thinned. -/
+theorem byRate_rare_kept (p : Policy) (large : Bool) (window often now : ℕ) (vs : List Version)
+    (h : recent window now vs < often) : byRate p large window often now vs = vs := by
+  unfold byRate; split
+  · rename_i h'; exact absurd h'.2 (Nat.not_le.mpr h)
+  · rfl
 
 end Storage.Thinning

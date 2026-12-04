@@ -1,9 +1,10 @@
 //! Whether this box may start a release yet: the alerts service knows how the
 //! boxes before it in the release's order are (docs/design/os.md, Update order
-//! and reboots; workers/alerts)
+//! and reboots; workers/alerts). It reads the order from the release as the
+//! admin signed it, so the question carries that, signed by the box
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-use serde_json::json;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -14,31 +15,18 @@ pub struct Answer {
     pub why: String,
 }
 
-pub fn ask(service: &str, name: &str, counter: u64, before: &[String]) -> Result<Answer> {
-    let body = json!({ "box": name, "counter": counter, "before": before }).to_string();
-    let out = Command::new("curl")
-        .args(["--silent", "--show-error", "--fail", "--max-time", "20"])
-        .args([
-            "--header",
-            "content-type: application/json",
-            "--data-binary",
-            "@-",
-        ])
-        .arg(format!("{service}/api/rollout"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+/// Ask through `asker`, a command the release file and its signature are
+/// handed to, which signs the question with the box's TPM key and prints the
+/// service's answer (os/base/updates/ask.sh)
+pub fn ask(asker: &str, release: &Path, signature: &Path) -> Result<Answer> {
+    let out = Command::new("sh")
+        .args(["-c", &format!("{asker} \"$0\" \"$1\"")])
+        .arg(release)
+        .arg(signature)
+        .stdin(Stdio::null())
         .stderr(Stdio::inherit())
-        .spawn()
-        .and_then(|mut child| {
-            use std::io::Write;
-            child
-                .stdin
-                .take()
-                .expect("piped")
-                .write_all(body.as_bytes())?;
-            child.wait_with_output()
-        })
-        .context("running curl")?;
+        .output()
+        .context("asking the alerts service")?;
     if !out.status.success() {
         bail!("the alerts service did not answer ({})", out.status);
     }

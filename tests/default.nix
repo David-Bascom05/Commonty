@@ -254,6 +254,9 @@ in
 
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
+  # the speed targets one machine can measure, each against a yardstick
+  # measured in the same run (core/storage/BENCHMARKS.md)
+  storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
@@ -310,6 +313,9 @@ in
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   storage-boxes = vm "storage" "storage" { timeout = 1200; };
+  # the same machines, measured: reads in the house against plain TCP, a movie
+  # starting, a device catching up after a week (storage/BENCHMARKS.md)
+  storage-speed-net = vm "storage" "speed-net" { timeout = 1200; };
 
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };

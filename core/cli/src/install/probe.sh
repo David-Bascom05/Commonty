@@ -1,4 +1,4 @@
-# what a machine is, one "key value" a line, for cli/src/machine.rs
+# what a machine is, one "key value" a line, for core/cli/src/install/machine.rs
 set -eu
 efi() {
   f=/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c

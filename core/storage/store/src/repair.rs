@@ -265,6 +265,10 @@ pub struct Report {
     pub lease_refused: usize,
     // rebuilds put off because the repair budget was spent
     pub throttled: usize,
+    // pieces of the stripes seen that no reachable box holds, and the
+    // stripes missing any (status --json on a box)
+    pub missing_pieces: usize,
+    pub short_stripes: usize,
 }
 
 impl Report {
@@ -283,6 +287,8 @@ impl Report {
         self.records_sent += o.records_sent;
         self.lease_refused += o.lease_refused;
         self.throttled += o.throttled;
+        self.missing_pieces += o.missing_pieces;
+        self.short_stripes += o.short_stripes;
     }
 }
 
@@ -676,6 +682,12 @@ pub fn run_box(
             };
             seen.push(report_for);
         }
+        let alive = (0..st.n() as u64)
+            .filter(|i| seen.iter().any(|x| x.alive && x.holder.piece == *i))
+            .count();
+        let lack = (st.n() as usize).saturating_sub(alive);
+        report.missing_pieces += lack;
+        report.short_stripes += (lack > 0) as usize;
         let size = (piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len);
         let Some(p) = plan(st.k as u64, st.m as u64, &seen, &fleet.places, size, &[]) else {
             continue;

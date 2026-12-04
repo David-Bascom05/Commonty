@@ -51,8 +51,9 @@ struct Cli {
     /// opened again
     #[arg(long)]
     before_restart: Option<String>,
-    /// The alerts service, which says when the boxes before this one in a
-    /// release's order are healthy on it. Unset: no box waits
+    /// How to ask the alerts service whether the boxes before this one in a
+    /// release's order are healthy on it: a command given the signed release
+    /// and its signature (os/base/updates/ask.sh). Unset: no box waits
     #[arg(long)]
     rollout: Option<String>,
     /// Do not restart to prove a release that was switched to boots (tests)
@@ -219,10 +220,11 @@ fn keep(cli: &Cli, state: &mut State, trial: &Trial) {
 /// it, or skipped. If that cannot be read, it waits
 fn may_start(cli: &Cli, release: &Release) -> bool {
     let before = release.before(&cli.name);
-    let Some(service) = cli.rollout.as_deref().filter(|_| !before.is_empty()) else {
+    let Some(asker) = cli.rollout.as_deref().filter(|_| !before.is_empty()) else {
         return true;
     };
-    match rollout::ask(service, &cli.name, release.counter, before) {
+    let (file, signature) = newest_files(cli);
+    match rollout::ask(asker, &file, &signature) {
         Ok(answer) if answer.go => {
             if !answer.why.is_empty() {
                 println!("release {}: {}", release.counter, answer.why);
@@ -370,8 +372,16 @@ fn prove(cli: &Cli, trial: &Trial) -> Result<()> {
     }
 }
 
+/// The newest release's file and signature, as `newest` kept them
+fn newest_files(cli: &Cli) -> (PathBuf, PathBuf) {
+    (
+        cli.state.join("newest.json"),
+        cli.state.join("newest.json.sig"),
+    )
+}
+
 /// The newest release any source has that a release key signed, and where
-/// its files are
+/// its files are. Its file and signature are kept as they came
 fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Place)>> {
     let mut best: Option<(Release, release::Place)> = None;
     for source in &cli.sources {
@@ -383,7 +393,12 @@ fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Plac
                 ))
             });
         match got {
-            Ok(r) if best.as_ref().is_none_or(|b| r.0.counter > b.0.counter) => best = Some(r),
+            Ok(r) if best.as_ref().is_none_or(|b| r.0.counter > b.0.counter) => {
+                let (file, signature) = newest_files(cli);
+                fs::copy(cli.state.join("fetched.json"), file)?;
+                fs::copy(cli.state.join("fetched.json.sig"), signature)?;
+                best = Some(r)
+            }
             Ok(_) => {}
             Err(why) => println!("{source}: {why:#}"),
         }
