@@ -22,7 +22,7 @@ set_option maxRecDepth 2048
 namespace StorageCore
 
 /-- [commonty_storage_core::account::Link]
-    Source: 'core/src/account.rs', lines 68:0-74:1
+    Source: 'core/storage/core/src/account.rs', lines 68:0-74:1
     Visibility: public -/
 structure account.Link where
   signer : Array Std.U8 32#usize
@@ -31,7 +31,7 @@ structure account.Link where
   sealed_prev : Bool
 
 /-- [commonty_storage_core::durable::Holder]
-    Source: 'core/src/durable.rs', lines 7:0-11:1
+    Source: 'core/storage/core/src/durable.rs', lines 7:0-11:1
     Visibility: public -/
 structure durable.Holder where
   piece : Std.U64
@@ -39,7 +39,7 @@ structure durable.Holder where
   gen : Std.U64
 
 /-- [commonty_storage_core::gc::BundleFate]
-    Source: 'core/src/gc.rs', lines 21:0-25:1
+    Source: 'core/storage/core/src/gc.rs', lines 21:0-25:1
     Visibility: public -/
 @[discriminant isize]
 inductive gc.BundleFate where
@@ -48,7 +48,7 @@ inductive gc.BundleFate where
 | Delete : gc.BundleFate
 
 /-- [commonty_storage_core::history::Policy]
-    Source: 'core/src/history.rs', lines 5:0-11:1
+    Source: 'core/storage/core/src/history.rs', lines 5:0-11:1
     Visibility: public -/
 @[discriminant isize]
 inductive history.Policy where
@@ -57,14 +57,14 @@ inductive history.Policy where
 | KeepFor : Std.U64 → history.Policy
 
 /-- [commonty_storage_core::index::VersionId]
-    Source: 'core/src/index.rs', lines 6:0-9:1
+    Source: 'core/storage/core/src/index.rs', lines 6:0-9:1
     Visibility: public -/
 structure index.VersionId where
   device : Std.U64
   seq : Std.U64
 
 /-- [commonty_storage_core::index::Version]
-    Source: 'core/src/index.rs', lines 15:0-23:1
+    Source: 'core/storage/core/src/index.rs', lines 15:0-23:1
     Visibility: public -/
 structure index.Version where
   id : index.VersionId
@@ -76,21 +76,21 @@ structure index.Version where
   deleted : Bool
 
 /-- [commonty_storage_core::index::Index]
-    Source: 'core/src/index.rs', lines 70:0-73:1
+    Source: 'core/storage/core/src/index.rs', lines 70:0-73:1
     Visibility: public -/
 structure index.Index where
   versions : alloc.vec.Vec index.Version
   forgotten : alloc.vec.Vec index.VersionId
 
 /-- [commonty_storage_core::index::Entry]
-    Source: 'core/src/index.rs', lines 328:0-331:1
+    Source: 'core/storage/core/src/index.rs', lines 328:0-331:1
     Visibility: public -/
 structure index.Entry where
   «at» : Std.U64
   conflict : Bool
 
 /-- [commonty_storage_core::place::Place]
-    Source: 'core/src/place.rs', lines 8:0-15:1
+    Source: 'core/storage/core/src/place.rs', lines 8:0-15:1
     Visibility: public -/
 structure place.Place where
   id : Std.U64
@@ -101,7 +101,7 @@ structure place.Place where
   up : Bool
 
 /-- [commonty_storage_core::place::Crowding]
-    Source: 'core/src/place.rs', lines 45:0-52:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 45:0-52:1 -/
 structure place.Crowding where
   disk : Std.U64
   region : Std.U64
@@ -111,7 +111,7 @@ structure place.Crowding where
   id : Std.U64
 
 /-- [commonty_storage_core::place::Spread]
-    Source: 'core/src/place.rs', lines 180:0-190:1
+    Source: 'core/storage/core/src/place.rs', lines 180:0-190:1
     Visibility: public -/
 structure place.Spread where
   pieces : Std.U64
@@ -125,7 +125,7 @@ structure place.Spread where
   disk_failures : Std.U64
 
 /-- [commonty_storage_core::ratio::Rule]
-    Source: 'core/src/ratio.rs', lines 8:0-12:1
+    Source: 'core/storage/core/src/ratio.rs', lines 8:0-12:1
     Visibility: public -/
 structure ratio.Rule where
   folder : alloc.vec.Vec Std.U8
@@ -133,7 +133,7 @@ structure ratio.Rule where
   m : Std.U64
 
 /-- [commonty_storage_core::ratio::Migration]
-    Source: 'core/src/ratio.rs', lines 120:0-127:1
+    Source: 'core/storage/core/src/ratio.rs', lines 120:0-127:1
     Visibility: public -/
 structure ratio.Migration where
   old_k : Std.U64
@@ -144,7 +144,7 @@ structure ratio.Migration where
   new_have : alloc.vec.Vec Bool
 
 /-- [commonty_storage_core::ratio::Step]
-    Source: 'core/src/ratio.rs', lines 130:0-134:1
+    Source: 'core/storage/core/src/ratio.rs', lines 130:0-134:1
     Visibility: public -/
 @[discriminant isize]
 inductive ratio.Step where
@@ -153,7 +153,7 @@ inductive ratio.Step where
 | Done : ratio.Step
 
 /-- [commonty_storage_core::repair::Report]
-    Source: 'core/src/repair.rs', lines 15:0-19:1
+    Source: 'core/storage/core/src/repair.rs', lines 15:0-19:1
     Visibility: public -/
 structure repair.Report where
   holder : durable.Holder
@@ -161,7 +161,7 @@ structure repair.Report where
   silent_for : Std.U64
 
 /-- [commonty_storage_core::repair::Task]
-    Source: 'core/src/repair.rs', lines 22:0-27:1
+    Source: 'core/storage/core/src/repair.rs', lines 22:0-27:1
     Visibility: public -/
 structure repair.Task where
   piece : Std.U64
@@ -170,7 +170,7 @@ structure repair.Task where
   gen : Std.U64
 
 /-- [commonty_storage_core::repair::Plan]
-    Source: 'core/src/repair.rs', lines 30:0-41:1
+    Source: 'core/storage/core/src/repair.rs', lines 30:0-41:1
     Visibility: public -/
 structure repair.Plan where
   tasks : alloc.vec.Vec repair.Task
@@ -181,7 +181,7 @@ structure repair.Plan where
   spare : Std.U64
 
 /-- [commonty_storage_core::throttle::Bucket]
-    Source: 'core/src/throttle.rs', lines 5:0-8:1
+    Source: 'core/storage/core/src/throttle.rs', lines 5:0-8:1
     Visibility: public -/
 structure throttle.Bucket where
   tokens : Std.U64
