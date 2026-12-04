@@ -125,6 +125,12 @@ impl Device {
         if let Err(e) = client.sync() {
             eprintln!("sync: {e}");
         }
+        // the account the boxes hold dropped this device: it was revoked
+        let me = client.device_key().public();
+        let by_recovery = client.access().signer.public() == client.owner();
+        if client.account().member(&me).is_none() && !by_recovery {
+            return Err("this device was removed from the account".into());
+        }
         // boxes another device added, and this device's own key once listed
         self.net.connect(&mut client);
         if client.account().member(&client.device_key().public()).is_some() {
@@ -250,10 +256,18 @@ mod tests {
     use commonty_storage::keys::Keys;
 
     // an app folder as a device from before per-device keys left it
-    fn old_device(dir: &Path) {
+    fn old_device(dir: &Path) -> Keys {
+        old_device_with(dir, None)
+    }
+
+    // the same, with a box: a folder here, as the storage command adds one
+    fn old_device_with(dir: &Path, box_dir: Option<&Path>) -> Keys {
         let storage = dir.join("storage");
         let keys = Keys::generate().unwrap();
-        let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap();
+        let mut c = Client::create(&storage, "phone", keys.clone()).unwrap();
+        if let Some(b) = box_dir {
+            c.add_box(b, "r", "h", "box").unwrap();
+        }
         c.put("notes.txt", b"kept").unwrap();
         c.save().unwrap();
         drop(c);
@@ -261,6 +275,7 @@ mod tests {
             let _ = fs::remove_file(storage.join(f));
         }
         fs::write(storage.join("key"), keys.master()).unwrap();
+        keys
     }
 
     fn device(dir: &Path) -> Device {
@@ -297,6 +312,26 @@ mod tests {
         for f in ["device-key", "ring", "recovery-pending"] {
             assert!(!storage.join(f).exists(), "{f} written");
         }
+    }
+
+    #[test]
+    fn a_revoked_device_no_longer_unlocks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        // reaching the box adds this device's own key to the account
+        d.unlock(Some("4321")).unwrap();
+        assert!(!leftover_keys(&tmp.path().join("storage")).is_empty());
+        d.lock(Why::Asked);
+        // another device of the owner revokes it
+        let mut other = Client::create(&tmp.path().join("other"), "laptop", keys).unwrap();
+        other.add_box(&box_dir, "r", "h", "box").unwrap();
+        other.sync().unwrap();
+        other.revoke("phone").unwrap();
+        let err = d.unlock(Some("4321")).unwrap_err();
+        assert!(err.contains("removed") || err.contains("revoked"), "{err}");
+        assert!(d.things().is_err());
     }
 
     #[test]

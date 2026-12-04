@@ -88,5 +88,7 @@ round trips (`tauri/src/net.rs`). The relay's Worker is given the account once
 per run. Where boxes are is taken from the Worker only when the device knows
 the Worker's key, and checked by the client. Each unlock connects, takes in
 the inbox, syncs (other devices' files appear) and connects again. The window's
-commands are unchanged. Not done: syncing again while unlocked, and showing a
-box that is away.
+commands are unchanged. A device the boxes' account no longer lists (revoked)
+does not unlock. Not done: syncing again while unlocked, and showing a box
+that is away; an unlock waits out each away box's connect timeout (3 s a
+try).
