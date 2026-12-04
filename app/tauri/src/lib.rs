@@ -59,7 +59,10 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
-                handle.state::<Device>().tick();
+                let device = handle.state::<Device>();
+                device.tick();
+                // a sync every few minutes, and at once on a new network
+                device.sync_if_due(net::network_now());
             });
             Ok(())
         })

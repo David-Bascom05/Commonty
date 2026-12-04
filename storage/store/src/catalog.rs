@@ -698,6 +698,19 @@ fn header_with(magic: &[u8; 8], snapshot: u64) -> Vec<u8> {
 }
 
 pub fn log_record(entries: &[Entry]) -> Vec<u8> {
+    frame_record(&record_payload(entries))
+}
+
+// one record's bytes, as framed: its length and hash, then itself
+pub fn frame_record(payload: &[u8]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.u64(payload.len() as u64);
+    w.raw(blake3::hash(payload).as_bytes());
+    w.raw(payload);
+    w.buf
+}
+
+pub fn record_payload(entries: &[Entry]) -> Vec<u8> {
     let mut p = Writer::default();
     p.u64(entries.len() as u64);
     for e in entries {
@@ -730,11 +743,7 @@ pub fn log_record(entries: &[Entry]) -> Vec<u8> {
             }
         }
     }
-    let mut w = Writer::default();
-    w.u64(p.buf.len() as u64);
-    w.raw(blake3::hash(&p.buf).as_bytes());
-    w.raw(&p.buf);
-    w.buf
+    p.buf
 }
 
 fn get_record(payload: &[u8], gens: bool) -> Result<Vec<Entry>, Error> {
@@ -771,6 +780,18 @@ fn get_record(payload: &[u8], gens: bool) -> Result<Vec<Entry>, Error> {
 // the whole records of a log for catalog save `snapshot`, and how many bytes
 // of the file they fill; a log for another save gives nothing
 pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize) {
+    read_log_with(bytes, snapshot, None)
+}
+
+pub type OpenRecord = dyn Fn(&[u8]) -> Option<Vec<u8>>;
+
+// the same, each record's payload opened first (a log sealed at rest); one
+// that does not open ends the log there, as a torn one does
+pub fn read_log_with(
+    bytes: &[u8],
+    snapshot: u64,
+    open: Option<&OpenRecord>,
+) -> (Vec<Vec<Entry>>, usize) {
     let head = log_header(snapshot);
     let gens = if bytes.starts_with(&head) {
         true
@@ -796,6 +817,17 @@ pub fn read_log(bytes: &[u8], snapshot: u64) -> (Vec<Vec<Entry>>, usize) {
         if blake3::hash(payload).as_bytes() != &bytes[at + 8..at + 40] {
             break;
         }
+        let opened;
+        let payload = match open {
+            Some(f) => match f(payload) {
+                Some(p) => {
+                    opened = p;
+                    &opened[..]
+                }
+                None => break,
+            },
+            None => payload,
+        };
         match get_record(payload, gens) {
             Ok(r) => out.push(r),
             Err(_) => break,

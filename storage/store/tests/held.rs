@@ -173,3 +173,57 @@ fn locked_saves_wait_when_the_account_moved_on() {
     fs::write(dir.join("inbox-key"), inbox::encode_key(g + 1, &public)).unwrap();
     assert!(inbox::save_locked(&dir, "a", b"b", 2).is_err());
 }
+
+// every byte of every file under `dir`
+fn all_bytes(dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            all_bytes(&p, out);
+        } else {
+            out.push((p.display().to_string(), fs::read(&p).unwrap()));
+        }
+    }
+}
+
+fn no_names_on_disk(dir: &Path, names: &[&[u8]]) {
+    let mut files = vec![];
+    all_bytes(dir, &mut files);
+    for (f, b) in files {
+        for n in names {
+            assert!(!b.windows(n.len()).any(|w| w == *n), "{} in {f}", String::from_utf8_lossy(n));
+        }
+    }
+}
+
+#[test]
+fn the_catalog_is_sealed_at_rest_and_a_plain_one_is_sealed_at_first_open() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("d");
+    // a plain catalog naming a file, from before
+    legacy(&dir, &[("tax-return-2026.pdf", b"numbers")]);
+    assert!(fs::read(dir.join("catalog"))
+        .unwrap()
+        .windows(10)
+        .any(|w| w == b"tax-return"));
+    let device = held(4);
+    let box1 = Arc::new(MemStore::new(1 << 30));
+    let mut c = Client::open_with(&dir, device.clone()).unwrap();
+    attach(&mut c, &box1);
+    c.sync().unwrap();
+    // saves after the catalog was written whole go to the log, sealed too
+    c.put("letters/secret-plans.txt", b"words").unwrap();
+    c.sync().unwrap();
+    c.put("letters/more-plans.txt", b"words 2").unwrap();
+    drop(c);
+    no_names_on_disk(&dir, &[b"tax-return", b"secret-plans", b"more-plans", b"letters"]);
+
+    // it all opens again with the device key, and with no other
+    let mut c = Client::open_with(&dir, device).unwrap();
+    attach(&mut c, &box1);
+    assert_eq!(c.get("tax-return-2026.pdf").unwrap(), b"numbers");
+    assert_eq!(c.get("letters/secret-plans.txt").unwrap(), b"words");
+    assert_eq!(c.get("letters/more-plans.txt").unwrap(), b"words 2");
+    drop(c);
+    assert!(Client::open_with(&dir, held(5)).is_err());
+}

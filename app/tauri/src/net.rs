@@ -4,29 +4,142 @@
 //! request signed by this device's key. Where the boxes are comes from the
 //! storage Worker, signed with its key and checked by the client
 //! (storage's locate.rs). None of it is the window's business
+use commonty_app_core::sync::next_wait;
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_storage::client::Client;
+use commonty_storage::keys::Key;
 use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::place_id;
 use commonty_storage_net::remote::{parse_spec, Nearest, RemoteStore, Route};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A box on the network, left alone for a while after it did not answer
+/// (core::sync::next_wait): while away every call fails at once, so a box
+/// that is away costs one connect timeout, not one per call
+pub struct Reach {
+    inner: Arc<dyn PieceStore>,
+    // (away until, the last wait in seconds)
+    away: Mutex<(Option<Instant>, u64)>,
+}
+
+/// no answer at all, as opposed to an answer saying no
+fn unanswered(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        e.kind(),
+        ConnectionRefused
+            | ConnectionReset
+            | ConnectionAborted
+            | NotConnected
+            | TimedOut
+            | HostUnreachable
+            | NetworkUnreachable
+            | AddrNotAvailable
+    )
+}
+
+impl Reach {
+    pub fn new(inner: Arc<dyn PieceStore>) -> Reach {
+        Reach {
+            inner,
+            away: Mutex::new((None, 0)),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, u64)> {
+        self.away.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.state().0.is_some_and(|t| Instant::now() < t)
+    }
+
+    fn noted<T>(&self, r: io::Result<T>, answered_only: bool) -> io::Result<T> {
+        let mut s = self.state();
+        match &r {
+            Ok(_) => *s = (None, 0),
+            Err(e) if !answered_only || unanswered(e) => {
+                let wait = next_wait(s.1);
+                *s = (Some(Instant::now() + Duration::from_secs(wait)), wait);
+            }
+            Err(_) => *s = (None, 0),
+        }
+        r
+    }
+
+    fn call<T>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
+        if self.is_away() {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
+        }
+        self.noted(f(self.inner.as_ref()), true)
+    }
+
+    /// One try now, away or not: any failure counts as away
+    pub fn probe(&self) -> bool {
+        self.noted(self.inner.free(), false).is_ok()
+    }
+
+    /// A new network: every box is worth a try again
+    pub fn reset(&self) {
+        *self.state() = (None, 0);
+    }
+}
+
+impl PieceStore for Reach {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.call(|s| s.put(name, bytes))
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.get(name))
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        self.call(|s| s.get_range(name, offset, len))
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.call(|s| s.exists(name))
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.call(|s| s.delete(name))
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.call(|s| s.list(prefix))
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.call(|s| s.free())
+    }
+}
+
+type Reached = (Option<Key>, BTreeMap<u64, Arc<Reach>>);
 
 #[derive(Default)]
 pub struct Net {
     nearest: Arc<Nearest>,
     // relays whose Worker has been given the account this run
     told: Mutex<BTreeSet<String>>,
+    // the boxes connected, by place, and the key they were reached with
+    reached: Mutex<Reached>,
 }
 
 impl Net {
+    fn reached(&self) -> std::sync::MutexGuard<'_, Reached> {
+        self.reached.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Every box in the catalog named by a network address, reached as this
     /// device reaches it now (its key, or the recovery key while the account
     /// does not list it yet). Called again after a sync: boxes another device
-    /// added, and the device's own key once the account lists it. How many
-    /// boxes are on the network
+    /// added, and every box again once the device signs with its own key.
+    /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
         let access = c.access();
+        let me = access.signer.public();
+        let mut reached = self.reached();
+        if reached.0 != Some(me) {
+            *reached = (Some(me), BTreeMap::new());
+        }
         let mut n = 0;
         for b in c.cat.boxes.clone() {
             let Some((key, routes)) = parse_spec(&b.path) else {
@@ -34,6 +147,13 @@ impl Net {
             };
             // the catalog's place is the key's: a record naming another is not taken
             if place_id(&key) != b.place {
+                continue;
+            }
+            n += 1;
+            if let Some(r) = reached.1.get(&b.place) {
+                if c.store(b.place).is_none() {
+                    c.attach(b.place, &b.region, &b.home, &b.name, r.clone());
+                }
                 continue;
             }
             if let Some(account) = &access.account {
@@ -58,11 +178,32 @@ impl Net {
                 Some(owner) => Arc::new(Scoped::new(store, &owner)),
                 None => store,
             };
-            c.attach(b.place, &b.region, &b.home, &b.name, store);
-            n += 1;
+            let reach = Arc::new(Reach::new(store));
+            reached.1.insert(b.place, reach.clone());
+            c.attach(b.place, &b.region, &b.home, &b.name, reach);
         }
         c.ranker = self.nearest.clone();
         n
+    }
+
+    /// Every box tried at once, so the away ones are known before a sync
+    /// and each costs at most one connect timeout, side by side. How many answered
+    pub fn probe(&self) -> usize {
+        let boxes: Vec<Arc<Reach>> = self.reached().1.values().cloned().collect();
+        std::thread::scope(|s| {
+            let tries: Vec<_> = boxes.iter().map(|b| s.spawn(|| b.probe())).collect();
+            tries
+                .into_iter()
+                .map(|t| t.join().unwrap_or(false))
+                .filter(|ok| *ok)
+                .count()
+        })
+    }
+
+    pub fn reset(&self) {
+        for r in self.reached().1.values() {
+            r.reset();
+        }
     }
 
     /// Where the boxes are, as the Worker last signed it; kept as it was when
@@ -81,6 +222,20 @@ impl Net {
             Err(e) => eprintln!("where the boxes are, not heard: {e}"),
         }
     }
+}
+
+/// What the device's network is, as the routes it would use: the local
+/// address towards the internet, IPv4 and IPv6. Sends nothing (a UDP
+/// socket only picks its route); None where there is no network
+pub fn network_now() -> Option<String> {
+    let local = |bind: &str, to: &str| {
+        let s = std::net::UdpSocket::bind(bind).ok()?;
+        s.connect(to).ok()?;
+        s.local_addr().ok().map(|a| a.ip().to_string())
+    };
+    let v4 = local("0.0.0.0:0", "192.0.2.1:9");
+    let v6 = local("[::]:0", "[2001:db8::1]:9");
+    (v4.is_some() || v6.is_some()).then(|| format!("{v4:?} {v6:?}"))
 }
 
 /// The Worker the boxes' relay is: it saw them connect
@@ -202,5 +357,88 @@ mod tests {
         assert_eq!(Net::default().connect(&mut c), 1);
         assert!(c.store(place_id(&key)).is_some());
         assert!(c.store(1).is_none());
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // a box that answers as told, counting the calls that reach it
+    struct Fake {
+        calls: AtomicUsize,
+        fail: Mutex<Option<io::ErrorKind>>,
+    }
+
+    impl Fake {
+        fn answer(&self) -> io::Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            match *self.fail.lock().unwrap() {
+                Some(k) => Err(io::Error::new(k, "no")),
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl PieceStore for Fake {
+        fn put(&self, _: &str, _: &[u8]) -> io::Result<()> {
+            self.answer()
+        }
+        fn get(&self, _: &str) -> io::Result<Vec<u8>> {
+            self.answer().map(|_| vec![])
+        }
+        fn get_range(&self, _: &str, _: u64, _: u64) -> io::Result<Vec<u8>> {
+            self.answer().map(|_| vec![])
+        }
+        fn exists(&self, _: &str) -> io::Result<bool> {
+            self.answer().map(|_| true)
+        }
+        fn delete(&self, _: &str) -> io::Result<()> {
+            self.answer()
+        }
+        fn list(&self, _: &str) -> io::Result<Vec<String>> {
+            self.answer().map(|_| vec![])
+        }
+        fn free(&self) -> io::Result<u64> {
+            self.answer().map(|_| 1)
+        }
+    }
+
+    fn fake(fail: Option<io::ErrorKind>) -> (Arc<Fake>, Reach) {
+        let f = Arc::new(Fake {
+            calls: AtomicUsize::new(0),
+            fail: Mutex::new(fail),
+        });
+        (f.clone(), Reach::new(f))
+    }
+
+    #[test]
+    fn a_box_that_does_not_answer_is_left_alone_until_reset() {
+        let (f, r) = fake(Some(io::ErrorKind::TimedOut));
+        assert!(r.get("a").is_err());
+        assert!(r.is_away());
+        for _ in 0..10 {
+            assert!(r.put("a", b"x").is_err());
+            assert!(r.list("index/").is_err());
+        }
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1, "away: no more tries");
+        // back on a new network
+        *f.fail.lock().unwrap() = None;
+        r.reset();
+        assert!(r.get("a").is_ok());
+        assert!(!r.is_away());
+    }
+
+    #[test]
+    fn an_answer_saying_no_is_not_away() {
+        let (f, r) = fake(Some(io::ErrorKind::NotFound));
+        assert!(r.get("a").is_err());
+        assert!(r.get("a").is_err());
+        assert!(!r.is_away());
+        assert_eq!(f.calls.load(Ordering::SeqCst), 2);
+        // a probe that fails at all counts
+        assert!(!r.probe());
+        assert!(r.is_away());
     }
 }

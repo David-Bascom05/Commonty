@@ -5,12 +5,16 @@
 - The device's own storage key pair (storage's `keys::DeviceKey`) has its
   secret in the app's key store (TPM, keyring, Android keystore, Mac login
   keychain) under `device-key`, and in memory only while unlocked
-  (`tauri/src/devkey.rs`). The storage folder holds no secret: the catalog,
-  the account (signed, public), `inbox-key` (public) and sealed inbox items.
-  The owner key generations are opened from the account with the device key
-  at each unlock and never written (`Client::open_with`).
-- Not encrypted at rest yet: the catalog (file names, sizes, times) is
-  readable by whoever reads the folder. File contents are sealed.
+  (`tauri/src/devkey.rs`). The storage folder holds no secret: the account
+  (signed, public), `inbox-key` (public), sealed inbox items, and the
+  catalog and its log sealed at rest. The owner key generations are opened
+  from the account with the device key at each unlock and never written
+  (`Client::open_with`).
+- The catalog (file names, sizes, times) and each log record are sealed
+  under a random key kept in `local-key`, itself sealed to the device key,
+  so they open only while unlocked. A plain catalog from before is sealed at
+  the first unlock. Still readable on disk: the account's device names, and
+  which boxes there are (`where`, `bindings.json`).
 
 ## Devices from before per-device keys
 
@@ -25,24 +29,27 @@ read, and each unlock prints the paths of those still there.
 The app never deletes them. Remove them by hand after that unlock (the app
 quit), from the storage folder in the app's data folder:
 
-- Linux: `shred -u ~/.local/share/org.commonty.app/storage/{key,recovery-pending,device-key,ring}`
-- Mac: `rm -P ~/Library/Application\ Support/org.commonty.app/storage/{key,recovery-pending,device-key,ring}`
+- Linux: `shred -u ~/.local/share/org.commonty.app/commonty/{key,recovery-pending,device-key,ring}`
+- Mac: `rm -P ~/Library/Application\ Support/org.commonty.app/commonty/{key,recovery-pending,device-key,ring}`
 - Windows: delete `key`, `recovery-pending`, `device-key` and `ring` in
-  `%APPDATA%\org.commonty.app\storage`
+  `%APPDATA%\org.commonty.app\commonty`
 
 Removing `key` or `recovery-pending` before a box was reached leaves the
 device unable to open its files; the recovery key still sets it up again.
 
-On Linux the app's `storage` folder is the same folder WebKitGTK keeps the
-window's site storage in (per-origin folders and a `salt` file; the app's
-data folder is the window's too). Their names differ, but moving the app's
-to a folder of its own is open.
+## The storage folder
+
+It is `commonty` in the app's data folder. Earlier builds used `storage`,
+which on Linux is also where WebKitGTK keeps the window's site storage. At
+start, storage's own files there are renamed into `commonty` (only storage's
+names, never WebKit's; nothing copied or deleted), once, while `commonty`
+has no catalog yet.
 
 ## Saving while locked
 
 A file saved while locked is sealed to the inbox key of the account's current
 generation (a public key derived from it, storage's `inbox.rs`) and kept in
-`storage/inbox/` on the device. The next unlock opens each item and saves it
+`commonty/inbox/` on the device. The next unlock opens each item and saves it
 like any file, in the order saved, and the next sync uploads it. Not done:
 uploading while locked, since every request to a box is signed with the
 device key. If the account moved to a new generation since the last unlock,
@@ -89,6 +96,13 @@ per run. Where boxes are is taken from the Worker only when the device knows
 the Worker's key, and checked by the client. Each unlock connects, takes in
 the inbox, syncs (other devices' files appear) and connects again. The window's
 commands are unchanged. A device the boxes' account no longer lists (revoked)
-does not unlock. Not done: syncing again while unlocked, and showing a box
-that is away; an unlock waits out each away box's connect timeout (3 s a
-try).
+does not unlock, and locks at the next sync.
+
+While unlocked it syncs every 5 minutes, and at once when the network
+changes (the local addresses its routes would use; nothing is sent to learn
+them). Before each sync every box is tried side by side. One that does not
+answer is left alone for 30 s, doubling to 5 minutes, and every call to it
+fails at once meanwhile, so away boxes cost one connect timeout (3 s) per
+sync together, not one per box and call; a new network tries them all again
+(`core::sync`, `net::Reach`). The window's commands wait while a sync runs.
+Not done: showing a box that is away.

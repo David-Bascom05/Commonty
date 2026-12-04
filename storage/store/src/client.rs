@@ -1,7 +1,7 @@
 use crate::account::{newer, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
-    log_header, log_record, read_log, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
+    frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec, BundleState, Catalog, ChunkLoc, ChunkRef,
     Entry, Setting, Stray,
 };
 use crate::codec::Writer;
@@ -156,6 +156,9 @@ pub struct Client {
     // the device key is held elsewhere (the app's key store): no key file is
     // read or written here, and the ring lives in memory only (open_with)
     held: bool,
+    // with a held key, the catalog and its log are sealed under this at
+    // rest; it is sealed to the device key in `local-key`
+    local: Option<Key>,
     pub cat: Catalog,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
     parents: BTreeSet<VersionId>,
@@ -240,6 +243,36 @@ fn device_key(dir: &Path) -> Result<Arc<dyn DeviceKey>, Error> {
         }
     };
     Ok(Arc::new(FileDeviceKey::from_secret(secret)))
+}
+
+const LOCAL_MAGIC: &[u8; 8] = b"CTYLOCL1";
+const CATALOG_AAD: &[u8] = b"commonty catalog at rest";
+
+fn log_aad(snapshot: u64) -> Vec<u8> {
+    [&b"commonty log at rest "[..], &snapshot.to_le_bytes()].concat()
+}
+
+// The key the catalog is sealed under on this device, itself sealed to the
+// device key: made the first time, opened only while the device key is.
+fn local_key(dir: &Path, device: &dyn DeviceKey) -> Result<Key, Error> {
+    match fs::read(dir.join("local-key")) {
+        Ok(b) => {
+            let body = b
+                .strip_prefix(&LOCAL_MAGIC[..])
+                .ok_or(Error::Corrupt("local key"))?;
+            device
+                .unseal(body)?
+                .try_into()
+                .map_err(|_| Error::Corrupt("local key"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let k: Key = random_bytes()?;
+            let sealed = seal_to(&device.seal_public(), &k)?;
+            atomic_write(dir, "local-key", &[&LOCAL_MAGIC[..], &sealed].concat(), None)?;
+            Ok(k)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn set_up(dir: &Path) -> bool {
@@ -379,6 +412,7 @@ impl Client {
             account: Account::new(owner),
             root: None,
             held: false,
+            local: None,
             cat,
             stores: HashMap::new(),
             parents: BTreeSet::new(),
@@ -477,7 +511,7 @@ impl Client {
             c.save_keys()?;
             fs::remove_file(dir.join("key"))?;
         }
-        c.finish_open()
+        c.finish_open(false)
     }
 
     // A device whose key is held elsewhere (the app's key store, through
@@ -489,7 +523,16 @@ impl Client {
     // link the recovery key signs (refresh_account); after that the file is
     // never read again, and the owner removes it.
     pub fn open_with(dir: &Path, device: Arc<dyn DeviceKey>) -> Result<Client, Error> {
-        let cat = Catalog::decode(&fs::read(dir.join("catalog"))?)?;
+        let local = local_key(dir, device.as_ref())?;
+        let raw = fs::read(dir.join("catalog"))?;
+        // a plain catalog (from before, or the storage command) is sealed
+        // at the first save, below
+        let sealed = raw.starts_with(LOCAL_MAGIC);
+        let cat = if sealed {
+            Catalog::decode(&crypto::open(&local, CATALOG_AAD, &raw[LOCAL_MAGIC.len()..])?)?
+        } else {
+            Catalog::decode(&raw)?
+        };
         let account = match fs::read(dir.join("account")) {
             Ok(b) => Some(Account::decode(&b)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -535,6 +578,7 @@ impl Client {
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
         c.held = true;
+        c.local = Some(local);
         c.account = account;
         c.ring = ring;
         c.root = root;
@@ -542,10 +586,15 @@ impl Client {
             c.save_keys()?;
         }
         c.note_inbox_key()?;
-        c.finish_open()
+        let mut c = c.finish_open(sealed)?;
+        if !sealed {
+            c.save()?;
+        }
+        Ok(c)
     }
 
-    fn finish_open(self) -> Result<Client, Error> {
+    // `sealed`: the log is sealed at rest as the catalog was
+    fn finish_open(self, sealed: bool) -> Result<Client, Error> {
         let mut c = self;
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         let dir = c.dir.clone();
@@ -561,7 +610,16 @@ impl Client {
         }
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
-        let (records, valid) = read_log(&log, c.cat.snapshot);
+        let local = c.local.filter(|_| sealed);
+        let snapshot = c.cat.snapshot;
+        let open = move |p: &[u8]| -> Option<Vec<u8>> {
+            crypto::open(&local?, &log_aad(snapshot), p).ok()
+        };
+        let (records, valid) = read_log_with(
+            &log,
+            snapshot,
+            local.is_some().then_some(&open as &crate::catalog::OpenRecord),
+        );
         for r in records {
             for e in r {
                 c.cat.apply(e);
@@ -1210,12 +1268,12 @@ impl Client {
     pub fn save(&mut self) -> Result<(), Error> {
         self.pending.clear();
         self.cat.snapshot += 1;
-        atomic_write(
-            &self.dir,
-            "catalog",
-            &self.cat.encode(false),
-            self.faults.as_deref(),
-        )?;
+        let plain = self.cat.encode(false);
+        let bytes = match &self.local {
+            Some(k) => [&LOCAL_MAGIC[..], &seal(k, CATALOG_AAD, &plain)?].concat(),
+            None => plain,
+        };
+        atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
         let head = log_header(self.cat.snapshot);
         atomic_write(&self.dir, "log", &head, self.faults.as_deref())?;
         self.log_len = head.len() as u64;
@@ -1229,7 +1287,14 @@ impl Client {
         if self.log_len == 0 || self.log_len > LOG_LIMIT {
             return self.save();
         }
-        let rec = log_record(&entries);
+        let rec = match &self.local {
+            Some(k) => frame_record(&seal(
+                k,
+                &log_aad(self.cat.snapshot),
+                &record_payload(&entries),
+            )?),
+            None => log_record(&entries),
+        };
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
         step(self.faults.as_deref())?;
         let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
