@@ -38,12 +38,13 @@ theorem card_filter_get {β : Type*} (l : List β) (P : β → Prop) [DecidableP
   induction l with
   | nil => simp
   | cons a l ih =>
-    rw [Finset.card_filter, Fin.sum_univ_succ]
-    rw [Finset.card_filter] at ih
-    simp only [List.length_cons, List.get_eq_getElem, Fin.val_zero, List.getElem_cons_zero,
-      Fin.val_succ, List.getElem_cons_succ, List.countP_cons] at ih ⊢
+    rw [Finset.card_filter] at ih ⊢
+    show (∑ i : Fin (l.length + 1), if P ((a :: l).get i) then 1 else 0) = _
+    rw [Fin.sum_univ_succ]
+    simp only [List.get_eq_getElem, Fin.val_zero, List.getElem_cons_zero, Fin.val_succ,
+      List.getElem_cons_succ, List.countP_cons] at ih ⊢
     rw [ih]
-    by_cases h : P a <;> simp [h] <;> omega
+    by_cases h : P a <;> simp [h]; omega
 
 theorem survivorsBy_card {α : Type*} [DecidableEq α] (dom : Place → α) (pl : Placement)
     (failed : Finset α) :

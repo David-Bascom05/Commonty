@@ -17,7 +17,7 @@ tpm: dict[str, str] = {}
 results: dict[str, list[float]] = {}
 
 # the thresholds, generous so a busy machine does not fail them
-HOUSE_SHARE = 0.25  # of plain TCP from the same box...
+HOUSE_SHARE = 0.4  # of plain TCP from the same box (0.8 measured)...
 HOUSE_FLOOR = 55.0  # ...or half a gigabit house's 110 MB/s, whichever is lower
 MOVIE_START = 1.0  # seconds, first 64 KB from the middle of a large file
 CATCH_UP = 10.0  # seconds, a week of another device's changes, files aside
@@ -131,11 +131,29 @@ with subtest("files in the house: saved to the two boxes there, read by devices 
         laptop.succeed("cmp /tmp/movie /tmp/out-movie", "rm /tmp/out-movie")
 
 with subtest("a movie starting through the relay, from boxes in the other home"):
-    away = device("/tmp/away", ["b1", "b2"])
+    # A device joins the account through a box it reaches directly (a1), and
+    # tells the Worker, which then relays its requests; then it reaches the
+    # other home's boxes through the relay alone, with a1 stopped.
+    def away_device(d):
+        env = device(d, ["a1"])
+        laptop.succeed(
+            f"{env} commonty-storage sync",
+            f"commonty-storage fleet status --worker {relay} --dir {d} > /dev/null",
+        )
+        for name in ["b1", "b2"]:
+            b = boxes[name]
+            laptop.succeed(
+                f"{env} commonty-storage boxes add {spec(name)} "
+                f"--region {b['region']} --home {b['homeName']} --name {name}"
+            )
+        return env
+
+    away = away_device("/tmp/away")
+    readers = [away_device(f"/tmp/away-reader{i}") for i in range(3)]
+    a1.succeed("systemctl stop commonty-storage")
     laptop.succeed("head -c 64000000 /dev/urandom > /tmp/film")
     laptop.succeed(f"{away} commonty-storage put /tmp/film film", f"{away} commonty-storage sync")
-    for i in range(3):
-        r = device(f"/tmp/away-reader{i}", ["b1", "b2"])
+    for i, r in enumerate(readers):
         laptop.succeed(f"{r} commonty-storage sync")
         at = 32_000_000 + i * 1_000_003
         note("a movie starting through the relay, s",
@@ -143,6 +161,8 @@ with subtest("a movie starting through the relay, from boxes in the other home")
         secs = laptop_time(f"{r} commonty-storage get film /tmp/out-film")
         note("reading through the relay, MB/s", 64 / secs)
         laptop.succeed("cmp /tmp/film /tmp/out-film", "rm /tmp/out-film")
+    a1.succeed("systemctl start commonty-storage")
+    a1.wait_for_open_port(7480)
 
 with subtest("a device back after a week away catches up within seconds, files aside"):
     phone = device("/tmp/phone", ["a1", "a2"])
