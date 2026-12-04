@@ -67,3 +67,7 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 0; }
 .badge.unverified { border-color: var(--error); color: var(--error); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 textarea { font: inherit; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; padding: 0.4rem; }
+#mail-html { width: 100%; height: 60vh; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+#mail-links, #mail-files, #mail-attached { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+#mail-links li, #mail-files li, #mail-attached li { display: flex; gap: 0.75rem; align-items: center; padding: 0.2rem 0; }
+button.link { background: transparent; color: var(--accent); border: none; padding: 0; text-align: left; word-break: break-all; text-decoration: underline; }

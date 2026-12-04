@@ -40,6 +40,12 @@ pub struct Entry {
     // later message reusing the id can never stand in for this one
     #[serde(default)]
     pub hash: String,
+    // sent by this account (the copy sealed to its own mail key): `to` is
+    // whom it went to
+    #[serde(default)]
+    pub sent: bool,
+    #[serde(default)]
+    pub attachments: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -50,6 +56,8 @@ pub struct Filter {
     pub to: Option<String>,
     // shown: not marked spam (or spam alone, when set)
     pub spam: bool,
+    // the sent mail (or the inbox, when not set)
+    pub sent: bool,
     pub text: Option<String>,
 }
 
@@ -85,6 +93,8 @@ impl Entry {
             spam: None,
             labels: vec![],
             hash: blake3::hash(&o.raw).to_hex().to_string(),
+            sent: false,
+            attachments: 0,
         }
     }
 
@@ -100,6 +110,7 @@ impl Entry {
             && f.label.as_ref().is_none_or(|l| self.labels.contains(l))
             && f.to.as_ref().is_none_or(|a| &self.to == a)
             && (self.spam == Some(true)) == f.spam
+            && self.sent == f.sent
             && f.text.as_deref().is_none_or(text)
     }
 }

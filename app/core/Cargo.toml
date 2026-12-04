@@ -12,10 +12,20 @@ serde_json = "1"
 # app.json's signature, as Tauri's updater checks its packages
 minisign-verify = "0.3"
 base64 = "0.22"
+# the links' placeholders in a message's HTML
+getrandom = "0.2"
 # what the window types (PINs, passwords, the recovery key) arrives in memory that is wiped
 zeroize = { version = "1", features = ["serde"] }
+# the inbox's messages: MIME parts, encoded headers and charsets (Stalwart's parser)
+mail-parser = { version = "0.11", features = ["full_encoding"] }
+# member mail written with attachments
+mail-builder = { version = "0.4", default-features = false }
+# HTML mail, cleaned before the sandboxed frame shows it
+ammonia = "4"
 
 [dev-dependencies]
+# the message size the mail Worker and the sealed format take
+commonty-mail-core = { path = "../../core/mail/core" }
 proptest = "1"
 # test update keys, made in each test: the real key stays offline
 minisign = "0.7"

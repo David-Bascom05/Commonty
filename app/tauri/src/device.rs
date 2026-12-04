@@ -34,6 +34,8 @@ pub(crate) struct Inner {
     // when the client last synced, and the network it was on then
     pub(crate) synced: u64,
     network: Option<String>,
+    // files attached to the message being written, as the person picked them
+    pub(crate) draft: Vec<commonty_app_core::message::Attached>,
 }
 
 pub struct Device {
@@ -53,8 +55,9 @@ pub struct Device {
 impl Inner {
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
-            // the files' keys go with the client
+            // the files' keys go with the client, and what was attached
             self.client = None;
+            self.draft.clear();
         }
     }
 }
@@ -95,6 +98,7 @@ impl Device {
                 settings,
                 synced: 0,
                 network: None,
+                draft: Vec::new(),
             }),
             cfg,
             users: Mutex::new(None),

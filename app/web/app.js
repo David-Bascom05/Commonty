@@ -322,6 +322,7 @@ function mailFilter() {
     unread: v === "unread",
     membersOnly: v === "members",
     spam: v === "spam",
+    sent: v === "sent",
     to: $("mail-to").value || null,
     label: $("mail-label").value.trim() || null,
     text: $("mail-search").value.trim() || null,
@@ -353,13 +354,14 @@ async function listMail() {
     if (!e.read) li.classList.add("unread");
     const who = document.createElement("span");
     who.className = "who";
-    who.textContent = e.member ? e.from : (e.from || e.fromAddress || "unknown sender");
+    who.textContent = e.sent ? `To ${e.to}` : e.member ? e.from : (e.from || e.fromAddress || "unknown sender");
+    if (e.spoofed) who.textContent = e.fromAddress;
     const when = document.createElement("span");
     when.className = "quiet";
     when.textContent = new Date(e.received * 1000).toLocaleString();
     const subject = document.createElement("span");
     subject.className = "subject";
-    subject.textContent = e.subject || "(no subject)";
+    subject.textContent = (e.subject || "(no subject)") + (e.attachments ? ` · ${e.attachments} attached` : "");
     li.append(who, when, subject, badge(e));
     li.addEventListener("click", () => openMail(e.id, li));
     return li;
@@ -376,9 +378,44 @@ async function openMail(id, li) {
     mailOpen = m.entry;
     $("mail-subject").textContent = m.entry.subject || "(no subject)";
     $("mail-from").replaceChildren(
-      document.createTextNode(m.entry.member ? `${m.entry.from} ` : `${m.entry.from} <${m.entry.fromAddress}> `),
+      document.createTextNode(m.entry.sent ? `To ${m.entry.to} ` : m.entry.member ? `${m.entry.from} ` : `${m.entry.from} <${m.entry.fromAddress}> `),
       badge(m.entry));
-    $("mail-text").textContent = m.text;
+    // a display name dressed as another address: the real one, first
+    $("mail-really").textContent = m.entry.spoofed ? `Really from ${m.entry.fromAddress}` : "";
+    show("mail-really", m.entry.spoofed);
+    // HTML only in the mail frame, as the app cleaned it; else the text
+    $("mail-html").srcdoc = m.html ?? "";
+    show("mail-html", m.html !== null);
+    $("mail-text").textContent = m.html === null ? m.text : "";
+    const notes = [];
+    if (m.blocked) notes.push(`${m.blocked} remote ${m.blocked === 1 ? "image" : "images"} not loaded.`);
+    if (m.note) notes.push(m.note);
+    $("mail-note").textContent = notes.join(" ");
+    show("mail-note", notes.length > 0);
+    $("mail-links").replaceChildren(...m.links.map((url, index) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "link";
+      b.textContent = url;
+      b.title = "Open in the browser";
+      b.addEventListener("click", () => mailCall({ do: "openLink", id, index }));
+      li.append(b);
+      return li;
+    }));
+    show("mail-links", m.links.length > 0);
+    $("mail-files").replaceChildren(...m.attachments.map((a) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = `${a.name} (${a.mime}, ${size(a.size)})`;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "Save";
+      b.addEventListener("click", () => mailCall({ do: "save", id, index: a.index }));
+      li.append(name, b);
+      return li;
+    }));
+    show("mail-files", m.attachments.length > 0);
     const reply = $("mail-reply");
     reply.hidden = false;
     reply.disabled = !m.entry.canReply;
@@ -387,6 +424,28 @@ async function openMail(id, li) {
     show("mail-not-spam", m.entry.spam);
     show("mail-add-label", true);
   } catch (e) { $("mail-error").textContent = String(e); }
+}
+
+// a call that changes nothing in the list
+async function mailCall(action) {
+  $("mail-error").textContent = "";
+  try { return await invoke("mail", { action }); }
+  catch (e) { $("mail-error").textContent = String(e); return null; }
+}
+
+function renderAttached(list) {
+  if (!list) return;
+  $("mail-attached").replaceChildren(...list.map((a) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = `${a.name} (${size(a.size)})`;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "Remove";
+    b.addEventListener("click", async () => renderAttached(await mailCall({ do: "unattach", index: a.index })));
+    li.append(name, b);
+    return li;
+  }));
 }
 
 async function mailDo(action) {
@@ -406,7 +465,7 @@ $("mail-add-label").addEventListener("change", (e) => {
 $("mail-reply").addEventListener("click", () => {
   if (!mailOpen?.canReply) return;
   show("mail-write", true);
-  $("mail-to-addr").value = mailOpen.from;
+  $("mail-to-addr").value = mailOpen.sent ? mailOpen.to : mailOpen.from;
   $("mail-subj").value = mailOpen.subject.startsWith("Re: ") ? mailOpen.subject : `Re: ${mailOpen.subject}`;
 });
 $("mail-compose").addEventListener("click", () => {
@@ -422,8 +481,14 @@ $("mail-write").addEventListener("submit", async (e) => {
     const yes = window.confirm(`${message.to} is an alias. Commonty cannot confirm whose it is; the mail service says it reaches ${sent.aliasOf}. Send it to ${sent.aliasOf}?`);
     sent = yes ? await mailDo({ ...message, confirm: sent.aliasOf }) : null;
   }
-  if (sent?.ok) { $("mail-body").value = ""; show("mail-write", false); }
+  if (sent?.ok) {
+    $("mail-body").value = "";
+    $("mail-attached").replaceChildren();
+    show("mail-write", false);
+    if (sent.notKept) $("mail-error").textContent = `Sent. The copy in Sent was not kept: ${sent.notKept}`;
+  }
 });
+$("mail-attach").addEventListener("click", async () => renderAttached(await mailCall({ do: "attach" })));
 
 async function listAliases() {
   const list = await mailDo({ do: "aliases" });

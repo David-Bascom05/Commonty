@@ -63,6 +63,11 @@ pub struct Summary {
     pub size: u64,
     #[serde(default)]
     pub checks: Checks,
+    // on the copy of member mail a sender keeps (sealed to their own mail
+    // key, signed by their device): whom it went to. Believed only on a
+    // copy from the member's own account (the app checks)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sent_to: String,
 }
 
 impl Summary {

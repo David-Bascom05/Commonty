@@ -1,0 +1,28 @@
+From: Newsletter <news@shop.example>
+To: ann@commonty.org
+Subject: Our news
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="rel"
+
+--rel
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=us-ascii
+
+Our news, as text.
+--alt
+Content-Type: text/html; charset=us-ascii
+
+<html><body><p>Our news</p><img src="cid:logo@shop.example" alt="logo"><img src="https://cdn.shop.example/banner.png" alt="banner"><img src="http://track.shop.example/open?u=ann" width="1" height="1"></body></html>
+--alt--
+
+--rel
+Content-Type: image/png; name="logo.png"
+Content-Transfer-Encoding: base64
+Content-ID: <logo@shop.example>
+Content-Disposition: inline; filename="logo.png"
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLv
+AAAAAElFTkSuQmCC
+--rel--

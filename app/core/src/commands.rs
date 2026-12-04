@@ -189,7 +189,19 @@ pub enum Mail {
     /// to a member: sealed for them on this device. To an alias, only once
     /// the person confirms the username it reaches (`confirm`): the mail
     /// service alone says whose an alias is
+    /// The files attached (`Attach`) go with it, sealed whole; a copy is
+    /// kept in the sender's own inbox as sent
     Send { to: String, subject: String, body: String, #[serde(default)] confirm: Option<String> },
+    /// files for the next message, picked by the person in the system's own
+    /// dialog: the window never names a file
+    Attach,
+    Unattach { index: usize },
+    /// one attachment, written where the person picks in the system's own
+    /// dialog; never opened
+    Save { id: String, index: usize },
+    /// a link of the message, by its place in `MailMessage::links`, opened in
+    /// the system browser
+    OpenLink { id: String, index: usize },
     Aliases,
     MakeAlias { name: String },
     SwitchAlias { name: String, on: bool },
@@ -205,6 +217,8 @@ pub struct MailFilter {
     pub to: Option<String>,
     /// the spam view instead of the inbox
     pub spam: bool,
+    /// the mail this account sent instead of the inbox
+    pub sent: bool,
     /// searched on the device, in the summaries and the messages themselves
     pub text: Option<String>,
 }
@@ -231,6 +245,11 @@ pub struct MailEntry {
     pub labels: Vec<String>,
     /// Reply works for member mail only
     pub can_reply: bool,
+    /// sent by this account: `to` is whom to
+    pub sent: bool,
+    /// the display name looks like an address other than `from_address`
+    pub spoofed: bool,
+    pub attachments: u32,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -247,6 +266,13 @@ pub struct MailList {
 pub struct MailMessage {
     pub entry: MailEntry,
     pub text: String,
+    /// the sandboxed frame's document (crate::message::show), or none
+    pub html: Option<String>,
+    pub links: Vec<String>,
+    pub attachments: Vec<crate::message::Part>,
+    /// remote images and other content, left out
+    pub blocked: usize,
+    pub note: Option<String>,
     /// the tooltip on the greyed-out Reply of outside mail
     pub no_reply: Option<String>,
 }
@@ -291,5 +317,11 @@ mod tests {
         let l: Mail = serde_json::from_str(r#"{"do":"list","filter":{"membersOnly":true,"text":"x"}}"#).unwrap();
         assert!(matches!(l, Mail::List { filter } if filter.members_only && filter.text.as_deref() == Some("x")));
         assert!(serde_json::from_str::<Mail>(r#"{"do":"delete","id":"x"}"#).is_err());
+        let s: Mail = serde_json::from_str(r#"{"do":"save","id":"x","index":2}"#).unwrap();
+        assert_eq!(s, Mail::Save { id: "x".into(), index: 2 });
+        // the window names no file: attaching takes nothing but the request
+        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach);
+        let o: Mail = serde_json::from_str(r#"{"do":"openLink","id":"x","index":0}"#).unwrap();
+        assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
     }
 }

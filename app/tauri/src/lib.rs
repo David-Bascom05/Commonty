@@ -35,7 +35,11 @@ pub fn run() {
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     smoke::start();
-    let builder = background::plugins(tauri::Builder::default());
+    // the dialogs and the browser are asked for from Rust only: no
+    // capability grants the window their commands
+    let builder = background::plugins(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init());
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
     builder

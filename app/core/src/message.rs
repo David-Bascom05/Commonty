@@ -1,0 +1,505 @@
+//! A message as the inbox shows it (docs/design/email.md, Reading): its MIME
+//! parts read on the device (multipart mixed, alternative, related, nested
+//! messages; encoded headers and charsets), the text, the HTML cleaned for a
+//! sandboxed frame, the links and attachments listed for the person to act
+//! on, and member mail written with attachments.
+//!
+//! HTML is cleaned by ammonia to a short list of tags and attributes: no
+//! scripts, styles, forms, frames or event handlers survive. Nothing remote
+//! is ever loaded: an image is shown only when it is a part of the message
+//! (`cid:`), decoded here and handed over as data; any other image is left
+//! out and counted. Links lose their targets in the frame (a title shows the
+//! real one) and are listed beside it, opened by the app only after a click.
+use ammonia::Builder;
+use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
+use serde::Serialize;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+/// The largest message, as the mail Worker and the sealed format take it
+/// (commonty_mail_core::stream::MOST)
+pub const MOST: usize = 25 * 1024 * 1024;
+// past these, a message is shown as text only
+const MOST_PARTS: usize = 1000;
+const MOST_HTML: usize = 4 << 20;
+// the HTML parser's work grows with the square of how deep tags nest, and
+// they nest at most as deep as there are tags: past this many (a long
+// newsletter has a few thousand) the HTML is shown as text
+const MOST_TAGS: usize = 20_000;
+const MOST_INLINE: usize = 8 << 20;
+// what the window is given of the text at most
+const MOST_TEXT: usize = 1 << 20;
+const MOST_LINKS: usize = 500;
+
+/// The policy written into the frame's own document, on top of the
+/// window's (which a srcdoc frame inherits): nothing but the message's own
+/// images, as data
+pub const FRAME_POLICY: &str = "default-src 'none'; img-src data:; form-action 'none'";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// which attachment: what saving names
+    pub index: usize,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown {
+    pub text: String,
+    /// the frame's whole document, cleaned; none when there is no HTML or it
+    /// cannot be shown safely (then `text` is the HTML as text)
+    pub html: Option<String>,
+    /// the links' real targets, http and https only, in order
+    pub links: Vec<String>,
+    pub attachments: Vec<Part>,
+    /// images and other content from elsewhere, left out
+    pub blocked: usize,
+    /// why the message is shown other than as sent
+    pub note: Option<String>,
+}
+
+fn parse(raw: &[u8]) -> Option<mail_parser::Message<'_>> {
+    MessageParser::default().parse(raw)
+}
+
+fn cut(mut s: String, most: usize) -> (String, bool) {
+    if s.len() <= most {
+        return (s, false);
+    }
+    let mut at = most;
+    while !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    s.truncate(at);
+    (s, true)
+}
+
+/// A header's value with its encoded words (RFC 2047) and charset decoded,
+/// on one line: for the summary's subject and From
+pub fn decode_header(value: &str) -> String {
+    if !value.contains("=?") {
+        return value.to_string();
+    }
+    let raw = format!("Subject: {}\r\n\r\n", value.replace(['\r', '\n'], " "));
+    parse(raw.as_bytes())
+        .and_then(|m| m.subject().map(str::to_string))
+        .unwrap_or_else(|| value.to_string())
+}
+
+/// The display name of a From header, decoded; empty when it has none
+pub fn display_name(from: &str) -> String {
+    let raw = format!("From: {}\r\n\r\n", from.replace(['\r', '\n'], " "));
+    let m = parse(raw.as_bytes());
+    let name = m
+        .as_ref()
+        .and_then(|m| m.from())
+        .and_then(Address::first)
+        .and_then(|a| a.name())
+        .map(str::to_string);
+    name.unwrap_or_default().trim().to_string()
+}
+
+fn looks_like_address(s: &str) -> Option<String> {
+    s.split(|c: char| c.is_whitespace() || "<>()\"'[],;:".contains(c))
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .find(|w| {
+            let mut halves = w.splitn(2, '@');
+            matches!((halves.next(), halves.next()), (Some(a), Some(d)) if !a.is_empty() && d.contains('.'))
+        })
+        .map(str::to_lowercase)
+}
+
+/// A display name dressed as an address other than the real one
+/// ("support@bank.com" <x@elsewhere.net>): the inbox then shows the real
+/// address first
+pub fn spoofed(name: &str, address: &str) -> bool {
+    looks_like_address(name).is_some_and(|a| a != address.trim().to_lowercase())
+}
+
+fn attachment_name(part: &mail_parser::MessagePart, index: usize) -> String {
+    let name = part
+        .attachment_name()
+        .map(str::to_string)
+        .or_else(|| part.message().and_then(|m| m.subject()).map(|s| format!("{s}.eml")));
+    safe_file_name(&name.unwrap_or_else(|| format!("attachment-{}", index + 1)))
+}
+
+/// A name a file can be saved under: no folders, no control characters
+pub fn safe_file_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c))
+        .take(120)
+        .collect();
+    let clean = clean.trim().trim_start_matches('.').to_string();
+    if clean.is_empty() {
+        "attachment".into()
+    } else {
+        clean
+    }
+}
+
+fn mime_of(part: &mail_parser::MessagePart) -> String {
+    match part.content_type() {
+        Some(ct) => match ct.subtype() {
+            Some(sub) => format!("{}/{}", ct.ctype(), sub),
+            None => ct.ctype().to_string(),
+        },
+        None if part.message().is_some() => "message/rfc822".into(),
+        None => "application/octet-stream".into(),
+    }
+    .to_lowercase()
+}
+
+// only the image formats a browser decodes plainly, and only when the bytes
+// are what they say: never SVG
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "&#39;")
+}
+
+fn cid_key(s: &str) -> String {
+    s.trim().trim_start_matches('<').trim_end_matches('>').to_lowercase()
+}
+
+struct Cleaned {
+    html: String,
+    links: Vec<String>,
+    blocked: usize,
+    used: HashSet<String>,
+}
+
+/// HTML cleaned for the frame: `images` are the message's own, by content
+/// id, as data URIs
+fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
+    let mut nonce = [0u8; 8];
+    // the links' placeholders cannot be guessed by the message
+    if getrandom::getrandom(&mut nonce).is_err() {
+        nonce = [7; 8];
+    }
+    let marker = format!("#m{}-", nonce.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let links = Arc::new(Mutex::new(Vec::<String>::new()));
+    let blocked = Arc::new(Mutex::new(0usize));
+    let used = Arc::new(Mutex::new(HashSet::<String>::new()));
+    let (l, b, u, imgs, m) = (links.clone(), blocked.clone(), used.clone(), images.clone(), marker.clone());
+
+    let tags: HashSet<&str> = [
+        "a", "abbr", "b", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del",
+        "div", "dl", "dt", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li", "mark",
+        "ol", "p", "pre", "q", "s", "small", "span", "strike", "strong", "sub", "sup", "table", "tbody", "td",
+        "tfoot", "th", "thead", "tr", "tt", "u", "ul",
+    ]
+    .into_iter()
+    .collect();
+    let mut attrs: HashMap<&str, HashSet<&str>> = HashMap::new();
+    attrs.insert("a", ["href"].into_iter().collect());
+    attrs.insert("img", ["src", "alt", "width", "height"].into_iter().collect());
+    for t in ["td", "th"] {
+        attrs.insert(t, ["colspan", "rowspan", "align", "valign", "width"].into_iter().collect());
+    }
+    attrs.insert("table", ["width", "border", "cellpadding", "cellspacing", "align"].into_iter().collect());
+    for t in ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6"] {
+        attrs.insert(t, ["align"].into_iter().collect());
+    }
+    attrs.insert("ol", ["start"].into_iter().collect());
+    // dropped with everything inside them
+    let gone: HashSet<&str> = [
+        "script", "style", "title", "noscript", "template", "iframe", "frame", "frameset", "object", "embed",
+        "applet", "svg", "math", "select", "textarea", "xmp", "noembed", "noframes", "head", "button", "audio",
+        "video", "canvas", "map",
+    ]
+    .into_iter()
+    .collect();
+    let cleaned = Builder::default()
+        .tags(tags)
+        .clean_content_tags(gone)
+        .generic_attributes(["title", "lang", "dir"].into_iter().collect())
+        .tag_attributes(attrs)
+        .generic_attribute_prefixes(HashSet::new())
+        .url_schemes(["http", "https", "cid"].into_iter().collect())
+        .url_relative(ammonia::UrlRelative::PassThrough)
+        .link_rel(Some("noopener noreferrer"))
+        .strip_comments(true)
+        .attribute_filter(move |element, attribute, value| match (element, attribute) {
+            // a title of the message's own on a link would hide the real target
+            ("a", "title") => None,
+            ("a", "href") => {
+                let v = value.trim();
+                let lower = v.to_ascii_lowercase();
+                if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+                    return None;
+                }
+                let mut l = l.lock().unwrap_or_else(|e| e.into_inner());
+                if l.len() >= MOST_LINKS {
+                    return None;
+                }
+                l.push(v.to_string());
+                Some(Cow::Owned(format!("{m}{}", l.len() - 1)))
+            }
+            ("img", "src") => {
+                let v = value.trim();
+                let found = v
+                    .get(..4)
+                    .filter(|s| s.eq_ignore_ascii_case("cid:"))
+                    .and_then(|_| {
+                        let key = cid_key(&v[4..]);
+                        imgs.get(&key).map(|d| (key, d.clone()))
+                    });
+                match found {
+                    Some((key, data)) => {
+                        u.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
+                        Some(Cow::Owned(data))
+                    }
+                    None => {
+                        *b.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                        None
+                    }
+                }
+            }
+            _ => Some(Cow::Borrowed(value)),
+        })
+        .clean(html)
+        .to_string();
+    let links = links.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // each placeholder written back with its real target as the title
+    let mut html = cleaned;
+    for (i, target) in links.iter().enumerate().rev() {
+        let at = format!("href=\"{marker}{i}\"");
+        html = html.replace(&at, &format!("{at} title=\"{}\"", escape(target)));
+    }
+    let blocked = *blocked.lock().unwrap_or_else(|e| e.into_inner());
+    let used = used.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    Cleaned { html, links, blocked, used }
+}
+
+fn frame_document(body: &str) -> String {
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_POLICY}\">\
+         <meta name=\"referrer\" content=\"no-referrer\"></head><body>{body}</body></html>"
+    )
+}
+
+/// What the inbox shows of a message
+pub fn show(raw: &[u8]) -> Shown {
+    let Some(m) = parse(raw) else {
+        let (text, cut_off) = cut(String::from_utf8_lossy(raw).into_owned(), MOST_TEXT);
+        return Shown {
+            text,
+            note: cut_off.then(|| "Only the start of this message is shown.".into()),
+            ..Shown::default()
+        };
+    };
+    if m.parts.len() > MOST_PARTS {
+        let (text, _) = cut(m.body_text(0).map(Cow::into_owned).unwrap_or_default(), MOST_TEXT);
+        return Shown {
+            text,
+            note: Some(format!("This message has more than {MOST_PARTS} parts: only its first text is shown.")),
+            ..Shown::default()
+        };
+    }
+
+    let text: String = (0..m.text_body.len())
+        .filter_map(|i| m.body_text(i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (text, text_cut) = cut(text, MOST_TEXT);
+
+    // the message's own images, by content id, as data
+    let mut images = HashMap::new();
+    let mut inline_size = 0;
+    for &id in &m.attachments {
+        let Some(part) = m.part(id) else { continue };
+        let (Some(cid), Some(kind)) = (part.content_id(), image_type(part.contents())) else {
+            continue;
+        };
+        inline_size += part.contents().len();
+        if inline_size > MOST_INLINE {
+            break;
+        }
+        images.insert(cid_key(cid), format!("data:{kind};base64,{}", base64(part.contents())));
+    }
+
+    let has_html = m
+        .html_body
+        .iter()
+        .any(|&id| matches!(m.part(id).map(|p| &p.body), Some(PartType::Html(_))));
+    let mut shown = Shown { text, ..Shown::default() };
+    let mut used = HashSet::new();
+    if has_html {
+        let html: String = m
+            .html_body
+            .iter()
+            .filter_map(|&id| match &m.part(id)?.body {
+                PartType::Html(h) => Some(h.to_string()),
+                PartType::Text(t) => Some(format!("<pre>{}</pre>", escape(t))),
+                _ => None,
+            })
+            .collect();
+        let tags = html.as_bytes().windows(2).filter(|w| w[0] == b'<' && w[1].is_ascii_alphabetic()).count();
+        let c = if tags <= MOST_TAGS && html.len() <= MOST_HTML {
+            clean_html(&html, &images)
+        } else {
+            Cleaned { html: String::new(), links: vec![], blocked: 0, used: HashSet::new() }
+        };
+        if tags <= MOST_TAGS && c.html.len() <= MOST_HTML {
+            shown.html = Some(frame_document(&c.html));
+            shown.links = c.links;
+            shown.blocked = c.blocked;
+            used = c.used;
+        } else {
+            shown.note = Some("This message's HTML is too large to show safely: it is shown as text.".into());
+        }
+    }
+    if text_cut && shown.html.is_none() {
+        shown.note = Some("Only the start of this message is shown.".into());
+    }
+    // attachments: everything that is not a body part shown, inline images
+    // the HTML used left out
+    for (index, &id) in m.attachments.iter().enumerate() {
+        let Some(part) = m.part(id) else { continue };
+        if part.content_id().is_some_and(|c| used.contains(&cid_key(c))) {
+            continue;
+        }
+        shown.attachments.push(Part {
+            index,
+            name: attachment_name(part, index),
+            mime: mime_of(part),
+            size: part.contents().len() as u64,
+        });
+    }
+    shown
+}
+
+/// The text search and the spam filter read: the decoded text parts
+pub fn text_of(raw: &[u8]) -> String {
+    match parse(raw) {
+        Some(m) if m.parts.len() <= MOST_PARTS => {
+            (0..m.text_body.len()).filter_map(|i| m.body_text(i)).collect::<Vec<_>>().join("\n")
+        }
+        Some(m) => m.body_text(0).map(Cow::into_owned).unwrap_or_default(),
+        None => String::from_utf8_lossy(raw).into_owned(),
+    }
+}
+
+/// How many attachments a message carries, for the inbox list
+pub fn count_attachments(raw: &[u8]) -> u32 {
+    match parse(raw) {
+        Some(m) if m.parts.len() <= MOST_PARTS => m.attachments.len() as u32,
+        _ => 0,
+    }
+}
+
+/// One attachment, decoded: its name, type and bytes
+pub fn attachment(raw: &[u8], index: usize) -> Option<(String, String, Vec<u8>)> {
+    let m = parse(raw)?;
+    if m.parts.len() > MOST_PARTS {
+        return None;
+    }
+    let part = m.part(*m.attachments.get(index)?)?;
+    Some((attachment_name(part, index), mime_of(part), part.contents().to_vec()))
+}
+
+/// A file attached to member mail
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attached {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Attached {
+    pub fn view(&self, index: usize) -> Part {
+        Part { index, name: self.name.clone(), mime: self.mime.clone(), size: self.bytes.len() as u64 }
+    }
+}
+
+/// The type a file is sent as, by its name
+pub fn mime_for(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "txt" => "text/plain",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "zip" => "application/zip",
+        "csv" => "text/csv",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "eml" => "message/rfc822",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Room left for files: what a message of `MOST` holds once they are
+/// encoded (base64, a third larger) beside the text
+pub fn fits(files: &[Attached], body: &str) -> bool {
+    let encoded: usize = files.iter().map(|f| f.bytes.len().div_ceil(57) * 78 + 512).sum();
+    encoded + body.len() * 3 + 16 * 1024 <= MOST
+}
+
+/// Member mail as sent: plain text, the files attached; headers encoded
+/// where they need to be. `id` makes the Message-ID (no host name in it)
+pub fn compose(
+    from: &str,
+    to: &str,
+    subject: &str,
+    date: u64,
+    body: &str,
+    files: &[Attached],
+    id: &str,
+) -> Result<Vec<u8>, String> {
+    if subject.chars().any(char::is_control) {
+        return Err("the subject is one line".into());
+    }
+    let mut b = mail_builder::MessageBuilder::new()
+        .from(from)
+        .to(to)
+        .subject(subject)
+        .date(date)
+        .message_id(format!("{id}@commonty"))
+        .text_body(body);
+    for f in files {
+        b = b.attachment(f.mime.as_str(), safe_file_name(&f.name), f.bytes.as_slice());
+    }
+    let raw = b.write_to_vec().map_err(|e| e.to_string())?;
+    if raw.len() > MOST {
+        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+    }
+    Ok(raw)
+}
+
+#[cfg(test)]
+mod tests;

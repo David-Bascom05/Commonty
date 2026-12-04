@@ -108,6 +108,7 @@
           <option value="unread">Unread</option>
           <option value="members">From members</option>
           <option value="spam">Spam</option>
+          <option value="sent">Sent</option>
         </select>
         <select id="mail-to"><option value="">Every address</option></select>
         <input id="mail-label" placeholder="Label" autocomplete="off" spellcheck="false">
@@ -120,19 +121,26 @@
         <div class="pane" id="mail-read">
           <h2 id="mail-subject"></h2>
           <p id="mail-from"></p>
+          <p class="warn" id="mail-really" hidden></p>
           <div class="bar">
             <button type="button" id="mail-reply" hidden>Reply</button>
             <button type="button" id="mail-spam" hidden>Spam</button>
             <button type="button" id="mail-not-spam" hidden>Not spam</button>
             <input id="mail-add-label" placeholder="Add a label" autocomplete="off" hidden>
           </div>
+          <iframe id="mail-html" sandbox="" referrerpolicy="no-referrer" title="The message" hidden></iframe>
           <pre id="mail-text"></pre>
+          <p class="quiet" id="mail-note" hidden></p>
+          <ul id="mail-links" hidden></ul>
+          <ul id="mail-files" hidden></ul>
           <form id="mail-write" hidden>
             <label for="mail-to-addr">To (a member)</label>
             <input id="mail-to-addr" autocomplete="off" spellcheck="false" required>
             <label for="mail-subj">Subject</label>
             <input id="mail-subj" autocomplete="off">
             <textarea id="mail-body" rows="10"></textarea>
+            <ul id="mail-attached"></ul>
+            <button type="button" id="mail-attach">Attach files</button>
             <button>Send</button>
           </form>
           <div id="mail-aliases" hidden>

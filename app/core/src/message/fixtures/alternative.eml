@@ -1,0 +1,22 @@
+Delivered-To: ann@commonty.org
+From: =?UTF-8?Q?J=C3=BCrgen_M=C3=BCller?= <juergen@example.de>
+To: ann@commonty.org
+Subject: =?UTF-8?B?R3LDvMOfZSBhdXMgTcO8bmNoZW4=?=
+Date: Thu, 3 Dec 2026 10:00:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="000000000000a1b2c3"
+
+--000000000000a1b2c3
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Gr=C3=BC=C3=9Fe aus M=C3=BCnchen!
+Tickets: https://example.org/tickets?a=3D1&b=3D2
+
+--000000000000a1b2c3
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<div dir=3D"ltr">Gr=C3=BC=C3=9Fe aus <b>M=C3=BCnchen</b>!<br><a href=3D"htt=
+ps://example.org/tickets?a=3D1&amp;b=3D2">Tickets</a></div>
+--000000000000a1b2c3--

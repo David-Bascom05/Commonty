@@ -191,6 +191,89 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(m["noReply"], Value::Null);
     assert!(m["text"].as_str().unwrap().contains("thursday at noon?"));
 
+    // the sender's copy: in ann's sent mail, to bob, never in her inbox
+    let sent = list(ann, MailFilter { sent: true, ..MailFilter::default() });
+    let copy = &sent["entries"][0];
+    assert_eq!((copy["to"].as_str(), copy["sent"].as_bool(), copy["member"].as_bool()), (Some("bob"), Some(true), Some(true)));
+    assert_eq!(copy["read"], true);
+    let opened = ann.mail(&Mail::Open { id: copy["id"].as_str().unwrap().into() }).unwrap();
+    assert!(opened["text"].as_str().unwrap().contains("thursday at noon?"));
+    assert!(list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().all(|e| e["sent"] == false));
+
+    // with files: picked (here, named by the test), sealed whole with the
+    // message, listed and saved by bob as sent; ann's copy has them too
+    let files = tmp.path().join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    let report: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
+    std::fs::write(files.join("report.pdf"), &report).unwrap();
+    std::fs::write(files.join("notes é.txt"), "a note").unwrap();
+    let draft = ann.attach(&[files.join("report.pdf"), files.join("notes é.txt")]).unwrap();
+    assert_eq!(draft.as_array().unwrap().len(), 2);
+    assert_eq!(draft[0]["mime"], "application/pdf");
+    // too much for one message: refused, the draft as it was
+    std::fs::write(files.join("big.bin"), vec![0u8; 19 << 20]).unwrap();
+    assert!(ann.attach(&[files.join("big.bin")]).unwrap_err().contains("25 MB"));
+    let draft = ann.mail(&Mail::Unattach { index: 5 }).unwrap();
+    assert_eq!(draft.as_array().unwrap().len(), 2);
+    // the window can never name a file itself
+    assert!(ann.mail(&Mail::Attach).is_err());
+    ann.mail(&Mail::Send { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), confirm: None })
+        .unwrap();
+    assert_eq!(ann.mail(&Mail::Unattach { index: 0 }).unwrap(), json!([]), "the draft goes with the message");
+    assert_eq!(bob.test_box_fetch(bob_box), 1);
+    let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
+    let e = l["entries"].as_array().unwrap().iter().find(|e| e["subject"] == "Der Bericht für dich").unwrap().clone();
+    assert_eq!(e["attachments"], 2);
+    let bid = e["id"].as_str().unwrap().to_string();
+    let m = bob.mail(&Mail::Open { id: bid.clone() }).unwrap();
+    assert_eq!(m["attachments"][0]["name"], "report.pdf");
+    assert_eq!(m["attachments"][0]["size"], 300_000);
+    assert_eq!(m["attachments"][1]["name"], "notes é.txt");
+    assert_eq!(bob.attachment_name(&bid, 1).unwrap(), "notes é.txt");
+    let saved = tmp.path().join("saved.pdf");
+    bob.save_attachment(&bid, 0, &saved).unwrap();
+    assert_eq!(std::fs::read(&saved).unwrap(), report);
+    assert!(bob.save_attachment(&bid, 2, &saved).is_err());
+    let copies = list(ann, MailFilter { sent: true, ..MailFilter::default() });
+    assert_eq!(copies["entries"][0]["attachments"], 2);
+
+    // HTML from outside: cleaned for the sandboxed frame, its links listed
+    // and opened only by the app, a display name dressed as another address
+    let html = concat!(
+        "From: \"support@bank.example\" <phish@tracker.example>\r\nTo: ann@commonty.org\r\n",
+        "Subject: =?UTF-8?B?S29udG8gZ2VzcGVycnQ=?=\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
+        "<p onclick=\"steal()\">Your account</p><script>steal()</script><img src=\"https://tracker.example/p.gif\">",
+        "<a href=\"https://tracker.example/login\">https://bank.example/login</a><a href=\"javascript:steal()\">x</a>\r\n"
+    );
+    let r = agent
+        .post(&format!("{mail}/test/email"))
+        .header("x-from", "phish@tracker.example")
+        .header("x-to", "ann@commonty.org")
+        .send(html.as_bytes())
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(ann.test_box_fetch(ann_box), 1);
+    let l = list(ann, MailFilter::default());
+    let e = l["entries"].as_array().unwrap().iter().find(|e| e["fromAddress"] == "phish@tracker.example").unwrap().clone();
+    assert_eq!(e["subject"], "Konto gesperrt");
+    assert_eq!(e["from"], "support@bank.example");
+    assert_eq!(e["spoofed"], true);
+    let hid = e["id"].as_str().unwrap().to_string();
+    let m = ann.mail(&Mail::Open { id: hid.clone() }).unwrap();
+    let frame = m["html"].as_str().unwrap();
+    for bad in ["<script", "onclick", "javascript:", "tracker.example/p.gif", "steal()"] {
+        assert!(!frame.contains(bad), "{bad}: {frame}");
+    }
+    assert_eq!(m["blocked"], 1);
+    assert_eq!(m["links"], json!(["https://tracker.example/login"]));
+    assert_eq!(ann.mail_link(&hid, 0).unwrap(), "https://tracker.example/login");
+    assert!(ann.mail_link(&hid, 1).is_err());
+    assert!(ann.mail(&Mail::OpenLink { id: hid.clone(), index: 0 }).is_err(), "only through the app's own browser call");
+    // search reads the decoded text, not the markup
+    assert_eq!(list(ann, MailFilter { text: Some("your account".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(list(ann, MailFilter { text: Some("onclick".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(), 0);
+    ann.mail(&Mail::Mark { id: hid, read: None, spam: Some(true) }).unwrap();
+
     // a lying users service serving bob's mail key as someone else's: refused
     {
         use commonty_accounts_worker::mailside::MailKey;
@@ -236,7 +319,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // marked spam: out of the inbox, in the spam view, the filter trained
     ann.mail(&Mail::Mark { id: id.clone(), read: None, spam: Some(true) }).unwrap();
     assert_eq!(list(ann, MailFilter::default())["entries"].as_array().unwrap().len(), 0);
-    assert_eq!(list(ann, MailFilter { spam: true, ..MailFilter::default() })["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(list(ann, MailFilter { spam: true, ..MailFilter::default() })["entries"].as_array().unwrap().len(), 2);
     ann.mail(&Mail::Label { id: id.clone(), label: "orders".into(), on: true }).unwrap();
     assert_eq!(
         list(ann, MailFilter { spam: true, label: Some("orders".into()), ..MailFilter::default() })["entries"].as_array().unwrap().len(),

@@ -4,6 +4,7 @@
 pub mod audit;
 pub mod commands;
 pub mod lock;
+pub mod message;
 pub mod release;
 pub mod settings;
 pub mod spam;

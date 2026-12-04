@@ -1,0 +1,24 @@
+From: =?ISO-8859-1?Q?Fran=E7ois?= <francois@example.fr>
+To: ann@commonty.org
+Subject: =?ISO-2022-JP?B?GyRCMnE1RCRON28bKEI=?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="cs"
+
+--cs
+Content-Type: text/plain; charset=ISO-2022-JP
+Content-Transfer-Encoding: 7bit
+
+$BL@F|$N2q5D$O==;~$+$i$G$9!#(B
+--cs
+Content-Type: text/plain; charset=koi8-r
+Content-Transfer-Encoding: 8bit
+Content-Disposition: inline
+
+Привет
+--cs
+Content-Type: text/plain; charset=windows-1252
+Content-Transfer-Encoding: quoted-printable
+Content-Disposition: inline
+
+Caf=E9 =96 20 =80
+--cs--

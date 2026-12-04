@@ -6,16 +6,23 @@
 //! deletes the box's copy. Member mail is believed by the sender's device
 //! signature, outside mail by the mail Worker's; anything else is unverified.
 //! The spam filter (`mail/filter.json`) learns only from the member's marks.
-//! Search runs here, on the summaries and on the messages themselves.
+//! Search runs here, on the summaries and on the messages' decoded text.
+//! Messages are read here too (`commonty_app_core::message`): the window
+//! gets text, HTML cleaned for its sandboxed frame, the links and the
+//! attachments listed; saving an attachment and opening a link happen here,
+//! after the person asks. Member mail sent from here is kept as a copy
+//! sealed to the account's own mail key, taken in like any message, as sent.
 use crate::device::Device;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
+use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
+use commonty_accounts_worker::service::State;
 use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::member::seal_for_member;
-use commonty_mail::open::{open_mail, Me, Origin};
+use commonty_mail::open::{open_mail, Me, Opened, Origin};
 use commonty_mail::sealed::Sealed;
 use commonty_mail::summary::{Summary, NO_REPLY};
 use commonty_mail_box::{signed, Answer, Hold, HttpHold};
@@ -23,10 +30,18 @@ use commonty_storage::client::Client;
 use commonty_storage::keys::{DeviceKey, KeySigner};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const INDEX: &str = "mail/index.json";
 pub const FILTER: &str = "mail/filter.json";
+
+pub(crate) enum Sent {
+    // delivered; why the sender's copy was not kept, if it was not
+    Done(Option<String>),
+    // an alias: whose the mail service says it is, for the sender to confirm
+    AliasOf(String),
+}
 
 // where a message is kept: named by its id and the hash of what was opened,
 // so nothing reusing an id ever stands in for a message already taken in
@@ -57,16 +72,56 @@ fn filter_of(c: &Client) -> spam::Filter {
     c.get(FILTER).map(|b| spam::Filter::decode(&b)).unwrap_or_default()
 }
 
-/// the message's text: what follows its headers
-fn body_of(raw: &[u8]) -> String {
-    let text = String::from_utf8_lossy(raw);
-    match text.find("\r\n\r\n").map(|i| i + 4).or_else(|| text.find("\n\n").map(|i| i + 2)) {
-        Some(at) => text[at..].to_string(),
-        None => text.into_owned(),
+// what the spam filter reads of a message
+fn spam_text(e: &Entry, raw: &[u8]) -> String {
+    format!("{} {} {}", e.from, message::decode_header(&e.subject), message::text_of(raw))
+}
+
+// the devices the checked users log lists for an account
+fn devices_in(st: Option<&State>, a: &Key) -> Vec<Key> {
+    st.and_then(|st| rules::find(&st.signin, a).map(|i| (st, i)))
+        .map(|(st, i)| st.signin.accounts[i].ways.iter().filter(|w| w.kind == DEVICE).map(|w| w.key).collect())
+        .unwrap_or_default()
+}
+
+// An opened message kept as a file of the account's own with its entry:
+// a copy this account sealed to itself of what it sent is kept as sent
+fn keep(c: &mut Client, index: &mut Index, filter: &spam::Filter, opened: &Opened, username: Option<&str>, mine: &Key) -> Result<(), String> {
+    let mut entry = Entry::new(opened, username);
+    if opened.origin == Origin::Member(*mine) && !opened.summary.sent_to.is_empty() {
+        entry.sent = true;
+        entry.read = true;
+        entry.to = opened.summary.sent_to.clone();
     }
+    entry.attachments = message::count_attachments(&opened.raw);
+    if !entry.member && filter.is_spam(&spam_text(&entry, &opened.raw)) {
+        entry.spam = Some(true);
+        entry.labels.push("filtered".into());
+    }
+    c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
+    index.add(entry);
+    Ok(())
+}
+
+// a message as taken in, checked against the hash its entry holds
+fn raw_of(c: &Client, e: &Entry) -> Result<Vec<u8>, String> {
+    let raw = c.get(&message_file(e)).map_err(|e| e.to_string())?;
+    if blake3::hash(&raw).to_hex().as_str() != e.hash {
+        return Err("that message was changed since it was taken in".to_string());
+    }
+    Ok(raw)
 }
 
 fn view(e: &Entry) -> MailEntry {
+    // outside mail: the From header's display name, decoded, and whether it
+    // dresses itself as another address
+    let (from, spoofed) = if e.member {
+        (e.from.clone(), false)
+    } else {
+        let name = message::display_name(&e.from);
+        let spoofed = message::spoofed(&name, &e.from_address);
+        (if name.is_empty() { e.from_address.clone() } else { name }, spoofed)
+    };
     let label = if e.member {
         String::new()
     } else if !e.unverified && e.checks.dmarc == "pass" {
@@ -76,10 +131,10 @@ fn view(e: &Entry) -> MailEntry {
     };
     MailEntry {
         id: e.id.clone(),
-        from: e.from.clone(),
+        from,
         from_address: e.from_address.clone(),
         to: e.to.clone(),
-        subject: e.subject.clone(),
+        subject: message::decode_header(&e.subject),
         date: e.date.clone(),
         received: e.received,
         size: e.size,
@@ -89,6 +144,9 @@ fn view(e: &Entry) -> MailEntry {
         spam: e.spam == Some(true),
         labels: e.labels.clone(),
         can_reply: e.member,
+        sent: e.sent,
+        spoofed,
+        attachments: e.attachments,
     }
 }
 
@@ -162,19 +220,7 @@ impl Device {
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let addresses = self.addresses(&account, &key);
         let hold_keys = self.cfg.mail_keys.clone();
-        let devices_of = |a: &Key| -> Vec<Key> {
-            st.as_ref()
-                .and_then(|st| rules::find(&st.signin, a).map(|i| (st, i)))
-                .map(|(st, i)| {
-                    st.signin.accounts[i]
-                        .ways
-                        .iter()
-                        .filter(|w| w.kind == DEVICE)
-                        .map(|w| w.key)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        let devices_of = |a: &Key| devices_in(st.as_ref(), a);
         let username_of = |a: &Key| st.as_ref().and_then(|st| st.username(a));
         self.with_client_mut(|c| {
             let mut index = index_of(c);
@@ -214,14 +260,7 @@ impl Device {
                         Origin::Member(a) => username_of(&a),
                         _ => None,
                     };
-                    let mut entry = Entry::new(&opened, username.as_deref());
-                    let text = format!("{} {} {}", entry.from, entry.subject, body_of(&opened.raw));
-                    if !entry.member && filter.is_spam(&text) {
-                        entry.spam = Some(true);
-                        entry.labels.push("filtered".into());
-                    }
-                    c.put(&message_file(&entry), &opened.raw).map_err(|e| e.to_string())?;
-                    index.add(entry);
+                    keep(c, &mut index, &filter, &opened, username.as_deref(), &account)?;
                     taken.push((store.clone(), name));
                 }
             }
@@ -258,10 +297,7 @@ impl Device {
                 let m = self.with_client_mut(|c| {
                     let mut index = index_of(c);
                     let e = index.get_mut(id).ok_or("no such message")?;
-                    let raw = c.get(&message_file(e)).map_err(|e| e.to_string())?;
-                    if blake3::hash(&raw).to_hex().as_str() != e.hash {
-                        return Err("that message was changed since it was taken in".to_string());
-                    }
+                    let raw = raw_of(c, e)?;
                     let first = !e.read;
                     e.read = true;
                     let entry = view(e);
@@ -269,10 +305,16 @@ impl Device {
                         c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
                         c.save().map_err(|e| e.to_string())?;
                     }
+                    let shown = message::show(&raw);
                     Ok(MailMessage {
                         no_reply: (!entry.can_reply).then(|| NO_REPLY.to_string()),
                         entry,
-                        text: body_of(&raw),
+                        text: shown.text,
+                        html: shown.html,
+                        links: shown.links,
+                        attachments: shown.attachments,
+                        blocked: shown.blocked,
+                        note: shown.note,
                     })
                 })?;
                 json!(m)
@@ -288,7 +330,7 @@ impl Device {
                         e.read = *r;
                     }
                     if let Some(s) = spam {
-                        let text = format!("{} {} {}", e.from, e.subject, body_of(&raw));
+                        let text = spam_text(e, &raw);
                         // a mark the member made before is moved, not counted twice
                         match e.spam {
                             Some(was) if was != *s && !e.labels.iter().any(|l| l == "filtered") => {
@@ -325,9 +367,20 @@ impl Device {
             }
             Mail::Send { to, subject, body, confirm } => {
                 match self.send_member_mail(&account, key, to, subject, body, confirm.as_deref())? {
-                    None => json!({ "ok": true }),
-                    Some(who) => json!({ "ok": false, "aliasOf": who }),
+                    Sent::Done(None) => json!({ "ok": true }),
+                    Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
+                    Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
                 }
+            }
+            Mail::Unattach { index } => {
+                let mut inner = self.inner();
+                if *index < inner.draft.len() {
+                    inner.draft.remove(*index);
+                }
+                json!(inner.draft.iter().enumerate().map(|(i, f)| f.view(i)).collect::<Vec<_>>())
+            }
+            Mail::Attach | Mail::Save { .. } | Mail::OpenLink { .. } => {
+                return Err("this is asked through the app's own dialogs".into())
             }
             Mail::Aliases => json!(self.aliases(&account, &key)?),
             Mail::MakeAlias { name } => self.alias_call(key, "alias-make", json!({ "account": hex::encode(account), "name": name }))?,
@@ -366,6 +419,7 @@ impl Device {
                 label: f.label.clone(),
                 to: f.to.clone(),
                 spam: f.spam,
+                sent: f.sent,
                 text: None,
             };
             let text = f.text.as_ref().map(|t| t.to_lowercase()).filter(|t| !t.is_empty());
@@ -375,11 +429,11 @@ impl Device {
                 .filter(|e| match &text {
                     None => true,
                     Some(t) => {
-                        e.subject.to_lowercase().contains(t)
+                        message::decode_header(&e.subject).to_lowercase().contains(t)
                             || e.from.to_lowercase().contains(t)
                             || e.from_address.to_lowercase().contains(t)
                             || c.get(&message_file(e))
-                                .map(|raw| body_of(&raw).to_lowercase().contains(t))
+                                .map(|raw| message::text_of(&raw).to_lowercase().contains(t))
                                 .unwrap_or(false)
                     }
                 })
@@ -399,7 +453,7 @@ impl Device {
         subject: &str,
         body: &str,
         confirm: Option<&str>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Sent, String> {
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
         let address = to.strip_suffix(&domain).unwrap_or(&to).to_string();
@@ -433,7 +487,7 @@ impl Device {
         if address.contains('.') {
             let who = st.username(&to_account).unwrap_or_default();
             if confirm != Some(who.as_str()) {
-                return Ok(Some(who));
+                return Ok(Sent::AliasOf(who));
             }
         }
         self.load_seen_keys(&users);
@@ -448,9 +502,18 @@ impl Device {
             .map(|b| b.username)
             .unwrap_or_default();
         let date = crate::device::now();
-        let raw = format!(
-            "From: {me}{domain}\r\nTo: {address}{domain}\r\nSubject: {subject}\r\nDate: {date}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}"
-        );
+        let files = self.inner().draft.clone();
+        let mut id = [0u8; 16];
+        getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        let raw = message::compose(
+            &format!("{me}{domain}"),
+            &format!("{address}{domain}"),
+            subject,
+            date,
+            body,
+            &files,
+            &hex::encode(id),
+        )?;
         let summary = Summary {
             to: address.clone(),
             subject: subject.to_string(),
@@ -459,7 +522,7 @@ impl Device {
             ..Summary::default()
         };
         let signer = Signer(key.clone());
-        let sealed = seal_for_member(&recipient, gen, account, &signer, summary, raw.as_bytes())
+        let sealed = seal_for_member(&recipient, gen, account, &signer, summary.clone(), &raw)
             .map_err(|e| format!("{e:?}"))?;
         let bytes = sealed.encode();
         let request = signed(
@@ -481,7 +544,89 @@ impl Device {
                 a.body_mut().read_to_string().unwrap_or_default()
             ));
         }
-        Ok(None)
+        self.inner().draft.clear();
+        // the sender's copy: sent is sent, so a copy not kept is told, not an error
+        let copy = Summary { to: me.clone(), sent_to: address, ..summary };
+        let kept = self.keep_sent(account, &signer, &me, &st, copy, &raw).err();
+        if let Some(e) = &kept {
+            eprintln!("sent mail, the copy not kept: {e}");
+        }
+        Ok(Sent::Done(kept))
+    }
+
+    // A copy of member mail this device sent: sealed to the account's own
+    // mail key of its current generation, signed by this device as the
+    // recipient's copy is, then opened and kept as any message is, as sent.
+    // Kept in the account's own files, so every device of it has it
+    fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
+        let devices_of = |a: &Key| devices_in(Some(st), a);
+        self.with_client_mut(|c| {
+            let (gen, keys) = c.ring().current();
+            let public = mail_public(keys).map_err(|e| format!("{e:?}"))?;
+            let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
+            let sealed = seal_for_member(&public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
+            let addresses = [me.to_string()];
+            let mine = Me { public, addresses: &addresses, hold_keys: &[] };
+            let opened = open_mail(&secret, &sealed, &mine, devices_of).map_err(|e| format!("{e:?}"))?;
+            if opened.origin != Origin::Member(*account) {
+                return Err("the copy did not open as this account's own".into());
+            }
+            let mut index = index_of(c);
+            keep(c, &mut index, &spam::Filter::default(), &opened, Some(me), account)?;
+            c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })
+    }
+
+    /// Files for the next message, from where the person picked them
+    pub fn attach(&self, paths: &[PathBuf]) -> Result<Value, String> {
+        self.account_key()?;
+        let mut files = self.inner().draft.clone();
+        for p in paths {
+            let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
+            if size > message::MOST {
+                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+            }
+            let name = message::safe_file_name(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            files.push(Attached { mime: message::mime_for(&name).into(), name, bytes });
+            if !message::fits(&files, "") {
+                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+            }
+        }
+        let mut inner = self.inner();
+        inner.draft = files;
+        Ok(json!(inner.draft.iter().enumerate().map(|(i, f)| f.view(i)).collect::<Vec<_>>()))
+    }
+
+    fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String> {
+        self.account_key()?;
+        self.with_client(|c| {
+            let index = index_of(c);
+            let e = index.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
+            f(&raw_of(c, e)?)
+        })
+    }
+
+    /// The name an attachment is offered to be saved under
+    pub fn attachment_name(&self, id: &str, index: usize) -> Result<String, String> {
+        self.with_message(id, |raw| message::attachment(raw, index).map(|a| a.0).ok_or_else(|| "no such attachment".into()))
+    }
+
+    /// One attachment, written where the person picked: never opened
+    pub fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
+        let bytes = self.with_message(id, |raw| message::attachment(raw, index).map(|a| a.2).ok_or_else(|| "no such attachment".into()))?;
+        std::fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+    }
+
+    /// A link of a message, as listed with it, for the system browser
+    pub fn mail_link(&self, id: &str, index: usize) -> Result<String, String> {
+        let link = self.with_message(id, |raw| message::show(raw).links.get(index).cloned().ok_or_else(|| "no such link".into()))?;
+        let lower = link.to_ascii_lowercase();
+        if !(lower.starts_with("https://") || lower.starts_with("http://")) || link.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err("only web links open".into());
+        }
+        Ok(link)
     }
 
     // the newest member mail keys seen, kept in the app's data folder

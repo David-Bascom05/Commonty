@@ -1,7 +1,7 @@
 //! `--smoke`: start, and exit 0 once the bundled page has loaded under its
 //! content policy and called a command through the isolation frame; exit 1
-//! if it has not within a minute. `--audit`: check the configuration built
-//! into this binary. Both for CI on each system
+//! if it has not within a minute. `--audit`: check the configuration and
+//! pages built into this binary. Both for CI on each system
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -43,5 +43,11 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
         Ok(f) => f,
         Err(e) => return vec![e],
     };
-    commonty_app_core::audit::audit(&conf, &caps, &fleet)
+    let mut problems = commonty_app_core::audit::audit(&conf, &caps, &fleet);
+    // the pages built in: the mail frame sandboxed, nothing loosening it
+    problems.extend(commonty_app_core::audit::audit_page(
+        include_str!("../../web/index.html"),
+        include_str!("../../web/app.js"),
+    ));
+    problems
 }

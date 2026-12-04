@@ -47,6 +47,11 @@ serde_json = "1"
 # serde: the PIN arrives in memory that is wiped
 zeroize = { version = "1", features = ["serde"] }
 getrandom = "0.2"
+# called from Rust only, no capability grants the window their commands: where
+# an attachment is saved, which files are attached, a mail link opened in the
+# system browser
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 
 [target.'cfg(any(target_os = "linux", windows, target_os = "macos"))'.dependencies]
 # called from Rust only: no capability grants the window their commands

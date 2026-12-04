@@ -32,6 +32,18 @@ fn the_apps_configuration_holds() {
     assert_eq!(audit(&conf, &caps, &fleet), Vec::<String>::new());
 }
 
+// the page's one frame, for mail, is sandboxed with nothing allowed and the
+// page's code never loosens it
+#[test]
+fn the_mail_frame_holds() {
+    let web = place("COMMONTY_APP_WEB", "../web");
+    let read = |f: &str| fs::read_to_string(web.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+    assert_eq!(
+        commonty_app_core::audit::audit_page(&read("index.html"), &read("app.js")),
+        Vec::<String>::new()
+    );
+}
+
 // the isolation frame passes exactly the window's commands
 #[test]
 fn the_isolation_hook_passes_the_commands_only() {

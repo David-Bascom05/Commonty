@@ -67,8 +67,33 @@ pub fn set_setting(
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
 /// marking, labels, member mail, aliases
+/// Attaching, saving and opening a link go through the system's own
+/// dialogs and browser, from here: the window never names a file or a URL
 #[tauri::command(async)]
-pub fn mail(device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String> {
+pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    use tauri_plugin_opener::OpenerExt;
     device.activity();
-    device.mail(&action)
+    match &action {
+        Mail::Attach => {
+            let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
+            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
+            device.attach(&paths)
+        }
+        Mail::Save { id, index } => {
+            let name = device.attachment_name(id, *index)?;
+            let Some(place) = app.dialog().file().set_title("Save the attachment").set_file_name(&name).blocking_save_file() else {
+                return Ok(serde_json::json!({ "ok": false }));
+            };
+            let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
+            device.save_attachment(id, *index, &path)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        Mail::OpenLink { id, index } => {
+            let url = device.mail_link(id, *index)?;
+            app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        _ => device.mail(&action),
+    }
 }

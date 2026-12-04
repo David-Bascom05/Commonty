@@ -31,7 +31,9 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 
 /// No frame-src: frames fall back to default-src, which Tauri extends with
 /// its own isolation frame's origin (a scheme new in every build, so it
-/// cannot be written here). `frame-src 'none'` would block that frame
+/// cannot be written here). `frame-src 'none'` would block that frame.
+/// `img-src data:`: a message's own images, which the app decodes and hands
+/// the mail frame as data (crate::message); nothing remote
 pub fn expected_csp(fleet: &Value) -> Result<String, String> {
     let mut connect = vec!["'self'", "ipc:", "http://ipc.localhost"]
         .into_iter()
@@ -39,7 +41,7 @@ pub fn expected_csp(fleet: &Value) -> Result<String, String> {
         .collect::<Vec<_>>();
     connect.extend(fleet_origins(fleet)?);
     Ok(format!(
-        "default-src 'self'; script-src 'self'; connect-src {}; object-src 'none'",
+        "default-src 'self'; script-src 'self'; connect-src {}; img-src 'self' data:; object-src 'none'",
         connect.join(" ")
     ))
 }
@@ -204,6 +206,65 @@ pub fn audit(conf: &Value, capabilities: &[(String, Value)], fleet: &Value) -> V
     bad
 }
 
+/// The tags of `name` in a page, each as written between `<` and `>`
+fn tags<'a>(page: &'a str, name: &str) -> Vec<&'a str> {
+    let lower = page.to_ascii_lowercase();
+    let open = format!("<{name}");
+    lower
+        .match_indices(&open)
+        .filter(|(i, _)| {
+            lower[i + open.len()..].starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+        })
+        .map(|(i, _)| &page[i..i + page[i..].find('>').unwrap_or(page.len() - i)])
+        .collect()
+}
+
+/// The window's page held to the mail frame's rules (docs/design/email.md,
+/// Reading): one frame, `mail-html`, sandboxed with nothing allowed (no
+/// scripts, no same origin, no forms, popups or navigation), its document
+/// only what the app cleaned (srcdoc, never a source); no other frame,
+/// object or embed; and the page's code never makes a frame, loosens the
+/// sandbox, reaches into the frame or writes markup
+pub fn audit_page(html: &str, js: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut no = |cond: bool, why: String| {
+        if cond {
+            bad.push(why);
+        }
+    };
+    let frames = tags(html, "iframe");
+    no(frames.len() != 1, format!("the page has {} frames, not the one mail frame", frames.len()));
+    for f in &frames {
+        let words: Vec<&str> = f.split_ascii_whitespace().collect();
+        no(!words.contains(&"id=\"mail-html\""), format!("a frame other than mail-html: {f}"));
+        no(
+            !words.iter().any(|w| *w == "sandbox=\"\"" || *w == "sandbox"),
+            format!("the mail frame is not sandboxed with nothing allowed: {f}"),
+        );
+        let lower = f.to_ascii_lowercase();
+        for attr in [" src=", " srcdoc=", " allow=", "allow-", " name="] {
+            no(lower.contains(attr), format!("the mail frame has {}: {f}", attr.trim()));
+        }
+    }
+    for t in ["frame", "frameset", "object", "embed", "portal", "fencedframe"] {
+        no(!tags(html, t).is_empty(), format!("the page has <{t}>"));
+    }
+    for word in [
+        "createElement(\"iframe", "createElement('iframe", "createElement(\"frame", "createElement(\"object",
+        "createElement(\"embed", "sandbox", "allow-", "innerHTML", "outerHTML", "insertAdjacentHTML",
+        "document.write", "DOMParser", "createContextualFragment", "contentWindow", "contentDocument",
+        "setAttribute", "postMessage", ".src =", ".src=", "window.open",
+    ] {
+        no(js.contains(word), format!("the page's code uses {word}"));
+    }
+    let srcdoc = js.matches(".srcdoc").count();
+    no(
+        srcdoc != js.matches("$(\"mail-html\").srcdoc = ").count(),
+        "the page's code sets a srcdoc other than the mail frame's".into(),
+    );
+    bad
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,7 +276,7 @@ mod tests {
             "app": {
                 "windows": [{ "label": "main", "url": "index.html" }],
                 "security": {
-                    "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'",
+                    "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'",
                     "freezePrototype": true,
                     "pattern": { "use": "isolation", "options": { "dir": "../isolation" } },
                     "capabilities": ["main"]
@@ -256,13 +317,15 @@ mod tests {
     #[test]
     fn a_looser_content_policy_fails() {
         for csp in [
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https:; object-src 'none'",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src https:",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; child-src *",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
-            "default-src *; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; script-src 'unsafe-eval'",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https:; img-src 'self' data:; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; frame-src https:",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; child-src *",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src * data:; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https:; object-src 'none'",
+            "default-src *; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; script-src 'unsafe-eval'",
         ] {
             let p = problems(|c, _| c["app"]["security"]["csp"] = json!(csp));
             assert!(!p.is_empty(), "{csp}");
@@ -306,6 +369,57 @@ mod tests {
     fn isolation_off_fails() {
         assert!(!problems(|c, _| c["app"]["security"]["pattern"] = json!({ "use": "brownfield" })).is_empty());
         assert!(!problems(|c, _| { c["app"]["security"].as_object_mut().unwrap().remove("pattern"); }).is_empty());
+    }
+
+    const PAGE: &str = r#"<main><iframe id="mail-html" sandbox="" referrerpolicy="no-referrer" title="x" hidden></iframe><pre></pre></main>"#;
+    const CODE: &str = r#"$("mail-html").srcdoc = m.html ?? "";"#;
+
+    #[test]
+    fn the_mail_frame_holds() {
+        assert_eq!(audit_page(PAGE, CODE), Vec::<String>::new());
+        assert_eq!(audit_page(&PAGE.replace(r#"sandbox="""#, "sandbox"), CODE), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_looser_mail_frame_fails() {
+        for page in [
+            PAGE.replace(r#"sandbox="""#, ""),
+            PAGE.replace(r#"sandbox="""#, r#"sandbox="allow-scripts""#),
+            PAGE.replace(r#"sandbox="""#, r#"sandbox="allow-same-origin""#),
+            PAGE.replace(r#"sandbox="""#, r#"sandbox="allow-popups allow-top-navigation""#),
+            PAGE.replace(r#"sandbox="""#, r#"SANDBOX="allow-forms""#),
+            PAGE.replace("<iframe ", r#"<iframe src="https://example.com" "#),
+            PAGE.replace("<iframe ", r#"<iframe srcdoc="<script>x</script>" "#),
+            PAGE.replace("<iframe ", r#"<iframe allow="camera" "#),
+            PAGE.replace("mail-html", "other"),
+            format!("{PAGE}<iframe id=\"mail-html\" sandbox=\"\"></iframe>"),
+            format!("{PAGE}<IFRAME src=x>"),
+            format!("{PAGE}<object data=x></object>"),
+            format!("{PAGE}<embed src=x>"),
+            format!("{PAGE}<frame src=x>"),
+            PAGE.replace("<iframe", "<span").replace("</iframe>", "</span>"),
+        ] {
+            assert!(!audit_page(&page, CODE).is_empty(), "{page}");
+        }
+        assert!(audit_page(&format!("{PAGE}<iframely>"), CODE).is_empty(), "only frames are frames");
+    }
+
+    #[test]
+    fn page_code_that_loosens_the_frame_fails() {
+        for code in [
+            r#"$("mail-html").sandbox = "allow-scripts";"#,
+            r#"$("mail-html").removeAttribute("sandbox");"#,
+            r#"$("mail-html").setAttribute("src", u);"#,
+            r#"$("mail-html").src = u;"#,
+            r#"const f = document.createElement("iframe");"#,
+            r#"$("mail-text").innerHTML = m.html;"#,
+            r#"$("mail-html").contentWindow.document.body.append(x);"#,
+            r#"$("other").srcdoc = m.html;"#,
+            r#"x.insertAdjacentHTML("beforeend", m.html);"#,
+            r#"window.open(url);"#,
+        ] {
+            assert!(!audit_page(PAGE, &format!("{CODE}\n{code}")).is_empty(), "{code}");
+        }
     }
 
     #[test]

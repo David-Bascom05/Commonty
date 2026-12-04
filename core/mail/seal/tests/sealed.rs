@@ -357,4 +357,14 @@ fn the_inbox_filters_and_merges() {
         e1.id
     );
     assert_eq!(Index::decode(&a.encode()).unwrap(), a);
+    // sent mail is its own view, never in the inbox
+    let mut sent = entry("Re: Lunch?", 40, "ann");
+    sent.sent = true;
+    sent.read = true;
+    a.add(sent.clone());
+    assert!(a.list(&Filter::default()).iter().all(|e| e.id != sent.id));
+    let only = a.list(&Filter { sent: true, ..Default::default() });
+    assert_eq!(only.len(), 1);
+    assert_eq!(only[0].id, sent.id);
+    assert_eq!(a.unread(), 1);
 }
