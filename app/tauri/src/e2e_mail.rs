@@ -240,7 +240,9 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // HTML from outside: cleaned for the sandboxed frame, its links listed
     // and opened only by the app, a display name dressed as another address
     let html = concat!(
-        "From: \"support@bank.example\" <phish@tracker.example>\r\nTo: ann@commonty.org\r\n",
+        // the mail Worker shows no From whose plain display name holds an
+        // address; an encoded one only the app decodes
+        "From: =?utf-8?q?support=40bank=2Eexample?= <phish@tracker.example>\r\nTo: ann@commonty.org\r\n",
         "Subject: =?UTF-8?B?S29udG8gZ2VzcGVycnQ=?=\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
         "<p onclick=\"steal()\">Your account</p><script>steal()</script><img src=\"https://tracker.example/p.gif\">",
         "<a href=\"https://tracker.example/login\">https://bank.example/login</a><a href=\"javascript:steal()\">x</a>\r\n"
