@@ -129,6 +129,8 @@ pub fn atomic_write(
     step(faults)?;
     fs::rename(&tmp, &dest)?;
     step(faults)?;
+    // Windows opens no directory as a file; NTFS journals the rename itself
+    #[cfg(unix)]
     File::open(&dir)?.sync_all()?;
     Ok(())
 }
