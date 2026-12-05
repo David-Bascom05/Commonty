@@ -296,6 +296,9 @@ pub struct Update {
     pub force: bool,
 }
 
+// per ref: its name and Ok, or why not
+pub type Answers = Vec<(String, Result<(), String>)>;
+
 // One push: each ref checked against the records as they are now, one pack
 // of what the records do not reach yet, then a record per ref. Answers per
 // ref, git's way: Ok, or why not.
@@ -309,7 +312,7 @@ pub fn push(
     listed: &BTreeMap<String, String>,
     fresh: &Fresh,
     kept: &Path,
-) -> (Vec<(String, Result<(), String>)>, Loaded) {
+) -> (Answers, Loaded) {
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();

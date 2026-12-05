@@ -20,13 +20,11 @@ pub fn storage_dir() -> PathBuf {
         .unwrap_or_else(commonty_storage::cli::default_dir)
 }
 
+type Opened = Result<(u64, Arc<dyn PieceStore>), Error>;
+
 // boxes on the network, as the storage command reaches them; directories
 // are the client's own
-fn open_box(
-    spec: &str,
-    access: Access,
-    _adding: Option<&Path>,
-) -> Option<Result<(u64, Arc<dyn PieceStore>), Error>> {
+fn open_box(spec: &str, access: Access, _adding: Option<&Path>) -> Option<Opened> {
     let (key, routes) = parse_spec(spec)?;
     if let Some(account) = &access.account {
         for r in &routes {
@@ -49,6 +47,7 @@ fn open_box(
 }
 
 pub fn open(dir: &Path) -> Result<Client, String> {
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     commonty_storage::cli::open_connected(dir, &open_box).map_err(|e| e.to_string())
 }

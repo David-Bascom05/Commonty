@@ -385,14 +385,14 @@ impl Local {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let plain = |p: &str| !p.is_empty() && p.len() <= 100 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
         let ok = parts.iter().all(|p| plain(p))
-            && match parts.as_slice() {
-                ["repos", _, _] => true,
-                ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths"] => true,
-                ["repos", _, _, "commit", _] => true,
-                ["users", _, "repos"] => true,
-                ["search", "repos" | "code"] => true,
-                _ => false,
-            };
+            && matches!(
+                parts.as_slice(),
+                ["repos", _, _]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths"]
+                    | ["repos", _, _, "commit", _]
+                    | ["users", _, "repos"]
+                    | ["search", "repos" | "code"]
+            );
         if !ok {
             return Err("not one of the site's reads".into());
         }

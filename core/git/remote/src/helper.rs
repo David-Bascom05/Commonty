@@ -105,8 +105,7 @@ impl Helper {
         if unread > 0 {
             eprintln!("commonty: {unread} record(s) not reachable now; using what this device kept");
         }
-        let l = l.with_kept(&self.state, &owner, &self.repo, &signers);
-        l
+        l.with_kept(&self.state, &owner, &self.repo, &signers)
     }
 
     fn list(&mut self, out: &mut impl Write) -> Result<(), String> {
