@@ -223,3 +223,27 @@
   one repeated byte (`b"www"`) do not translate: small helper functions instead.
 - The module is `username`, not `name`: a field called `name` of type
   `name::Name` clashed in the generated Lean.
+
+## Access records (core/src/access.rs, worker/src/orgs.rs; 2026-12-05)
+
+- A record is named by a random id its creator picks. Who knows the id reads
+  it: its people are told it (`POST /v1/access/mine`, signed by a way), boxes
+  get it with writes. Nobody else learns who is in it. The organisation's
+  names-log key (`whose`) is public; the record id is not.
+- An organisation's key is a hash of the fleet, its founder, the founding's
+  sequence number and its name (`wire::org_key`): no secret exists for it,
+  and it cannot be aimed at a key in use. A held name is not founded over.
+- Each change is signed with the names log's length and head its signer saw
+  and the signer's own time; the Worker judges it at the log's end, never
+  before what the signer saw, and every check after does the same with the
+  position stored. Time rules (the daily window for new key sets, succession)
+  use the signed time, bounded by the log records around its position.
+  What stays: a lying Worker with a removed device's key can place that
+  device's change at a position before its removal, if no other change of
+  the record came after the removal.
+- Changes are refused only by rules: there is no cap on a record's length,
+  and taking access back is never refused for room. New thing key sets from
+  grants are bounded per account and per record per day (`MAX_MADE`,
+  `MAX_MADE_ALL`); grants, teams and people have bounds far above honest
+  use, for the Worker's time (a benchmark in core/tests/access.rs).
+- The people a change names must be members of the fleet.
