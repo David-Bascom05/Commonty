@@ -225,9 +225,28 @@ fn stock_git_end_to_end() {
     w.git("laptop", "a", &["fetch", "-q", "origin"]);
     assert_eq!(w.git("laptop", "a", &["rev-parse", "origin/main"]).trim(), pubpush);
 
-    // and back to private: gone from the boxes, still whole for the owner
+    // back to private while one box is away: the box that missed it still
+    // holds the public copy, and a device that reaches only that box
+    // writes nothing in the clear
+    w.git("desktop", "b", &["fetch", "-q", "origin"]);
+    std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
+    w.ok("laptop", w.tmp.path(), "commonty-git", &["private", "demo"]);
+    std::fs::rename(w.p("box2.away"), w.p("box2")).unwrap();
+    std::fs::rename(w.p("box1"), w.p("box1.away")).unwrap();
+    let later = noise(64 * 1024, 11);
+    w.commit("desktop", "b", "later.bin", &later);
+    let stale = w.fails("desktop", &w.p("b"), "git", &["push", "origin", "main"]);
+    assert!(stale.contains("every box answering"), "{stale}");
+    assert!(!boxes_hold(&w, &later[1000..1064]));
+    std::fs::rename(w.p("box1.away"), w.p("box1")).unwrap();
+    // running it again cleans the box that was away
     w.ok("laptop", w.tmp.path(), "commonty-git", &["private", "demo"]);
     assert!(!boxes_hold(&w, &secret[1000..1064]));
+    // now private everywhere, the push goes, encrypted
+    w.git("desktop", "b", &["push", "-q", "origin", "main"]);
+    assert!(!boxes_hold(&w, &later[1000..1064]));
+    w.git("desktop", "b", &["reset", "-q", "--hard", "HEAD~1"]);
+    w.git("desktop", "b", &["push", "-q", "--force", "origin", "main"]);
     assert!(!w.p("box1/git/pub/demo/packs").exists() || std::fs::read_dir(w.p("box1/git/pub/demo/packs")).unwrap().next().is_none());
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "c"]);
     assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), pubpush);

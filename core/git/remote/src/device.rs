@@ -57,6 +57,9 @@ pub fn open(dir: &Path) -> Result<Client, String> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
     pub username: Option<String>,
+    // per repository, the newest repository record's number seen here
+    #[serde(default)]
+    pub seen_meta: std::collections::BTreeMap<String, u64>,
 }
 
 impl Settings {
@@ -66,6 +69,21 @@ impl Settings {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
+    pub fn seen(dir: &Path, repo: &str) -> u64 {
+        Settings::read(dir).seen_meta.get(repo).copied().unwrap_or(0)
+    }
+
+    // the repository record's number this device has now seen, never lowered
+    pub fn remember(dir: &Path, repo: &str, seq: u64) -> Result<(), String> {
+        let mut s = Settings::read(dir);
+        let e = s.seen_meta.entry(repo.to_string()).or_insert(0);
+        if seq <= *e {
+            return Ok(());
+        }
+        *e = seq;
+        s.write(dir)
+    }
+
     pub fn write(&self, dir: &Path) -> Result<(), String> {
         let b = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         commonty_storage::boxes::atomic_write(dir, "git.json", &b, None).map_err(|e| e.to_string())

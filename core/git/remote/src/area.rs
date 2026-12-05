@@ -7,8 +7,6 @@
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
-use std::path::Path;
 use std::sync::Arc;
 
 // a part of a public pack: one box request carries one (wire::MOST_FRAME)
@@ -25,7 +23,7 @@ pub trait Area {
     // Written in order: packs before the records that need them. Anything
     // that fails stops the rest where it failed, so no place ever holds a
     // record whose objects it lacks.
-    fn put_all(&mut self, pack: Option<(&str, &Path)>, records: &[(String, Vec<u8>)]) -> Result<(), String>;
+    fn put_all(&mut self, pack: Option<(&str, &[u8])>, records: &[(String, Vec<u8>)]) -> Result<(), String>;
     fn delete(&mut self, name: &str) -> Result<(), String>;
     // finished: uploaded where it can be
     fn done(&mut self) -> Result<(), String>;
@@ -70,11 +68,11 @@ impl Area for Private<'_> {
             .filter_map(|n| n.strip_suffix(".pack").map(str::to_string))
             .collect()
     }
-    fn put_all(&mut self, pack: Option<(&str, &Path)>, records: &[(String, Vec<u8>)]) -> Result<(), String> {
-        if let Some((id, file)) = pack {
-            let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    fn put_all(&mut self, pack: Option<(&str, &[u8])>, records: &[(String, Vec<u8>)]) -> Result<(), String> {
+        if let Some((id, bytes)) = pack {
+            check_pack(bytes, id)?;
             self.c
-                .put_reader(&format!("{}packs/{id}.pack", self.base), f)
+                .put(&format!("{}packs/{id}.pack", self.base), bytes)
                 .map_err(|e| e.to_string())?;
         }
         for (name, bytes) in records {
@@ -101,6 +99,26 @@ pub struct Public {
     base: String,
     // stores a write did not reach
     pub missed: usize,
+}
+
+fn hash_hex(b: &[u8]) -> String {
+    crate::record::hex(blake3::hash(b).as_bytes())
+}
+
+// A name that says what its bytes hash to: records ("tips/<id>",
+// "meta/<id>") and pack parts ("packs/<pack>.<parts>.<i>.<part hash>").
+// Bytes a box changed are found, and the next box is asked.
+fn checks_out(name: &str, bytes: &[u8]) -> bool {
+    let leaf = name.rsplit('/').next().unwrap_or("");
+    let want = if name.starts_with("packs/") {
+        match part_name(leaf) {
+            Some(p) => p.hash,
+            None => return false,
+        }
+    } else {
+        leaf.to_string()
+    };
+    want.len() == 64 && hash_hex(bytes) == want
 }
 
 impl Public {
@@ -132,33 +150,51 @@ impl Public {
             .collect()
     }
 
-    // every part of a pack, by pack: (parts it has, parts there are)
-    fn parts(&self) -> BTreeMap<String, (BTreeSet<u32>, u32)> {
-        let mut out: BTreeMap<String, (BTreeSet<u32>, u32)> = BTreeMap::new();
+    // every pack's parts as boxes list them: by (pack, number of parts),
+    // each part's possible hashes; a box may list a set of its own making,
+    // so every complete set is a candidate and the pack's hash decides
+    fn parts(&self) -> BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> {
+        let mut out: BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> = BTreeMap::new();
         for s in &self.stores {
             for n in self.listed(s.as_ref(), "packs") {
-                if let Some((id, total, i)) = part_name(&n) {
-                    let e = out.entry(id).or_insert((BTreeSet::new(), total));
-                    if e.1 == total {
-                        e.0.insert(i);
-                    }
+                if let Some(p) = part_name(&n) {
+                    out.entry((p.id, p.total))
+                        .or_default()
+                        .entry(p.index)
+                        .or_default()
+                        .insert(p.hash);
                 }
             }
         }
+        out.retain(|(_, total), have| have.len() as u32 == *total);
         out
     }
 }
 
-// "<id>.<parts>.<i>"
-pub fn part_name(n: &str) -> Option<(String, u32, u32)> {
+pub struct PartName {
+    pub id: String,
+    pub total: u32,
+    pub index: u32,
+    pub hash: String,
+}
+
+// "<pack>.<parts>.<i>.<part hash>"
+pub fn part_name(n: &str) -> Option<PartName> {
     let mut p = n.split('.');
     let id = p.next()?;
     let total: u32 = p.next()?.parse().ok()?;
-    let i: u32 = p.next()?.parse().ok()?;
-    if p.next().is_some() || id.len() != 64 || i >= total || total == 0 {
+    let index: u32 = p.next()?.parse().ok()?;
+    let hash = p.next()?;
+    let hexy = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if p.next().is_some() || !hexy(id) || !hexy(hash) || index >= total || total == 0 {
         return None;
     }
-    Some((id.to_string(), total, i))
+    Some(PartName {
+        id: id.to_string(),
+        total,
+        index,
+        hash: hash.to_string(),
+    })
 }
 
 impl Area for Public {
@@ -169,52 +205,55 @@ impl Area for Public {
         }
         all.into_iter().collect()
     }
+    // the first box's bytes that hash to the name; a box that withholds or
+    // changes them costs a lookup at the next
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {
         let full = format!("{}{name}", self.base);
-        let mut last = "no box answered".to_string();
+        let mut last = "no box holds it".to_string();
         for s in &self.stores {
             match s.get(&full) {
-                Ok(b) => return Ok(b),
+                Ok(b) if checks_out(name, &b) => return Ok(b),
+                Ok(_) => last = format!("{name}: a box answered with other bytes"),
                 Err(e) => last = e.to_string(),
             }
         }
         Err(last)
     }
     fn get_pack(&mut self, id: &str) -> Result<Vec<u8>, String> {
-        let (_, total) = self
-            .parts()
-            .remove(id)
-            .ok_or_else(|| format!("no box holds pack {id}"))?;
-        let mut out = Vec::new();
-        for i in 0..total {
-            out.extend(self.get(&format!("packs/{id}.{total}.{i}"))?);
+        let sets: Vec<_> = self.parts().into_iter().filter(|((p, _), _)| p == id).collect();
+        'sets: for ((_, total), have) in sets {
+            let mut out = Vec::new();
+            for (i, hashes) in &have {
+                let got = hashes
+                    .iter()
+                    .find_map(|h| self.get(&format!("packs/{id}.{total}.{i}.{h}")).ok());
+                match got {
+                    Some(b) => out.extend(b),
+                    None => continue 'sets,
+                }
+            }
+            // the pack's name is its hash: the whole is checked too
+            if hash_hex(&out) == id {
+                return Ok(out);
+            }
         }
-        // the name is the pack's hash: a box that changed a byte is found here
-        if crate::record::hex(blake3::hash(&out).as_bytes()) != id {
-            return Err(format!("pack {id} does not match its name"));
-        }
-        Ok(out)
+        Err(format!("no box holds pack {id} whole"))
     }
     fn packs(&mut self) -> Vec<String> {
         self.parts()
-            .into_iter()
-            .filter(|(_, (have, total))| have.len() as u32 == *total)
+            .into_keys()
             .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
-    fn put_all(&mut self, pack: Option<(&str, &Path)>, records: &[(String, Vec<u8>)]) -> Result<(), String> {
+    fn put_all(&mut self, pack: Option<(&str, &[u8])>, records: &[(String, Vec<u8>)]) -> Result<(), String> {
         let mut parts = Vec::new();
-        if let Some((id, file)) = pack {
-            let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-            let len = f.metadata().map_err(|e| e.to_string())?.len();
-            let total = len.div_ceil(PART as u64).max(1) as u32;
-            for i in 0..total {
-                let mut buf = Vec::with_capacity(PART);
-                (&mut f)
-                    .take(PART as u64)
-                    .read_to_end(&mut buf)
-                    .map_err(|e| e.to_string())?;
-                parts.push((format!("packs/{id}.{total}.{i}"), buf));
+        if let Some((id, bytes)) = pack {
+            check_pack(bytes, id)?;
+            let total = bytes.len().div_ceil(PART).max(1) as u32;
+            for (i, chunk) in bytes.chunks(PART).enumerate() {
+                parts.push((format!("packs/{id}.{total}.{i}.{}", hash_hex(chunk)), chunk.to_vec()));
             }
         }
         let mut reached = 0;
@@ -252,5 +291,51 @@ impl Area for Public {
     }
     fn done(&mut self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+// a pack is stored only under its own hash
+pub fn check_pack(bytes: &[u8], id: &str) -> Result<(), String> {
+    if hash_hex(bytes) != id {
+        return Err("the pack changed on its way to storage".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_storage::boxes::MemStore;
+
+    fn two() -> (Arc<MemStore>, Arc<MemStore>, Public) {
+        let (bad, good) = (Arc::new(MemStore::new(1 << 30)), Arc::new(MemStore::new(1 << 30)));
+        let p = Public::new(vec![bad.clone() as Arc<dyn PieceStore>, good.clone()], "demo");
+        (bad, good, p)
+    }
+
+    #[test]
+    fn a_box_that_changes_or_withholds_is_passed_over() {
+        let (bad, _good, mut p) = two();
+        let pack: Vec<u8> = (0..(PART + 1000)).map(|i| (i * 31 % 251) as u8).collect();
+        let id = hash_hex(&pack);
+        let rec = b"a record".to_vec();
+        let rid = hash_hex(&rec);
+        p.put_all(Some((&id, &pack[..])), &[(format!("tips/{rid}"), rec.clone())]).unwrap();
+        // the first box changes the record and one part, and makes up a set of parts
+        let base = "git/pub/demo/";
+        bad.put(&format!("{base}tips/{rid}"), b"another record").unwrap();
+        let names = bad.list(&format!("{base}packs/")).unwrap();
+        bad.put(&names[0], b"garbage").unwrap();
+        let fake = vec![9u8; 10];
+        bad.put(&format!("{base}packs/{id}.1.0.{}", hash_hex(&fake)), &fake).unwrap();
+        assert_eq!(p.get(&format!("tips/{rid}")).unwrap(), rec);
+        assert_eq!(p.packs(), vec![id.clone()]);
+        assert_eq!(p.get_pack(&id).unwrap(), pack);
+        // it withholds instead
+        bad.wipe();
+        assert_eq!(p.get(&format!("tips/{rid}")).unwrap(), rec);
+        assert_eq!(p.get_pack(&id).unwrap(), pack);
+        // bytes that are not the pack named are not sent
+        assert!(p.put_all(Some((&id, &b"not that pack"[..])), &[]).is_err());
     }
 }

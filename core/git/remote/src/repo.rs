@@ -9,7 +9,6 @@ use commonty_git_core::tips::{self, Id, Mark, Tip};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Signers;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 // a file larger than this is refused at push (git.md, Decided)
 pub const MOST_FILE: u64 = 50 * 1000 * 1000;
@@ -183,6 +182,51 @@ pub fn area<'a>(c: &'a mut Client, repo: &str, public: bool) -> Box<dyn Area + '
     }
 }
 
+// Writing in the clear happens only on a view of the repository that is
+// known current: a sync that went through with every box this device knows
+// answering, and a repository record no older than the newest this device
+// has seen. A device that missed the repository going private, or reaches
+// only a box that missed it, writes nothing in the clear (git.md, Decided).
+pub struct Fresh {
+    pub synced: bool,
+    // the newest repository record's number this device has seen
+    pub seen_meta: u64,
+}
+
+impl Fresh {
+    // sync, and say how it went
+    pub fn sync(c: &mut Client, seen_meta: u64) -> Fresh {
+        let synced = match c.sync() {
+            Ok(_) => reached_all(c),
+            Err(e) => {
+                eprintln!("commonty: not synced ({e}); using what this device has");
+                false
+            }
+        };
+        Fresh { synced, seen_meta }
+    }
+
+    pub fn may_publish(&self, c: &Client, m: Option<&Meta>) -> Result<(), String> {
+        let seq = m.map_or(0, |m| m.seq);
+        if !self.synced || !reached_all(c) {
+            return Err("a public repository is pushed only with every box answering: try again when they do".into());
+        }
+        if seq < self.seen_meta {
+            return Err("the boxes answered with an older record of this repository than this device has seen: nothing was published".into());
+        }
+        Ok(())
+    }
+}
+
+// every box in the catalog attached and answering
+pub fn reached_all(c: &Client) -> bool {
+    !c.cat.boxes.is_empty()
+        && c.cat
+            .boxes
+            .iter()
+            .all(|b| c.store(b.place).is_some_and(|s| s.free().is_ok()))
+}
+
 pub struct Update {
     pub src: Option<String>,
     pub dst: String,
@@ -200,13 +244,18 @@ pub fn push(
     username: &str,
     updates: &[Update],
     listed: &BTreeMap<String, String>,
-    tmp: &Path,
+    fresh: &Fresh,
 ) -> (Vec<(String, Result<(), String>)>, Loaded) {
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();
     let (meta, public) = locate(c, repo);
     let mut l = Loaded::load(area(c, repo, public).as_mut(), &owner, repo, &signers);
+    if public {
+        if let Err(e) = fresh.may_publish(c, meta.as_ref().map(|(_, m)| m)) {
+            return (updates.iter().map(|u| (u.dst.clone(), Err(e.clone()))).collect(), l);
+        }
+    }
     let mut answers = Vec::new();
     let mut records: Vec<(String, TipRecord)> = Vec::new();
     let mut want = Vec::new();
@@ -274,17 +323,10 @@ pub fn push(
             }
         }
     };
-    // the pack
-    let pack_file = tmp.join("push.pack");
-    let pack = match git.pack(&want, &have, &pack_file) {
-        Ok(0) => None,
-        Ok(_) => match std::fs::read(&pack_file) {
-            Ok(b) => Some(hex(blake3::hash(&b).as_bytes())),
-            Err(e) => {
-                fail(&mut answers, e.to_string());
-                return (answers, l);
-            }
-        },
+    // the pack, in memory, named by its hash
+    let pack = match git.pack(&want, &have) {
+        Ok((_, 0)) => None,
+        Ok((bytes, _)) => Some((hex(blake3::hash(&bytes).as_bytes()), bytes)),
         Err(e) => {
             fail(&mut answers, e);
             return (answers, l);
@@ -315,11 +357,10 @@ pub fn push(
         signed.push((id, rec));
     }
     let mut a = area(c, repo, public);
-    let have_pack = pack.as_ref().is_some_and(|p| a.packs().contains(p));
-    let pack_arg = pack.as_deref().filter(|_| !have_pack).map(|p| (p, pack_file.as_path()));
+    let have_pack = pack.as_ref().is_some_and(|(p, _)| a.packs().contains(p));
+    let pack_arg = pack.as_ref().filter(|_| !have_pack).map(|(p, b)| (p.as_str(), b.as_slice()));
     let r = a.put_all(pack_arg, &out).and_then(|_| a.done());
     drop(a);
-    let _ = std::fs::remove_file(&pack_file);
     if let Err(e) = r {
         fail(&mut answers, e);
         return (answers, l);
@@ -418,12 +459,15 @@ fn record(
 // a newer repository record there saying which it is (going public, going
 // private). The old place is emptied after; a public copy left on a box
 // that was away is cleaned on a later run.
-pub fn move_to(c: &mut Client, repo: &str, public: bool) -> Result<Meta, String> {
+pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String> {
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();
     let (meta, was_public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
+    if public {
+        fresh.may_publish(c, Some(&m))?;
+    }
     if was_public == public && m.public == public {
         if !public {
             // a public copy a box kept while it was away goes now
@@ -461,23 +505,16 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool) -> Result<Meta, String>
     m.time = now();
     let mb = m.clone().sign(signer.as_ref()).encode();
     let meta_name = format!("meta/{}", hex(&id_of(&mb)));
-    let dir = std::env::temp_dir().join(format!("commonty-git-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     {
         let mut to = area(c, repo, public);
-        for (i, (id, bytes)) in packs.iter().enumerate() {
-            let f = dir.join(format!("{i}.pack"));
-            std::fs::write(&f, bytes).map_err(|e| e.to_string())?;
-            let r = to.put_all(Some((id, &f)), &[]);
-            let _ = std::fs::remove_file(&f);
-            r?;
+        for (id, bytes) in &packs {
+            to.put_all(Some((id, bytes)), &[])?;
         }
         let mut all = tips.clone();
         all.push((meta_name.clone(), mb.clone()));
         to.put_all(None, &all)?;
         to.done()?;
     }
-    let _ = std::fs::remove_dir(&dir);
     // the old place: a public copy goes, with the newer record left on the
     // boxes saying private; storage's copy is deleted as a file is
     let mut old = area(c, repo, was_public);
@@ -501,12 +538,16 @@ pub fn describe(
     description: Option<String>,
     topics: Option<Vec<String>>,
     default_branch: Option<String>,
+    fresh: &Fresh,
 ) -> Result<Meta, String> {
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
+    if public {
+        fresh.may_publish(c, Some(&m))?;
+    }
     if let Some(d) = description {
         m.description = d;
     }

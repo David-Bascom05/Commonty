@@ -2,7 +2,7 @@
 // never by code of ours. Every call runs in the repository git started the
 // helper for (GIT_DIR is in the environment), or in `dir` when given.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -77,26 +77,28 @@ impl Git {
         }
     }
 
-    // A pack of what `want` reaches and `have` does not, written to `out`:
-    // whole, never thin, so it opens on its own. Returns its object count.
-    pub fn pack(&self, want: &[String], have: &[String], out: &Path) -> Result<u32, String> {
-        let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    // A pack of what `want` reaches and `have` does not, in memory: whole,
+    // never thin, so it opens on its own. With its object count.
+    pub fn pack(&self, want: &[String], have: &[String]) -> Result<(Vec<u8>, u32), String> {
         let mut child = self
             .cmd()
             .args(["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"])
             .stdin(Stdio::piped())
-            .stdout(file)
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("git: {e}"))?;
         {
+            // git reads every line before it writes the pack
             let mut i = child.stdin.take().ok_or("git pack-objects: no input")?;
+            let mut text = String::new();
             for w in want {
-                writeln!(i, "{w}").map_err(|e| e.to_string())?;
+                text.push_str(&format!("{w}\n"));
             }
             for h in have {
-                writeln!(i, "^{h}").map_err(|e| e.to_string())?;
+                text.push_str(&format!("^{h}\n"));
             }
+            i.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
         }
         let o = child.wait_with_output().map_err(|e| e.to_string())?;
         if !o.status.success() {
@@ -105,14 +107,12 @@ impl Git {
                 String::from_utf8_lossy(&o.stderr).trim()
             ));
         }
-        let mut head = [0u8; 12];
-        std::fs::File::open(out)
-            .and_then(|mut f| f.read_exact(&mut head))
-            .map_err(|e| format!("the pack: {e}"))?;
+        let head = o.stdout.get(..12).ok_or("git pack-objects wrote no pack")?;
         if &head[..4] != b"PACK" {
             return Err("git pack-objects wrote something else".into());
         }
-        Ok(u32::from_be_bytes([head[8], head[9], head[10], head[11]]))
+        let n = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
+        Ok((o.stdout, n))
     }
 
     // a pack taken into the repository by git, which checks every object

@@ -6,7 +6,7 @@
 use crate::device::{self, Settings};
 use crate::gitcli::Git;
 use crate::record::{hex, unhex32};
-use crate::repo::{self, Loaded, Update};
+use crate::repo::{self, Fresh, Loaded, Update};
 use commonty_git_core::tips::Mark;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +23,8 @@ pub struct Helper {
     // what `list for-push` told git, which git compared against
     listed: BTreeMap<String, String>,
     loaded: Option<Loaded>,
+    fresh: Fresh,
+    dir: PathBuf,
 }
 
 fn read_marks(file: &std::path::Path) -> BTreeMap<String, Mark> {
@@ -42,10 +44,14 @@ fn write_marks(file: &std::path::Path, marks: &BTreeMap<String, Mark>) -> Result
         .iter()
         .map(|(r, m)| format!("{} {} {r}\n", m.seq, hex(&m.id)))
         .collect();
-    let tmp = file.with_extension("tmp");
-    std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::rename(&tmp, file))
-        .map_err(|e| e.to_string())
+    save(file, text.as_bytes())
+}
+
+// written whole or not at all, readable by this user alone
+fn save(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = file.parent().ok_or("no folder")?;
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+    commonty_storage::boxes::atomic_write(dir, name, bytes, None).map_err(|e| e.to_string())
 }
 
 impl Helper {
@@ -61,10 +67,9 @@ impl Helper {
             ));
         }
         let mut c = device::open(&dir)?;
-        // what other devices pushed; offline is fine, the device's own copy answers
-        if let Err(e) = c.sync() {
-            eprintln!("commonty: not synced ({e}); using what this device has");
-        }
+        // what other devices pushed; offline is fine for reading and for a
+        // private push, the device's own copy answers
+        let fresh = Fresh::sync(&mut c, Settings::seen(&dir, &repo));
         let git_dir = PathBuf::from(std::env::var_os("GIT_DIR").unwrap_or_else(|| ".git".into()));
         let state = git_dir
             .join("commonty")
@@ -78,13 +83,20 @@ impl Helper {
             state,
             listed: BTreeMap::new(),
             loaded: None,
+            fresh,
+            dir,
         })
     }
 
     fn load(&mut self) -> Loaded {
         let owner = self.c.owner();
         let signers = self.c.signers();
-        let (_, public) = repo::locate(&mut self.c, &self.repo);
+        let (meta, public) = repo::locate(&mut self.c, &self.repo);
+        if let Some((_, m)) = &meta {
+            if let Err(e) = Settings::remember(&self.dir, &self.repo, m.seq) {
+                eprintln!("commonty: {e}");
+            }
+        }
         let l = Loaded::load(repo::area(&mut self.c, &self.repo, public).as_mut(), &owner, &self.repo, &signers);
         if l.refused > 0 {
             eprintln!("commonty: {} record(s) did not check out and were left out", l.refused);
@@ -137,7 +149,7 @@ impl Helper {
             self.git.index_pack(&bytes)?;
             done.insert(p);
             let text: String = done.iter().map(|p| format!("{p}\n")).collect();
-            std::fs::write(&file, text).map_err(|e| e.to_string())?;
+            save(&file, text.as_bytes())?;
         }
         Ok(())
     }
@@ -168,7 +180,7 @@ impl Helper {
             &self.username,
             &updates,
             &self.listed,
-            &self.state,
+            &self.fresh,
         );
         for (dst, a) in &answers {
             match a {

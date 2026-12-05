@@ -52,8 +52,9 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(v @ ("public" | "private")) => {
             let r = repo_arg(1)?;
             let mut c = device::open(&dir)?;
-            let _ = c.sync();
-            let m = repo::move_to(&mut c, &r, v == "public")?;
+            let fresh = repo::Fresh::sync(&mut c, Settings::seen(&dir, &r));
+            let m = repo::move_to(&mut c, &r, v == "public", &fresh)?;
+            Settings::remember(&dir, &r, m.seq)?;
             println!("{}", show(&m));
             Ok(())
         }
@@ -73,8 +74,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             let mut c = device::open(&dir)?;
-            let _ = c.sync();
-            let m = repo::describe(&mut c, &r, d, t, b)?;
+            let fresh = repo::Fresh::sync(&mut c, Settings::seen(&dir, &r));
+            let m = repo::describe(&mut c, &r, d, t, b, &fresh)?;
+            Settings::remember(&dir, &r, m.seq)?;
             println!("{}", show(&m));
             Ok(())
         }
