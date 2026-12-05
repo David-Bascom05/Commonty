@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 // a file larger than this is refused at push (git.md, Decided)
-pub const MOST_FILE: u64 = 50 * 1000 * 1000;
+pub const MOST_FILE: u64 = 100 * 1000 * 1000;
 
 pub fn now() -> u64 {
     std::time::SystemTime::now()

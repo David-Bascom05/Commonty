@@ -295,9 +295,9 @@ fn stock_git_end_to_end() {
 
     // a file over the limit is refused, by name
     w.git("laptop", "a", &["pull", "-q", "--no-rebase", "origin", "main"]);
-    w.commit("laptop", "a", "big.bin", &noise(51 * 1000 * 1000, 3));
+    w.commit("laptop", "a", "big.bin", &noise(101 * 1000 * 1000, 3));
     let big = w.fails("laptop", &w.p("a"), "git", &["push", "origin", "main"]);
-    assert!(big.contains("big.bin is 51 MB"), "{big}");
+    assert!(big.contains("big.bin is 101 MB"), "{big}");
 
     // someone else's address is not this device's to push to
     let other = w.fails("laptop", &w.p("a"), "git", &["ls-remote", "commonty://bob/demo"]);

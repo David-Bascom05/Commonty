@@ -101,9 +101,9 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   once), and deletes the public copy from every box it reaches; boxes away
   then are cleaned by running `commonty-git private` again. A clone
   someone already made cannot be taken back.
-- Large files: a file over 50 MB is refused at push, naming it (GitHub
-  warns there). Large-file storage comes later. A public pack is kept in parts
-  of 16 MB, one box request each.
+- Large files: a file over 100 MB is refused at push, naming it (GitHub
+  refuses there too). Large-file storage comes later. A public pack is kept
+  in parts of 16 MB, one box request each.
 - Offline browsing: a private repository is browsed from the device's own
   copy (the app keeps one per repository it opened), so it works offline; a
   push while offline is saved on the device and uploaded at the next sync,
@@ -308,7 +308,7 @@ Built (`core/git/`):
   property-tested and modelled in Lean (`proofs/model/Git`).
 - `commonty-git` (`core/git/remote`): `git-remote-commonty`, the signed tip
   and repository records, a repository kept by storage (private) or written
-  to every box (public), going public and back, the 50 MB limit; and
+  to every box (public), going public and back, the 100 MB limit; and
   `commonty-git` (`name`, `owner`, `list`, `public`, `private`, `describe`).
   A public push, going public and a public description need every box the
   device knows to answer and a repository record no older than the device
