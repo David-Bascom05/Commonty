@@ -1,6 +1,6 @@
 // Bytes made by the Rust side, for the storage Worker's tests to read:
 // `cargo run --example fixture > workers/storage/fixture.json`
-use commonty_storage::account::ACCOUNT;
+use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::{FileDeviceKey, Keys};
@@ -153,7 +153,15 @@ fn main() {
     assert!(arb.claim(&lease, 1, 12_345_678_901_234_567_890, 0, 0));
     let receipt = arb.commit(&lease, 1, 0).unwrap();
 
+    let cases: Vec<_> = race_cases()
+        .into_iter()
+        .map(|(name, held, new)| {
+            json!({ "name": name, "held": hex(&held.encode()), "new": hex(&new.encode()),
+                    "takes": new.replaces(&held) })
+        })
+        .collect();
     let out = json!({
+        "races": cases,
         "blake3": vectors,
         "owner": hex(&keys.owner()),
         "recovery": keys.recovery_key(),
@@ -176,4 +184,67 @@ fn main() {
                      "name": receipt_name(&st.bundle, st.k, st.m, 1) },
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
+}
+
+// Chains racing hand-overs, honest and adversarial, with what the Rust rule
+// says of each: the storage Worker must say the same
+fn race_cases() -> Vec<(&'static str, Account, Account)> {
+    use commonty_storage::account::Member;
+    use commonty_storage::keys::{DeviceKey, GenKeys, KeySigner};
+    let root = Keys::from_master([21; 32]);
+    let any = GenKeys::from_secret([0; 32], &[4; 32]);
+    let dev = |n: u8| FileDeviceKey::from_secret([n; 32]);
+    let member = |k: &FileDeviceKey, id: u64| Member {
+        id,
+        name: format!("d{id}"),
+        sign: k.public(),
+        seal: k.seal_public(),
+    };
+    let (a, b, t) = (dev(31), dev(32), dev(37));
+    let (am, bm, tm) = (member(&a, 31), member(&b, 32), member(&t, 37));
+    let rec = root.recovery_public();
+    let mut base = Account::new(root.owner());
+    base.append(root.signer(), 0, rec, vec![am.clone(), bm.clone()], &any, None, &[])
+        .unwrap();
+    let (n1, n2, thief) = (Keys::from_master([22; 32]), Keys::from_master([23; 32]), Keys::from_master([24; 32]));
+    let hand = |c: &Account, by: &Keys, to: &Keys, w: &FileDeviceKey| {
+        let mut c = c.clone();
+        c.hand_over(by.signer(), to.signer(), w, to.recovery_public(), &any, &any).unwrap();
+        c
+    };
+    let add = |c: &Account, by: &dyn KeySigner, ms: Vec<Member>, rec| {
+        let mut c = c.clone();
+        let g = c.gen() + 1;
+        c.append(by, g, rec, ms, &any, Some(&any), &[]).unwrap();
+        c
+    };
+    // the owner's hand-over, and a thief's: its own device, then its hand-over
+    let owner = hand(&base, &root, &n1, &a);
+    let rival = hand(&add(&base, root.signer(), vec![tm.clone()], rec), &root, &thief, &t);
+    // the owner handed over twice; an old-root hand-over off the base witnessed by b
+    let twice = hand(&owner, &n1, &n2, &a);
+    let old = hand(&base, &root, &thief, &b);
+    // a revoked device b and the old key, against a revoke and a thief
+    let revoked = add(&base, &a, vec![am.clone()], rec);
+    let after = hand(&add(&revoked, root.signer(), vec![am.clone(), tm.clone()], rec), &root, &thief, &t);
+    // a deeper fork: the owner's device added b first
+    let one = {
+        let mut c = Account::new(root.owner());
+        c.append(root.signer(), 0, rec, vec![am.clone()], &any, None, &[]).unwrap();
+        c
+    };
+    let mut grown = one.clone();
+    grown.append(&a, 0, rec, vec![am.clone(), bm.clone()], &any, None, &[bm.seal]).unwrap();
+    let thief_on_grown = hand(&add(&grown, root.signer(), vec![tm.clone()], rec), &root, &thief, &t);
+    let deep = hand(&one, &root, &n1, &a);
+    let owner_on_grown = hand(&grown, &root, &n1, &a);
+    vec![
+        ("owner over thief", rival.clone(), owner.clone()),
+        ("thief over owner", owner.clone(), rival),
+        ("old fork over two hand-overs", twice, old.clone()),
+        ("old fork over a witnessed hand-over", owner, old),
+        ("removed device", after, hand(&base, &root, &thief, &b)),
+        ("deeper fork", thief_on_grown.clone(), deep),
+        ("owner at the true fork", thief_on_grown, owner_on_grown),
+    ]
 }

@@ -179,20 +179,20 @@ fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
         && !contains_key(&prev.devices, &next.new_root)
 }
 
-// whether a link from `from` on hands the root over
-pub fn hands_over_after(links: &[Link], from: usize) -> bool {
+// how many links from `from` on hand the root over
+pub fn hand_overs_after(links: &[Link], from: usize) -> u64 {
+    let mut n = 0;
     let mut i = from;
     while i < links.len() {
         if links[i].hands_over {
-            return true;
+            n += 1;
         }
         i += 1;
     }
-    false
+    n
 }
 
-// whether a link from `from` on hands the root over witnessed by one of
-// `devices` (the devices of the last link two chains share)
+// whether a link from `from` on hands over witnessed by one of `devices`
 pub fn witnessed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
     let mut i = from;
     while i < links.len() {
@@ -202,6 +202,46 @@ pub fn witnessed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
         i += 1;
     }
     false
+}
+
+// whether a link from `from` on is signed by one of `devices`
+pub fn signed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
+    let mut i = from;
+    while i < links.len() {
+        if contains_key(devices, &links[i].signer) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// Two hand-overs racing from one old root (docs/design/storage.md, Replacing
+// the recovery key): a box holding `held` takes `new`, which shares its first
+// `common` links, only when
+// - `new`'s link at `common` is a hand-over by the root in force there,
+//   witnessed by a device of the last shared link (the owner's devices then);
+// - `held` hands over exactly once from `common` on, and that hand-over no
+//   device of the last shared link witnessed (so it is the last hand-over the
+//   box holds, every earlier one stays in the shared part);
+// - and no device of the last shared link signed anything in `held` from
+//   `common` on (so no device the owner kept, revoked or added since counts
+//   for a branch the owner's devices moved on).
+// A holder of the old key alone never meets the first condition; the owner's
+// devices meet it against such a holder's rival.
+pub fn race_wins(first: &Hash, held: &[Link], new: &[Link], common: usize) -> bool {
+    if common == 0 || common >= held.len() || common >= new.len() {
+        return false;
+    }
+    let shared = &held[common - 1].devices;
+    let n = &new[common];
+    let root = root_at(first, held, common);
+    n.hands_over
+        && same_hash(&n.signer, &root)
+        && contains_key(shared, &n.witness)
+        && hand_overs_after(held, common) == 1
+        && !witnessed_after(held, common, shared)
+        && !signed_after(held, common, shared)
 }
 
 // the recovery half stays, but at a hand-over
@@ -291,31 +331,18 @@ pub fn next_rewrite(gens: &[u64], current: u64) -> Option<usize> {
 // first link off the held one is signed by the root in force there (the
 // owner taking the account back with the recovery key), and it leaves the
 // held chain after the last hand-over the box holds (`pinned` links up to and
-// including it). One more case settles two hand-overs racing from one old
-// root: a branch whose hand-over a device of the last shared link witnessed
-// (`new_witnessed`) replaces a held branch that hands over (`held_hands_over`)
-// with no such witness (`held_witnessed` false), whatever their lengths. A
-// holder of the old key alone has no device of the account to witness with,
-// so it never displaces the owner's hand-over, and the owner's displaces its
-// rival wherever the owner's devices reach. So a device a held chain has
-// revoked cannot come back by a branch of its own, and nothing older
-// replaces anything newer, in whatever order chains arrive.
-#[allow(clippy::too_many_arguments)]
-pub fn may_replace(
-    stored: u64,
-    new: u64,
-    common: u64,
-    fork_by_root: bool,
-    pinned: u64,
-    new_witnessed: bool,
-    held_hands_over: bool,
-    held_witnessed: bool,
-) -> bool {
+// including it). The one exception to the pin is `race` (race_wins): the
+// owner's witnessed hand-over displacing a rival hand-over of the same old
+// root at the one fork where they part. So a device a held chain has
+// revoked cannot come back by a branch of its own, a hand-over a box took is
+// never undone but by that race, and nothing older replaces anything newer,
+// in whatever order chains arrive.
+pub fn may_replace(stored: u64, new: u64, common: u64, fork_by_root: bool, pinned: u64, race: bool) -> bool {
     if common >= stored {
         return new >= stored;
     }
-    if new_witnessed && held_hands_over && !held_witnessed {
-        return common < new;
+    if race {
+        return true;
     }
     fork_by_root && common >= pinned && common < new && new > stored
 }

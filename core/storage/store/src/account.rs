@@ -3,7 +3,7 @@ use crate::crypto;
 use crate::keys::{seal_to, verify, GenKeys, Key, KeySigner, Ring, Signers};
 use crate::Error;
 use commonty_storage_core::account::{
-    chain_ok, hands_over_after, may_replace, pinned, root_at, witnessed_after, Link as CoreLink,
+    chain_ok, may_replace, pinned, race_wins, root_at, Link as CoreLink,
 };
 
 // The owner's account on the boxes (`account`): a chain of signed links, each
@@ -255,13 +255,8 @@ impl Account {
             .links
             .get(common)
             .is_some_and(|l| l.signer == self.root_at(common));
-        // the devices of the last link both share witness a racing hand-over
-        let shared: Vec<Key> = common
-            .checked_sub(1)
-            .and_then(|i| held.links.get(i))
-            .map_or(vec![], |l| l.devices.iter().map(|d| d.sign).collect());
-        let mine = self.core_links();
-        let theirs = held.core_links();
+        // two hand-overs racing from one old root (core::account::race_wins)
+        let race = race_wins(&self.owner, &held.core_links(), &self.core_links(), common);
         self.owner == held.owner
             && self.valid()
             && may_replace(
@@ -270,9 +265,7 @@ impl Account {
                 common as u64,
                 by_root,
                 held.pinned() as u64,
-                witnessed_after(&mine, common, &shared),
-                hands_over_after(&theirs, common),
-                witnessed_after(&theirs, common, &shared),
+                race,
             )
     }
 

@@ -1254,3 +1254,14 @@ test('box record slots from before expiry are kept a full month', async () => {
   assert.deepEqual(await list(), []);
   void call;
 });
+
+// Racing hand-overs, honest and adversarial (storage/net/examples/fixture.rs,
+// race_cases): the service takes exactly what the Rust rule takes
+test('racing hand-overs: the same rule as the boxes', async () => {
+  for (const c of fixture.races) {
+    const held = decodeAccount(unhex(c.held));
+    const next = decodeAccount(unhex(c.new));
+    assert.notEqual(await accountCheck(next, hex(next.owner)), null, c.name);
+    assert.equal(replacesAccount(next, held), c.takes, c.name);
+  }
+});

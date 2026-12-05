@@ -525,27 +525,34 @@ export async function accountDevices(acc, owner) {
   return (await accountCheck(acc, owner))?.devices ?? null;
 }
 
-// whether a link from `from` on hands over witnessed by one of `devices`
-const witnessedAfter = (acc, from, devices) => acc.links.slice(from).some((l) => l.newRoot !== null && devices.includes(l.witness));
-const handsOverAfter = (acc, from) => acc.links.slice(from).some((l) => l.newRoot !== null);
+// Two hand-overs racing from one old root (storage/core/src/account.rs,
+// race_wins): `next`'s link at the fork is a hand-over by the root in force
+// there witnessed by a device of the last shared link; `old` hands over
+// exactly once from the fork on, with no such witness, and no device of the
+// last shared link signed anything in it from the fork on
+export function raceWins(old, next, common) {
+  if (common === 0 || common >= old.links.length || common >= next.links.length) return false;
+  const shared = old.links[common - 1].devices;
+  const n = next.links[common];
+  const after = old.links.slice(common);
+  return n.newRoot !== null && hex(n.signer) === rootAt(old, common) && shared.includes(n.witness)
+    && after.filter((l) => l.newRoot !== null).length === 1
+    && !after.some((l) => l.newRoot !== null && shared.includes(l.witness))
+    && !after.some((l) => shared.includes(hex(l.signer)));
+}
 
 // whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
-// an extension always; a branch whose hand-over a device of the last shared
-// link witnessed over a held branch that hands over without one (two
-// hand-overs racing from one old root: the owner's wins); another branch only
-// when longer, its first link off `old` is the root's in force there (the
-// owner taking its account back), and it leaves `old` after the last
-// hand-over `old` holds
+// an extension always; the owner's witnessed hand-over over a rival one at
+// the fork where they part (raceWins); another branch only when longer, its
+// first link off `old` is the root's in force there (the owner taking its
+// account back), and it leaves `old` after the last hand-over `old` holds
 export function replacesAccount(next, old) {
   if (hex(next.owner) !== hex(old.owner)) return false;
   let common = 0;
   while (common < old.links.length && common < next.links.length
     && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
   if (common >= old.links.length) return next.links.length >= old.links.length;
-  const shared = common > 0 ? old.links[common - 1].devices : [];
-  if (witnessedAfter(next, common, shared) && handsOverAfter(old, common) && !witnessedAfter(old, common, shared)) {
-    return common < next.links.length;
-  }
+  if (raceWins(old, next, common)) return true;
   const at = next.links[common];
   const byRoot = at !== undefined && hex(at.signer) === rootAt(next, common);
   return byRoot && common >= pinnedOf(old) && common < next.links.length && next.links.length > old.links.length;
