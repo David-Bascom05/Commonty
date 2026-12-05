@@ -1,11 +1,13 @@
 import { Kit, el, icon, prop } from "./dom.js";
 
 // The navy bar on every app screen: the logo and the service's name (home),
-// "Search everything" (not on Home), and the person's initial with a menu.
+// "Search" (not on Home), and the person's initial with a menu.
 // `placeholder`: the search's own words ("Search code and repositories");
 // `me: false`: no initial and no menu, as on a public web page.
-// `spaces`: { list: [{ id, title, colour }], current } for the space
-// switcher (docs/design/app.md, Spaces); without it the bar is as before.
+// `spaces`: { list: [{ id, title, kind, colour }], current } for the space
+// switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
+// its menu the person's own space, then families, then organisations;
+// without it the bar is as before.
 // Fires: home, search (detail: the text), settings, lock, space (detail: an id)
 class Header extends Kit {
   build() {
@@ -15,8 +17,9 @@ class Header extends Kit {
     const home = el("button", { type: "button", className: "home", ariaLabel: `${service}: go home`, onclick: () => fire("home") },
       el("span", { className: "mark", ariaHidden: "true" }), icon("back", 22), el("span", { text: service }));
     home.querySelector(".i-back").classList.add("back");
-    const left = this.switcher(home, service, fire);
-    const words = this.opt("placeholder") || "Search everything";
+    const left = el("span", { className: "left" }, home);
+    const pill = this.switcher(fire);
+    const words = this.opt("placeholder") || "Search";
     this.searchField = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off",
       value: this._query ?? "",
       onkeydown: (e) => {
@@ -37,7 +40,7 @@ class Header extends Kit {
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
     const me = this.opt("me", true) !== false && this.opt("me") !== "false";
     this.meButton.hidden = !me;
-    this.append(left, mid, el("span", { className: "end" }, searchOpen, me ? this.meButton : null, me ? this.menu : null));
+    this.append(left, mid, el("span", { className: "end" }, searchOpen, pill, me ? this.meButton : null, me ? this.menu : null));
     this.classList.toggle("no-search", this.opt("search", true) === false);
     mid.hidden = this.opt("search", true) === false;
     this.classList.toggle("sub", Boolean(this.opt("sub", false)));
@@ -47,25 +50,29 @@ class Header extends Kit {
       document.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.close(); this.closeSpaces(); } });
     }
   }
-  // the space switcher: the current space, and a menu of every one
-  switcher(home, service, fire) {
+  // the space switcher: the current space as a pill, and a menu of every
+  // one, grouped (a group with none in it has no heading)
+  switcher(fire) {
     const sp = this._spaces;
     this.classList.toggle("spaced", Boolean(sp));
     this.spaceMenu = null;
-    if (!sp) return home;
+    if (!sp) return null;
     const square = (s) => el("span", { className: `sq ${s.colour}`, text: s.title.slice(0, 1).toUpperCase(), ariaHidden: "true" });
     const at = sp.list.find((s) => s.id === sp.current) ?? sp.list[0];
+    const row = (s) => el("button", {
+      type: "button", role: "menuitemradio", ariaChecked: String(s === at),
+      onclick: () => { this.closeSpaces(); if (s !== at) fire("space", s.id); },
+    }, square(s), el("span", { className: "sname", text: s.title }), s === at ? icon("check", 16) : null);
+    const group = (title, list) => (list.length ? [el("span", { className: "group", text: title }), ...list.map(row)] : []);
+    const own = sp.list.filter((s) => !s.id);
+    const families = sp.list.filter((s) => s.id && s.kind === "family");
+    const orgs = sp.list.filter((s) => s.id && s.kind !== "family");
     this.spaceMenu = el("div", { role: "menu", className: "spaces", ariaLabel: "Spaces", hidden: true },
-      ...sp.list.map((s) => el("button", {
-        type: "button", role: "menuitemradio", ariaChecked: String(s === at),
-        onclick: () => { this.closeSpaces(); if (s !== at) fire("space", s.id); },
-      }, square(s), el("span", { className: "sname", text: s.title }), s === at ? icon("check", 16) : null)));
+      ...own.map(row), ...group("Family", families), ...group("Organisations", orgs));
     this.spaceButton = el("button", { type: "button", className: "space", ariaHasPopup: "menu", ariaExpanded: "false", ariaLabel: `Space: ${at.title}`,
       onclick: () => (this.spaceMenu.hidden ? this.openSpaces() : this.closeSpaces()) },
     square(at), el("span", { className: "sname", text: at.title }), icon("down", 14));
-    home.lastChild.hidden = true;
-    return el("span", { className: "left" }, home, this.spaceButton,
-      el("span", { className: "slash", text: "/", ariaHidden: "true" }), el("span", { className: "svc", text: service }), this.spaceMenu);
+    return el("span", { className: "pill" }, this.spaceButton, this.spaceMenu);
   }
   openSpaces() {
     this.close();
