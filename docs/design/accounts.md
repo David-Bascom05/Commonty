@@ -254,7 +254,9 @@ Nobody should be able to put an account, a box and a place together.
    unchecked reaches a path, a page or a command. A password is only bytes into
    OPAQUE.
 3. Only an account's own key changes that account, old messages replayed
-   included.
+   included; but for its role: the owner approves admins, and an admin makes
+   an admin a member again or removes an account, never the owner's (a
+   removed account keeps its names and speaks no more).
 4. Nobody can reach an account's files without one of its passkeys, devices
    or its recovery key: not admins, boxes, the Worker or Cloudflare.
 5. After a revoke finishes, nothing a revoked device holds opens a current
