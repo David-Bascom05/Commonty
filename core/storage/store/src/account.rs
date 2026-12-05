@@ -195,7 +195,7 @@ impl Account {
 
     // links up to and including the last hand-over
     pub fn pinned(&self) -> usize {
-        pinned(&self.core_links()) as usize
+        pinned(&self.core_links())
     }
 
     pub fn last(&self) -> Option<&Link> {
