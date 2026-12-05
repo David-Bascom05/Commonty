@@ -6,8 +6,7 @@
 # Then "this box is mine": each member sees only their own boxes, renames one,
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
-# read from the others, and it comes back whole. Last, the recovery key
-# replaced.
+# read from the others, and it comes back whole.
 import json
 import time
 from typing import Any, cast
