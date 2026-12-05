@@ -137,6 +137,8 @@ fn repos_in(space: &dyn PieceStore) -> BTreeSet<String> {
 pub const MOST_CHECK_BYTES: u64 = 16_000_000_000;
 // seconds an object whose parts did not check out is left alone
 const BAD_FOR: u64 = 600;
+// and for all owners together, per pass
+pub const MOST_PASS_BYTES: u64 = 32_000_000_000;
 
 pub struct Scanner {
     pub data: PathBuf,
@@ -180,8 +182,11 @@ impl Scanner {
             all.rotate_left(n);
         }
         self.pass = self.pass.wrapping_add(1);
+        let mut pass_left = MOST_PASS_BYTES;
         for (owner, space) in all {
-            self.budget = self.check_bytes;
+            // each owner's share, out of what the pass has left
+            self.budget = self.check_bytes.min(pass_left);
+            let had = self.budget;
             let signers = signers_in(space.as_ref(), &owner);
             let kept: Arc<dyn PieceStore> = Arc::new(Scoped::new(self.kept.clone(), &owner));
             for repo in repos_in(space.as_ref()) {
@@ -193,6 +198,7 @@ impl Scanner {
                     Err(e) => eprintln!("commonty-git-box: {}/{repo}: {e}", &hex(&owner)[..8]),
                 }
             }
+            pass_left -= had - self.budget;
         }
         // what is no longer there stops being served and is no longer found
         let gone: BTreeSet<(String, String)> = {
@@ -519,18 +525,19 @@ fn check_lfs(
     let ran_out = std::cell::Cell::new(false);
     // where a part has more than one listed hash (one made up), each read
     // and kept only if its bytes match its name; each choice of those
-    let read = |name: &str, budget: &mut u64| -> Option<Vec<u8>> {
-        if *budget < commonty_git::area::PART as u64 {
+    // each part at exactly its length, counted against the owner's share
+    let read = |name: &str, i: u64, budget: &mut u64| -> Option<Vec<u8>> {
+        let len = commonty_git::area::part_len(size, i);
+        if *budget < len + 1 {
             ran_out.set(true);
             return None;
         }
-        let b = commonty_git::area::get_part(space, name)?;
-        *budget -= b.len() as u64;
-        Some(b)
+        *budget -= len + 1;
+        commonty_git::area::get_part(space, name, len)
     };
     let mut ok = |i: u32, ph: &str| {
         let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-        read(&name, budget).is_some_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
+        read(&name, i as u64, budget).is_some_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
     };
     let choices = match commonty_git::area::combos(have, &mut ok) {
         Ok(c) => c,
@@ -545,7 +552,7 @@ fn check_lfs(
         let mut parts = Vec::new();
         for (i, ph) in choice.iter().enumerate() {
             let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-            let Some(b) = read(&name, budget) else { continue 'choices };
+            let Some(b) = read(&name, i as u64, budget) else { continue 'choices };
             if commonty_git::record::hex(blake3::hash(&b).as_bytes()) != *ph {
                 continue 'choices;
             }

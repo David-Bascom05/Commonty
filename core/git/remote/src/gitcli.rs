@@ -22,6 +22,18 @@ impl Git {
     pub fn cmd(&self) -> Command {
         let mut c = Command::new("git");
         if let Some(d) = &self.dir {
+            // that repository alone: nothing of one git ran this in
+            for v in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_COMMON_DIR",
+                "GIT_NAMESPACE",
+            ] {
+                c.env_remove(v);
+            }
             c.arg("--git-dir").arg(d);
         }
         // never ask anyone anything
@@ -222,31 +234,41 @@ impl Git {
         let ids: String = small.iter().map(|(id, _, _)| format!("{id}\n")).collect();
         // written while the answers are read, so neither side waits on the other
         let writer = std::thread::spawn(move || input.write_all(ids.as_bytes()));
-        let mut out = BufReader::new(child.stdout.take().ok_or("git cat-file: no output")?);
-        let mut found = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for (_, _, path) in &small {
-            let mut head = String::new();
-            out.read_line(&mut head).map_err(|e| e.to_string())?;
-            let size: usize = head
-                .trim_end()
-                .rsplit(' ')
-                .next()
-                .and_then(|s| s.parse().ok())
-                .ok_or("git cat-file: an odd answer")?;
-            let mut body = vec![0u8; size + 1];
-            std::io::Read::read_exact(&mut out, &mut body).map_err(|e| e.to_string())?;
-            body.pop();
-            if let Some((at, n)) = pointer(&body) {
-                let oid = String::from_utf8_lossy(&body[at..at + 64]).into_owned();
-                if seen.insert(oid.clone()) {
-                    found.push((path.clone(), oid, n));
+        let stdout = child.stdout.take().ok_or("git cat-file: no output");
+        let read = |stdout: std::process::ChildStdout| -> Result<Vec<(String, String, u64)>, String> {
+            let mut out = BufReader::new(stdout);
+            let mut found = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for (_, _, path) in &small {
+                let mut head = String::new();
+                out.read_line(&mut head).map_err(|e| e.to_string())?;
+                let size: usize = head
+                    .trim_end()
+                    .rsplit(' ')
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|s| *s <= MOST_POINTER)
+                    .ok_or("git cat-file: an odd answer")?;
+                let mut body = vec![0u8; size + 1];
+                std::io::Read::read_exact(&mut out, &mut body).map_err(|e| e.to_string())?;
+                body.pop();
+                if let Some((at, n)) = pointer(&body) {
+                    let oid = String::from_utf8_lossy(&body[at..at + 64]).into_owned();
+                    if seen.insert(oid.clone()) {
+                        found.push((path.clone(), oid, n));
+                    }
                 }
             }
+            Ok(found)
+        };
+        let r = stdout.map_err(str::to_string).and_then(read);
+        // a failed read leaves git and the writer blocked: git is ended first
+        if r.is_err() {
+            let _ = child.kill();
         }
-        let _ = writer.join();
         let _ = child.wait();
-        Ok(found)
+        let _ = writer.join();
+        r
     }
 
     // The bare repository's refs made exactly `want`, by self. Whether a ref

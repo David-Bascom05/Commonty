@@ -70,9 +70,11 @@ Decided 2026-12-05 (David approved the direction).
   each is read and kept only if its bytes match its name; the choices of
   what is left are tried, each box's listing on its own first (so one box
   cannot crowd out another's), then all boxes' together, and the whole's
-  hash decides. The work is bounded and refused, loudly, past it: 32 hashes
-  listed for one part, 64 parts read to check them, 4 choices; a part read
-  is never more than 16 MB.
+  hash decides; it stops at the first that does, trying listings of one
+  hash per part first. The work is bounded and refused, loudly, past it:
+  32 hashes listed for one part, 64 parts read to check them, 4 choices;
+  a part is read at exactly its length (16 MB, the last what remains) and
+  one byte more, and any other length is not the part.
 - The box serves git-lfs's batch API for downloads, anonymous, at
   `git.commonty.org/<owner>/<repo>.git/info/lfs`, so a plain `git clone`
   over HTTPS with git-lfs installed gets the files. It serves only objects a
@@ -81,18 +83,21 @@ Decided 2026-12-05 (David approved the direction).
   whole, to the oid and to the pointer's size. Each part is checked again
   against its BLAKE3 as it is sent, read 256 KB at a time; a part changed
   since cuts the answer short. At most 32 objects are sent at once, 16 for
-  one repository and 4 for one client (Cloudflare's CF-Connecting-IP), 503
-  past that; a client that reads nothing for 60 seconds, or takes longer
-  than a minute plus the object's size at 256 KB/s, is let go. A batch is
+  one repository and 4 for one client (Cloudflare's CF-Connecting-IP, an
+  IPv6 /64 counting as one), 503 past that; a client that reads nothing for
+  60 seconds, or falls behind 256 KB/s after its first minute, is let go. A batch is
   at most 256 KB and 1,000 objects. A box reads at most 16 GB of parts per
-  owner per pass to check them, owners taken in turn from a different one
-  each pass, so no owner holds up another's; a check that runs out is
+  owner per pass to check them, and 32 GB in all, owners taken in turn from
+  a different one each pass, so no owner holds up another's; a check that runs out is
   taken up the next pass, and a set that did not check out is left alone
   for 10 minutes, for that repository only. Uploads there are refused
   (403): pushing needs the owner's key.
 - A push whose new commits hold a pointer to an object the repository does
   not have is refused, naming the file (git-lfs uploads before git pushes;
-  GitHub refuses the same push).
+  GitHub refuses the same push). For a public repository "has" means every
+  box lists a whole set of its parts. The agent looks the repository up
+  again before each object it writes in the clear, so one made private
+  during a long upload takes nothing more in the clear.
 - Setup is automatic: `git-remote-commonty` sets, in every repository it
   runs for (clone, fetch, push), `lfs.standalonetransferagent=commonty`,
   `lfs.customtransfer.commonty.path=git-lfs-commonty`,
@@ -110,7 +115,8 @@ Decided 2026-12-05 (David approved the direction).
   are read for them on the device), never what a box lists, each through a
   file in the device's folder, checked against its oid and size before it
   is written anywhere. Going private deletes the public parts from every
-  box reached. Renaming copies them the same way; deleting a repository
+  box reached; going public deletes from storage only the objects it
+  moved, so an upload whose push has not come yet is kept. Renaming copies them the same way; deleting a repository
   deletes them.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`
   on Mac, Git for Windows includes it. Android has no git-lfs beside the

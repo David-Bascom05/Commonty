@@ -395,6 +395,24 @@ pub fn send_deadline(size: u64) -> std::time::Duration {
     std::time::Duration::from_secs(60 + size / SEND_RATE)
 }
 
+// whether a send `secs` in that has sent `sent` bytes keeps up: after a
+// minute's grace, at least SEND_RATE a second all along
+pub fn keeps_up(secs: u64, sent: u64) -> bool {
+    secs <= 60 || sent >= (secs - 60).saturating_mul(SEND_RATE)
+}
+
+// a client as limits count it: an IPv4 address, or an IPv6 /64
+pub fn client_key(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(a)) => {
+            let s = a.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(a) => a.to_string(),
+        Err(_) => String::new(),
+    }
+}
+
 // sends going on, by repository and by client
 static SENDS: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
 
@@ -527,7 +545,7 @@ async fn lfs_object(
     };
     // a few at once, a few per repository and per client; a client that
     // stops reading, or reads too slowly, is let go
-    let client = plain(&headers, header::HeaderName::from_static("cf-connecting-ip")).unwrap_or_default();
+    let client = client_key(&plain(&headers, header::HeaderName::from_static("cf-connecting-ip")).unwrap_or_default());
     let Some(counted) = Sending::take(vec![
         (format!("repo {}/{}", e.card.owner, e.card.name), MOST_SENDING_REPO),
         (format!("client {client}"), MOST_SENDING_CLIENT),
@@ -537,37 +555,47 @@ async fn lfs_object(
     let Ok(slot) = SENDING.try_acquire() else {
         return lfs_err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
     };
-    let deadline = tokio::time::Instant::now() + send_deadline(obj.size);
+    let start = tokio::time::Instant::now();
+    let deadline = start + send_deadline(obj.size);
+    let size = obj.size;
     let (mut w, rd) = tokio::io::duplex(SEND_PIECE as usize);
     let space = e.space.clone();
     tokio::spawn(async move {
         let _slot = slot;
         let _counted = counted;
-        for (name, hash) in obj.parts {
+        let mut sent = 0u64;
+        for (i, (name, hash)) in obj.parts.into_iter().enumerate() {
+            let len = commonty_git::area::part_len(size, i as u64);
             // each part in pieces, its BLAKE3 over them: a part that does not
             // match ends the answer before its last piece
             let mut h = blake3::Hasher::new();
             let mut at = 0u64;
             loop {
                 let (s, n) = (space.clone(), name.clone());
-                let got = tokio::task::spawn_blocking(move || s.0.get_range(&n, at, SEND_PIECE)).await;
+                // a byte past the part's end is asked for, to see it ends there
+                let want = SEND_PIECE.min(len + 1 - at);
+                let got = tokio::task::spawn_blocking(move || s.0.get_range(&n, at, want)).await;
                 let Ok(Ok(b)) = got else {
                     eprintln!("commonty-git-box: a Git LFS part of {oid} could not be read; the answer was cut short");
                     return;
                 };
                 at += b.len() as u64;
-                if at > commonty_git::area::PART as u64 {
+                if at > len {
                     return;
                 }
                 h.update(&b);
-                let last = (b.len() as u64) < SEND_PIECE;
-                if last && commonty_git::record::hex(h.finalize().as_bytes()) != hash {
+                let last = (b.len() as u64) < want || at == len;
+                if last && (at != len || commonty_git::record::hex(h.finalize().as_bytes()) != hash) {
                     eprintln!("commonty-git-box: a Git LFS part changed under {oid}; the answer was cut short");
+                    return;
+                }
+                // a client too slow for the object is let go, not waited on
+                if !keeps_up(start.elapsed().as_secs(), sent) {
                     return;
                 }
                 let until = deadline.min(tokio::time::Instant::now() + SEND_IDLE);
                 match tokio::time::timeout_at(until, w.write_all(&b)).await {
-                    Ok(Ok(())) => {}
+                    Ok(Ok(())) => sent += b.len() as u64,
                     _ => return,
                 }
                 if last {

@@ -350,55 +350,89 @@ impl Public {
         Ok(())
     }
 
-    // A reader for each complete set of the object's parts the boxes list.
-    // Each part is checked against the hash its name carries as it is read;
-    // the whole is the caller's to check against the oid.
-    pub fn lfs_readers(&self, oid: &str, size: u64) -> Vec<PartsReader> {
-        let mut out = Vec::new();
-        // each box's own listing first, so one box's made-up parts crowd out
-        // no other's; then every box's together, for parts spread over them
+    // whether every box lists a whole set of the object's parts, as many as
+    // its size needs (what each lists, not read)
+    pub fn lfs_on_every_box(&self, oid: &str, size: u64) -> bool {
+        let total = crate::area::parts_for(size);
+        !self.stores.is_empty()
+            && self.stores.iter().all(|s| {
+                let one = Public { base: self.base.clone(), ..Public::new(vec![s.clone()], "") };
+                one.parts("lfs").keys().any(|(p, t)| p == oid && *t as u64 == total)
+            })
+    }
+
+    // The object's parts as the boxes list them, one way of putting them
+    // together at a time, handed to `f` until it takes one (the whole's hash
+    // is `f`'s to check). Each box's listing on its own first, so one box's
+    // made-up parts crowd out no other's, those that list one hash per part
+    // before the rest; then every box's together. A part is read at exactly
+    // its length (PART, the last the rest of `size`), checked against the
+    // hash its name carries; only sets of as many parts as `size` needs.
+    pub fn lfs_try<T>(
+        &self,
+        oid: &str,
+        size: u64,
+        mut f: impl FnMut(PartsReader) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let total = parts_for(size);
         let mut groups: Vec<Vec<Arc<dyn PieceStore>>> = self.stores.iter().map(|s| vec![s.clone()]).collect();
         if self.stores.len() > 1 {
             groups.push(self.stores.clone());
         }
-        // each part read to check it, once, whichever groups list it
+        let listed: Vec<Option<BTreeMap<u32, BTreeSet<String>>>> = groups
+            .iter()
+            .map(|stores| {
+                let one = Public { base: self.base.clone(), ..Public::new(stores.clone(), "") };
+                one.parts("lfs")
+                    .into_iter()
+                    .find(|((p, t), _)| p == oid && *t as u64 == total)
+                    .map(|(_, have)| have)
+            })
+            .collect();
+        let plain = |h: &BTreeMap<u32, BTreeSet<String>>| h.values().all(|x| x.len() == 1);
+        let mut order: Vec<usize> = (0..groups.len()).filter(|&g| listed[g].as_ref().is_some_and(plain)).collect();
+        order.extend((0..groups.len()).filter(|&g| listed[g].as_ref().is_some_and(|h| !plain(h))));
         let mut checked: BTreeMap<String, bool> = BTreeMap::new();
-        for stores in groups {
-            let one = Public::new(stores.clone(), "");
-            let one = Public { base: self.base.clone(), ..one };
-            // only sets of as many parts as the object's size needs
-            let sets = one.parts("lfs").into_iter().filter(|((p, t), _)| p == oid && *t as u64 == parts_for(size));
-            for ((_, total), have) in sets {
-                let prefix = format!("{}lfs/{oid}.{total}.", self.base);
-                let mut ok = |i: u32, h: &str| {
-                    let name = format!("{prefix}{i}.{h}");
-                    if let Some(r) = checked.get(&name) {
-                        return *r;
-                    }
-                    let r = stores
-                        .iter()
-                        .any(|s| get_part(s.as_ref(), &name).is_some_and(|b| hash_hex(&b) == h));
-                    checked.insert(name, r);
-                    r
+        let mut last = format!("no box holds {oid} whole");
+        for g in order {
+            let (Some(have), stores) = (&listed[g], &groups[g]) else { continue };
+            let prefix = format!("{}lfs/{oid}.{total}.", self.base);
+            let mut ok = |i: u32, h: &str| {
+                let name = format!("{prefix}{i}.{h}");
+                if let Some(r) = checked.get(&name) {
+                    return *r;
+                }
+                let len = part_len(size, i as u64);
+                let r = stores
+                    .iter()
+                    .any(|s| get_part(s.as_ref(), &name, len).is_some_and(|b| hash_hex(&b) == h));
+                checked.insert(name, r);
+                r
+            };
+            let cs = match combos(have, &mut ok) {
+                Ok(cs) => cs,
+                Err(e) => {
+                    eprintln!("commonty: {oid}: {e}");
+                    continue;
+                }
+            };
+            for parts in cs {
+                let r = PartsReader {
+                    stores: stores.clone(),
+                    prefix: prefix.clone(),
+                    parts,
+                    size,
+                    next: 0,
+                    cur: Vec::new(),
+                    pos: 0,
                 };
-                match combos(&have, &mut ok) {
-                    Ok(cs) => {
-                        for parts in cs {
-                            out.push(PartsReader {
-                                stores: stores.clone(),
-                                prefix: prefix.clone(),
-                                parts,
-                                next: 0,
-                                cur: Vec::new(),
-                                pos: 0,
-                            });
-                        }
-                    }
-                    Err(e) => eprintln!("commonty: {oid}: {e}"),
+                match f(r) {
+                    Ok(t) => return Ok(t),
+                    Err(e) => last = e,
                 }
             }
         }
-        out
+        Err(last)
     }
 }
 
@@ -455,11 +489,21 @@ pub fn combos(
     Ok(out)
 }
 
-// a part's bytes from one box, never more than a part: a box's answer past
-// PART is not a part
-pub fn get_part(s: &dyn PieceStore, name: &str) -> Option<Vec<u8>> {
-    let b = s.get_range(name, 0, PART as u64 + 1).ok()?;
-    (b.len() <= PART).then_some(b)
+// the length of part `i` of an object of `size` bytes
+pub fn part_len(size: u64, i: u64) -> u64 {
+    let total = parts_for(size);
+    if i + 1 < total {
+        PART as u64
+    } else {
+        size - (total - 1) * PART as u64
+    }
+}
+
+// a part's bytes from one box, exactly `len` of them: an answer of any
+// other length is not the part, and no more than one byte past it is read
+pub fn get_part(s: &dyn PieceStore, name: &str, len: u64) -> Option<Vec<u8>> {
+    let b = s.get_range(name, 0, len + 1).ok()?;
+    (b.len() as u64 == len).then_some(b)
 }
 
 // how many parts an object of `size` bytes is kept in
@@ -472,6 +516,7 @@ pub struct PartsReader {
     prefix: String,
     // each part's hash, in order
     parts: Vec<String>,
+    size: u64,
     next: usize,
     cur: Vec<u8>,
     pos: usize,
@@ -489,8 +534,8 @@ impl Read for PartsReader {
             let found = self
                 .stores
                 .iter()
-                .find_map(|s| get_part(s.as_ref(), &name).filter(|b| hash_hex(b) == *h));
-            self.cur = found.ok_or_else(|| std::io::Error::other(format!("no box holds part {i} as its name says")))?;
+                .find_map(|s| get_part(s.as_ref(), &name, part_len(self.size, i as u64)).filter(|b| hash_hex(b) == *h));
+            self.cur = found.ok_or_else(|| std::io::Error::other(format!("no box holds part {i} at its length and as its name says: refused")))?;
             self.pos = 0;
             self.next += 1;
         }
@@ -639,14 +684,7 @@ impl Area for Public {
         if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
             return Err(format!("{oid}: not a Git LFS object id"));
         }
-        let mut last = format!("no box holds {oid} whole");
-        for mut r in self.lfs_readers(oid, size) {
-            match copy_checked(oid, size, &mut r, dest) {
-                Ok(n) => return Ok(n),
-                Err(e) => last = e,
-            }
-        }
-        Err(last)
+        self.lfs_try(oid, size, |mut r| copy_checked(oid, size, &mut r, dest))
     }
     fn lfs_delete(&mut self, oid: &str) -> Result<(), String> {
         for s in &self.stores {

@@ -394,11 +394,19 @@ pub fn push(
         if pointers.is_empty() {
             continue;
         }
-        // a check that git-lfs ran, not what keeps bytes honest: for a public
-        // repository this is what boxes list, and a box serves an object
-        // only once its bytes hash to the oid
-        let have_objects = stored.get_or_insert_with(|| area(c, repo, public).lfs_objects().into_iter().collect());
-        if let Some((p, oid, _)) = pointers.iter().find(|(_, o, _)| !have_objects.contains(o)) {
+        // a check that git-lfs ran, not what keeps bytes honest (a box
+        // serves an object only once its bytes hash to the oid): storage's
+        // own list for a private repository; for a public one, a set of as
+        // many parts as the pointer's size needs on every box, so one box
+        // making up a listing passes nothing
+        let missing = if public {
+            let p = Public::of(c, repo);
+            pointers.iter().find(|(_, o, n)| !p.lfs_on_every_box(o, *n)).cloned()
+        } else {
+            let have_objects = stored.get_or_insert_with(|| area(c, repo, false).lfs_objects().into_iter().collect());
+            pointers.iter().find(|(_, o, _)| !have_objects.contains(o)).cloned()
+        };
+        if let Some((p, oid, _)) = missing {
             *a = Err(format!(
                 "{p} is a Git LFS file whose object {} is not stored: push with git-lfs installed",
                 &oid[..12]
@@ -620,9 +628,19 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
     if was_public {
         old.put_all(None, &[(meta_name, mb)])?;
     }
-    for d in ["packs", "lfs"] {
-        for p in old.names(d) {
-            old.delete(&format!("{d}/{p}"))?;
+    for p in old.names("packs") {
+        old.delete(&format!("packs/{p}"))?;
+    }
+    // a public copy's objects go whole, nothing left in the clear; storage
+    // keeps what it holds beyond what was moved (an upload whose push has
+    // not come yet)
+    if was_public {
+        for p in old.names("lfs") {
+            old.delete(&format!("lfs/{p}"))?;
+        }
+    } else {
+        for oid in named.keys() {
+            old.lfs_delete(oid)?;
         }
     }
     for (name, _) in &tips {
@@ -644,15 +662,11 @@ fn named_lfs(c: &Client, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let r = (|| {
-        let o = std::process::Command::new("git")
-            .args(["init", "-q", "--bare"])
-            .arg(&dir)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let git = Git::at(&dir);
+        let o = git.cmd().args(["init", "-q", "--bare"]).output().map_err(|e| e.to_string())?;
         if !o.status.success() {
             return Err(String::from_utf8_lossy(&o.stderr).into_owned());
         }
-        let git = Git::at(&dir);
         for (_, b) in packs {
             git.index_pack(b)?;
         }

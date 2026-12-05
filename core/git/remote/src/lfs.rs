@@ -196,6 +196,12 @@ impl Agent {
         if !self.public && self.stored().contains(oid) {
             return Ok(());
         }
+        // an upload may run for hours: before each object in the clear, the
+        // repository is looked up again, and one gone private since takes
+        // nothing more in the clear
+        if self.public && !repo::locate(&mut self.c, &self.repo).1 {
+            return Err("the repository went private while this ran: push again".into());
+        }
         let mut a = repo::area(&mut self.c, &self.repo, self.public);
         a.lfs_put(oid, path)?;
         a.done()?;

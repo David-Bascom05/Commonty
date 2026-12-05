@@ -244,6 +244,13 @@ fn git_lfs_end_to_end() {
         }
     };
     plant(&small_oid, b"not the small file");
+    // and a part far longer than the object, named by its own hash: no more
+    // than the object's length and a byte is read of it
+    {
+        let long = noise(20 << 20, 31);
+        let d = w.p("box2").join("git/pub/big/lfs");
+        std::fs::write(d.join(format!("{small_oid}.1.0.{}", hex(blake3::hash(&long).as_bytes()))), &long).unwrap();
+    }
     // and the second box lists twenty more made-up parts for it, each
     // matching its own name: that box's set is refused, the first box's read
     for j in 0..20u8 {
@@ -353,7 +360,8 @@ fn git_lfs_end_to_end() {
     let mut tight = Scanner::new(&w.p("box1"), tight_state.clone(), Box::new(NameFile::new(names.clone()))).unwrap();
     tight.check_bytes = 10 << 20;
     tight.scan();
-    assert!(tight_state.entry("ann", "big").unwrap().lfs.is_empty());
+    let e = tight_state.entry("ann", "big").unwrap();
+    assert!(!e.lfs.contains_key(&big_oid) && e.lfs.contains_key(&small_oid));
     tight.check_bytes = commonty_git_box::scan::MOST_CHECK_BYTES;
     tight.scan();
     assert_eq!(tight_state.entry("ann", "big").unwrap().lfs.len(), 3);
@@ -401,6 +409,14 @@ fn git_lfs_end_to_end() {
     // let go without reading them out
     std::mem::forget(other);
     std::mem::forget(held);
+    // too slow a reader is let go: after a minute, 256 KB/s all along
+    use commonty_git_box::http::{client_key, keeps_up};
+    assert!(keeps_up(60, 0) && keeps_up(70, 10 * (256 << 10)));
+    assert!(!keeps_up(70, 10 * (256 << 10) - 1) && !keeps_up(3600, 1 << 20));
+    // one IPv6 /64 is one client
+    assert_eq!(client_key("2001:db8:1:2:aaaa::1"), client_key("2001:db8:1:2:bbbb::9"));
+    assert_ne!(client_key("2001:db8:1:2::1"), client_key("2001:db8:1:3::1"));
+    assert_eq!(client_key("192.0.2.1"), "192.0.2.1");
     assert_eq!(commonty_git_box::http::send_deadline(0).as_secs(), 60);
     assert_eq!(commonty_git_box::http::send_deadline(5_000_000_000).as_secs(), 60 + 5_000_000_000 / (256 << 10));
 
