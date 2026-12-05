@@ -393,12 +393,13 @@ impl Account {
     ) -> Result<(), Error> {
         // the new generation goes to the vouched devices only: a device the
         // root alone (an old key) listed gets nothing new. With none vouched
-        // (every device lost, the recovery key alone) all listed devices stay.
+        // (every device lost, the recovery key alone) the witness alone stays.
         let v = self.vouched();
+        let me = witness.public();
         let devices: Vec<Member> = self
             .devices()
             .iter()
-            .filter(|d| v.is_empty() || v.contains(&d.sign))
+            .filter(|d| if v.is_empty() { d.sign == me } else { v.contains(&d.sign) })
             .cloned()
             .collect();
         let gen = self.gen().checked_add(1).ok_or(Error::Refused(

@@ -1231,7 +1231,7 @@ impl Client {
             .account
             .devices()
             .iter()
-            .filter(|d| !v.is_empty() && !v.contains(&d.sign))
+            .filter(|d| if v.is_empty() { d.sign != me } else { !v.contains(&d.sign) })
             .map(|d| d.name.clone())
             .collect();
         let cur = self.ring.gen(self.account.gen())?.clone();
@@ -2286,13 +2286,22 @@ impl Client {
     // open under an older generation is closed first
     fn open_bundle(&mut self) -> Result<Hash, Error> {
         let cur = self.ring.current().0;
+        let mut empty = Vec::new();
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open {
                 if b.gen == cur {
                     return Ok(b.id);
                 }
-                b.state = BundleState::Sealed;
+                // one with nothing in it has no bytes to store: it goes
+                if b.len == 0 {
+                    empty.push(b.id);
+                } else {
+                    b.state = BundleState::Sealed;
+                }
             }
+        }
+        for id in empty {
+            self.cat.bundles.remove(&id);
         }
         let id: Hash = random_bytes()?;
         self.cat.bundles.insert(

@@ -308,16 +308,22 @@ fn only_the_root_hands_over_and_the_old_root_speaks_no_more() {
     assert!(speaker_ok(&w, &s, &key(1), &key(70)));
     assert!(speaker_ok(&w, &s, &key(1), &key(61)), "the devices still do");
     assert_eq!(
-        apply(&mut w, &s, &step(key(1), key(60), 3, Change::Add(Way { key: key(62), kind: DEVICE }))),
+        apply(&mut w, &s, &step(key(1), key(60), 2, Change::Add(Way { key: key(62), kind: DEVICE }))),
         Err(SignInRefused::NotSpeaker)
     );
     assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 3, Change::Root(key(71), key(61)))), Err(SignInRefused::NotSpeaker));
     let hb = entry(key(1), 2, Action::Heartbeat);
     assert_eq!(check_entry(&w, &s, &hb, &key(60)), Err(SignInRefused::NotSpeaker));
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70), key(61)))), Err(SignInRefused::Replayed));
+    // replayed, it is refused: its signer is no longer the root
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70), key(61)))), Err(SignInRefused::NotSpeaker));
+    // a step skipping ahead is refused: numbers go one by one
+    assert_eq!(
+        apply(&mut w, &s, &step(key(1), key(70), u64::MAX, Change::Add(Way { key: key(63), kind: DEVICE }))),
+        Err(SignInRefused::Replayed)
+    );
     assert!(signin::taken(&w, &key(60)));
     assert_eq!(
-        apply(&mut w, &s, &step(key(1), key(70), 3, Change::Add(Way { key: key(60), kind: DEVICE }))),
+        apply(&mut w, &s, &step(key(1), key(70), 2, Change::Add(Way { key: key(60), kind: DEVICE }))),
         Err(SignInRefused::Taken)
     );
     assert_eq!(apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(60), key(61)))), Err(SignInRefused::Taken));
@@ -375,7 +381,7 @@ fn a_rotation_drops_what_the_old_root_queued_and_added() {
     assert!(signin::taken(&w, &key(80)));
     // a week later nothing applies: the removal is not asked any more
     assert!(speaker_ok(&w, &s, &key(1), &key(61)));
-    apply(&mut w, &s, &at(step(key(1), key(70), 5, Change::Remove(key(61))), 100 + signin::WAIT)).unwrap();
+    apply(&mut w, &s, &at(step(key(1), key(70), 4, Change::Remove(key(61))), 100 + signin::WAIT)).unwrap();
     assert!(speaker_ok(&w, &s, &key(1), &key(61)), "asked anew by the new root, not done");
 }
 
@@ -389,18 +395,23 @@ fn every_device_lost_the_recovery_key_waits_and_then_hands_over() {
     log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
     apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
     let i = signin::find(&w, &key(1)).unwrap();
-    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Add(Way { key: key(90), kind: DEVICE }))).unwrap();
+    // someone else with the old key adds a way of their own first
+    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Add(Way { key: key(81), kind: DEVICE }))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(60), 3, Change::Add(Way { key: key(90), kind: DEVICE }))).unwrap();
     assert!(speaker_ok(&w, &s, &key(1), &key(90)), "the new device signs in at once");
-    apply(&mut w, &s, &at(step(key(1), key(60), 3, Change::Remove(key(61))), 5000)).unwrap();
+    apply(&mut w, &s, &at(step(key(1), key(60), 4, Change::Remove(key(61))), 5000)).unwrap();
     assert_eq!(
-        apply(&mut w, &s, &at(step(key(1), key(60), 4, Change::Remove(key(61))), 5000 + signin::WAIT - 1)),
+        apply(&mut w, &s, &at(step(key(1), key(60), 5, Change::Remove(key(61))), 5000 + signin::WAIT - 1)),
         Err(SignInRefused::Waiting)
     );
-    apply(&mut w, &s, &at(step(key(1), key(90), 4, Change::Remove(key(61))), 5000 + signin::WAIT)).unwrap();
+    apply(&mut w, &s, &at(step(key(1), key(90), 5, Change::Remove(key(61))), 5000 + signin::WAIT)).unwrap();
     assert!(!speaker_ok(&w, &s, &key(1), &key(61)));
     assert!(w.accounts[i].vouched.is_empty());
-    apply(&mut w, &s, &step(key(1), key(60), 5, Change::Root(key(70), key(90)))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(60), 9, Change::Root(key(70), key(90)))).unwrap();
+    // the hand-over vouches for its witness alone: the other way goes
     assert_eq!(w.accounts[i].vouched, vec![key(90)]);
+    assert!(speaker_ok(&w, &s, &key(1), &key(90)));
+    assert!(!speaker_ok(&w, &s, &key(1), &key(81)), "a way the old key alone added is dropped");
     assert!(!speaker_ok(&w, &s, &key(1), &key(60)));
 }
 
@@ -534,11 +545,11 @@ fn adding_stops_at_the_limit_and_removing_never_does() {
     loop {
         next += 1;
         let r = apply(&mut w, &s, &step(OWNER, key(50), seq, Change::Add(Way { key: k(next), kind: DEVICE })));
-        seq += 1;
         if r.is_err() {
             assert_eq!(r, Err(SignInRefused::TooManyWays));
             break;
         }
+        seq += 1;
         if w.accounts[0].ways.len() >= MAX_WAYS {
             // a vouched way revokes one: always allowed, at once
             apply(&mut w, &s, &step(OWNER, key(50), seq, Change::Remove(k(next)))).unwrap();

@@ -312,6 +312,8 @@ impl Device {
         drop(inner);
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        // a removal of a vouched device asked without one: cancelled
+        self.contest_after_sync();
         true
     }
 

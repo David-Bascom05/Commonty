@@ -503,7 +503,8 @@ export function vouchedAt(acc, upto) {
     const l = acc.links[i];
     const signer = hex(l.signer);
     const byDevice = signer !== root && v.includes(signer);
-    if (l.newRoot !== null && v.length === 0) v = [...l.devices];
+    // the recovery path: the witness alone is vouched for from then on
+    if (l.newRoot !== null && v.length === 0) v = l.devices.filter((d) => d === l.witness);
     else v = l.devices.filter((d) => v.includes(d) || (byDevice && !acc.links[i - 1].devices.includes(d)));
     if (l.newRoot !== null) root = l.newRoot;
   }

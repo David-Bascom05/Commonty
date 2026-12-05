@@ -41,7 +41,9 @@ pub const MAX_WAYS: usize = 32;
 // stays small; removing is never refused for it
 pub const MAX_KEYS: usize = 256;
 // how long the root or an unvouched way waits to remove a vouched way: a
-// week of log time, for a device of the owner's to contest it
+// week of log time, for a device of the owner's to contest it (David's to
+// tune: longer protects an owner away longer, shorter lets an owner with only
+// the recovery key replace it sooner)
 pub const WAIT: u64 = 7 * 24 * 3600;
 
 // a vouched way the root or an unvouched way asked to remove, and when
@@ -429,6 +431,15 @@ fn check_contest(s: &SignIn, a: usize, by: &Key) -> Result<(), SignInRefused> {
     Ok(())
 }
 
+// each step the one after the last: no gaps, so no number skips ahead and
+// freezes the account
+fn next_seq(last: u64, seq: u64) -> bool {
+    if last == u64::MAX {
+        return false;
+    }
+    seq == last + 1
+}
+
 pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> {
     if is_removed(names, &st.account) {
         return Err(SignInRefused::Removed);
@@ -437,7 +448,7 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
         Change::Register(root, w) => check_register(s, names, st, root, w),
         Change::Add(w) => match find(s, &st.account) {
             Some(a) => {
-                if st.seq <= s.accounts[a].last {
+                if !next_seq(s.accounts[a].last, st.seq) {
                     return Err(SignInRefused::Replayed);
                 }
                 check_add(s, names, a, w, &st.by, st.proven)
@@ -446,25 +457,24 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
         },
         Change::Remove(k) => match find(s, &st.account) {
             Some(a) => {
-                if st.seq <= s.accounts[a].last {
+                if !next_seq(s.accounts[a].last, st.seq) {
                     return Err(SignInRefused::Replayed);
                 }
                 check_remove(s, a, k, &st.by, st.at)
             }
             None => Err(SignInRefused::NotRegistered),
         },
+        // no sequence number: the root in force signs it, and the old one is
+        // removed by it, so it never applies twice, and no other step stales it
         Change::Root(k, w) => match find(s, &st.account) {
             Some(a) => {
-                if st.seq <= s.accounts[a].last {
-                    return Err(SignInRefused::Replayed);
-                }
                 check_root(s, names, a, k, w, &st.by, st.proven)
             }
             None => Err(SignInRefused::NotRegistered),
         },
         Change::Contest => match find(s, &st.account) {
             Some(a) => {
-                if st.seq <= s.accounts[a].last {
+                if !next_seq(s.accounts[a].last, st.seq) {
                     return Err(SignInRefused::Replayed);
                 }
                 check_contest(s, a, &st.by)
@@ -493,27 +503,21 @@ fn add_way(accounts: &mut Vec<Ways>, a: usize, w: &Way, seq: u64) {
     }
 }
 
-fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
+fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, witness: &Key) {
     if a < accounts.len() {
         let old = accounts[a].root;
         accounts[a].removed.push(old);
         accounts[a].root = *k;
-        accounts[a].last = seq;
         // whatever the old root asked is dropped with it
         accounts[a].pending = Vec::new();
         if accounts[a].vouched.is_empty() {
-            // a hand-over with none vouched vouches for every way listed now
+            // a hand-over with none vouched vouches for its witness alone
             let mut v = Vec::new();
-            let mut i = 0;
-            while i < accounts[a].ways.len() {
-                v.push(accounts[a].ways[i].key);
-                i += 1;
-            }
+            v.push(*witness);
             accounts[a].vouched = v;
-        } else {
-            // ways only a root key (the old one) or an unvouched way added go
-            drop_unvouched(accounts, a);
         }
+        // ways only a root key (the old one) or an unvouched way added go
+        drop_unvouched(accounts, a);
     }
 }
 
@@ -643,8 +647,8 @@ fn effect(s: &mut SignIn, st: &Step) {
             }
             None => {}
         },
-        Change::Root(k, _) => match find(s, &st.account) {
-            Some(a) => move_root(&mut s.accounts, a, k, st.seq),
+        Change::Root(k, w) => match find(s, &st.account) {
+            Some(a) => move_root(&mut s.accounts, a, k, w),
             None => {}
         },
         Change::Contest => match find(s, &st.account) {

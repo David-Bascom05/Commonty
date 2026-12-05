@@ -356,8 +356,8 @@ fn a_revoked_device_never_wins_against_a_vouched_revoke() {
 }
 
 // Every device lost: the recovery key alone recovers, adds devices, and
-// hands over (nothing vouched any more); the hand-over vouches for the new
-// devices, so the next one needs them
+// hands over (nothing vouched any more); the hand-over vouches for its
+// witness alone, which approves the others again; the next one needs them
 #[test]
 fn the_recovery_key_alone_recovers_and_hands_over() {
     let first = k(0);
@@ -366,9 +366,21 @@ fn the_recovery_key_alone_recovers_and_hands_over() {
     c.push(link(0, 1, &[9]));
     c.push(signed(9, 1, &[9, 10]));
     assert!(vouched(&first, &c, 3).is_empty());
-    c.push(with_witness(hand(0, 2, &[9, 10], 50, 201), 9));
+    // listing 10 still, it vouches for the witness alone (an old key holder
+    // could have listed 10); the client keeps the witness alone
+    let mut both = c.clone_links();
+    both.push(with_witness(hand(0, 2, &[9, 10], 50, 201), 9));
+    assert!(chain_ok(&first, &both));
+    assert_eq!(vouched(&first, &both, 4), vec![k(9)]);
+    c.push(with_witness(hand(0, 2, &[9], 50, 201), 9));
     assert!(chain_ok(&first, &c));
-    assert_eq!(vouched(&first, &c, 4), vec![k(9), k(10)]);
+    assert_eq!(vouched(&first, &c, 4), vec![k(9)]);
+    // the witness approves 10 again, and vouches for it
+    let mut again = signed(9, 2, &[9, 10]);
+    again.recovery = k(201);
+    c.push(again);
+    assert!(chain_ok(&first, &c));
+    assert_eq!(vouched(&first, &c, 5), vec![k(9), k(10)]);
     // the next hand-over: a vouched device witnesses it, nobody else
     let mut next = c.clone_links();
     let mut h = with_witness(hand(50, 3, &[9, 10], 51, 202), 10);

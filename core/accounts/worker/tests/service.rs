@@ -550,10 +550,10 @@ fn the_root_hands_over_and_the_old_one_is_refused() {
     assert!(!w.store.0.keys().any(|k| k.starts_with("x:")), "the old root's mail key went");
     w.now += 86400;
     refused(w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 60)), "NotSpeaker");
-    refused(w.one(add_way(OWNER, 60, 4, 53, DEVICE)), "NotSpeaker");
+    refused(w.one(add_way(OWNER, 60, 3, 53, DEVICE)), "NotSpeaker");
     refused(w.one(rotate_root(OWNER, 60, 4, 71, Some(71), 50)), "NotSpeaker");
     w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 70)).unwrap();
-    w.one(add_way(OWNER, 70, 4, 54, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 70, 3, 54, DEVICE)).unwrap();
     let st = check_log(fleet(), &admins(), &w.records()).unwrap();
     let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
     assert_eq!(st.signin.accounts[i].root, public(70));
@@ -562,12 +562,12 @@ fn the_root_hands_over_and_the_old_one_is_refused() {
     assert_eq!(again.head(), w.s.head());
     // the root asks to remove the vouched device: asked only, the device
     // contests, and a removal a week later is asked again, not done
-    w.one(remove_way(OWNER, 70, 5, 50)).unwrap();
-    refused(w.one(remove_way(OWNER, 70, 6, 50)), "Waiting");
-    let contest = Act::SignIn(Step { account: public(OWNER), by: public(50), seq: 6, change: Change::Contest, proven: true, at: 0 });
+    w.one(remove_way(OWNER, 70, 4, 50)).unwrap();
+    refused(w.one(remove_way(OWNER, 70, 5, 50)), "Waiting");
+    let contest = Act::SignIn(Step { account: public(OWNER), by: public(50), seq: 5, change: Change::Contest, proven: true, at: 0 });
     w.one(signed(&contest, 50)).unwrap();
     w.now += commonty_accounts_core::signin::WAIT;
-    w.one(remove_way(OWNER, 70, 7, 50)).unwrap();
+    w.one(remove_way(OWNER, 70, 6, 50)).unwrap();
     let st = check_log(fleet(), &admins(), &w.records()).unwrap();
     let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
     assert!(commonty_accounts_core::signin::listed(&st.signin.accounts[i].ways, &public(50)));

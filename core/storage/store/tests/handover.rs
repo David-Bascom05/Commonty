@@ -5,7 +5,7 @@ use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::{DirStore, Faults, MemStore, PieceStore};
 use commonty_storage::catalog::{BoxRec, BundleState};
 use commonty_storage::client::{finish_join, request_join, Client};
-use commonty_storage::keys::{GenKeys, Keys};
+use commonty_storage::keys::{GenKeys, KeySigner, Keys};
 use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -588,8 +588,9 @@ fn the_owners_hand_over_wins_a_box_a_thief_reached_first() {
 // Every device lost: the recovery key alone sets up a new device, which reads
 // every file, approves another, revokes the lost one and replaces the key (no
 // device another vouched for is left, so the new device witnesses). The new
-// key and both new devices read everything; the old key sets up nothing; the
-// hand-over vouches for the new devices, so the next replacement needs one.
+// key and the devices read everything; the old key sets up nothing; the
+// hand-over vouches for its witness alone (the other device is approved again),
+// so the next replacement needs a vouched device.
 #[test]
 fn every_device_lost_the_recovery_key_alone_recovers_everything() {
     let dir = TempDir::new().unwrap();
@@ -629,8 +630,17 @@ fn every_device_lost_the_recovery_key_alone_recovers_everything() {
     b.revoke("lost").unwrap();
     assert!(b.account().vouched().is_empty());
     let r = b.hand_over(&old, &new, false).unwrap();
-    assert!(r.dropped.is_empty(), "every device the owner has now stays");
-    assert_eq!(b.account().vouched().len(), 2, "the hand-over vouches for b and c");
+    // the witness alone is vouched for and kept: any other device (one an old
+    // key holder could have listed) gets nothing new until approved again
+    assert_eq!(r.dropped, vec!["c".to_string()]);
+    assert_eq!(b.account().vouched(), vec![KeySigner::public(&*b.device_key())]);
+    let cd2 = dir.path().join("c2");
+    let code = request_join(&cd2, "c2", bs[0].clone(), &rec(0)).unwrap();
+    b.approve(&code).unwrap();
+    let (mut c, _) = finish_join(&cd2, bs[0].clone()).unwrap();
+    attach(&mut c, &bs);
+    b.sync().unwrap();
+    assert_eq!(b.account().vouched().len(), 2, "approved by a vouched device, it is vouched");
     // the new key and both devices read everything; the old key nothing
     let mut fresh = Client::recover_account(&dir.path().join("fresh"), "fresh", &new.recovery_key(), owner).unwrap();
     attach(&mut fresh, &bs);

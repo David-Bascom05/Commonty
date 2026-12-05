@@ -388,6 +388,16 @@ impl Device {
         if self.with_client(|c| Ok(c.account().root() == new)) != Ok(true) {
             return Err("the boxes this device reached do not hold the new key yet".into());
         }
+        // taken already (a stop after sending, before this file went)
+        let account = self.bound().and_then(|b| b.key());
+        if let (Some(account), Ok(st)) = (account, self.fresh_state()) {
+            if let Some(i) = rules::find(&st.signin, &account) {
+                if st.signin.accounts[i].root == new {
+                    let _ = std::fs::remove_file(&path);
+                    return Ok(());
+                }
+            }
+        }
         match self.users().and_then(|u| u.send_signed(&step)) {
             Ok(()) => {
                 let _ = std::fs::remove_file(&path);
@@ -408,7 +418,10 @@ impl Device {
             return false;
         };
         let root = st.signin.accounts[i].root;
-        self.with_client(|c| Ok(c.account().root() != root)).unwrap_or(false)
+        // a saved step left over: a stop before any box took the new key
+        // leaves the old one in force everywhere, and Finish starts it again
+        self.dir.join(ROOT_STEP).exists()
+            || self.with_client(|c| Ok(c.account().root() != root)).unwrap_or(false)
     }
 
     /// After an unlock: still one of the account's ways at the users
@@ -439,23 +452,43 @@ impl Device {
         let _ = self.send_root_step();
         // a removal of a vouched way the root or an unvouched way asked: this
         // device, vouched, contests it (docs/design/accounts.md, Losing things)
-        if let Some(i) = rules::find(&st.signin, &account) {
-            let w = &st.signin.accounts[i];
-            if !w.pending.is_empty() && w.vouched.contains(&key.public()) {
-                if let Ok(u) = self.users() {
-                    match u.contest(&account, &Speak(key)) {
-                        Ok(()) => eprintln!("a removal of one of this account's devices was asked without one of them: cancelled"),
-                        Err(e) => eprintln!("could not contest a removal: {e}"),
-                    }
-                }
-            }
-        }
+        self.contest_asked(&st, &account, &Speak(key));
         if let Ok(u) = self.users() {
             if let Err(e) = u.heartbeat_if_due(&account, &Speak(key), now()) {
                 eprintln!("signed in today, not recorded: {e}");
             }
         }
         Ok(())
+    }
+
+    /// A removal of a vouched way asked by the recovery key or an unvouched
+    /// way: this device, vouched, cancels it (at every unlock and sync; the
+    /// wait is `rules::WAIT`, accounts.md, Losing things)
+    fn contest_asked(&self, st: &State, account: &Key, me: &dyn Speaker) {
+        if let Some(i) = rules::find(&st.signin, account) {
+            let w = &st.signin.accounts[i];
+            if !w.pending.is_empty() && w.vouched.contains(&me.public()) {
+                if let Ok(u) = self.users() {
+                    match u.contest(account, me) {
+                        Ok(()) => eprintln!("a removal of one of this account's devices was asked without one of them: cancelled"),
+                        Err(e) => eprintln!("could not contest a removal: {e}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// After a sync: contest any removal asked
+    pub(crate) fn contest_after_sync(&self) {
+        let Some(account) = self.bound().filter(|b| !b.joining).and_then(|b| b.key()) else {
+            return;
+        };
+        let Ok(me) = self.with_client(|c| Ok(c.device_key())) else {
+            return;
+        };
+        if let Ok(st) = self.fresh_state() {
+            self.contest_asked(&st, &account, &Speak(me.as_ref()));
+        }
     }
 
     fn device_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
