@@ -299,10 +299,18 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
         Kind::Found => {
             let raw = s.name.as_deref().ok_or(Malformed::Name)?;
             let n = Name::stored(raw.as_bytes()).ok_or(Malformed::Name)?;
+            // the organisation's key is made from the founding, never chosen:
+            // nobody holds a secret for it or can aim it at a key in use
+            let k = org_key(owner, &signer, s.seq, n.bytes());
+            if let Some(sent) = &s.key {
+                if key(&Some(sent.clone()))? != k {
+                    return Err(Malformed::Key);
+                }
+            }
             Act::Names(Entry {
                 signer,
                 seq: s.seq,
-                action: Action::Found(n, key(&s.key)?),
+                action: Action::Found(n, k),
                 at,
             })
         }
@@ -642,6 +650,7 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             | Action::CancelInvite(k)
             | Action::Demote(k)
             | Action::Remove(k) => vec![*k],
+            Action::Found(_, k) => vec![*k],
             _ => vec![],
         },
         Act::SignIn(st) => match &st.change {
@@ -679,6 +688,21 @@ pub struct Record {
 // in Crockford base32, upper case, in groups of five; and the invite key it
 // gives. Anything else is refused, so an invite email carries nothing else.
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub const ORG_KEY_DOMAIN: &[u8] = b"commonty-org-key/v1\0";
+
+// an organisation's key: a hash of the fleet, its founder, the founding's
+// sequence number and its first name
+pub fn org_key(owner: &Key, founder: &Key, seq: u64, name: &[u8]) -> Key {
+    let mut h = Sha256::new();
+    h.update(ORG_KEY_DOMAIN);
+    h.update(owner);
+    h.update(founder);
+    h.update(seq.to_be_bytes());
+    h.update([name.len() as u8]);
+    h.update(name);
+    h.finalize().into()
+}
+
 pub const INVITE_KEY_DOMAIN: &[u8] = b"commonty-invite-key/v1\0";
 
 pub fn invite_code_key(code: &str) -> Option<Key> {

@@ -1182,3 +1182,45 @@ fn the_removed_table_names_removed_roots_only_and_is_signed_with_the_names_key()
     // and after a restart
     assert_eq!(removed_roots(w.restarted().state()), vec![public(60)]);
 }
+
+// an organisation's founding: its key made from the founding, never sent
+fn found(seq: u64, n: &str) -> (Signed, Key) {
+    let k = commonty_accounts_worker::wire::org_key(&fleet(), &public(OWNER), seq, n.as_bytes());
+    (signed(&names_act(OWNER, seq, Action::Found(name(n), k)), OWNER), k)
+}
+
+#[test]
+fn founding_an_organisation_takes_a_name_and_a_made_key() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    // a key the client picks is refused: the Worker makes it
+    let mine = signed(&names_act(OWNER, 2, Action::Found(name("acme"), public(77))), OWNER);
+    refused(w.one(mine), "malformed");
+    let (s, k) = found(2, "acme");
+    w.one(s).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(st.names.accounts.iter().any(|a| a.key == k));
+    // the names table follows the new name
+    assert_eq!(w.store.0.get("s:dir").map(String::as_str), Some("1"));
+    // the same name again is held
+    let (again, _) = found(3, "acme");
+    refused(w.one(again), "NameHeld");
+}
+
+#[test]
+fn a_held_name_is_not_founded_over() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER)).unwrap();
+    w.hold(1, "acme").unwrap();
+    let (s, _) = found(3, "acme");
+    refused(w.one(s), "HeldByOther");
+}
+
+#[test]
+fn the_fleet_key_founds_nothing() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    let k = commonty_accounts_worker::wire::org_key(&fleet(), &fleet(), 2, b"acme");
+    refused(w.one(by_admin(&admin(), &fleet_act(2, Action::Found(name("acme"), k)))), "bad signature");
+}

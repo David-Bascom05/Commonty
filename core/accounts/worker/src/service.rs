@@ -526,10 +526,18 @@ impl Service {
                 return Err(Failure::BadSignature);
             }
             if let Act::Names(e) = &p.act {
-                if let Action::Claim(n) | Action::Rename(n) = &e.action {
+                if let Action::Claim(n) | Action::Rename(n) | Action::Found(n, _) = &e.action {
                     // a held name goes only to the invite holding it, by a claim or a rename
                     if !hold::may_claim(&holds, &e.signer, n.bytes(), at) {
                         return Err(Failure::Hold(HoldRefused::HeldByOther));
+                    }
+                }
+            }
+            // an organisation's key is no key the sign-in records use either
+            if let Act::Names(e) = &p.act {
+                if let Action::Found(_, k) = &e.action {
+                    if signin::taken(&state.signin, k) || signin::named(&state.names, k) {
+                        return Err(Failure::Refused(log::Refused::KeyInUse));
                     }
                 }
             }
@@ -748,7 +756,7 @@ impl Service {
         }
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
-            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_)),
+            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..)),
             Act::SignIn(_) => true,
         }) {
             self.dir_dirty = true;
