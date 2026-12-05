@@ -206,19 +206,23 @@ another owner's valid chain included, it only ever holds chains rooted at its ow
 
 ## Replacing the recovery key (`Storage/HandOver.lean`, `Storage/HandOverKeys.lean`; storage.md, What is proved 13)
 
-`Storage.HandOver`: the account chain with hand-overs (`handTo`): every link after the first is
-signed by the root in force or a device of the link before, a hand-over by the root in force to
-a key never a root nor a device of the link before, and no root is ever a device. A box takes
-an offered chain that extends its own, or a longer branch signed at the fork by the root in force
-there that leaves after its last hand-over (`pinned`). `run_keeps_hand_over`: once a box holds a
-hand-over at link `r`, every chain it holds later has the same first `r + 1` links, whatever is
-offered, deleted or replayed; `second_hand_over_refused` and `one_successor`: no other link at
-`r` (a second hand-over by the old root included) is ever accepted, so the first hand-over a box
-takes wins and the chain is linear past it. `old_root_refused`: in every chain the box holds
-afterwards, no link after `r` is signed by the old root, and the old root is neither the root in
-force nor a device (`SignerOk`), so no record or request it signs is taken; a box that missed
-the hand-over is covered from the moment it takes it. `run_valid`: what a box holds stays valid.
-The code's rules: `account.chain_ok_spec`, `may_replace_keeps_hand_over`, `old_root_refused`
+`Storage.HandOver`: the account chain with hand-overs (`handTo`, `witness`): every link after the
+first is signed by the root in force or a device of the link before; a hand-over is signed by the
+root in force, witnessed by a device of the link before, to a key never a root nor a device of
+the link before; no root is ever a device. A box takes an offered chain that extends its own, or
+a longer branch signed at the fork by the root in force that leaves after its last hand-over
+(`pinned`), or wins the race (`RaceWins`): at the one fork where the chains part, the offered
+link is a hand-over by the root in force witnessed by a device of the last shared link, and the
+held chain hands over once from there, with no such witness, and no such device signed anything
+in it. `past_pin_only_race`: a chain that leaves the held one at or before a hand-over it holds is
+taken only by that race; `race_at_fork`: only where the two chains part; `race_witness`: only with
+a witness that is a device of the last shared link; `owner_wins_race`: the owner's witnessed
+hand-over takes a box a rival reached first. `run_keeps_hand_over`, `second_hand_over_refused`,
+`one_successor` and `old_root_refused` hold for every run of offers whose hand-overs no device of
+the account (up to the hand-over, `DevicesUpTo`) witnessed, so for everything a holder of the old
+key alone can make: a box keeps the hand-over it took, the old root signs no later link and the
+box takes no record or request it signs. `run_valid`: what a box holds stays valid. The code's
+rules: `account.chain_ok_spec`, `race_wins_spec`, `past_pin_only_race`, `old_root_refused`
 (`proofs/code/`).
 
 `Storage.HandOverKeys`: symbolic, as `Storage.Generations`, with numbered roots.

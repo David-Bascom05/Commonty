@@ -472,6 +472,7 @@ before, to a key never a root before nor a device of the link before. -/
 def HandOverOk (first : Hash) (L : List account.Link) (i : ℕ) (hi : i < L.length) (h1 : 1 ≤ i)
     (byRoot : Prop) : Prop :=
   byRoot ∧ (L[i - 1]'(by omega)).gen.val < (L[i]).gen.val ∧ (L[i]).sealed_prev = true ∧
+    (L[i]).witness ∈ (L[i - 1]'(by omega)).devices.val ∧
     ¬ WasRoot first L i (L[i]).new_root ∧ (L[i]).new_root ∉ (L[i - 1]'(by omega)).devices.val
 
 /-- The recovery half stays but at a hand-over. -/
@@ -499,19 +500,26 @@ theorem account.hand_over_ok_spec (first : Hash) (links : Slice account.Link) (i
     · rename_i hg
       split
       · rename_i hs
-        step as ⟨ b, hb ⟩
+        step as ⟨ w, hwk ⟩
         split
-        · rename_i hbt
+        · rename_i hwt
+          have hw : next.witness ∈ prev.devices.val := by simpa [Vec.deref_val] using hwk.mp hwt
+          step as ⟨ b, hb ⟩
+          split
+          · rename_i hbt
+            rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
+            intro _ _ _ _ hwr; exact absurd (hb.mp hbt) hwr
+          · rename_i hbt
+            step as ⟨ c, hc ⟩
+            simp only [decide_eq_true_eq]
+            constructor
+            · intro hnc
+              exact ⟨hbr, by scalar_tac, hs, hw, fun h => hbt (hb.mpr h), fun h => hnc (hc.mpr (by simpa [Vec.deref_val] using h))⟩
+            · rintro ⟨_, _, _, _, _, hd⟩ hcon
+              exact hd (by simpa [Vec.deref_val] using hc.mp hcon)
+        · rename_i hwt
           rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
-          intro _ _ _ hw; exact absurd (hb.mp hbt) hw
-        · rename_i hbt
-          step as ⟨ c, hc ⟩
-          simp only [decide_eq_true_eq]
-          constructor
-          · intro hnc
-            exact ⟨hbr, by scalar_tac, hs, fun h => hbt (hb.mpr h), fun h => hnc (hc.mpr (by simpa [Vec.deref_val] using h))⟩
-          · rintro ⟨_, _, _, _, hd⟩ hcon
-            exact hd (by simpa [Vec.deref_val] using hc.mp hcon)
+          intro _ _ _ hw; exact absurd (hwk.mpr (by simpa [Vec.deref_val] using hw)) hwt
       · rename_i hs
         rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
         intro _ _ h; simp_all
@@ -801,13 +809,237 @@ theorem account.next_rewrite_spec (gens : Slice U64) (current : U64) :
     obtain ⟨_, hk, hlt, hb⟩ := ho
     exact ⟨hk, hlt, fun j hj => by have := hb j hj (by simp); omega⟩
 
-/-- `may_replace`: an extension, or a longer branch the root in force signed that leaves the
-held chain after its last hand-over. -/
+/-- Hand-overs from `from` on. -/
+def HandOversAfter (L : List account.Link) (f : ℕ) : ℕ :=
+  ((L.drop f).filter (fun l => l.hands_over)).length
+
 @[step]
-theorem account.may_replace_spec (stored new common : U64) (byRoot : Bool) (pinned : U64) :
-    account.may_replace stored new common byRoot pinned ⦃ r => r = true ↔
+theorem account.hand_overs_after_loop_spec (links : Slice account.Link) (n : U64) (i : Usize)
+    (hi : i.val ≤ links.length) (hn : n.val + (links.length - i.val) ≤ U64.max) :
+    account.hand_overs_after_loop links n i ⦃ r => r.val = n.val + HandOversAfter links.val i.val ⦄ := by
+  unfold account.hand_overs_after_loop
+  simp only []
+  split
+  · have hil : i.val < links.val.length := by scalar_tac
+    have hd : links.val.drop i.val = links.val[i.val] :: links.val.drop (i.val + 1) :=
+      List.drop_eq_getElem_cons hil
+    step as ⟨ l, hl ⟩
+    split
+    · rename_i hh
+      step as ⟨ n1, hn1 ⟩
+      step as ⟨ i2, hi2 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hn1, hi2]; unfold HandOversAfter; rw [hd, ← hl]; simp [hh]; omega
+    · rename_i hh
+      step as ⟨ i2, hi2 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hi2]; unfold HandOversAfter; rw [hd, ← hl]; simp [hh]
+  · have : links.val.drop i.val = [] := by simp; scalar_tac
+    simp [HandOversAfter, this]
+termination_by links.length - i.val
+decreasing_by all_goals (simp_all; scalar_tac)
+
+@[step]
+theorem account.hand_overs_after_spec (links : Slice account.Link) (f : Usize) (hf : f.val ≤ links.length) :
+    account.hand_overs_after links f ⦃ r => r.val = HandOversAfter links.val f.val ⦄ := by
+  unfold account.hand_overs_after
+  have hm : links.length ≤ U64.max := by
+    have h1 : links.length ≤ Usize.max := by scalar_tac
+    have h2 : Usize.max ≤ U64.max := by
+      rcases Usize.bounds_eq with h | h <;> rw [h] <;> simp [U32.max, U64.max, U32.numBits, U64.numBits]
+    omega
+  step as ⟨ r, hr ⟩
+  simpa using hr
+
+/-- A hand-over from `from` on witnessed by one of `D`. -/
+def WitnessedAfter (L : List account.Link) (f : ℕ) (D : List Hash) : Prop :=
+  ∃ l ∈ L.drop f, l.hands_over = true ∧ l.witness ∈ D
+
+/-- A link from `from` on signed by one of `D`. -/
+def SignedAfter (L : List account.Link) (f : ℕ) (D : List Hash) : Prop :=
+  ∃ l ∈ L.drop f, l.signer ∈ D
+
+@[step]
+theorem account.witnessed_after_loop_spec (links : Slice account.Link) (devices : Slice Hash)
+    (i : Usize) (hi : i.val ≤ links.length) :
+    account.witnessed_after_loop links devices i ⦃ r =>
+      r = true ↔ WitnessedAfter links.val i.val devices.val ⦄ := by
+  unfold account.witnessed_after_loop WitnessedAfter
+  simp only []
+  split
+  · have hil : i.val < links.val.length := by scalar_tac
+    have hd : links.val.drop i.val = links.val[i.val] :: links.val.drop (i.val + 1) :=
+      List.drop_eq_getElem_cons hil
+    step as ⟨ l, hl ⟩
+    rw [hd]
+    split
+    · rename_i hh
+      step as ⟨ b, hb ⟩
+      split
+      · rename_i hbt
+        rw [WP.spec_ok]; simp only [true_iff]
+        exact ⟨l, by rw [hl]; exact List.mem_cons_self .., hh, hb.mp hbt⟩
+      · rename_i hbt
+        step as ⟨ i2, hi2 ⟩
+        step as ⟨ r, hr ⟩
+        rw [hr, hi2]; unfold WitnessedAfter
+        constructor
+        · rintro ⟨x, hx, h1, h2⟩; exact ⟨x, List.mem_cons_of_mem _ hx, h1, h2⟩
+        · rintro ⟨x, hx, h1, h2⟩
+          rcases List.mem_cons.mp hx with rfl | hx
+          · rw [← hl] at h2; exact absurd (hb.mpr h2) hbt
+          · exact ⟨x, hx, h1, h2⟩
+    · rename_i hh
+      step as ⟨ i2, hi2 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hi2]; unfold WitnessedAfter
+      constructor
+      · rintro ⟨x, hx, h1, h2⟩; exact ⟨x, List.mem_cons_of_mem _ hx, h1, h2⟩
+      · rintro ⟨x, hx, h1, h2⟩
+        rcases List.mem_cons.mp hx with rfl | hx
+        · rw [← hl] at h1; simp_all
+        · exact ⟨x, hx, h1, h2⟩
+  · have : links.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by links.length - i.val
+decreasing_by all_goals (simp_all; scalar_tac)
+
+@[step]
+theorem account.witnessed_after_spec (links : Slice account.Link) (f : Usize) (devices : Slice Hash)
+    (hf : f.val ≤ links.length) :
+    account.witnessed_after links f devices ⦃ r => r = true ↔ WitnessedAfter links.val f.val devices.val ⦄ := by
+  unfold account.witnessed_after
+  step*
+
+@[step]
+theorem account.signed_after_loop_spec (links : Slice account.Link) (devices : Slice Hash)
+    (i : Usize) (hi : i.val ≤ links.length) :
+    account.signed_after_loop links devices i ⦃ r =>
+      r = true ↔ SignedAfter links.val i.val devices.val ⦄ := by
+  unfold account.signed_after_loop SignedAfter
+  simp only []
+  split
+  · have hil : i.val < links.val.length := by scalar_tac
+    have hd : links.val.drop i.val = links.val[i.val] :: links.val.drop (i.val + 1) :=
+      List.drop_eq_getElem_cons hil
+    step as ⟨ l, hl ⟩
+    rw [hd]
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      rw [WP.spec_ok]; simp only [true_iff]
+      exact ⟨l, by rw [hl]; exact List.mem_cons_self .., hb.mp hbt⟩
+    · rename_i hbt
+      step as ⟨ i2, hi2 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hi2]; unfold SignedAfter
+      constructor
+      · rintro ⟨x, hx, h1⟩; exact ⟨x, List.mem_cons_of_mem _ hx, h1⟩
+      · rintro ⟨x, hx, h1⟩
+        rcases List.mem_cons.mp hx with rfl | hx
+        · rw [← hl] at h1; exact absurd (hb.mpr h1) hbt
+        · exact ⟨x, hx, h1⟩
+  · have : links.val.drop i.val = [] := by simp; scalar_tac
+    simp [this]
+termination_by links.length - i.val
+decreasing_by all_goals (simp_all; scalar_tac)
+
+@[step]
+theorem account.signed_after_spec (links : Slice account.Link) (f : Usize) (devices : Slice Hash)
+    (hf : f.val ≤ links.length) :
+    account.signed_after links f devices ⦃ r => r = true ↔ SignedAfter links.val f.val devices.val ⦄ := by
+  unfold account.signed_after
+  step*
+
+/-- Two hand-overs racing from one old root, at the one fork `c` where the chains part: the new
+chain's link there is a hand-over by the root in force, witnessed by a device of the last shared
+link; the held chain hands over exactly once from `c` on, unwitnessed by those devices, and none
+of them signed anything in it from `c` on. -/
+def RaceWins (first : Hash) (H N : List account.Link) (c : ℕ) : Prop :=
+  ∃ (h0 : 0 < c) (hh : c < H.length) (hn : c < N.length),
+    (N[c]).hands_over = true ∧ (N[c]).signer = RootAt first H c ∧
+    (N[c]).witness ∈ (H[c - 1]'(by omega)).devices.val ∧
+    HandOversAfter H c = 1 ∧
+    ¬ WitnessedAfter H c (H[c - 1]'(by omega)).devices.val ∧
+    ¬ SignedAfter H c (H[c - 1]'(by omega)).devices.val
+
+@[step]
+theorem account.race_wins_spec (first : Hash) (held new : Slice account.Link) (c : Usize) :
+    account.race_wins first held new c ⦃ r => r = true ↔ RaceWins first held.val new.val c.val ⦄ := by
+  unfold account.race_wins
+  by_cases h0 : c = 0#usize
+  · simp only [h0, ↓reduceIte, WP.spec_ok, Bool.false_eq_true, false_iff]
+    rintro ⟨h, -⟩; simp at h
+  by_cases hh : c ≥ held.len
+  · simp only [h0, hh, ↓reduceIte, WP.spec_ok, Bool.false_eq_true, false_iff]
+    rintro ⟨-, h, -⟩; scalar_tac
+  by_cases hn : c ≥ new.len
+  · simp only [h0, hh, hn, ↓reduceIte, WP.spec_ok, Bool.false_eq_true, false_iff]
+    rintro ⟨-, -, h, -⟩; scalar_tac
+  simp only [h0, hh, hn, ↓reduceIte]
+  have hc0 : 0 < c.val := by scalar_tac
+  have hch : c.val < held.length := by scalar_tac
+  have hcn : c.val < new.length := by scalar_tac
+  step as ⟨ i2, hi2 ⟩
+  step as ⟨ l, hl ⟩
+  step as ⟨ n, hnl ⟩
+  have el : held.val[c.val - 1]'(by scalar_tac) = l := by subst hl; congr 1; scalar_tac
+  have en : new.val[c.val]'(by scalar_tac) = n := hnl.symm
+  step as ⟨ root, hroot ⟩
+  unfold RaceWins
+  simp only [el, en, ← hroot]
+  split
+  · rename_i hho
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      step as ⟨ b1, hb1 ⟩
+      split
+      · rename_i hb1t
+        step as ⟨ i3, hi3 ⟩
+        split
+        · rename_i h1
+          step as ⟨ b2, hb2 ⟩
+          split
+          · rename_i hb2t
+            rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
+            rintro ⟨-, -, -, -, -, -, -, hw, -⟩
+            exact hw (by simpa [Vec.deref_val] using hb2.mp hb2t)
+          · rename_i hb2t
+            step as ⟨ b3, hb3 ⟩
+            simp only [decide_eq_true_eq]
+            constructor
+            · intro hns
+              refine ⟨hc0, hch, hcn, hho, hb.mp hbt, by simpa [Vec.deref_val] using hb1.mp hb1t,
+                by scalar_tac, fun hw => hb2t (hb2.mpr (by simpa [Vec.deref_val] using hw)),
+                fun hs => hns (hb3.mpr (by simpa [Vec.deref_val] using hs))⟩
+            · rintro ⟨-, -, -, -, -, -, -, -, hs⟩ h3
+              exact hs (by simpa [Vec.deref_val] using hb3.mp h3)
+        · rename_i h1
+          rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
+          rintro ⟨-, -, -, -, -, -, hc1, -⟩
+          apply h1; scalar_tac
+      · rename_i hb1t
+        rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
+        rintro ⟨-, -, -, -, -, hw, -⟩
+        exact hb1t (hb1.mpr (by simpa [Vec.deref_val] using hw))
+    · rename_i hbt
+      rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
+      rintro ⟨-, -, -, -, hs, -⟩
+      exact hbt (hb.mpr hs)
+  · rename_i hho
+    rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
+    rintro ⟨-, -, -, h, -⟩
+    simp_all
+
+/-- `may_replace`: an extension; the race (`race`, `race_wins`); or a longer branch the root in
+force signed that leaves the held chain after its last hand-over. -/
+@[step]
+theorem account.may_replace_spec (stored new common : U64) (byRoot : Bool) (pinned : U64) (race : Bool) :
+    account.may_replace stored new common byRoot pinned race ⦃ r => r = true ↔
       (stored.val ≤ common.val ∧ stored.val ≤ new.val) ∨
-        (common.val < stored.val ∧ byRoot = true ∧ pinned.val ≤ common.val ∧
+        (common.val < stored.val ∧ race = true) ∨
+        (common.val < stored.val ∧ race = false ∧ byRoot = true ∧ pinned.val ≤ common.val ∧
           common.val < new.val ∧ stored.val < new.val) ⦄ := by
   unfold account.may_replace
   split
@@ -815,53 +1047,82 @@ theorem account.may_replace_spec (stored new common : U64) (byRoot : Bool) (pinn
     rw [WP.spec_ok]; simp only [decide_eq_true_eq]
     constructor
     · intro hn; left; exact ⟨by scalar_tac, by scalar_tac⟩
-    · rintro (⟨_, hn⟩ | ⟨hc, _⟩)
+    · rintro (⟨_, hn⟩ | ⟨hc, _⟩ | ⟨hc, _⟩)
       · scalar_tac
+      · exfalso; scalar_tac
       · exfalso; scalar_tac
   · rename_i h
     split
     · rename_i hr
-      split
-      · rename_i hp
-        split
-        · rename_i hcn
-          rw [WP.spec_ok]; simp only [decide_eq_true_eq]
-          constructor
-          · intro hn; right; exact ⟨by scalar_tac, hr, by scalar_tac, by scalar_tac, by scalar_tac⟩
-          · rintro (⟨hc, _⟩ | ⟨_, _, _, _, hn⟩)
-            · exfalso; scalar_tac
-            · scalar_tac
-        · rename_i hcn
-          rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
-          exact ⟨fun hc => by scalar_tac, fun _ _ _ hc => absurd (by scalar_tac) hcn⟩
-      · rename_i hp
-        rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
-        exact ⟨fun hc => by scalar_tac, fun _ _ hc => absurd (by scalar_tac) hp⟩
+      rw [WP.spec_ok]; simp only [true_iff]
+      exact Or.inr (Or.inl ⟨by scalar_tac, hr⟩)
     · rename_i hr
-      rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
-      exact ⟨fun hc => by scalar_tac, fun _ hb => absurd hb (by simpa using hr)⟩
+      split
+      · rename_i hb
+        split
+        · rename_i hp
+          split
+          · rename_i hcn
+            rw [WP.spec_ok]; simp only [decide_eq_true_eq]
+            constructor
+            · intro hn
+              exact Or.inr (Or.inr ⟨by scalar_tac, by simpa using hr, hb, by scalar_tac, by scalar_tac, by scalar_tac⟩)
+            · rintro (⟨hc, _⟩ | ⟨_, hr'⟩ | ⟨_, _, _, _, _, hn⟩)
+              · exfalso; scalar_tac
+              · exact absurd hr' hr
+              · scalar_tac
+          · rename_i hcn
+            rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
+            refine ⟨fun hc => by scalar_tac, fun _ h => absurd h hr, fun _ _ _ _ hc => absurd (by scalar_tac) hcn⟩
+        · rename_i hp
+          rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
+          refine ⟨fun hc => by scalar_tac, fun _ h => absurd h hr, fun _ _ _ hc => absurd (by scalar_tac) hp⟩
+      · rename_i hb
+        rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_or, not_and]
+        refine ⟨fun hc => by scalar_tac, fun _ h => absurd h hr, fun _ _ h => absurd h (by simpa using hb)⟩
 
-/-- What a box holds never gets shorter, and changes branch only for the root in force. -/
-theorem account.may_replace_never_back (stored new common : U64) (byRoot : Bool) (pinned : U64) :
-    account.may_replace stored new common byRoot pinned ⦃ r => r = true →
-      stored.val ≤ new.val ∧ (common.val < stored.val → byRoot = true) ⦄ := by
-  apply WP.spec_mono (account.may_replace_spec stored new common byRoot pinned)
+/-- What a box holds never gets shorter but by the race, and changes branch only for the root in
+force or the race. -/
+theorem account.may_replace_never_back (stored new common : U64) (byRoot : Bool) (pinned : U64)
+    (race : Bool) :
+    account.may_replace stored new common byRoot pinned race ⦃ r => r = true →
+      race = true ∨ (stored.val ≤ new.val ∧ (common.val < stored.val → byRoot = true)) ⦄ := by
+  apply WP.spec_mono (account.may_replace_spec stored new common byRoot pinned race)
   intro r hr h
-  rcases hr.mp h with ⟨h1, h2⟩ | ⟨h1, h2, _, _, h4⟩
-  · exact ⟨h2, fun h => by omega⟩
-  · exact ⟨by omega, fun _ => h2⟩
+  rcases hr.mp h with ⟨h1, h2⟩ | ⟨_, h2⟩ | ⟨h1, _, h2, _, _, h4⟩
+  · exact Or.inr ⟨h2, fun h => by omega⟩
+  · exact Or.inl h2
+  · exact Or.inr ⟨by omega, fun _ => h2⟩
 
-/-- Linear (no two accepted successors): a box holding a chain with a hand-over at link `i`
-(`pinned` is past it, `account.pinned_spec`) takes only a chain that shares the held one up to
-the common point and has that point past `i`, or extends the held chain: either way the new
-chain keeps link `i`. -/
+/-- Past a pin, only the race: a box holding a chain with a hand-over at link `i` (`pinned` is past
+it, `account.pinned_spec`) takes a branch that leaves at or before `i` only when `race` is true,
+that is when `race_wins` held (`account.race_wins_spec`, `RaceWins`): at the one fork where the
+chains part, witnessed by a device of the last shared link. Everything else keeps link `i`. -/
 theorem account.may_replace_keeps_hand_over (stored new common : U64) (byRoot : Bool)
-    (pinned : U64) (i : ℕ) (hpin : i + 1 ≤ pinned.val) (hi : i < stored.val) :
-    account.may_replace stored new common byRoot pinned ⦃ r => r = true → i < common.val ⦄ := by
-  apply WP.spec_mono (account.may_replace_spec stored new common byRoot pinned)
+    (pinned : U64) (race : Bool) (i : ℕ) (hpin : i + 1 ≤ pinned.val) (hi : i < stored.val) :
+    account.may_replace stored new common byRoot pinned race ⦃ r =>
+      r = true → i < common.val ∨ race = true ⦄ := by
+  apply WP.spec_mono (account.may_replace_spec stored new common byRoot pinned race)
   intro r hr h
-  rcases hr.mp h with ⟨h1, _⟩ | ⟨_, _, h3, _, _⟩
+  rcases hr.mp h with ⟨h1, _⟩ | ⟨_, h2⟩ | ⟨_, _, _, h3, _, _⟩
+  · left; omega
+  · right; exact h2
+  · left; omega
+
+/-- The box's rule as the store calls it (`race` is `race_wins`'s answer): a branch that leaves
+the held chain before its pin is taken only when `RaceWins`: at the one fork where the chains
+part, the new link a hand-over by the root in force witnessed by a device of the last shared
+link, against a held branch with one hand-over that no such device witnessed or signed for.
+Everything else past a pin is refused. -/
+theorem account.past_pin_only_race (first : Hash) (H N : List account.Link) (stored new common : U64)
+    (byRoot race : Bool) (pinned : U64) (hrace : race = true ↔ RaceWins first H N common.val) :
+    account.may_replace stored new common byRoot pinned race ⦃ r =>
+      r = true → common.val < stored.val → common.val < pinned.val → RaceWins first H N common.val ⦄ := by
+  apply WP.spec_mono (account.may_replace_spec stored new common byRoot pinned race)
+  intro r hr h hc hp
+  rcases hr.mp h with ⟨h1, _⟩ | ⟨_, h2⟩ | ⟨_, _, _, h3, _, _⟩
   · omega
+  · exact hrace.mp h2
   · omega
 
 /-! The old root after its hand-over, in a chain `chain_ok` takes. -/
@@ -923,7 +1184,7 @@ theorem account.old_root_refused (first : Hash) (L : List account.Link) (h0 : 0 
   have hrec := hlink.2.2.2.1
   unfold RecOk at hrec
   rw [if_pos hh] at hrec
-  obtain ⟨hby, _, _, hfresh, _⟩ := hrec
+  obtain ⟨hby, _, _, _, hfresh, _⟩ := hrec
   set R := (L[i]).signer with hR
   have hRroot : R = RootAt first L i := hby
   -- R was a root before i, so a root at or before any later point
@@ -936,7 +1197,7 @@ theorem account.old_root_refused (first : Hash) (L : List account.Link) (h0 : 0 
     have hrm := (hlinks m hm hm1).2.2.2.1
     unfold RecOk at hrm
     rw [if_pos hmh] at hrm
-    exact hrm.2.2.2.1 (he ▸ hRwas m him)
+    exact hrm.2.2.2.2.1 (he ▸ hRwas m him)
   have hroots : ∀ u, i < u → u ≤ L.length → RootAt first L u ≠ R := by
     intro u hiu hu
     obtain ⟨m, hm1, _, hml, hmh, he⟩ := RootAt_after first L i hi hh (u - (i + 1)) (by omega)

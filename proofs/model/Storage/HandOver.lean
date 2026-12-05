@@ -35,6 +35,8 @@ structure Link (K : Type*) where
   signer : K
   devices : List K
   handTo : Option K
+  /-- the device of the link before that co-signed a hand-over -/
+  witness : K
 
 /-- The roots named so far, after link `l`. -/
 def bump (past : List K) (l : Link K) : List K :=
@@ -52,7 +54,7 @@ def StepsOk : K → List K → Link K → List (Link K) → Prop
   | _, _, _, [] => True
   | r, past, prev, l :: rest =>
       (l.signer = r ∨ l.signer ∈ prev.devices) ∧
-      (∀ k, l.handTo = some k → l.signer = r ∧ k ∉ past ∧ k ∉ prev.devices) ∧
+      (∀ k, l.handTo = some k → l.signer = r ∧ k ∉ past ∧ k ∉ prev.devices ∧ l.witness ∈ prev.devices) ∧
       (∀ d ∈ l.devices, d ∉ bump past l) ∧
       StepsOk (nextRoot r l) (bump past l) l rest
 
@@ -77,13 +79,28 @@ def pinned : List (Link K) → ℕ
   | [] => 0
   | l :: rest => if pinned rest ≠ 0 then pinned rest + 1 else if l.handTo.isSome then 1 else 0
 
-/-- What a box takes in place of the chain `h` it holds (core::account::may_replace). -/
+/-- Two hand-overs racing from one old root (core::account::race_wins), at the fork `f`: `n`'s
+link there is a hand-over by the root in force, witnessed by a device of the last shared link
+`p`; `h` hands over exactly once from `f` on, with no witness among `p`'s devices, and none of
+them signed anything in `h` from `f` on. -/
+def RaceWins (first : K) (h n : List (Link K)) (f : ℕ) : Prop :=
+  0 < f ∧ f < h.length ∧ f < n.length ∧ h.take f = n.take f ∧
+    ∃ p, h[f - 1]? = some p ∧
+      (∃ l, n[f]? = some l ∧ l.handTo.isSome ∧ l.signer = rootAt first h f ∧ l.witness ∈ p.devices) ∧
+      ((h.drop f).filter (fun x => x.handTo.isSome)).length = 1 ∧
+      (∀ x ∈ h.drop f, x.handTo.isSome → x.witness ∉ p.devices) ∧
+      (∀ x ∈ h.drop f, x.signer ∉ p.devices)
+
+/-- What a box takes in place of the chain `h` it holds (core::account::may_replace): an
+extension; a longer branch signed at the fork by the root in force, leaving after the last
+hand-over held; or the race. -/
 def Accepts (first : K) (h n : List (Link K)) : Prop :=
   ChainOk first n ∧
     (h <+: n ∨
-      ∃ f, f < h.length ∧ f < n.length ∧ h.take f = n.take f ∧ h[f]? ≠ n[f]? ∧
+      (∃ f, f < h.length ∧ f < n.length ∧ h.take f = n.take f ∧ h[f]? ≠ n[f]? ∧
         (∃ l, n[f]? = some l ∧ l.signer = rootAt first n f) ∧ pinned h ≤ f ∧
-        h.length < n.length)
+        h.length < n.length) ∨
+      ∃ f, RaceWins first h n f)
 
 inductive Event (K : Type*) where
   | offer (n : List (Link K))
@@ -131,23 +148,49 @@ theorem pinned_ge : ∀ (h : List (Link K)) (r : ℕ) (l : Link K), h[r]? = some
     unfold pinned
     split_ifs <;> omega
 
-/-- Whatever a box takes keeps the links up to a hand-over it holds. -/
+/-- Whatever a box takes keeps the links up to a hand-over it holds, but by the race at a fork at
+or before it. -/
 theorem accepts_keeps (first : K) {h n : List (Link K)} (ha : Accepts first h n) {r : ℕ}
     {l : Link K} (hr : h[r]? = some l) (hs : l.handTo.isSome) :
-    n.take (r + 1) = h.take (r + 1) := by
+    n.take (r + 1) = h.take (r + 1) ∨ ∃ f, f ≤ r ∧ RaceWins first h n f := by
   have hlen : r < h.length := by
     by_contra hc
     rw [List.getElem?_eq_none (by omega)] at hr
     cases hr
-  rcases ha.2 with hp | ⟨f, _, _, ht, _, _, hpin, _⟩
-  · obtain ⟨t, rfl⟩ := hp
+  rcases ha.2 with hp | ⟨f, _, _, ht, _, _, hpin, _⟩ | ⟨f, hrw⟩
+  · left
+    obtain ⟨t, rfl⟩ := hp
     rw [List.take_append_of_le_length (by omega)]
-  · have hf : r + 1 ≤ f := (pinned_ge h r l hr hs).trans hpin
+  · left
+    have hf : r + 1 ≤ f := (pinned_ge h r l hr hs).trans hpin
     have e1 : (h.take f).take (r + 1) = h.take (r + 1) := by
       rw [List.take_take]; congr 1; omega
     have e2 : (n.take f).take (r + 1) = n.take (r + 1) := by
       rw [List.take_take]; congr 1; omega
     rw [← e1, ← e2, ht]
+  · by_cases hfr : f ≤ r
+    · exact Or.inr ⟨f, hfr, hrw⟩
+    · left
+      have ht := hrw.2.2.2.1
+      have e1 : (h.take f).take (r + 1) = h.take (r + 1) := by
+        rw [List.take_take]; congr 1; omega
+      have e2 : (n.take f).take (r + 1) = n.take (r + 1) := by
+        rw [List.take_take]; congr 1; omega
+      rw [← e1, ← e2, ht]
+
+/-- Keys listed as devices in the first `r + 1` links of `h`: the account's devices up to a
+hand-over at `r`. -/
+def DevicesUpTo (h : List (Link K)) (r : ℕ) (k : K) : Prop := ∃ p ∈ h.take (r + 1), k ∈ p.devices
+
+/-- An offer with no hand-over a key of `W` witnessed. A holder of the old key alone, with no
+device of the account, makes only such offers (`W := DevicesUpTo h r`). -/
+def NoWitness (W : K → Prop) (n : List (Link K)) : Prop :=
+  ∀ x ∈ n, x.handTo.isSome → ¬ W x.witness
+
+def Offers (W : K → Prop) : List (Event K) → Prop
+  | [] => True
+  | .offer n :: es => NoWitness W n ∧ Offers W es
+  | .delete :: es => Offers W es
 
 theorem getElem?_of_take_eq {a b : List (Link K)} {r : ℕ} (he : a.take (r + 1) = b.take (r + 1)) :
     a[r]? = b[r]? := by
@@ -155,46 +198,110 @@ theorem getElem?_of_take_eq {a b : List (Link K)} {r : ℕ} (he : a.take (r + 1)
   have h2 : (b.take (r + 1))[r]? = b[r]? := by rw [List.getElem?_take]; simp
   rw [← h1, ← h2, he]
 
+/-- The race takes place only at the one fork where the chains part: their links differ there. -/
+theorem race_at_fork (first : K) {h n : List (Link K)} {f : ℕ} (hw : RaceWins first h n f) :
+    h[f]? ≠ n[f]? := by
+  obtain ⟨_, hfh, _, _, p, _, ⟨l, hl, hls, _, hlw⟩, _, hnone, _⟩ := hw
+  intro he
+  have hmem : l ∈ h.drop f := by
+    have : h[f]? = some l := he.trans hl
+    obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp this
+    rw [List.mem_drop_iff_getElem]
+    exact ⟨0, by omega, by simpa using hget⟩
+  exact hnone l hmem hls hlw
+
+/-- The race is won only with a witness that is a device of the last shared link. -/
+theorem race_witness (first : K) {h n : List (Link K)} {f : ℕ} (hw : RaceWins first h n f) :
+    ∃ p l, h[f - 1]? = some p ∧ n[f]? = some l ∧ l.handTo.isSome ∧ l.witness ∈ p.devices :=
+  let ⟨_, _, _, _, p, hp, ⟨l, hl, hls, _, hlw⟩, _⟩ := hw
+  ⟨p, l, hp, hl, hls, hlw⟩
+
+/-- An offer no device up to the hand-over witnessed keeps the links up to it. -/
 theorem step_keeps (first : K) {h : List (Link K)} {r : ℕ} {l : Link K} (hr : h[r]? = some l)
-    (hs : l.handTo.isSome) (e : Event K) :
+    (hs : l.handTo.isSome) (e : Event K)
+    (hno : ∀ n, e = .offer n → NoWitness (DevicesUpTo h r) n) :
     (step first h e).take (r + 1) = h.take (r + 1) := by
   cases e with
   | delete => rfl
   | offer n =>
     by_cases ha : Accepts first h n
-    · simp only [step, ha, ite_true]; exact accepts_keeps first ha hr hs
+    · simp only [step, ha, ite_true]
+      rcases accepts_keeps first ha hr hs with he | ⟨f, hfr, hw⟩
+      · exact he
+      · exfalso
+        obtain ⟨p, x, hp, hx, hxs, hxw⟩ := race_witness first hw
+        apply hno n rfl x (List.mem_of_getElem? hx) hxs
+        refine ⟨p, ?_, hxw⟩
+        have : (h.take (r + 1))[f - 1]? = some p := by
+          rw [List.getElem?_take]; simp [show f - 1 < r + 1 by omega, hp]
+        exact List.mem_of_getElem? this
     · simp only [step, ha, ite_false]
 
 /-- Once a box holds a hand-over at link `r`, every chain it holds later has the same first
-`r + 1` links, whatever is offered, deleted or replayed. -/
+`r + 1` links, whatever is offered, deleted or replayed, unless a device of the account (up to the
+hand-over) witnessed a rival's hand-over: a holder of the old key alone never displaces it. -/
 theorem run_keeps_hand_over (first : K) {h : List (Link K)} {r : ℕ} {l : Link K}
-    (hr : h[r]? = some l) (hs : l.handTo.isSome) (es : List (Event K)) :
+    (hr : h[r]? = some l) (hs : l.handTo.isSome) (es : List (Event K))
+    (hno : Offers (DevicesUpTo h r) es) :
     (run first h es).take (r + 1) = h.take (r + 1) := by
   induction es generalizing h with
   | nil => rfl
   | cons e es ih =>
-    have hk := step_keeps first hr hs e
+    have hk := step_keeps first hr hs e (fun n he => by
+      subst he; exact hno.1)
     have hr' : (step first h e)[r]? = some l := by rw [getElem?_of_take_eq hk]; exact hr
+    have hW : DevicesUpTo (step first h e) r = DevicesUpTo h r := by
+      funext k; unfold DevicesUpTo; rw [hk]
+    have hno' : Offers (DevicesUpTo (step first h e) r) es := by
+      rw [hW]; cases e with
+      | offer n => exact hno.2
+      | delete => exact hno
     show (run first (step first h e) es).take (r + 1) = h.take (r + 1)
-    rw [ih hr', hk]
+    rw [ih hr' hno', hk]
 
 /-- Linear: after a box took a hand-over at link `r`, no chain with another link at `r` (a
-second hand-over by the same root included) is ever accepted, in any later state. -/
+second hand-over by the same root included) is ever accepted, in any later state, unless a device
+of the account witnessed it. -/
 theorem second_hand_over_refused (first : K) {h : List (Link K)} {r : ℕ} {l : Link K}
-    (hr : h[r]? = some l) (hs : l.handTo.isSome) (es : List (Event K)) (n : List (Link K))
-    (hn : n[r]? ≠ some l) : ¬ Accepts first (run first h es) n := by
+    (hr : h[r]? = some l) (hs : l.handTo.isSome) (es : List (Event K))
+    (hno : Offers (DevicesUpTo h r) es) (n : List (Link K))
+    (hn : n[r]? ≠ some l) (hnw : NoWitness (DevicesUpTo h r) n) :
+    ¬ Accepts first (run first h es) n := by
   intro ha
-  have hk := run_keeps_hand_over first hr hs es
+  have hk := run_keeps_hand_over first hr hs es hno
   have hr' : (run first h es)[r]? = some l := by rw [getElem?_of_take_eq hk]; exact hr
-  exact hn (by rw [getElem?_of_take_eq (accepts_keeps first ha hr' hs)]; exact hr')
+  have hW : DevicesUpTo (run first h es) r = DevicesUpTo h r := by
+    funext k; unfold DevicesUpTo; rw [hk]
+  have := step_keeps first hr' hs (.offer n) (fun m he => by
+    cases he; rw [hW]; exact hnw)
+  simp only [step, ha, ite_true] at this
+  exact hn (by rw [getElem?_of_take_eq this]; exact hr')
 
 /-- No two accepted successors: any two chains a box holds after it took the hand-over, by any
-two orders of offers, carry the same link at `r`. -/
+two orders of offers no device witnessed, carry the same link at `r`. -/
 theorem one_successor (first : K) {h : List (Link K)} {r : ℕ} {l : Link K}
-    (hr : h[r]? = some l) (hs : l.handTo.isSome) (es fs : List (Event K)) :
+    (hr : h[r]? = some l) (hs : l.handTo.isSome) (es fs : List (Event K))
+    (hes : Offers (DevicesUpTo h r) es) (hfs : Offers (DevicesUpTo h r) fs) :
     (run first h es)[r]? = (run first h fs)[r]? := by
-  rw [getElem?_of_take_eq (run_keeps_hand_over first hr hs es),
-    getElem?_of_take_eq (run_keeps_hand_over first hr hs fs)]
+  rw [getElem?_of_take_eq (run_keeps_hand_over first hr hs es hes),
+    getElem?_of_take_eq (run_keeps_hand_over first hr hs fs hfs)]
+
+/-- The owner wins the race: a box holding a rival's hand-over takes the owner's valid chain whose
+hand-over at the fork a device of the last shared link witnessed, whichever arrived first. -/
+theorem owner_wins_race (first : K) {h n : List (Link K)} (hc : ChainOk first n) {f : ℕ}
+    (hw : RaceWins first h n f) : step first h (.offer n) = n := by
+  have ha : Accepts first h n := ⟨hc, Or.inr (Or.inr ⟨f, hw⟩)⟩
+  simp only [step, ha, ite_true]
+
+/-- Everything else past a pin is refused: a chain a box takes that leaves its chain at or before
+a hand-over it holds is taken only by the race, at the one fork where they part
+(`race_at_fork`), with a witness that is a device of the last shared link (`race_witness`). -/
+theorem past_pin_only_race (first : K) {h n : List (Link K)} (ha : Accepts first h n) {r : ℕ}
+    {l : Link K} (hr : h[r]? = some l) (hs : l.handTo.isSome)
+    (hne : n.take (r + 1) ≠ h.take (r + 1)) : ∃ f, f ≤ r ∧ RaceWins first h n f := by
+  rcases accepts_keeps first ha hr hs with he | hrace
+  · exact absurd he hne
+  · exact hrace
 
 /-! The old root, after its hand-over, in one valid chain. -/
 
@@ -274,7 +381,7 @@ theorem chain_after_hand_over (first : K) {ch : List (Link K)} (hc : ChainOk fir
       set prev := (l0 :: rest.take i).getLast (by simp)
       obtain ⟨hsig, hho, hdev, hrest⟩ := hs2
       have hki : (rest[i]).handTo = some k := by simpa using hk
-      obtain ⟨hsr, hkp, hkd⟩ := hho k hki
+      obtain ⟨hsr, hkp, hkd, -⟩ := hho k hki
       have hrp : r ∈ past := steps_root_mem first [first] l0 (rest.take i) (by simp)
       have hroot : rootAt first (l0 :: rest) (i + 1) = r := by
         simp only [rootAt, List.take_succ_cons, rootAfter, nextRoot, h0h, Option.getD_none, r]
@@ -327,14 +434,15 @@ signed it). Whatever is offered, deleted or replayed after, in any chain the box
 after `r` is signed by `R`, and the box takes no record or request `R` signs. A box that missed
 the hand-over is covered from the moment it takes it: `h` is whatever it holds then. -/
 theorem old_root_refused (first : K) {h : List (Link K)} (hv : ChainOk first h) {r : ℕ}
-    (hr : r < h.length) {k : K} (hk : (h[r]).handTo = some k) (es : List (Event K)) :
+    (hr : r < h.length) {k : K} (hk : (h[r]).handTo = some k) (es : List (Event K))
+    (hno : Offers (DevicesUpTo h r) es) :
     let ch := run first h es
     (∀ j (hj : j < ch.length), r < j → (ch[j]).signer ≠ (h[r]).signer) ∧
       ¬ SignerOk first ch (h[r]).signer := by
   intro ch
   have hc : ChainOk first ch := run_valid first hv es
   have hs : (h[r]).handTo.isSome := by rw [hk]; rfl
-  have hkeep := run_keeps_hand_over first (List.getElem?_eq_getElem hr) hs es
+  have hkeep := run_keeps_hand_over first (List.getElem?_eq_getElem hr) hs es hno
   have hr' : ch[r]? = some h[r] := by
     rw [getElem?_of_take_eq hkeep]; exact List.getElem?_eq_getElem hr
   obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp hr'

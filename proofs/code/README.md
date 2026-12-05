@@ -115,7 +115,16 @@ account   same_hash               spec    true <-> equal                        
           may_replace             proved  an extension, or a longer branch the root in      account.may_replace_spec
                                           force signed, leaving after the last hand-over;  account.may_replace_never_back
                                           never shorter, never another branch but the
-                                          root's; a held hand-over is never left           account.may_replace_keeps_hand_over
+                                          root's; a held hand-over is left only by the     account.may_replace_keeps_hand_over
+                                          race
+          race_wins               proved  the race, exactly (RaceWins): at the one fork,    account.race_wins_spec
+                                          a witnessed hand-over by the root in force over
+                                          a held branch with one unwitnessed hand-over
+                                          and no shared device's link
+          (may_replace, race)     proved  past a pin, only RaceWins                         account.past_pin_only_race
+          hand_overs_after,       proved  count; a witnessed hand-over; a link signed by    account.{hand_overs_after,witnessed_after,
+          witnessed_after,                one of the devices, from a point on                signed_after}_spec
+          signed_after
 durable   surviving               proved  = #distinct pieces < n held outside failed       durable.surviving_spec
           rebuildable             proved  true <-> valid ratio and >= k pieces survive      durable.rebuildable_spec
                                           k+m on distinct places, any <= m lost: true       durable.rebuildable_of_distinct

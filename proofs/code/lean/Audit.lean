@@ -103,6 +103,11 @@ open StorageCore
 #print axioms account.may_replace_keeps_hand_over
 #print axioms account.old_root_refused
 #print axioms account.sealed_after_hand_over
+#print axioms account.hand_overs_after_spec
+#print axioms account.witnessed_after_spec
+#print axioms account.signed_after_spec
+#print axioms account.race_wins_spec
+#print axioms account.past_pin_only_race
 #print axioms pad.bit_len_spec
 #print axioms pad.pow2_spec
 #print axioms pad.padme_spec

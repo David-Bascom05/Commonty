@@ -136,6 +136,10 @@ import Git
 #print axioms Storage.HandOver.old_root_signs_nothing_after
 #print axioms Storage.HandOver.old_root_not_signer
 #print axioms Storage.HandOver.old_root_refused
+#print axioms Storage.HandOver.race_at_fork
+#print axioms Storage.HandOver.race_witness
+#print axioms Storage.HandOver.owner_wins_race
+#print axioms Storage.HandOver.past_pin_only_race
 #print axioms Storage.HandOverKeys.sealed_only_to_new_root
 #print axioms Storage.HandOverKeys.old_root_learns_nothing_new
 #print axioms Storage.HandOverKeys.hand_over_safe
