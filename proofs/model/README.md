@@ -208,22 +208,33 @@ another owner's valid chain included, it only ever holds chains rooted at its ow
 
 `Storage.HandOver`: the account chain with hand-overs (`handTo`, `witness`): every link after the
 first is signed by the root in force or a device of the link before; a hand-over is signed by the
-root in force, witnessed by a device of the link before, to a key never a root nor a device of
-the link before; no root is ever a device. A box takes an offered chain that extends its own, or
-a longer branch signed at the fork by the root in force that leaves after its last hand-over
-(`pinned`), or wins the race (`RaceWins`): at the one fork where the chains part, the offered
-link is a hand-over by the root in force witnessed by a device of the last shared link, and the
-held chain hands over once from there, with no such witness, and no such device signed anything
-in it. `past_pin_only_race`: a chain that leaves the held one at or before a hand-over it holds is
-taken only by that race; `race_at_fork`: only where the two chains part; `race_witness`: only with
-a witness that is a device of the last shared link; `owner_wins_race`: the owner's witnessed
-hand-over takes a box a rival reached first. `run_keeps_hand_over`, `second_hand_over_refused`,
-`one_successor` and `old_root_refused` hold for every run of offers whose hand-overs no device of
-the account (up to the hand-over, `DevicesUpTo`) witnessed, so for everything a holder of the old
-key alone can make: a box keeps the hand-over it took, the old root signs no later link and the
-box takes no record or request it signs. `run_valid`: what a box holds stays valid. The code's
-rules: `account.chain_ok_spec`, `race_wins_spec`, `past_pin_only_race`, `old_root_refused`
-(`proofs/code/`).
+root in force, witnessed by a device of the link before (the Rust asks a vouched one, a subset),
+to a key never a root nor a device of the link before; no root is ever a device. A box takes an
+offered chain that extends its own, or a longer branch signed at the fork by the root in force
+that leaves after its last hand-over (`pinned`), or wins the race (`RaceWins`): at the one fork
+where the chains part, the offered branch hands over, a device vouched for at the fork (`Vouched`:
+the first link's, and those a vouched device added; the root alone only removes) took part in it
+(`Backed`: signed a link or witnessed a hand-over while still listed), and none took part in the
+held branch. `past_pin_only_race`: a chain that leaves the held one at or before a hand-over it
+holds is taken only by that race; `race_at_fork`: only where the two chains part;
+`race_backed`: only when such a device took part; `unbacked_never_wins`: removing every vouched
+device with the root wins nothing; `backed_never_rolled_back`: a held branch such a device took
+part in is never displaced; `owner_wins_race`: the owner's backed branch takes a box a rival
+reached first. `run_keeps_hand_over`, `second_hand_over_refused`, `one_successor` and
+`old_root_refused` hold for every run of offers no device of the account (up to the hand-over,
+`DevicesUpTo`) took part in, so for everything a holder of the old key alone (with devices of its
+own making) can make: a box keeps the hand-over it took, a recovery-path one included, the old
+root signs no later link and the box takes no record or request it signs. `run_valid`: what a
+box holds stays valid. The code's rules: `account.chain_ok_spec`, `race_wins_spec`,
+`past_pin_only_race`, `old_root_refused` (`proofs/code/`).
+
+`Accounts.Vouched` (accounts.md, Losing things): the users Worker's side. `attacker_keeps_vouched`:
+the holder of the old recovery key and of ways it added (none vouched), within a week of log
+time, removes no vouched way and cannot hand the root over, whatever it signs or replays;
+`vouched_step_clears`: any step of a vouched way cancels every ask; `rotate_clears`: a hand-over
+leaves nothing the old root asked and lists only vouched ways; `lost_all_recovers`: with every
+device lost, the recovery key alone adds a device, asks, removes the lost ways a week later and
+hands the root over, and the new device is vouched.
 
 `Storage.HandOverKeys`: symbolic, as `Storage.Generations`, with numbered roots.
 `sealed_only_to_new_root`: when every link seals only to its recovery half and devices and the

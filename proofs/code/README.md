@@ -117,14 +117,18 @@ account   same_hash               spec    true <-> equal                        
                                           never shorter, never another branch but the
                                           root's; a held hand-over is left only by the     account.may_replace_keeps_hand_over
                                           race
-          race_wins               proved  the race, exactly (RaceWins): at the one fork,    account.race_wins_spec
-                                          a witnessed hand-over by the root in force over
-                                          a held branch with one unwitnessed hand-over
-                                          and no shared device's link
+          race_wins               proved  the race, exactly (RaceWins): the new branch      account.race_wins_spec
+                                          hands over after the fork and a device vouched
+                                          for there took part in it; none in the held one
           (may_replace, race)     proved  past a pin, only RaceWins                         account.past_pin_only_race
-          hand_overs_after,       proved  count; a witnessed hand-over; a link signed by    account.{hand_overs_after,witnessed_after,
-          witnessed_after,                one of the devices, from a point on                signed_after}_spec
-          signed_after
+          vouched_step,           proved  the devices vouched for up to a link: the first   account.{vouched_step,vouched_after,
+          vouched_after, vouched          link's, those a vouched device (not the root)     vouched}_spec
+                                          added; the recovery path's hand-over re-bases
+          witness_ok              proved  the witness vouched (a device of the link before  account.witness_ok_spec
+                                          when none is)
+          hands_over_after,       proved  a hand-over from a point on; a device of the set  account.{hands_over_after,backed_from}_spec
+          backed_from                     signed or witnessed while still listed (the set
+                                          follows the branch)
 durable   surviving               proved  = #distinct pieces < n held outside failed       durable.surviving_spec
           rebuildable             proved  true <-> valid ratio and >= k pieces survive      durable.rebuildable_spec
                                           k+m on distinct places, any <= m lost: true       durable.rebuildable_of_distinct
@@ -475,7 +479,12 @@ signin    speaker_ok              proved  the model's SpeakerOk: a registered ac
                                           (registering) or its root or a listed way
           check_entry             proved  Ok only when the signer speaks for the entry      signin.check_entry_speaker
           check_root, move_root   proved  only the root in force hands over, co-signed,     signin.{check_root,move_root}_spec
-                                          to a free key; the old root joins the removed    signin.root_hand_over
+                                          witnessed by a vouched way, to a free key; the    signin.root_hand_over
+                                          old root joins the removed, nothing it asked is
+                                          pending, every way left is vouched
+          check_remove,           proved  a vouched way removed by the root or an           signin.{check_remove,check_contest}_spec
+          check_contest                   unvouched way waits a week after the ask; a
+                                          vouched way contests
                                           (taken for good), the storage name stays
           remove_way              proved  the way off the list, kept as removed, only that  signin.remove_way_spec
                                           registration changed

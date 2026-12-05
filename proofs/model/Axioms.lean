@@ -137,7 +137,10 @@ import Git
 #print axioms Storage.HandOver.old_root_not_signer
 #print axioms Storage.HandOver.old_root_refused
 #print axioms Storage.HandOver.race_at_fork
-#print axioms Storage.HandOver.race_witness
+#print axioms Storage.HandOver.race_backed
+#print axioms Storage.HandOver.vouched_sub
+#print axioms Storage.HandOver.unbacked_never_wins
+#print axioms Storage.HandOver.backed_never_rolled_back
 #print axioms Storage.HandOver.owner_wins_race
 #print axioms Storage.HandOver.past_pin_only_race
 #print axioms Storage.HandOverKeys.sealed_only_to_new_root
@@ -245,3 +248,7 @@ import Git
 #print axioms Git.Tips.box_signed
 #print axioms Git.Tips.reader_monotone
 #print axioms Git.Tips.conflict_not_winner
+#print axioms Accounts.Vouched.attacker_keeps_vouched
+#print axioms Accounts.Vouched.vouched_step_clears
+#print axioms Accounts.Vouched.rotate_clears
+#print axioms Accounts.Vouched.lost_all_recovers
