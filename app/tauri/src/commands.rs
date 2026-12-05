@@ -226,7 +226,7 @@ pub fn agent(
         Do::State => Ok(agent.state(&device)),
         Do::TurnOn => {
             device.activity();
-            crate::agent::turn_on(&app, pin.as_ref().map(|p| p.as_str()))
+            crate::agent::turn_on(&app, pin.as_ref().map(|p| p.as_str())).inspect_err(|e| eprintln!("developer settings: not turned on: {e}"))
         }
         Do::TurnOff => {
             device.activity();
