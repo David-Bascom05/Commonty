@@ -47,6 +47,7 @@ fn made() -> (tempfile::TempDir, Vec<String>) {
     git(d, &["add", "-A"]);
     git(d, &["commit", "-q", "-m", "Second"]);
     let b = git(d, &["rev-parse", "HEAD"]);
+    std::fs::create_dir_all(d.join("docs")).unwrap();
     git(d, &["mv", "notes.txt", "docs/notes.txt"]);
     git(d, &["commit", "-q", "-m", "Move the notes"]);
     let c = git(d, &["rev-parse", "HEAD"]);
