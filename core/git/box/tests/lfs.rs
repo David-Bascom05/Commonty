@@ -436,14 +436,14 @@ fn git_lfs_end_to_end() {
     std::mem::forget(held);
     // too slow a reader is let go: after a minute, 256 KB/s all along
     use commonty_git_box::http::{client_key, keeps_up};
-    assert!(keeps_up(60, 0) && keeps_up(70, 10 << 20));
-    assert!(!keeps_up(70, (10 << 20) - 1) && !keeps_up(3600, 1 << 20));
+    assert!(keeps_up(10, 0) && keeps_up(20, 10 << 20));
+    assert!(!keeps_up(20, (10 << 20) - 1) && !keeps_up(3600, 1 << 20));
     // one IPv6 /48 is one client
     assert_eq!(client_key("2001:db8:1:2:aaaa::1"), client_key("2001:db8:1:7:bbbb::9"));
     assert_ne!(client_key("2001:db8:1::1"), client_key("2001:db8:2::1"));
     assert_eq!(client_key("192.0.2.1"), "192.0.2.1");
-    assert_eq!(commonty_git_box::http::send_deadline(0).as_secs(), 60);
-    assert_eq!(commonty_git_box::http::send_deadline(5_000_000_000).as_secs(), 60 + 5_000_000_000 / (1 << 20));
+    assert_eq!(commonty_git_box::http::send_deadline(0).as_secs(), 10);
+    assert_eq!(commonty_git_box::http::send_deadline(5_000_000_000).as_secs(), 10 + 5_000_000_000 / (1 << 20));
 
     // private again: no box holds it in the clear, HTTP serves nothing of
     // it, and the devices still have it from storage

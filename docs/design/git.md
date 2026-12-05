@@ -85,8 +85,10 @@ Decided 2026-12-05 (David approved the direction).
   against its BLAKE3 as it is sent, read 256 KB at a time; a part changed
   since cuts the answer short. At most 32 objects are sent at once, 16 for
   one repository and 4 for one client (Cloudflare's CF-Connecting-IP, an
-  IPv6 /48 counting as one), 503 past that; a client that reads nothing for
-  60 seconds, or falls behind 1 MB/s after its first minute, is let go. A batch is
+  IPv6 /48 counting as one), a request waiting up to 10 seconds for a slot
+  and 503 past that; a client that reads nothing for 10 seconds, or falls
+  behind 1 MB/s after its first 10, is let go. Objects are sent as
+  immutable, so Cloudflare may answer repeats itself. A batch is
   at most 256 KB and 1,000 objects. A box reads at most 16 GB of parts per
   owner per pass to check them, and 32 GB in all, owners taken in turn from
   a different one each pass, so no owner holds up another's; a check that runs out is

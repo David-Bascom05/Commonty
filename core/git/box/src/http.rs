@@ -387,18 +387,20 @@ const MOST_BATCH_BODY: usize = 256 << 10;
 pub const MOST_SENDING: usize = 32;
 pub const MOST_SENDING_REPO: usize = 16;
 pub const MOST_SENDING_CLIENT: usize = 4;
-const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
+// how long a request waits for a slot before it is told to come back
+const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 const SEND_RATE: u64 = 1 << 20;
 
 // how long sending `size` bytes may take
 pub fn send_deadline(size: u64) -> std::time::Duration {
-    std::time::Duration::from_secs(60 + size / SEND_RATE)
+    std::time::Duration::from_secs(10 + size / SEND_RATE)
 }
 
-// whether a send `secs` in that has sent `sent` bytes keeps up: after a
-// minute's grace, at least SEND_RATE a second all along
+// whether a send `secs` in that has sent `sent` bytes keeps up: after ten
+// seconds' grace, at least SEND_RATE a second all along
 pub fn keeps_up(secs: u64, sent: u64) -> bool {
-    secs <= 60 || sent >= (secs - 60).saturating_mul(SEND_RATE)
+    secs <= 10 || sent >= (secs - 10).saturating_mul(SEND_RATE)
 }
 
 // a client as limits count it: an IPv4 address, or an IPv6 /48 (what one
@@ -553,7 +555,7 @@ async fn lfs_object(
     ]) else {
         return lfs_err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
     };
-    let Ok(slot) = SENDING.try_acquire() else {
+    let Ok(Ok(slot)) = tokio::time::timeout(SLOT_WAIT, SENDING.acquire()).await else {
         return lfs_err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
     };
     let start = tokio::time::Instant::now();
@@ -609,6 +611,8 @@ async fn lfs_object(
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+    // an oid's bytes never change: caches in front may answer again
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
     if let Ok(v) = HeaderValue::from_str(&obj.size.to_string()) {
         h.insert(header::CONTENT_LENGTH, v);
     }
