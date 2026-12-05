@@ -329,9 +329,12 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     # what the other member sees, as bytes, before and after the first adds boxes
     before = laptop.succeed(f"{theirs} commonty-storage mine --json")
     laptop.succeed("commonty-storage mine add a1 attic")
-    laptop.succeed("commonty-storage mine add b2 garage")
-    laptop.fail("commonty-storage mine add b2 again")
-    assert named_boxes() == [("a1", "attic"), ("b2", "garage")], mine()
+    # the box taken off later: the one (not a1) holding most of the first
+    # owner's pieces, which repair may have moved anywhere by now
+    gone = max(["a2", "b1", "b2"], key=lambda n: len(pieces(n)))
+    laptop.succeed(f"commonty-storage mine add {gone} garage")
+    laptop.fail(f"commonty-storage mine add {gone} again")
+    assert named_boxes() == [("a1", "attic"), (gone, "garage")], mine()
     assert all(b["up"] for b in mine()["boxes"]), mine()
     assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
     assert named_boxes(theirs) == [("b1", "cupboard")]
@@ -345,23 +348,29 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
         assert secret not in said, secret
 
     laptop.succeed("commonty-storage mine rename a1 loft")
-    assert named_boxes() == [("a1", "loft"), ("b2", "garage")]
+    assert named_boxes() == [("a1", "loft"), (gone, "garage")]
     assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
     assert len(listed()) == 3
 
-    # removing b2: this owner's pieces move off it, the other owner's stay
-    others_on_b2 = space("b2", other)
-    on_b2 = pieces("b2")
-    assert on_b2, "b2 holds pieces of the first owner"
-    print(laptop.succeed("commonty-storage mine remove b2"))
+    # removing it: this owner's pieces move off it, the other owner's stay
+    others_on_b2 = space(gone, other)
+    on_b2 = pieces(gone)
+    assert on_b2, f"{gone} holds pieces of the first owner"
+    print(laptop.succeed(f"commonty-storage mine remove {gone}"))
     assert named_boxes() == [("a1", "loft")]
 
     def drained():
         laptop.succeed("commonty-storage mine")
-        return not pieces("b2")
+        return not pieces(gone)
 
-    until("the first owner's pieces off b2", drained)
-    assert space("b2", other) == others_on_b2
+    try:
+        until(f"the first owner's pieces off {gone}", drained)
+    except Exception:
+        # what is left, and what the device thinks of it, for whoever reads the log
+        print(named[gone].succeed(f"cd /data/storage/o/{owner} && find . -type f -printf '%p %s %TT\\n' | sort"))
+        print(laptop.execute("commonty-storage mine; commonty-storage status 2>&1")[1])
+        raise
+    assert space(gone, other) == others_on_b2
     # every stripe still has all its pieces, on the other boxes
     assert sum(len(pieces(n)) for n in named) == total, {n: len(pieces(n)) for n in named}
     fresh_read()
@@ -370,7 +379,7 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     laptop.succeed("commonty-storage mine")
     laptop.succeed("head -c 3000000 /dev/urandom > /tmp/later", "commonty-storage put /tmp/later later")
     laptop.succeed("commonty-storage sync", "commonty-storage mine")
-    assert not pieces("b2")
+    assert not pieces(gone)
     # the spare still counts: a box lost, everything reads
     a1.succeed("systemctl stop commonty-storage")
     files.append("later")
@@ -446,13 +455,8 @@ with subtest("an admin removes a member: refused at once, erased after the grace
     laptop.succeed("head -c 1000000 /dev/urandom > /tmp/after", "commonty-storage put /tmp/after after")
     laptop.succeed("commonty-storage sync")
     files.append("after")
-    held_theirs = {n: space(n, other) for n in named}
-    assert sum(1 for n in named if held_theirs[n].strip()) >= 3, held_theirs
+    assert sum(1 for n in named if space(n, other).strip()) >= 3
 
-    theirs_bytes = {
-        n: int(m.succeed(f"find /data/storage/o/{other} -type f -printf '%s\\n' | awk '{{s+=$1}} END {{print s+0}}'").strip())
-        for n, m in named.items()
-    }
     # the first member, the fleet's admin, removes the second in the users log
     cloud.succeed(
         f"commonty-users-local remove http://127.0.0.1:8788 ann={nix['owner_seed']} bob={nix['other_root_seed']}"
@@ -465,6 +469,12 @@ with subtest("an admin removes a member: refused at once, erased after the grace
         )
 
     until("every box sees the removal", seen_by_all, timeout=60)
+    # from here on no box changes its space but to erase it
+    held_theirs = {n: space(n, other) for n in named}
+    theirs_bytes = {
+        n: int(m.succeed(f"find /data/storage/o/{other} -type f -printf '%s\\n' | awk '{{s+=$1}} END {{print s+0}}'").strip())
+        for n, m in named.items()
+    }
     # its device with nothing cached reads nothing; one that writes stores nothing
     laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
     laptop.succeed("head -c 500000 /dev/urandom > /tmp/more")

@@ -767,3 +767,77 @@ fn each_slot_is_written_again_once_a_day() {
     assert_eq!(names(&my_boxes(&mut w.c, &board).unwrap().0), vec![("box0".into(), "attic".into())]);
     assert_eq!(board.list().unwrap().len(), 1);
 }
+
+// A copy on the drained box that no holder list names (a rebuild onto it whose
+// commit failed) goes too, once its piece is whole where the stripe lists it;
+// one whose listed copy is gone stays (seen as a flake in storage-boxes).
+#[test]
+fn draining_drops_copies_no_list_names_only_when_whole_elsewhere() {
+    use commonty_storage::stripe::piece_name;
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).min_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let place = 100 + x as u64;
+    // a stripe not on x, two of its pieces copied onto x behind its records' back
+    let st = w
+        .c
+        .cat
+        .bundles
+        .values()
+        .filter_map(|b| b.stripe.clone())
+        .find(|st| !st.holders.iter().any(|h| h.place == place) && st.holders.len() >= 2)
+        .expect("a stripe off the box");
+    let mut strays = Vec::new();
+    for h in st.holders.iter().take(2) {
+        let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+        let from = &w.boxes[(h.place - 100) as usize];
+        w.boxes[x].put(&name, &from.get(&name).unwrap()).unwrap();
+        strays.push((name, (h.place - 100) as usize));
+    }
+    // the second piece's listed copy is lost: its stray is all there is of it
+    let (lost, lost_box) = &strays[1];
+    let kept_bytes = w.boxes[*lost_box].get(lost).unwrap();
+    w.boxes[*lost_box].delete(lost).unwrap();
+
+    w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
+    w.c.drain(place).unwrap();
+    let left: BTreeSet<String> = w.boxes[x].list("pieces/").unwrap().into_iter().collect();
+    assert!(!left.contains(&strays[0].0), "a stray whole elsewhere goes");
+    assert!(left.contains(lost), "a stray that is the only copy stays");
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(w.boxes[x].get(lost).unwrap(), kept_bytes);
+}
+
+// A rebuild onto the drained box the device's catalog has not heard of (its
+// records list the box, the catalog does not): the next drain moves it too.
+#[test]
+fn draining_moves_a_rebuild_the_catalog_missed() {
+    let mut w = world(5);
+    let fs = files();
+    for (name, f) in &fs {
+        w.c.put(name, f).unwrap();
+    }
+    w.c.flush().unwrap();
+    let x = (0..5).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
+    let place = 100 + x as u64;
+    // the catalog forgets that one stripe has a piece on x; the boxes' records still say so
+    let id = *w
+        .c
+        .cat
+        .bundles
+        .iter()
+        .find(|(_, b)| b.stripe.as_ref().is_some_and(|st| st.holders.iter().any(|h| h.place == place)))
+        .unwrap()
+        .0;
+    let st = w.c.cat.bundles.get_mut(&id).unwrap().stripe.as_mut().unwrap();
+    st.holders.retain(|h| h.place != place);
+    w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
+    w.c.drain(place).unwrap();
+    w.c.drain(place).unwrap();
+    assert_eq!(pieces(&w.boxes[x]), 0);
+    reads_all(&mut w, &fs);
+}

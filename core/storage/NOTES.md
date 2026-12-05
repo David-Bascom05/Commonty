@@ -161,7 +161,10 @@
   and signed again at once. `commonty-storage mine [add|rename|remove]`.
   Removing marks the record; `settle` (each sync, and `mine`) keeps the box
   out of placement (`drained` beside the catalog), drains this owner's
-  pieces off it (`Client::drain`). The record stays, marked removed, so
+  pieces off it (`Client::drain`), and drops copies there no holder list
+  names (a rebuild onto it whose commit failed) once their piece is whole
+  where the stripe lists it (2026-12-05: `storage-boxes` timed out on such a
+  copy under load). The record stays, marked removed, so
   every device of the account keeps the box out of placement; to anyone
   else it is a record like any other.
   A record signed by a device that has left counts only if this device took

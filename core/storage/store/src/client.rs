@@ -1919,8 +1919,54 @@ impl Client {
             let _ = from.delete(&stripe_name(&st.bundle, st.k, st.m));
             let _ = from.delete(&keep_name(&st.bundle, st.k, st.m));
         }
+        self.drop_strays(place, from.as_ref());
         self.save()?;
         Ok(out)
+    }
+
+    // Copies on a drained box the catalog does not put there, so the loop
+    // above never sees them: a rebuild onto it the catalog has not heard of
+    // is learnt from the records, for the next drain; a copy no record lists
+    // (a rebuild whose commit failed) goes once its piece is whole on a box
+    // the stripe lists, else it stays.
+    fn drop_strays(&mut self, place: u64, from: &dyn PieceStore) {
+        let Ok(names) = from.list("pieces/") else {
+            return;
+        };
+        let there: BTreeSet<String> = names.into_iter().collect();
+        let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
+        for id in ids {
+            let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
+                continue;
+            };
+            let stray = |st: &Stripe| {
+                (0..st.n())
+                    .filter(|i| there.contains(&piece_name(&st.bundle, st.k, st.m, *i)))
+                    .collect::<Vec<u32>>()
+            };
+            if stray(&known).is_empty() {
+                continue;
+            }
+            let st = self.freshest_stripe(&known);
+            // the box's own record lists it there (a rebuild the catalog has
+            // not heard of): the catalog learns it, and the next drain moves it
+            if st.holders.iter().any(|h| h.place == place) {
+                self.set_stripe(&id, st);
+                continue;
+            }
+            for i in stray(&st) {
+                let whole = st.holders.iter().any(|h| {
+                    h.piece == i as u64
+                        && h.place != place
+                        && self.stores.get(&h.place).is_some_and(|s| {
+                            repair::good_piece(s.as_ref(), &st, i).is_some()
+                        })
+                });
+                if whole {
+                    let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
+                }
+            }
+        }
     }
 
     fn set_stripe(&mut self, id: &Hash, st: Stripe) {
