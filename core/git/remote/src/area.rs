@@ -38,8 +38,9 @@ pub trait Area {
     fn lfs_objects(&mut self) -> Vec<String>;
     // A file's bytes stored as the object `oid`; refused unless they hash to it
     fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String>;
-    // The object written to `dest`, checked against its oid; its size
-    fn lfs_get(&mut self, oid: &str, dest: &Path) -> Result<u64, String>;
+    // The object, `size` bytes (its pointer's), written to `dest` and
+    // checked against its oid; never more than `size` bytes read
+    fn lfs_get(&mut self, oid: &str, size: u64, dest: &Path) -> Result<u64, String>;
     fn lfs_delete(&mut self, oid: &str) -> Result<(), String>;
 }
 
@@ -99,12 +100,16 @@ impl<R: Read> Read for Hashing<R> {
     }
 }
 
-// a reader's bytes into a new file at `dest`, checked against `oid`
-fn copy_checked(oid: &str, src: &mut dyn Read, dest: &Path) -> Result<u64, String> {
+// a reader's bytes into a new file at `dest`, checked against `oid` and
+// `size`: a source that gives more is cut off there
+fn copy_checked(oid: &str, size: u64, src: &mut dyn Read, dest: &Path) -> Result<u64, String> {
     let mut f = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    let mut r = Hashing { inner: src, h: Sha256::new(), n: 0 };
+    let mut r = Hashing { inner: src.take(size + 1), h: Sha256::new(), n: 0 };
     std::io::copy(&mut r, &mut f).map_err(|e| e.to_string())?;
     f.flush().map_err(|e| e.to_string())?;
+    if r.n != size {
+        return Err(format!("{oid}: {} bytes stored, not the {size} its pointer says: refused", r.n));
+    }
     let h = crate::record::hex(&r.h.finalize());
     if h != oid {
         return Err(format!("{oid}: the bytes stored hash to {h}, not to its name: refused"));
@@ -137,10 +142,6 @@ impl Private<'_> {
             return Err(format!("{oid}: the bytes changed on their way to storage"));
         }
         Ok(())
-    }
-
-    pub fn lfs_reader(&self, oid: &str) -> Result<commonty_storage::reader::FileReader<'_>, String> {
-        self.c.reader(&format!("{}lfs/{oid}", self.base)).map_err(|e| e.to_string())
     }
 }
 
@@ -204,7 +205,7 @@ impl Area for Private<'_> {
         let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
         self.lfs_put_reader(oid, f)
     }
-    fn lfs_get(&mut self, oid: &str, dest: &Path) -> Result<u64, String> {
+    fn lfs_get(&mut self, oid: &str, size: u64, dest: &Path) -> Result<u64, String> {
         if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
             return Err(format!("{oid}: not a Git LFS object id"));
         }
@@ -212,7 +213,7 @@ impl Area for Private<'_> {
             .c
             .reader(&format!("{}lfs/{oid}", self.base))
             .map_err(|e| e.to_string())?;
-        copy_checked(oid, &mut r, dest)
+        copy_checked(oid, size, &mut r, dest)
     }
     fn lfs_delete(&mut self, oid: &str) -> Result<(), String> {
         self.delete(&format!("lfs/{oid}"))
@@ -337,8 +338,9 @@ impl Public {
         }
         // nothing left over: the reader was `size` long
         let more = r.read(&mut buf[..1]).map_err(|e| e.to_string())?;
+        // nothing is taken back: what was written matches its own name, and
+        // a part of the same name a box held before may be the object's
         if crate::record::hex(&h.finalize()) != oid || parts_for(n) != total || more != 0 {
-            let _ = self.lfs_delete(oid);
             return Err(format!("{oid}: the bytes changed on their way to the boxes"));
         }
         self.missed = ok.iter().filter(|o| !**o).count();
@@ -351,7 +353,7 @@ impl Public {
     // A reader for each complete set of the object's parts the boxes list.
     // Each part is checked against the hash its name carries as it is read;
     // the whole is the caller's to check against the oid.
-    pub fn lfs_readers(&self, oid: &str) -> Vec<PartsReader> {
+    pub fn lfs_readers(&self, oid: &str, size: u64) -> Vec<PartsReader> {
         let mut out = Vec::new();
         // each box's own listing first, so one box's made-up parts crowd out
         // no other's; then every box's together, for parts spread over them
@@ -364,7 +366,9 @@ impl Public {
         for stores in groups {
             let one = Public::new(stores.clone(), "");
             let one = Public { base: self.base.clone(), ..one };
-            for ((_, total), have) in one.parts("lfs").into_iter().filter(|((p, _), _)| p == oid) {
+            // only sets of as many parts as the object's size needs
+            let sets = one.parts("lfs").into_iter().filter(|((p, t), _)| p == oid && *t as u64 == parts_for(size));
+            for ((_, total), have) in sets {
                 let prefix = format!("{}lfs/{oid}.{total}.", self.base);
                 let mut ok = |i: u32, h: &str| {
                     let name = format!("{prefix}{i}.{h}");
@@ -405,7 +409,7 @@ impl Public {
 // The work is bounded, and past a bound the set is refused, loudly, never
 // cut short: at most MOST_LISTED hashes listed for one part, MOST_CHECKS
 // parts read to check them, MOST_COMBOS choices.
-pub const MOST_COMBOS: usize = 256;
+pub const MOST_COMBOS: usize = 4;
 pub const MOST_LISTED: usize = 32;
 pub const MOST_CHECKS: usize = 64;
 
@@ -471,13 +475,6 @@ pub struct PartsReader {
     next: usize,
     cur: Vec<u8>,
     pos: usize,
-}
-
-impl PartsReader {
-    // the most bytes it may give: the parts it reads, each at most PART
-    pub fn most(&self) -> u64 {
-        self.parts.len() as u64 * PART as u64
-    }
 }
 
 impl Read for PartsReader {
@@ -638,13 +635,13 @@ impl Area for Public {
         let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
         self.lfs_put_reader(oid, size, f)
     }
-    fn lfs_get(&mut self, oid: &str, dest: &Path) -> Result<u64, String> {
+    fn lfs_get(&mut self, oid: &str, size: u64, dest: &Path) -> Result<u64, String> {
         if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
             return Err(format!("{oid}: not a Git LFS object id"));
         }
         let mut last = format!("no box holds {oid} whole");
-        for mut r in self.lfs_readers(oid) {
-            match copy_checked(oid, &mut r, dest) {
+        for mut r in self.lfs_readers(oid, size) {
+            match copy_checked(oid, size, &mut r, dest) {
                 Ok(n) => return Ok(n),
                 Err(e) => last = e,
             }

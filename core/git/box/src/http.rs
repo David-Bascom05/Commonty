@@ -29,7 +29,10 @@ pub fn router(app: App) -> Router {
         .route("/{owner}/{repo}/info/refs", get(info_refs))
         .route("/{owner}/{repo}/git-upload-pack", post(upload_pack))
         .route("/{owner}/{repo}/git-receive-pack", post(receive_pack))
-        .route("/{owner}/{repo}/info/lfs/objects/batch", post(lfs_batch))
+        .route(
+            "/{owner}/{repo}/info/lfs/objects/batch",
+            post(lfs_batch).layer(DefaultBodyLimit::max(MOST_BATCH_BODY)),
+        )
         .route("/{owner}/{repo}/info/lfs/objects/{oid}", get(lfs_object))
         .route("/api/v1/repos/{owner}/{repo}", get(repo_card))
         .route("/api/v1/repos/{owner}/{repo}/branches", get(branches))
@@ -374,8 +377,33 @@ async fn search_code(State(app): State<App>, Query(a): Query<At>) -> Response {
 
 // Git LFS answers: its own JSON type, its error shape { "message" }
 const LFS_JSON: &str = "application/vnd.git-lfs+json";
-// objects in one batch, at most (git-lfs sends 100)
+// objects in one batch, at most (git-lfs sends 100), and its body
 const MOST_BATCH: usize = 1000;
+const MOST_BATCH_BODY: usize = 256 << 10;
+// objects being sent at once, and how long a client may leave one unread
+const MOST_SENDING: usize = 32;
+const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+// what is read from the store at a time while sending
+const SEND_PIECE: u64 = 256 << 10;
+
+static SENDING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MOST_SENDING);
+
+#[derive(Deserialize)]
+struct Batch {
+    operation: String,
+    #[serde(default)]
+    objects: Vec<BatchObject>,
+    #[serde(default)]
+    hash_algo: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BatchObject {
+    #[serde(default)]
+    oid: String,
+    #[serde(default)]
+    size: u64,
+}
 
 fn lfs_out(code: StatusCode, v: Value) -> Response {
     let mut r = json_out(code, v);
@@ -394,29 +422,26 @@ async fn lfs_batch(State(app): State<App>, Path((o, r)): Path<(String, String)>,
     let Some(e) = app.entry(&o, repo_name(&r)) else {
         return lfs_err(StatusCode::NOT_FOUND, "no such public repository");
     };
-    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
-        return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "a batch is JSON");
+    let Ok(req) = serde_json::from_slice::<Batch>(&body) else {
+        return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "a batch is JSON: operation and objects");
     };
-    if req["operation"] != "download" {
+    if req.operation != "download" {
         return lfs_err(
             StatusCode::FORBIDDEN,
             "Pushing needs the owner's key: the owner pushes to commonty://<owner>/<repo>.",
         );
     }
-    if req.get("hash_algo").is_some_and(|h| h != "sha256") {
+    if req.hash_algo.as_deref().is_some_and(|h| h != "sha256") {
         return lfs_err(StatusCode::CONFLICT, "objects here are named by sha256");
     }
-    let Some(objects) = req["objects"].as_array() else {
-        return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "a batch names its objects");
-    };
-    if objects.len() > MOST_BATCH {
+    if req.objects.len() > MOST_BATCH {
         return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "at most 1000 objects a batch");
     }
     let mut out = Vec::new();
-    for x in objects {
-        let oid = x["oid"].as_str().unwrap_or("");
+    for x in &req.objects {
+        let oid = x.oid.as_str();
         if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
-            out.push(json!({ "oid": oid, "error": { "code": 422, "message": "not an object id" } }));
+            out.push(json!({ "oid": "", "error": { "code": 422, "message": "not an object id" } }));
             continue;
         }
         match e.lfs.get(oid) {
@@ -431,7 +456,7 @@ async fn lfs_batch(State(app): State<App>, Path((o, r)): Path<(String, String)>,
             })),
             None => out.push(json!({
                 "oid": oid,
-                "size": x["size"].as_u64().unwrap_or(0),
+                "size": x.size,
                 "error": { "code": 404, "message": "no such object in this repository" }
             })),
         }
@@ -449,22 +474,43 @@ async fn lfs_object(State(app): State<App>, Path((o, r, oid)): Path<(String, Str
     let Some(obj) = e.lfs.get(&oid).cloned() else {
         return lfs_err(StatusCode::NOT_FOUND, "no such object in this repository");
     };
-    let (mut w, rd) = tokio::io::duplex(1 << 20);
+    // a few at once; a client that stops reading is let go
+    let Ok(slot) = SENDING.try_acquire() else {
+        return lfs_err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
+    };
+    let (mut w, rd) = tokio::io::duplex(SEND_PIECE as usize);
     let space = e.space.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         for (name, hash) in obj.parts {
-            let s = space.clone();
-            let got = tokio::task::spawn_blocking(move || {
-                commonty_git::area::get_part(s.0.as_ref(), &name)
-                    .filter(|b| commonty_git::record::hex(blake3::hash(b).as_bytes()) == hash)
-            })
-            .await;
-            let Ok(Some(b)) = got else {
-                eprintln!("commonty-git-box: a Git LFS part changed under {oid}; the answer was cut short");
-                return;
-            };
-            if w.write_all(&b).await.is_err() {
-                return;
+            // each part in pieces, its BLAKE3 over them: a part that does not
+            // match ends the answer before its last piece
+            let mut h = blake3::Hasher::new();
+            let mut at = 0u64;
+            loop {
+                let (s, n) = (space.clone(), name.clone());
+                let got = tokio::task::spawn_blocking(move || s.0.get_range(&n, at, SEND_PIECE)).await;
+                let Ok(Ok(b)) = got else {
+                    eprintln!("commonty-git-box: a Git LFS part of {oid} could not be read; the answer was cut short");
+                    return;
+                };
+                at += b.len() as u64;
+                if at > commonty_git::area::PART as u64 {
+                    return;
+                }
+                h.update(&b);
+                let last = (b.len() as u64) < SEND_PIECE;
+                if last && commonty_git::record::hex(h.finalize().as_bytes()) != hash {
+                    eprintln!("commonty-git-box: a Git LFS part changed under {oid}; the answer was cut short");
+                    return;
+                }
+                match tokio::time::timeout(SEND_IDLE, w.write_all(&b)).await {
+                    Ok(Ok(())) => {}
+                    _ => return,
+                }
+                if last {
+                    break;
+                }
             }
         }
     });

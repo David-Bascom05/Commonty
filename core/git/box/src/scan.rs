@@ -130,14 +130,22 @@ fn repos_in(space: &dyn PieceStore) -> BTreeSet<String> {
         .collect()
 }
 
+// Git LFS checking per pass, at most: what one owner's repository can make a
+// box read (a 5 GB object a few times over); the rest waits for the next
+pub const MOST_CHECK_BYTES: u64 = 16_000_000_000;
+// seconds an object whose parts did not check out is left alone
+const BAD_FOR: u64 = 600;
+
 pub struct Scanner {
     pub data: PathBuf,
     pub shared: Arc<Shared>,
     pub names: Box<dyn Names>,
     kept: Arc<DirStore>,
-    // sets of Git LFS parts found not to hash to their oid, not read again
-    // for a while
+    // Git LFS objects whose listed parts did not hash to their oid, not
+    // read again for a while
     bad: BTreeMap<String, std::time::Instant>,
+    // bytes of Git LFS parts this pass may still read to check them
+    budget: u64,
 }
 
 impl Scanner {
@@ -149,12 +157,15 @@ impl Scanner {
             names,
             kept,
             bad: BTreeMap::new(),
+            budget: 0,
         })
     }
 
     // one pass over every owner's public repositories
     pub fn scan(&mut self) {
         self.names.refresh();
+        self.budget = MOST_CHECK_BYTES;
+        self.bad.retain(|_, t| t.elapsed().as_secs() < BAD_FOR);
         let mut seen = BTreeSet::new();
         for (owner, space) in spaces(&self.data) {
             let signers = signers_in(space.as_ref(), &owner);
@@ -301,7 +312,20 @@ impl Scanner {
                 }
             }
         }
-        let lfs = Arc::new(self.lfs(&dir, &git, &live, &want)?);
+        // a Git LFS failure serves the objects served before, never less of
+        // the repository
+        let lfs = match self.lfs(&dir, &git, &live, &want) {
+            Ok(m) => Arc::new(m),
+            Err(e) => {
+                eprintln!("commonty-git-box: {repo}: Git LFS: {e}");
+                let s = self.shared.served.read().unwrap_or_else(|e| e.into_inner());
+                s.repos
+                    .get(&(meta.username.clone(), repo.to_string()))
+                    .filter(|e| e.owner == *owner)
+                    .map(|e| e.lfs.clone())
+                    .unwrap_or_default()
+            }
+        };
         let default = l.default_branch().filter(|d| want.contains_key(d));
         if let Some(d) = &default {
             let _ = git.cmd().args(["symbolic-ref", "HEAD", d]).output();
@@ -427,11 +451,17 @@ impl Scanner {
                 if id != oid || commonty_git::area::parts_for(*size) != *total as u64 {
                     continue;
                 }
-                let key = format!("{oid} {total} {have:?}");
-                if self.bad.get(&key).is_some_and(|t| t.elapsed().as_secs() < 600) {
+                // by the set listed: parts put back are read again; the
+                // pass's budget bounds what new listings can cost
+                let key = format!("{oid} {}", commonty_git::record::hex(blake3::hash(format!("{total} {have:?}").as_bytes()).as_bytes()));
+                if self.bad.contains_key(&key) {
                     continue;
                 }
-                match check_lfs(space.as_ref(), live.base(), oid, *size, *total, have) {
+                // a whole read of the object and its checks must fit
+                if self.budget < size.saturating_mul(2) {
+                    break;
+                }
+                match check_lfs(space.as_ref(), live.base(), oid, *size, *total, have, &mut self.budget) {
                     Some(o) => {
                         st.served.insert(oid.clone(), o);
                         changed = true;
@@ -460,16 +490,24 @@ fn check_lfs(
     size: u64,
     total: u32,
     have: &BTreeMap<u32, BTreeSet<String>>,
+    budget: &mut u64,
 ) -> Option<LfsObject> {
     if have.len() != total as usize {
         return None;
     }
     // where a part has more than one listed hash (one made up), each read
     // and kept only if its bytes match its name; each choice of those
+    let read = |name: &str, budget: &mut u64| -> Option<Vec<u8>> {
+        if *budget < commonty_git::area::PART as u64 {
+            return None;
+        }
+        let b = commonty_git::area::get_part(space, name)?;
+        *budget -= b.len() as u64;
+        Some(b)
+    };
     let mut ok = |i: u32, ph: &str| {
         let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-        commonty_git::area::get_part(space, &name)
-            .is_some_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
+        read(&name, budget).is_some_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
     };
     let choices = match commonty_git::area::combos(have, &mut ok) {
         Ok(c) => c,
@@ -484,7 +522,7 @@ fn check_lfs(
         let mut parts = Vec::new();
         for (i, ph) in choice.iter().enumerate() {
             let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-            let Some(b) = commonty_git::area::get_part(space, &name) else { continue 'choices };
+            let Some(b) = read(&name, budget) else { continue 'choices };
             if commonty_git::record::hex(blake3::hash(&b).as_bytes()) != *ph {
                 continue 'choices;
             }

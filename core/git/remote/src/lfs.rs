@@ -104,17 +104,16 @@ fn remote_url(git: &Git, remote: &str, upload: bool) -> Result<String, String> {
     if remote.starts_with("commonty:") {
         return Ok(remote.to_string());
     }
-    let keys = if upload {
-        vec![format!("remote.{remote}.pushurl"), format!("remote.{remote}.url")]
-    } else {
-        vec![format!("remote.{remote}.url")]
-    };
-    for k in keys {
-        if let Ok(o) = git.cmd().args(["config", "--get", &k]).output() {
-            let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if o.status.success() && !v.is_empty() {
-                return Ok(v);
-            }
+    // as git itself reads it: pushurl for an upload, insteadOf applied
+    let mut args = vec!["remote", "get-url"];
+    if upload {
+        args.push("--push");
+    }
+    args.extend(["--", remote]);
+    if let Ok(o) = git.cmd().args(&args).output() {
+        let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if o.status.success() && !v.is_empty() {
+            return Ok(v);
         }
     }
     Err(format!("git-lfs named the remote {remote:?}, which has no address"))
@@ -207,18 +206,18 @@ impl Agent {
         Ok(())
     }
 
-    fn download(&mut self, oid: &str) -> Result<PathBuf, String> {
+    fn download(&mut self, oid: &str, size: u64) -> Result<PathBuf, String> {
         if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
             return Err(format!("{oid}: not a Git LFS object id"));
         }
         let dest = self.tmp.join(format!("commonty-{oid}"));
-        let r = repo::area(&mut self.c, &self.repo, self.public).lfs_get(oid, &dest);
+        let r = repo::area(&mut self.c, &self.repo, self.public).lfs_get(oid, size, &dest);
         let r = match r {
             // pushed from another device since this one last synced
             Err(_) if !self.synced => {
                 self.synced = true;
                 let _ = self.c.sync();
-                repo::area(&mut self.c, &self.repo, self.public).lfs_get(oid, &dest)
+                repo::area(&mut self.c, &self.repo, self.public).lfs_get(oid, size, &dest)
             }
             r => r,
         };
@@ -270,7 +269,7 @@ pub fn run(input: impl BufRead, out: &mut impl Write) -> Result<(), String> {
             Some("download") => {
                 let size = m["size"].as_u64().unwrap_or(0);
                 let r = match agent.as_mut() {
-                    Some(a) => a.download(&oid),
+                    Some(a) => a.download(&oid, size),
                     None => Err("no init".into()),
                 };
                 match r {

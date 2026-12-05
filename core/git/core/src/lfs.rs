@@ -126,9 +126,9 @@ fn key_after(s: &[u8], a: usize, al: usize, b: usize, bl: usize) -> bool {
     bl > al
 }
 
-// a decimal size, no sign, no leading zero but "0", within MOST_OBJECT's u64
+// a decimal size, no sign, no leading zero but "0", at most MOST_OBJECT
 fn number(s: &[u8], from: usize, to: usize) -> Option<u64> {
-    if from >= to || to - from > 19 || (s[from] == b'0' && to - from > 1) {
+    if from >= to || to - from > 10 || (s[from] == b'0' && to - from > 1) {
         return None;
     }
     let mut n: u64 = 0;
@@ -140,6 +140,9 @@ fn number(s: &[u8], from: usize, to: usize) -> Option<u64> {
         }
         n = n * 10 + (b - b'0') as u64;
         i += 1;
+    }
+    if n > MOST_OBJECT {
+        return None;
     }
     Some(n)
 }

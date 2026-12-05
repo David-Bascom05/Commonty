@@ -597,7 +597,8 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
     }
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
-    move_lfs(c, repo, was_public, public)?;
+    let named = named_lfs(c, &packs, &targets(&l))?;
+    transfer_lfs(c, &named, (repo, was_public), (repo, public))?;
     m.public = public;
     m.seq += 1;
     m.time = now();
@@ -631,82 +632,87 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
     Ok(m)
 }
 
-// Every Git LFS object of a repository from one place to the other; each is
-// checked against its oid on the way (Area::lfs_put)
-fn move_lfs(c: &mut Client, repo: &str, from_public: bool, to_public: bool) -> Result<(), String> {
-    if from_public == to_public {
-        return Ok(());
+// The Git LFS objects a repository's signed records reach name, oid ->
+// size: its packs taken into a scratch repository in the device's folder
+// and read for pointers. Only these are moved or copied, never what a box
+// lists (a box can list anything).
+fn named_lfs(c: &Client, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    if tips.is_empty() || packs.is_empty() {
+        return Ok(BTreeMap::new());
     }
-    if to_public {
-        // every object written whole to the boxes, whatever they list: the
-        // storage copy goes only after (move_to)
-        let mut to = Public::of(c, repo);
-        let mut from = Private::new(c, repo);
-        for oid in from.lfs_objects() {
-            let r = from.lfs_reader(&oid)?;
-            let size = r.size();
-            to.lfs_put_reader(&oid, size, r)?;
+    let dir = c.dir().join("git-lfs-tmp").join(format!("scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let r = (|| {
+        let o = std::process::Command::new("git")
+            .args(["init", "-q", "--bare"])
+            .arg(&dir)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).into_owned());
         }
-        return Ok(());
-    }
-    let mut from = Public::of(c, repo);
-    let oids = from.lfs_objects();
-    let mut to = Private::new(c, repo);
-    let here: BTreeSet<String> = to.lfs_objects().into_iter().collect();
-    for oid in oids.iter().filter(|o| !here.contains(*o)) {
-        let mut last = format!("no box holds {oid} whole");
-        let mut moved = false;
-        // a set of parts a box made up does not hash to the oid: the next set
-        for r in from.lfs_readers(oid) {
-            match to.lfs_put_reader(oid, r) {
-                Ok(()) => {
-                    moved = true;
-                    break;
-                }
-                Err(e) => last = e,
-            }
+        let git = Git::at(&dir);
+        for (_, b) in packs {
+            git.index_pack(b)?;
         }
-        if !moved {
-            return Err(last);
-        }
-    }
-    Ok(())
+        let tips: Vec<String> = tips.iter().filter(|t| git.has(t)).cloned().collect();
+        let blobs = git.blobs(&tips, &[])?;
+        Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }
 
-// Every Git LFS object from one repository's name to another's, where it
-// lives. A private object passes through a file in the device's folder.
-fn copy_lfs(c: &mut Client, from_repo: &str, to_repo: &str, public: bool) -> Result<(), String> {
-    if public {
-        let from = Public::of(c, from_repo);
-        let mut to = Public::of(c, to_repo);
-        for oid in Public::of(c, from_repo).lfs_objects() {
-            let mut last = format!("no box holds {oid} whole");
-            let mut copied = false;
-            for r in from.lfs_readers(&oid) {
-                // the same number of parts as the one copied
-                let size = r.most();
-                match to.lfs_put_reader(&oid, size, r) {
-                    Ok(()) => {
-                        copied = true;
-                        break;
-                    }
-                    Err(e) => last = e,
-                }
-            }
-            if !copied {
-                return Err(last);
-            }
-        }
+// every commit any of the records points at
+fn targets(l: &Loaded) -> Vec<String> {
+    l.refs
+        .values()
+        .flatten()
+        .filter_map(|(_, t)| t.target.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+// Each named object from one place (or name) to another, through a file in
+// the device's folder: read and checked against its oid and size first, so
+// nothing a box made up is written anywhere. One the source has none of is
+// passed over from storage (nothing can bring it back); from the boxes it
+// stops the move, which leaves everything where it was.
+fn transfer_lfs(
+    c: &mut Client,
+    named: &BTreeMap<String, u64>,
+    from: (&str, bool),
+    to: (&str, bool),
+) -> Result<(), String> {
+    if named.is_empty() || from == to {
         return Ok(());
     }
     let tmp = c.dir().join("git-lfs-tmp");
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let oids = Private::new(c, from_repo).lfs_objects();
-    for oid in oids {
-        let file = tmp.join(&oid);
-        let r = Private::new(c, from_repo)
-            .lfs_get(&oid, &file)
-            .and_then(|_| Private::new(c, to_repo).lfs_put(&oid, &file));
+    let held: BTreeSet<String> = if from.1 {
+        BTreeSet::new()
+    } else {
+        area(c, from.0, false).lfs_objects().into_iter().collect()
+    };
+    // storage's own list is trusted; a public place is always written
+    let there: BTreeSet<String> = if to.1 {
+        BTreeSet::new()
+    } else {
+        area(c, to.0, false).lfs_objects().into_iter().collect()
+    };
+    for (oid, size) in named {
+        if there.contains(oid) {
+            continue;
+        }
+        if !from.1 && !held.contains(oid) {
+            eprintln!("commonty: Git LFS object {} was never stored; passed over", &oid[..12]);
+            continue;
+        }
+        let file = tmp.join(format!("{oid}-{}", std::process::id()));
+        let got = area(c, from.0, from.1).lfs_get(oid, *size, &file);
+        let r = got.and_then(|_| area(c, to.0, to.1).lfs_put(oid, &file));
         let _ = std::fs::remove_file(&file);
         r?;
     }
@@ -872,7 +878,8 @@ pub fn rename(c: &mut Client, repo: &str, to: &str, fresh: &Fresh) -> Result<Met
     m.time = now();
     let mb = m.clone().sign(signer.as_ref()).encode();
     out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
-    copy_lfs(c, repo, to, public)?;
+    let named = named_lfs(c, &packs, &targets(&l))?;
+    transfer_lfs(c, &named, (repo, public), (to, public))?;
     {
         let mut a = area(c, to, public);
         for (id, bytes) in &packs {

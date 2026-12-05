@@ -244,11 +244,11 @@ fn git_lfs_end_to_end() {
         }
     };
     plant(&small_oid, b"not the small file");
-    // and the first box lists twenty more made-up parts for it, ahead of
-    // the real one, each matching its own name: read and passed over
+    // and the second box lists twenty more made-up parts for it, each
+    // matching its own name: that box's set is refused, the first box's read
     for j in 0..20u8 {
         let junk = vec![j; 100];
-        let d = w.p("box1").join("git/pub/big/lfs");
+        let d = w.p("box2").join("git/pub/big/lfs");
         std::fs::write(d.join(format!("{small_oid}.1.0.{}", hex(blake3::hash(&junk).as_bytes()))), &junk).unwrap();
     }
 
@@ -316,8 +316,13 @@ fn git_lfs_end_to_end() {
                 std::fs::rename(f.path(), w.p(&format!("{bx}.aside")).join(f.file_name())).unwrap();
             }
         }
-        let name = format!("{big_oid}.1.0.{}", hex(blake3::hash(&made_up).as_bytes()));
-        std::fs::write(lfs_dir(bx).join(name), &made_up).unwrap();
+        // as many parts as the object's size needs, each its own hash's
+        let total = commonty_git::area::parts_for(big.len() as u64);
+        for i in 0..total {
+            let part = [&made_up[..], &i.to_le_bytes()[..]].concat();
+            let name = format!("{big_oid}.{total}.{i}.{}", hex(blake3::hash(&part).as_bytes()));
+            std::fs::write(lfs_dir(bx).join(name), &part).unwrap();
+        }
     }
     let tampered = w.fails("desktop", w.tmp.path(), &["git", "clone", "-q", url, "d"]);
     assert!(tampered.contains("refused"), "{tampered}");

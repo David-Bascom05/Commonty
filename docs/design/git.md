@@ -54,7 +54,8 @@ Decided 2026-12-05 (David approved the direction).
   `git-remote-commonty`.
 - An object is named by its oid, the SHA-256 of its bytes. The agent checks
   a file against its oid before storing it, and every download against it
-  before git-lfs takes it, so a box cannot hand back other bytes.
+  and its pointer's size before git-lfs takes it, so a box cannot hand back
+  other bytes; a download is cut off past that size.
 - Private repository: each object is a file in storage
   (`git/<repo>/lfs/<oid>`), encrypted and spread over the owner's boxes like
   any private data. Nothing of it is plaintext on a box.
@@ -64,21 +65,27 @@ Decided 2026-12-05 (David approved the direction).
   repository record no older than the device has seen). What a box lists
   never makes a write skip an object: a box can list parts it does not
   hold, so every part is sent to every box, and the storage copy is
-  deleted only after. Where a box lists more than one hash for a part,
+  deleted only after. Reading, only sets of as many parts as the pointer's
+  size needs are tried. Where a box lists more than one hash for a part,
   each is read and kept only if its bytes match its name; the choices of
   what is left are tried, each box's listing on its own first (so one box
   cannot crowd out another's), then all boxes' together, and the whole's
   hash decides. The work is bounded and refused, loudly, past it: 32 hashes
-  listed for one part, 64 parts read to check them, 256 choices; a part
-  read is never more than 16 MB.
+  listed for one part, 64 parts read to check them, 4 choices; a part read
+  is never more than 16 MB.
 - The box serves git-lfs's batch API for downloads, anonymous, at
   `git.commonty.org/<owner>/<repo>.git/info/lfs`, so a plain `git clone`
   over HTTPS with git-lfs installed gets the files. It serves only objects a
   pointer file in a served commit names (the rule that keeps unreachable
   objects from being served by id), whose parts it read and found to hash,
   whole, to the oid and to the pointer's size. Each part is checked again
-  against its BLAKE3 as it is sent; a part changed since cuts the answer
-  short. Uploads there are refused (403): pushing needs the owner's key.
+  against its BLAKE3 as it is sent, read 256 KB at a time; a part changed
+  since cuts the answer short. At most 32 objects are sent at once (503
+  past that), and a client that reads nothing for 60 seconds is let go. A
+  batch is at most 256 KB and 1,000 objects. A box reads at most 16 GB of
+  parts a pass to check them, so one repository cannot hold up the
+  others; a set that did not check out is left for 10 minutes. Uploads
+  there are refused (403): pushing needs the owner's key.
 - A push whose new commits hold a pointer to an object the repository does
   not have is refused, naming the file (git-lfs uploads before git pushes;
   GitHub refuses the same push).
@@ -94,10 +101,13 @@ Decided 2026-12-05 (David approved the direction).
   large files on Commonty.
 - Limits: a file in git stays at most 100 MB; an LFS object at most 5 GB.
   Objects are never whole in memory: stored and read part by part.
-- Going public or private moves the objects as it moves packs, each checked
-  against its oid on the way; going private deletes the public parts from
-  every box reached. Renaming copies them; deleting a repository deletes
-  them.
+- Going public or private moves the objects as it moves packs: only the
+  objects pointers in the repository's own signed commits name (its packs
+  are read for them on the device), never what a box lists, each through a
+  file in the device's folder, checked against its oid and size before it
+  is written anywhere. Going private deletes the public parts from every
+  box reached. Renaming copies them the same way; deleting a repository
+  deletes them.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`
   on Mac, Git for Windows includes it. Android has no git-lfs beside the
   app; large files of a private repository show as their pointer there for
