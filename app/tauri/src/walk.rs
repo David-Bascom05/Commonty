@@ -128,6 +128,7 @@ fn status_now() -> Value {
         "offline": w.offline && w.unlocked,
         "canScan": true,
         "gitReadOnly": cfg!(target_os = "android"),
+        "developer": cfg!(desktop),
     })
 }
 

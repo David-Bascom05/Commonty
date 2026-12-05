@@ -76,6 +76,9 @@ pub struct Status {
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
     pub git_read_only: bool,
+    /// Developer settings is offered: a computer, whose terminal can use the
+    /// app (docs/design/agent.md); phones have none
+    pub developer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

@@ -277,6 +277,9 @@ pub fn start(app: &AppHandle) {
 /// Turned on: the person again (the PIN), the commands on PATH, git-lfs's
 /// filters for the user, the door open, the setting kept
 pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
+    if !cfg!(desktop) {
+        return Err("programs on a phone cannot use Commonty".into());
+    }
     let device = app.state::<Device>();
     let me = device.with_client(|c| Ok(c.device_key().public()))?;
     crate::devkey::confirm(device.store.as_ref(), pin.filter(|p| !p.is_empty()), &me)?;

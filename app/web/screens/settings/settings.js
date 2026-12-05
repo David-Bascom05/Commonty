@@ -340,7 +340,7 @@ export const settings = {
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
-    tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
+    if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
     if (!tabs.some((t) => t.key === tab) || (["account", "admin", "hardware"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
