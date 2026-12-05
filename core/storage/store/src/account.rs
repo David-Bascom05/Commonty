@@ -245,15 +245,17 @@ impl Account {
     pub fn extends(&self, other: &Account) -> bool {
         self.owner == other.owner
             && self.links.len() >= other.links.len()
-            && self.links.iter().zip(&other.links).all(|(a, b)| a == b)
+            && self.links.iter().zip(&other.links).all(|(a, b)| same_link(a, b))
     }
 
-    // how many links this chain shares with `other` from the start
+    // how many links this chain shares with `other` from the start: a link is
+    // what its signer signed, so a copy signed again (another signature over
+    // the same link) is the same link and never a fork
     pub fn common(&self, other: &Account) -> usize {
         self.links
             .iter()
             .zip(&other.links)
-            .take_while(|(a, b)| a == b)
+            .take_while(|(a, b)| same_link(a, b))
             .count()
     }
 
@@ -282,20 +284,21 @@ impl Account {
     }
 
     // the newest link, as a box remembers it apart from the chain: how many
-    // links, and the last one's hash
+    // links, and the last one's id (what its signer signed)
     pub fn head(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.u64(self.links.len() as u64);
-        w.raw(
-            &self
-                .links
-                .last()
-                .map_or([0; 32], |l| *blake3::hash(&link_bytes(l)).as_bytes()),
-        );
+        w.raw(&self.links.last().map_or([0; 32], link_id));
         w.buf
     }
 
-    // whether this chain has the link a head names (it extends that chain)
+    // whether a head names this chain's newest link
+    pub fn is_head(&self, head: &[u8]) -> bool {
+        self.reaches(head) && head_len(head) == Some(self.links.len())
+    }
+
+    // whether this chain has the link a head names (it extends that chain);
+    // a head kept before links had ids names the link's bytes
     pub fn reaches(&self, head: &[u8]) -> bool {
         let mut r = Reader::new(head);
         let (Ok(n), Ok(h)) = (r.u64(), r.hash()) else {
@@ -303,10 +306,9 @@ impl Account {
         };
         match (n as usize).checked_sub(1) {
             None => true,
-            Some(i) => self
-                .links
-                .get(i)
-                .is_some_and(|l| *blake3::hash(&link_bytes(l)).as_bytes() == h),
+            Some(i) => self.links.get(i).is_some_and(|l| {
+                link_id(l) == h || *blake3::hash(&link_bytes(l)).as_bytes() == h
+            }),
         }
     }
 
@@ -515,6 +517,21 @@ impl Account {
     }
 }
 
+fn head_len(head: &[u8]) -> Option<usize> {
+    Reader::new(head).u64().ok().map(|n| n as usize)
+}
+
+// a link's id: what its signer signed, without the signatures
+fn link_id(l: &Link) -> [u8; 32] {
+    let mut w = Writer::default();
+    put_link_body(&mut w, l);
+    *blake3::hash(&w.buf).as_bytes()
+}
+
+fn same_link(a: &Link, b: &Link) -> bool {
+    link_id(a) == link_id(b)
+}
+
 fn link_bytes(l: &Link) -> Vec<u8> {
     let mut w = Writer::default();
     put_link_body(&mut w, l);
@@ -624,6 +641,34 @@ mod tests {
     // holds the revoke and refuses the branch; the lagging box refuses the
     // revoke until the owner takes the account back with the recovery key, a
     // longer branch the root signed; no replay of either older chain is taken.
+    // A link signed again (another signature over the same link, which its
+    // signer can always make) is the same link: a box holding the copy takes
+    // the owner's chain that goes on from the original, and the head the box
+    // keeps names either
+    #[test]
+    fn a_link_signed_again_is_the_same_link() {
+        let root = Keys::generate().unwrap();
+        let g0 = root.gen0();
+        let rec = root.recovery_public();
+        let (laptop, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, rec, vec![lm.clone()], &g0, None, &[]).unwrap();
+        a.append(&laptop, 0, rec, vec![lm.clone()], &g0, None, &[]).unwrap();
+        let mut twin = a.clone();
+        let last = twin.links.len() - 1;
+        twin.links[last].signature[0] ^= 1;
+        assert_eq!(a.common(&twin), a.links.len());
+        assert!(a.is_head(&twin.head()) && twin.is_head(&a.head()));
+        let mut next = a.clone();
+        next.append(&laptop, 0, rec, vec![lm.clone()], &g0, None, &[]).unwrap();
+        assert!(next.extends(&twin) && next.replaces(&twin));
+        // a head kept before links had ids still names the link
+        let mut old_head = Writer::default();
+        old_head.u64(a.links.len() as u64);
+        old_head.raw(blake3::hash(&link_bytes(&a.links[last])).as_bytes());
+        assert!(a.is_head(&old_head.buf) && next.reaches(&old_head.buf));
+    }
+
     #[test]
     fn a_revoked_device_cannot_win_with_a_branch_of_its_own() {
         let root = Keys::generate().unwrap();

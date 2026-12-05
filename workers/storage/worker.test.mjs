@@ -1286,3 +1286,18 @@ test('a small-order key signs nothing', async () => {
   const kp = { owner: identity, signedPart: new TextEncoder().encode('anything'), signature: sig };
   assert.equal(await keepValid(kp, new Set([hex(identity)])), false);
 });
+
+// a link signed again (the same body, another signature) is the same link:
+// a box holding the copy takes the chain that goes on from the original
+test('a link signed again is the same link', () => {
+  const handed = decodeAccount(unhex(fixture.account.handed));
+  const twin = decodeAccount(unhex(fixture.account.handed));
+  const last = twin.links[twin.links.length - 1];
+  const raw = Uint8Array.from(last.raw);
+  raw[raw.length - 1] ^= 1;
+  last.raw = raw;
+  assert.equal(replacesAccount(handed, twin), true);
+  const shorter = decodeAccount(unhex(fixture.account.handed));
+  shorter.links.pop();
+  assert.equal(replacesAccount(handed, shorter), true);
+});

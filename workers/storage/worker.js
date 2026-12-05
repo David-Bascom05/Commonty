@@ -600,7 +600,8 @@ export function replacesAccount(next, old) {
   if (hex(next.owner) !== hex(old.owner)) return false;
   let common = 0;
   while (common < old.links.length && common < next.links.length
-    && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
+    // a link is what its signer signed: a copy signed again is the same link
+    && hex(old.links[common].body) === hex(next.links[common].body)) common += 1;
   if (common >= old.links.length) return next.links.length >= old.links.length;
   if (raceWins(old, next, common)) return true;
   const at = next.links[common];

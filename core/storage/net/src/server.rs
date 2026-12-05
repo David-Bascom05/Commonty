@@ -438,7 +438,7 @@ impl PieceServer {
         // the chain held, while it is the head the box remembers; the head
         // alone otherwise, and then only its exact extension
         let taken = match (&held, &head) {
-            (Some(old), Some(h)) if old.head() == *h => new.replaces(old),
+            (Some(old), Some(h)) if old.is_head(h) => new.replaces(old),
             (Some(old), None) => new.replaces(old),
             (_, Some(h)) => new.reaches(h),
             (None, None) => true,
