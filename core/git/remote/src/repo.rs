@@ -700,15 +700,18 @@ pub fn create(
 // every file of a repository where it lives, gone (storage keeps its
 // history as for any file; boxes stop serving it)
 pub fn delete(c: &mut Client, repo: &str) -> Result<(), String> {
-    let (meta, public) = locate(c, repo);
-    meta.ok_or("no such repository")?;
-    let mut a = area(c, repo, public);
-    for d in ["packs", "tips", "meta"] {
-        for n in a.names(d) {
-            a.delete(&format!("{d}/{n}"))?;
+    locate(c, repo).0.ok_or("no such repository")?;
+    // both places: a repository once public left its record on the boxes
+    for public in [true, false] {
+        let mut a = area(c, repo, public);
+        for d in ["packs", "tips", "meta"] {
+            for n in a.names(d) {
+                a.delete(&format!("{d}/{n}"))?;
+            }
         }
+        a.done()?;
     }
-    a.done()
+    Ok(())
 }
 
 // A repository under a new name: its records are signed again for that
