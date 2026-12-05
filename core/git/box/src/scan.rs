@@ -214,7 +214,10 @@ impl Scanner {
             }
             return Ok(None);
         }
-        if self.names.root_of(&meta.username) != Some(*owner) {
+        // the names log gives a username's account the root it has now,
+        // which a hand-over of the recovery key moves; storage's account
+        // follows the same root
+        if self.names.root_of(&meta.username) != Some(signers.root) {
             self.unserve(Some(owner), &meta.username, repo, Some(&dir));
             return Err(format!("{} is not the name of this owner in the names log", meta.username));
         }
