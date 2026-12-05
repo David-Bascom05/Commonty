@@ -85,6 +85,8 @@ pub struct Server {
     stopped: AtomicBool,
     next: AtomicU64,
     raised: Mutex<Option<Instant>>,
+    // every connection being handled, asked about or not
+    open: std::sync::atomic::AtomicUsize,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -127,6 +129,7 @@ impl Server {
             stopped: AtomicBool::new(false),
             next: AtomicU64::new(1),
             raised: Mutex::new(None),
+            open: std::sync::atomic::AtomicUsize::new(0),
         });
         let s = server.clone();
         std::thread::spawn(move || s.accept_loop(listener));
@@ -162,12 +165,18 @@ impl Server {
             }
             match r {
                 Ok((mut s, peer)) => {
-                    if guard(&self.conns).len() >= MOST_CONNECTIONS {
+                    // counted from the moment they connect, not once allowed
+                    if self.open.fetch_add(1, Ordering::SeqCst) >= MOST_CONNECTIONS {
+                        self.open.fetch_sub(1, Ordering::SeqCst);
                         say(&mut s, Answer::Error("too many programs are connected".into()));
                         continue;
                     }
                     let me = self.clone();
-                    std::thread::spawn(move || me.handle(s, peer));
+                    std::thread::spawn(move || {
+                        let m = me.clone();
+                        me.handle(s, peer);
+                        m.open.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
                 Err(e) => {
                     eprintln!("agent: {e}");

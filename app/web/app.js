@@ -147,8 +147,10 @@ function renderAsk(q) {
       el("p", { className: "path", text: q.path }),
       el("div", { className: "buttons" },
         el("c-button", { label: "Deny", variant: "secondary", onclick: () => answer(false) }),
-        el("c-button", { label: "Allow", onclick: () => answer(true) }))));
+        el("c-button", { label: "Allow", className: "allow", disabled: true, onclick: () => answer(true) }))));
   document.body.append(box);
+  // a click meant for something else is never an Allow
+  setTimeout(() => { const a = box.querySelector("c-button.allow"); if (a) a.disabled = false; }, 1000);
 }
 window.addEventListener("commonty-agent", () => { refresh().then(agentChanged).catch(fail); });
 

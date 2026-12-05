@@ -77,9 +77,22 @@ impl Backend for AppBackend {
         let device = self.app.state::<Device>();
         let Some(session) = device.session() else { return false };
         let id = agent.next.fetch_add(1, Ordering::SeqCst) + 1;
-        guard(&agent.history).push(q.words());
-        guard(&agent.asking).queue.push_back((id, q.clone()));
-        show(&self.app);
+        {
+            let mut h = guard(&agent.history);
+            h.push(q.words());
+            let over = h.len().saturating_sub(200);
+            h.drain(..over);
+        }
+        let first = {
+            let mut a = guard(&agent.asking);
+            a.queue.push_back((id, q.clone()));
+            a.queue.len() == 1
+        };
+        // forward only for the first question showing: more waiting never
+        // pull the window to the front again and again
+        if first {
+            show(&self.app);
+        }
         tell(&self.app);
         let started = Instant::now();
         let mut a = guard(&agent.asking);
@@ -228,7 +241,7 @@ impl Agent {
     pub fn state(&self, device: &Device) -> Value {
         let rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
         let question = guard(&self.asking).queue.front().map(|(id, q)| {
-            json!({ "id": id, "words": q.words(), "path": q.program().path.display().to_string(),
+            json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
                     "risk": matches!(q, Question::Risk { .. }) })
         });
         json!({

@@ -385,9 +385,11 @@ mod win {
 
     pub struct Listener {
         name: Vec<u16>,
-        first: std::sync::atomic::AtomicBool,
         sddl: Vec<u16>,
         path: PathBuf,
+        // the next instance, made before the last is handed off, so the
+        // name is never free for another process to take
+        pending: std::sync::Mutex<Option<isize>>,
     }
 
     impl Listener {
@@ -395,16 +397,14 @@ mod win {
             let sddl = format!("D:P(A;;GA;;;{})", my_sid_string()?);
             let l = Listener {
                 name: wide(path.as_os_str()),
-                first: std::sync::atomic::AtomicBool::new(true),
                 sddl: wide(std::ffi::OsStr::new(&sddl)),
                 path: path.to_path_buf(),
+                pending: std::sync::Mutex::new(None),
             };
-            // the first instance now, so another process holding the name
-            // is found at once
-            l.instance(true).map(|h| unsafe {
-                let _ = CloseHandle(h);
-            })?;
-            l.first.store(false, std::sync::atomic::Ordering::SeqCst);
+            // the first instance now, and kept: another process holding the
+            // name is found at once
+            let h = l.instance(true)?;
+            *l.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(h.0 as isize);
             Ok(l)
         }
 
@@ -446,13 +446,20 @@ mod win {
         }
 
         pub fn accept(&self) -> io::Result<(Stream, Peer)> {
-            let h = self.instance(false)?;
+            let taken = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let h = match taken {
+                Some(h) => HANDLE(h as *mut _),
+                None => self.instance(false)?,
+            };
             unsafe {
                 if let Err(e) = ConnectNamedPipe(h, None) {
                     if e.code() != ERROR_PIPE_CONNECTED.to_hresult() {
                         let _ = CloseHandle(h);
                         return Err(os(e));
                     }
+                }
+                if let Ok(next) = self.instance(false) {
+                    *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(next.0 as isize);
                 }
                 let mut pid = 0u32;
                 let r = GetNamedPipeClientProcessId(h, &mut pid);
@@ -472,6 +479,16 @@ mod win {
         /// The pipe's ACL, as SDDL: this user alone
         pub fn acl(&self) -> String {
             String::from_utf16_lossy(&self.sddl[..self.sddl.len() - 1])
+        }
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            if let Some(h) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                unsafe {
+                    let _ = CloseHandle(HANDLE(h as *mut _));
+                }
+            }
         }
     }
 

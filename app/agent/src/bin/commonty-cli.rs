@@ -20,6 +20,15 @@ commonty mail list [--unread] [--sent] [--spam] [--label <label>] [--search <tex
 commonty mail read <id>
 commonty mail send --to <member> --subject <subject> [--confirm <username>]   (the text on standard input)";
 
+// what another member wrote, made safe for a terminal: no escape sequences
+// or other control characters, which could rewrite the screen or the
+// clipboard (tabs and line ends kept)
+fn safe(s: &str) -> String {
+    s.chars()
+        .map(|c| if (c.is_control() && c != '\n' && c != '\t') || commonty_agent::proto::hidden(c) { '\u{fffd}' } else { c })
+        .collect()
+}
+
 fn when(secs: u64) -> String {
     // days since 1970 to a date, without a calendar library
     let days = (secs / 86400) as i64;
@@ -111,7 +120,7 @@ fn files(args: &[String]) -> Result<(), String> {
                     "{:>12}  {}  {}",
                     f["size"].as_u64().unwrap_or(0),
                     when(f["time"].as_u64().unwrap_or(0)),
-                    f["name"].as_str().unwrap_or("")
+                    safe(f["name"].as_str().unwrap_or(""))
                 );
             }
             Ok(())
@@ -183,10 +192,10 @@ fn mail(args: &[String]) -> Result<(), String> {
                 println!(
                     "{} {}  {}  {:<24}  {}",
                     if m["read"].as_bool() == Some(false) { "*" } else { " " },
-                    m["id"].as_str().unwrap_or(""),
+                    safe(m["id"].as_str().unwrap_or("")),
                     when(m["received"].as_u64().unwrap_or(0)),
-                    m["from"].as_str().unwrap_or(""),
-                    m["subject"].as_str().unwrap_or("")
+                    safe(m["from"].as_str().unwrap_or("")).replace('\n', " "),
+                    safe(m["subject"].as_str().unwrap_or("")).replace('\n', " ")
                 );
             }
             Ok(())
@@ -196,13 +205,14 @@ fn mail(args: &[String]) -> Result<(), String> {
             req.check()?;
             let v = Client::connect(Service::Mail)?.call(&req)?;
             let e = &v["entry"];
-            println!("From: {}", e["fromAddress"].as_str().or(e["from"].as_str()).unwrap_or(""));
-            println!("To: {}", e["to"].as_str().unwrap_or(""));
-            println!("Date: {}", e["date"].as_str().unwrap_or(""));
-            println!("Subject: {}\n", e["subject"].as_str().unwrap_or(""));
-            println!("{}", v["text"].as_str().unwrap_or(""));
+            let one = |v: &Value| safe(v.as_str().unwrap_or("")).replace('\n', " ");
+            println!("From: {}", one(if e["fromAddress"].is_string() { &e["fromAddress"] } else { &e["from"] }));
+            println!("To: {}", one(&e["to"]));
+            println!("Date: {}", one(&e["date"]));
+            println!("Subject: {}\n", one(&e["subject"]));
+            println!("{}", safe(v["text"].as_str().unwrap_or("")));
             for a in v["attachments"].as_array().into_iter().flatten() {
-                println!("[attached: {}]", a["name"].as_str().unwrap_or(""));
+                println!("[attached: {}]", one(&a["name"]));
             }
             Ok(())
         }

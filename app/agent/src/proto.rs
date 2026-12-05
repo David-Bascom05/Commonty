@@ -156,7 +156,8 @@ pub enum Risk {
     MakePublic { repo: String },
     DeleteRepo { repo: String },
     DeleteFile { name: String },
-    SendMail { to: String, subject: String },
+    /// `reaching`: the member an alias reaches, as the app found it
+    SendMail { to: String, subject: String, reaching: Option<String> },
 }
 
 impl Risk {
@@ -171,17 +172,28 @@ impl Risk {
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteFile { name } => format!("delete {name}"),
-            Risk::SendMail { to, subject } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
+            Risk::SendMail { to, subject, reaching: None } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
+            Risk::SendMail { to, subject, reaching: Some(who) } => {
+                format!("send mail to {to} (reaching {who}): \u{201c}{subject}\u{201d}")
+            }
         }
     }
 }
 
+/// Characters that change how text around them shows (direction
+/// overrides, invisible joiners, line separators): never in a name or a
+/// question, so what the person reads is what runs
+pub fn hidden(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x061C | 0x180E | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB)
+}
+
 fn plain(s: &str, most: usize) -> bool {
-    !s.is_empty() && s.len() <= most && !s.chars().any(char::is_control)
+    !s.is_empty() && s.len() <= most && !s.chars().any(|c| c.is_control() || hidden(c))
 }
 
 fn text(s: &str, most: usize) -> Result<(), String> {
-    if s.len() > most || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+    if s.len() > most || s.chars().any(|c| (c.is_control() && c != '\n' && c != '\t') || hidden(c)) {
         return Err(format!("text of at most {most} bytes, no control characters"));
     }
     Ok(())
@@ -273,7 +285,11 @@ impl Request {
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
-            Request::MailSend { to, subject, .. } => Some(Risk::SendMail { to: to.clone(), subject: subject.clone() }),
+            // an alias's member, as the program said it: the app sends only
+            // if that is whom the alias reaches
+            Request::MailSend { to, subject, confirm, .. } => {
+                Some(Risk::SendMail { to: to.clone(), subject: subject.clone(), reaching: confirm.clone() })
+            }
             _ => None,
         }
     }
@@ -385,7 +401,7 @@ impl Request {
                 if !plain(to, 254) || to.contains(char::is_whitespace) {
                     return Err("one address".into());
                 }
-                if subject.len() > 300 || subject.chars().any(char::is_control) {
+                if subject.len() > 300 || subject.chars().any(|c| c.is_control() || hidden(c)) {
                     return Err("the subject is one line".into());
                 }
                 text(body, MOST_BODY)?;
@@ -486,6 +502,10 @@ mod tests {
         assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "two\nlines", "body": "" })).is_err());
         assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "hi", "body": "x".repeat(MOST_BODY + 1) })).is_err());
         assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "hi", "body": "two\nlines" })).is_ok());
+        // what would show otherwise than it runs
+        assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "pay \u{202e}gnp.exe", "body": "" })).is_err());
+        assert!(p(json!({ "do": "files.delete", "name": "a\u{200b}b" })).is_err());
+        assert!(p(json!({ "do": "mail.send", "to": "li\u{2028}x", "subject": "s", "body": "" })).is_err());
     }
 
     #[test]

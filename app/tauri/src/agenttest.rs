@@ -158,7 +158,7 @@ impl T {
             "(async () => {{ for (let i = 0; i < 600; i++) {{\
                const d = document.getElementById('agent-ask');\
                if (d && d.querySelector('.words')?.textContent === {words:?}) {{\
-                 [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === {label:?})?.click(); return; }}\
+                 const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === {label:?} && !x.disabled); if (b) {{ b.click(); return; }} }}\
                await new Promise((r) => setTimeout(r, 100)); }} }})();",
             label = if allow { "Allow" } else { "Deny" }
         ));

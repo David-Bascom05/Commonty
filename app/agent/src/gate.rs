@@ -7,9 +7,12 @@ use crate::peer::Program;
 use crate::proto::Service;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 pub const MOST_WAITING: usize = 16;
 pub const MOST_ASKS_A_MINUTE: usize = 3;
+/// all programs together, said no to or left unanswered
+pub const MOST_ASKS_A_MINUTE_IN_ALL: usize = 20;
 pub const QUIET_SECS: u64 = 60;
 const MOST_REMEMBERED: usize = 50;
 
@@ -45,9 +48,12 @@ pub struct Row {
 pub struct Gate {
     allowed: BTreeMap<Program, BTreeSet<Service>>,
     denied: BTreeMap<Program, BTreeSet<Service>>,
-    asked: BTreeMap<Program, Vec<u64>>,
-    quiet: BTreeMap<Program, u64>,
-    waiting: BTreeSet<Program>,
+    // counted by the program's file, not its process: a program that starts
+    // itself again and again is still one program asking
+    asked: BTreeMap<PathBuf, Vec<u64>>,
+    quiet: BTreeMap<PathBuf, u64>,
+    waiting: BTreeSet<PathBuf>,
+    asked_all: Vec<u64>,
     used: BTreeMap<Program, Used>,
 }
 
@@ -69,34 +75,41 @@ impl Gate {
     /// A question may be put to the person for `p`, now: it is counted, and
     /// waits until [`Gate::asked`]. Why not, otherwise
     pub fn begin_ask(&mut self, p: &Program, now: u64) -> Result<(), &'static str> {
-        if self.quiet.get(p).is_some_and(|&until| now < until) {
+        let k = &p.path;
+        if self.quiet.get(k).is_some_and(|&until| now < until) {
             return Err("it asked too often: try again in a minute");
         }
-        if self.waiting.contains(p) {
+        if self.waiting.contains(k) {
             return Err("it is already waiting for an answer");
         }
         if self.waiting.len() >= MOST_WAITING {
             return Err("too many programs are waiting for an answer");
         }
-        let times = self.asked.entry(p.clone()).or_default();
+        self.asked_all.retain(|&t| now < t + QUIET_SECS && t <= now);
+        if self.asked_all.len() >= MOST_ASKS_A_MINUTE_IN_ALL {
+            return Err("programs asked too often: try again in a minute");
+        }
+        let times = self.asked.entry(k.clone()).or_default();
         times.retain(|&t| now < t + QUIET_SECS && t <= now);
         if times.len() >= MOST_ASKS_A_MINUTE {
-            self.quiet.insert(p.clone(), now + QUIET_SECS);
+            self.quiet.insert(k.clone(), now + QUIET_SECS);
             return Err("it asked too often: try again in a minute");
         }
         times.push(now);
-        self.waiting.insert(p.clone());
+        self.asked_all.push(now);
+        self.waiting.insert(k.clone());
         Ok(())
     }
 
     /// The question is over. One the person allowed does not count
     /// against the program: only those said no to or left unanswered do
     pub fn end_ask(&mut self, p: &Program, allowed: bool) {
-        self.waiting.remove(p);
+        self.waiting.remove(&p.path);
         if allowed {
-            if let Some(t) = self.asked.get_mut(p) {
+            if let Some(t) = self.asked.get_mut(&p.path) {
                 t.pop();
             }
+            self.asked_all.pop();
         }
     }
 
@@ -116,6 +129,7 @@ impl Gate {
         self.denied.clear();
         self.asked.clear();
         self.quiet.clear();
+        self.asked_all.clear();
     }
 
     /// Stop: the program's approvals end; true when it had any
@@ -156,7 +170,7 @@ impl Gate {
                 Row {
                     key: p.key(),
                     name: p.name(),
-                    path: p.path.display().to_string(),
+                    path: p.shown_path(),
                     services: services.iter().map(|s| s.name().to_string()).collect(),
                     last: u.last,
                     allowed: self.allowed.get(p).is_some_and(|a| !a.is_empty()),
@@ -211,11 +225,21 @@ mod tests {
         assert!(g.begin_ask(&a, 113).is_err(), "a fourth said no to in a minute");
         assert!(g.begin_ask(&a, 150).is_err(), "quiet for a minute after");
         g.begin_ask(&a, 200).unwrap();
-        g.end_ask(&a, false);
+        // the same file started again is the same program asking
+        let again = Program { pid: 2, start: 9, path: a.path.clone() };
+        g.begin_ask(&again, 201).unwrap_err();
+        g.end_ask(&a, true);
         for i in 10..10 + MOST_WAITING as u32 {
             g.begin_ask(&prog(i), 300).unwrap();
         }
         assert_eq!(g.begin_ask(&prog(99), 300).unwrap_err(), "too many programs are waiting for an answer");
+        // all programs together, said no to: at most twenty a minute
+        let mut g = Gate::default();
+        for i in 0..MOST_ASKS_A_MINUTE_IN_ALL as u32 {
+            g.begin_ask(&prog(i), 400).unwrap();
+            g.end_ask(&prog(i), false);
+        }
+        assert_eq!(g.begin_ask(&prog(77), 401).unwrap_err(), "programs asked too often: try again in a minute");
     }
 
     #[test]

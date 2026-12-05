@@ -142,7 +142,28 @@ fn line(to: &Path, h: &Path) -> String {
     format!("export PATH=\"{shown}:$PATH\"  {LINE_MARK}\n")
 }
 
-/// A marked line in the shells' start files, where `to` is not on PATH yet
+// a start file's lines as bytes: never read as text, so no byte of it is
+// lost however it is encoded
+#[cfg(unix)]
+fn marked(line: &[u8]) -> bool {
+    let l = line.strip_suffix(b"\r").unwrap_or(line);
+    l.ends_with(LINE_MARK.as_bytes())
+}
+
+// written whole beside it, then renamed over it, keeping its permissions
+#[cfg(unix)]
+fn replace(f: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = f.with_file_name(format!(".{name}.commonty-new"));
+    std::fs::write(&tmp, bytes)?;
+    if let Ok(m) = std::fs::metadata(f) {
+        std::fs::set_permissions(&tmp, m.permissions())?;
+    }
+    std::fs::rename(&tmp, f)
+}
+
+/// A marked line in the shells' start files, where `to` is not on PATH yet.
+/// A file that cannot be read is left alone
 #[cfg(unix)]
 fn on_path(to: &Path, h: &Path) -> io::Result<Vec<String>> {
     if in_path(to) {
@@ -150,16 +171,19 @@ fn on_path(to: &Path, h: &Path) -> io::Result<Vec<String>> {
     }
     let mut out = Vec::new();
     for f in start_files(h) {
-        let text = std::fs::read_to_string(&f).unwrap_or_default();
-        if text.lines().any(|l| l.ends_with(LINE_MARK)) {
+        let mut bytes = match std::fs::read(&f) {
+            Ok(b) => b,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => continue,
+        };
+        if bytes.split(|b| *b == b'\n').any(marked) {
             continue;
         }
-        let mut t = text;
-        if !t.is_empty() && !t.ends_with('\n') {
-            t.push('\n');
+        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+            bytes.push(b'\n');
         }
-        t.push_str(&line(to, h));
-        std::fs::write(&f, t)?;
+        bytes.extend_from_slice(line(to, h).as_bytes());
+        replace(&f, &bytes)?;
         out.push(f.display().to_string());
     }
     Ok(out)
@@ -169,12 +193,22 @@ fn on_path(to: &Path, h: &Path) -> io::Result<Vec<String>> {
 fn off_path(_to: &Path, h: &Path) -> io::Result<()> {
     for f in [".bashrc", ".zshrc", ".bash_profile", ".zprofile"] {
         let f = h.join(f);
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
-        if !text.lines().any(|l| l.ends_with(LINE_MARK)) {
+        let Ok(bytes) = std::fs::read(&f) else { continue };
+        if !bytes.split(|b| *b == b'\n').any(marked) {
             continue;
         }
-        let kept: String = text.lines().filter(|l| !l.ends_with(LINE_MARK)).map(|l| format!("{l}\n")).collect();
-        std::fs::write(&f, kept)?;
+        let mut kept = Vec::with_capacity(bytes.len());
+        let mut parts = bytes.split(|b| *b == b'\n').peekable();
+        while let Some(l) = parts.next() {
+            if marked(l) {
+                continue;
+            }
+            kept.extend_from_slice(l);
+            if parts.peek().is_some() {
+                kept.push(b'\n');
+            }
+        }
+        replace(&f, &kept)?;
     }
     Ok(())
 }
@@ -289,12 +323,13 @@ mod tests {
         for (f, _) in COMMANDS {
             std::fs::write(from.join(f), format!("#!{f}\n{MARK}\n")).unwrap();
         }
-        std::fs::write(h.join(".zshrc"), "alias x=y").unwrap();
+        // a start file not in UTF-8 keeps every byte
+        std::fs::write(h.join(".zshrc"), b"alias x=y # caf\xe9").unwrap();
         let first = install(&from, &to, &h).unwrap();
         assert_eq!(first.put, ["commonty", "git-remote-commonty", "git-lfs-commonty"]);
         assert!(first.path_lines.iter().any(|f| f.ends_with(".zshrc")));
-        let zsh = std::fs::read_to_string(h.join(".zshrc")).unwrap();
-        assert!(zsh.starts_with("alias x=y\nexport PATH=\"$HOME/.local/bin:$PATH\"  # commonty-path\n"), "{zsh}");
+        let zsh = std::fs::read(h.join(".zshrc")).unwrap();
+        assert!(zsh.starts_with(b"alias x=y # caf\xe9\nexport PATH=\"$HOME/.local/bin:$PATH\"  # commonty-path\n"), "{zsh:?}");
         let again = install(&from, &to, &h).unwrap();
         assert!(again.put.is_empty() && again.path_lines.is_empty(), "nothing twice: {again:?}");
         // an update: only the changed one is put back
@@ -306,7 +341,7 @@ mod tests {
         uninstall(&to, &h).unwrap();
         assert_eq!(std::fs::read_to_string(to.join("commonty")).unwrap(), "someone else's");
         assert!(!to.join("git-remote-commonty").exists());
-        assert_eq!(std::fs::read_to_string(h.join(".zshrc")).unwrap(), "alias x=y\n");
+        assert_eq!(std::fs::read(h.join(".zshrc")).unwrap(), b"alias x=y # caf\xe9\n");
         // not one of the app's
         std::fs::write(from.join("git-lfs-commonty"), "plain").unwrap();
         assert!(install(&from, &tmp.path().join("other"), &h).is_err());

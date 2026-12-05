@@ -152,7 +152,18 @@ What this does not stop, and no local agent does: a script run inside an
 allowed terminal is the terminal; another program of the same user that
 types into the terminal or reads the app's memory through the system's
 debugger rights. The approval is a check against surprise, not a wall
-between programs of one user.
+between programs of one user. Known ways around it, all needing a program
+of the same user already running:
+
+- Windows lets a program start another under any parent it can open
+  (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), so a program of the user's can
+  start the real git as a child of an allowed editor and be served as that
+  editor. Linux and Mac have no such call.
+- A program can connect and then become a shell (`exec`) before the app
+  reads who it is, or start git under a shell and leave it to the system,
+  which shows the question as the shell's.
+- Developer settings' on or off is in the app's settings file; a program of
+  the user's that turns it on there still gets every program asked about.
 
 ## Locked, and asking
 
@@ -161,11 +172,15 @@ between programs of one user.
   the app's window comes up on its unlock screen, and the command waits, up
   to 10 minutes. One in the background (an editor's fetch) is told at once
   that Commonty is locked, and nothing comes up.
-- The window shows one question at a time. A program has at most one
-  waiting; at most 3 a minute said no to or left unanswered, then it is
-  refused without asking for a minute (Allow does not count, so a person
-  pushing and publishing is never held up); at most 16 waiting in all. An
-  unanswered question is Deny after 2 minutes.
+- The window shows one question at a time. Asking is limited by the
+  program's file, not its process (a program that starts itself again and
+  again is one program): one question waiting; at most 3 a minute said no
+  to or left unanswered, then refused without asking for a minute (Allow
+  does not count, so a person pushing and publishing is never held up); at
+  most 20 a minute for all programs together; at most 16 waiting in all.
+  An unanswered question is Deny after 2 minutes. The window comes forward
+  only for the first question showing, and Allow works only a second after
+  a question appears, so a click meant for something else is not an Allow.
 - Deny lasts until the app locks too, so a background fetch is not asked
   again and again.
 - Locking (asked, idle, the window closed, the computer locking) ends every

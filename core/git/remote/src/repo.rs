@@ -577,7 +577,8 @@ fn check(git: &Git, l: &Loaded, u: &Update, owner: &Key, repo: &str, time: u64) 
                 return Err("non-fast-forward".into());
             }
         }
-        (Some(c), Some(n)) => forced = !(git.has(c) && git.is_ancestor(c, n)?),
+        // a tag moved is always a force, asked about like one
+        (Some(c), Some(n)) => forced = tag || !(git.has(c) && git.is_ancestor(c, n)?),
         _ => {}
     }
     if let Some(n) = &u.src {
@@ -594,7 +595,10 @@ fn check(git: &Git, l: &Loaded, u: &Update, owner: &Key, repo: &str, time: u64) 
         .into_iter()
         .filter(|(_, c)| match (&u.src, &c.target) {
             (None, _) | (_, None) => true,
-            _ if u.force => true,
+            // a force settles every conflict only when it really replaces
+            // commits, which the person is asked about; a forced
+            // fast-forward settles only those it contains
+            _ if forced => true,
             (Some(n), Some(t)) => git.has(t) && git.is_ancestor(t, n).unwrap_or(false),
         })
         .map(|(id, _)| *id)

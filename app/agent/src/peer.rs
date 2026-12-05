@@ -17,6 +17,11 @@ pub struct Proc {
     pub mine: bool,
 }
 
+/// Text from a file name made safe to show
+pub fn shown(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() || crate::proto::hidden(c) { '?' } else { c }).collect()
+}
+
 /// A program as approvals know it: its process and its path
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct Program {
@@ -26,8 +31,18 @@ pub struct Program {
 }
 
 impl Program {
+    /// Its path as a question shows it: characters that would make it show
+    /// otherwise than it is, and control characters, as `?`
+    pub fn shown_path(&self) -> String {
+        shown(&self.path.to_string_lossy())
+    }
+
     /// What the question calls it: the file's name, without `.exe`
     pub fn name(&self) -> String {
+        shown(&self.raw_name())
+    }
+
+    fn raw_name(&self) -> String {
         let n = last_part(&self.path);
         let n = n.strip_suffix(" (deleted)").unwrap_or(&n).to_string();
         match n.to_ascii_lowercase().strip_suffix(".exe") {
