@@ -40,7 +40,7 @@ impl<'a> Truth<'a> {
             return Ok(None);
         }
         if !self.seen.contains_key(&(record, names)) {
-            let ch = check_chain(&self.owner, None, &self.names[..names as usize], &self.record, &self.changes[..record as usize])
+            let ch = check_chain(&self.owner, None, &self.names[..names as usize], &self.record, &self.changes[..record as usize], u64::MAX)
                 .map_err(|f| format!("the record does not fold there: {}", f.message()))?;
             let mut st = State::new(self.owner);
             for (i, r) in self.names[..names as usize].iter().enumerate() {

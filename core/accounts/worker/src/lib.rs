@@ -14,6 +14,7 @@ pub mod orgs;
 pub mod password;
 pub mod removed;
 pub mod service;
+pub mod snapshot;
 pub mod sshsig;
 pub mod wire;
 

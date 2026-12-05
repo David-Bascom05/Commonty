@@ -25,8 +25,21 @@ use std::collections::BTreeMap;
 
 pub const ACCESS_DOMAIN: &[u8] = b"commonty access v1\n";
 pub const READ_DOMAIN: &[u8] = b"commonty access mine v1\n";
-// one change's text, at most
-pub const OP_MAX: usize = 2048;
+pub const PAGE_DOMAIN: &[u8] = b"commonty access read v1\n";
+pub const RECORD_DOMAIN: &[u8] = b"commonty-access-record/v1\0";
+// one change's text, at most: the longest op is a grant on one thing
+pub const OP_MAX: usize = 1024;
+// changes a record takes in all, take-backs aside: each take-back needs
+// something before it to take back, so a record stays below twice this
+pub const RECORD_CHANGES: u64 = 200_000;
+// how far behind the log's end a change may be judged from where its
+// signer stood: a Worker cannot place a change long before its signing
+pub const NAMES_BEHIND: u64 = 16;
+// changes one page of a record answers
+pub const PAGE: u64 = 500;
+// stored changes sort after everything the object loads at a cold start
+pub const STORED: &str = "~a:";
+pub const SNAPSHOT: &str = "A:";
 // how far a change's own time may lag the Worker's; never ahead of it
 pub const AT_SLACK: u64 = 300;
 // changes one record takes in a day, take-backs aside (never refused), far
@@ -42,18 +55,40 @@ pub fn takes_back(op: &Op) -> bool {
 // whether a record already took DAY_CHANGES changes, take-backs aside, in the
 // day before `at` (by the changes' signed times)
 pub fn day_full(changes: &[Stored], at: u64) -> bool {
+    let recent: Vec<(u64, bool)> = changes
+        .iter()
+        .map(|s| (s.change.at, matches!(op_from(&s.change.op), Ok(Parsed::Op(op)) if takes_back(&op))))
+        .collect();
+    day_full_recent(&recent, at)
+}
+
+// the same over (time, take-back?) of the record's last changes, in order
+pub fn day_full_recent(recent: &[(u64, bool)], at: u64) -> bool {
     let from = at.saturating_sub(DAY);
-    let mut n = 0;
-    for s in changes.iter().rev() {
-        if s.change.at < from {
-            break;
-        }
-        match op_from(&s.change.op) {
-            Ok(Parsed::Op(op)) if takes_back(&op) => {}
-            _ => n += 1,
-        }
-    }
-    n >= DAY_CHANGES
+    recent.iter().rev().take_while(|(t, _)| *t >= from).filter(|(_, back)| !back).count() >= DAY_CHANGES
+}
+
+// the one record an organisation or a person has: its id comes from whose it
+// is, so nobody can serve another for them
+pub fn record_id(owner: &Key, whose: &Key) -> Key {
+    let mut h = Sha256::new();
+    h.update(RECORD_DOMAIN);
+    h.update(owner);
+    h.update(whose);
+    h.finalize().into()
+}
+
+// the bytes a way signs to read a record from `from` on
+pub fn page_bytes(owner: &Key, record: &Key, from: u64, account: &Key, by: &Key, at: u64) -> Vec<u8> {
+    let mut b = Vec::with_capacity(PAGE_DOMAIN.len() + 32 * 4 + 16);
+    b.extend_from_slice(PAGE_DOMAIN);
+    b.extend_from_slice(owner);
+    b.extend_from_slice(record);
+    b.extend_from_slice(&from.to_be_bytes());
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(&at.to_be_bytes());
+    b
 }
 
 // one signed change, as sent
@@ -131,7 +166,7 @@ fn seen_of_change(c: &Change) -> Result<Seen, Failure> {
 // log times around that position, so no rule ever runs on a Worker's clock.
 fn place_ok(names: &[Record], c: &Change, names_at: u64) -> Result<(), Failure> {
     let seen = seen_of_change(c)?;
-    if seen.names > names_at || names_at > names.len() as u64 {
+    if seen.names > names_at || names_at > names.len() as u64 || names_at - seen.names > NAMES_BEHIND {
         return Err(Failure::Access("Names".into()));
     }
     if head_of(names, seen.names)? != seen.head {
@@ -376,7 +411,79 @@ fn seen_of(a: &Access, names: &log::Names) -> Vec<u64> {
         .collect()
 }
 
-// One record being folded.
+// One record as the Worker keeps it: its folded state and where it stands,
+// never its changes (they stay in storage)
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub id: Key,
+    pub create: Create,
+    pub access: Access,
+    pub head: [u8; 32],
+    pub len: u64,
+    pub last_at: u64,
+    pub last_names_at: u64,
+    // (time, take-back?) of the last day's changes
+    pub recent: Vec<(u64, bool)>,
+    // changes that were not take-backs, in all
+    pub lasting: u64,
+    // did not read back at a cold start: served, never changed
+    pub quarantined: bool,
+}
+
+impl Held {
+    fn new(id: Key, create: Create, access: Access) -> Held {
+        Held { id, create, access, head: [0; 32], len: 0, last_at: 0, last_names_at: 0, recent: Vec::new(), lasting: 0, quarantined: false }
+    }
+
+    // a change taken: the record after it
+    fn took(&mut self, access: Access, s: &Stored, head: [u8; 32]) {
+        let back = matches!(op_from(&s.change.op), Ok(Parsed::Op(op)) if takes_back(&op));
+        self.access = access;
+        self.head = head;
+        self.len += 1;
+        self.last_at = s.change.at;
+        self.last_names_at = s.names_at;
+        if !back && self.len > 1 {
+            self.lasting += 1;
+        }
+        let from = s.change.at.saturating_sub(DAY);
+        self.recent.retain(|(t, _)| *t >= from);
+        self.recent.push((s.change.at, back));
+    }
+
+    fn snapshot(&self) -> String {
+        json!({
+            "id": hex::encode(self.id), "kind": kind_name(self.create.kind), "whose": hex::encode(self.create.whose),
+            "access": crate::snapshot::to_json(&self.access), "head": hex::encode(self.head), "len": self.len,
+            "lastAt": self.last_at, "lastNamesAt": self.last_names_at,
+            "recent": self.recent.iter().map(|(t, b)| json!([t, b])).collect::<Vec<_>>(), "lasting": self.lasting,
+        })
+        .to_string()
+    }
+
+    fn from_snapshot(v: &Value) -> Option<Held> {
+        let kind = match v["kind"].as_str()? {
+            "family" => Kind::Family,
+            "work" => Kind::Work,
+            "personal" => Kind::Personal,
+            _ => return None,
+        };
+        Some(Held {
+            id: hex32(v["id"].as_str()?).ok()?,
+            create: Create { kind, whose: hex32(v["whose"].as_str()?).ok()? },
+            access: crate::snapshot::from_json(&v["access"])?,
+            head: hex32(v["head"].as_str()?).ok()?,
+            len: v["len"].as_u64()?,
+            last_at: v["lastAt"].as_u64()?,
+            last_names_at: v["lastNamesAt"].as_u64()?,
+            recent: v["recent"].as_array()?.iter().map(|p| Some((p[0].as_u64()?, p[1].as_bool()?))).collect::<Option<Vec<_>>>()?,
+            lasting: v["lasting"].as_u64()?,
+            quarantined: false,
+        })
+    }
+}
+
+// What a device holds of a record it checked: its state and every change.
 #[derive(Clone, Debug)]
 pub struct Chain {
     pub id: Key,
@@ -405,7 +512,7 @@ fn check_signature(owner: &Key, c: &Change) -> Result<(Key, Key, Key), Failure> 
 pub fn admit(
     owner: &Key,
     st: &State,
-    chain: Option<&Chain>,
+    chain: Option<&Held>,
     c: &Change,
     at: u64,
 ) -> Result<(Create, Access), Failure> {
@@ -421,6 +528,9 @@ pub fn admit(
         (None, Parsed::Create(cr)) => {
             if c.index != 0 {
                 return Err(Failure::Access("Index".into()));
+            }
+            if hex32(&c.record).ok() != Some(record_id(owner, &cr.whose)) {
+                return Err(Failure::Access("Record".into()));
             }
             match cr.kind {
                 Kind::Personal => {
@@ -441,10 +551,13 @@ pub fn admit(
             Ok((cr, new_access(account, cr.kind, at)))
         }
         (Some(ch), Parsed::Op(op)) => {
-            if c.index as usize != ch.changes.len() {
+            if c.index != ch.len {
                 return Err(Failure::Access("Index".into()));
             }
-            if !takes_back(&op) && day_full(&ch.changes, c.at) {
+            if ch.quarantined {
+                return Err(Failure::Access("Quarantined".into()));
+            }
+            if !takes_back(&op) && (day_full_recent(&ch.recent, c.at) || ch.lasting >= RECORD_CHANGES) {
                 return Err(refused(access::Refused::Full));
             }
             for k in named_people(&ch.access, &op) {
@@ -478,41 +591,30 @@ fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32] {
     chain(prev, s.index, at, &b, s.signature.as_bytes())
 }
 
-// Every record the Worker keeps.
+// Every record the Worker keeps. Its changes live in storage under
+// `~a:<id>:<index>`, after every key a cold start loads; natively (tests, the
+// local service) they are kept here too, in `pages`.
 #[derive(Clone, Debug, Default)]
 pub struct Book {
-    pub chains: BTreeMap<Key, Chain>,
+    pub chains: BTreeMap<Key, Held>,
     // a person's or organisation's record
     pub whose: BTreeMap<Key, Key>,
+    // the latest time of any change: names records are never dated before it
+    pub latest_at: u64,
+    pub pages: BTreeMap<String, String>,
+}
+
+pub fn stored_key(id: &Key, index: u64) -> String {
+    format!("{STORED}{}:{:020}", hex::encode(id), index)
 }
 
 impl Book {
-    fn take(&mut self, id: Key, cr: Create, a: Access, s: Stored, head: [u8; 32]) {
-        match self.chains.get_mut(&id) {
-            Some(ch) => {
-                ch.access = a;
-                ch.head = head;
-                ch.changes.push(s);
-            }
-            None => {
-                self.whose.insert(cr.whose, id);
-                self.chains.insert(
-                    id,
-                    Chain {
-                        id,
-                        create: cr,
-                        access: a,
-                        head,
-                        changes: vec![s],
-                    },
-                );
-            }
-        }
-    }
-
     // A new change from a device: checked whole first, so nothing about which
     // records exist is said to anyone who is not a member speaking.
     pub fn post(&mut self, owner: &Key, st: &State, names: &[Record], body: &[u8], now: u64) -> Result<Reply, Failure> {
+        if body.len() > OP_MAX * 2 + 1024 {
+            return Err(bad());
+        }
         let c: Change = serde_json::from_slice(body).map_err(|_| bad())?;
         let id = hex32(&c.record).map_err(Failure::Malformed)?;
         let names_at = names.len() as u64;
@@ -522,8 +624,8 @@ impl Book {
         if c.at > now || now - c.at > AT_SLACK {
             return Err(Failure::Access("Time".into()));
         }
-        if let Some(last) = ch.and_then(|c| c.changes.last()) {
-            if c.at < last.change.at || names_at < last.names_at {
+        if let Some(h) = ch {
+            if c.at < h.last_at || names_at < h.last_names_at {
                 return Err(Failure::Access("Time".into()));
             }
         }
@@ -539,27 +641,79 @@ impl Book {
             names_at,
             hash: hex::encode(head),
         };
-        let mut w = Writes::default();
-        w.put.insert(
-            format!("a:{}:{:020}", hex::encode(id), s.change.index),
-            serde_json::to_string(&s).map_err(|_| bad())?,
-        );
         let index = s.change.index;
-        self.take(id, cr, a, s, head);
+        let text = serde_json::to_string(&s).map_err(|_| bad())?;
+        let mut held = match self.chains.get(&id) {
+            Some(h) => h.clone(),
+            None => Held::new(id, cr, a.clone()),
+        };
+        held.took(a, &s, head);
+        let mut w = Writes::default();
+        w.put.insert(stored_key(&id, index), text.clone());
+        w.put.insert(format!("{SNAPSHOT}{}", hex::encode(id)), held.snapshot());
+        self.pages.insert(stored_key(&id, index), text);
+        self.latest_at = self.latest_at.max(s.change.at);
+        self.whose.insert(cr.whose, id);
+        self.chains.insert(id, held);
         let mut r = Reply::json(json!({ "index": index, "hash": hex::encode(head) }));
         r.writes = w;
         Ok(r)
     }
 
-    // the whole record, to whoever knows its id
-    pub fn get(&self, id: &str) -> Reply {
-        let Ok(id) = hex32(id) else {
-            return Reply::error(400, "a record is 64 hex digits");
-        };
-        match self.chains.get(&id) {
-            Some(ch) => Reply::json(json!({ "record": hex::encode(id), "changes": ch.changes })),
-            None => Reply::error(404, "no such record"),
+    // A page of a record, to someone who belongs to it now, signed for by
+    // one of their ways. Natively answered here; on Cloudflare the object
+    // reads the page from storage (`Reply::page`).
+    pub fn read(&self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        #[derive(Deserialize)]
+        struct Req {
+            record: String,
+            from: u64,
+            account: String,
+            by: String,
+            at: u64,
+            signature: String,
         }
+        let r: Req = serde_json::from_slice(body).map_err(|_| bad())?;
+        let record = hex32(&r.record).map_err(Failure::Malformed)?;
+        let account = hex32(&r.account).map_err(Failure::Malformed)?;
+        let by = hex32(&r.by).map_err(Failure::Malformed)?;
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
+        let key = VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
+        key.verify_strict(&page_bytes(owner, &record, r.from, &account, &by, r.at), &Signature::from_bytes(&sig))
+            .map_err(|_| Failure::BadSignature)?;
+        if r.at.abs_diff(now) > AT_SLACK {
+            return Err(Failure::SignIn(signin::SignInRefused::Replayed));
+        }
+        if !log::is_member(&st.names, &account)
+            || signin::find(&st.signin, &account).is_none()
+            || !signin::speaker_ok(&st.signin, &st.names, &account, &by)
+        {
+            return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
+        }
+        // the same answer whether the record is not there or not theirs
+        let held = self
+            .chains
+            .get(&record)
+            .filter(|h| belongs(&h.access, &account) || h.create.whose == account)
+            .ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        let to = r.from.saturating_add(PAGE).min(held.len);
+        let mut reply = Reply::json(Value::Null);
+        reply.page = Some(Box::new(crate::service::Page {
+            record: hex::encode(record),
+            start: stored_key(&record, r.from),
+            end: stored_key(&record, to),
+            count: held.len,
+        }));
+        if cfg!(not(target_arch = "wasm32")) {
+            let changes: Vec<Value> = self
+                .pages
+                .range(stored_key(&record, r.from)..stored_key(&record, to))
+                .filter_map(|(_, v)| serde_json::from_str(v).ok())
+                .collect();
+            reply.body = json!({ "record": hex::encode(record), "count": held.len, "changes": changes }).to_string();
+        }
+        Ok(reply)
     }
 
     // the records an account belongs to, signed for by one of its ways
@@ -579,7 +733,7 @@ impl Book {
         let key = VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
         key.verify_strict(&mine_bytes(owner, &account, &by, r.at), &Signature::from_bytes(&sig))
             .map_err(|_| Failure::BadSignature)?;
-        if r.at.abs_diff(now) > 300 {
+        if r.at.abs_diff(now) > AT_SLACK {
             return Err(Failure::SignIn(signin::SignInRefused::Replayed));
         }
         if !log::is_member(&st.names, &account)
@@ -603,45 +757,59 @@ impl Book {
         Ok(Reply::json(json!(list)))
     }
 
-    // the stored records, replayed against the names log as it stood when
-    // each came in; `names` are the log's records
-    pub fn restore(owner: &Key, names: &[Record], stored: Vec<(String, String)>) -> Result<Book, Failure> {
-        let mut by_record: BTreeMap<Key, Vec<Stored>> = BTreeMap::new();
-        for (k, v) in stored {
-            let s: Stored = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?;
-            let id = k.strip_prefix("a:").and_then(|r| r.split(':').next()).ok_or(Failure::Corrupt(u64::MAX))?;
-            by_record.entry(hex32(id).map_err(|_| Failure::Corrupt(u64::MAX))?).or_default().push(s);
-        }
+    // What a cold start reads back: each record's snapshot, never its
+    // changes. A snapshot that does not read is that record's alone: it is
+    // kept out (and said so), every other record and the names log serve on.
+    // Natively the changes come along too (`pages`).
+    pub fn restore(stored: Vec<(String, String)>) -> Book {
         let mut book = Book::default();
-        for (id, mut changes) in by_record {
-            changes.sort_by_key(|s| s.change.index);
-            let ch = check_chain(owner, None, names, &id, &changes)?;
-            book.whose.insert(ch.create.whose, id);
-            book.chains.insert(id, ch);
+        for (k, v) in stored {
+            if k.starts_with(STORED) {
+                book.pages.insert(k, v);
+                continue;
+            }
+            let Some(id) = k.strip_prefix(SNAPSHOT) else { continue };
+            let held = serde_json::from_str::<Value>(&v).ok().and_then(|v| Held::from_snapshot(&v));
+            match held {
+                Some(h) if hex32(id).ok() == Some(h.id) => {
+                    book.latest_at = book.latest_at.max(h.last_at);
+                    book.whose.insert(h.create.whose, h.id);
+                    book.chains.insert(h.id, h);
+                }
+                _ => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    eprintln!("access record {id}: its snapshot does not read; kept out");
+                }
+            }
         }
-        Ok(book)
+        book
     }
 }
 
 // What a device or box runs on a record it fetched: every change checked
 // whole, in order, each against the names log replayed up to where it came in.
 // `names` is the log as `check_log` took it; with `admins` its signatures are
-// checked again (the Worker's own stored log, taken already, passes None).
+// checked again. `now` is the checker's own clock: a change dated after it
+// (beyond AT_SLACK) is refused, whatever the log says.
 pub fn check_chain(
     owner: &Key,
     admins: Option<&[String]>,
     names: &[Record],
     id: &Key,
     changes: &[Stored],
+    now: u64,
 ) -> Result<Chain, Failure> {
     let mut st = State::new(*owner);
     let mut applied = 0u64;
-    let mut chain: Option<Chain> = None;
+    let mut held: Option<Held> = None;
     let mut prev_at = 0;
     for (i, s) in changes.iter().enumerate() {
         let i = i as u64;
         if s.change.index != i || hex32(&s.change.record).ok() != Some(*id) || s.change.at < prev_at {
             return Err(Failure::Corrupt(i));
+        }
+        if s.change.at > now.saturating_add(AT_SLACK) {
+            return Err(Failure::Access("Time".into()));
         }
         place_ok(names, &s.change, s.names_at).map_err(|_| Failure::Corrupt(i))?;
         if s.names_at > names.len() as u64 || s.names_at < applied {
@@ -659,29 +827,17 @@ pub fn check_chain(
             st.apply_at(&p.act, &p.by, applied)?;
             applied += 1;
         }
-        let (cr, a) = admit(owner, &st, chain.as_ref(), &s.change, s.change.at)?;
-        let prev = chain.as_ref().map(|c| c.head).unwrap_or([0; 32]);
+        let (cr, a) = admit(owner, &st, held.as_ref(), &s.change, s.change.at)?;
+        let prev = held.as_ref().map(|c| c.head).unwrap_or([0; 32]);
         let head = stored_hash(&prev, &s.change, s.names_at);
         if hex::encode(head) != s.hash {
             return Err(Failure::Corrupt(i));
         }
         prev_at = s.change.at;
-        match chain.as_mut() {
-            Some(c) => {
-                c.access = a;
-                c.head = head;
-                c.changes.push(s.clone());
-            }
-            None => {
-                chain = Some(Chain {
-                    id: *id,
-                    create: cr,
-                    access: a,
-                    head,
-                    changes: vec![s.clone()],
-                })
-            }
-        }
+        let mut h = held.take().unwrap_or_else(|| Held::new(*id, cr, a.clone()));
+        h.took(a, s, head);
+        held = Some(h);
     }
-    chain.ok_or(Failure::Corrupt(0))
+    let h = held.ok_or(Failure::Corrupt(0))?;
+    Ok(Chain { id: *id, create: h.create, access: h.access, head: h.head, changes: changes.to_vec() })
 }

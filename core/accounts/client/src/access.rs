@@ -7,7 +7,7 @@ use crate::users::{hex32, Speaker, Users};
 use commonty_accounts_core::access::{Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, Chain, Seen, Stored};
+use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, page_bytes, record_id, Chain, Seen, Stored, PAGE};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
 
@@ -23,12 +23,6 @@ fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-fn random_id() -> Result<Key, String> {
-    let mut id = [0u8; 32];
-    getrandom::getrandom(&mut id).map_err(|e| format!("no randomness: {e}"))?;
-    Ok(id)
 }
 
 impl Users {
@@ -62,7 +56,7 @@ impl Users {
         // never after the Worker's time, never before the logs' last records
         let worker = self.info()?["now"].as_u64().unwrap_or(0);
         let last_change = self
-            .access_read(record)
+            .access_read(record, account, by)
             .ok()
             .and_then(|ch| ch.changes.last().map(|s| s.change.at))
             .unwrap_or(0);
@@ -85,7 +79,8 @@ impl Users {
 
     // A new record: an organisation's (its founder only) or the account's own.
     pub fn access_create(&self, account: &Key, by: &dyn Speaker, whose: &Key, kind: Kind) -> Result<Key, String> {
-        let id = random_id()?;
+        // an organisation's or a person's one record: its id is made from whose
+        let id = record_id(&self.owner(), whose);
         let kind = match kind {
             Kind::Family => "family",
             Kind::Work => "work",
@@ -122,13 +117,32 @@ impl Users {
     // A record fetched and checked whole: every change signed by a way of a
     // member, against the names log as it stood then, under the access rules.
     // A record shorter than one seen before is refused.
-    pub fn access_read(&self, record: &Key) -> Result<Chain, String> {
+    // Read a page at a time, each asked for with one of the account's ways:
+    // only people in the record read it.
+    pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String> {
         self.state()?;
-        let v = self.raw("GET", &format!("/v1/access/{}", hex::encode(record)), b"")?;
-        let changes: Vec<Stored> =
-            serde_json::from_value(v["changes"].clone()).map_err(|_| "the users service's record is not a record")?;
+        let mut changes: Vec<Stored> = Vec::new();
+        loop {
+            let from = changes.len() as u64;
+            let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
+            let sig = by.sign(&page_bytes(&self.owner(), record, from, account, &by.public(), at));
+            let body = json!({ "record": hex::encode(record), "from": from, "account": hex::encode(account),
+                "by": hex::encode(by.public()), "at": at, "signature": hex::encode(sig) });
+            let v = self.raw("POST", "/v1/access/read", body.to_string().as_bytes())?;
+            let page: Vec<Stored> =
+                serde_json::from_value(v["changes"].clone()).map_err(|_| "the users service's record is not a record")?;
+            let count = v["count"].as_u64().unwrap_or(0);
+            let got = page.len() as u64;
+            if got > PAGE {
+                return Err("the users service sent more than a page".into());
+            }
+            changes.extend(page);
+            if got == 0 || changes.len() as u64 >= count {
+                break;
+            }
+        }
         let names = self.records();
-        let ch = check_chain(&self.owner(), Some(self.admins()), &names, record, &changes)
+        let ch = check_chain(&self.owner(), Some(self.admins()), &names, record, &changes, now())
             .map_err(|f| format!("the access record does not check out: {}", f.message()))?;
         // what was seen before must still be its start: never shorter, never another
         let mut seen = self.access_seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -162,8 +176,8 @@ impl Users {
     }
 
     // the record as the rules fold it, and where the next change goes
-    pub fn access_state(&self, record: &Key) -> Result<(Access, u64), String> {
-        let ch = self.access_read(record)?;
+    pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String> {
+        let ch = self.access_read(record, account, by)?;
         let next = ch.changes.len() as u64;
         Ok((ch.access, next))
     }

@@ -46,10 +46,10 @@ fn an_organisation_from_founding_to_a_contractor() {
     // ravi can not start acme's record; david can
     assert!(u.access_create(&r, &ravi_dev, &acme, Kind::Work).is_err());
     let rec = u.access_create(&d, &david_dev, &acme, Kind::Work).unwrap();
-    let (_, next) = u.access_state(&rec).unwrap();
+    let (_, next) = u.access_state(&rec, &d, &david_dev).unwrap();
     u.access_change(&rec, next, &d, &david_dev, &json!({"do": "grant", "who": {"person": hex::encode(r)}, "rung": "write", "at": {"service": "git"}})).unwrap();
 
-    let (a, _) = u.access_state(&rec).unwrap();
+    let (a, _) = u.access_state(&rec, &d, &david_dev).unwrap();
     assert_eq!(sections(&a, &r), vec![Service::Git]);
     assert!(allows(&a, &r, &Where::Thing(Service::Git, [5; 32]), Rung::Write));
     assert_eq!(keys_for(&a, &r).len(), 1);
@@ -59,9 +59,9 @@ fn an_organisation_from_founding_to_a_contractor() {
     assert_eq!(mine[0].whose, acme);
 
     // taking it back moves Git's keys on
-    let (_, next) = u.access_state(&rec).unwrap();
+    let (_, next) = u.access_state(&rec, &d, &david_dev).unwrap();
     u.access_change(&rec, next, &d, &david_dev, &json!({"do": "ungrant", "who": {"person": hex::encode(r)}, "at": {"service": "git"}})).unwrap();
-    let (a, _) = u.access_state(&rec).unwrap();
+    let (a, _) = u.access_state(&rec, &d, &david_dev).unwrap();
     assert!(keys_for(&a, &r).is_empty());
     assert!(a.keys.iter().find(|k| k.at == Where::Service(Service::Git)).unwrap().epoch > 2);
 }
@@ -77,7 +77,7 @@ struct Fork {
 impl commonty_accounts::transport::Transport for Fork {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
         use std::sync::atomic::Ordering;
-        if method == "GET" && path.starts_with("/v1/access/") && self.lie.load(Ordering::SeqCst) {
+        if path == "/v1/access/read" && self.lie.load(Ordering::SeqCst) {
             return self.b.call(method, path, body);
         }
         self.a.call(method, path, body)
@@ -123,14 +123,14 @@ fn another_history_of_the_same_length_is_refused_even_after_a_restart() {
     // then two histories: a grant at one, another at the other
     ua.access_change(&rec, 1, &d, &dev, &json!({"do": "addTeam", "name": "one"})).unwrap();
     ub.access_change(&rec, 1, &d, &dev, &json!({"do": "addTeam", "name": "two"})).unwrap();
-    assert_eq!(ua.access_read(&rec).unwrap().changes.len(), 2);
+    assert_eq!(ua.access_read(&rec, &d, &dev).unwrap().changes.len(), 2);
     lie.store(true, Ordering::SeqCst);
-    assert!(ua.access_read(&rec).unwrap_err().contains("not the one seen before"));
+    assert!(ua.access_read(&rec, &d, &dev).unwrap_err().contains("not the one seen before"));
     // a restarted device remembers what it saw
     let kept = ua.access_seen();
     let again = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins);
     again.remember_access(&kept);
-    assert!(again.access_read(&rec).unwrap_err().contains("not the one seen before"));
+    assert!(again.access_read(&rec, &d, &dev).unwrap_err().contains("not the one seen before"));
     lie.store(false, Ordering::SeqCst);
-    assert_eq!(again.access_read(&rec).unwrap().changes.len(), 2);
+    assert_eq!(again.access_read(&rec, &d, &dev).unwrap().changes.len(), 2);
 }

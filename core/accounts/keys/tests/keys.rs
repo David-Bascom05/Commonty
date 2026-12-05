@@ -90,12 +90,12 @@ impl World {
     }
 
     fn change(&self, op: Value) {
-        let (_, next) = self.u.access_state(&self.record).unwrap();
+        let (_, next) = self.u.access_state(&self.record, &self.david, &self.david_dev).unwrap();
         self.u.access_change(&self.record, next, &self.david, &self.david_dev, &op).unwrap();
     }
 
     fn epoch(&self, at: &Where) -> u64 {
-        let (a, _) = self.u.access_state(&self.record).unwrap();
+        let (a, _) = self.u.access_state(&self.record, &self.david, &self.david_dev).unwrap();
         a.keys.iter().find(|k| k.at == *at).unwrap().epoch
     }
 
@@ -257,7 +257,7 @@ fn keys_follow_grants() {
     // a member plants keys for epochs to come in its next commit's keys
     // message, then loses the set: nobody takes them, and the new key is
     // the group's own
-    let (a, _) = w.u.access_state(&rec).unwrap();
+    let (a, _) = w.u.access_state(&rec, &w.david, &w.david_dev).unwrap();
     let planted = [9u8; 32];
     for e in a.next_epoch..a.next_epoch + 4 {
         m1.ring.plant(&rec, &GIT, e, planted);

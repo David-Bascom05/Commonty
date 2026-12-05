@@ -564,7 +564,7 @@ struct Live<'a> {
 
 impl Records for Live<'_> {
     fn read(&self, id: &Key) -> Result<Read, String> {
-        let ch = self.users.access_read(id)?;
+        let ch = self.users.access_read(id, &self.account, &Speak(self.me.as_ref()))?;
         Ok(Read { next: ch.changes.len() as u64, whose: ch.create.whose, access: ch.access })
     }
     fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String> {

@@ -203,6 +203,18 @@ pub struct Reply {
     pub writes: Writes,
     // new events, for the object to hand to the mail side if it is bound
     pub events: Vec<Event>,
+    // an access record's page for the object to read from storage (orgs.rs)
+    pub page: Option<Box<Page>>,
+}
+
+// changes `start`..`end` of a record, read from storage and sent as
+// { record, count, changes }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub record: String,
+    pub start: String,
+    pub end: String,
+    pub count: u64,
 }
 
 impl Reply {
@@ -212,7 +224,8 @@ impl Reply {
             body: v.to_string(),
             writes: Writes::default(),
             events: Vec::new(),
-        }
+            page: None,
+}
     }
 
     pub(crate) fn error(status: u16, message: &str) -> Reply {
@@ -221,7 +234,8 @@ impl Reply {
             body: json!({ "error": message }).to_string(),
             writes: Writes::default(),
             events: Vec::new(),
-        }
+            page: None,
+}
     }
 
     fn failure(f: Failure) -> Reply {
@@ -411,7 +425,7 @@ impl Service {
             if s.mls.restore_one(&k, &v)? {
                 continue;
             }
-            if k.starts_with("a:") {
+            if k.starts_with(crate::orgs::STORED) || k.starts_with(crate::orgs::SNAPSHOT) {
                 access.push((k, v));
                 continue;
             }
@@ -484,7 +498,7 @@ impl Service {
             s.records.push(r);
             s.head = head;
         }
-        s.access = crate::orgs::Book::restore(&owner, &s.records, access)?;
+        s.access = crate::orgs::Book::restore(access);
         Ok(s)
     }
 
@@ -530,7 +544,8 @@ impl Service {
                 return Err(Failure::Malformed(Malformed::Key));
             }
         }
-        let at = now.max(self.state.names.now);
+        // never before the latest access change, so every change keeps its place
+        let at = now.max(self.state.names.now).max(self.access.latest_at);
         let mut state = self.state.clone();
         let mut holds = self.holds.clone();
         let mut head = self.head;
@@ -792,7 +807,8 @@ impl Service {
             body: json!({ "entries": made }).to_string(),
             writes: w,
             events,
-        })
+            page: None,
+})
     }
 
     // POST /v1/hold {invite, name, signature}: 30 minutes, never in the log
@@ -818,7 +834,8 @@ impl Service {
             &ed25519_dalek::Signature::from_bytes(&sig),
         )
         .map_err(|_| Failure::BadSignature)?;
-        let at = now.max(self.state.names.now);
+        // never before the latest access change, so every change keeps its place
+        let at = now.max(self.state.names.now).max(self.access.latest_at);
         let holds = hold::place(&self.state.names, &self.holds, &invite, &name, at).map_err(Failure::Hold)?;
         self.holds = holds;
         let until = hold::hold_of(&self.holds, &invite, at).map(|i| self.holds[i].until).unwrap_or(at);
@@ -848,13 +865,13 @@ impl Service {
             return Reply {
                 writes: w,
                 ..Reply::error(409, "already written")
-            };
+};
         }
         if self.mailbox.len() >= MAILBOX_MAX {
             return Reply {
                 writes: w,
                 ..Reply::error(503, "the mailbox is full: try again in a few minutes")
-            };
+};
         }
         let m = Mail {
             at: now,
@@ -865,7 +882,7 @@ impl Service {
         Reply {
             writes: w,
             ..Reply::json(json!({ "ok": true }))
-        }
+}
     }
 
     // POST /v1/email {account, email, by, seq, signature}: an account's
@@ -941,7 +958,7 @@ impl Service {
             writes: w,
             events,
             ..Reply::json(json!({ "ok": true }))
-        })
+})
     }
 
     // the log record of the newest invite of `k`
@@ -1015,7 +1032,8 @@ impl Service {
                 body: m.body.clone(),
                 writes: Writes::default(),
                 events: Vec::new(),
-            },
+                page: None,
+},
             _ => Reply::error(404, "nothing there"),
         }
     }
@@ -1105,7 +1123,7 @@ impl Service {
         Ok(Reply {
             writes: w,
             ..Reply::json(json!({ "response": B64.encode(answer), "cid": hex::encode(cid) }))
-        })
+})
     }
 
     // POST /v1/password/login {name, request}: one guess, counted now
@@ -1143,7 +1161,7 @@ impl Service {
                 "response": B64.encode(answer),
                 "left": guess::FREE_GUESSES.saturating_sub(g.spent),
             }))
-        })
+})
     }
 
     // POST /v1/password/finish {id, finalization}: a right password starts the count again
@@ -1228,16 +1246,12 @@ impl Service {
             "mail-key" if post => got(self.set_mail_key(body)),
             "access" if post => got(self.access.post(&self.owner, &self.state, &self.records, body, now)),
             "access/mine" if post => got(self.access.mine(&self.owner, &self.state, body, now)),
+            "access/read" if post => got(self.access.read(&self.owner, &self.state, body, now)),
             _ => {
                 if let Some(r) = rest.strip_prefix("mls/") {
                     return self.mls.handle(&self.owner, &self.state, &self.access, method, r, query, body, now);
                 }
-                if let Some(id) = rest.strip_prefix("access/") {
-                    if method != "GET" {
-                        return Reply::error(405, "method not allowed");
-                    }
-                    return self.access.get(id);
-                }
+
                 if let Some(account) = rest.strip_prefix("mail-key/") {
                     if method != "GET" {
                         return Reply::error(405, "method not allowed");
