@@ -105,7 +105,15 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
-            device.lock(Why::WindowClosed);
+            // off the main thread: a program's request under way may
+            // hold the state; programs are cut off at once all the same
+            device.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let app = window.app_handle().clone();
+            std::thread::spawn(move || {
+                let d = app.state::<Device>();
+                d.lock(Why::WindowClosed);
+                d.locking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            });
             // with background on, closing hides to the tray, locked
             if cfg!(desktop) && device.settings().background {
                 api.prevent_close();

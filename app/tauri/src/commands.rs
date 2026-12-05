@@ -7,7 +7,7 @@ use commonty_app_core::settings::Settings;
 use tauri::State;
 use zeroize::Zeroizing;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
     crate::frametest::seen_status();
@@ -15,12 +15,12 @@ pub fn status(device: State<'_, Device>) -> Status {
     device.status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_things(device: State<'_, Device>) -> Result<Vec<Thing>, String> {
     device.things()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String) -> Result<View, String> {
     device.view(&name)
 }
@@ -47,7 +47,7 @@ pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
 }
@@ -65,7 +65,7 @@ pub fn manage(device: State<'_, Device>, action: Manage) -> Result<Step, String>
     device.manage(&action)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_setting(
     app: tauri::AppHandle,
     device: State<'_, Device>,

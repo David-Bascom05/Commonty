@@ -41,7 +41,7 @@ impl Drop for Scratch {
 
 fn scratch(local: &Local, what: &str) -> Result<PathBuf, String> {
     let dir = local.dir.join("tmp");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(dir.join(format!("{what}-{}-{n}", std::process::id())))
@@ -93,7 +93,8 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                     // checked against the hash its name carries on the way
                     let bytes = area.get_pack(&p)?;
                     let file = scratch(local, "pack")?;
-                    std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
+                    let mut f = commonty_agent::server::private_file(&file).map_err(|e| e.to_string())?;
+                    std::io::Write::write_all(&mut f, &bytes).map_err(|e| e.to_string())?;
                     out.push((p, file));
                 }
                 Ok(out)

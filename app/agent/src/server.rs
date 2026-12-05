@@ -101,6 +101,30 @@ fn say(s: &mut Stream, a: Answer) -> bool {
     frame::answer(s, &a).is_ok()
 }
 
+/// A folder only this user can open (0700 on Unix): bytes that came in are
+/// plaintext until stored
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// A new file only this user can read (0600 on Unix)
+pub fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+}
+
 // a file for bytes that came in, removed when dropped
 struct Incoming(PathBuf);
 
@@ -114,7 +138,7 @@ impl Server {
     /// Answering at `listener`'s address. `tmp`: a folder of the app's own
     /// for bytes that come in; emptied now
     pub fn start(backend: Arc<dyn Backend>, listener: Listener, tmp: &Path) -> Arc<Server> {
-        let _ = std::fs::create_dir_all(tmp);
+        let _ = private_dir(tmp);
         if let Ok(d) = std::fs::read_dir(tmp) {
             for e in d.flatten() {
                 let _ = std::fs::remove_file(e.path());
@@ -368,7 +392,7 @@ impl Server {
             let input = match req.input() {
                 Some(size) => {
                     let path = self.tmp.join(format!("in-{}-{}-{n}", std::process::id(), self.next.fetch_add(1, Ordering::SeqCst)));
-                    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path);
+                    let file = private_file(&path);
                     let incoming = Incoming(path);
                     let Ok(mut file) = file else {
                         say(s, Answer::Error("the app could not take the bytes in".into()));

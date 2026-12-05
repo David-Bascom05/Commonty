@@ -37,6 +37,8 @@ pub(crate) struct Inner {
     network: Option<String>,
     // files attached to the message being written, as the person picked them
     pub(crate) draft: Vec<commonty_app_core::message::Attached>,
+    // the sitting as last read (0: locked), shared with Device::session
+    seen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct Device {
@@ -61,13 +63,17 @@ pub struct Device {
     // the state): every program is cut off at once, before it is
     pub(crate) locking: std::sync::atomic::AtomicUsize,
     // the sitting as last read, for when the state is held (0: locked)
-    seen_session: std::sync::atomic::AtomicU64,
+    seen_session: Arc<std::sync::atomic::AtomicU64>,
+    // the settings as last written, read without waiting on the state
+    settings_copy: Mutex<Settings>,
 }
 
 impl Inner {
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
-            // the files' keys go with the client, and what was attached
+            // the files' keys go with the client, and what was attached;
+            // and no program is served from the sitting before
+            self.seen.store(0, std::sync::atomic::Ordering::SeqCst);
             self.client = None;
             self.draft.clear();
         }
@@ -111,6 +117,8 @@ impl Device {
         let settings = fs::read(dir.join("settings.json"))
             .map(|b| Settings::parse(&b))
             .unwrap_or_default();
+        let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
+        let settings_copy = settings.clone();
         Device {
             dir: dir.to_path_buf(),
             store,
@@ -122,6 +130,7 @@ impl Device {
                 synced: 0,
                 network: None,
                 draft: Vec::new(),
+                seen: seen.clone(),
             }),
             cfg,
             users: Mutex::new(None),
@@ -132,7 +141,8 @@ impl Device {
             passkey,
             online: Default::default(),
             locking: Default::default(),
-            seen_session: Default::default(),
+            seen_session: seen.clone(),
+            settings_copy: Mutex::new(settings_copy),
         }
     }
 
@@ -153,8 +163,9 @@ impl Device {
         d.join("account").exists() || d.join("key").exists()
     }
 
+    /// Never waits on a program's request under way
     pub fn settings(&self) -> Settings {
-        self.inner().settings.clone()
+        self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn status(&self) -> Status {
@@ -451,11 +462,12 @@ impl Device {
         let why = inner.lock.tick(now());
         inner.locked(why);
         let s = (inner.lock.is_unlocked() && inner.client.is_some()).then(|| inner.lock.epoch());
-        drop(inner);
         if self.locking.load(Ordering::SeqCst) > 0 {
             return None;
         }
+        // stored while the state is held: a lock that comes after resets it
         self.seen_session.store(s.map_or(0, |e| e + 1), Ordering::SeqCst);
+        drop(inner);
         s
     }
 
@@ -467,7 +479,8 @@ impl Device {
         let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
-        inner.settings = next;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
     }
 
@@ -480,6 +493,7 @@ impl Device {
         fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
         inner.lock.set_idle_minutes(next.idle_minutes);
         inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
         Ok(next)
     }
 }
