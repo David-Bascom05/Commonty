@@ -67,7 +67,7 @@ if runTests then
     }
     {
       name = "commonty-git";
-      path = (rust.tested members.commonty-git).test;
+      path = withGit members.commonty-git [ ];
     }
     {
       # stock git through the helper, each device answered by its own test
