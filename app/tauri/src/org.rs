@@ -358,13 +358,28 @@ pub(crate) fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) ->
 /// then sign and send it as the next. When another change took that place
 /// first (the Worker answers "Index"), read again and send it again, a few
 /// times, so nobody's changes can starve another's
-fn apply(r: &dyn Records, me: &Key, id: &Key, op: &Value) -> Result<(), String> {
+/// the Worker's answer when another change took the place first
+fn lost_place(e: &str) -> bool {
+    e.ends_with("(409): refused: Index")
+}
+
+/// The op made from the record as it stands, signed and sent. When another
+/// change took its place it is made again from the record read anew: if it
+/// is no longer the change the person confirmed, nothing is sent and they
+/// look again (and are asked again).
+fn apply(r: &dyn Records, me: &Key, id: &Key, build: &dyn Fn(&Access) -> Result<Value, String>) -> Result<(), String> {
+    let mut confirmed: Option<Value> = None;
     let mut tries = 0;
     loop {
         let rd = r.read(id)?;
-        tried(&rd.access, me, op)?;
-        match r.change(id, rd.next, op) {
-            Err(e) if e.contains("Index") && tries < 4 => tries += 1,
+        let op = build(&rd.access)?;
+        match &confirmed {
+            Some(c) if *c != op => return Err("the organisation changed meanwhile: look again".into()),
+            _ => confirmed = Some(op.clone()),
+        }
+        tried(&rd.access, me, &op)?;
+        match r.change(id, rd.next, &op) {
+            Err(e) if lost_place(&e) && tries < 4 => tries += 1,
             other => return other,
         }
     }
@@ -409,39 +424,39 @@ pub(crate) fn change(
     if action.asks_again() {
         again(&action.pin().cloned())?;
     }
-    let one = |op: Value| apply(r, me, &id, &op);
+    let one = |op: Value| apply(r, me, &id, &move |_: &Access| Ok(op.clone()));
+    let made = |build: &dyn Fn(&Access) -> Result<Value, String>| apply(r, me, &id, build);
     match action {
         Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } => {}
         Org::Add { username, role, rung, at, .. } => {
             let k = person(names, username)?;
-            let a = r.read(&id)?.access;
-            if belongs(&a, &k) {
-                return Err(format!("{username} is in already"));
-            }
-            let op = match (role, rung, at) {
-                (Some(role), _, _) => json!({ "do": "add", "key": hex::encode(k), "role": role }),
-                (None, Some(rung), Some(at)) => {
-                    json!({ "do": "grant", "who": { "person": hex::encode(k) }, "rung": rung, "at": at_json(at) })
+            made(&|a: &Access| {
+                if belongs(a, &k) {
+                    return Err(format!("{username} is in already"));
                 }
-                _ => return Err("a role, or a grant somewhere".into()),
-            };
-            tried(&a, me, &op)?;
-            one(op)?;
+                match (role, rung, at) {
+                    (Some(role), _, _) => Ok(json!({ "do": "add", "key": hex::encode(k), "role": role })),
+                    (None, Some(rung), Some(at)) => Ok(
+                        json!({ "do": "grant", "who": { "person": hex::encode(k) }, "rung": rung, "at": at_json(at) }),
+                    ),
+                    _ => Err("a role, or a grant somewhere".into()),
+                }
+            })?;
         }
         Org::SetRole { person: p, role, .. } => {
             let k = hex_key(p)?;
-            let a = r.read(&id)?.access;
             let new = role_from(role).ok_or("not a role")?;
-            // every add goes through Add, which asks again
-            if !belongs(&a, &k) {
-                return Err("not in this organisation: add them instead".into());
-            }
-            // someone with grants only is given a role; a role holder another
-            let op = match role_of(&a, &k) {
-                Some(_) => json!({ "do": "setRole", "key": p, "role": role_name(new) }),
-                None => json!({ "do": "add", "key": p, "role": role_name(new) }),
-            };
-            one(op)?;
+            made(&|a: &Access| {
+                // every add goes through Add, which asks again
+                if !belongs(a, &k) {
+                    return Err("not in this organisation: add them instead".into());
+                }
+                // someone with grants only is given a role; a role holder another
+                Ok(match role_of(a, &k) {
+                    Some(_) => json!({ "do": "setRole", "key": p, "role": role_name(new) }),
+                    None => json!({ "do": "add", "key": p, "role": role_name(new) }),
+                })
+            })?;
         }
         Org::Grant { who, rung, at, .. } => {
             one(json!({ "do": "grant", "who": who_of(who), "rung": rung, "at": at_json(at) }))?;
@@ -506,8 +521,9 @@ pub(crate) fn change(
             }
         }
         Org::Configure { storage, leaving, .. } => {
-            let a = r.read(&id)?.access;
-            one(json!({ "do": "configure", "storage": storage, "leaving": leaving, "removers": removers_name(a.org.settings.removers) }))?;
+            made(&|a: &Access| {
+                Ok(json!({ "do": "configure", "storage": storage, "leaving": leaving, "removers": removers_name(a.org.settings.removers) }))
+            })?;
         }
     }
     Ok(id)
@@ -924,6 +940,37 @@ mod tests {
         // a few times, not for ever
         let busy = Busy(acme(), std::cell::Cell::new(100));
         assert!(change(&act_json(take_back), &busy, &DAVID, &names, &ok).unwrap_err().contains("Index"));
+    }
+
+    // the first send loses its place to another device's change, made here
+    struct Racing(Mem, std::cell::Cell<Option<Value>>);
+
+    impl Records for Racing {
+        fn read(&self, id: &Key) -> Result<Read, String> {
+            self.0.read(id)
+        }
+        fn change(&self, id: &Key, i: u64, op: &Value) -> Result<(), String> {
+            if let Some(other) = self.1.take() {
+                self.0.change(id, i, &other)?;
+                return Err("the users service refused (409): refused: Index".into());
+            }
+            self.0.change(id, i, op)
+        }
+    }
+
+    #[test]
+    fn a_change_whose_meaning_moved_is_not_sent_again() {
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        // ravi has grants only: a role for him is an add; meanwhile someone
+        // makes him a guest, so the same action now means another change
+        let racing = Racing(acme(), std::cell::Cell::new(Some(json!({ "do": "add", "key": hex::encode(RAVI), "role": "guest" }))));
+        let set = json!({ "do": "setRole", "id": id, "person": hex::encode(RAVI), "role": "member" });
+        assert!(change(&act_json(set), &racing, &DAVID, &names, &ok).unwrap_err().contains("changed meanwhile"));
+        assert_eq!(role_of(&racing.0.read(&ID).unwrap().access, &RAVI), Some(Role::Guest));
+        // an answer that only mentions Index is not taken for a lost place
+        assert!(!lost_place("the users service refused (409): refused: NoIndexHere"));
+        assert!(lost_place("the users service refused (409): refused: Index"));
     }
 
     #[test]
