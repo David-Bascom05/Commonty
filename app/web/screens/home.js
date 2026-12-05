@@ -18,8 +18,8 @@ export const home = {
   render() {
     // in an organisation's space: its services only (docs/design/app.md, Spaces)
     const org = inOrg();
-    const words = org ? "Search" : "Search mail and files";
-    const query = el("input", { type: "search", ariaLabel: org ? words : "Search everything", placeholder: words, autocomplete: "off", autofocus: true,
+    const words = "Search";
+    const query = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off", autofocus: true,
       onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) go("search", { query: query.value.trim() }); } });
     const count = el("span", { className: "count", hidden: true });
     const app = (name, label, tile, to, ...extra) =>

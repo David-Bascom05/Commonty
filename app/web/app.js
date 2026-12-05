@@ -83,12 +83,11 @@ export function go(name, params = {}) {
 export function here() { return current?.name; }
 
 // the header's space switcher: on every screen, once the person is in an
-// organisation (space.js; docs/design/app.md, Spaces). Held off while
-// its look is chosen: the header shows as before, the spaces scope beneath
-const SWITCHER = false;
+// organisation (space.js; docs/design/app.md, Spaces)
 function spaceBar(screen) {
   const list = spaceList();
-  if (!SWITCHER || list.length < 2) return null;
+  // Settings is the person's own, outside spaces
+  if (list.length < 2 || screen.service === "Settings") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
