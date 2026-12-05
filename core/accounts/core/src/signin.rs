@@ -40,6 +40,8 @@ pub const MAX_WAYS: usize = 32;
 // and at most this many ways ever added (listed and removed), so the state
 // stays small; removing is never refused for it
 pub const MAX_KEYS: usize = 256;
+// the same bound on each of an account's two counts of keys added
+pub const MAX_ADDS: u64 = 256;
 // how long the root or an unvouched way waits to remove a vouched way: a
 // week of log time, for a device of the owner's to contest it (David's to
 // tune: longer protects an owner away longer, shorter lets an owner with only
@@ -340,7 +342,7 @@ fn check_add(
     } else {
         s.accounts[a].other_adds
     };
-    if adds >= MAX_KEYS as u64 {
+    if adds >= MAX_ADDS {
         return Err(SignInRefused::TooManyWays);
     }
     Ok(())

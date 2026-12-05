@@ -243,7 +243,7 @@ structure signin.Way where
   kind : Std.U8
 
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 63:0-77:1
+    Source: 'core/accounts/core/src/signin.rs', lines 63:0-82:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
@@ -254,15 +254,17 @@ structure signin.Ways where
   last : Std.U64
   vouched : alloc.vec.Vec (Array Std.U8 32#usize)
   pending : alloc.vec.Vec signin.Pending
+  vouched_adds : Std.U64
+  other_adds : Std.U64
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 80:0-82:1
+    Source: 'core/accounts/core/src/signin.rs', lines 85:0-87:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 85:0-95:1
+    Source: 'core/accounts/core/src/signin.rs', lines 90:0-100:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
@@ -273,7 +275,7 @@ inductive signin.Change where
 | Contest : signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 98:0-108:1
+    Source: 'core/accounts/core/src/signin.rs', lines 103:0-113:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -284,7 +286,7 @@ structure signin.Step where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 111:0-131:1
+    Source: 'core/accounts/core/src/signin.rs', lines 116:0-136:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where

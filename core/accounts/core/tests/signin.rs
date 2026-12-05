@@ -463,6 +463,7 @@ fn the_old_key_never_uses_up_the_owners_room_or_blocks_a_rotation() {
         seq += 1;
     }
     assert_eq!(n as usize, MAX_KEYS + 1);
+    assert_eq!(signin::MAX_ADDS, MAX_KEYS as u64);
     apply(&mut w, &s, &step(key(1), key(61), seq, Change::Add(Way { key: key(62), kind: DEVICE }))).unwrap();
     apply(&mut w, &s, &step(key(1), key(60), 0, Change::Root(key(70), key(61)))).unwrap();
     let i = signin::find(&w, &key(1)).unwrap();
