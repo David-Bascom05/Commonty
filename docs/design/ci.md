@@ -1,0 +1,268 @@
+# CI/CD
+
+Status: designed 2026-12-05 (David, in conversation), nothing built. Open
+questions are listed near the end.
+
+This page covers running members' workflows for their repositories on
+Commonty Git (git.md): builds, tests, releases, packages and deploys, like
+GitHub Actions. It sits on git (git.md, Collaboration, for the events) and
+storage (storage.md, for logs, artifacts and caches).
+
+## Goals
+
+- Anything GitHub Actions can do, a member's repository can do here.
+- A workflow written for GitHub runs here unchanged.
+- No box sees a private repository, a secret or a private log unless the
+  repository's owner controls that box.
+- Unlimited CI on your own hardware.
+
+## Workflows
+
+- GitHub Actions' format: the same YAML, the same `on:`, jobs, steps,
+  matrices, expressions, `uses:` and reusable workflows.
+- Read from `.commonty/workflows/*.yml` by default. A setting in the
+  repository's signed record (the repository's Settings tab) names another
+  folder, such as `.github/workflows`, so a repository moved from GitHub
+  runs as it is.
+- The app's Settings gets a Git section.
+
+## Engine
+
+- Built on wrkflw (Rust, MIT, github.com/bahdotsh/wrkflw): it parses and runs
+  GitHub Actions workflows without GitHub.
+- We take it as far as it goes. Where it hits a wall, the wall is written
+  down here and we move on; fixes go upstream where they can. We do not fork
+  away from it.
+- Not act (Linux only, its forks drifting) and not GitHub's actions/runner
+  (it needs GitHub's own protocol).
+- The job's VM is the security boundary, not wrkflw's sandbox.
+
+Walls hit so far: none (nothing built).
+
+## Where jobs run
+
+- Your own hardware: your boxes, and your computers running the app.
+  Unlimited.
+- Other people's boxes: 1k a month (assumed minutes, see Open), for public
+  repositories only. Any box may run a public job that holds no secret;
+  secrets follow their mode (Secrets).
+- When the allowance on other boxes runs out, jobs run on your own hardware,
+  by themselves; nothing fails for it.
+- A repository setting keeps every run on your own devices. No setting can
+  force runs onto anyone else's.
+- Private repositories, and deploys, run only on hardware the repository's
+  owner controls. No technique keeps private code secret on a stranger's
+  consumer PC: SEV-SNP and TDX are server-only, and cheap DRAM interposers
+  break them (BadRAM, Battering RAM, DDRop).
+- A public repository's release built on other people's boxes counts only
+  when two or more unrelated boxes build identical output.
+- Targets:
+  - Linux: any box.
+  - Windows: a VM on the box's own OEM licence (see Open).
+  - macOS: members' Macs only. Apple's licence lets macOS run only on Apple
+    hardware, and Linux on Apple chips (the XNU route) is ARM only.
+  - Android: an emulator on Linux, and real phones over USB (Runner images).
+
+## Job isolation
+
+- One microVM per job, made for the job and destroyed after.
+- Its disk is throwaway and encrypted with a key made for the job and
+  dropped at its end, so nothing is readable after.
+- The job holds one token, good for that job alone and only while it runs.
+- A job reaches the network outward only: never the box's own services or
+  another job.
+- On a stranger's box this protects the box from the job and jobs from each
+  other. It does not hide the job from the box's owner, which is why only
+  public code without secrets goes there.
+
+## Triggers
+
+Every GitHub Actions trigger. Each comes from a signed record (git.md,
+Collaboration), and the runner gives it GitHub's event shape, so
+`github.event.*` and the `on:` filters (branches, tags, paths, types) work
+unchanged.
+
+```
+push                          a tip record: a branch or tag moved
+create / delete               a tip record: a new ref, or one deleted
+pull_request                  pull records: opened, synchronize (a new revision),
+                              reopened, closed, edited, labeled, unlabeled, assigned,
+                              unassigned, review_requested, ready_for_review,
+                              converted_to_draft, auto_merge_enabled, ...
+pull_request_target           the same, running the base branch's workflow
+pull_request_review           review records: submitted, edited, dismissed
+pull_request_review_comment   line comment records
+issues                        issue records: opened, edited, closed, reopened, labeled,
+                              assigned, milestoned, locked, pinned, transferred, deleted
+issue_comment                 comment records on issues and pull requests
+label / milestone             label and milestone records
+release                       release records: created, published, prereleased,
+                              released, edited, deleted, unpublished
+workflow_dispatch             a run asked for by someone with Write, typed inputs
+repository_dispatch           a run asked for with an event type and a payload
+schedule                      the cron lines of the default branch's workflows
+workflow_run                  another workflow's run requested, running or finished
+workflow_call                 reusable workflows
+check_run / check_suite / status   signed check records
+fork                          a fork made (git.md, Forks)
+watch                         a star
+public                        a repository going public
+branch_protection_rule        a protection rule changed
+deployment / deployment_status   environments' deployments
+registry_package              a package published (Packages)
+member                        someone given or losing access (accounts.md, Access)
+gollum, discussion, discussion_comment, merge_group, page_build
+                              when wikis, discussions, the merge queue and hosting exist
+```
+
+- Pull requests from forks run without secrets (`pull_request`), as on
+  GitHub. `pull_request_target` runs the base branch's workflow and may get
+  secrets, with GitHub's warning.
+
+## Secrets
+
+- Secrets per repository and per environment, as GitHub has. Environments
+  keep GitHub's protection rules (required reviewers, which branches deploy).
+- Short-lived OIDC tokens: a job asks for a token naming the repository,
+  ref, environment and workflow, in GitHub's claim names, so a cloud's trust
+  policy for GitHub carries over, and swaps it at the cloud for a credential
+  that lasts the job. No long-lived deploy keys needed.
+- Three modes, in Git settings:
+  - Broker (the default): a step that uses a secret runs on the owner's
+    hardware, and the secret never leaves it. The rest of the job runs where
+    it was placed.
+  - Owner's hardware: any job that uses a secret runs entirely on the
+    owner's hardware.
+  - No restrictions: secrets go wherever the job runs, strangers' boxes
+    included. Clearly warned, every time it is turned on.
+- Secrets are kept encrypted in storage, opened only on the owner's
+  hardware (or, with no restrictions, by the job they were given to).
+- Masked in logs, as on GitHub.
+
+## Logs
+
+- Public repositories' logs are public, secrets masked. Anyone with Write
+  can delete a run's log.
+- Private repositories' logs are encrypted like the repository.
+- Logs are stored in storage, and shown live while a job runs.
+
+## Artifacts and caches
+
+- Kept in storage: public repositories' in the clear, private ones
+  encrypted. They count against the repository owner's storage.
+- No expiry and no size caps are imposed. Expiry and cleanup are settings a
+  member may turn on, nothing more.
+- One protection: a pull request's cache can never overwrite the default
+  branch's cache, as on GitHub.
+
+## Runner images
+
+- First class: members edit them and make their own, both per-job containers
+  and whole machine images, published as packages (Packages). A private
+  image runs only on its owner's hardware.
+- Built from GitHub's runner-images recipes (MIT), so `ubuntu-latest`,
+  `windows-latest` and `macos-latest` jobs find the same tools.
+- A NixOS image beside them.
+- The Commonty repository gets its own Commonty image.
+- Android: an emulator image (Linux, the Android SDK, KVM), and real phones
+  plugged into a member's machine as runner devices, for that member's own
+  jobs only, for now.
+
+## Actions
+
+- `uses: owner/repo@ref` looks for a Commonty repository first. Anyone
+  publishes an action as a repository; a private one is used only by those
+  who can read it, and runs only where its repository's jobs may.
+- Our own core actions (`commonty/checkout` and the rest) are on Commonty.
+- GitHub's actions are the fallback: on first use one is copied into
+  Commonty and pinned to the exact commit, and later updates are shown,
+  never taken silently.
+- `uses: github.com/owner/repo@ref` names GitHub explicitly.
+
+## Checks
+
+- Every job's result is a check record, signed by the machine that ran it,
+  naming the commit. Required checks (git.md, Branch protection) count only
+  from these.
+- Required-check provenance: a per-rule setting, "checks must run on a
+  machine the pull request's author doesn't own". Off by default: many
+  setups have only the author's own machines.
+
+## Releases
+
+- Commonty Releases, now: a signed tag, notes and files, like GitHub's.
+- Files are kept in storage as large files are (git.md, Large files): in the
+  clear on every box for a public repository, encrypted for a private one.
+- A public release built on other people's boxes counts only when two or
+  more unrelated boxes built identical files.
+
+## Packages
+
+- A registry for npm, PyPI, containers and crates, mostly for private
+  packages.
+- Public packages are served by boxes to anyone; private ones are encrypted
+  and read by those with Read on them (accounts.md, Access).
+- Runner images are packages.
+
+## Deploys
+
+- Anywhere outside Commonty: with the repository's or environment's
+  secrets, or OIDC tokens (Secrets).
+- Deploys run only on the owner's hardware (Where jobs run).
+
+## Later
+
+- Web hosting, as its own service: closer to Vercel than to static Pages
+  (dynamic sites, previews per pull request).
+- Guests: accounts made without an invite, who open issues and pull
+  requests (git.md, Collaboration).
+
+## Placement
+
+- Services declare what they need again: a fresh "needs" file per service
+  (CPU, memory, disk, devices such as KVM or a phone), not copied from the
+  old system. CI is the first service that needs placement.
+- Picked for the build, for David to review: each event gets an id from
+  what triggered it and the workflow file, and a machine takes a job with a
+  lease, as storage's repair does, so one event runs once.
+
+## Open
+
+- Pull requests from other members on public repositories: do they run CI
+  before an owner approves? Recommended: as GitHub, the first run from
+  someone new waits for approval, and never sees secrets.
+- The exact unit of the 1k allowance (assumed minutes a month).
+- Windows runner licensing: the Windows 11 OEM terms allow one instance on
+  the licensed device, physical or virtual, but Microsoft's virtual-desktop
+  guidance says OEM licences "typically" lack virtualization rights. To be
+  checked before Windows jobs ship.
+- Which machines count as an organisation's own hardware.
+- How a private job on the owner's box reads the repository while none of
+  the owner's devices is online (a schedule at night).
+- Where the OIDC issuer lives and who holds its signing key.
+- Caches written on other people's boxes: whether jobs on the owner's
+  hardware, with secrets, use them.
+
+## What is proved
+
+Modelled in Lean, like storage's and git's rules:
+
+1. No private repository, secret, private log, artifact or cache reaches a
+   machine its owner does not control, in any mode but "no restrictions".
+2. In broker mode a secret never leaves the owner's hardware.
+3. Placement: a repository set to its own devices never runs elsewhere; no
+   account uses more than its allowance on other boxes; past it, jobs run on
+   its own hardware.
+4. A job's token opens nothing but its own job, and nothing after it ends.
+5. `pull_request` from a fork never gets a secret.
+6. One event runs once, whatever machines come and go.
+7. A pull request's cache never replaces the default branch's.
+8. A public release from other people's boxes counts only with two or more
+   unrelated boxes agreeing byte for byte.
+9. A required check counts only from a signed check record on that commit,
+   from a machine the rule allows.
+10. A pinned action's commit never changes without a visible record.
+
+## Built and not yet
+
+Nothing built.

@@ -194,3 +194,6 @@ member opening it).
 
 - The graphical installer. The rest is listed in
   [../design/os.md](../design/os.md), Built and not yet.
+- Git collaboration (issues, pull requests, branch protection), designed in
+  [../design/git.md](../design/git.md), Collaboration; and CI/CD, designed
+  in [../design/ci.md](../design/ci.md).

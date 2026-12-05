@@ -36,8 +36,9 @@ owner's device.
 ## Public and private
 
 - A public repository is published unencrypted, on purpose. Boxes show it to
-  anyone and let anyone clone it. Pushing needs the owner's key.
-- A private repository is never readable by a box. The app decrypts it.
+  anyone and let anyone clone it. Pushing needs Write on it (Collaboration).
+- A private repository is never readable by a box, but for CI its owner
+  runs on a box of their own (ci.md). The app decrypts it.
 - Private repositories open only in the Commonty app (app.md), on Linux,
   Windows, Mac and Android. iPhone has public repositories in Safari and no
   private access for now.
@@ -95,7 +96,7 @@ Decided 2026-12-05 (David approved the direction).
   a different one each pass, so no owner holds up another's; a check that runs out is
   taken up the next pass, and a set that did not check out is left alone
   for 10 minutes, for that repository only. Uploads there are refused
-  (403): pushing needs the owner's key.
+  (403): pushing needs a writer's key.
 - A push whose new commits hold a pointer to an object the repository does
   not have is refused, naming the file (git-lfs uploads before git pushes;
   GitHub refuses the same push). For a public repository "has" means a box
@@ -143,13 +144,169 @@ Decided 2026-12-05 (David approved the direction).
   box holds a public copy only while the repository is public or until
   going private reaches it.
 
+## Collaboration
+
+Decided 2026-12-05 (David). Everything GitHub has for working together:
+issues, pull requests, reviews, forks, branch protection, notifications.
+Nothing of it is built. CI is its own page (ci.md).
+
+### Records
+
+- Issues, pull requests, comments, reviews, labels and milestones are
+  signed records beside the tip records, as GitHub keeps them in a database
+  beside git. Each issue or pull request is the fold of its records, with
+  the property the tip fold has: holding more records never moves it
+  backwards, whatever order they came in.
+- A pull request's commits are also in git, as `refs/pull/<n>/head`, so
+  `actions/checkout` and `git fetch origin pull/<n>/head` work. A box serves
+  them for a public repository; the remote helper lists them for a private
+  one.
+- They are storage, nothing more: no sync of their own. Storage spreads,
+  repairs and checks them like any data, so a box that lies can only
+  withhold, and the authors' and readers' devices fill what a box missed.
+  Public repositories' records are in the clear on the boxes; private
+  repositories' are encrypted under the repository's keys.
+- Modelled in Lean, as the tip fold is: the fold converges, a box that lies
+  can only withhold, no number is given twice, and branch protection holds
+  for every reader.
+
+### Size
+
+People write comments without thinking about their cost, so they must cost
+almost nothing:
+
+- Compact binary records, never JSON.
+- Compressed, with a dictionary shared by all records, so a short comment
+  shrinks too.
+- No overhead per record: short ids, and records batched, one signature a
+  batch, into storage's bundles, never a file each.
+- Target (picked, for David to review): a typical comment costs its
+  compressed text and under 100 bytes more.
+
+### Numbers
+
+- Creating an issue or pull request needs to be online, as on GitHub. It
+  gets its number at once (#42) from a counter Worker: no temporary ids, no
+  offline drafts.
+- The counter knows a repository only by an opaque id and sees no content.
+  It signs each number, and every reader checks that no number is given
+  twice; a counter that lies can refuse or delay, never give one twice.
+- Comments and other changes are written like any storage write.
+
+### Who may post
+
+- On a public repository, any member can open issues and pull requests and
+  comment, by default. The owner narrows it per repository: collaborators
+  only, members they follow, or closed. The owner blocks people, and hides
+  or deletes anything.
+- A box takes another member's record into a public repository only after
+  checking its signature, that the author is a member, the repository's
+  rules and the author's rate.
+- Guests (accounts someone makes for themselves, to open issues and pull
+  requests only) come later. The design keeps room for them: the account
+  kind (accounts.md, Access) and a per-repository "allow guests" setting.
+  Their records will count against the repository owner's storage.
+
+### Who pays
+
+- A record counts against its author's storage, wherever it is.
+- The repository's owner can delete anything on their repository.
+
+### Access
+
+- The access ladder is accounts.md's (Access): Read, Comment, Write,
+  Manage, Owner. In Git:
+  - Read: clone and browse a private repository.
+  - Comment: issues, comments, labels, assigning, closing.
+  - Write: push, and merge pull requests, as branch protection allows.
+  - Manage: settings, branch protection, who has access.
+  - Owner: delete and hand over.
+- Collaborators are grants: sharing a personal repository is one grant on
+  one thing; an organisation's repositories follow its roles, teams and
+  grants (accounts.md, Organisations). A repository can move into an
+  organisation.
+- A tip record counts when its signer's account has Write in the newest
+  access record, not only the owner's devices.
+- Storage is the owner's or shared, and a leaver's things go or stay, as
+  the organisation is set.
+- Removing someone: new keys, older data re-encrypted (accounts.md, Keys
+  follow grants), and their forks on Commonty removed, as on GitHub. Only
+  copies on their own devices remain.
+- Git adds per-folder write rules on top: "only these people write under
+  `firmware/`". They only narrow what a rung allows. There is no per-folder
+  read: one repository, one set of keys.
+- No special kind of account for coding agents. An agent on your computer
+  is a program going through the app's Developer settings, approved per
+  program. A bot elsewhere is another device with a narrow grant.
+
+### Pull requests
+
+- From a branch, or from a fork. Each push to it is a new revision; reviews
+  and line comments name the revision, so they survive force-pushes as
+  outdated, as on GitHub.
+- Reviews approve, request changes or comment; line comments and
+  suggestions.
+- Merging (merge, squash or rebase) happens on a device, never on a box,
+  and is pushed like any push.
+- Approvals stick to the change, not the commit: a rebase that changes
+  nothing keeps them.
+- Stacked pull requests from the start: a pull request may be based on
+  another. Those above rebase by themselves when the one below changes,
+  approvals survive rebases that change nothing, and the bottom one merges
+  first.
+
+### Forks
+
+- Like GitHub: a fork is a separate repository under your account, linked
+  to the original, with pull requests between them.
+- It shares the original's stored data, so a fork costs only what you add.
+- A fork of a private repository needs Read on it, stays under the
+  original's keys, and is removed when that access ends.
+
+### Branch protection
+
+- At least every rule GitHub's rulesets have: require a pull request,
+  required approvals, dismiss stale approvals, code owners' review,
+  approval of the last push, conversations resolved, required checks (and
+  up to date with the base), required deployments, signed commits, linear
+  history, the merge queue, no force-push, no deletion, restricted creation
+  and updates, required workflows, file path, extension and size rules, and
+  commit message rules; for branches and tags.
+- Plus rules by folder: "`docs/` needs no approval, `core/` needs one from a
+  code owner".
+- Bypass only where a rule allows it, by role, as GitHub's bypass list: the
+  list is part of the signed rule, so everyone sees who may bypass.
+- Enforced twice:
+  - Boxes check a push against the rules before taking it, and refuse it
+    with GitHub's "protected branch" error.
+  - Every reader (the app, every device, every box) checks again from the
+    signed records, so a modified client only fools itself.
+- Private repositories are encrypted, so boxes can check only what they
+  see there (signatures, who signed); every reader's check holds for both.
+- Required checks, and where they must have run: ci.md, Checks.
+
+### Notifications
+
+- In the app: a bell, and phone and desktop pop-ups.
+- Watching per repository as on GitHub: all activity, participating and
+  mentions, ignore, or custom (releases only, and so on).
+- Email optional for each kind, off by default.
+- Made on the device from the signed records it syncs.
+
+### Storing pushes
+
+The intended approach, an engineering choice for the build (as OpenAI's
+Pando stores git): each signed tip names the packs it came with and those
+it depends on; packs are kept as received and merged into growing groups in
+the background, never repacked.
+
 ## Order
 
 1. Encrypted private repositories; a code browser for the owner; public
    repositories anyone can browse and clone.
 2. Accounts and sign-in (accounts.md), and sharing.
-3. Issues and pull requests.
-4. CI.
+3. Issues and pull requests (Collaboration).
+4. CI (ci.md).
 
 ## Decided
 
