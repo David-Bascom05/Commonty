@@ -189,28 +189,23 @@ static EMPTY: GenKeys = GenKeys {
     index: [0; 32],
 };
 
-// Who signs for an owner: the root in force, and the devices of its account.
-// `owner` names the account (its first root); after a hand-over it signs
-// nothing that counts.
+// Who signs for an owner: the root key, and the devices of its account.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Signers {
     pub owner: Key,
-    pub root: Key,
     pub devices: Vec<Key>,
 }
 
 impl Signers {
-    // an owner with no account yet: its first root alone
     pub fn root(owner: Key) -> Signers {
         Signers {
             owner,
-            root: owner,
             devices: vec![],
         }
     }
 
     pub fn accepts(&self, signer: &Key) -> bool {
-        commonty_storage_core::account::may_sign(&self.root, &self.devices, signer)
+        commonty_storage_core::account::may_sign(&self.owner, &self.devices, signer)
     }
 }
 

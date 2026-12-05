@@ -73,23 +73,6 @@ fn main() {
     c.sync().unwrap();
     c.revoke("phone").unwrap();
     let revoked = store.get(ACCOUNT).unwrap();
-    // the recovery key replaced: a hand-over to a new root; and a second
-    // hand-over the old root makes off the revoked chain, which a holder of
-    // the first must refuse
-    let handed_keys = Keys::from_master([7; 32]);
-    c.hand_over(&keys, &handed_keys, false).unwrap();
-    let handed = store.get(ACCOUNT).unwrap();
-    let thief_keys = Keys::from_master([6; 32]);
-    let mut race = commonty_storage::account::Account::decode(&revoked).unwrap();
-    let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[3; 32]);
-    race.hand_over(
-        keys.signer(),
-        thief_keys.signer(),
-        thief_keys.recovery_public(),
-        &any,
-        &any,
-    )
-    .unwrap();
     // a second owner's account
     let other = Keys::from_master([8; 32]);
     let mut o = Client::create(&dir.path().join("other"), "other", other.clone()).unwrap();
@@ -146,8 +129,6 @@ fn main() {
         "recovery": keys.recovery_key(),
         "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
         "account": { "two": hex(&two), "revoked": hex(&revoked),
-                     "handed": hex(&handed), "race": hex(&race.encode()),
-                     "handed_root_seed": hex(&commonty_storage_net::config::owner_signer(&handed_keys).to_bytes()),
                      "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
                      "other_owner": hex(&other.owner()), "other": hex(&other_account),
                      "other_root_seed": hex(&commonty_storage_net::config::owner_signer(&other).to_bytes()),

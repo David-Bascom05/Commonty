@@ -2,17 +2,15 @@ use crate::codec::{Reader, Writer};
 use crate::crypto;
 use crate::keys::{seal_to, verify, GenKeys, Key, KeySigner, Ring, Signers};
 use crate::Error;
-use commonty_storage_core::account::{chain_ok, may_replace, pinned, root_at, Link as CoreLink};
+use commonty_storage_core::account::{chain_ok, may_replace, Link as CoreLink};
 
 // The owner's account on the boxes (`account`): a chain of signed links, each
 // naming the devices after it and the owner key generation they share
-// (docs/design/storage.md, Keys). Anyone holding only the owner's first root
-// key, which names the account, can check it: the first link is that root's,
-// every later one signed by the root in force or a device of the link before
-// (core::account::chain_ok); a hand-over link moves the root to a new key
-// (Replacing the recovery key). Boxes and the Worker take a device's records
-// and requests only while the newest link lists it, the root's only from the
-// root in force, and take a new chain only when it extends the one they hold.
+// (docs/design/storage.md, Keys). Anyone holding only the owner's root key
+// can check it: the first link is the root's, every later one signed by the
+// root or a device of the link before (core::account::chain_ok). Boxes and
+// the Worker take a device's records and requests only while the newest
+// link lists it, and take a new chain only when it extends the one they hold.
 pub const ACCOUNT: &str = "account";
 // beside it on a box: the newest head it has taken (Account::head), kept even
 // if the chain were lost, so an older chain is never taken after
@@ -37,19 +35,10 @@ pub struct Sealed {
     pub sealed: Vec<u8>,
 }
 
-// A hand-over: the new root, and its own signature of the link (its holder
-// made it)
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HandOver {
-    pub root: Key,
-    pub proof: [u8; 64],
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub gen: u64,
-    // the recovery key's X25519 half: the same in every link but a hand-over,
-    // which names the new key's
+    // the recovery key's X25519 half, the same in every link
     pub recovery: Key,
     pub devices: Vec<Member>,
     // this link's generation, sealed to devices that get it here: all of them
@@ -58,7 +47,6 @@ pub struct Link {
     // the generation before, sealed under this one's, when the generation moves
     pub prev: Vec<u8>,
     pub signer: Key,
-    pub hand_over: Option<HandOver>,
     pub signature: [u8; 64],
 }
 
@@ -87,11 +75,6 @@ fn put_link_body(w: &mut Writer, l: &Link) {
     }
     w.bytes(&l.prev);
     w.raw(&l.signer);
-    // a hand-over's new root, after the signer: a link without one is laid
-    // out as before hand-overs existed
-    if let Some(h) = &l.hand_over {
-        w.raw(&h.root);
-    }
 }
 
 fn prev_aad(owner: &Key, gen: u64) -> Vec<u8> {
@@ -152,50 +135,24 @@ impl Account {
         Ok(Account { owner, links })
     }
 
-    fn core_links(&self) -> Vec<CoreLink> {
-        self.links
+    // every signature good, the chain the owner's by the core's rule, and
+    // the recovery half never changed
+    pub fn valid(&self) -> bool {
+        let core: Vec<CoreLink> = self
+            .links
             .iter()
             .map(|l| CoreLink {
                 signer: l.signer,
                 gen: l.gen,
                 devices: l.devices.iter().map(|d| d.sign).collect(),
                 sealed_prev: !l.prev.is_empty(),
-                hands_over: l.hand_over.is_some(),
-                new_root: l.hand_over.as_ref().map_or([0; 32], |h| h.root),
-                recovery: l.recovery,
-                device_seals: l.devices.iter().map(|d| d.seal).collect(),
-                sealed_to: l.seals.iter().map(|s| s.to).collect(),
             })
-            .collect()
-    }
-
-    // every signature good (a hand-over's by both roots), and the chain the
-    // owner's by the core's rule: who signs, generations, recovery halves,
-    // seals and hand-overs
-    pub fn valid(&self) -> bool {
-        chain_ok(&self.owner, &self.core_links())
+            .collect();
+        chain_ok(&self.owner, &core)
             && self.links.iter().enumerate().all(|(i, l)| {
-                let msg = self.signed(i, l);
-                verify(&l.signer, &msg, &l.signature)
-                    && l.hand_over
-                        .as_ref()
-                        .is_none_or(|h| verify(&h.root, &msg, &h.proof))
+                l.recovery == self.links[0].recovery
+                    && verify(&l.signer, &self.signed(i, l), &l.signature)
             })
-    }
-
-    // the root in force: the last one handed over to, or the first
-    pub fn root(&self) -> Key {
-        self.root_at(self.links.len())
-    }
-
-    // the root in force for link `i`: after the links before it
-    pub fn root_at(&self, i: usize) -> Key {
-        root_at(&self.owner, &self.core_links(), i)
-    }
-
-    // links up to and including the last hand-over
-    pub fn pinned(&self) -> usize {
-        pinned(&self.core_links()) as usize
     }
 
     pub fn last(&self) -> Option<&Link> {
@@ -213,7 +170,6 @@ impl Account {
     pub fn signers(&self) -> Signers {
         Signers {
             owner: self.owner,
-            root: self.root(),
             devices: self.devices().iter().map(|d| d.sign).collect(),
         }
     }
@@ -240,14 +196,13 @@ impl Account {
 
     // Whether a holder of `held` takes this chain instead (core::account::
     // may_replace): it must be the same owner's and valid, and extend `held`
-    // or be a longer branch the root in force signed off it, after the last
-    // hand-over `held` holds.
+    // or be a longer branch the root signed off it.
     pub fn replaces(&self, held: &Account) -> bool {
         let common = self.common(held);
         let by_root = self
             .links
             .get(common)
-            .is_some_and(|l| l.signer == self.root_at(common));
+            .is_some_and(|l| l.signer == self.owner);
         self.owner == held.owner
             && self.valid()
             && may_replace(
@@ -255,7 +210,6 @@ impl Account {
                 self.links.len() as u64,
                 common as u64,
                 by_root,
-                held.pinned() as u64,
             )
     }
 
@@ -336,14 +290,9 @@ impl Account {
             seals,
             prev,
             signer: signer.public(),
-            hand_over: None,
             signature: [0; 64],
         };
         link.signature = signer.sign(&self.signed(self.links.len(), &link));
-        self.push_checked(link)
-    }
-
-    fn push_checked(&mut self, link: Link) -> Result<(), Error> {
         self.links.push(link);
         if !self.valid() {
             self.links.pop();
@@ -354,65 +303,10 @@ impl Account {
         Ok(())
     }
 
-    // The hand-over to a new root (docs/design/storage.md, Replacing the
-    // recovery key): signed by the root in force (`old`) and by the new one,
-    // at the next generation, `keys`, sealed to every device and the new
-    // recovery half alone, with the generation before sealed under it.
-    pub fn hand_over(
-        &mut self,
-        old: &dyn KeySigner,
-        new: &dyn KeySigner,
-        new_recovery: Key,
-        keys: &GenKeys,
-        prev: &GenKeys,
-    ) -> Result<(), Error> {
-        let devices = self.devices().to_vec();
-        let gen = self.gen().checked_add(1).ok_or(Error::Refused(
-            "no generation is left after this one".into(),
-        ))?;
-        let mut to: Vec<Key> = devices
-            .iter()
-            .map(|d| d.seal)
-            .chain([new_recovery])
-            .collect();
-        to.sort();
-        to.dedup();
-        let seals = to
-            .iter()
-            .map(|t| {
-                Ok(Sealed {
-                    to: *t,
-                    sealed: seal_to(t, &keys.to_bytes())?,
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        let prev = crypto::seal(&keys.wrap(), &prev_aad(&self.owner, gen), &prev.to_bytes())?;
-        let mut link = Link {
-            gen,
-            recovery: new_recovery,
-            devices,
-            seals,
-            prev,
-            signer: old.public(),
-            hand_over: Some(HandOver {
-                root: new.public(),
-                proof: [0; 64],
-            }),
-            signature: [0; 64],
-        };
-        let msg = self.signed(self.links.len(), &link);
-        link.signature = old.sign(&msg);
-        if let Some(h) = link.hand_over.as_mut() {
-            h.proof = new.sign(&msg);
-        }
-        self.push_checked(link)
-    }
-
     // The same chain with every link from `from` on signed by the root
     // instead: what they say (devices, generations, seals) unchanged, so no key
     // changes; boxes take it over any branch that leaves this chain at or
-    // after `from` once it is longer (core::account::may_replace). `from` is
-    // after the last hand-over, so `root` is the root in force for them all.
+    // after `from` once it is longer (core::account::may_replace).
     pub fn resigned_from(&self, from: usize, root: &dyn KeySigner) -> Account {
         let mut out = Account {
             owner: self.owner,
@@ -480,9 +374,6 @@ impl Account {
 fn link_bytes(l: &Link) -> Vec<u8> {
     let mut w = Writer::default();
     put_link_body(&mut w, l);
-    if let Some(h) = &l.hand_over {
-        w.raw(&h.proof);
-    }
     w.raw(&l.signature);
     w.buf
 }
@@ -511,20 +402,6 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
     }
     let prev = r.bytes()?.to_vec();
     let signer = r.hash()?;
-    // after the signer: the signature alone, or a hand-over's new root, its
-    // proof and the signature
-    let hand_over = match r.left() {
-        64 => None,
-        160 => {
-            let root = r.hash()?;
-            let proof: [u8; 64] = r
-                .raw(64)?
-                .try_into()
-                .map_err(|_| Error::Corrupt("signature"))?;
-            Some(HandOver { root, proof })
-        }
-        _ => return Err(Error::Corrupt("account link")),
-    };
     let signature: [u8; 64] = r
         .raw(64)?
         .try_into()
@@ -539,7 +416,6 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
         seals,
         prev,
         signer,
-        hand_over,
         signature,
     })
 }
