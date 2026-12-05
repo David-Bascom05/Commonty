@@ -13,6 +13,7 @@ fn link(signer: u8, gen: u64, devices: &[u8]) -> Link {
         sealed_prev: false,
         hands_over: false,
         new_root: [0; 32],
+        witness: [0; 32],
         recovery: k(200),
         device_seals: vec![],
         sealed_to: vec![],
@@ -24,6 +25,8 @@ fn hand(signer: u8, gen: u64, devices: &[u8], to: u8, rec: u8) -> Link {
     let mut l = link(signer, gen, devices);
     l.hands_over = true;
     l.new_root = k(to);
+    // device 1, in every chain of these tests, witnesses
+    l.witness = k(1);
     l.sealed_prev = true;
     l.recovery = k(rec);
     l
@@ -108,23 +111,27 @@ proptest! {
     #[test]
     fn replacing_never_goes_back(stored in 0u64..20, new in 0u64..20, common in 0u64..20, root: bool) {
         let common = common.min(stored).min(new);
-        if may_replace(stored, new, common, root, 0) {
+        if may_replace(stored, new, common, root, 0, false, false, false) {
             prop_assert!(new >= stored);
             if common < stored {
                 prop_assert!(root && new > stored);
             }
         }
         // an extension is always taken
-        prop_assert!(may_replace(stored, stored + new, stored, false, 0));
+        prop_assert!(may_replace(stored, stored + new, stored, false, 0, false, false, false));
     }
 
     // a branch that leaves the held chain at or before its last hand-over is
     // never taken, whoever signed it and however long it is
     #[test]
-    fn a_hand_over_is_never_undone(stored in 1u64..20, new in 0u64..40, common in 0u64..20, root: bool, pin in 1u64..20) {
+    fn a_hand_over_is_never_undone(stored in 1u64..20, new in 0u64..40, common in 0u64..20, root: bool, pin in 1u64..20, wn: bool) {
         let pin = pin.min(stored);
         let common = common.min(stored).min(new);
-        if may_replace(stored, new, common, root, pin) {
+        if may_replace(stored, new, common, root, pin, false, true, false) {
+            prop_assert!(common >= pin);
+        }
+        // a witnessed hand-over is never displaced, witness or not
+        if may_replace(stored, new, common, root, pin, wn, true, true) {
             prop_assert!(common >= pin);
         }
     }
@@ -185,6 +192,10 @@ fn a_hand_over_needs_the_root_in_force_a_new_generation_and_a_fresh_key() {
     assert!(!ok(vec![link(0, 0, &[1]), hand(0, 1, &[2], 1, 201)]));
     // a chain cannot start with one
     assert!(!ok(vec![hand(0, 0, &[1], 50, 201)]));
+    // a device of the link before witnesses it
+    let mut unwitnessed = hand(0, 1, &[1], 50, 201);
+    unwitnessed.witness = k(9);
+    assert!(!ok(vec![link(0, 0, &[1]), unwitnessed]));
     // no root, old or new, is ever a device
     assert!(!ok(vec![link(0, 0, &[0])]));
     assert!(!ok(vec![link(0, 0, &[1]), hand(0, 1, &[1, 50], 50, 201)]));
@@ -220,10 +231,35 @@ impl CloneLinks for Vec<Link> {
                 sealed_prev: l.sealed_prev,
                 hands_over: l.hands_over,
                 new_root: l.new_root,
+                witness: l.witness,
                 recovery: l.recovery,
                 device_seals: l.device_seals.clone(),
                 sealed_to: l.sealed_to.clone(),
             })
             .collect()
     }
+}
+
+// Two hand-overs from one old root: the owner's, witnessed by a device of the
+// last link both chains share, replaces a thief's that only a device the thief
+// added witnessed, wherever it arrives first; never the other way round.
+#[test]
+fn the_witnessed_hand_over_wins_the_race() {
+    let base = vec![link(0, 0, &[1])];
+    let mut owner = base.clone_links();
+    owner.push(hand(0, 1, &[1], 50, 201));
+    // the thief: a root link adding its own device 7, then a hand-over it witnesses
+    let mut thief = base.clone_links();
+    thief.push(link(0, 1, &[7]));
+    let mut h = hand(0, 2, &[7], 60, 202);
+    h.witness = k(7);
+    thief.push(h);
+    assert!(chain_ok(&k(0), &owner) && chain_ok(&k(0), &thief));
+    let shared = &base[0].devices;
+    assert!(witnessed_after(&owner, 1, shared) && !witnessed_after(&thief, 1, shared));
+    assert!(hands_over_after(&thief, 1));
+    // a box holding the thief's chain takes the owner's
+    assert!(may_replace(3, 2, 1, true, pinned(&thief) as u64, true, true, false));
+    // a box holding the owner's never takes the thief's
+    assert!(!may_replace(2, 3, 1, true, pinned(&owner) as u64, false, true, true));
 }

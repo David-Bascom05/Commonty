@@ -637,14 +637,17 @@ test('the old root is refused once the hand-over is taken', async () => {
   assert.equal(checked.root, newRoot.pub);
   assert.equal((await accountCheck(race, owner.pub)).root === newRoot.pub, false);
   assert.equal(pinnedOf(handed), handed.links.length);
-  // either hand-over replaces the chain before both, never the other
+  // either replaces the chain before both; the owner's, witnessed by a
+  // device of the last shared link, replaces the thief's and never the reverse
   assert.equal(replacesAccount(handed, revoked) && replacesAccount(race, revoked), true);
-  assert.equal(replacesAccount(race, handed) || replacesAccount(handed, race), false);
-  // a hand-over whose new root did not sign it is not the owner's
-  const forged = unhex(fixture.account.handed);
-  const at = forged.length - 64 - 64 - 1;
-  forged[at] ^= 1;
-  assert.equal(await accountCheck(decodeAccount(forged), owner.pub), null);
+  assert.equal(replacesAccount(race, handed), false);
+  assert.equal(replacesAccount(handed, race), true);
+  // a hand-over its new root, or its witness, did not sign is not the owner's
+  for (const back of [64 + 64 + 1, 64 + 1]) {
+    const forged = unhex(fixture.account.handed);
+    forged[forged.length - back] ^= 1;
+    assert.equal(await accountCheck(decodeAccount(forged), owner.pub), null);
+  }
   assert.equal(await take(fixture.account.revoked), 200);
   assert.equal((await call(oldRoot, 'status'))[0], 200, 'the root before the hand-over');
   assert.equal(await take(fixture.account.handed), 200);
@@ -654,6 +657,14 @@ test('the old root is refused once the hand-over is taken', async () => {
   assert.equal(await take(fixture.account.race), 409, 'the old root\'s second hand-over');
   assert.equal(await take(fixture.account.revoked), 409);
   assert.equal((await call(oldRoot, 'status'))[0], 403);
+  // a service that took the thief's rival first: the owner's replaces it
+  const { env: env2 } = await service();
+  const take2 = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env2)).status;
+  assert.equal(await take2(fixture.account.revoked), 200);
+  assert.equal(await take2(fixture.account.race), 200);
+  assert.equal(await take2(fixture.account.handed), 200, 'the owner wins');
+  assert.equal(await take2(fixture.account.race), 409);
 });
 
 // Another owner the boxes serve uses the relay with its own account; an

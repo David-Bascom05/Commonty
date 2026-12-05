@@ -1224,6 +1224,7 @@ impl Client {
         self.account.hand_over(
             old.signer(),
             new.signer(),
+            self.device.as_ref(),
             new.recovery_public(),
             &keys,
             &cur,

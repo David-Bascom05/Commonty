@@ -82,9 +82,22 @@ fn main() {
     let thief_keys = Keys::from_master([6; 32]);
     let mut race = commonty_storage::account::Account::decode(&revoked).unwrap();
     let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[3; 32]);
+    // the thief has no device of the account: it adds one of its own with
+    // the old root and has it witness its hand-over
+    let thief_dev = FileDeviceKey::from_secret([5; 32]);
+    let tm = commonty_storage::account::Member {
+        id: 5,
+        name: "thief".into(),
+        sign: commonty_storage::keys::KeySigner::public(&thief_dev),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&thief_dev),
+    };
+    let g = race.gen() + 1;
+    race.append(keys.signer(), g, keys.recovery_public(), vec![tm], &any, Some(&any), &[])
+        .unwrap();
     race.hand_over(
         keys.signer(),
         thief_keys.signer(),
+        &thief_dev,
         thief_keys.recovery_public(),
         &any,
         &any,

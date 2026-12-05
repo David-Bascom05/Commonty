@@ -197,7 +197,14 @@ fn the_old_root_signs_nothing_that_counts_and_hands_over_once() {
     let g1 = GenKeys::from_secret(g0.naming, &[1; 32]);
     let mut handed = base.clone();
     handed
-        .hand_over(old.signer(), new.signer(), new.recovery_public(), &g1, &g0)
+        .hand_over(
+            old.signer(),
+            new.signer(),
+            &dev,
+            new.recovery_public(),
+            &g1,
+            &g0,
+        )
         .unwrap();
     assert!(handed.replaces(&base));
     // the old root signs no link after it, of any kind
@@ -228,27 +235,62 @@ fn the_old_root_signs_nothing_that_counts_and_hands_over_once() {
         .hand_over(
             old.signer(),
             other.signer(),
+            &dev,
             other.recovery_public(),
             &g1,
             &g1
         )
         .is_err());
-    // a second hand-over by the old root off the same chain: a branch the box
-    // never takes, however long the thief makes it
+    // a thief with the old key and no device of the account: no hand-over
+    // without a device of the link before to witness it
+    let thief_dev = commonty_storage::keys::FileDeviceKey::from_secret([9; 32]);
+    assert!(base
+        .clone()
+        .hand_over(
+            old.signer(),
+            other.signer(),
+            &thief_dev,
+            other.recovery_public(),
+            &g1,
+            &g0
+        )
+        .is_err());
+    // so it adds a device of its own with the old root, then hands over
+    // witnessed by that: a rival hand-over off the same chain
+    let tm = commonty_storage::account::Member {
+        id: 9,
+        name: "thief".into(),
+        sign: commonty_storage::keys::KeySigner::public(&thief_dev),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&thief_dev),
+    };
     let mut race = base.clone();
+    race.append(
+        old.signer(),
+        1,
+        old.recovery_public(),
+        vec![tm.clone()],
+        &g1,
+        Some(&g0),
+        &[],
+    )
+    .unwrap();
     race.hand_over(
         old.signer(),
         other.signer(),
+        &thief_dev,
         other.recovery_public(),
         &g1,
-        &g0,
+        &g1,
     )
     .unwrap();
+    // wherever it arrived first, the owner's witnessed hand-over replaces it
+    assert!(handed.replaces(&race), "the owner wins a box the thief reached first");
     for _ in 0..5 {
         let d = race.devices().to_vec();
+        let g = race.gen();
         race.append(
             other.signer(),
-            1,
+            g,
             other.recovery_public(),
             d,
             &g1,
@@ -292,12 +334,26 @@ fn the_old_root_signs_nothing_that_counts_and_hands_over_once() {
     // a hand-over to a key that was a root, or that names a device, is refused
     let mut again = handed.clone();
     assert!(again
-        .hand_over(new.signer(), old.signer(), old.recovery_public(), &g1, &g1)
+        .hand_over(
+            new.signer(),
+            old.signer(),
+            &dev,
+            old.recovery_public(),
+            &g1,
+            &g1
+        )
         .is_err());
     let devkey = dev.signing_key();
     assert!(base
         .clone()
-        .hand_over(old.signer(), &devkey, new.recovery_public(), &g1, &g0)
+        .hand_over(
+            old.signer(),
+            &devkey,
+            &dev,
+            new.recovery_public(),
+            &g1,
+            &g0
+        )
         .is_err());
     // the chain round-trips with its hand-over
     assert_eq!(Account::decode(&handed.encode()).unwrap(), handed);
@@ -305,6 +361,12 @@ fn the_old_root_signs_nothing_that_counts_and_hands_over_once() {
     let mut forged = handed.clone();
     if let Some(h) = forged.links[1].hand_over.as_mut() {
         h.proof = [0; 64];
+    }
+    assert!(!forged.valid());
+    // and its witness
+    let mut forged = handed.clone();
+    if let Some(h) = forged.links[1].hand_over.as_mut() {
+        h.witnessed = [0; 64];
     }
     assert!(!forged.valid());
 }
@@ -463,4 +525,66 @@ fn a_crash_at_any_step_of_the_hand_over_leaves_one_key_that_opens_everything() {
         steps > 20,
         "only {steps} write steps: the faults are not wired in"
     );
+}
+
+// The race: a thief with the old key and no device of the account hands over
+// on a box that missed the owner's hand-over (adding a device of its own to
+// witness it). When the owner's devices reach that box, the owner's witnessed
+// hand-over replaces it, with no take-back; the thief's never comes back.
+#[test]
+fn the_owners_hand_over_wins_a_box_a_thief_reached_first() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, old_text) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach(&mut a, &bs);
+    a.put("f", &data(100_000, 4)).unwrap();
+    a.sync().unwrap();
+    drop(a);
+    let old = Keys::from_recovery(&old_text).unwrap();
+    let new = Keys::generate().unwrap();
+    // the third box is away during the owner's hand-over
+    let mut near = Client::open(&dir.path().join("laptop")).unwrap();
+    attach(&mut near, &bs[..2]);
+    near.hand_over(&old, &new, false).unwrap();
+    drop(near);
+    // the thief, on the third box: its own device by the old root, then its hand-over
+    let stale = held(bs[2].as_ref());
+    let thief_root = Keys::generate().unwrap();
+    let thief_dev = commonty_storage::keys::FileDeviceKey::from_secret([31; 32]);
+    let tm = commonty_storage::account::Member {
+        id: 31,
+        name: "thief".into(),
+        sign: commonty_storage::keys::KeySigner::public(&thief_dev),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&thief_dev),
+    };
+    let any = GenKeys::from_secret([0; 32], &[3; 32]);
+    let mut rival = stale.clone();
+    let g = rival.gen() + 1;
+    rival
+        .append(old.signer(), g, old.recovery_public(), vec![tm], &any, Some(&any), &[])
+        .unwrap();
+    rival
+        .hand_over(old.signer(), thief_root.signer(), &thief_dev, thief_root.recovery_public(), &any, &any)
+        .unwrap();
+    assert!(rival.replaces(&stale));
+    bs[2].put(ACCOUNT, &rival.encode()).unwrap();
+    // the owner's laptop reaches it: its chain replaces the thief's at once
+    let mut a = Client::open(&dir.path().join("laptop")).unwrap();
+    attach(&mut a, &bs);
+    a.sync().unwrap();
+    assert!(a.account_pending().is_empty(), "every box holds the owner's hand-over");
+    let now = held(bs[2].as_ref());
+    assert_eq!(now.root(), new.owner());
+    assert!(!now.signers().accepts(&thief_root.owner()));
+    assert!(!now.signers().accepts(&commonty_storage::keys::KeySigner::public(&thief_dev)));
+    // and the thief's chain, however long it grows, never replaces it
+    let mut longer = rival.clone();
+    for _ in 0..5 {
+        let d = longer.devices().to_vec();
+        longer
+            .append(thief_root.signer(), longer.gen(), thief_root.recovery_public(), d, &any, None, &[])
+            .unwrap();
+        assert!(!longer.replaces(&now));
+    }
+    assert_eq!(a.get("f").unwrap(), data(100_000, 4));
 }

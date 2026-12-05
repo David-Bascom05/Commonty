@@ -2,7 +2,9 @@ use crate::codec::{Reader, Writer};
 use crate::crypto;
 use crate::keys::{seal_to, verify, GenKeys, Key, KeySigner, Ring, Signers};
 use crate::Error;
-use commonty_storage_core::account::{chain_ok, may_replace, pinned, root_at, Link as CoreLink};
+use commonty_storage_core::account::{
+    chain_ok, hands_over_after, may_replace, pinned, root_at, witnessed_after, Link as CoreLink,
+};
 
 // The owner's account on the boxes (`account`): a chain of signed links, each
 // naming the devices after it and the owner key generation they share
@@ -37,12 +39,15 @@ pub struct Sealed {
     pub sealed: Vec<u8>,
 }
 
-// A hand-over: the new root, and its own signature of the link (its holder
-// made it)
+// A hand-over: the new root and its own signature of the link (its holder
+// made it), and the device of the link before that witnessed it, with its
+// signature (the owner, not only a holder of the old key, made it)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandOver {
     pub root: Key,
+    pub witness: Key,
     pub proof: [u8; 64],
+    pub witnessed: [u8; 64],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +96,7 @@ fn put_link_body(w: &mut Writer, l: &Link) {
     // out as before hand-overs existed
     if let Some(h) = &l.hand_over {
         w.raw(&h.root);
+        w.raw(&h.witness);
     }
 }
 
@@ -162,6 +168,7 @@ impl Account {
                 sealed_prev: !l.prev.is_empty(),
                 hands_over: l.hand_over.is_some(),
                 new_root: l.hand_over.as_ref().map_or([0; 32], |h| h.root),
+                witness: l.hand_over.as_ref().map_or([0; 32], |h| h.witness),
                 recovery: l.recovery,
                 device_seals: l.devices.iter().map(|d| d.seal).collect(),
                 sealed_to: l.seals.iter().map(|s| s.to).collect(),
@@ -177,9 +184,9 @@ impl Account {
             && self.links.iter().enumerate().all(|(i, l)| {
                 let msg = self.signed(i, l);
                 verify(&l.signer, &msg, &l.signature)
-                    && l.hand_over
-                        .as_ref()
-                        .is_none_or(|h| verify(&h.root, &msg, &h.proof))
+                    && l.hand_over.as_ref().is_none_or(|h| {
+                        verify(&h.root, &msg, &h.proof) && verify(&h.witness, &msg, &h.witnessed)
+                    })
             })
     }
 
@@ -248,6 +255,13 @@ impl Account {
             .links
             .get(common)
             .is_some_and(|l| l.signer == self.root_at(common));
+        // the devices of the last link both share witness a racing hand-over
+        let shared: Vec<Key> = common
+            .checked_sub(1)
+            .and_then(|i| held.links.get(i))
+            .map_or(vec![], |l| l.devices.iter().map(|d| d.sign).collect());
+        let mine = self.core_links();
+        let theirs = held.core_links();
         self.owner == held.owner
             && self.valid()
             && may_replace(
@@ -256,6 +270,9 @@ impl Account {
                 common as u64,
                 by_root,
                 held.pinned() as u64,
+                witnessed_after(&mine, common, &shared),
+                hands_over_after(&theirs, common),
+                witnessed_after(&theirs, common, &shared),
             )
     }
 
@@ -355,13 +372,16 @@ impl Account {
     }
 
     // The hand-over to a new root (docs/design/storage.md, Replacing the
-    // recovery key): signed by the root in force (`old`) and by the new one,
-    // at the next generation, `keys`, sealed to every device and the new
-    // recovery half alone, with the generation before sealed under it.
+    // recovery key): signed by the root in force (`old`), by the new one and
+    // by a device of the account (`witness`), at the next generation, `keys`,
+    // sealed to every device and the new recovery half alone, with the
+    // generation before sealed under it.
+    #[allow(clippy::too_many_arguments)]
     pub fn hand_over(
         &mut self,
         old: &dyn KeySigner,
         new: &dyn KeySigner,
+        witness: &dyn KeySigner,
         new_recovery: Key,
         keys: &GenKeys,
         prev: &GenKeys,
@@ -396,7 +416,9 @@ impl Account {
             signer: old.public(),
             hand_over: Some(HandOver {
                 root: new.public(),
+                witness: witness.public(),
                 proof: [0; 64],
+                witnessed: [0; 64],
             }),
             signature: [0; 64],
         };
@@ -404,6 +426,7 @@ impl Account {
         link.signature = old.sign(&msg);
         if let Some(h) = link.hand_over.as_mut() {
             h.proof = new.sign(&msg);
+            h.witnessed = witness.sign(&msg);
         }
         self.push_checked(link)
     }
@@ -482,6 +505,7 @@ fn link_bytes(l: &Link) -> Vec<u8> {
     put_link_body(&mut w, l);
     if let Some(h) = &l.hand_over {
         w.raw(&h.proof);
+        w.raw(&h.witnessed);
     }
     w.raw(&l.signature);
     w.buf
@@ -511,17 +535,26 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
     }
     let prev = r.bytes()?.to_vec();
     let signer = r.hash()?;
-    // after the signer: the signature alone, or a hand-over's new root, its
-    // proof and the signature
+    // after the signer: the signature alone, or a hand-over's new root and
+    // witness, their signatures and the signature
     let hand_over = match r.left() {
         64 => None,
-        160 => {
+        256 => {
             let root = r.hash()?;
-            let proof: [u8; 64] = r
-                .raw(64)?
-                .try_into()
-                .map_err(|_| Error::Corrupt("signature"))?;
-            Some(HandOver { root, proof })
+            let witness = r.hash()?;
+            let mut sig = || -> Result<[u8; 64], Error> {
+                r.raw(64)?
+                    .try_into()
+                    .map_err(|_| Error::Corrupt("signature"))
+            };
+            let proof = sig()?;
+            let witnessed = sig()?;
+            Some(HandOver {
+                root,
+                witness,
+                proof,
+                witnessed,
+            })
         }
         _ => return Err(Error::Corrupt("account link")),
     };

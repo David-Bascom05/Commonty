@@ -437,18 +437,25 @@ export function decodeAccount(bytes) {
     }
     const prev = l.bytes();
     const signer = l.raw(32);
-    // after the signer: the signature alone, or a hand-over's new root, its
-    // proof and the signature
+    // after the signer: the signature alone, or a hand-over's new root and
+    // witness, their signatures and the signature
     let newRoot = null;
+    let witness = null;
     let proof = null;
+    let witnessed = null;
     const left = raw.length - l.at;
-    if (left === 160) newRoot = hex(l.raw(32));
-    else if (left !== 64) throw new Error('account link');
+    if (left === 256) {
+      newRoot = hex(l.raw(32));
+      witness = hex(l.raw(32));
+    } else if (left !== 64) throw new Error('account link');
     const body = raw.subarray(0, l.at);
-    if (newRoot !== null) proof = l.raw(64);
+    if (newRoot !== null) {
+      proof = l.raw(64);
+      witnessed = l.raw(64);
+    }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, proof, sealsPrev: prev.length > 0 });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0 });
   }
   if (r.at !== bytes.length) throw new Error('account');
   return { owner, links };
@@ -493,9 +500,11 @@ export async function accountCheck(acc, owner) {
       // only a link that moves the generation seals the one before
       if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
       if (l.newRoot !== null) {
-        // by the root in force, a new generation sealing the one before, to
-        // a key never a root nor a device of the link before
-        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || roots.has(l.newRoot) || prev.devices.includes(l.newRoot)) return null;
+        // by the root in force, witnessed by a device of the link before, a
+        // new generation sealing the one before, to a key never a root nor a
+        // device of the link before
+        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || !prev.devices.includes(l.witness)
+          || roots.has(l.newRoot) || prev.devices.includes(l.newRoot)) return null;
       } else if (l.recovery !== prev.recovery) return null;
     }
     if (l.newRoot !== null) roots.add(l.newRoot);
@@ -505,6 +514,7 @@ export async function accountCheck(acc, owner) {
       .raw(before).raw(l.body).done();
     if (!(await verify(l.signer, message, l.signature))) return null;
     if (l.newRoot !== null && !(await verify(unhex(l.newRoot), message, l.proof))) return null;
+    if (l.newRoot !== null && !(await verify(unhex(l.witness), message, l.witnessed))) return null;
     if (l.newRoot !== null) root = l.newRoot;
     prev = l;
   }
@@ -515,16 +525,27 @@ export async function accountDevices(acc, owner) {
   return (await accountCheck(acc, owner))?.devices ?? null;
 }
 
+// whether a link from `from` on hands over witnessed by one of `devices`
+const witnessedAfter = (acc, from, devices) => acc.links.slice(from).some((l) => l.newRoot !== null && devices.includes(l.witness));
+const handsOverAfter = (acc, from) => acc.links.slice(from).some((l) => l.newRoot !== null);
+
 // whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
-// an extension always; another branch only when longer, its first link off
-// `old` is the root's in force there (the owner taking its account back), and
-// it leaves `old` after the last hand-over `old` holds
+// an extension always; a branch whose hand-over a device of the last shared
+// link witnessed over a held branch that hands over without one (two
+// hand-overs racing from one old root: the owner's wins); another branch only
+// when longer, its first link off `old` is the root's in force there (the
+// owner taking its account back), and it leaves `old` after the last
+// hand-over `old` holds
 export function replacesAccount(next, old) {
   if (hex(next.owner) !== hex(old.owner)) return false;
   let common = 0;
   while (common < old.links.length && common < next.links.length
     && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
   if (common >= old.links.length) return next.links.length >= old.links.length;
+  const shared = common > 0 ? old.links[common - 1].devices : [];
+  if (witnessedAfter(next, common, shared) && handsOverAfter(old, common) && !witnessedAfter(old, common, shared)) {
+    return common < next.links.length;
+  }
   const at = next.links[common];
   const byRoot = at !== undefined && hex(at.signer) === rootAt(next, common);
   return byRoot && common >= pinnedOf(old) && common < next.links.length && next.links.length > old.links.length;

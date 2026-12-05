@@ -75,9 +75,11 @@ pub struct Link {
     pub devices: Vec<Hash>,
     // whether it seals the generation before
     pub sealed_prev: bool,
-    // whether it hands the root over, and to which key
+    // whether it hands the root over, to which key, and which device of the
+    // link before witnessed it (co-signed)
     pub hands_over: bool,
     pub new_root: Hash,
+    pub witness: Hash,
     // the recovery half its generation is sealed to, its devices' seal keys,
     // and every key its generation is sealed to
     pub recovery: Hash,
@@ -163,17 +165,43 @@ pub fn pinned(links: &[Link]) -> usize {
     n
 }
 
-// A hand-over at link `i`: by the root in force, moving the generation and
-// sealing the one before, to a key that was never a root nor a device of the
-// link before
+// A hand-over at link `i`: by the root in force, witnessed by a device of the
+// link before, moving the generation and sealing the one before, to a key
+// that was never a root nor a device of the link before
 fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
     let prev = &links[i - 1];
     let next = &links[i];
     by_root
         && next.gen > prev.gen
         && next.sealed_prev
+        && contains_key(&prev.devices, &next.witness)
         && !was_root(first, links, i, &next.new_root)
         && !contains_key(&prev.devices, &next.new_root)
+}
+
+// whether a link from `from` on hands the root over
+pub fn hands_over_after(links: &[Link], from: usize) -> bool {
+    let mut i = from;
+    while i < links.len() {
+        if links[i].hands_over {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// whether a link from `from` on hands the root over witnessed by one of
+// `devices` (the devices of the last link two chains share)
+pub fn witnessed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
+    let mut i = from;
+    while i < links.len() {
+        if links[i].hands_over && contains_key(devices, &links[i].witness) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 // the recovery half stays, but at a hand-over
@@ -259,16 +287,35 @@ pub fn next_rewrite(gens: &[u64], current: u64) -> Option<usize> {
 
 // Whether a box that holds a chain of `stored` links takes a valid chain of
 // `new` links whose first `common` links are the same: an extension (the
-// same chain with links added) always; another branch only when it is longer,
-// its first link off the held one is signed by the root in force there (the
+// same chain with links added) always; another branch when it is longer, its
+// first link off the held one is signed by the root in force there (the
 // owner taking the account back with the recovery key), and it leaves the
 // held chain after the last hand-over the box holds (`pinned` links up to and
-// including it). So a device a held chain has revoked cannot come back by a
-// branch of its own, a hand-over a box took is never undone, and nothing
-// older replaces anything newer, in whatever order chains arrive.
-pub fn may_replace(stored: u64, new: u64, common: u64, fork_by_root: bool, pinned: u64) -> bool {
+// including it). One more case settles two hand-overs racing from one old
+// root: a branch whose hand-over a device of the last shared link witnessed
+// (`new_witnessed`) replaces a held branch that hands over (`held_hands_over`)
+// with no such witness (`held_witnessed` false), whatever their lengths. A
+// holder of the old key alone has no device of the account to witness with,
+// so it never displaces the owner's hand-over, and the owner's displaces its
+// rival wherever the owner's devices reach. So a device a held chain has
+// revoked cannot come back by a branch of its own, and nothing older
+// replaces anything newer, in whatever order chains arrive.
+#[allow(clippy::too_many_arguments)]
+pub fn may_replace(
+    stored: u64,
+    new: u64,
+    common: u64,
+    fork_by_root: bool,
+    pinned: u64,
+    new_witnessed: bool,
+    held_hands_over: bool,
+    held_witnessed: bool,
+) -> bool {
     if common >= stored {
         return new >= stored;
+    }
+    if new_witnessed && held_hands_over && !held_witnessed {
+        return common < new;
     }
     fork_by_root && common >= pinned && common < new && new > stored
 }
