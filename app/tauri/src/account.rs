@@ -363,6 +363,10 @@ impl Device {
     /// saved step to finish it (its sequence number was taken meanwhile, or
     /// the step was lost): both keys typed again, a new step signed and sent
     fn finish_recovery(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
+        if self.with_client(|c| Ok(c.account().root() == old.owner())) == Ok(true) {
+            // stopped before any box took it: start again with these keys
+            return self.hand_over_both(users, account, old, new);
+        }
         if self.with_client(|c| Ok(c.account().root() == new.owner())) != Ok(true) {
             return Err("the boxes do not hold that new recovery key: replace the key again instead".into());
         }

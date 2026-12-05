@@ -358,7 +358,8 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
         let kept_root = commonty_storage::keys::Keys::from_recovery(&kept).unwrap().owner();
         assert_eq!(phone.test_storage_root(), kept_root, "{at}: the boxes");
         assert_eq!(users_root(), kept_root, "{at}: the users service");
-        assert!(!phone.status().account.unwrap().recovery_unfinished, "{at}");
+        // stopped before any box took it: shown unfinished, for Finish to start again
+        assert_eq!(phone.status().account.unwrap().recovery_unfinished, at == "saved", "{at}");
         let lost = w.device(&format!("lost-{at}"));
         assert!(lost.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(refused), pin: pin() }).is_err(), "{at}");
         current = kept;

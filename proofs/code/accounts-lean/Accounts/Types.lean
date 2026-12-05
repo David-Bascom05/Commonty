@@ -229,21 +229,21 @@ inductive org.Refused where
 | NoSuccessor : org.Refused
 
 /-- [commonty_accounts_core::signin::Pending]
-    Source: 'core/accounts/core/src/signin.rs', lines 51:0-54:1
+    Source: 'core/accounts/core/src/signin.rs', lines 53:0-56:1
     Visibility: public -/
 structure signin.Pending where
   key : Array Std.U8 32#usize
   since : Std.U64
 
 /-- [commonty_accounts_core::signin::Way]
-    Source: 'core/accounts/core/src/signin.rs', lines 57:0-60:1
+    Source: 'core/accounts/core/src/signin.rs', lines 59:0-62:1
     Visibility: public -/
 structure signin.Way where
   key : Array Std.U8 32#usize
   kind : Std.U8
 
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 63:0-82:1
+    Source: 'core/accounts/core/src/signin.rs', lines 65:0-84:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
@@ -258,13 +258,13 @@ structure signin.Ways where
   other_adds : Std.U64
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 85:0-87:1
+    Source: 'core/accounts/core/src/signin.rs', lines 87:0-89:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 90:0-100:1
+    Source: 'core/accounts/core/src/signin.rs', lines 92:0-102:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
@@ -275,7 +275,7 @@ inductive signin.Change where
 | Contest : signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 103:0-113:1
+    Source: 'core/accounts/core/src/signin.rs', lines 105:0-115:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -286,7 +286,7 @@ structure signin.Step where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 116:0-136:1
+    Source: 'core/accounts/core/src/signin.rs', lines 118:0-138:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where

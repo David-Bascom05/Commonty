@@ -486,4 +486,6 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     laptop.fail(f"commonty-storage devices recover-account --recovery {nix['recovery']} --yes")
     # and no device the old key set up was ever added
     listed_devices = laptop.succeed("commonty-storage sync && commonty-storage devices")
-    assert "old-key" not in listed_devices and "before-key" not in listed_devices, listed_devices
+    assert "old-key" not in listed_devices, listed_devices
+    before_line = [l for l in listed_devices.splitlines() if "before-key" in l]
+    assert all("(retired)" in l for l in before_line), listed_devices
