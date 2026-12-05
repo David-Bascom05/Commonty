@@ -181,6 +181,7 @@ c-row .title .text { overflow: hidden; text-overflow: ellipsis; white-space: now
 c-row .rename { width: 100%; max-width: 320px; height: 38px; padding: 0 12px; border: 1px solid var(--green); border-radius: var(--r-sm); font: 600 15px var(--sans); color: var(--ink); outline-color: var(--amber); }
 c-row .acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 c-row .ask { font-size: 14px; color: var(--ink-2); }
+c-row .meta { font-size: 14px; }
 c-row .act { height: 36px; padding: 0 14px; border-radius: var(--r-sm); font: 600 14px var(--sans); cursor: pointer; white-space: nowrap; border: 1px solid var(--edge); background: var(--paper); color: var(--ink); }
 c-row .act:hover { background: var(--panel); }
 c-row .act.save { border-color: var(--green); background: var(--green); color: #fff; }

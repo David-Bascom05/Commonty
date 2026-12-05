@@ -154,6 +154,10 @@ pub fn table(st: &commonty_accounts_worker::service::State) -> String {
         if a.admin {
             line.push_str("  admin");
         }
+        if commonty_accounts_core::log::is_removed(&st.names, &a.key) {
+            out.push_str(&format!("{line}  removed\n"));
+            continue;
+        }
         match signin::find(&st.signin, &a.key) {
             Some(i) => {
                 let ways = &st.signin.accounts[i].ways;

@@ -59,13 +59,35 @@ function account() {
     section("Recovery key", rows(el("c-row", { icon: "recovery", title: "Recovery key" }))));
 }
 
-// for admins: invites by email, and the fleet's members
+// for admins: invites by email and those still open, and the fleet's members
 function admin() {
   const members = rows(el("div", { className: "empty", text: "Loading…" }));
   const problem = el("c-notice", { tone: "warn", hidden: true, className: "problem" });
   const email = el("c-field", { id: "invite-email", label: "Invite someone by email", placeholder: "name@example.com", autocomplete: "email" });
   const send = el("c-button", { label: "Send invite", type: "submit" });
   const f = el("form", { className: "invite-form", noValidate: true }, email, send);
+  const open = el("div", { className: "open-invites" });
+  const sent = (secs) => new Date(secs * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+  const drawInvites = async () => {
+    let list;
+    try { list = await invoke("admin", { action: { do: "invites" } }); }
+    catch (e) { open.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    open.replaceChildren(...list.map((i) => {
+      const row = el("c-row", {
+        icon: "invite", title: i.email ?? "Invite",
+        meta: i.sent ? `Sent ${sent(i.sent)}` : undefined,
+        action: "Cancel invite", danger: true, confirm: "The invite will stop working.",
+      });
+      row.onaction = async () => {
+        try {
+          await invoke("admin", { action: { do: "cancelInvite", key: i.key } });
+          toast("Invite cancelled");
+          await drawInvites();
+        } catch (e) { fail(e); }
+      };
+      return row;
+    }));
+  };
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     problem.hidden = true;
@@ -74,9 +96,17 @@ function admin() {
       await invoke("admin", { action: { do: "invite", email: email.value.trim() } });
       toast(`Invite sent to ${email.value.trim()}`);
       email.value = "";
+      await drawInvites();
     } catch (err) { problem.text = String(err); problem.hidden = false; }
     finally { send.disabled = false; }
   });
+  const act = async (what, key, done) => {
+    try {
+      const r = await invoke("admin", { action: { do: what, key } });
+      toast(done(r));
+      await draw();
+    } catch (e) { fail(e); }
+  };
   const draw = async () => {
     let list;
     try { list = await invoke("admin", { action: { do: "members" } }); }
@@ -88,22 +118,24 @@ function admin() {
         badge: m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
         badgeTone: m.owner ? "green" : m.admin ? "blue" : "amber",
       });
-      if (!m.admin && !m.proposed) {
+      // the owner is never made a member or removed; nobody acts on their own row
+      if (m.owner || m.me) return row;
+      if (m.admin) {
+        row.update({ action2: "Make member" });
+        row.onaction2 = () => act("makeMember", m.key, () => `${m.name} is a member`);
+      } else if (!m.proposed) {
         row.update({ action2: "Make admin" });
-        row.onaction2 = async () => {
-          try {
-            const r = await invoke("admin", { action: { do: "makeAdmin", key: m.key } });
-            toast(r.admin ? `${m.name} is an admin` : `${m.name} proposed; the owner approves`);
-            await draw();
-          } catch (e) { fail(e); }
-        };
+        row.onaction2 = () => act("makeAdmin", m.key, (r) => (r.admin ? `${m.name} is an admin` : `${m.name} proposed; the owner approves`));
       }
+      row.update({ action: "Remove", danger: true, confirm: `Remove ${m.name} from the fleet?` });
+      row.onaction = () => act("remove", m.key, () => `${m.name} removed`);
       return row;
     }));
   };
+  drawInvites();
   draw();
   return el("div", { className: "tab" },
-    section("Invites", el("div", { className: "card" }, f, problem)),
+    section("Invites", el("div", { className: "card" }, f, problem, open)),
     section("Members", members));
 }
 

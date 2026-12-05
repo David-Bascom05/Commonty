@@ -20,6 +20,7 @@ class Row extends Kit {
       const t = el("span", { className: "title" }, el("span", { className: "text", text: title }));
       if (this.opt("badge")) t.append(el("c-badge", { text: this.opt("badge"), tone: this.opt("badgeTone", "green") }));
       body.append(t);
+      if (this.opt("meta")) body.append(el("span", { className: "meta", text: this.opt("meta") }));
     }
     const acts = el("span", { className: "acts" });
     const act = (label, cls, fn) => el("button", { type: "button", className: `act ${cls}`, text: label, disabled: this.busy, onclick: fn });
@@ -71,5 +72,5 @@ class Row extends Kit {
     await this.run(async () => { await this.onrename?.(name); this._title = name; });
   }
 }
-prop(Row, "icon", "title", "badge", "badgeTone", "action", "action2", "danger", "confirm", "rename", "askPin", "end");
+prop(Row, "icon", "title", "badge", "badgeTone", "action", "action2", "danger", "confirm", "rename", "askPin", "end", "meta");
 customElements.define("c-row", Row);

@@ -145,11 +145,13 @@ page shows the banner on every screen of the app while one does not answer.
   recovery key is the one secret sent to the window, once, to be written
   down; nothing is typed back.
 - `admin` (admins only, checked against the users log): the members as the
-  log lists them, an invite by email (the users service mails the code),
-  and making an admin (proposed; the owner's proposal is approved at once).
-  Not built: removing a member, making an admin a member again, cancelling
-  an invite, a list of open invites (the log keeps invite keys, not
-  addresses).
+  log lists them (the removed left out), an invite by email (the users
+  service mails the code), the open invites with their addresses (the users
+  service's `/v1/invites`, for admins only) and cancelling one, making an
+  admin (proposed; the owner's proposal is approved at once), making an admin
+  a member again, and removing a member; never the owner, and the page shows
+  no action on the owner's row or one's own. Cancel and Remove confirm in the
+  row. A removed member's devices do not unlock ("removed from the fleet").
 - The users service's address and the fleet's key are fleet.json's
   `usersUrl` and `usersOwner`, built in; a build without `usersOwner` cannot
   sign in. The account this device belongs to is `account.json` in the app's

@@ -109,6 +109,9 @@ impl Service {
         // a security key, passkey or password never runs the inbox), or the
         // recovery key's root.
         let st = self.state();
+        if !commonty_accounts_core::log::is_member(&st.names, &account) {
+            return Err(Failure::SignIn(signin::SignInRefused::Removed));
+        }
         let Some(i) = signin::find(&st.signin, &account) else {
             return Err(Failure::SignIn(signin::SignInRefused::NotRegistered));
         };
@@ -174,7 +177,11 @@ impl Service {
             .map(|a| {
                 let mut names = vec![String::from_utf8_lossy(a.name.bytes()).into_owned()];
                 names.extend(a.old.iter().map(|n| String::from_utf8_lossy(n.bytes()).into_owned()));
+                // a removed account keeps its names here (never freed) but
+                // no device and no mail key: nothing reaches it any more
+                let member = commonty_accounts_core::log::is_member(&st.names, &a.key);
                 let devices: Vec<String> = signin::find(&st.signin, &a.key)
+                    .filter(|_| member)
                     .map(|i| {
                         st.signin.accounts[i]
                             .ways
@@ -187,6 +194,7 @@ impl Service {
                 let mail = self
                     .mail_keys
                     .get(&a.key)
+                    .filter(|_| member)
                     .map(|m| json!({ "gen": m.gen, "key": m.key }))
                     .unwrap_or(Value::Null);
                 json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail })

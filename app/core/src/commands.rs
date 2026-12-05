@@ -318,10 +318,31 @@ pub struct MailMessage {
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Admin {
     Members,
+    /// the open invites and the addresses they went to (the users service
+    /// keeps the addresses, and shows them to admins only)
+    Invites,
     /// an invite signed by this admin; the users service mails its code
     Invite { email: String },
+    /// an open invite taken back: its code stops working
+    CancelInvite { key: String },
     /// proposed by an admin; the fleet's owner's proposal is approved at once
     MakeAdmin { key: String },
+    /// an admin made a member again; never the owner
+    MakeMember { key: String },
+    /// removed from the fleet: its ways stop working, its names stay held;
+    /// never the owner
+    Remove { key: String },
+}
+
+/// An open invite, for admins
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInvite {
+    /// the invite's key, hex: what `CancelInvite` names it by
+    pub key: String,
+    pub email: Option<String>,
+    /// when it was sent, seconds since 1970
+    pub sent: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -385,7 +406,10 @@ mod tests {
         assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
         let i: Admin = serde_json::from_str(r#"{"do":"invite","email":"a@b.c"}"#).unwrap();
         assert_eq!(i, Admin::Invite { email: "a@b.c".into() });
-        assert!(serde_json::from_str::<Admin>(r#"{"do":"remove","key":"ab"}"#).is_err());
+        assert_eq!(serde_json::from_str::<Admin>(r#"{"do":"remove","key":"ab"}"#).unwrap(), Admin::Remove { key: "ab".into() });
+        assert_eq!(serde_json::from_str::<Admin>(r#"{"do":"cancelInvite","key":"ab"}"#).unwrap(), Admin::CancelInvite { key: "ab".into() });
+        assert_eq!(serde_json::from_str::<Admin>(r#"{"do":"makeMember","key":"ab"}"#).unwrap(), Admin::MakeMember { key: "ab".into() });
+        assert!(serde_json::from_str::<Admin>(r#"{"do":"approve","key":"ab"}"#).is_err());
         assert!(serde_json::from_str::<SignIn>(r#"{"way":"confirmRecovery","groups":[]}"#).is_err());
     }
 }

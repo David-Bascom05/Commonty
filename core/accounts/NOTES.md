@@ -32,8 +32,25 @@
 - Reserved words (76, `username.rs`): roles and staff words people trust, the
   RFC 2142 mailboxes, the fleet's service and page names, and words a page could
   show as someone (`null`, `guest`). Each is a well-formed name, tested.
-- Not built: removing an admin, clearing approved proposals (an approved key stays
-  in `proposed`; approving again is `AlreadyAdmin`).
+- Admins cancel open invites (`CancelInvite`), make an admin a member again
+  (`Demote`, which also clears its proposal) and remove members (`Remove`);
+  the owner is never made a member or removed (`IsOwner`); only the owner
+  approves admins (2026-12-04). A removed account stays in `accounts`, so its
+  names stay held and its key is never invited or claims again, and is
+  listed in `removed`. `is_member` (an account, not removed) is the one
+  membership check: a removed account renames, asks, heart-beats and is
+  proposed no more, `speaker_ok` is false for it whoever signs, its sign-in
+  steps are refused (`Removed`), and the Worker drops its ways
+  (`signin::drop_ways`, so the keys stay taken), its mail key and its
+  password file; the names table keeps its names with no device and no mail
+  key, so mail to it stops; password logins and mail routing find members
+  only (`member_named`). Its boxes and stored pieces are untouched: storage
+  does not consult the names log.
+- A cancelled invite's address (`m:`) and its unsent invite email go with
+  it. `POST /v1/invites` (signed by one of an admin's ways, `at` within 5
+  minutes) lists the open invites: the key, the address, the log time sent.
+- Not built: clearing approved proposals (an approved key stays in
+  `proposed` until demoted; approving again is `AlreadyAdmin`).
 
 ## Signing in (core/src/signin.rs, hold.rs, guess.rs; 2026-12-04)
 

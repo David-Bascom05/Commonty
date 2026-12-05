@@ -17,7 +17,7 @@ use commonty_accounts_core::signin::{
 use commonty_accounts_worker::service::{way_name, State};
 use commonty_accounts_worker::wire::way_bytes;
 use commonty_app_core::commands::{
-    AccountView, Admin, Holding, Joining, Manage, Member, SignIn, Step, WayView,
+    AccountView, Admin, Holding, Joining, Manage, Member, OpenInvite, SignIn, Step, WayView,
 };
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
@@ -185,10 +185,12 @@ impl Device {
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         match a {
             Admin::Members => {
+                // the removed keep their names in the log but are no members
                 let members: Vec<Member> = st
                     .names
                     .accounts
                     .iter()
+                    .filter(|m| commonty_accounts_core::log::is_member(&st.names, &m.key))
                     .map(|m| Member {
                         key: hex::encode(m.key),
                         name: String::from_utf8_lossy(m.name.bytes()).into_owned(),
@@ -209,6 +211,28 @@ impl Device {
                 let code = commonty_accounts::codes::invite_code(&secret);
                 let invitee = Speaker::public(&invite_key(&secret));
                 users.invite(&account, &Speak(me.as_ref()), &invitee, Some(email), Some(code.as_str()))?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::Invites => {
+                let open = users.open_invites(&account, &Speak(me.as_ref()), now())?;
+                let list: Vec<OpenInvite> = open
+                    .into_iter()
+                    .map(|i| OpenInvite { key: hex::encode(i.key), email: i.email, sent: i.at })
+                    .collect();
+                Ok(serde_json::json!(list))
+            }
+            Admin::CancelInvite { key } => {
+                users.cancel_invite(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::MakeMember { key } => {
+                users.make_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
+                let _ = self.fresh_state();
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::Remove { key } => {
+                users.remove_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
+                let _ = self.fresh_state();
                 Ok(serde_json::json!({ "ok": true }))
             }
             Admin::MakeAdmin { key } => {
@@ -237,8 +261,11 @@ impl Device {
                 return Ok(());
             }
         };
+        if commonty_accounts_core::log::is_removed(&st.names, &account) {
+            return Err("this account was removed from the fleet".into());
+        }
         if rules::find(&st.signin, &account).is_some()
-            && !rules::speaker_ok(&st.signin, &account, &key.public())
+            && !rules::speaker_ok(&st.signin, &st.names, &account, &key.public())
         {
             return Err("this device was removed from the account".into());
         }
@@ -382,7 +409,7 @@ impl Device {
         let users = self.users()?;
         let st = self.fresh_state()?;
         let account = st
-            .account_named(name)
+            .member_named(name)
             .ok_or("there is no account by that name")?;
         let device = self.device_key(p)?;
         let mailbox = Mailbox(users.clone());
@@ -460,7 +487,7 @@ impl Device {
         let root = Keys::from_recovery(key).map_err(|e| e.to_string())?;
         let users = self.users()?;
         let st = self.fresh_state()?;
-        let account = st.account_named(name).ok_or("there is no account by that name")?;
+        let account = st.member_named(name).ok_or("there is no account by that name")?;
         let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
         if st.signin.accounts[i].root != root.owner() {
             return Err("that recovery key is not this account's".into());
@@ -504,7 +531,7 @@ impl Device {
         let way = Arc::new(FileDeviceKey::from_secret(*secret));
         let users = self.users()?;
         let st = self.fresh_state()?;
-        let account = st.account_named(name).ok_or("there is no account by that name")?;
+        let account = st.member_named(name).ok_or("there is no account by that name")?;
         let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
         if !rules::listed(&st.signin.accounts[i].ways, &way.public()) {
             return Err("that is not one of this account's ways in".into());

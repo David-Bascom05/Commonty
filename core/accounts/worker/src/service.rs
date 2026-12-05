@@ -10,7 +10,7 @@
 
 use crate::password;
 use crate::wire::{
-    chain, email_bytes, hex32, hold_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
+    chain, email_bytes, hex32, hold_bytes, invites_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
     Record, Sig, Signed,
 };
 use base64::engine::general_purpose::STANDARD as B64;
@@ -79,7 +79,12 @@ impl State {
         match act {
             Act::Names(e) => {
                 signin::check_entry(&self.signin, &self.names, e, by).map_err(Failure::SignIn)?;
-                log::apply(&mut self.names, e).map_err(Failure::Refused)
+                log::apply(&mut self.names, e).map_err(Failure::Refused)?;
+                // a removed account's ways go with it, never to speak again
+                if let Action::Remove(k) = e.action {
+                    signin::drop_ways(&mut self.signin, &k);
+                }
+                Ok(())
             }
             Act::SignIn(st) => {
                 signin::apply(&mut self.signin, &self.names, st).map_err(Failure::SignIn)
@@ -104,6 +109,11 @@ impl State {
     // the account holding a name, now or as an earlier name
     pub fn account_named(&self, name: &str) -> Option<Key> {
         holder(&self.names.accounts, name.as_bytes()).map(|i| self.names.accounts[i].key)
+    }
+
+    // the member holding a name: none once removed (logins, mail, lookups)
+    pub fn member_named(&self, name: &str) -> Option<Key> {
+        self.account_named(name).filter(|k| log::is_member(&self.names, k))
     }
 }
 
@@ -673,6 +683,41 @@ impl Service {
         if !events.is_empty() {
             w.put.insert("s:events".into(), self.next_event.to_string());
         }
+        // a cancelled invite takes its address and its unsent email with it
+        for a in &acts {
+            if let Act::Names(e) = a {
+                if let Action::CancelInvite(k) = e.action {
+                    if self.emails.remove(&k).is_some() {
+                        w.delete.push(format!("m:{}", hex::encode(k)));
+                    }
+                    if let Some(index) = self.invite_index(&k) {
+                        let gone: Vec<u64> = self
+                            .outbox
+                            .values()
+                            .filter(|ev| ev.event == "invite-created" && ev.index == index)
+                            .map(|ev| ev.n)
+                            .collect();
+                        for n in gone {
+                            self.outbox.remove(&n);
+                            w.delete.push(event_key(n));
+                        }
+                    }
+                }
+            }
+        }
+        // a removed account's mail key and password go with it
+        for a in &acts {
+            if let Act::Names(e) = a {
+                if let Action::Remove(k) = e.action {
+                    if self.mail_keys.remove(&k).is_some() {
+                        w.delete.push(format!("x:{}", hex::encode(k)));
+                    }
+                    if self.passwords.remove(&k).is_some() {
+                        w.delete.push(format!("p:{}", hex::encode(k)));
+                    }
+                }
+            }
+        }
         // a mail key goes with the way that published it: the next unlock of
         // a device still in publishes it again
         for a in &acts {
@@ -696,9 +741,9 @@ impl Service {
                 }
             }
         }
-        // the mail Worker's names table follows names, ways and mail keys
+        // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
-            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_)),
+            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_)),
             Act::SignIn(_) => true,
         }) {
             self.dir_dirty = true;
@@ -820,7 +865,7 @@ impl Service {
         )
         .map_err(|_| Failure::BadSignature)?;
         if signin::find(&self.state.signin, &account).is_none()
-            || !signin::speaker_ok(&self.state.signin, &account, &by)
+            || !signin::speaker_ok(&self.state.signin, &self.state.names, &account, &by)
         {
             return Err(Failure::SignIn(SignInRefused::NotSpeaker));
         }
@@ -867,6 +912,60 @@ impl Service {
             events,
             ..Reply::json(json!({ "ok": true }))
         })
+    }
+
+    // the log record of the newest invite of `k`
+    fn invite_index(&self, k: &Key) -> Option<u64> {
+        let key = hex::encode(k);
+        self.records
+            .iter()
+            .rev()
+            .find(|r| r.signed.action == "invite" && r.signed.key.as_deref() == Some(key.as_str()))
+            .map(|r| r.index)
+    }
+
+    // POST /v1/invites {account, by, at, signature}: the open invites, with
+    // the addresses they went to, for an admin. Signed by one of the admin's
+    // ways within 5 minutes of now (a read: a replay shows the same list)
+    fn invites(&self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        #[derive(Deserialize)]
+        struct Req {
+            account: String,
+            by: String,
+            at: u64,
+            signature: String,
+        }
+        let r: Req = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let account = hex32(&r.account).map_err(Failure::Malformed)?;
+        let by = hex32(&r.by).map_err(Failure::Malformed)?;
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
+        key.verify_strict(&invites_bytes(&self.owner, &account, &by, r.at), &ed25519_dalek::Signature::from_bytes(&sig))
+            .map_err(|_| Failure::BadSignature)?;
+        if r.at.abs_diff(now) > 300 {
+            return Err(Failure::SignIn(SignInRefused::Replayed));
+        }
+        if signin::find(&self.state.signin, &account).is_none()
+            || !signin::speaker_ok(&self.state.signin, &self.state.names, &account, &by)
+        {
+            return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+        }
+        let names = &self.state.names;
+        if !log::is_admin(names, &account) || log::is_removed(names, &account) {
+            return Err(Failure::Refused(log::Refused::NotAdmin));
+        }
+        // an invite stays listed in the log once used: open ones have no account
+        let open: Vec<Value> = names
+            .invited
+            .iter()
+            .filter(|k| log::account_of(&names.accounts, k).is_none())
+            .map(|k| {
+                let at = self.invite_index(k).and_then(|i| self.records.get(i as usize)).map(|r| r.at);
+                json!({ "key": hex::encode(k), "email": self.emails.get(k), "at": at })
+            })
+            .collect();
+        Ok(Reply::json(json!(open)))
     }
 
     // whoever knows the name may clear it: a joined device clears its request
@@ -954,7 +1053,7 @@ impl Service {
             )
             .map_err(|_| Failure::BadSignature)?;
         if signin::find(&self.state.signin, &account).is_none()
-            || !signin::speaker_ok(&self.state.signin, &account, &by)
+            || !signin::speaker_ok(&self.state.signin, &self.state.names, &account, &by)
         {
             return Err(Failure::SignIn(SignInRefused::NotSpeaker));
         }
@@ -984,7 +1083,7 @@ impl Service {
         let v: Value = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
         let name = v["name"].as_str().unwrap_or_default();
         let req = b64(v["request"].as_str().unwrap_or_default())?;
-        let Some(account) = self.state.account_named(name) else {
+        let Some(account) = self.state.member_named(name) else {
             return Ok(Reply::error(404, "no such account"));
         };
         // the login's credential id is the registered one; an account with
@@ -1091,6 +1190,7 @@ impl Service {
                 with_writes(got(self.password_login(rng, body, now)), made)
             }
             "email" if post => got(self.email(body, now)),
+            "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             _ => {

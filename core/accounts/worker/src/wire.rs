@@ -39,6 +39,9 @@ pub enum Kind {
     Register,
     AddWay,
     RemoveWay,
+    CancelInvite,
+    Demote,
+    RemoveMember,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -53,6 +56,9 @@ pub const KINDS: &[Kind] = &[
     Kind::Register,
     Kind::AddWay,
     Kind::RemoveWay,
+    Kind::CancelInvite,
+    Kind::Demote,
+    Kind::RemoveMember,
 ];
 
 impl Kind {
@@ -73,6 +79,9 @@ impl Kind {
             Kind::Register => "register",
             Kind::AddWay => "add-way",
             Kind::RemoveWay => "remove-way",
+            Kind::CancelInvite => "cancel-invite",
+            Kind::Demote => "demote",
+            Kind::RemoveMember => "remove-member",
         }
     }
 
@@ -89,6 +98,9 @@ impl Kind {
             Kind::Register => 9,
             Kind::AddWay => 10,
             Kind::RemoveWay => 11,
+            Kind::CancelInvite => 12,
+            Kind::Demote => 13,
+            Kind::RemoveMember => 14,
         }
     }
 
@@ -103,6 +115,9 @@ impl Kind {
                 Action::ApproveAdmin(_) => Kind::ApproveAdmin,
                 Action::DeclineRequest(_) => Kind::DeclineRequest,
                 Action::Heartbeat => Kind::Heartbeat,
+                Action::CancelInvite(_) => Kind::CancelInvite,
+                Action::Demote(_) => Kind::Demote,
+                Action::Remove(_) => Kind::RemoveMember,
             },
             Act::SignIn(s) => match s.change {
                 Change::Register(..) => Kind::Register,
@@ -359,6 +374,9 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 Kind::RequestInvite => Action::RequestInvite(k),
                 Kind::ProposeAdmin => Action::ProposeAdmin(k),
                 Kind::ApproveAdmin => Action::ApproveAdmin(k),
+                Kind::CancelInvite => Action::CancelInvite(k),
+                Kind::Demote => Action::Demote(k),
+                Kind::RemoveMember => Action::Remove(k),
                 _ => Action::DeclineRequest(k),
             };
             Act::Names(Entry {
@@ -407,7 +425,10 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
             | Action::RequestInvite(k)
             | Action::ProposeAdmin(k)
             | Action::ApproveAdmin(k)
-            | Action::DeclineRequest(k) => b.extend_from_slice(k),
+            | Action::DeclineRequest(k)
+            | Action::CancelInvite(k)
+            | Action::Demote(k)
+            | Action::Remove(k) => b.extend_from_slice(k),
             Action::Heartbeat => {}
         },
         Act::SignIn(s) => match &s.change {
@@ -461,6 +482,7 @@ pub fn register_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, request: &
 }
 
 pub const EMAIL_DOMAIN: &[u8] = b"commonty-accounts-email/v1\0";
+pub const INVITES_DOMAIN: &[u8] = b"commonty-accounts-invites/v1\0";
 
 // what a way signs to change its account's outside address
 pub fn email_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, email: &str) -> Vec<u8> {
@@ -470,6 +492,16 @@ pub fn email_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, email: &str) 
     b.extend_from_slice(by);
     b.extend_from_slice(&seq.to_be_bytes());
     b.extend_from_slice(email.as_bytes());
+    b
+}
+
+// what an admin's way signs to read the open invites, at a time near now
+pub fn invites_bytes(owner: &Key, account: &Key, by: &Key, at: u64) -> Vec<u8> {
+    let mut b = INVITES_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(&at.to_be_bytes());
     b
 }
 
@@ -513,7 +545,10 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             | Action::RequestInvite(k)
             | Action::ProposeAdmin(k)
             | Action::ApproveAdmin(k)
-            | Action::DeclineRequest(k) => s.key = Some(hex::encode(k)),
+            | Action::DeclineRequest(k)
+            | Action::CancelInvite(k)
+            | Action::Demote(k)
+            | Action::Remove(k) => s.key = Some(hex::encode(k)),
             Action::Heartbeat => {}
         },
         Act::SignIn(st) => match &st.change {
@@ -577,7 +612,10 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             | Action::RequestInvite(k)
             | Action::ProposeAdmin(k)
             | Action::ApproveAdmin(k)
-            | Action::DeclineRequest(k) => vec![*k],
+            | Action::DeclineRequest(k)
+            | Action::CancelInvite(k)
+            | Action::Demote(k)
+            | Action::Remove(k) => vec![*k],
             _ => vec![],
         },
         Act::SignIn(st) => match &st.change {

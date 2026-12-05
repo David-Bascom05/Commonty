@@ -210,6 +210,18 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     assert!(phone.status().account.unwrap().admin);
     // the invite is spent
     assert!(stranger.sign_in(&SignIn::Hold { invite, name: "ann2".into() }).is_err());
+    // the open invites, with their addresses, for admins only; bo's cancelled
+    let open: Vec<serde_json::Value> = serde_json::from_value(laptop.admin(&Admin::Invites).unwrap()).unwrap();
+    assert_eq!(open.len(), 2, "{open:?}");
+    let bo = open.iter().find(|i| i["email"] == "bo@example.org").unwrap()["key"].as_str().unwrap().to_string();
+    assert!(open.iter().all(|i| i["sent"].as_u64().is_some()));
+    laptop.admin(&Admin::CancelInvite { key: bo.clone() }).unwrap();
+    let open: Vec<serde_json::Value> = serde_json::from_value(laptop.admin(&Admin::Invites).unwrap()).unwrap();
+    assert!(open.iter().all(|i| i["key"] != bo.as_str()) && open.len() == 1);
+    {
+        let s = service.lock().unwrap();
+        assert!(!s.outbox().iter().any(|e| e.to == "bo@example.org"), "the cancelled invite's email is not sent");
+    }
     // ann's storage on a box of her own
     phone.test_add_box(&ann_box).unwrap();
     w.boxes = phone.test_boxes();
@@ -278,7 +290,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // refused at the users service and at the boxes
     let st = service.lock().unwrap().state().clone();
     let k = commonty_accounts::users::hex32(&tablet_key).unwrap();
-    assert!(!commonty_accounts_core::signin::speaker_ok(&st.signin, &st.account_named("ann").unwrap(), &k));
+    assert!(!commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &st.account_named("ann").unwrap(), &k));
     tablet.lock(Why::Asked);
     let err = tablet.unlock(Some(PIN)).unwrap_err();
     assert!(err.contains("removed"), "{err}");
@@ -286,4 +298,25 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // what the phone writes next, the tablet's old keys do not open
     phone.save_locked("after.txt", b"new").unwrap();
     assert_eq!(phone.view("after.txt").unwrap().text.as_deref(), Some("new"));
+
+    // the owner is never made a member or removed; ann is, by david
+    let ann_key = members.iter().find(|m| m["name"] == "ann").unwrap()["key"].as_str().unwrap().to_string();
+    let david_key = members.iter().find(|m| m["name"] == "david").unwrap()["key"].as_str().unwrap().to_string();
+    assert!(phone.admin(&Admin::Remove { key: david_key.clone() }).is_err());
+    assert!(phone.admin(&Admin::MakeMember { key: david_key }).is_err());
+    laptop.admin(&Admin::MakeMember { key: ann_key.clone() }).unwrap();
+    phone.fresh_state().unwrap();
+    assert!(!phone.status().account.unwrap().admin);
+    laptop.admin(&Admin::Remove { key: ann_key }).unwrap();
+    let members: Vec<serde_json::Value> = serde_json::from_value(laptop.admin(&Admin::Members).unwrap()).unwrap();
+    assert!(members.iter().all(|m| m["name"] != "ann"));
+    // her devices unlock no more, and no way of hers signs in anywhere
+    phone.lock(Why::Asked);
+    let err = phone.unlock(Some(PIN)).unwrap_err();
+    assert!(err.contains("removed from the fleet"), "{err}");
+    let cafe = w.device("cafe");
+    assert!(cafe
+        .sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new("violet-tractor-unwinds-slowly-42".into()), pin: pin() })
+        .is_err());
+    assert!(cafe.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery), pin: pin() }).is_err());
 }

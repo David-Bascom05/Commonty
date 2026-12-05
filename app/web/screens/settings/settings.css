@@ -9,6 +9,7 @@
 .me-line .names span { font: 14px var(--mono); color: var(--ink-3); }
 .invite-form { display: flex; align-items: flex-end; gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .invite-form c-field { flex: 1; min-width: 200px; }
+.open-invites > c-row { border-top: 1px solid var(--line-soft); }
 .card c-notice.problem { margin: 0 20px 16px; width: auto; }
 .storage { padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
 .storage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }

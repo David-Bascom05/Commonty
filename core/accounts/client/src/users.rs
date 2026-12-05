@@ -57,6 +57,16 @@ fn answer(r: crate::transport::Answer) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|_| "the users service answered something else".into())
 }
 
+// an open invite as the users service shows it to admins
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenInvite {
+    pub key: Key,
+    // the address it went to
+    pub email: Option<String>,
+    // log time it was sent
+    pub at: Option<u64>,
+}
+
 pub fn hex32(s: &str) -> Result<Key, String> {
     let mut k = [0u8; 32];
     hex::decode_to_slice(s.trim(), &mut k).map_err(|_| format!("{s} is not a key"))?;
@@ -386,6 +396,53 @@ impl Users {
         }
         self.submit(entries, json!({}))?;
         Ok(owner)
+    }
+
+    // one names-log action by this admin, alone
+    fn admin_act(&self, account: &Key, by: &dyn Speaker, action: Action) -> Result<(), String> {
+        let st = self.state()?;
+        let act = Self::names_act(*account, Self::next_names_seq(&st, account), action);
+        self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
+    }
+
+    // an admin takes back an open invite: its code stops working
+    pub fn cancel_invite(&self, account: &Key, by: &dyn Speaker, invite: &Key) -> Result<(), String> {
+        self.admin_act(account, by, Action::CancelInvite(*invite))
+    }
+
+    // an admin makes another admin a member again (never the owner)
+    pub fn make_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
+        self.admin_act(account, by, Action::Demote(*target))
+    }
+
+    // an admin removes a member from the fleet (never the owner): its ways
+    // stop working everywhere, its names stay held
+    pub fn remove_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
+        self.admin_act(account, by, Action::Remove(*target))
+    }
+
+    // the open invites, with the address each went to and when, for an admin
+    pub fn open_invites(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<OpenInvite>, String> {
+        let sig = by.sign(&commonty_accounts_worker::wire::invites_bytes(&self.owner, account, &by.public(), now));
+        let v = self.call(
+            "POST",
+            "/v1/invites",
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": now,
+                    "signature": hex::encode(sig) })
+            .to_string()
+            .as_bytes(),
+        )?;
+        v.as_array()
+            .ok_or("the users service's invites are not a list")?
+            .iter()
+            .map(|i| {
+                Ok(OpenInvite {
+                    key: hex32(i["key"].as_str().unwrap_or_default())?,
+                    email: i["email"].as_str().map(String::from),
+                    at: i["at"].as_u64(),
+                })
+            })
+            .collect()
     }
 
     // the account's outside address, changed on its own; the old one is told

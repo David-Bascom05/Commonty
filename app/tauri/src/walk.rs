@@ -337,14 +337,40 @@ fn mail(action: Value) -> Result<Value, String> {
     }
 }
 
+// the fleet as the made-up admin sees it: members, and invites still open
+static MEMBERS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+static INVITES: Mutex<Option<Vec<Value>>> = Mutex::new(None);
+
 fn admin(action: Value) -> Result<Value, String> {
+    let mut members = MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
+    if members.is_empty() {
+        members.extend([
+            json!({ "key": "b1", "name": "david", "admin": true, "owner": true, "proposed": false, "me": true }),
+            json!({ "key": "b2", "name": "lingyun", "admin": true, "owner": false, "proposed": false, "me": false }),
+            json!({ "key": "b3", "name": "sam", "admin": false, "owner": false, "proposed": false, "me": false }),
+        ]);
+    }
+    let mut invites = INVITES.lock().unwrap_or_else(|e| e.into_inner());
+    let invites = invites.get_or_insert_with(|| vec![json!({ "key": "c1", "email": "sam@example.com", "sent": now() - 86400 })]);
+    let key = action["key"].clone();
+    let owner = members.iter().any(|m| m["key"] == key && m["owner"] == true);
     match action["do"].as_str().unwrap_or_default() {
-        "members" => Ok(json!([
-            { "key": "b1", "name": "david", "admin": true, "owner": true, "proposed": false, "me": true },
-            { "key": "b2", "name": "lingyun", "admin": true, "owner": false, "proposed": false, "me": false },
-            { "key": "b3", "name": "sam", "admin": false, "owner": false, "proposed": false, "me": false },
-        ])),
+        "members" => Ok(json!(*members)),
+        "invites" => Ok(json!(*invites)),
         "makeAdmin" => Ok(json!({ "admin": true })),
+        "cancelInvite" => {
+            invites.retain(|i| i["key"] != key);
+            Ok(json!({ "ok": true }))
+        }
+        "makeMember" | "remove" if owner => Err("the owner is never made a member or removed".into()),
+        "makeMember" => {
+            members.iter_mut().filter(|m| m["key"] == key).for_each(|m| m["admin"] = json!(false));
+            Ok(json!({ "ok": true }))
+        }
+        "remove" => {
+            members.retain(|m| m["key"] != key);
+            Ok(json!({ "ok": true }))
+        }
         _ => Ok(json!({ "ok": true })),
     }
 }
@@ -439,6 +465,12 @@ fn desktop() -> Vec<Step> {
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-tabs button', 'Admin')", ".invite-form"),
         s("StateToast", "__w.click('c-row .act', 'Make admin')", "#toast:not([hidden])"),
+        s("AdminInvites", "", "=[...document.querySelectorAll('.open-invites c-row')].some((r) => r.textContent.includes('sam@example.com') && r.querySelector('.meta')?.textContent.startsWith('Sent '))"),
+        s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
+        s("InviteCancelled", "__w.click('.open-invites c-row .act.danger')", "=!document.querySelector('.open-invites c-row')"),
+        s("MakeMember", "__w.click('c-row .act', 'Make member')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('lingyun') && !r.querySelector('c-badge') && r.textContent.includes('Make admin'))"),
+        s("RemoveMember", "__w.click('c-row .act', 'Remove')", "c-row .ask"),
+        s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=![...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'lingyun')"),
         s("SettingsHardware", "__w.click('c-tabs button', 'Hardware')", ".storage:not([hidden]) .meter"),
         s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),

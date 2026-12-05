@@ -474,9 +474,9 @@ impl Device {
         let st = self.fresh_state()?;
         let routed = commonty_accounts::users::hex32(found["account"].as_str().unwrap_or_default()).ok();
         let to_account = if address.contains('.') {
-            routed.filter(|a| commonty_accounts_core::log::account_of(&st.names.accounts, a).is_some())
+            routed.filter(|a| commonty_accounts_core::log::is_member(&st.names, a))
         } else {
-            let named = st.account_named(&address);
+            let named = st.member_named(&address);
             if routed.is_some() && routed != named {
                 return Err("the mail service routes that name to another account: not sent".into());
             }

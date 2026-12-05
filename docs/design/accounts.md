@@ -275,7 +275,10 @@ Nobody should be able to put an account, a box and a place together.
 Built:
 
 - The rules (`core/accounts/core`): usernames, reserved names, the names log,
-  invites, invite requests, admin proposals, renames and their limits; name
+  invites, invite requests, admin proposals, cancelling invites, making an
+  admin a member again and removing members (never the owner; a removed
+  account's names stay held and nothing of it is taken again), renames and
+  their limits; name
   holds, ways in and their revokes, password guesses.
 - Organisation rules: roles, the family and work presets, key epochs,
   ownership passing on.
@@ -294,8 +297,9 @@ Built:
   box), and shows what the account stores against its limit
   (app/NOTES.md, Hardware).
 - `commonty account first-invite` and `list`. Later invites come from admins'
-  devices (`Users::invite`), from the app's Settings, Admin (with the
-  members list and making admins).
+  devices (`Users::invite`), from the app's Settings, Admin (with the open
+  invites and cancelling them, the members list, making admins, making an
+  admin a member again and removing members).
 - Signing in, in the app: sign-up with an invite and a held name, the
   recovery key shown once, a new device approved with a QR or
   typed code, security keys (CTAP2 hmac-secret over USB on Linux and Mac,

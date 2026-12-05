@@ -1034,3 +1034,101 @@ fn registering_a_password_is_signed_counted_and_never_the_login_key() {
     let l = w.post("/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) }));
     assert_eq!(l.unwrap_err().0, 429);
 }
+
+fn open_invites(w: &mut World, account: u8, by: u8, at: u64) -> Result<Value, (u16, String)> {
+    let sig = signing(by).sign(&commonty_accounts_worker::wire::invites_bytes(&fleet(), &public(account), &public(by), at));
+    w.post("/v1/invites", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
+        "at": at, "signature": hex::encode(sig.to_bytes()) }))
+}
+
+// ann (key 2) invited by the owner with her address, then signed up with
+// device 61 and root 60
+fn ann_in(w: &mut World) {
+    w.batch(vec![signed(&names_act(OWNER, 2, Action::Invite(public(2))), OWNER)], json!({ "email": "ann@example.com" }))
+        .unwrap();
+    w.one(signed(&names_act(2, 1, Action::Claim(name("ann"))), 2)).unwrap();
+    w.one(register(2, 1, 60, 61)).unwrap();
+}
+
+#[test]
+fn admins_see_open_invites_with_their_addresses_and_cancel_them() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    w.batch(vec![signed(&names_act(OWNER, 3, Action::Invite(public(3))), OWNER)], json!({ "email": "sam@example.com" }))
+        .unwrap();
+    let now = w.now;
+    let list = open_invites(&mut w, OWNER, 50, now).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["key"], hex::encode(public(3)));
+    assert_eq!(list[0]["email"], "sam@example.com");
+    assert_eq!(list[0]["at"], now);
+    // only an admin's way, now, sees them
+    refused(open_invites(&mut w, 2, 61, now), "NotAdmin");
+    refused(open_invites(&mut w, OWNER, 61, now), "NotSpeaker");
+    refused(open_invites(&mut w, OWNER, 50, now - 400), "Replayed");
+    assert!(w.s.outbox().iter().any(|e| e.to == "sam@example.com"));
+    // cancelled: the invite, its address and its unsent email go
+    w.one(signed(&names_act(OWNER, 4, Action::CancelInvite(public(3))), OWNER)).unwrap();
+    assert!(open_invites(&mut w, OWNER, 50, now).unwrap().as_array().unwrap().is_empty());
+    assert!(!w.s.outbox().iter().any(|e| e.to == "sam@example.com"));
+    assert!(!w.store.0.contains_key(&format!("m:{}", hex::encode(public(3)))));
+    refused(w.one(signed(&names_act(3, 1, Action::Claim(name("sam"))), 3)), "NotInvited");
+    refused(w.one(signed(&names_act(2, 2, Action::CancelInvite(public(3))), 61)), "NotAdmin");
+}
+
+#[test]
+fn a_removed_member_signs_nothing_signs_in_nowhere_and_leaves_the_names_table() {
+    use commonty_accounts_worker::mailside::mail_key_bytes;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    let k = [9u8; 32];
+    let sig = signing(61).sign(&mail_key_bytes(&fleet(), &public(2), &public(61), 1, 0, &k));
+    let publish = json!({ "account": hex::encode(public(2)), "gen": 0, "key": hex::encode(k),
+        "by": hex::encode(public(61)), "seq": 1, "signature": hex::encode(sig.to_bytes()) });
+    w.post("/v1/mail-key", publish.clone()).unwrap();
+    let table: Value = serde_json::from_str(&w.s.names_table(1)).unwrap();
+    let ann = |t: &Value| t["accounts"].as_array().unwrap().iter().find(|a| a["names"][0] == "ann").cloned().unwrap();
+    assert_eq!(ann(&table)["devices"], json!([hex::encode(public(61))]));
+    assert!(!ann(&table)["mail"].is_null());
+
+    // the owner is never removed; ann is
+    refused(w.one(signed(&names_act(OWNER, 3, Action::Remove(public(OWNER))), 50)), "IsOwner");
+    w.one(signed(&names_act(OWNER, 3, Action::Remove(public(2))), 50)).unwrap();
+
+    // nothing she or her ways sign is taken
+    w.now += 2 * 86400;
+    for by in [61, 60, 2] {
+        refused(w.one(signed(&names_act(2, 2, Action::Heartbeat), by)), "NotSpeaker");
+        refused(w.one(add_way(2, by, 2, 62, DEVICE)), "Removed");
+    }
+    refused(w.post("/v1/mail-key", publish), "Removed");
+    refused(
+        w.post("/v1/email", {
+            let sig = signing(61).sign(&commonty_accounts_worker::wire::email_bytes(&fleet(), &public(2), &public(61), 1, "new@example.com"));
+            json!({ "account": hex::encode(public(2)), "email": "new@example.com", "by": hex::encode(public(61)),
+                    "seq": 1, "signature": hex::encode(sig.to_bytes()) })
+        }),
+        "NotSpeaker",
+    );
+    // no password login: her name answers as no account
+    let start = password::client_login_start(&mut OsRng, b"correct horse battery staple").unwrap();
+    let r = w.post("/v1/password/login", json!({ "name": "ann", "request": B64.encode(&start.message) }));
+    assert_eq!(r.unwrap_err().0, 404);
+    // the names table keeps her name, held, with no device and no mail key
+    let table: Value = serde_json::from_str(&w.s.names_table(2)).unwrap();
+    assert_eq!(ann(&table)["devices"], json!([]));
+    assert!(ann(&table)["mail"].is_null());
+    assert!(!w.store.0.contains_key(&format!("x:{}", hex::encode(public(2)))));
+    // a client checking the log agrees: her ways are gone, her name held
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    let i = commonty_accounts_core::signin::find(&st.signin, &public(2)).unwrap();
+    assert!(st.signin.accounts[i].ways.is_empty());
+    assert!(!commonty_accounts_core::log::is_member(&st.names, &public(2)));
+    assert_eq!(st.account_named("ann"), Some(public(2)));
+    assert_eq!(st.member_named("ann"), None);
+    // and after a restart
+    let again = w.restarted();
+    assert!(!commonty_accounts_core::log::is_member(&again.state().names, &public(2)));
+}
