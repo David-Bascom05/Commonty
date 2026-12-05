@@ -733,6 +733,19 @@ impl Service {
                         w.delete.push(format!("x:{}", hex::encode(st.account)));
                     }
                 }
+                // a replaced root's mail key goes with it, as a removed way's
+                if let Change::Root(_) = st.change {
+                    let speaks = |by: &str| {
+                        signin::find(&state.signin, &st.account).is_some_and(|i| {
+                            let ways = &state.signin.accounts[i];
+                            by == hex::encode(ways.root) || ways.ways.iter().any(|x| by == hex::encode(x.key))
+                        })
+                    };
+                    if self.mail_keys.get(&st.account).is_some_and(|m| !speaks(&m.by)) {
+                        self.mail_keys.remove(&st.account);
+                        w.delete.push(format!("x:{}", hex::encode(st.account)));
+                    }
+                }
             }
         }
         // a password way removed takes its file with it

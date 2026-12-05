@@ -42,6 +42,7 @@ pub enum Kind {
     CancelInvite,
     Demote,
     RemoveMember,
+    RotateRoot,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -59,6 +60,7 @@ pub const KINDS: &[Kind] = &[
     Kind::CancelInvite,
     Kind::Demote,
     Kind::RemoveMember,
+    Kind::RotateRoot,
 ];
 
 impl Kind {
@@ -82,6 +84,7 @@ impl Kind {
             Kind::CancelInvite => "cancel-invite",
             Kind::Demote => "demote",
             Kind::RemoveMember => "remove-member",
+            Kind::RotateRoot => "rotate-root",
         }
     }
 
@@ -101,6 +104,7 @@ impl Kind {
             Kind::CancelInvite => 12,
             Kind::Demote => 13,
             Kind::RemoveMember => 14,
+            Kind::RotateRoot => 15,
         }
     }
 
@@ -123,6 +127,7 @@ impl Kind {
                 Change::Register(..) => Kind::Register,
                 Change::Add(_) => Kind::AddWay,
                 Change::Remove(_) => Kind::RemoveWay,
+                Change::Root(_) => Kind::RotateRoot,
             },
         }
     }
@@ -162,7 +167,7 @@ pub struct Signed {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    // the storage owner key, for register
+    // the storage owner key, for register; the new root, for rotate-root
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
     // the kind of way in, for register and add-way
@@ -355,6 +360,22 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 proven,
             })
         }
+        Kind::RotateRoot => {
+            none(&s.name)?;
+            none(&s.key)?;
+            let root = key(&s.root)?;
+            match root_proof {
+                Some(p) => proofs.push((root, root_bytes(owner, &signer, &root), p)),
+                None => proven = false,
+            }
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Root(root),
+                proven,
+            })
+        }
         Kind::RemoveWay => {
             none(&s.name)?;
             none(&s.root)?;
@@ -390,7 +411,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     if !matches!(kind, Kind::Register | Kind::AddWay) {
         none(&s.way)?;
     }
-    if kind != Kind::Register {
+    if !matches!(kind, Kind::Register | Kind::RotateRoot) {
         none(&s.root)?;
         none(&s.root_proof)?;
     }
@@ -442,6 +463,7 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
                 b.extend_from_slice(&w.key);
             }
             Change::Remove(k) => b.extend_from_slice(k),
+            Change::Root(k) => b.extend_from_slice(k),
         },
     }
     b
@@ -562,6 +584,7 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
                 s.way = Some(w.kind);
             }
             Change::Remove(k) => s.key = Some(hex::encode(k)),
+            Change::Root(k) => s.root = Some(hex::encode(k)),
         },
     }
     match sig {
@@ -622,6 +645,7 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Register(root, w) => vec![*root, w.key],
             Change::Add(w) => vec![w.key],
             Change::Remove(k) => vec![*k],
+            Change::Root(k) => vec![*k],
         },
     };
     if named.iter().chain(p.proofs.iter().map(|(k, _, _)| k)).any(|k| k == owner) {
