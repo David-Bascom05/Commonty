@@ -756,6 +756,90 @@ impl Repo {
         Ok(out)
     }
 
+    // commits the history of `commit` holds (at most MOST_WALK counted)
+    pub fn commit_count(&self, commit: ObjectId) -> R<usize> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![commit];
+        while let Some(c) = stack.pop() {
+            if seen.len() >= MOST_WALK {
+                break;
+            }
+            if seen.insert(c) {
+                stack.extend(self.parents(c)?.1);
+            }
+        }
+        Ok(seen.len())
+    }
+
+    // every file at a ref, for "Go to file"
+    pub fn paths(&self, reference: Option<&str>, default_branch: &str) -> R<Vec<String>> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        let mut p: Vec<String> = self.files(commit, 100_000)?.into_iter().map(|(p, _, _)| p).collect();
+        p.sort();
+        Ok(p)
+    }
+
+    // For each entry of the tree at `path`, the last commit that changed
+    // it: newest first by committer time, as history is shown
+    pub fn last(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<BTreeMap<String, CommitSummary>> {
+        let (_, start) = self.resolve(reference, default_branch)?;
+        let parts = clean_path(path)?;
+        let here = self
+            .at(self.tree_of(start)?, &parts)?
+            .filter(|e| e.mode.is_tree())
+            .ok_or_else(|| Error::NotFound(format!("no folder {path} here")))?;
+        let mut left: BTreeMap<String, ObjectId> = self.entries(here.id)?.into_iter().map(|e| (e.name, e.id)).collect();
+        let mut out = BTreeMap::new();
+        let mut heap = BinaryHeap::new();
+        let mut seen = HashSet::new();
+        heap.push((self.parents(start)?.0, start));
+        seen.insert(start);
+        let mut walked = 0;
+        while let Some((_, id)) = heap.pop() {
+            walked += 1;
+            if left.is_empty() || walked > MOST_WALK {
+                break;
+            }
+            let (_, parents) = self.parents(id)?;
+            for p in &parents {
+                if seen.insert(*p) {
+                    if let Ok((t, _)) = self.parents(*p) {
+                        heap.push((t, *p));
+                    }
+                }
+            }
+            let mine = self.at(self.tree_of(id)?, &parts)?.filter(|e| e.mode.is_tree()).map(|e| e.id);
+            let theirs = match parents.first() {
+                Some(p) => self.at(self.tree_of(*p)?, &parts)?.filter(|e| e.mode.is_tree()).map(|e| e.id),
+                None => None,
+            };
+            if mine == theirs {
+                continue;
+            }
+            let ids = |t: Option<ObjectId>| -> R<BTreeMap<String, ObjectId>> {
+                Ok(match t {
+                    Some(t) => self.entries(t)?.into_iter().map(|e| (e.name, e.id)).collect(),
+                    None => BTreeMap::new(),
+                })
+            };
+            let (now, before) = (ids(mine)?, ids(theirs)?);
+            let changed: Vec<String> = left
+                .keys()
+                .filter(|n| now.get(*n) != before.get(*n) && now.get(*n) == left.get(*n))
+                .cloned()
+                .collect();
+            if changed.is_empty() {
+                continue;
+            }
+            let s = self.summary(id)?;
+            for n in changed {
+                left.remove(&n);
+                out.insert(n, s.clone());
+            }
+        }
+        Ok(out)
+    }
+
     pub fn object(&self, id: ObjectId) -> R<Vec<u8>> {
         self.bytes(id)
     }

@@ -39,6 +39,8 @@ pub struct Shared {
     pub index: RwLock<Index>,
     pub state: PathBuf,
     pub public_url: String,
+    // the site's page and its files (packages.git-site), if served here
+    pub site: Option<PathBuf>,
 }
 
 impl Shared {
@@ -48,7 +50,13 @@ impl Shared {
             index: RwLock::new(Index::load(&state.join("index"))),
             state: state.to_path_buf(),
             public_url: public_url.trim_end_matches('/').to_string(),
+            site: None,
         }
+    }
+
+    pub fn with_site(mut self, site: Option<PathBuf>) -> Shared {
+        self.site = site;
+        self
     }
 
     pub fn entry(&self, owner: &str, repo: &str) -> Option<Entry> {
@@ -293,38 +301,45 @@ impl Scanner {
             tags: want.keys().filter(|r| r.starts_with("refs/tags/")).count(),
             clone_url: format!("{}/{}/{repo}.git", self.shared.public_url, meta.username),
             conflicts: conflicts.keys().cloned().collect(),
+            language: None,
+            commits: 0,
         };
         let key = (meta.username.clone(), repo.to_string());
-        {
-            let mut s = self.shared.served.write().unwrap_or_else(|e| e.into_inner());
-            // one name, one owner: another owner's claim to it was refused above
-            s.repos.insert(
-                key.clone(),
-                Entry {
-                    owner: *owner,
-                    dir: dir.clone(),
-                    card: card.clone(),
-                    conflicts,
-                },
-            );
-        }
-        // the search index, again when the default branch or the card moved
+        // the search index, again when the default branch or the card moved;
+        // it adds the card's language and commit count
         let head = want.get(&format!("refs/heads/{default_branch}")).cloned();
-        let stale = {
+        let indexed = {
             let ix = self.shared.index.read().unwrap_or_else(|e| e.into_inner());
             ix.repos
                 .get(&key)
-                .is_none_or(|r| Some(&r.commit) != head.as_ref() || r.card != card)
+                .filter(|r| Some(&r.commit) == head.as_ref() && r.card.same_base(&card))
+                .map(|r| r.card.clone())
         };
-        if stale {
-            if let Some(h) = head {
+        let card = match (indexed, head) {
+            (Some(c), _) => c,
+            (None, Some(h)) => {
                 let r = Repo::open(&dir).map_err(|e| e.to_string())?;
                 let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
                 let ix = RepoIndex::build(&r, card, id).map_err(|e| e.to_string())?;
                 let _ = Index::save(&ix, &self.shared.state.join("index"));
+                let c = ix.card.clone();
                 self.shared.index.write().unwrap_or_else(|e| e.into_inner()).put(ix);
+                c
             }
-        }
+            (None, None) => card,
+        };
+        let mut s = self.shared.served.write().unwrap_or_else(|e| e.into_inner());
+        // one name, one owner: another owner's claim to it was refused above
+        s.repos.insert(
+            key.clone(),
+            Entry {
+                owner: *owner,
+                dir: dir.clone(),
+                card,
+                conflicts,
+            },
+        );
+        drop(s);
         Ok(Some(key))
     }
 }

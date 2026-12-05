@@ -34,6 +34,30 @@ pub struct Card {
     pub tags: usize,
     pub clone_url: String,
     pub conflicts: Vec<String>,
+    // the default branch's main language, by bytes, and its commits
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub commits: usize,
+}
+
+impl Card {
+    // the same but for what the index adds (language, commits)
+    pub fn same_base(&self, other: &Card) -> bool {
+        let strip = |c: &Card| Card {
+            language: None,
+            commits: 0,
+            ..c.clone()
+        };
+        strip(self) == strip(other)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Facets {
+    pub owners: BTreeMap<String, usize>,
+    pub languages: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -45,6 +69,9 @@ pub struct RepoIndex {
     // per term, the files holding it and how often
     pub terms: BTreeMap<String, Vec<(u32, u32)>>,
     pub path_terms: BTreeMap<String, Vec<u32>>,
+    // bytes per language
+    #[serde(default)]
+    pub languages: BTreeMap<String, u64>,
 }
 
 // Words as search sees them: letters, digits and '_' runs, lowercased, and
@@ -96,6 +123,9 @@ impl RepoIndex {
         };
         let mut text_total = 0u64;
         for (path, id, size) in repo.files(commit, MOST_FILES)? {
+            if let Some(l) = language(&path).filter(|l| !matches!(*l, "markdown" | "text" | "json")) {
+                *ix.languages.entry(l.to_string()).or_default() += size;
+            }
             let n = ix.paths.len() as u32;
             for t in tokens(&path).into_iter().collect::<BTreeSet<_>>() {
                 ix.path_terms.entry(t).or_default().push(n);
@@ -115,6 +145,12 @@ impl RepoIndex {
                 ix.terms.entry(t).or_default().push((n, c));
             }
         }
+        ix.card.language = ix
+            .languages
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+            .map(|(l, _)| l.clone());
+        ix.card.commits = repo.commit_count(commit)?;
         Ok(ix)
     }
 
@@ -218,6 +254,7 @@ pub struct RepoHits {
     pub total: usize,
     pub page: usize,
     pub hits: Vec<RepoHit>,
+    pub facets: Facets,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -247,6 +284,7 @@ pub struct CodeHits {
     pub total: usize,
     pub page: usize,
     pub hits: Vec<CodeHit>,
+    pub facets: Facets,
 }
 
 #[derive(Default)]
@@ -368,17 +406,27 @@ impl Index {
                 score: (score.max(1.0) * recency(c.updated, now) * 100.0).round() / 100.0,
             });
         }
+        // no words: every repository, most recently changed first
+        let listing = q.words.is_empty() && q.phrases.is_empty();
         hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
+            let by_score = if listing { std::cmp::Ordering::Equal } else { b.score.total_cmp(&a.score) };
+            by_score
                 .then(b.card.updated.cmp(&a.card.updated))
                 .then((&a.card.owner, &a.card.name).cmp(&(&b.card.owner, &b.card.name)))
         });
+        let mut facets = Facets::default();
+        for h in &hits {
+            *facets.owners.entry(h.card.owner.clone()).or_default() += 1;
+            if let Some(l) = &h.card.language {
+                *facets.languages.entry(l.clone()).or_default() += 1;
+            }
+        }
         let (total, hits) = page_of(hits, page);
         RepoHits {
             total,
             page: page.max(1),
             hits,
+            facets,
         }
     }
 
@@ -391,6 +439,7 @@ impl Index {
             total: 0,
             page: page.max(1),
             hits: vec![],
+            facets: Facets::default(),
         };
         if q.words.is_empty() {
             return empty;
@@ -480,6 +529,13 @@ impl Index {
                 kept.push((s, r, f, None));
             }
         }
+        let mut facets = Facets::default();
+        for (_, r, f, _) in &kept {
+            *facets.owners.entry(r.card.owner.clone()).or_default() += 1;
+            if let Some(l) = language(&r.paths[*f as usize]) {
+                *facets.languages.entry(l.to_string()).or_default() += 1;
+            }
+        }
         let (total, shown) = page_of(kept, page);
         let mut hits = Vec::new();
         for (s, r, f, text) in shown {
@@ -497,6 +553,7 @@ impl Index {
             total,
             page: page.max(1),
             hits,
+            facets,
         }
     }
 }

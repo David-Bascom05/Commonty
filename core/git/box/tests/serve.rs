@@ -94,7 +94,11 @@ fn a_public_repository_served_from_signed_tips_only() {
     // the box: names from a file, which first gives "ann" to someone else
     let names = p("names");
     std::fs::write(&names, format!("ann {}\n", "11".repeat(32))).unwrap();
-    let shared = Arc::new(Shared::new(&p("state"), "https://git.example.org"));
+    std::fs::create_dir_all(p("site/site")).unwrap();
+    std::fs::create_dir_all(p("site/kit")).unwrap();
+    std::fs::write(p("site/site/git.html"), "<!doctype html><p>the page</p>").unwrap();
+    std::fs::write(p("site/kit/a.js"), "export {}").unwrap();
+    let shared = Arc::new(Shared::new(&p("state"), "https://git.example.org").with_site(Some(p("site"))));
     let mut s = Scanner::new(&p("box"), shared.clone(), Box::new(NameFile::new(names.clone()))).unwrap();
     s.scan();
     assert!(shared.entry("ann", "demo").is_none(), "served under a name that is not the owner's");
@@ -166,9 +170,27 @@ fn a_public_repository_served_from_signed_tips_only() {
     assert_eq!(raw.headers()["content-security-policy"], "sandbox; default-src 'none'");
     assert!(raw.headers()["content-type"].to_str().unwrap().starts_with("text/plain"));
 
+    let last = json(&format!("{url}/api/v1/repos/ann/demo/last?path="));
+    assert_eq!(last["src"]["id"], first.as_str());
+    let paths = json(&format!("{url}/api/v1/repos/ann/demo/paths"));
+    assert_eq!(paths, serde_json::json!(["README.md", "src/tips.rs"]));
+    assert_eq!(card["language"], "rust");
+    assert_eq!(card["commits"], 1);
+
+    // the site: every other address is the page, its files under /_/
+    let page = ureq::get(&format!("{url}/ann/demo/tree/src")).call().unwrap();
+    assert!(page.headers()["content-security-policy"].to_str().unwrap().starts_with("default-src 'self'"));
+    assert_eq!(get(&format!("{url}/ann/demo/tree/src")).1, "<!doctype html><p>the page</p>");
+    let js = ureq::get(&format!("{url}/_/kit/a.js")).call().unwrap();
+    assert!(js.headers()["content-type"].to_str().unwrap().starts_with("text/javascript"));
+    assert_eq!(get(&format!("{url}/_/..%2F..%2Fstate/x")).0, 404);
+    assert_eq!(get(&format!("{url}/_/nope.js")).0, 404);
+
     // search
     let hits = json(&format!("{url}/api/v1/search/repos?q=signed"));
     assert_eq!(hits["total"], 1);
+    assert_eq!(hits["facets"]["languages"]["rust"], 1);
+    assert_eq!(json(&format!("{url}/api/v1/search/repos?q="))["total"], 1);
     assert_eq!(hits["hits"][0]["name"], "demo");
     let code = json(&format!("{url}/api/v1/search/code?q=winner"));
     assert_eq!(code["hits"][0]["path"], "src/tips.rs");

@@ -4118,6 +4118,12 @@ rec {
             name = "serde_json";
             packageId = "serde_json";
           }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
         ];
         devDependencies = [
           {

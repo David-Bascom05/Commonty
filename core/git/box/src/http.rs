@@ -37,10 +37,13 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/readme", get(readme))
         .route("/api/v1/repos/{owner}/{repo}/commits", get(commits))
         .route("/api/v1/repos/{owner}/{repo}/commit/{id}", get(commit))
+        .route("/api/v1/repos/{owner}/{repo}/last", get(last))
+        .route("/api/v1/repos/{owner}/{repo}/paths", get(paths))
+        .route("/_/{*file}", get(site_file))
         .route("/api/v1/users/{owner}/repos", get(user_repos))
         .route("/api/v1/search/repos", get(search_repos))
         .route("/api/v1/search/code", get(search_code))
-        .fallback(|| async { err(StatusCode::NOT_FOUND, "nothing here") })
+        .fallback(page)
         .layer(DefaultBodyLimit::max(MOST_BODY))
         .with_state(app)
 }
@@ -195,6 +198,80 @@ async fn commits(State(app): State<App>, Path((o, r)): Path<(String, String)>, Q
             .await
         }
         Err(x) => x,
+    }
+}
+
+async fn last(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => {
+            read(e, move |repo, e| {
+                repo.last(a.reference.as_deref(), &e.card.default_branch, a.path.as_deref().unwrap_or(""))
+            })
+            .await
+        }
+        Err(x) => x,
+    }
+}
+
+async fn paths(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => read(e, move |repo, e| repo.paths(a.reference.as_deref(), &e.card.default_branch)).await,
+        Err(x) => x,
+    }
+}
+
+// the page's own policy: nothing from anywhere else, no frames, no forms
+const PAGE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+fn file_response(bytes: Vec<u8>, kind: &'static str) -> Response {
+    let mut resp = Response::new(Body::from(bytes));
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_CSP));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    resp
+}
+
+// every other GET answers the page, which draws what its address names
+async fn page(State(app): State<App>, method: Method, uri: axum::http::Uri) -> Response {
+    let p = uri.path();
+    if method != Method::GET || p.starts_with("/api/") || p.contains(".git/") || p.ends_with(".git") {
+        return err(StatusCode::NOT_FOUND, "nothing here");
+    }
+    match app.site.as_ref().and_then(|s| std::fs::read(s.join("site/git.html")).ok()) {
+        Some(b) => file_response(b, "text/html; charset=utf-8"),
+        None => err(StatusCode::NOT_FOUND, "nothing here"),
+    }
+}
+
+// the page's files: plain names under the site, never outside it
+async fn site_file(State(app): State<App>, Path(file): Path<String>) -> Response {
+    let Some(site) = app.site.clone() else {
+        return err(StatusCode::NOT_FOUND, "nothing here");
+    };
+    let ok = file.len() < 512
+        && file.split('/').all(|p| {
+            !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        });
+    if !ok {
+        return err(StatusCode::NOT_FOUND, "nothing here");
+    }
+    let kind = match file.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    match std::fs::read(site.join(&file)) {
+        Ok(b) => file_response(b, kind),
+        Err(_) => err(StatusCode::NOT_FOUND, "nothing here"),
     }
 }
 

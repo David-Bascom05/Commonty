@@ -14,7 +14,7 @@ fn config() -> Result<Config, String> {
 fn run(what: &str) -> Result<(), String> {
     let cfg = config()?;
     std::fs::create_dir_all(&cfg.state).map_err(|e| e.to_string())?;
-    let shared = Arc::new(Shared::new(&cfg.state, &cfg.public_url));
+    let shared = Arc::new(Shared::new(&cfg.state, &cfg.public_url).with_site(cfg.site.clone()));
     match what {
         "scan" => {
             let mut s = Scanner::new(&cfg.data, shared.clone(), cfg.names()?).map_err(|e| e.to_string())?;

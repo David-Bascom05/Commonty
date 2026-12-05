@@ -30,6 +30,9 @@ pub struct Config {
     #[serde(default)]
     pub admin_keys: Vec<String>,
     pub names_file: Option<PathBuf>,
+    // the site's page and files: site/git.html is the page, the rest under /_/
+    #[serde(default)]
+    pub site: Option<PathBuf>,
 }
 
 fn default_url() -> String {

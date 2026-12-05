@@ -321,4 +321,36 @@ fn stock_git_end_to_end() {
     assert_eq!(found["total"], 1);
     let branches = local.run(&mut c, act(r#"{"do":"branches","repo":"demo"}"#)).unwrap();
     assert_eq!(branches[0]["name"], "main");
+    let paths = local.run(&mut c, act(r#"{"do":"paths","repo":"demo"}"#)).unwrap();
+    assert!(paths.as_array().unwrap().iter().any(|p| p == "README.md"));
+    let last = local.run(&mut c, act(r#"{"do":"last","repo":"demo"}"#)).unwrap();
+    assert!(last["README.md"]["id"].is_string());
+    // a branch made and deleted from the app, signed like a push
+    let b = local.run(&mut c, act(r#"{"do":"newBranch","repo":"demo","name":"topic","from":"main"}"#)).unwrap();
+    assert_eq!(b["name"], "topic");
+    let remote = w.git("laptop", "a", &["ls-remote", "origin"]);
+    assert!(remote.contains("refs/heads/topic"), "{remote}");
+    assert!(local.run(&mut c, act(r#"{"do":"deleteBranch","repo":"demo","name":"main"}"#)).is_err());
+    local.run(&mut c, act(r#"{"do":"deleteBranch","repo":"demo","name":"topic"}"#)).unwrap();
+    assert!(!w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/topic"));
+    // made empty, renamed, deleted
+    let made = local.run(&mut c, act(r#"{"do":"create","repo":"empty","description":"Nothing yet"}"#)).unwrap();
+    assert_eq!(made["description"], "Nothing yet");
+    assert!(local.run(&mut c, act(r#"{"do":"create","repo":"demo"}"#)).is_err());
+    let moved = local.run(&mut c, act(r#"{"do":"rename","repo":"demo","to":"demo2"}"#)).unwrap();
+    assert_eq!(moved["name"], "demo2");
+    let tree = local.run(&mut c, act(r#"{"do":"tree","repo":"demo2"}"#)).unwrap();
+    assert!(tree["entries"].as_array().unwrap().iter().any(|e| e["name"] == "README.md"));
+    local.run(&mut c, act(r#"{"do":"delete","repo":"empty"}"#)).unwrap();
+    let names: Vec<String> = local
+        .run(&mut c, act(r#"{"do":"repos"}"#))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, vec!["demo2"]);
+    // the site's reads only
+    assert!(local.run(&mut c, act(r#"{"do":"public","path":"../../etc"}"#)).is_err());
 }

@@ -74,12 +74,43 @@ pub enum Action {
         default_branch: Option<String>,
     },
     Visibility { repo: String, public: bool },
+    Last {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    Paths {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
+    Create {
+        repo: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        public: bool,
+    },
+    Rename { repo: String, to: String },
+    Delete { repo: String },
+    NewBranch { repo: String, name: String, from: String },
+    DeleteBranch { repo: String, name: String },
+    // a GET of the site's API, made by the app for the page
+    Public {
+        path: String,
+        #[serde(default)]
+        query: BTreeMap<String, String>,
+    },
 }
 
 // the app's git folder: repos/<repo>.git, kept/<repo>/, index/
 pub struct Local {
     pub dir: PathBuf,
     pub username: String,
+    // the git site, for other members' public repositories (fleet gitUrl)
+    pub site: Option<String>,
 }
 
 fn view(e: ViewError) -> String {
@@ -95,7 +126,13 @@ impl Local {
         Local {
             dir: dir.to_path_buf(),
             username: username.to_string(),
+            site: None,
         }
+    }
+
+    pub fn with_site(mut self, url: &str) -> Local {
+        self.site = Some(url.trim_end_matches('/').to_string());
+        self
     }
 
     fn bare(&self, repo: &str) -> PathBuf {
@@ -183,19 +220,24 @@ impl Local {
             tags: want.keys().filter(|r| r.starts_with("refs/tags/")).count(),
             clone_url: format!("commonty://{}/{repo}", self.username),
             conflicts: conflicts.keys().cloned().collect(),
+            language: None,
+            commits: 0,
         };
         // private repositories are searched here, on the device
         let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
         let ixdir = self.dir.join("index");
         let current = Index::load_one(&ixdir, &card.owner, repo);
-        if let Some(h) = head {
-            if current.is_none_or(|r| r.commit != h || r.card != card) {
+        let card = match (current, head) {
+            (Some(r), Some(h)) if r.commit == h && r.card.same_base(&card) => r.card,
+            (_, Some(h)) => {
                 let r = Repo::open(&dir).map_err(view)?;
                 let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
-                let ix = RepoIndex::build(&r, card.clone(), id).map_err(view)?;
+                let ix = RepoIndex::build(&r, card, id).map_err(view)?;
                 Index::save(&ix, &ixdir).map_err(|e| e.to_string())?;
+                ix.card
             }
-        }
+            (_, None) => card,
+        };
         Ok((card, conflicts))
     }
 
@@ -258,6 +300,34 @@ impl Local {
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
+            Action::Last { repo, reference, path } => {
+                let (card, _) = self.mirror(c, &repo)?;
+                to_json(open(&repo)?.last(reference.as_deref(), &card.default_branch, path.as_deref().unwrap_or("")).map_err(view)?)
+            }
+            Action::Paths { repo, reference } => {
+                let (card, _) = self.mirror(c, &repo)?;
+                to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
+            }
+            Action::Create { repo, description, public } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let m = repo::create(c, &repo, &self.username, &description, public, &fresh)?;
+                Settings::remember(&self.dir, &repo, m.seq)?;
+                to_json(self.mirror(c, &repo)?.0)
+            }
+            Action::Rename { repo, to } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let m = repo::rename(c, &repo, &to, &fresh)?;
+                Settings::remember(&self.dir, &to, m.seq)?;
+                to_json(self.mirror(c, &to)?.0)
+            }
+            Action::Delete { repo } => {
+                repo::delete(c, &repo)?;
+                Index::forget(&self.username, &repo, &self.dir.join("index"));
+                Ok(Value::Null)
+            }
+            Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
+            Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
+            Action::Public { path, query } => self.public(&path, &query),
             Action::Visibility { repo, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 let m = repo::move_to(c, &repo, public, &fresh)?;
@@ -265,6 +335,98 @@ impl Local {
                 to_json(self.mirror(c, &repo)?.0)
             }
         }
+    }
+
+    // a branch made or deleted: a signed tip record, as a push writes one
+    fn branch(&self, c: &mut Client, repo: &str, name: &str, from: Option<&str>) -> Result<Value, String> {
+        let (card, _) = self.mirror(c, repo)?;
+        let dst = format!("refs/heads/{name}");
+        if !commonty_git_core::name::ref_ok(dst.as_bytes()) {
+            return Err("not a branch name git allows".into());
+        }
+        if from.is_none() && name == card.default_branch {
+            return Err("the default branch is not deleted".into());
+        }
+        let r = Repo::open(&self.bare(repo)).map_err(view)?;
+        let src = match from {
+            Some(f) => Some(r.resolve(Some(f), &card.default_branch).map_err(view)?.1.to_string()),
+            None => None,
+        };
+        let owner = c.owner();
+        let signers = c.signers();
+        let kept = self.dir.join("kept").join(repo);
+        let (_, public) = repo::locate(c, repo);
+        let l = Loaded::load(repo::area(c, repo, public).as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);
+        let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
+        if from.is_some() && listed.contains_key(&dst) {
+            return Err(format!("{name} is there already"));
+        }
+        let fresh = Fresh::sync(c, Settings::seen(&self.dir, repo));
+        let git = Git::at(&self.bare(repo));
+        let updates = [repo::Update { src, dst: dst.clone(), force: false }];
+        let (answers, _) = repo::push(c, &git, repo, &self.username, &updates, &listed, &fresh, &kept);
+        for (_, a) in answers {
+            a?;
+        }
+        if from.is_none() {
+            return Ok(Value::Null);
+        }
+        self.mirror(c, repo)?;
+        let refs = self.refs(c, repo, "refs/heads/")?;
+        Ok(refs
+            .as_array()
+            .and_then(|a| a.iter().find(|r| r["name"] == name).cloned())
+            .unwrap_or(Value::Null))
+    }
+
+    // the site's API, read for the page: only its GETs, nothing else
+    fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String> {
+        let site = self.site.as_ref().ok_or("this app knows no git site")?;
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let plain = |p: &str| !p.is_empty() && p.len() <= 100 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        let ok = parts.iter().all(|p| plain(p))
+            && match parts.as_slice() {
+                ["repos", _, _] => true,
+                ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths"] => true,
+                ["repos", _, _, "commit", _] => true,
+                ["users", _, "repos"] => true,
+                ["search", "repos" | "code"] => true,
+                _ => false,
+            };
+        if !ok {
+            return Err("not one of the site's reads".into());
+        }
+        let mut url = format!("{site}/api/v1/{}", parts.join("/"));
+        let known = ["ref", "path", "limit", "after", "q", "page", "owner", "repo"];
+        let mut sep = '?';
+        for (k, v) in query {
+            if !known.contains(&k.as_str()) {
+                return Err(format!("{k} is not a question the site takes"));
+            }
+            url.push(sep);
+            sep = '&';
+            url.push_str(k);
+            url.push('=');
+            for b in v.bytes() {
+                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                    url.push(b as char);
+                } else {
+                    url.push_str(&format!("%{b:02X}"));
+                }
+            }
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .build()
+            .into();
+        let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
+        let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;
+        if r.status().as_u16() != 200 {
+            return Err(v["error"].as_str().unwrap_or("the site refused").to_string());
+        }
+        Ok(v)
     }
 
     fn refs(&self, c: &mut Client, repo: &str, prefix: &str) -> Result<Value, String> {

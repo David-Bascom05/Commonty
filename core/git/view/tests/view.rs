@@ -110,6 +110,15 @@ fn trees_files_history_and_diffs() {
     let first = r.commit_diff(&ids[0]).unwrap();
     assert!(first.files.iter().any(|f| f.path == "logo.bin" && f.binary));
 
+    // the last commit to touch each entry, and every file
+    let last = r.last(None, "main", "").unwrap();
+    assert_eq!(last["docs"].id, ids[2]);
+    assert_eq!(last["src"].id, ids[1]);
+    assert_eq!(last["README.md"].id, ids[0]);
+    assert_eq!(last["logo.bin"].id, ids[0]);
+    assert_eq!(r.last(None, "main", "src").unwrap()["lib.rs"].id, ids[1]);
+    assert_eq!(r.paths(None, "main").unwrap(), vec!["README.md", "docs/notes.txt", "logo.bin", "src/lib.rs"]);
+
     // a commit no branch or tag reaches is not shown by its id
     git(t.path(), &["commit", "-q", "--allow-empty", "-m", "Dropped"]);
     let dropped = git(t.path(), &["rev-parse", "HEAD"]);
@@ -135,6 +144,8 @@ fn code_search_finds_words_and_phrases() {
     };
     let commit = gix::ObjectId::from_hex(ids[2].as_bytes()).unwrap();
     let ix = RepoIndex::build(&r, card, commit).unwrap();
+    assert_eq!(ix.card.language.as_deref(), Some("rust"));
+    assert_eq!(ix.card.commits, 3);
     let dir = tempfile::TempDir::new().unwrap();
     Index::save(&ix, dir.path()).unwrap();
     let all = Index::load(dir.path());
@@ -145,6 +156,10 @@ fn code_search_finds_words_and_phrases() {
     assert_eq!(h.hits[0].path, "src/lib.rs");
     assert_eq!(h.hits[0].lines[0].number, 1);
     assert_eq!(h.hits[0].lines[0].ranges, vec![[13, 19]]);
+    assert_eq!(h.facets.languages["rust"], 1);
+    assert_eq!(h.facets.owners["ann"], 1);
+    // no words: every repository
+    assert_eq!(all.repos("", 1, 0).total, 1);
     // a file's name counts more than its text
     let h = all.code("notes", 1, &open);
     assert_eq!(h.hits[0].path, "docs/notes.txt");

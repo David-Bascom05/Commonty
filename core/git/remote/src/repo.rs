@@ -660,3 +660,109 @@ pub fn list(c: &mut Client) -> Vec<Meta> {
         .filter_map(|r| locate(c, &r).0.map(|(_, m)| m))
         .collect()
 }
+
+// An empty repository: its own record and nothing else yet
+pub fn create(
+    c: &mut Client,
+    repo: &str,
+    username: &str,
+    description: &str,
+    public: bool,
+    fresh: &Fresh,
+) -> Result<Meta, String> {
+    if !repo_ok(repo.as_bytes()) {
+        return Err("a repository is 1 to 100 of a-z 0-9 . _ -, starting with a letter or digit".into());
+    }
+    if locate(c, repo).0.is_some() {
+        return Err(format!("{repo} is there already"));
+    }
+    if public {
+        fresh.may_publish(c, None)?;
+    }
+    let owner = c.owner();
+    let signer = c.device_key();
+    let mut m = Meta::new(owner, repo, username);
+    m.public = public;
+    m.description = description.to_string();
+    m.seq = 1;
+    m.time = now();
+    let m = m.sign(signer.as_ref());
+    if !m.valid(&owner, repo, &c.signers()) {
+        return Err("a description is at most 350 characters".into());
+    }
+    let b = m.encode();
+    let mut a = area(c, repo, public);
+    a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
+    a.done()?;
+    Ok(m)
+}
+
+// every file of a repository where it lives, gone (storage keeps its
+// history as for any file; boxes stop serving it)
+pub fn delete(c: &mut Client, repo: &str) -> Result<(), String> {
+    let (meta, public) = locate(c, repo);
+    meta.ok_or("no such repository")?;
+    let mut a = area(c, repo, public);
+    for d in ["packs", "tips", "meta"] {
+        for n in a.names(d) {
+            a.delete(&format!("{d}/{n}"))?;
+        }
+    }
+    a.done()
+}
+
+// A repository under a new name: its records are signed again for that
+// name, in order, each following the new ids of the ones it followed, its
+// packs copied, and the old name's files deleted.
+pub fn rename(c: &mut Client, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
+    if !repo_ok(to.as_bytes()) {
+        return Err("a repository is 1 to 100 of a-z 0-9 . _ -, starting with a letter or digit".into());
+    }
+    if locate(c, to).0.is_some() {
+        return Err(format!("{to} is there already"));
+    }
+    let owner = c.owner();
+    let signers = c.signers();
+    let signer = c.device_key();
+    let (meta, public) = locate(c, repo);
+    let (_, mut m) = meta.ok_or("no such repository")?;
+    if public {
+        fresh.may_publish(c, Some(&m))?;
+    }
+    let mut from = area(c, repo, public);
+    let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
+    let mut packs = Vec::new();
+    for p in from.packs() {
+        packs.push((p.clone(), from.get_pack(&p)?));
+    }
+    drop(from);
+    let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
+    all.sort_by_key(|(_, t)| t.seq);
+    let mut moved: BTreeMap<Id, Id> = BTreeMap::new();
+    let mut out = Vec::new();
+    for (old, t) in all {
+        let mut n = t.clone();
+        n.repo = to.to_string();
+        n.prev = t.prev.map(|p| moved.get(&p).copied().unwrap_or(p));
+        n.settles = t.settles.iter().map(|s| moved.get(s).copied().unwrap_or(*s)).collect();
+        let b = n.sign(signer.as_ref()).encode();
+        let id = id_of(&b);
+        moved.insert(old, id);
+        out.push((format!("tips/{}", hex(&id)), b));
+    }
+    m.repo = to.to_string();
+    m.seq += 1;
+    m.time = now();
+    let mb = m.clone().sign(signer.as_ref()).encode();
+    out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
+    {
+        let mut a = area(c, to, public);
+        for (id, bytes) in &packs {
+            a.put_all(Some((id, bytes)), &[])?;
+        }
+        a.put_all(None, &out)?;
+        a.done()?;
+    }
+    delete(c, repo)?;
+    Ok(m)
+}
