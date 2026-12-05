@@ -43,6 +43,8 @@ pub struct Users {
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
+    // the longest each access record was seen: a shorter one is refused (access.rs)
+    pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, usize>>,
 }
 
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
@@ -87,6 +89,7 @@ impl Users {
             admins,
             known: Mutex::new(Vec::new()),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
+            access_seen: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -96,6 +99,14 @@ impl Users {
 
     pub fn owner(&self) -> Key {
         self.owner
+    }
+
+    pub(crate) fn admins(&self) -> &[String] {
+        &self.admins
+    }
+
+    pub(crate) fn raw(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
+        self.call(method, path, body)
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
