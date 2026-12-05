@@ -24,6 +24,8 @@ fn an_organisation_from_founding_to_a_contractor() {
     let fleet = Speaker::public(&key(200));
     let admins = vec![admin().public_key().to_openssh().unwrap()];
     let local = Local::new(Worker::new(fleet, admins.clone()));
+    // the Worker's clock is this machine's: changes carry the device's time
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let u = Users::new(Box::new(local.clone()), fleet, admins);
     // the first account, by the admin key's first invite
     let (david, david_dev, ravi, ravi_dev) = (key(1), key(2), key(3), key(4));
@@ -51,7 +53,8 @@ fn an_organisation_from_founding_to_a_contractor() {
     assert_eq!(sections(&a, &r), vec![Service::Git]);
     assert!(allows(&a, &r, &Where::Thing(Service::Git, [5; 32]), Rung::Write));
     assert_eq!(keys_for(&a, &r).len(), 1);
-    let mine = u.access_mine(&r, &ravi_dev, *local.now.lock().unwrap()).unwrap();
+    let t = *local.now.lock().unwrap();
+    let mine = u.access_mine(&r, &ravi_dev, t).unwrap();
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].whose, acme);
 
@@ -61,4 +64,73 @@ fn an_organisation_from_founding_to_a_contractor() {
     let (a, _) = u.access_state(&rec).unwrap();
     assert!(keys_for(&a, &r).is_empty());
     assert!(a.keys.iter().find(|k| k.at == Where::Service(Service::Git)).unwrap().epoch > 2);
+}
+
+// Answers from Worker `a`, but the access records from `b` once `lie` is set:
+// a Worker showing one device another history of the same length.
+struct Fork {
+    a: Local,
+    b: Local,
+    lie: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl commonty_accounts::transport::Transport for Fork {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
+        use std::sync::atomic::Ordering;
+        if method == "GET" && path.starts_with("/v1/access/") && self.lie.load(Ordering::SeqCst) {
+            return self.b.call(method, path, body);
+        }
+        self.a.call(method, path, body)
+    }
+}
+
+fn fleet_with(u: &Users, admins_key: &ssh_key::PrivateKey) -> (commonty_accounts_core::log::Key, SigningKey) {
+    let fleet = u.owner();
+    let (david, david_dev) = (key(1), key(2));
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry {
+        signer: fleet,
+        seq: Users::next_names_seq(&st, &fleet),
+        action: Action::Invite(Speaker::public(&david)),
+        at: 0,
+    });
+    let sig = ssh_key::SshSig::sign(admins_key, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let d = u.sign_up(&david, "david", &key(5), &david_dev, None).unwrap();
+    (d, david_dev)
+}
+
+#[test]
+fn another_history_of_the_same_length_is_refused_even_after_a_restart() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let a = Local::new(Worker::new(fleet, admins.clone()));
+    let b = Local::new(Worker::new(fleet, admins.clone()));
+    *a.now.lock().unwrap() = real;
+    *b.now.lock().unwrap() = real;
+    let lie = Arc::new(AtomicBool::new(false));
+    let ua = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins.clone());
+    let ub = Users::new(Box::new(b.clone()), fleet, admins.clone());
+    // the same names log at both
+    let (d, dev) = fleet_with(&ua, &admin());
+    assert_eq!(fleet_with(&ub, &admin()).0, d);
+    assert_eq!(ua.records().last().unwrap().hash, ub.records().last().unwrap().hash);
+    let rec = ua.access_create(&d, &dev, &d, Kind::Personal).unwrap();
+    ub.access_change(&rec, 0, &d, &dev, &json!({"do": "create", "kind": "personal", "whose": hex::encode(d)})).unwrap();
+    // then two histories: a grant at one, another at the other
+    ua.access_change(&rec, 1, &d, &dev, &json!({"do": "addTeam", "name": "one"})).unwrap();
+    ub.access_change(&rec, 1, &d, &dev, &json!({"do": "addTeam", "name": "two"})).unwrap();
+    assert_eq!(ua.access_read(&rec).unwrap().changes.len(), 2);
+    lie.store(true, Ordering::SeqCst);
+    assert!(ua.access_read(&rec).unwrap_err().contains("not the one seen before"));
+    // a restarted device remembers what it saw
+    let kept = ua.access_seen();
+    let again = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins);
+    again.remember_access(&kept);
+    assert!(again.access_read(&rec).unwrap_err().contains("not the one seen before"));
+    lie.store(false, Ordering::SeqCst);
+    assert_eq!(again.access_read(&rec).unwrap().changes.len(), 2);
 }

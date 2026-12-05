@@ -1225,13 +1225,24 @@ fn the_fleet_key_founds_nothing() {
     refused(w.one(by_admin(&admin(), &fleet_act(2, Action::Found(name("acme"), k)))), "bad signature");
 }
 
-// access records (orgs.rs): a change signed by device `by` of `account`
-fn change(record: &Key, index: u64, account: u8, by: u8, op: Value) -> Value {
-    use commonty_accounts_worker::orgs::change_bytes;
+// access records (orgs.rs): a change signed by device `by` of `account`,
+// at the names log's end as `w` holds it
+fn change(w: &World, record: &Key, index: u64, account: u8, by: u8, op: Value) -> Value {
+    let recs = w.records();
+    let head = recs.last().map(|r| r.hash.clone()).unwrap_or_default();
+    change_at(record, index, account, by, op, recs.len() as u64, &head, w.now)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn change_at(record: &Key, index: u64, account: u8, by: u8, op: Value, names: u64, head: &str, at: u64) -> Value {
+    use commonty_accounts_worker::orgs::{change_bytes, Seen};
     let op = op.to_string();
-    let sig = signing(by).sign(&change_bytes(&fleet(), record, index, &public(account), &public(by), &op));
+    let h = if head.is_empty() { [0u8; 32] } else { commonty_accounts_worker::wire::hex32(head).unwrap() };
+    let seen = Seen { names, head: h, at };
+    let sig = signing(by).sign(&change_bytes(&fleet(), record, index, &public(account), &public(by), &op, &seen));
     json!({ "record": hex::encode(record), "index": index, "account": hex::encode(public(account)),
-            "by": hex::encode(public(by)), "op": op, "signature": hex::encode(sig.to_bytes()) })
+            "by": hex::encode(public(by)), "op": op, "names": names, "head": head, "at": at,
+            "signature": hex::encode(sig.to_bytes()) })
 }
 
 fn mine(w: &mut World, account: u8, by: u8) -> Value {
@@ -1259,20 +1270,20 @@ fn an_organisations_access_record_is_kept_checked_and_restored() {
     let (mut w, acme) = org_world();
     let rec = [0x42; 32];
     // only the founder starts it
-    refused(w.post("/v1/access", change(&rec, 0, 1, 51, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "NotAllowed");
-    w.post("/v1/access", change(&rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    refused(w.post("/v1/access", change(&w, &rec, 0, 1, 51, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "NotAllowed");
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
     // one record per organisation
-    refused(w.post("/v1/access", change(&[0x43; 32], 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "Exists");
+    refused(w.post("/v1/access", change(&w, &[0x43; 32], 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "Exists");
     // ann gets Write on Git only
     let g = json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "write", "at": {"service": "git"}});
-    w.post("/v1/access", change(&rec, 1, OWNER, 50, g.clone())).unwrap();
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, g.clone())).unwrap();
     // the same index again, a key nobody has, a signature by someone else's device
-    refused(w.post("/v1/access", change(&rec, 1, OWNER, 50, json!({"do": "leave"}))), "Index");
-    refused(w.post("/v1/access", change(&rec, 2, OWNER, 50, json!({"do": "add", "key": hex::encode([9u8; 32]), "role": "member"}))), "NoAccount");
-    refused(w.post("/v1/access", change(&rec, 2, OWNER, 51, json!({"do": "addTeam", "name": "Ops"}))), "NotSpeaker");
+    refused(w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "leave"}))), "Index");
+    refused(w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, json!({"do": "add", "key": hex::encode([9u8; 32]), "role": "member"}))), "NoAccount");
+    refused(w.post("/v1/access", change(&w, &rec, 2, OWNER, 51, json!({"do": "addTeam", "name": "Ops"}))), "NotSpeaker");
     // ann may not raise herself
-    refused(w.post("/v1/access", change(&rec, 2, 1, 51, json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "manage", "at": "everything"}))), "Itself");
-    w.post("/v1/access", change(&rec, 2, OWNER, 50, json!({"do": "addTeam", "name": "Ops"}))).unwrap();
+    refused(w.post("/v1/access", change(&w, &rec, 2, 1, 51, json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "manage", "at": "everything"}))), "Itself");
+    w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, json!({"do": "addTeam", "name": "Ops"}))).unwrap();
     // ann lists it as hers
     let list = mine(&mut w, 1, 51);
     assert_eq!(list[0]["record"], hex::encode(rec));
@@ -1302,14 +1313,78 @@ fn an_organisations_access_record_is_kept_checked_and_restored() {
 fn a_personal_record_is_its_persons_own() {
     let (mut w, _) = org_world();
     let rec = [0x44; 32];
-    refused(w.post("/v1/access", change(&rec, 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(OWNER))}))), "NotAllowed");
-    w.post("/v1/access", change(&rec, 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(1))}))).unwrap();
+    refused(w.post("/v1/access", change(&w, &rec, 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(OWNER))}))), "NotAllowed");
+    w.post("/v1/access", change(&w, &rec, 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(1))}))).unwrap();
     // ann shares one repository with the owner: a grant on one thing
     let repo = [0xaa; 32];
-    w.post("/v1/access", change(&rec, 1, 1, 51, json!({"do": "grant", "who": {"person": hex::encode(public(OWNER))}, "rung": "comment", "at": {"thing": ["git", hex::encode(repo)]}}))).unwrap();
+    w.post("/v1/access", change(&w, &rec, 1, 1, 51, json!({"do": "grant", "who": {"person": hex::encode(public(OWNER))}, "rung": "comment", "at": {"thing": ["git", hex::encode(repo)]}}))).unwrap();
     let list = mine(&mut w, OWNER, 50);
     assert!(list.as_array().unwrap().iter().any(|r| r["record"] == hex::encode(rec)));
     // malformed changes are refused before any rule
-    refused(w.post("/v1/access", change(&rec, 2, 1, 51, json!({"do": "grant", "who": {"person": "zz"}, "rung": "write", "at": "everything"}))), "malformed");
-    refused(w.post("/v1/access", change(&rec, 2, 1, 51, json!({"do": "nothing"}))), "malformed");
+    refused(w.post("/v1/access", change(&w, &rec, 2, 1, 51, json!({"do": "grant", "who": {"person": "zz"}, "rung": "write", "at": "everything"}))), "malformed");
+    refused(w.post("/v1/access", change(&w, &rec, 2, 1, 51, json!({"do": "nothing"}))), "malformed");
+}
+
+#[test]
+fn nobody_unproven_learns_which_records_exist() {
+    let (mut w, acme) = org_world();
+    let rec = [0x42; 32];
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    // a stranger's key (not a member) asking to start acme's record again, and
+    // another organisation that has none: the same answer
+    let stranger = |w: &World, whose: Key| change(w, &[0x45; 32], 0, 9, 9, json!({"do": "create", "kind": "work", "whose": hex::encode(whose)}));
+    let a = w.post("/v1/access", stranger(&w, acme)).unwrap_err();
+    let b = w.post("/v1/access", stranger(&w, [0x99; 32])).unwrap_err();
+    assert_eq!(a, b);
+    // a signature that does not check: the same answer whatever it names
+    let mut bad = change(&w, &[0x45; 32], 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}));
+    bad["signature"] = json!(hex::encode([0u8; 64]));
+    let c = w.post("/v1/access", bad.clone()).unwrap_err();
+    bad["op"] = json!(json!({"do": "create", "kind": "work", "whose": hex::encode([0x99; 32])}).to_string());
+    assert_eq!(c, w.post("/v1/access", bad).unwrap_err());
+}
+
+#[test]
+fn a_change_is_judged_where_its_signer_stood_or_later() {
+    let (mut w, acme) = org_world();
+    let rec = [0x42; 32];
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    let recs = w.records();
+    // a head that is not the log's, a position beyond it, a time far off
+    let op = json!({"do": "addTeam", "name": "Ops"});
+    refused(w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op.clone(), recs.len() as u64, &hex::encode([1u8; 32]), w.now)), "Names");
+    refused(w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op.clone(), recs.len() as u64 + 1, "", w.now)), "Names");
+    let head = recs.last().unwrap().hash.clone();
+    refused(w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op.clone(), recs.len() as u64, &head, w.now + 10_000)), "Time");
+    // an older position is fine: the Worker judges it at the log's end
+    let older = recs.len() as u64 - 1;
+    w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op, older, &recs[older as usize - 1].hash, w.now)).unwrap();
+
+    // a Worker that judged a change before its place: the record does not check
+    let r = w.call("GET", &format!("/v1/access/{}", hex::encode(rec)), None, b"");
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let mut changes: Vec<commonty_accounts_worker::orgs::Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &recs, &rec, &changes).is_ok());
+    changes[1].names_at = older - 1;
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &recs, &rec, &changes).is_err());
+}
+
+#[test]
+fn a_removed_devices_change_is_refused_however_old_its_place() {
+    let (mut w, acme) = org_world();
+    let rec = [0x42; 32];
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "add", "key": hex::encode(public(1)), "role": "admin"}))).unwrap();
+    let before = w.records();
+    // ann's device 51 is removed from her account
+    let st = check_log(fleet(), &admins(), &before).unwrap();
+    let seq = st.signin.accounts.iter().find(|a| a.account == public(1)).unwrap().last + 1;
+    let act = Act::SignIn(Step { account: public(1), by: public(1), seq, change: Change::Remove(public(51)), proven: true });
+    w.one(signed(&act, 1)).unwrap();
+    // signed as if before the removal: still judged after it
+    let n = before.len() as u64;
+    refused(
+        w.post("/v1/access", change_at(&rec, 2, 1, 51, json!({"do": "addTeam", "name": "x"}), n, &before[n as usize - 1].hash, w.now)),
+        "NotSpeaker",
+    );
 }

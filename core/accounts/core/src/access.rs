@@ -169,6 +169,8 @@ pub struct Access {
     // the next epoch handed to any key set
     pub next_epoch: u64,
     pub made: Vec<Made>,
+    // every set made in the record's current window, whoever's change made it
+    pub made_all: Made,
     pub next_team: u64,
     pub closed: bool,
 }
@@ -186,6 +188,8 @@ pub const MAX_ROLES: usize = 16384;
 // thing key sets one account's grants may make in a day; taking back is never
 // counted
 pub const MAX_MADE: u64 = 4096;
+// thing key sets the whole record may make in a day
+pub const MAX_MADE_ALL: u64 = 16384;
 pub const MADE_WINDOW: u64 = 24 * 60 * 60;
 pub const TEAM_NAME: usize = 64;
 
@@ -253,6 +257,11 @@ pub fn new_access(founder: Key, kind: Kind, now: u64) -> Access {
         keys,
         next_epoch: SERVICES as u64,
         made: Vec::new(),
+        made_all: Made {
+            by: [0; 32],
+            since: now,
+            sets: 0,
+        },
         next_team: 0,
         closed: false,
     }
@@ -822,33 +831,56 @@ fn role_op(a: &mut Access, actor: &Key, op: &org::Op, now: u64) -> Result<(), Re
     }
 }
 
-// one more set made by `k`'s grant at `now`, within its window
-fn count_made(made: &mut Vec<Made>, k: &Key, now: u64) -> Result<(), Refused> {
+// a window's count moved on to `now`, reset once a day has passed
+fn roll(m: &mut Made, now: u64) {
+    let fresh = match m.since.checked_add(MADE_WINDOW) {
+        Some(end) => now >= end,
+        None => false,
+    };
+    if fresh {
+        m.since = now;
+        m.sets = 0;
+    }
+}
+
+// whether `k` and the record may still make a set by a grant at `now`
+fn may_make(a: &Access, k: &Key, now: u64) -> bool {
+    let mut all = a.made_all;
+    roll(&mut all, now);
+    if all.sets >= MAX_MADE_ALL {
+        return false;
+    }
     let mut i = 0;
-    while i < made.len() {
-        if same_key(&made[i].by, k) {
-            let fresh = match made[i].since.checked_add(MADE_WINDOW) {
-                Some(end) => now >= end,
-                None => false,
-            };
-            if fresh {
-                made[i].since = now;
-                made[i].sets = 0;
-            }
-            if made[i].sets >= MAX_MADE {
-                return Err(Refused::Full);
-            }
-            made[i].sets += 1;
-            return Ok(());
+    while i < a.made.len() {
+        if same_key(&a.made[i].by, k) {
+            let mut m = a.made[i];
+            roll(&mut m, now);
+            return m.sets < MAX_MADE;
         }
         i += 1;
     }
-    made.push(Made {
+    true
+}
+
+// one more set made by `k`'s change at `now`, counted for it and the record;
+// counting never refuses (a take-back counts too, and is never refused)
+fn count_made(a: &mut Access, k: &Key, now: u64) {
+    roll(&mut a.made_all, now);
+    a.made_all.sets = a.made_all.sets.saturating_add(1);
+    let mut i = 0;
+    while i < a.made.len() {
+        if same_key(&a.made[i].by, k) {
+            roll(&mut a.made[i], now);
+            a.made[i].sets = a.made[i].sets.saturating_add(1);
+            return;
+        }
+        i += 1;
+    }
+    a.made.push(Made {
         by: *k,
         since: now,
         sets: 1,
     });
-    Ok(())
 }
 
 fn fresh_epoch(a: &mut Access) -> Result<u64, Refused> {
@@ -892,20 +924,21 @@ fn needed_by_all(a: &Access, people: &[Key]) -> Vec<Where> {
     out
 }
 
-// Every needed place without a set gets one, at a fresh epoch. `charge` names
-// the account whose grant made them (counted in its window); taking back
-// charges nobody and never fails for room: sets never outnumber grants.
-fn make_sets(a: &mut Access, places: &[Where], charge: Option<Key>, now: u64) -> Result<(), Refused> {
+// Every needed place without a set gets one, at a fresh epoch, counted for
+// `actor`. A grant past its window or the record's is refused; a take-back is
+// counted the same but always goes through (`strict` false), so the actor's
+// next grant is what waits. Sets never outnumber grants.
+fn make_sets(a: &mut Access, places: &[Where], actor: &Key, strict: bool, now: u64) -> Result<(), Refused> {
     let want = thing_list(places);
     let have = thing_list(&keyset_places(&a.keys));
     let mut i = 0;
     while i < want.len() {
         let t = want[i];
         if thing_level(&have, &t) == 0 {
-            match charge {
-                Some(k) => count_made(&mut a.made, &k, now)?,
-                None => {}
+            if strict && !may_make(a, actor, now) {
+                return Err(Refused::Full);
             }
+            count_made(a, actor, now);
             let e = fresh_epoch(a)?;
             a.keys.push(KeySet {
                 at: Where::Thing(service_at(t.svc as usize), t.id),
@@ -1291,12 +1324,12 @@ pub fn act(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resu
     change(&mut next, actor, op, now, seen)?;
     move_epochs(&before, &mut next, &people)?;
     free_unused(&mut next, &places);
-    // sets someone now needs: free for those who lost reach, counted against
-    // the actor for what its change gave
+    // sets someone now needs, counted for the actor: never refused for those
+    // who lost reach, refused past the window for what the change gave
     let lost_need = needed_by_all(&next, &people);
-    make_sets(&mut next, &lost_need, None, now)?;
+    make_sets(&mut next, &lost_need, actor, false, now)?;
     let gave = needed_by_all(&next, &more);
-    make_sets(&mut next, &gave, Some(*actor), now)?;
+    make_sets(&mut next, &gave, actor, true, now)?;
     *a = next;
     Ok(())
 }

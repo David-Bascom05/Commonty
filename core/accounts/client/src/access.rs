@@ -7,7 +7,7 @@ use crate::users::{hex32, Speaker, Users};
 use commonty_accounts_core::access::{Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, Chain, Stored};
+use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, Chain, Seen, Stored};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
 
@@ -17,6 +17,12 @@ pub struct Listed {
     pub record: Key,
     pub whose: Key,
     pub kind: String,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn random_id() -> Result<Key, String> {
@@ -43,13 +49,29 @@ impl Users {
         Ok(k)
     }
 
-    // One change to a record, signed by one of the account's ways.
+    // One change to a record, signed by one of the account's ways, at the
+    // end of the names log as checked just now and at this device's time
+    // (never before the log's last record).
     pub fn access_change(&self, record: &Key, index: u64, account: &Key, by: &dyn Speaker, op: &Value) -> Result<(), String> {
+        self.state()?;
+        let names = self.records();
+        let head = match names.last() {
+            Some(r) => hex32(&r.hash)?,
+            None => [0; 32],
+        };
+        let at = now().max(names.last().map_or(0, |r| r.at));
+        let seen = Seen {
+            names: names.len() as u64,
+            head,
+            at,
+        };
         let op = op.to_string();
-        let sig = by.sign(&change_bytes(&self.owner(), record, index, account, &by.public(), &op));
+        let sig = by.sign(&change_bytes(&self.owner(), record, index, account, &by.public(), &op, &seen));
         let body = json!({
             "record": hex::encode(record), "index": index, "account": hex::encode(account),
-            "by": hex::encode(by.public()), "op": op, "signature": hex::encode(sig),
+            "by": hex::encode(by.public()), "op": op, "names": seen.names,
+            "head": if names.is_empty() { String::new() } else { hex::encode(head) }, "at": at,
+            "signature": hex::encode(sig),
         });
         self.raw("POST", "/v1/access", body.to_string().as_bytes()).map(|_| ())
     }
@@ -101,13 +123,35 @@ impl Users {
         let names = self.records();
         let ch = check_chain(&self.owner(), Some(self.admins()), &names, record, &changes)
             .map_err(|f| format!("the access record does not check out: {}", f.message()))?;
+        // what was seen before must still be its start: never shorter, never another
         let mut seen = self.access_seen.lock().unwrap_or_else(|e| e.into_inner());
-        let longest = seen.get(record).copied().unwrap_or(0);
-        if ch.changes.len() < longest {
-            return Err("the users service's access record got shorter: it is not to be trusted".into());
+        if let Some((len, head)) = seen.get(record) {
+            let same = ch.changes.len() >= *len as usize
+                && (*len == 0 || ch.changes.get(*len as usize - 1).map(|s| s.hash.as_str()) == Some(head.as_str()));
+            if !same {
+                return Err("the users service's access record is not the one seen before: it is not to be trusted".into());
+            }
         }
-        seen.insert(*record, ch.changes.len());
+        let head = ch.changes.last().map(|s| s.hash.clone()).unwrap_or_default();
+        seen.insert(*record, (ch.changes.len() as u64, head));
         Ok(ch)
+    }
+
+    // every record's newest (length, head) seen, for the device to keep
+    pub fn access_seen(&self) -> Vec<(Key, u64, String)> {
+        let seen = self.access_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.iter().map(|(k, (n, h))| (*k, *n, h.clone())).collect()
+    }
+
+    // what the device kept, after a restart: only ever moved forwards
+    pub fn remember_access(&self, kept: &[(Key, u64, String)]) {
+        let mut seen = self.access_seen.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, n, h) in kept {
+            let newer = seen.get(k).is_none_or(|(m, _)| n > m);
+            if newer {
+                seen.insert(*k, (*n, h.clone()));
+            }
+        }
     }
 
     // the record as the rules fold it, and where the next change goes

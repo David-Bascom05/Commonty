@@ -18,4 +18,5 @@
 
 pub mod lfs;
 pub mod name;
+pub mod rules;
 pub mod tips;
