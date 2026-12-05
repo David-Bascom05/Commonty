@@ -56,13 +56,7 @@ function account() {
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
-    section("Recovery key", rows(recoveryRow())));
-}
-
-function recoveryRow() {
-  const row = el("c-row", { icon: "recovery", title: "Recovery key", action: "Replace" });
-  row.onaction = () => go("replaceRecovery");
-  return row;
+    section("Recovery key", rows(el("c-row", { icon: "recovery", title: "Recovery key" }))));
 }
 
 // for admins: invites by email and those still open, and the fleet's members
@@ -362,41 +356,6 @@ export const password = {
     el("c-field", { id: "new-password", label: "New password", type: "password", autocomplete: "new-password", autofocus: true }),
     again(),
     el("c-button", { label: "Save password", type: "submit", full: true })));
-  },
-  back,
-};
-
-// The recovery key replaced (docs/design/accounts.md, Signing in): the current
-// key signs the hand-over, so it is typed first; the new key is shown as at
-// sign-up, and nothing changes until the person says it is saved
-export const replaceRecovery = {
-  frame: "app",
-  service: "Settings",
-  sub: true,
-  render() {
-    const body = el("div", {});
-    const ask = form(async () => {
-      const s = await invoke("manage", { action: { do: "newRecovery", key: take("current-recovery"), pin: status.needsPin ? take("again") : null } });
-      const code = el("c-codebox", { value: s.recovery ?? "" });
-      code.classList.add("print-this");
-      const save = form(async () => {
-        await invoke("manage", { action: { do: "replaceRecovery" } });
-        code.value = "";
-        toast("Recovery key replaced");
-        await refresh();
-        go("settings", { tab: "account" });
-      },
-      el("c-notice", { tone: "warn", text: "Your old key stops working once you save this one." }),
-      el("div", { className: "two" },
-        el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
-        el("c-button", { label: "I've saved it", type: "submit", full: true, autofocus: true })));
-      body.replaceChildren(code, save);
-    },
-    el("c-field", { id: "current-recovery", label: "Current recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
-    again(),
-    el("c-button", { label: "Continue", type: "submit", full: true }));
-    body.append(ask);
-    return flow("New recovery key", false, body);
   },
   back,
 };

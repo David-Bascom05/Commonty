@@ -7,7 +7,6 @@ use commonty_app_core::settings::Settings;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
 use commonty_storage::inbox;
-use commonty_storage::keys::Keys;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -47,9 +46,6 @@ pub struct Device {
     pub(crate) cfg: Config,
     pub(crate) users: Mutex<Option<Arc<Users>>>,
     pub(crate) pending: Mutex<Pending>,
-    // a recovery key being replaced: the current one and the new one, in
-    // memory only, between showing the new key and the person saying it is saved
-    pub(crate) replacing: Mutex<Option<(Keys, Keys)>>,
     // the users log as last checked
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
@@ -118,7 +114,6 @@ impl Device {
             cfg,
             users: Mutex::new(None),
             pending: Mutex::new(Pending::None),
-            replacing: Mutex::new(None),
             seen: Mutex::new(None),
             security,
             passkey,
@@ -251,7 +246,7 @@ impl Device {
         }
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
-        let by_recovery = client.access().signer.public() == client.account().root();
+        let by_recovery = client.access().signer.public() == client.owner();
         if client.account().member(&me).is_none() && !by_recovery {
             return Err("this device was removed from the account".into());
         }
@@ -307,9 +302,6 @@ impl Device {
                 inner.locked(why);
             }
         }
-        drop(inner);
-        // a replaced recovery key still to tell the users service
-        self.send_root_step();
         true
     }
 

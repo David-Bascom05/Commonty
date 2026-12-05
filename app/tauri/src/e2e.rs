@@ -299,39 +299,6 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     phone.save_locked("after.txt", b"new").unwrap();
     assert_eq!(phone.view("after.txt").unwrap().text.as_deref(), Some("new"));
 
-    // the recovery key replaced from the phone: the current one typed (and
-    // the device PIN asked again), the new one shown, then saved
-    assert!(phone.manage(&Manage::NewRecovery { key: Zeroizing::new("CRK1-00000".into()), pin: pin() }).is_err());
-    let other = commonty_storage::keys::Keys::generate().unwrap().recovery_key();
-    assert!(phone.manage(&Manage::NewRecovery { key: Zeroizing::new(other), pin: pin() }).is_err(), "another key");
-    let shown = phone.manage(&Manage::NewRecovery { key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap();
-    let replaced = shown.recovery.clone().unwrap();
-    assert!(!shown.done && replaced != recovery);
-    phone.manage(&Manage::ReplaceRecovery).unwrap();
-    assert!(phone.manage(&Manage::ReplaceRecovery).is_err(), "nothing waiting a second time");
-    // the users service took the new root; the boxes hold the hand-over
-    let st = service.lock().unwrap().state().clone();
-    let ann = st.account_named("ann").unwrap();
-    let i = commonty_accounts_core::signin::find(&st.signin, &ann).unwrap();
-    let new_root = commonty_storage::keys::Keys::from_recovery(&replaced).unwrap().owner();
-    let old_root = commonty_storage::keys::Keys::from_recovery(&recovery).unwrap().owner();
-    assert_eq!(st.signin.accounts[i].root, new_root);
-    assert_eq!(st.signin.accounts[i].storage, old_root, "the storage name stays");
-    assert!(!commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &ann, &old_root));
-    // the old key signs in nowhere; the new one does and opens the files
-    let lost = w.device("lost-paper");
-    let err = lost.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap_err();
-    assert!(err.contains("replaced") || err.contains("not this account"), "{err}");
-    let found = w.device("new-paper");
-    found
-        .sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(replaced.clone()), pin: pin() })
-        .unwrap();
-    assert_eq!(found.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
-    // the devices still in read everything, old and new
-    assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
-    phone.save_locked("after-key.txt", b"newer").unwrap();
-    assert_eq!(phone.view("after-key.txt").unwrap().text.as_deref(), Some("newer"));
-
     // the owner is never made a member or removed; ann is, by david
     let ann_key = members.iter().find(|m| m["name"] == "ann").unwrap()["key"].as_str().unwrap().to_string();
     let david_key = members.iter().find(|m| m["name"] == "david").unwrap()["key"].as_str().unwrap().to_string();
