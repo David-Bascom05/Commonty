@@ -368,8 +368,171 @@ partial_fixpoint
 def account.pinned (links : Slice account.Link) : Result Std.Usize := do
   account.pinned_loop links 0#usize 0#usize
 
+/-- [commonty_storage_core::account::vouched_step]: loop 0:
+    Source: 'core/storage/core/src/account.rs', lines 173:4-178:5 -/
+@[rust_loop]
+def account.vouched_step_loop
+  (kept : Slice (Array Std.U8 32#usize)) (prev : Slice (Array Std.U8 32#usize))
+  (devices : Slice (Array Std.U8 32#usize)) (by_device : Bool)
+  (out : alloc.vec.Vec (Array Std.U8 32#usize)) (j : Std.Usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  let i := Slice.len devices
+  if j < i
+  then
+    let a ← Slice.index_usize devices j
+    let b ← account.contains_key kept a
+    let out1 ←
+      if b
+      then alloc.vec.Vec.push out a
+      else
+        if by_device
+        then
+          do
+          let b1 ← account.contains_key prev a
+          if b1
+          then ok out
+          else alloc.vec.Vec.push out a
+        else ok out
+    let j1 ← j + 1#usize
+    account.vouched_step_loop kept prev devices by_device out1 j1
+  else ok out
+partial_fixpoint
+
+/-- [commonty_storage_core::account::vouched_step]:
+    Source: 'core/storage/core/src/account.rs', lines 170:0-180:1 -/
+@[reducible]
+def account.vouched_step
+  (kept : Slice (Array Std.U8 32#usize)) (prev : Slice (Array Std.U8 32#usize))
+  (devices : Slice (Array Std.U8 32#usize)) (by_device : Bool) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  account.vouched_step_loop kept prev devices by_device (alloc.vec.Vec.new
+    (Array Std.U8 32#usize)) 0#usize
+
+/-- [commonty_storage_core::account::root_after]:
+    Source: 'core/storage/core/src/account.rs', lines 222:0-228:1 -/
+def account.root_after
+  (root : Array Std.U8 32#usize) (l : account.Link) :
+  Result (Array Std.U8 32#usize)
+  := do
+  if l.hands_over
+  then ok l.new_root
+  else ok root
+
+/-- [commonty_storage_core::account::by_vouched]:
+    Source: 'core/storage/core/src/account.rs', lines 214:0-219:1 -/
+def account.by_vouched
+  (v : Slice (Array Std.U8 32#usize)) (root : Array Std.U8 32#usize)
+  (signer : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let b ← account.same_hash signer root
+  if b
+  then ok false
+  else account.contains_key v signer
+
+/-- [commonty_storage_core::account::vouched_after]:
+    Source: 'core/storage/core/src/account.rs', lines 205:0-211:1 -/
+def account.vouched_after
+  (v : Slice (Array Std.U8 32#usize)) (root : Array Std.U8 32#usize)
+  (prev : account.Link) (l : account.Link) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  if l.hands_over
+  then
+    let b ← core.slice.Slice.is_empty v
+    if b
+    then
+      let s := alloc.vec.Vec.deref l.devices
+      let s1 ←
+        lift (Array.to_slice (Std.Array.empty (Array Std.U8 32#usize)))
+      let s2 := alloc.vec.Vec.deref l.devices
+      account.vouched_step s s1 s2 false
+    else
+      let by_device ← account.by_vouched v root l.signer
+      let s := alloc.vec.Vec.deref prev.devices
+      let s1 := alloc.vec.Vec.deref l.devices
+      account.vouched_step v s s1 by_device
+  else
+    let by_device ← account.by_vouched v root l.signer
+    let s := alloc.vec.Vec.deref prev.devices
+    let s1 := alloc.vec.Vec.deref l.devices
+    account.vouched_step v s s1 by_device
+
+/-- [commonty_storage_core::account::vouched]: loop 0:
+    Source: 'core/storage/core/src/account.rs', lines 196:4-200:5
+    Visibility: public -/
+@[rust_loop]
+def account.vouched_loop
+  (links : Slice account.Link) (upto : Std.Usize)
+  (v : alloc.vec.Vec (Array Std.U8 32#usize)) (root : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  if i < upto
+  then
+    let i1 := Slice.len links
+    if i < i1
+    then
+      let s := alloc.vec.Vec.deref v
+      let i2 ← i - 1#usize
+      let l ← Slice.index_usize links i2
+      let l1 ← Slice.index_usize links i
+      let v1 ← account.vouched_after s root l l1
+      let root1 ← account.root_after root l1
+      let i3 ← i + 1#usize
+      account.vouched_loop links upto v1 root1 i3
+    else ok v
+  else ok v
+partial_fixpoint
+
+/-- [commonty_storage_core::account::vouched]:
+    Source: 'core/storage/core/src/account.rs', lines 189:0-202:1
+    Visibility: public -/
+def account.vouched
+  (first : Array Std.U8 32#usize) (links : Slice account.Link)
+  (upto : Std.Usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  if upto = 0#usize
+  then ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  else
+    let b ← core.slice.Slice.is_empty links
+    if b
+    then ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+    else
+      let l ← Slice.index_usize links 0#usize
+      let s := alloc.vec.Vec.deref l.devices
+      let s1 ←
+        lift (Array.to_slice (Std.Array.empty (Array Std.U8 32#usize)))
+      let s2 := alloc.vec.Vec.deref l.devices
+      let v ← account.vouched_step s s1 s2 false
+      account.vouched_loop links upto v first 1#usize
+
+/-- [commonty_storage_core::account::witness_ok]:
+    Source: 'core/storage/core/src/account.rs', lines 232:0-239:1 -/
+def account.witness_ok
+  (first : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  let v ← account.vouched first links i
+  let b ← alloc.vec.Vec.is_empty v
+  if b
+  then
+    let i1 ← i - 1#usize
+    let l ← Slice.index_usize links i1
+    let s := alloc.vec.Vec.deref l.devices
+    let l1 ← Slice.index_usize links i
+    account.contains_key s l1.witness
+  else
+    let s := alloc.vec.Vec.deref v
+    let l ← Slice.index_usize links i
+    account.contains_key s l.witness
+
 /-- [commonty_storage_core::account::hand_over_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 171:0-180:1 -/
+    Source: 'core/storage/core/src/account.rs', lines 244:0-253:1 -/
 def account.hand_over_ok
   (first : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize)
   (by_root : Bool) :
@@ -384,92 +547,52 @@ def account.hand_over_ok
     then
       if next.sealed_prev
       then
-        let s := alloc.vec.Vec.deref prev.devices
-        let b ← account.contains_key s next.witness
+        let b ← account.witness_ok first links i
         if b
         then
           let b1 ← account.was_root first links i next.new_root
           if b1
           then ok false
           else
-            let s1 := alloc.vec.Vec.deref prev.devices
-            let b2 ← account.contains_key s1 next.new_root
+            let s := alloc.vec.Vec.deref prev.devices
+            let b2 ← account.contains_key s next.new_root
             ok (¬ b2)
         else ok false
       else ok false
     else ok false
   else ok false
 
-/-- [commonty_storage_core::account::hand_overs_after]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 186:4-191:5
+/-- [commonty_storage_core::account::hands_over_after]: loop 0:
+    Source: 'core/storage/core/src/account.rs', lines 258:4-265:1
     Visibility: public -/
 @[rust_loop]
-def account.hand_overs_after_loop
-  (links : Slice account.Link) (n : Std.U64) (i : Std.Usize) :
-  Result Std.U64
-  := do
-  let i1 := Slice.len links
-  if i < i1
-  then
-    let l ← Slice.index_usize links i
-    let n1 ← if l.hands_over
-               then n + 1#u64
-               else ok n
-    let i2 ← i + 1#usize
-    account.hand_overs_after_loop links n1 i2
-  else ok n
-partial_fixpoint
-
-/-- [commonty_storage_core::account::hand_overs_after]:
-    Source: 'core/storage/core/src/account.rs', lines 183:0-193:1
-    Visibility: public -/
-@[reducible]
-def account.hand_overs_after
-  (links : Slice account.Link) («from» : Std.Usize) : Result Std.U64 := do
-  account.hand_overs_after_loop links 0#u64 «from»
-
-/-- [commonty_storage_core::account::witnessed_after]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 198:4-205:1
-    Visibility: public -/
-@[rust_loop]
-def account.witnessed_after_loop
-  (links : Slice account.Link) (devices : Slice (Array Std.U8 32#usize))
-  (i : Std.Usize) :
-  Result Bool
-  := do
+def account.hands_over_after_loop
+  (links : Slice account.Link) (i : Std.Usize) : Result Bool := do
   let i1 := Slice.len links
   if i < i1
   then
     let l ← Slice.index_usize links i
     if l.hands_over
-    then
-      let b ← account.contains_key devices l.witness
-      if b
-      then ok true
-      else let i2 ← i + 1#usize
-           account.witnessed_after_loop links devices i2
+    then ok true
     else let i2 ← i + 1#usize
-         account.witnessed_after_loop links devices i2
+         account.hands_over_after_loop links i2
   else ok false
 partial_fixpoint
 
-/-- [commonty_storage_core::account::witnessed_after]:
-    Source: 'core/storage/core/src/account.rs', lines 196:0-205:1
+/-- [commonty_storage_core::account::hands_over_after]:
+    Source: 'core/storage/core/src/account.rs', lines 256:0-265:1
     Visibility: public -/
 @[reducible]
-def account.witnessed_after
-  (links : Slice account.Link) («from» : Std.Usize)
-  (devices : Slice (Array Std.U8 32#usize)) :
-  Result Bool
-  := do
-  account.witnessed_after_loop links devices «from»
+def account.hands_over_after
+  (links : Slice account.Link) («from» : Std.Usize) : Result Bool := do
+  account.hands_over_after_loop links «from»
 
-/-- [commonty_storage_core::account::signed_after]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 210:4-217:1
+/-- [commonty_storage_core::account::backed_from]: loop 0:
+    Source: 'core/storage/core/src/account.rs', lines 277:4-286:1
     Visibility: public -/
 @[rust_loop]
-def account.signed_after_loop
-  (links : Slice account.Link) (devices : Slice (Array Std.U8 32#usize))
+def account.backed_from_loop
+  (links : Slice account.Link) (v : alloc.vec.Vec (Array Std.U8 32#usize))
   (i : Std.Usize) :
   Result Bool
   := do
@@ -477,27 +600,50 @@ def account.signed_after_loop
   if i < i1
   then
     let l ← Slice.index_usize links i
-    let b ← account.contains_key devices l.signer
+    let s := alloc.vec.Vec.deref v
+    let b ← account.contains_key s l.signer
     if b
     then ok true
-    else let i2 ← i + 1#usize
-         account.signed_after_loop links devices i2
+    else
+      if l.hands_over
+      then
+        let s1 := alloc.vec.Vec.deref v
+        let b1 ← account.contains_key s1 l.witness
+        if b1
+        then ok true
+        else
+          let s2 := alloc.vec.Vec.deref v
+          let s3 ←
+            lift (Array.to_slice (Std.Array.empty (Array Std.U8 32#usize)))
+          let s4 := alloc.vec.Vec.deref l.devices
+          let v1 ← account.vouched_step s2 s3 s4 false
+          let i2 ← i + 1#usize
+          account.backed_from_loop links v1 i2
+      else
+        let s1 := alloc.vec.Vec.deref v
+        let s2 ←
+          lift (Array.to_slice (Std.Array.empty (Array Std.U8 32#usize)))
+        let s3 := alloc.vec.Vec.deref l.devices
+        let v1 ← account.vouched_step s1 s2 s3 false
+        let i2 ← i + 1#usize
+        account.backed_from_loop links v1 i2
   else ok false
 partial_fixpoint
 
-/-- [commonty_storage_core::account::signed_after]:
-    Source: 'core/storage/core/src/account.rs', lines 208:0-217:1
+/-- [commonty_storage_core::account::backed_from]:
+    Source: 'core/storage/core/src/account.rs', lines 273:0-286:1
     Visibility: public -/
-@[reducible]
-def account.signed_after
+def account.backed_from
   (links : Slice account.Link) («from» : Std.Usize)
-  (devices : Slice (Array Std.U8 32#usize)) :
+  (v0 : Slice (Array Std.U8 32#usize)) :
   Result Bool
   := do
-  account.signed_after_loop links devices «from»
+  let s ← lift (Array.to_slice (Std.Array.empty (Array Std.U8 32#usize)))
+  let v ← account.vouched_step v0 s v0 false
+  account.backed_from_loop links v «from»
 
 /-- [commonty_storage_core::account::race_wins]:
-    Source: 'core/storage/core/src/account.rs', lines 232:0-245:1
+    Source: 'core/storage/core/src/account.rs', lines 300:0-306:1
     Visibility: public -/
 def account.race_wins
   (first : Array Std.U8 32#usize) (held : Slice account.Link)
@@ -515,37 +661,22 @@ def account.race_wins
       if common >= i1
       then ok false
       else
-        let i2 ← common - 1#usize
-        let l ← Slice.index_usize held i2
-        let n ← Slice.index_usize new common
-        let root ← account.root_at first held common
-        if n.hands_over
+        let v ← account.vouched first held common
+        let b ← account.hands_over_after new common
+        if b
         then
-          let b ← account.same_hash n.signer root
-          if b
+          let s := alloc.vec.Vec.deref v
+          let b1 ← account.backed_from new common s
+          if b1
           then
-            let s := alloc.vec.Vec.deref l.devices
-            let b1 ← account.contains_key s n.witness
-            if b1
-            then
-              let i3 ← account.hand_overs_after held common
-              if i3 = 1#u64
-              then
-                let s1 := alloc.vec.Vec.deref l.devices
-                let b2 ← account.witnessed_after held common s1
-                if b2
-                then ok false
-                else
-                  let s2 := alloc.vec.Vec.deref l.devices
-                  let b3 ← account.signed_after held common s2
-                  ok (¬ b3)
-              else ok false
-            else ok false
+            let s1 := alloc.vec.Vec.deref v
+            let b2 ← account.backed_from held common s1
+            ok (¬ b2)
           else ok false
         else ok false
 
 /-- [commonty_storage_core::account::recovery_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 248:0-254:1 -/
+    Source: 'core/storage/core/src/account.rs', lines 309:0-315:1 -/
 def account.recovery_ok
   (first : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize)
   (by_root : Bool) :
@@ -560,7 +691,7 @@ def account.recovery_ok
     account.same_hash l.recovery l1.recovery
 
 /-- [commonty_storage_core::account::links_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 256:0-283:1 -/
+    Source: 'core/storage/core/src/account.rs', lines 317:0-344:1 -/
 def account.links_ok
   (first : Array Std.U8 32#usize) (root : Array Std.U8 32#usize)
   (links : Slice account.Link) (i : Std.Usize) :
@@ -606,7 +737,7 @@ def account.links_ok
 partial_fixpoint
 
 /-- [commonty_storage_core::account::chain_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 289:0-302:1
+    Source: 'core/storage/core/src/account.rs', lines 350:0-363:1
     Visibility: public -/
 def account.chain_ok
   (first : Array Std.U8 32#usize) (links : Slice account.Link) :
@@ -635,20 +766,20 @@ def account.chain_ok
     else ok false
 
 /-- [commonty_storage_core::account::opens]:
-    Source: 'core/storage/core/src/account.rs', lines 306:0-308:1
+    Source: 'core/storage/core/src/account.rs', lines 367:0-369:1
     Visibility: public -/
 def account.opens (held : Std.U64) (bundle_gen : Std.U64) : Result Bool := do
   ok (bundle_gen <= held)
 
 /-- [commonty_storage_core::account::needs_rewrite]:
-    Source: 'core/storage/core/src/account.rs', lines 311:0-313:1
+    Source: 'core/storage/core/src/account.rs', lines 372:0-374:1
     Visibility: public -/
 def account.needs_rewrite
   (bundle_gen : Std.U64) (current : Std.U64) : Result Bool := do
   ok (bundle_gen < current)
 
 /-- [commonty_storage_core::account::next_rewrite]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 319:4-326:1
+    Source: 'core/storage/core/src/account.rs', lines 380:4-387:1
     Visibility: public -/
 @[rust_loop]
 def account.next_rewrite_loop
@@ -668,7 +799,7 @@ def account.next_rewrite_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::account::next_rewrite]:
-    Source: 'core/storage/core/src/account.rs', lines 317:0-326:1
+    Source: 'core/storage/core/src/account.rs', lines 378:0-387:1
     Visibility: public -/
 @[reducible]
 def account.next_rewrite
@@ -676,7 +807,7 @@ def account.next_rewrite
   account.next_rewrite_loop gens current 0#usize
 
 /-- [commonty_storage_core::account::may_replace]:
-    Source: 'core/storage/core/src/account.rs', lines 340:0-348:1
+    Source: 'core/storage/core/src/account.rs', lines 401:0-409:1
     Visibility: public -/
 def account.may_replace
   (stored : Std.U64) (new : Std.U64) (common : Std.U64) (fork_by_root : Bool)

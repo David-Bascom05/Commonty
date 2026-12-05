@@ -467,12 +467,228 @@ theorem account.pinned_spec (links : Slice account.Link) :
   all_goals try (intro j hj; simp at hj)
   all_goals try exact ⟨hp, fun j hj h => hq j hj h⟩
 
+@[simp]
+theorem empty_slice_val : ((Std.Array.empty (Std.Array U8 32#usize)).to_slice).val = [] := by rfl
+
+@[simp]
+theorem empty_array_val : (Std.Array.empty (Std.Array U8 32#usize)).val = [] := by rfl
+
+/-- `vouched_step`: the devices kept from `kept`, or new (not in `prev`) when a vouched device
+signed. -/
+def VStep (kept prev devs : List Hash) (byDev : Bool) : List Hash :=
+  devs.filter (fun d => decide (d ∈ kept) || (byDev && !decide (d ∈ prev)))
+
+theorem VStep_self (v : List Hash) : VStep v [] v false = v := by
+  unfold VStep
+  rw [List.filter_eq_self]
+  intro a ha; simp [ha]
+
+@[step]
+theorem account.vouched_step_loop_spec (kept prev devs : Slice Hash) (byDev : Bool)
+    (out : alloc.vec.Vec Hash) (j : Usize) (hj : j.val ≤ devs.length) (hout : out.length ≤ j.val) :
+    account.vouched_step_loop kept prev devs byDev out j ⦃ r =>
+      r.val = out.val ++ VStep kept.val prev.val (devs.val.drop j.val) byDev ⦄ := by
+  unfold account.vouched_step_loop
+  simp only []
+  split
+  · have hjl : j.val < devs.val.length := by scalar_tac
+    have hd : devs.val.drop j.val = devs.val[j.val] :: devs.val.drop (j.val + 1) :=
+      List.drop_eq_getElem_cons hjl
+    step as ⟨ a, ha ⟩
+    have hcap : out.length < Usize.max := by scalar_tac
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      step with alloc.vec.Vec.push_spec _ _ hcap as ⟨ o1, ho1 ⟩
+      step as ⟨ j1, hj1 ⟩
+      step as ⟨ r, hr ⟩
+      all_goals try (simp [alloc.vec.Vec.length, ho1]; scalar_tac)
+      rw [hr, ho1, hd, hj1]; simp [VStep, ← ha, hb.mp hbt]
+    · rename_i hbt
+      have hnk : a ∉ kept.val := fun h => hbt (hb.mpr h)
+      split
+      · rename_i hby
+        step as ⟨ b1, hb1 ⟩
+        split
+        · rename_i hb1t
+          step as ⟨ j1, hj1 ⟩
+          step as ⟨ r, hr ⟩
+          all_goals try scalar_tac
+          rw [hr, hd, hj1]; simp [VStep, ← ha, hnk, hby, hb1.mp hb1t]
+        · rename_i hb1t
+          have hnp : a ∉ prev.val := fun h => hb1t (hb1.mpr h)
+          step with alloc.vec.Vec.push_spec _ _ hcap as ⟨ o1, ho1 ⟩
+          step as ⟨ j1, hj1 ⟩
+          step as ⟨ r, hr ⟩
+          all_goals try (simp [alloc.vec.Vec.length, ho1]; scalar_tac)
+          rw [hr, ho1, hd, hj1]; simp [VStep, ← ha, hnk, hby, hnp]
+      · rename_i hby
+        step as ⟨ j1, hj1 ⟩
+        step as ⟨ r, hr ⟩
+        all_goals try scalar_tac
+        rw [hr, hd, hj1]; simp [VStep, ← ha, hnk, hby]
+  · have : devs.val.drop j.val = [] := by simp; scalar_tac
+    simp [VStep, this]
+termination_by devs.length - j.val
+decreasing_by all_goals (simp_all; scalar_tac)
+
+@[step]
+theorem account.vouched_step_spec (kept prev devs : Slice Hash) (byDev : Bool) :
+    account.vouched_step kept prev devs byDev ⦃ r => r.val = VStep kept.val prev.val devs.val byDev ⦄ := by
+  unfold account.vouched_step
+  step as ⟨ r, hr ⟩
+  all_goals try simp
+  simpa using hr
+
+def rootAfter (r : Hash) (l : account.Link) : Hash := if l.hands_over then l.new_root else r
+
+@[step]
+theorem account.root_after_spec (r : Hash) (l : account.Link) :
+    account.root_after r l ⦃ x => x = rootAfter r l ⦄ := by
+  unfold account.root_after rootAfter; split <;> simp_all
+
+def byVouched (v : List Hash) (root signer : Hash) : Bool := decide (signer ≠ root) && decide (signer ∈ v)
+
+@[step]
+theorem account.by_vouched_spec (v : Slice Hash) (root signer : Hash) :
+    account.by_vouched v root signer ⦃ b => b = byVouched v.val root signer ⦄ := by
+  unfold account.by_vouched byVouched
+  step as ⟨ b, hb ⟩
+  split
+  · rename_i h; simp [hb.mp h]
+  · rename_i h
+    step as ⟨ c, hc ⟩
+    have : signer ≠ root := fun e => h (hb.mpr e)
+    cases c <;> simp_all
+
+/-- `vouched_after`: the vouched devices after link `l`. -/
+def VAfter (v : List Hash) (root : Hash) (prev l : account.Link) : List Hash :=
+  if l.hands_over = true ∧ v = [] then VStep l.devices.val [] l.devices.val false
+  else VStep v prev.devices.val l.devices.val (byVouched v root l.signer)
+
+@[step]
+theorem account.vouched_after_spec (v : Slice Hash) (root : Hash) (prev l : account.Link) :
+    account.vouched_after v root prev l ⦃ r => r.val = VAfter v.val root prev l ⦄ := by
+  unfold account.vouched_after VAfter
+  split
+  · rename_i hh
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      have : v.val = [] := by simpa using hb.mp hbt
+      step as ⟨ s1, hs1 ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr]; simp [hh, this, Vec.deref_val, hs1]
+    · rename_i hbt
+      have : ¬ v.val = [] := fun e => hbt (hb.mpr (by simpa using e))
+      step as ⟨ bd, hbd ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hbd]; simp [hh, this, Vec.deref_val]
+  · rename_i hh
+    step as ⟨ bd, hbd ⟩
+    step as ⟨ r, hr ⟩
+    rw [hr, hbd]; simp [hh, Vec.deref_val]
+
+/-- `vouched`'s loop: link by link from `i`. -/
+def VLoop (L : List account.Link) (upto : ℕ) (v : List Hash) (root : Hash) (i : ℕ) : List Hash :=
+  if h : 1 ≤ i ∧ i < upto ∧ i < L.length then
+    VLoop L upto (VAfter v root (L[i - 1]'(by omega)) (L[i]'h.2.2)) (rootAfter root (L[i]'h.2.2)) (i + 1)
+  else v
+termination_by L.length - i
+
+/-- The vouched devices after the links before `upto` (`account.vouched`). -/
+def Vouched (first : Hash) (L : List account.Link) (upto : ℕ) : List Hash :=
+  if h : upto = 0 ∨ L = [] then []
+  else VLoop L upto (VStep (L[0]'(by cases L <;> simp_all)).devices.val [] (L[0]'(by cases L <;> simp_all)).devices.val false) first 1
+
+@[step]
+theorem account.vouched_loop_spec (links : Slice account.Link) (upto : Usize)
+    (v : alloc.vec.Vec Hash) (root : Hash) (i : Usize) (h1 : 1 ≤ i.val) :
+    account.vouched_loop links upto v root i ⦃ r => r.val = VLoop links.val upto.val v.val root i.val ⦄ := by
+  unfold account.vouched_loop
+  simp only []
+  split
+  · rename_i hup
+    split
+    · rename_i hlen
+      step as ⟨ i2, hi2 ⟩
+      step as ⟨ l, hl ⟩
+      step as ⟨ l1, hl1 ⟩
+      step as ⟨ v1, hv1 ⟩
+      step as ⟨ r1, hr1 ⟩
+      step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, hr ⟩
+      all_goals try scalar_tac
+      rw [hr, hi3, hr1, hv1]
+      conv_rhs => rw [VLoop]
+      have hc : 1 ≤ i.val ∧ i.val < upto.val ∧ i.val < links.val.length := ⟨h1, by scalar_tac, by scalar_tac⟩
+      rw [dif_pos hc]
+      have e1 : l = links.val[i.val - 1]'(by omega) := by subst hl; simp only [hi2]
+      subst e1; subst hl1; simp [Vec.deref_val]
+    · rename_i hlen
+      rw [WP.spec_ok]; rw [VLoop, dif_neg (by scalar_tac)]
+  · rename_i hup
+    rw [WP.spec_ok]; rw [VLoop, dif_neg (by scalar_tac)]
+termination_by links.length - i.val
+decreasing_by all_goals (simp_all; scalar_tac)
+
+@[step]
+theorem account.vouched_spec (first : Hash) (links : Slice account.Link) (upto : Usize) :
+    account.vouched first links upto ⦃ r => r.val = Vouched first links.val upto.val ⦄ := by
+  unfold account.vouched Vouched
+  split
+  · rename_i h; rw [WP.spec_ok]; simp_all
+  · rename_i h
+    step as ⟨ e, he ⟩
+    split
+    · rename_i het
+      rw [WP.spec_ok]; simp_all
+    · rename_i het
+      have hne : links.val ≠ [] := fun x => het (he.mpr (by simp [x]))
+      step as ⟨ l, hl ⟩
+      step as ⟨ s1, hs1 ⟩
+      step as ⟨ v, hv ⟩
+      step as ⟨ r, hr ⟩
+      rw [hr, hv, dif_neg (by simp_all)]
+      subst hl; simp [Vec.deref_val, hs1]
+
+/-- `witness_ok`: a vouched device of the link before; any of its devices when none is. -/
+def WitnessOk (first : Hash) (L : List account.Link) (i : ℕ) (hi : i < L.length) (h1 : 1 ≤ i) : Prop :=
+  if Vouched first L i = [] then (L[i]).witness ∈ (L[i - 1]'(by omega)).devices.val
+  else (L[i]).witness ∈ Vouched first L i
+
+@[step]
+theorem account.witness_ok_spec (first : Hash) (links : Slice account.Link) (i : Usize)
+    (h1 : 1 ≤ i.val) (hi : i.val < links.length) :
+    account.witness_ok first links i ⦃ r => r = true ↔ WitnessOk first links.val i.val (by scalar_tac) h1 ⦄ := by
+  unfold account.witness_ok WitnessOk
+  step as ⟨ v, hv ⟩
+  step as ⟨ b, hb ⟩
+  split
+  · rename_i hbt
+    have hv0 : Vouched first links.val i.val = [] := by rw [← hv]; simpa using hb.mp hbt
+    rw [if_pos hv0]
+    step as ⟨ i1, hi1 ⟩
+    step as ⟨ l, hl ⟩
+    step as ⟨ l1, hl1 ⟩
+    step as ⟨ c, hc ⟩
+    rw [hc]
+    have e1 : l = links.val[i.val - 1]'(by scalar_tac) := by subst hl; simp only [hi1]
+    rw [e1, hl1]; simp [Vec.deref_val]
+  · rename_i hbt
+    have hv0 : Vouched first links.val i.val ≠ [] := by
+      rw [← hv]; intro e; exact hbt (hb.mpr (by simpa using e))
+    rw [if_neg hv0]
+    step as ⟨ l, hl ⟩
+    step as ⟨ c, hc ⟩
+    rw [hc]; subst hl; simp [Vec.deref_val, hv]
+
 /-- A hand-over at link `i`: by the root in force, moving the generation and sealing the one
 before, to a key never a root before nor a device of the link before. -/
 def HandOverOk (first : Hash) (L : List account.Link) (i : ℕ) (hi : i < L.length) (h1 : 1 ≤ i)
     (byRoot : Prop) : Prop :=
   byRoot ∧ (L[i - 1]'(by omega)).gen.val < (L[i]).gen.val ∧ (L[i]).sealed_prev = true ∧
-    (L[i]).witness ∈ (L[i - 1]'(by omega)).devices.val ∧
+    WitnessOk first L i hi h1 ∧
     ¬ WasRoot first L i (L[i]).new_root ∧ (L[i]).new_root ∉ (L[i - 1]'(by omega)).devices.val
 
 /-- The recovery half stays but at a hand-over. -/
@@ -503,7 +719,7 @@ theorem account.hand_over_ok_spec (first : Hash) (links : Slice account.Link) (i
         step as ⟨ w, hwk ⟩
         split
         · rename_i hwt
-          have hw : next.witness ∈ prev.devices.val := by simpa [Vec.deref_val] using hwk.mp hwt
+          have hw := hwk.mp hwt
           step as ⟨ b, hb ⟩
           split
           · rename_i hbt
@@ -519,7 +735,7 @@ theorem account.hand_over_ok_spec (first : Hash) (links : Slice account.Link) (i
               exact hd (by simpa [Vec.deref_val] using hc.mp hcon)
         · rename_i hwt
           rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
-          intro _ _ _ hw; exact absurd (hwk.mpr (by simpa [Vec.deref_val] using hw)) hwt
+          intro _ _ _ hw; exact absurd (hwk.mpr hw) hwt
       · rename_i hs
         rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
         intro _ _ h; simp_all
@@ -809,62 +1025,14 @@ theorem account.next_rewrite_spec (gens : Slice U64) (current : U64) :
     obtain ⟨_, hk, hlt, hb⟩ := ho
     exact ⟨hk, hlt, fun j hj => by have := hb j hj (by simp); omega⟩
 
-/-- Hand-overs from `from` on. -/
-def HandOversAfter (L : List account.Link) (f : ℕ) : ℕ :=
-  ((L.drop f).filter (fun l => l.hands_over)).length
+/-- A hand-over from `from` on. -/
+def HandsOverAfter (L : List account.Link) (f : ℕ) : Prop := ∃ l ∈ L.drop f, l.hands_over = true
 
 @[step]
-theorem account.hand_overs_after_loop_spec (links : Slice account.Link) (n : U64) (i : Usize)
-    (hi : i.val ≤ links.length) (hn : n.val + (links.length - i.val) ≤ U64.max) :
-    account.hand_overs_after_loop links n i ⦃ r => r.val = n.val + HandOversAfter links.val i.val ⦄ := by
-  unfold account.hand_overs_after_loop
-  simp only []
-  split
-  · have hil : i.val < links.val.length := by scalar_tac
-    have hd : links.val.drop i.val = links.val[i.val] :: links.val.drop (i.val + 1) :=
-      List.drop_eq_getElem_cons hil
-    step as ⟨ l, hl ⟩
-    split
-    · rename_i hh
-      step as ⟨ n1, hn1 ⟩
-      step as ⟨ i2, hi2 ⟩
-      step as ⟨ r, hr ⟩
-      rw [hr, hn1, hi2]; unfold HandOversAfter; rw [hd, ← hl]; simp [hh]; omega
-    · rename_i hh
-      step as ⟨ i2, hi2 ⟩
-      step as ⟨ r, hr ⟩
-      rw [hr, hi2]; unfold HandOversAfter; rw [hd, ← hl]; simp [hh]
-  · have : links.val.drop i.val = [] := by simp; scalar_tac
-    simp [HandOversAfter, this]
-termination_by links.length - i.val
-decreasing_by all_goals (simp_all; scalar_tac)
-
-@[step]
-theorem account.hand_overs_after_spec (links : Slice account.Link) (f : Usize) (hf : f.val ≤ links.length) :
-    account.hand_overs_after links f ⦃ r => r.val = HandOversAfter links.val f.val ⦄ := by
-  unfold account.hand_overs_after
-  have hm : links.length ≤ U64.max := by
-    have h1 : links.length ≤ Usize.max := by scalar_tac
-    have h2 : Usize.max ≤ U64.max := by
-      rcases Usize.bounds_eq with h | h <;> rw [h] <;> simp [U32.max, U64.max, U32.numBits, U64.numBits]
-    omega
-  step as ⟨ r, hr ⟩
-  simpa using hr
-
-/-- A hand-over from `from` on witnessed by one of `D`. -/
-def WitnessedAfter (L : List account.Link) (f : ℕ) (D : List Hash) : Prop :=
-  ∃ l ∈ L.drop f, l.hands_over = true ∧ l.witness ∈ D
-
-/-- A link from `from` on signed by one of `D`. -/
-def SignedAfter (L : List account.Link) (f : ℕ) (D : List Hash) : Prop :=
-  ∃ l ∈ L.drop f, l.signer ∈ D
-
-@[step]
-theorem account.witnessed_after_loop_spec (links : Slice account.Link) (devices : Slice Hash)
-    (i : Usize) (hi : i.val ≤ links.length) :
-    account.witnessed_after_loop links devices i ⦃ r =>
-      r = true ↔ WitnessedAfter links.val i.val devices.val ⦄ := by
-  unfold account.witnessed_after_loop WitnessedAfter
+theorem account.hands_over_after_loop_spec (links : Slice account.Link) (i : Usize)
+    (hi : i.val ≤ links.length) :
+    account.hands_over_after_loop links i ⦃ r => r = true ↔ HandsOverAfter links.val i.val ⦄ := by
+  unfold account.hands_over_after_loop HandsOverAfter
   simp only []
   split
   · have hil : i.val < links.val.length := by scalar_tac
@@ -874,70 +1042,17 @@ theorem account.witnessed_after_loop_spec (links : Slice account.Link) (devices 
     rw [hd]
     split
     · rename_i hh
-      step as ⟨ b, hb ⟩
-      split
-      · rename_i hbt
-        rw [WP.spec_ok]; simp only [true_iff]
-        exact ⟨l, by rw [hl]; exact List.mem_cons_self .., hh, hb.mp hbt⟩
-      · rename_i hbt
-        step as ⟨ i2, hi2 ⟩
-        step as ⟨ r, hr ⟩
-        rw [hr, hi2]; unfold WitnessedAfter
-        constructor
-        · rintro ⟨x, hx, h1, h2⟩; exact ⟨x, List.mem_cons_of_mem _ hx, h1, h2⟩
-        · rintro ⟨x, hx, h1, h2⟩
-          rcases List.mem_cons.mp hx with rfl | hx
-          · rw [← hl] at h2; exact absurd (hb.mpr h2) hbt
-          · exact ⟨x, hx, h1, h2⟩
-    · rename_i hh
-      step as ⟨ i2, hi2 ⟩
-      step as ⟨ r, hr ⟩
-      rw [hr, hi2]; unfold WitnessedAfter
-      constructor
-      · rintro ⟨x, hx, h1, h2⟩; exact ⟨x, List.mem_cons_of_mem _ hx, h1, h2⟩
-      · rintro ⟨x, hx, h1, h2⟩
-        rcases List.mem_cons.mp hx with rfl | hx
-        · rw [← hl] at h1; simp_all
-        · exact ⟨x, hx, h1, h2⟩
-  · have : links.val.drop i.val = [] := by simp; scalar_tac
-    simp [this]
-termination_by links.length - i.val
-decreasing_by all_goals (simp_all; scalar_tac)
-
-@[step]
-theorem account.witnessed_after_spec (links : Slice account.Link) (f : Usize) (devices : Slice Hash)
-    (hf : f.val ≤ links.length) :
-    account.witnessed_after links f devices ⦃ r => r = true ↔ WitnessedAfter links.val f.val devices.val ⦄ := by
-  unfold account.witnessed_after
-  step*
-
-@[step]
-theorem account.signed_after_loop_spec (links : Slice account.Link) (devices : Slice Hash)
-    (i : Usize) (hi : i.val ≤ links.length) :
-    account.signed_after_loop links devices i ⦃ r =>
-      r = true ↔ SignedAfter links.val i.val devices.val ⦄ := by
-  unfold account.signed_after_loop SignedAfter
-  simp only []
-  split
-  · have hil : i.val < links.val.length := by scalar_tac
-    have hd : links.val.drop i.val = links.val[i.val] :: links.val.drop (i.val + 1) :=
-      List.drop_eq_getElem_cons hil
-    step as ⟨ l, hl ⟩
-    rw [hd]
-    step as ⟨ b, hb ⟩
-    split
-    · rename_i hbt
       rw [WP.spec_ok]; simp only [true_iff]
-      exact ⟨l, by rw [hl]; exact List.mem_cons_self .., hb.mp hbt⟩
-    · rename_i hbt
+      exact ⟨l, by rw [hl]; exact List.mem_cons_self .., hh⟩
+    · rename_i hh
       step as ⟨ i2, hi2 ⟩
       step as ⟨ r, hr ⟩
-      rw [hr, hi2]; unfold SignedAfter
+      rw [hr, hi2]; unfold HandsOverAfter
       constructor
       · rintro ⟨x, hx, h1⟩; exact ⟨x, List.mem_cons_of_mem _ hx, h1⟩
       · rintro ⟨x, hx, h1⟩
         rcases List.mem_cons.mp hx with rfl | hx
-        · rw [← hl] at h1; exact absurd (hb.mpr h1) hbt
+        · rw [← hl] at h1; simp_all
         · exact ⟨x, hx, h1⟩
   · have : links.val.drop i.val = [] := by simp; scalar_tac
     simp [this]
@@ -945,28 +1060,82 @@ termination_by links.length - i.val
 decreasing_by all_goals (simp_all; scalar_tac)
 
 @[step]
-theorem account.signed_after_spec (links : Slice account.Link) (f : Usize) (devices : Slice Hash)
-    (hf : f.val ≤ links.length) :
-    account.signed_after links f devices ⦃ r => r = true ↔ SignedAfter links.val f.val devices.val ⦄ := by
-  unfold account.signed_after
+theorem account.hands_over_after_spec (links : Slice account.Link) (f : Usize) (hf : f.val ≤ links.length) :
+    account.hands_over_after links f ⦃ r => r = true ↔ HandsOverAfter links.val f.val ⦄ := by
+  unfold account.hands_over_after
   step*
 
-/-- Two hand-overs racing from one old root, at the one fork `c` where the chains part: the new
-chain's link there is a hand-over by the root in force, witnessed by a device of the last shared
-link; the held chain hands over exactly once from `c` on, unwitnessed by those devices, and none
-of them signed anything in it from `c` on. -/
+/-- `backed_from`: a device of `v` signed a link, or witnessed a hand-over, while still listed;
+the set follows the branch (`VStep` with no one new). -/
+def Backed : List account.Link → List Hash → Bool
+  | [], _ => false
+  | l :: rest, v =>
+    decide (l.signer ∈ v) || (l.hands_over && decide (l.witness ∈ v)) ||
+      Backed rest (VStep v [] l.devices.val false)
+
+@[step]
+theorem account.backed_from_loop_spec (links : Slice account.Link) (v : alloc.vec.Vec Hash)
+    (i : Usize) (hi : i.val ≤ links.length) :
+    account.backed_from_loop links v i ⦃ r => r = Backed (links.val.drop i.val) v.val ⦄ := by
+  unfold account.backed_from_loop
+  simp only []
+  split
+  · have hil : i.val < links.val.length := by scalar_tac
+    have hd : links.val.drop i.val = links.val[i.val] :: links.val.drop (i.val + 1) :=
+      List.drop_eq_getElem_cons hil
+    step as ⟨ l, hl ⟩
+    rw [hd, ← hl]
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      rw [WP.spec_ok]; simp [Backed, Vec.deref_val] at hb ⊢; simp [hb.mp hbt]
+    · rename_i hbt
+      have hns : l.signer ∉ v.val := fun h => hbt (hb.mpr (by simpa [Vec.deref_val] using h))
+      split
+      · rename_i hh
+        step as ⟨ c, hc ⟩
+        split
+        · rename_i hct
+          rw [WP.spec_ok]; have := hc.mp hct; simp [Vec.deref_val] at this; simp [Backed, hh, this]
+        · rename_i hct
+          have hnw : l.witness ∉ v.val := fun h => hct (hc.mpr (by simpa [Vec.deref_val] using h))
+          step as ⟨ s3, hs3 ⟩
+          step as ⟨ v1, hv1 ⟩
+          step as ⟨ i2, hi2 ⟩
+          step as ⟨ r, hr ⟩
+          rw [hr, hv1, hi2]; simp [Backed, hns, hnw, Vec.deref_val, hs3]
+      · rename_i hh
+        step as ⟨ s2, hs2 ⟩
+        step as ⟨ v1, hv1 ⟩
+        step as ⟨ i2, hi2 ⟩
+        step as ⟨ r, hr ⟩
+        rw [hr, hv1, hi2]; simp [Backed, hns, hh, Vec.deref_val, hs2]
+  · have : links.val.drop i.val = [] := by simp; scalar_tac
+    rw [WP.spec_ok, this]; rfl
+termination_by links.length - i.val
+decreasing_by all_goals (simp_all; scalar_tac)
+
+@[step]
+theorem account.backed_from_spec (links : Slice account.Link) (f : Usize) (v0 : Slice Hash)
+    (hf : f.val ≤ links.length) :
+    account.backed_from links f v0 ⦃ r => r = Backed (links.val.drop f.val) v0.val ⦄ := by
+  unfold account.backed_from
+  step as ⟨ e, he ⟩
+  step as ⟨ v, hv ⟩
+  step as ⟨ r, hr ⟩
+  rw [hr, hv, he, empty_slice_val, VStep_self]
+
+/-- Two hand-overs from one old root, at the one fork `c` where the chains part: the new chain
+hands over after it and a device vouched for at the fork took part in it; none took part in the
+held chain from `c` on. -/
 def RaceWins (first : Hash) (H N : List account.Link) (c : ℕ) : Prop :=
-  ∃ (h0 : 0 < c) (hh : c < H.length) (hn : c < N.length),
-    (N[c]).hands_over = true ∧ (N[c]).signer = RootAt first H c ∧
-    (N[c]).witness ∈ (H[c - 1]'(by omega)).devices.val ∧
-    HandOversAfter H c = 1 ∧
-    ¬ WitnessedAfter H c (H[c - 1]'(by omega)).devices.val ∧
-    ¬ SignedAfter H c (H[c - 1]'(by omega)).devices.val
+  0 < c ∧ c < H.length ∧ c < N.length ∧ HandsOverAfter N c ∧
+    Backed (N.drop c) (Vouched first H c) = true ∧ Backed (H.drop c) (Vouched first H c) = false
 
 @[step]
 theorem account.race_wins_spec (first : Hash) (held new : Slice account.Link) (c : Usize) :
     account.race_wins first held new c ⦃ r => r = true ↔ RaceWins first held.val new.val c.val ⦄ := by
-  unfold account.race_wins
+  unfold account.race_wins RaceWins
   by_cases h0 : c = 0#usize
   · simp only [h0, ↓reduceIte, WP.spec_ok, Bool.false_eq_true, false_iff]
     rintro ⟨h, -⟩; simp at h
@@ -980,57 +1149,32 @@ theorem account.race_wins_spec (first : Hash) (held new : Slice account.Link) (c
   have hc0 : 0 < c.val := by scalar_tac
   have hch : c.val < held.length := by scalar_tac
   have hcn : c.val < new.length := by scalar_tac
-  step as ⟨ i2, hi2 ⟩
-  step as ⟨ l, hl ⟩
-  step as ⟨ n, hnl ⟩
-  have el : held.val[c.val - 1]'(by scalar_tac) = l := by subst hl; congr 1; scalar_tac
-  have en : new.val[c.val]'(by scalar_tac) = n := hnl.symm
-  step as ⟨ root, hroot ⟩
-  unfold RaceWins
-  simp only [el, en, ← hroot]
+  step as ⟨ v, hv ⟩
+  step as ⟨ b, hb ⟩
   split
-  · rename_i hho
-    step as ⟨ b, hb ⟩
+  · rename_i hbt
+    step as ⟨ b1, hb1 ⟩
     split
-    · rename_i hbt
-      step as ⟨ b1, hb1 ⟩
-      split
-      · rename_i hb1t
-        step as ⟨ i3, hi3 ⟩
-        split
-        · rename_i h1
-          step as ⟨ b2, hb2 ⟩
-          split
-          · rename_i hb2t
-            rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
-            rintro ⟨-, -, -, -, -, -, -, hw, -⟩
-            exact hw (by simpa [Vec.deref_val] using hb2.mp hb2t)
-          · rename_i hb2t
-            step as ⟨ b3, hb3 ⟩
-            simp only [decide_eq_true_eq]
-            constructor
-            · intro hns
-              refine ⟨hc0, hch, hcn, hho, hb.mp hbt, by simpa [Vec.deref_val] using hb1.mp hb1t,
-                by scalar_tac, fun hw => hb2t (hb2.mpr (by simpa [Vec.deref_val] using hw)),
-                fun hs => hns (hb3.mpr (by simpa [Vec.deref_val] using hs))⟩
-            · rintro ⟨-, -, -, -, -, -, -, -, hs⟩ h3
-              exact hs (by simpa [Vec.deref_val] using hb3.mp h3)
-        · rename_i h1
-          rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
-          rintro ⟨-, -, -, -, -, -, hc1, -⟩
-          apply h1; scalar_tac
-      · rename_i hb1t
-        rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
-        rintro ⟨-, -, -, -, -, hw, -⟩
-        exact hb1t (hb1.mpr (by simpa [Vec.deref_val] using hw))
-    · rename_i hbt
+    · rename_i hb1t
+      step as ⟨ b2, hb2 ⟩
+      simp only [decide_eq_true_eq]
+      rw [Vec.deref_val] at hb1 hb2
+      rw [hv] at hb1 hb2
+      constructor
+      · intro h2
+        exact ⟨hc0, hch, hcn, hb.mp hbt, by rw [← hb1]; exact hb1t, by
+          cases hx : b2 <;> simp_all⟩
+      · rintro ⟨-, -, -, -, -, h⟩ hb2t
+        rw [← hb2, hb2t] at h; cases h
+    · rename_i hb1t
       rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
-      rintro ⟨-, -, -, -, hs, -⟩
-      exact hbt (hb.mpr hs)
-  · rename_i hho
+      rintro ⟨-, -, -, -, h, -⟩
+      rw [Vec.deref_val, hv] at hb1
+      apply hb1t; rw [hb1]; exact h
+  · rename_i hbt
     rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
     rintro ⟨-, -, -, h, -⟩
-    simp_all
+    exact hbt (hb.mpr h)
 
 /-- `may_replace`: an extension; the race (`race`, `race_wins`); or a longer branch the root in
 force signed that leaves the held chain after its last hand-over. -/
