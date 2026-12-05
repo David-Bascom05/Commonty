@@ -195,7 +195,7 @@ written once and rarely read, and the devices reading them keep their own
 cache. Memory left to ZFS's default (up to half) is memory services cannot use.
 
 **The core keeps a reserve.** The base system (SSH, journald, the update agent,
-unlock and enrolment, the report, the tunnel) runs in `system.slice`, which
+unlock and enrolment, the report, the box's own tunnel) runs in `system.slice`, which
 keeps 256 MiB however short memory is and is the last place memory is taken
 from up to 384 MiB; the admin's sessions keep 64 MiB. Its named services are
 the last the kernel would kill, and systemd-oomd never looks at them.
@@ -222,7 +222,8 @@ Restarting is recovery; what keeps the job done while a service is down:
 |---------------------|--------------------------------------------------------------|
 | Storage             | The other boxes serve its pieces (2 + 1), and repair rebuilds what it held if it stays away. Its writes are a temporary file flushed and renamed, and leftovers are cleared at start, so a kill loses nothing written. |
 | Mail                | The mail Worker holds members' mail until a box takes it.    |
-| Updates, alerts, SSH, unlock, tunnel | Never shed: they are the core, in the reserve. |
+| Git and its tunnel connector | The other boxes serve the public repositories, and their connectors carry the git site. Private repositories live in storage, so nothing is lost. |
+| Updates, alerts, SSH, unlock, the box's own tunnel | Never shed: they are the core, in the reserve. |
 | A service on one box only (any added before failover exists) | Nothing: it is restarted and reported, and down until it runs again. |
 
 ## Update order and reboots

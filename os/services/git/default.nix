@@ -103,6 +103,13 @@ in
       group = "commonty-storage";
       mode = "0700";
     };
+    # restarted with backoff, and shed before storage for memory
+    commonty.shed = {
+      commonty-git.cover = "the other boxes serve the public repositories, and private ones live in storage, so nothing is lost";
+      commonty-git-tunnel = lib.mkIf cfg.tunnel {
+        cover = "the other boxes' connectors carry the git site";
+      };
+    };
     systemd.services.commonty-git = {
       description = "Public git repositories, served read-only";
       wantedBy = [ "multi-user.target" ];
@@ -122,8 +129,6 @@ in
         # the storage server's user, reading its store and never writing it
         User = "commonty-storage";
         Group = "commonty-storage";
-        Restart = "always";
-        RestartSec = 10;
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadOnlyPaths = [ storage.dataDir ];
@@ -160,8 +165,6 @@ in
         ExecStart = "${lib.getExe cfg.tunnelPackage} tunnel --no-autoupdate --metrics 127.0.0.1:20242 run --token-file %d/token";
         LoadCredential = "token:${config.sops.secrets.git-tunnel-token.path}";
         DynamicUser = true;
-        Restart = "always";
-        RestartSec = 10;
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

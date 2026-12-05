@@ -28,6 +28,10 @@ owner's device.
   organisation.
 - Boxes serve the site, through one Cloudflare tunnel every box connects to,
   so it stays up while any box is up.
+- On a box, `commonty-git` and its tunnel connector run in `commonty.slice`
+  and may be shed when memory runs short (os.md, Memory and hangs): restarted
+  with backoff, and while one box's are down the others serve the site.
+  Nothing is lost: private repositories live in storage.
 
 ## Public and private
 
