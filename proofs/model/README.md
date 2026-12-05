@@ -621,3 +621,23 @@ axioms only.
 Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_less`, `winner`,
 `superseded`) compute these definitions; the ids' order is any linear order, `Bytes` being the
 32-byte lexicographic one.
+
+`Git/Lfs.lean` models Git LFS objects (docs/design/git.md, Large files). The hash is any function;
+"no collision among the bytes involved" is a hypothesis of the theorems that need it.
+
+- `Git.Lfs.accept_spec`, `accept_original`: whatever a box answers, the agent keeps only bytes
+  that hash to the oid; with no collision among the answers, the object that was pushed.
+- `Git.Lfs.serve_spec`: a box serves an object only for an oid a pointer names in a commit its
+  served tips reach, and only bytes that hash to that oid and come to the pointer's size.
+- `Git.Lfs.stream_prefix`, `stream_whole`: sending the verified parts again, each checked against
+  its part hash, gives a prefix of the verified bytes, and all of them when not cut short.
+- `Git.Lfs.view_private`: every private record is in storage, so a synced device's view of a
+  private repository says private (`Fresh::may_publish`).
+- `Git.Lfs.inv_step`, `inv_init`, `inv_run`, `no_plain_private`: with writes in the clear only
+  from a view saying public, and going private deleting clear copies from the boxes it reaches,
+  after any run a private repository's objects are in the clear on no box except one going private
+  did not reach (cleaned when a later run reaches it).
+
+Not modelled: that the Rust computes these definitions (pointer parsing is property-tested in
+`core/git/core/tests/lfs.rs`); new records being the newest (`hnew`) is the device numbering from
+the newest it read.

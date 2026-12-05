@@ -359,6 +359,8 @@ impl Public {
         if self.stores.len() > 1 {
             groups.push(self.stores.clone());
         }
+        // each part read to check it, once, whichever groups list it
+        let mut checked: BTreeMap<String, bool> = BTreeMap::new();
         for stores in groups {
             let one = Public::new(stores.clone(), "");
             let one = Public { base: self.base.clone(), ..one };
@@ -366,7 +368,14 @@ impl Public {
                 let prefix = format!("{}lfs/{oid}.{total}.", self.base);
                 let mut ok = |i: u32, h: &str| {
                     let name = format!("{prefix}{i}.{h}");
-                    stores.iter().any(|s| s.get(&name).is_ok_and(|b| hash_hex(&b) == h))
+                    if let Some(r) = checked.get(&name) {
+                        return *r;
+                    }
+                    let r = stores
+                        .iter()
+                        .any(|s| get_part(s.as_ref(), &name).is_some_and(|b| hash_hex(&b) == h));
+                    checked.insert(name, r);
+                    r
                 };
                 match combos(&have, &mut ok) {
                     Ok(cs) => {
@@ -393,19 +402,31 @@ impl Public {
 // has more than one listed hash, each is read first and kept only if its
 // bytes hash to the BLAKE3 its name carries (`ok`); the choices are made
 // from what is left, and the whole's hash decides which is the object.
-// Past MOST_COMBOS the set is refused, loudly, never cut short.
+// The work is bounded, and past a bound the set is refused, loudly, never
+// cut short: at most MOST_LISTED hashes listed for one part, MOST_CHECKS
+// parts read to check them, MOST_COMBOS choices.
 pub const MOST_COMBOS: usize = 256;
+pub const MOST_LISTED: usize = 32;
+pub const MOST_CHECKS: usize = 64;
 
 pub fn combos(
     have: &BTreeMap<u32, BTreeSet<String>>,
     ok: &mut dyn FnMut(u32, &str) -> bool,
 ) -> Result<Vec<Vec<String>>, String> {
+    if have.values().any(|h| h.len() > MOST_LISTED) {
+        return Err(format!("more than {MOST_LISTED} hashes listed for one part: parts made up, refused"));
+    }
+    let mut checks = 0;
     let mut out: Vec<Vec<String>> = vec![vec![]];
     for (i, hashes) in have {
         let good: Vec<&String> = if hashes.len() == 1 {
             // one choice: checked as it is read
             hashes.iter().collect()
         } else {
+            checks += hashes.len();
+            if checks > MOST_CHECKS {
+                return Err(format!("more than {MOST_CHECKS} parts to check: parts made up, refused"));
+            }
             hashes.iter().filter(|h| ok(*i, h)).collect()
         };
         if good.is_empty() {
@@ -428,6 +449,13 @@ pub fn combos(
             .collect();
     }
     Ok(out)
+}
+
+// a part's bytes from one box, never more than a part: a box's answer past
+// PART is not a part
+pub fn get_part(s: &dyn PieceStore, name: &str) -> Option<Vec<u8>> {
+    let b = s.get_range(name, 0, PART as u64 + 1).ok()?;
+    (b.len() <= PART).then_some(b)
 }
 
 // how many parts an object of `size` bytes is kept in
@@ -464,7 +492,7 @@ impl Read for PartsReader {
             let found = self
                 .stores
                 .iter()
-                .find_map(|s| s.get(&name).ok().filter(|b| hash_hex(b) == *h));
+                .find_map(|s| get_part(s.as_ref(), &name).filter(|b| hash_hex(b) == *h));
             self.cur = found.ok_or_else(|| std::io::Error::other(format!("no box holds part {i} as its name says")))?;
             self.pos = 0;
             self.next += 1;

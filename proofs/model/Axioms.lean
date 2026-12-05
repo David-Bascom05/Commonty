@@ -233,3 +233,13 @@ import Git
 #print axioms Git.Tips.box_signed
 #print axioms Git.Tips.reader_monotone
 #print axioms Git.Tips.conflict_not_winner
+#print axioms Git.Lfs.accept_spec
+#print axioms Git.Lfs.accept_original
+#print axioms Git.Lfs.serve_spec
+#print axioms Git.Lfs.stream_prefix
+#print axioms Git.Lfs.stream_whole
+#print axioms Git.Lfs.view_private
+#print axioms Git.Lfs.inv_step
+#print axioms Git.Lfs.inv_init
+#print axioms Git.Lfs.inv_run
+#print axioms Git.Lfs.no_plain_private

@@ -68,7 +68,9 @@ Decided 2026-12-05 (David approved the direction).
   each is read and kept only if its bytes match its name; the choices of
   what is left are tried, each box's listing on its own first (so one box
   cannot crowd out another's), then all boxes' together, and the whole's
-  hash decides. More than 256 choices is refused, loudly.
+  hash decides. The work is bounded and refused, loudly, past it: 32 hashes
+  listed for one part, 64 parts read to check them, 256 choices; a part
+  read is never more than 16 MB.
 - The box serves git-lfs's batch API for downloads, anonymous, at
   `git.commonty.org/<owner>/<repo>.git/info/lfs`, so a plain `git clone`
   over HTTPS with git-lfs installed gets the files. It serves only objects a

@@ -245,7 +245,7 @@ fn git_lfs_end_to_end() {
     };
     plant(&small_oid, b"not the small file");
     // and the first box lists twenty more made-up parts for it, ahead of
-    // the real one, each matching its own name
+    // the real one, each matching its own name: read and passed over
     for j in 0..20u8 {
         let junk = vec![j; 100];
         let d = w.p("box1").join("git/pub/big/lfs");
@@ -275,6 +275,15 @@ fn git_lfs_end_to_end() {
     // made-up set for it: sent all the same, and served
     let third = noise(5000, 13);
     plant(&sha256_hex(&third), b"not the third file");
+    // the second box lists five thousand names for one of its parts: it is
+    // refused for that object without reading them, the first box answers
+    {
+        let d = w.p("box2").join("git/pub/big/lfs");
+        let oid = sha256_hex(&third);
+        for j in 0..5000u32 {
+            std::fs::write(d.join(format!("{oid}.1.0.{}", hex(blake3::hash(&j.to_le_bytes()).as_bytes()))), b"x").unwrap();
+        }
+    }
     std::fs::write(b.join("third.bin"), &third).unwrap();
     w.ok("desktop", &b, &["git", "pull", "-q", "--no-rebase", "origin", "main"]);
     w.ok("desktop", &b, &["git", "add", "-A"]);

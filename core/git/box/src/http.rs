@@ -455,8 +455,7 @@ async fn lfs_object(State(app): State<App>, Path((o, r, oid)): Path<(String, Str
         for (name, hash) in obj.parts {
             let s = space.clone();
             let got = tokio::task::spawn_blocking(move || {
-                s.0.get(&name)
-                    .ok()
+                commonty_git::area::get_part(s.0.as_ref(), &name)
                     .filter(|b| commonty_git::record::hex(blake3::hash(b).as_bytes()) == hash)
             })
             .await;

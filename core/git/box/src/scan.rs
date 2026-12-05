@@ -468,9 +468,8 @@ fn check_lfs(
     // and kept only if its bytes match its name; each choice of those
     let mut ok = |i: u32, ph: &str| {
         let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-        space
-            .get(&name)
-            .is_ok_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
+        commonty_git::area::get_part(space, &name)
+            .is_some_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
     };
     let choices = match commonty_git::area::combos(have, &mut ok) {
         Ok(c) => c,
@@ -485,7 +484,7 @@ fn check_lfs(
         let mut parts = Vec::new();
         for (i, ph) in choice.iter().enumerate() {
             let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-            let Ok(b) = space.get(&name) else { continue 'choices };
+            let Some(b) = commonty_git::area::get_part(space, &name) else { continue 'choices };
             if commonty_git::record::hex(blake3::hash(&b).as_bytes()) != *ph {
                 continue 'choices;
             }
