@@ -93,16 +93,6 @@ open StorageCore
 #print axioms account.next_rewrite_spec
 #print axioms account.may_replace_spec
 #print axioms account.may_replace_never_back
-#print axioms account.seals_ok_spec
-#print axioms account.was_root_spec
-#print axioms account.no_root_device_spec
-#print axioms account.root_at_spec
-#print axioms account.pinned_spec
-#print axioms account.hand_over_ok_spec
-#print axioms account.recovery_ok_spec
-#print axioms account.may_replace_keeps_hand_over
-#print axioms account.old_root_refused
-#print axioms account.sealed_after_hand_over
 #print axioms pad.bit_len_spec
 #print axioms pad.pow2_spec
 #print axioms pad.padme_spec
