@@ -67,7 +67,7 @@ let
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
-    version = "0.2.0";
+    version = "0.3.0";
     inherit src;
     cargoLock.lockFile = ../Cargo.lock;
     # lto, one codegen unit, stripped
