@@ -497,12 +497,16 @@ pub fn svc_index(s: Service) -> u8 {
     }
 }
 
+fn team_has(t: &Team, k: &Key) -> bool {
+    key_in(&t.people, k)
+}
+
 // the teams `k` is in
 pub fn teams_of(teams: &[Team], k: &Key) -> Vec<u64> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < teams.len() {
-        if key_in(&teams[i].people, k) {
+        if team_has(&teams[i], k) {
             out.push(teams[i].id);
         }
         i += 1;
@@ -1305,7 +1309,8 @@ fn move_epochs(before: &Access, after: &mut Access, people: &[Key]) -> Result<()
 fn mark_lost(rb: &Reach, ra: &Reach, keys: &[KeySet], lost: &mut Vec<bool>) {
     let mut k = 0;
     while k < keys.len() {
-        if reach_level(rb, &keys[k].at) > 0 && reach_level(ra, &keys[k].at) == 0 && k < lost.len() {
+        let at = keys[k].at;
+        if reach_level(rb, &at) > 0 && reach_level(ra, &at) == 0 && k < lost.len() {
             lost[k] = true;
         }
         k += 1;
