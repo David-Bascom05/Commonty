@@ -108,9 +108,11 @@ nothing it can sign and nothing new it can open.
   records know it. The root in force is a second thing: the first root
   until a hand-over, then the key the newest hand-over named.
 - The hand-over is a link signed by the root in force. It names the new
-  root, which signs the same link too (proof that its holder made it), a
-  new recovery half, and a new generation sealed to the link's devices and
-  the new recovery half only, with the one before sealed under it. It must
+  root, which signs the same link too (proof that its holder made it), and
+  a device of the link before, which signs it as well (its witness: the
+  owner, not only whoever holds the old key, made it). It carries a new
+  recovery half, and a new generation sealed to the link's devices and the
+  new recovery half only, with the one before sealed under it. It must
   move the generation. A hand-over never names a key that was ever the
   account's root, or one of its devices, and no link ever lists a root, old
   or current, as a device.
@@ -123,22 +125,44 @@ nothing it can sign and nothing new it can open.
   generations, stripe and keep records, "this box is mine" records,
   requests and take-backs are refused.
 - Linear: a box (and the Worker) never takes a branch that leaves its chain
-  at or before the last hand-over it holds, whoever signed it; past a
-  hand-over it takes extensions, and the new root's take-backs after it. So
-  at every box the first hand-over it takes wins, and a second hand-over by
-  the old root, before or after, is refused there for good. Each box keeps
-  the head it took (`account-head`), so a box that lost its chain still
-  never goes back.
+  at or before the last hand-over it holds, with one exception, the race
+  below; past a hand-over it takes extensions, and the new root's
+  take-backs after it. Each box keeps the head it took (`account-head`), so
+  a box that lost its chain still never goes back.
+- The race: two hand-overs of one old root, the owner's and a rival's
+  (someone else holds the old key), may reach a box in either order. The
+  owner's is witnessed by one of the owner's devices; a holder of the old
+  key alone has no device of the account, so it can only add a device of
+  its own with the old root and have that witness. A box holding the
+  rival's takes the owner's when, at the one link where the two chains
+  part, the owner's next link is a hand-over by the root in force witnessed
+  by a device of the last link both share, and the rival's branch hands
+  over exactly once, witnessed by no such device, and holds no link any
+  such device signed. Nothing else displaces a hand-over a box holds: not
+  an older fork from before an earlier hand-over, not a fork deeper than
+  where the chains part, not a device the owner revoked since. The owner's
+  device pushes its chain at every sync, so it takes back every box it
+  reaches; a rival can never take one back from it.
 - A box that missed the hand-over still takes the old root, until it has
   the link: then nothing the old root signs counts there, records it took
   meanwhile included. Every sync pushes the link to every box and to the
   Worker, and status lists the boxes that do not have it yet, as for a
   revoke.
-- The boxes are not one ledger: if someone else holds the old key, they
-  can race a hand-over of their own to boxes that have not taken the
-  owner's yet, and keep those. Replacing a key that may have been seen is
-  a race against whoever saw it; done at once, the owner's reaches every
-  reachable box and the Worker in one step.
+- The threat, plainly. Someone holding only the old key, during the window
+  before a box (or the Worker) has the owner's hand-over: they are the root
+  there, as before any replacement. They can sign requests that box takes,
+  add a device of their own, take the account back there, and hand over to
+  a key of theirs. After the owner's chain reaches that box, all of that is
+  undone there: the owner's hand-over wins the race, and from then on
+  nothing the old key or the devices it added sign counts. A box the
+  owner's devices never reach again stays theirs until one does. Someone
+  holding the old key and also one of the owner's devices (a stolen device
+  not yet revoked) can witness a hand-over too; between two witnessed
+  hand-overs the first a box takes stays. That is the stolen-device case:
+  revoke it, and replace the key from a device that is still the owner's.
+- Done means done everywhere: the app says the key is replaced only when
+  every box the account uses, the storage Worker and the users Worker hold
+  it, and otherwise what is left; every sync pushes it on.
 - Re-sealing is a revoke's: records are signed again by the device, every
   bundle is rewritten under the new generation in the background, each
   device seals its catalog anew at its next sync, and "this box is mine"
@@ -169,8 +193,9 @@ What a holder of the old key can still do, and cannot:
 - They cannot open any generation made at or after the hand-over, so
   nothing written after it: files, catalogs, "this box is mine" records.
 - Once a box or the Worker has the hand-over, nothing they sign counts
-  there, and they cannot hand over again. At the users Worker their key
-  speaks for nobody from the moment it takes the step (accounts.md).
+  there, and they cannot hand over again or win a box back. At the users
+  Worker their key speaks for nobody from the moment it takes the step
+  (accounts.md).
 
 ## History
 
@@ -355,10 +380,12 @@ Only the owner reads, and nothing is faked:
 12. A box missing part of its pieces passes N random checks only with a
     probability that is provably small.
 13. Replacing the recovery key: once a box or the Worker holds a hand-over,
-    no step it takes accepts anything the old root signed; a root hands over
-    at most once on any chain a box takes (no two accepted successors); and
-    every generation made after the hand-over is sealed only to the new
-    recovery half and the devices.
+    no step it takes accepts anything the old root signed, against
+    everything a holder of the old key alone can offer; a hand-over a box
+    holds is displaced only by the race, at the one link where two chains
+    part, with a witness that is a device of the last link they share (no
+    two accepted successors otherwise); and every generation made after the
+    hand-over is sealed only to the new recovery half and the devices.
 
 Not proofs, and as important:
 

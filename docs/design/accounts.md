@@ -131,9 +131,16 @@ about them. Git (git.md) and storage (storage.md) build on it.
   removed keys, so it never speaks for the account or anyone again, and
   signing in with it is refused. The account's storage name (the first
   root) is kept beside it, since the root no longer names it. The app
-  hands over at the boxes first and at the users Worker only once a box
-  holds the hand-over; the signed step waits on the device and is sent
-  again until taken. The step names no name, so the names log's rule
+  signs the users Worker's step first and saves it on the device, then
+  hands over at the boxes, then tells the storage Worker and the users
+  Worker, each at once. The saved step is sent at every unlock and sync,
+  only once the device's account holds the hand-over, until the users
+  Worker takes it; a stop anywhere in between resumes from it. The app
+  says done only when every box, the storage Worker and the users Worker
+  hold the new key, and what is left otherwise. If the users Worker
+  refuses the saved step (another step took its number), Settings shows
+  the replacement as unfinished and Finish asks for both keys again and
+  signs a new step. The step names no name, so the names log's rule
   cut-over (records before `RULE_CUTOVER` meet only the first name rule)
   does not touch it.
 - Everything lost, recovery key included: the account and its files are gone
