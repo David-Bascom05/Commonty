@@ -154,6 +154,8 @@ pub enum Risk {
     /// a branch or tag deleted by a push
     DeleteRef { repo: String, name: String },
     MakePublic { repo: String },
+    /// going private without the Git LFS objects no box gives back
+    PrivateLosing { repo: String },
     DeleteRepo { repo: String },
     DeleteFile { name: String },
     /// `reaching`: the member an alias reaches, as the app found it
@@ -169,6 +171,9 @@ impl Risk {
                 if *replaces == 1 { "" } else { "s" }
             ),
             Risk::DeleteRef { repo, name } => format!("delete {name} in {repo}"),
+            Risk::PrivateLosing { repo } => {
+                format!("make {repo} private, losing for good any Git LFS object no box gives back")
+            }
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteFile { name } => format!("delete {name}"),
@@ -284,6 +289,7 @@ impl Request {
         match self {
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
+            Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
             // an alias's member, as the program said it: the app sends only
             // if that is whom the alias reaches
@@ -408,6 +414,11 @@ impl Request {
                 if confirm.as_deref().is_some_and(|c| !plain(c, 64)) {
                     return Err("not a username".into());
                 }
+                // only an alias (a dot before any @) reaches a member the
+                // mail service names; for a username it would only mislead
+                if confirm.is_some() && !to.split('@').next().unwrap_or_default().contains('.') {
+                    return Err("--confirm is for an alias".into());
+                }
                 Ok(())
             }
         }
@@ -506,6 +517,10 @@ mod tests {
         assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "pay \u{202e}gnp.exe", "body": "" })).is_err());
         assert!(p(json!({ "do": "files.delete", "name": "a\u{200b}b" })).is_err());
         assert!(p(json!({ "do": "mail.send", "to": "li\u{2028}x", "subject": "s", "body": "" })).is_err());
+        assert!(p(json!({ "do": "mail.send", "to": "eve", "confirm": "alice", "subject": "s", "body": "" })).is_err());
+        assert!(p(json!({ "do": "mail.send", "to": "shop.x7f2", "confirm": "alice", "subject": "s", "body": "" })).is_ok());
+        assert!(p(json!({ "do": "git.private", "repo": "a", "loseMissing": true })).unwrap().risk().is_some());
+        assert!(p(json!({ "do": "git.private", "repo": "a" })).unwrap().risk().is_none());
     }
 
     #[test]

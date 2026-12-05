@@ -51,6 +51,30 @@ impl Program {
         }
     }
 
+    /// Installed where programs are installed: system folders, Nix's
+    /// store, Program Files. A file anywhere else may have named itself
+    /// after another program, so its question says where it is
+    pub fn installed(&self) -> bool {
+        let p = self.path.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
+        let unix = ["/usr/", "/bin/", "/sbin/", "/opt/", "/nix/store/", "/snap/", "/applications/", "/system/",
+            "/library/", "/run/current-system/", "/var/lib/flatpak/"];
+        let windows = ["c:/program files/", "c:/program files (x86)/", "c:/windows/"];
+        unix.iter().chain(windows.iter()).any(|d| p.starts_with(d))
+            || p.contains("/appdata/local/programs/")
+    }
+
+    /// The program as a question names it: its name, and where it is when
+    /// that is not where programs are installed
+    pub fn label(&self) -> String {
+        if self.installed() {
+            self.name()
+        } else {
+            let p = self.shown_path();
+            let dir = p.rsplit_once(['/', '\\']).map(|(d, _)| d.to_string()).unwrap_or(p.clone());
+            format!("{} (from {dir})", self.name())
+        }
+    }
+
     pub fn key(&self) -> String {
         format!("{}-{}", self.pid, self.start)
     }
@@ -466,6 +490,11 @@ mod tests {
         assert_eq!(n("/usr/bin/kitty"), "kitty");
         assert_eq!(n(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
         assert_eq!(n("/usr/bin/python3 (deleted)"), "python3");
+        let l = |s: &str| Program { pid: 1, start: 0, path: PathBuf::from(s) }.label();
+        assert_eq!(l("/usr/bin/kitty"), "kitty");
+        assert_eq!(l("/home/d/.cache/x/kitty"), "kitty (from /home/d/.cache/x)");
+        assert_eq!(l(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
+        assert_eq!(l(r"C:\Users\d\Downloads\Code.exe"), r"Code (from C:\Users\d\Downloads)");
     }
 
     #[test]

@@ -57,6 +57,11 @@ pub struct Device {
     pub(crate) security: Option<Box<dyn Authenticator>>,
     pub(crate) passkey: Option<Box<dyn Authenticator>>,
     pub(crate) online: crate::online::Online,
+    // a lock asked for and not yet taken (a program's long request holds
+    // the state): every program is cut off at once, before it is
+    pub(crate) locking: std::sync::atomic::AtomicUsize,
+    // the sitting as last read, for when the state is held (0: locked)
+    seen_session: std::sync::atomic::AtomicU64,
 }
 
 impl Inner {
@@ -126,6 +131,8 @@ impl Device {
             security,
             passkey,
             online: Default::default(),
+            locking: Default::default(),
+            seen_session: Default::default(),
         }
     }
 
@@ -330,10 +337,18 @@ impl Device {
         crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
     }
 
+    /// Locked: programs are cut off at once (`session` says locked from
+    /// now on), and the key goes as soon as a request under way lets go
     pub fn lock(&self, why: Why) {
+        use std::sync::atomic::Ordering;
+        self.locking.fetch_add(1, Ordering::SeqCst);
+        self.seen_session.store(0, Ordering::SeqCst);
         let mut inner = self.inner();
         let why = inner.lock.lock(why);
         inner.locked(why);
+        self.seen_session.store(0, Ordering::SeqCst);
+        drop(inner);
+        self.locking.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// Unlocked now, without locking for idleness first (the idle tick does)
@@ -362,6 +377,9 @@ impl Device {
     }
 
     pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+        if self.locking.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
         inner.locked(why);
@@ -416,11 +434,29 @@ impl Device {
 
     /// The sitting while unlocked (the lock's epoch), None while locked: a
     /// program is served only within the sitting it was allowed in
+    /// Never waits on a request under way: then it answers as last read,
+    /// and locked once a lock is asked for
     pub fn session(&self) -> Option<u64> {
-        let mut inner = self.inner();
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        let mut inner = match self.inner.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return self.seen_session.load(Ordering::SeqCst).checked_sub(1);
+            }
+        };
         let why = inner.lock.tick(now());
         inner.locked(why);
-        (inner.lock.is_unlocked() && inner.client.is_some()).then(|| inner.lock.epoch())
+        let s = (inner.lock.is_unlocked() && inner.client.is_some()).then(|| inner.lock.epoch());
+        drop(inner);
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        self.seen_session.store(s.map_or(0, |e| e + 1), Ordering::SeqCst);
+        s
     }
 
     /// Developer settings on or off, kept; only agent.rs, after the PIN

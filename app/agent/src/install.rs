@@ -150,16 +150,31 @@ fn marked(line: &[u8]) -> bool {
     l.ends_with(LINE_MARK.as_bytes())
 }
 
-// written whole beside it, then renamed over it, keeping its permissions
+// Written whole beside it, made with its mode from the start, then
+// renamed over it; nothing left behind on failure. A start file that is a
+// link (a dotfile manager's) is not rewritten: the line is left to the
+// person, and said
 #[cfg(unix)]
 fn replace(f: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    if std::fs::symlink_metadata(f).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::other(format!("{} is a link, left as it is", f.display())));
+    }
+    let mode = std::fs::metadata(f).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600) | 0o600;
     let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = f.with_file_name(format!(".{name}.commonty-new"));
-    std::fs::write(&tmp, bytes)?;
-    if let Ok(m) = std::fs::metadata(f) {
-        std::fs::set_permissions(&tmp, m.permissions())?;
+    let _ = std::fs::remove_file(&tmp);
+    let r = (|| {
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        std::fs::rename(&tmp, f)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, f)
+    r
 }
 
 /// A marked line in the shells' start files, where `to` is not on PATH yet.
@@ -183,8 +198,10 @@ fn on_path(to: &Path, h: &Path) -> io::Result<Vec<String>> {
             bytes.push(b'\n');
         }
         bytes.extend_from_slice(line(to, h).as_bytes());
-        replace(&f, &bytes)?;
-        out.push(f.display().to_string());
+        match replace(&f, &bytes) {
+            Ok(()) => out.push(f.display().to_string()),
+            Err(e) => eprintln!("developer settings: {e}"),
+        }
     }
     Ok(out)
 }
@@ -208,7 +225,9 @@ fn off_path(_to: &Path, h: &Path) -> io::Result<()> {
                 kept.push(b'\n');
             }
         }
-        replace(&f, &kept)?;
+        if let Err(e) = replace(&f, &kept) {
+            eprintln!("developer settings: {e}");
+        }
     }
     Ok(())
 }
@@ -229,30 +248,44 @@ mod winpath {
         std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect()
     }
 
-    pub fn get() -> String {
+    /// The user's own PATH; empty only when there is none. Any other
+    /// failure is an error, so the PATH is never written over from nothing
+    pub fn get() -> io::Result<String> {
+        const NOT_FOUND: u32 = 2;
         unsafe {
             let (key, name) = (w("Environment"), w("Path"));
-            let mut len = 0u32;
             let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
-            let r = RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), flags, None, None, Some(&mut len));
-            if r.is_err() || len == 0 {
-                return String::new();
+            for _ in 0..4 {
+                let mut len = 0u32;
+                let r = RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), flags, None, None, Some(&mut len));
+                if r.0 == NOT_FOUND {
+                    return Ok(String::new());
+                }
+                if r.is_err() {
+                    return Err(io::Error::from_raw_os_error(r.0 as i32));
+                }
+                let mut buf = vec![0u16; len as usize / 2 + 1];
+                let mut got = (buf.len() * 2) as u32;
+                let r = RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(name.as_ptr()),
+                    flags,
+                    None,
+                    Some(buf.as_mut_ptr() as *mut _),
+                    Some(&mut got),
+                );
+                // changed between the two reads: read it again
+                if r.0 == 234 {
+                    continue;
+                }
+                if r.is_err() {
+                    return Err(io::Error::from_raw_os_error(r.0 as i32));
+                }
+                let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                return Ok(String::from_utf16_lossy(&buf[..n]));
             }
-            let mut buf = vec![0u16; len as usize / 2 + 1];
-            let r = RegGetValueW(
-                HKEY_CURRENT_USER,
-                PCWSTR(key.as_ptr()),
-                PCWSTR(name.as_ptr()),
-                flags,
-                None,
-                Some(buf.as_mut_ptr() as *mut _),
-                Some(&mut len),
-            );
-            if r.is_err() {
-                return String::new();
-            }
-            let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-            String::from_utf16_lossy(&buf[..n])
+            Err(io::Error::other("the user's PATH kept changing"))
         }
     }
 
@@ -288,7 +321,7 @@ mod winpath {
 /// Windows: the folder on the user's own PATH (`HKCU\Environment`)
 #[cfg(windows)]
 fn on_path(to: &Path, _h: &Path) -> io::Result<Vec<String>> {
-    let cur = winpath::get();
+    let cur = winpath::get()?;
     let dir = to.display().to_string();
     if cur.split(';').any(|p| p.eq_ignore_ascii_case(&dir)) {
         return Ok(Vec::new());
@@ -301,7 +334,7 @@ fn on_path(to: &Path, _h: &Path) -> io::Result<Vec<String>> {
 
 #[cfg(windows)]
 fn off_path(to: &Path, _h: &Path) -> io::Result<()> {
-    let cur = winpath::get();
+    let cur = winpath::get()?;
     let dir = to.display().to_string();
     if !cur.split(';').any(|p| p.eq_ignore_ascii_case(&dir)) {
         return Ok(());
@@ -338,7 +371,10 @@ mod tests {
         // someone else's `commonty` is left alone
         std::fs::write(to.join("commonty"), "someone else's").unwrap();
         assert_eq!(install(&from, &to, &h).unwrap().left, ["commonty"]);
+        // a start file that is a link is never rewritten
+        std::os::unix::fs::symlink(h.join(".zshrc"), h.join(".bashrc")).unwrap();
         uninstall(&to, &h).unwrap();
+        assert!(std::fs::symlink_metadata(h.join(".bashrc")).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(to.join("commonty")).unwrap(), "someone else's");
         assert!(!to.join("git-remote-commonty").exists());
         assert_eq!(std::fs::read(h.join(".zshrc")).unwrap(), b"alias x=y # caf\xe9\n");

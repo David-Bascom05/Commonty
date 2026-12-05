@@ -188,6 +188,16 @@ impl T {
     // `timeout`, copied to a file of that name: the program each step
     // starts, as a terminal would be (coreutils may be one file for all its
     // commands, which would name every program the same)
+    // how questions name a program at `path`
+    fn label(path: &Path) -> String {
+        let path = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
+        commonty_agent::peer::Program { pid: 0, start: 0, path }.label()
+    }
+
+    fn term(&self) -> String {
+        Self::label(&self.work.join("bin").join("timeout"))
+    }
+
     fn sh(&self, script: &str) -> Child {
         let own = self.work.join("bin").join("timeout");
         if !own.exists() {
@@ -297,7 +307,7 @@ fn steps(t: &T) {
          git push -q commonty://ann/garden main; cd ..; git clone -q commonty://ann/garden c; cd c;\
          echo two >> a; git commit -qam two; git push -q origin main; git push -q origin main:topic",
     );
-    t.answer("timeout wants to use Git", true);
+    t.answer(&format!("{} wants to use Git", t.term()), true);
     t.finish("stock git clone and push through the app", a, true);
     if t.asked() != before + 1 {
         fail(format!("{} questions for one program's git, not one: {:?}", t.asked() - before, t.agent().asked()));
@@ -306,7 +316,7 @@ fn steps(t: &T) {
     // Deny: refused, and not asked again for the same program
     let before = t.asked();
     let b = t.sh("git ls-remote commonty://ann/garden; echo again >&2; git ls-remote commonty://ann/garden");
-    t.answer("timeout wants to use Git", false);
+    t.answer(&format!("{} wants to use Git", t.term()), false);
     let out = t.finish("a program said no to", b, false);
     if out.matches("you said no").count() != 2 || t.asked() != before + 1 {
         fail(format!("Deny did not hold without asking again: {out}"));
@@ -317,9 +327,9 @@ fn steps(t: &T) {
         "set -e; cd c; git reset -q --hard HEAD~1; echo three >> a; git commit -qam three;\
          git push -q --force origin main; git push -q origin :topic",
     );
-    t.answer("timeout wants to use Git", true);
-    t.answer("timeout wants to force-push main in garden, replacing 1 commit", true);
-    t.answer("timeout wants to delete topic in garden", true);
+    t.answer(&format!("{} wants to use Git", t.term()), true);
+    t.answer(&format!("{} wants to force-push main in garden, replacing 1 commit", t.term()), true);
+    t.answer(&format!("{} wants to delete topic in garden", t.term()), true);
     t.finish("a force-push and a delete, allowed", c, true);
 
     // Files, a delete asked about
@@ -327,15 +337,15 @@ fn steps(t: &T) {
         "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files list;\
          commonty files get notes/f.txt back.txt; cat back.txt; commonty files delete notes/f.txt",
     );
-    t.answer("timeout wants to use Files", true);
-    t.answer("timeout wants to delete notes/f.txt", true);
+    t.answer(&format!("{} wants to use Files", t.term()), true);
+    t.answer(&format!("{} wants to delete notes/f.txt", t.term()), true);
     let out = t.finish("files put, list, get and delete", f, true);
     if !out.contains("notes/f.txt") || !out.contains("hello") {
         fail(format!("files: {out}"));
     }
 
     // account actions are not on the list; another service's request is refused
-    let me_name = commonty_agent::peer::program(std::process::id()).map(|p| p.name()).unwrap_or_default();
+    let me_name = commonty_agent::peer::program(std::process::id()).map(|p| p.label()).unwrap_or_default();
     let me = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
     t.answer(&format!("{me_name} wants to use Git"), true);
     let repos = me.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
@@ -398,7 +408,8 @@ fn steps(t: &T) {
         fail("the command did not wait while locked".into());
     }
     t.unlock_in_the_window();
-    t.answer("script wants to use Git", true);
+    let script = std::env::split_paths(&t.path).map(|d| d.join("script")).find(|p| p.is_file()).unwrap_or_default();
+    t.answer(&format!("{} wants to use Git", T::label(&script)), true);
     let status = d.wait().unwrap_or_else(|e| fail(e.to_string()));
     let _ = reader.join();
     let text = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -414,7 +425,7 @@ fn steps(t: &T) {
         go.display()
     ));
     let key = commonty_agent::peer::read(e.id()).map(|p| format!("{}-{}", p.pid, p.start)).unwrap_or_default();
-    t.answer("timeout wants to use Git", true);
+    t.answer(&format!("{} wants to use Git", t.term()), true);
     t.wait("the program used Git", 60, || {
         t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
     });
@@ -425,7 +436,7 @@ fn steps(t: &T) {
         !t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
     });
     let _ = std::fs::write(&go, b"");
-    t.answer("timeout wants to use Git", false);
+    t.answer(&format!("{} wants to use Git", t.term()), false);
     t.finish("stopped, then asked again and said no to", e, false);
 
     // locking ends every connection and approval

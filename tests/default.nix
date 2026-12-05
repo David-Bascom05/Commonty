@@ -347,7 +347,7 @@ in
   app = pkgs.callPackage ../app/package.nix {
     runTests = true;
     commonty = pkgs.callPackage ../core/cli/package.nix { };
-    commontyGit = pkgs.callPackage ../core/git/package.nix { };
+    commontyGit = pkgs.callPackage ../core/git/package.nix { testing = true; };
   };
 
   # the app for Android, as phones install it (unsigned; app/android.nix)

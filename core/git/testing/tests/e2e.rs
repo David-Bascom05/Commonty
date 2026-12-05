@@ -413,5 +413,5 @@ fn stock_git_end_to_end() {
 
 // the name the agent gives the test's own process, as the kernel names it
 fn program() -> String {
-    commonty_agent::peer::program(std::process::id()).unwrap().name()
+    commonty_agent::peer::program(std::process::id()).unwrap().label()
 }

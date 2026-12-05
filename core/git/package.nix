@@ -8,6 +8,9 @@
   runTests ? false,
   # the box's service instead of the device's tools
   forBox ? false,
+  # with the test agent, for the tests that drive stock git from outside
+  # Rust; never in a package for members
+  testing ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -98,15 +101,15 @@ else if forBox then
 else
   # git-remote-commonty and git-lfs-commonty (git-lfs's transfer agent),
   # which reach the Commonty app; git and git-lfs come from the device. With
-  # them, for the tests that drive stock git from outside Rust (the VM test,
-  # the app's walk), commonty-test-agent, which answers for a device whose
-  # keys are in files, and commonty-cli, the member's `commonty`
+  # them commonty-cli, the member's `commonty`; with `testing`, for the tests
+  # that drive stock git from outside Rust (the VM test, the app's walk),
+  # commonty-test-agent, which answers for a device whose keys are in files
   pkgs.symlinkJoin {
     name = "commonty-git";
     paths = [
       device
-      testAgent
       cli
-    ];
+    ]
+    ++ lib.optional testing testAgent;
     meta.mainProgram = "git-remote-commonty";
   }

@@ -40,7 +40,9 @@ pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Ze
     device.change_pin(&pin, &new_pin)
 }
 
-#[tauri::command]
+/// Off the window's thread: a program's request under way may hold the
+/// state a while, and the window never waits on it
+#[tauri::command(async)]
 pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)
 }

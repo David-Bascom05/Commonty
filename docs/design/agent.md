@@ -41,9 +41,11 @@ terminal borrows the app's unlocked session instead:
    answer lasts until the app locks, for that program and everything it
    starts.
 4. Risky steps ask every time, saying what they do: a force-push (the branch
-   and how many commits it replaces), deleting a branch or tag with a push,
-   making a repository public, deleting a repository, deleting a file,
-   sending mail (to whom, the subject).
+   and how many commits it replaces; moving a tag is one), deleting a
+   branch or tag with a push, making a repository public, going private
+   while losing Git LFS objects no box gives back, deleting a repository,
+   deleting a file, sending mail (to whom, the subject, and the member an
+   alias reaches).
 5. Developer settings lists the programs that used Commonty, which services
    and when, with Stop beside each one allowed now. Stop ends its
    connections and its approval. Locking ends every one.
@@ -145,7 +147,10 @@ is not git's own plumbing or a shell:
   never every service of the session.
 
 A program is its process (pid and start time, so a reused pid is a new
-program) and its path. An approval covers that process and everything it
+program) and its path. A program not installed where programs are
+(system folders, Nix's store, Program Files) is named in its question with
+where it is, "kitty (from /home/d/.cache/x)", since any file can name
+itself after a program the person trusts. An approval covers that process and everything it
 starts, until the app locks, Stop, or the process ends.
 
 What this does not stop, and no local agent does: a script run inside an
@@ -169,8 +174,8 @@ of the same user already running:
 
 - Locked: nothing is served. A command at a terminal (`interactive`: its
   error output is a terminal) is answered "Unlock Commonty to continue",
-  the app's window comes up on its unlock screen, and the command waits, up
-  to 10 minutes. One in the background (an editor's fetch) is told at once
+  the app's window comes up on its unlock screen (once while it stays
+  locked), and the command waits, up to 10 minutes. One in the background (an editor's fetch) is told at once
   that Commonty is locked, and nothing comes up.
 - The window shows one question at a time. Asking is limited by the
   program's file, not its process (a program that starts itself again and
@@ -184,8 +189,10 @@ of the same user already running:
 - Deny lasts until the app locks too, so a background fetch is not asked
   again and again.
 - Locking (asked, idle, the window closed, the computer locking) ends every
-  connection, every approval and every denial; a write under way finishes
-  first, so no repository is left half-written.
+  connection, every approval and every denial at once, never waiting on a
+  program's request; the app lets go of the key as soon as a write under
+  way finishes, so no repository is left half-written, and nothing it
+  read is sent.
 
 ## Git through the app
 

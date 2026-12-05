@@ -37,8 +37,8 @@ impl Question {
     /// "<Program> wants to use Git", "<Program> wants to force-push main …"
     pub fn words(&self) -> String {
         match self {
-            Question::Use { program, service } => format!("{} wants to use {}", program.name(), service.name()),
-            Question::Risk { program, risk } => format!("{} wants to {}", program.name(), risk.words()),
+            Question::Use { program, service } => format!("{} wants to use {}", program.label(), service.name()),
+            Question::Risk { program, risk } => format!("{} wants to {}", program.label(), risk.words()),
         }
     }
 }
@@ -145,6 +145,9 @@ impl Server {
                 if was.is_some() && is != was {
                     s.locked();
                 }
+                if is.is_some() {
+                    *guard(&s.raised) = None;
+                }
                 was = is;
                 ticks += 1;
                 if ticks % 50 == 0 {
@@ -223,9 +226,11 @@ impl Server {
         conns.retain(|c| !which(c));
     }
 
+    // once while it stays locked: a program cannot keep pulling the window
+    // to the front
     fn raise(&self) {
         let mut r = guard(&self.raised);
-        if r.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+        if r.is_none() {
             *r = Some(Instant::now());
             self.backend.show_unlock();
         }
