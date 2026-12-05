@@ -1075,6 +1075,12 @@ fn admins_see_open_invites_with_their_addresses_and_cancel_them() {
     assert!(!w.store.0.contains_key(&format!("m:{}", hex::encode(public(3)))));
     refused(w.one(signed(&names_act(3, 1, Action::Claim(name("sam"))), 3)), "NotInvited");
     refused(w.one(signed(&names_act(2, 2, Action::CancelInvite(public(3))), 61)), "NotAdmin");
+    // ann's invite is used: not cancelled, and her address stays
+    let m = format!("m:{}", hex::encode(public(2)));
+    assert!(w.store.0.contains_key(&m));
+    refused(w.one(signed(&names_act(OWNER, 5, Action::CancelInvite(public(2))), OWNER)), "HasAccount");
+    assert!(w.store.0.contains_key(&m));
+    assert!(w.restarted().state().names.invited.contains(&public(2)));
 }
 
 #[test]

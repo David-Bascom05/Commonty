@@ -686,7 +686,12 @@ impl Service {
         // a cancelled invite takes its address and its unsent email with it
         for a in &acts {
             if let Act::Names(e) = a {
-                if let Action::CancelInvite(k) = e.action {
+                // (an open invite only: a used one's key is a member's, and
+                // so is the address kept under it)
+                if let Action::CancelInvite(k) = e.action.clone() {
+                    if log::account_of(&state.names.accounts, &k).is_some() {
+                        continue;
+                    }
                     if self.emails.remove(&k).is_some() {
                         w.delete.push(format!("m:{}", hex::encode(k)));
                     }
