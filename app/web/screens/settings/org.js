@@ -211,10 +211,10 @@ function orgPage(v) {
       row.onaction2 = () => go("orgTeam", { org: v.id, team: t.id });
     }
     if (t.canDrop) {
-      row.update({ action: "Remove", danger: true, confirm: `Remove the ${t.name} team?` });
+      row.update({ action: "Remove", danger: true, confirm: `Remove the ${t.name} team?`, askPin: status.needsPin });
       row.onaction = async () => {
         try {
-          await act(v.id, { do: "dropTeam", team: t.id });
+          await act(v.id, { do: "dropTeam", team: t.id, pin: status.needsPin ? take("again") : null });
           toast(`${t.name} removed`);
           go("settings", tab);
         } catch (e) { fail(e); }
@@ -243,21 +243,33 @@ function personPage(v, key) {
     options: [{ value: "none", label: "No role", line: "Grants only", disabled: Boolean(p.role) },
       ...ROLES.map((r) => ({ value: r.value, label: r.label, tag: r.tag, tone: r.tone, disabled: !ok[r.value] }))],
   });
-  role.addEventListener("change", async (e) => {
+  // a new role asks again: the device PIN under the cards where the key store wants it
+  const asking = el("div", { className: "org-ask", hidden: true });
+  let wanted = null;
+  const setRole = async () => {
     try {
-      await act(v.id, { do: "setRole", person: p.key, role: e.detail });
-      toast(`${p.username} is ${e.detail === "admin" ? "an" : "a"} ${e.detail}`);
+      await act(v.id, { do: "setRole", person: p.key, role: wanted, pin: status.needsPin ? take("again") : null });
+      toast(`${p.username} is ${wanted === "admin" ? "an" : "a"} ${wanted}`);
     } catch (err) { fail(err); }
     go("settings", { ...tab, person: p.key });
+  };
+  role.addEventListener("change", (e) => {
+    wanted = e.detail;
+    if (!status.needsPin) { setRole(); return; }
+    asking.replaceChildren(el("c-pin", { id: "again", label: "Device PIN" }),
+      el("div", { className: "buttons" },
+        el("c-button", { label: "Keep", variant: "secondary", size: "small", onclick: () => go("settings", { ...tab, person: p.key }) }),
+        el("c-button", { label: `Make ${p.username} ${wanted === "admin" ? "an" : "a"} ${wanted}`, size: "small", onclick: setRole })));
+    asking.hidden = false;
   });
   const grants = p.grants.map((g) => {
     const row = grantRow(g);
     if (g.canTake) {
-      row.update({ action2: "Change", action: "Remove", danger: true, confirm: lost(v, p.username, g) });
+      row.update({ action2: "Change", action: "Remove", danger: true, confirm: lost(v, p.username, g), askPin: status.needsPin });
       row.onaction2 = () => go("orgAdd", { org: v.id, person: p.key, at: g.at, rung: g.rung });
       row.onaction = async () => {
         try {
-          await act(v.id, { do: "ungrant", who: { person: p.key }, at: g.at });
+          await act(v.id, { do: "ungrant", who: { person: p.key }, at: g.at, pin: status.needsPin ? take("again") : null });
           toast("Taken back");
           go("settings", { ...tab, person: p.key });
         } catch (e) { fail(e); }
@@ -286,7 +298,7 @@ function personPage(v, key) {
       el("div", { className: "me-line" },
         el("span", { className: "avatar", text: p.username.slice(0, 1).toUpperCase() }),
         el("span", { className: "names" }, el("b", { text: p.username }), el("span", { text: `${p.username}@${status.mailDomain}` })))),
-    section("Role", role),
+    section("Role", el("div", { className: "org-role" }, role, asking)),
     section("Grants", grants.length ? rows(...grants) : rows(empty("No grants")),
       v.can.add ? button("Add a grant", () => go("orgAdd", { org: v.id, person: p.key })) : null),
     out,
@@ -319,6 +331,8 @@ export function orgsTab(p) {
     const row = el("c-row", { icon: o.kind === "family" ? "team" : "all", title: o.title,
       badge: o.role ? roleLabel[o.role] : "Grants", badgeTone: roleTone[o.role] ?? "grey", action2: "Open" });
     row.onaction2 = () => go("settings", tabOf(o.id));
+    // a record other than the one first seen: said, never opened
+    if (o.error) row.update({ meta: o.error, badge: undefined, action2: undefined });
     return row;
   })), button("New", () => go("orgFound", { kind })));
   watch(box, () => {
@@ -476,15 +490,18 @@ const orgTeam = {
           go("settings", tab);
           return;
         }
+        // the whole change at once, asked again once
         const was = team.people.map((x) => x.username);
         const now = people.value;
-        const joining = now.filter((x) => !was.includes(x));
-        if (joining.length) await act(v.id, { do: "join", team: team.id, usernames: joining, pin: status.needsPin ? take("again") : null });
-        for (const x of team.people.filter((y) => !now.includes(y.username))) await act(v.id, { do: "part", team: team.id, person: x.key });
-        if (!g || !same(g.at, chosen.at) || g.rung !== chosen.rung) {
-          if (g && !same(g.at, chosen.at)) await act(v.id, { do: "ungrant", who: { team: team.id }, at: g.at });
-          await act(v.id, { do: "grant", who: { team: team.id }, ...chosen });
-        }
+        const regrant = !g || !same(g.at, chosen.at) || g.rung !== chosen.rung;
+        await act(v.id, {
+          do: "editTeam", team: team.id,
+          join: now.filter((x) => !was.includes(x)),
+          part: team.people.filter((y) => !now.includes(y.username)).map((y) => y.key),
+          ungrant: g && !same(g.at, chosen.at) ? g.at : null,
+          ...(regrant ? chosen : {}),
+          pin: status.needsPin ? take("again") : null,
+        });
         toast("Saved");
         go("settings", tab);
       }, name, people, ...wh.parts, pinField(), el("c-button", { label: team ? "Save" : "Create team", type: "submit", full: true }));

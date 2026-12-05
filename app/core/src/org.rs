@@ -52,7 +52,13 @@ pub enum Org {
         #[serde(default)]
         pin: Option<Zeroizing<String>>,
     },
-    SetRole { id: String, person: String, role: String },
+    SetRole {
+        id: String,
+        person: String,
+        role: String,
+        #[serde(default)]
+        pin: Option<Zeroizing<String>>,
+    },
     Grant {
         id: String,
         who: Who,
@@ -61,7 +67,13 @@ pub enum Org {
         #[serde(default)]
         pin: Option<Zeroizing<String>>,
     },
-    Ungrant { id: String, who: Who, at: At },
+    Ungrant {
+        id: String,
+        who: Who,
+        at: At,
+        #[serde(default)]
+        pin: Option<Zeroizing<String>>,
+    },
     Remove {
         id: String,
         person: String,
@@ -82,7 +94,12 @@ pub enum Org {
         #[serde(default)]
         pin: Option<Zeroizing<String>>,
     },
-    DropTeam { id: String, team: u64 },
+    DropTeam {
+        id: String,
+        team: u64,
+        #[serde(default)]
+        pin: Option<Zeroizing<String>>,
+    },
     /// people into a team, asked again once for all of them
     Join {
         id: String,
@@ -91,7 +108,31 @@ pub enum Org {
         #[serde(default)]
         pin: Option<Zeroizing<String>>,
     },
-    Part { id: String, team: u64, person: String },
+    Part {
+        id: String,
+        team: u64,
+        person: String,
+        #[serde(default)]
+        pin: Option<Zeroizing<String>>,
+    },
+    /// a team changed at once, asked again once: people in and out (by
+    /// username and by key), its grant taken back and one given
+    EditTeam {
+        id: String,
+        team: u64,
+        #[serde(default)]
+        join: Vec<String>,
+        #[serde(default)]
+        part: Vec<String>,
+        #[serde(default)]
+        ungrant: Option<At>,
+        #[serde(default)]
+        rung: Option<String>,
+        #[serde(default)]
+        at: Option<At>,
+        #[serde(default)]
+        pin: Option<Zeroizing<String>>,
+    },
     /// storage and a leaver's things; who may remove stays as it is
     Configure { id: String, storage: String, leaving: String },
 }
@@ -191,9 +232,21 @@ impl Org {
                     _ => Err("a role, or a grant somewhere".into()),
                 }
             }
-            Org::SetRole { id: i, person: p, role: r } => id(i).and(person(p)).and(role(r)),
+            Org::SetRole { id: i, person: p, role: r, .. } => id(i).and(person(p)).and(role(r)),
             Org::Grant { id: i, who, rung: r, at, .. } => id(i).and(who.check()).and(rung(r)).and(at.check()),
-            Org::Ungrant { id: i, who, at } => id(i).and(who.check()).and(at.check()),
+            Org::Ungrant { id: i, who, at, .. } => id(i).and(who.check()).and(at.check()),
+            Org::EditTeam { id: i, join, part, ungrant, rung: r, at, .. } => {
+                id(i)?;
+                if join.len() > MOST_PEOPLE || part.len() > MOST_PEOPLE {
+                    return Err("too many people for one team".into());
+                }
+                join.iter().try_for_each(|u| user(u))?;
+                part.iter().try_for_each(|p| person(p))?;
+                if let Some(a) = ungrant {
+                    a.check()?;
+                }
+                grant(r, at)
+            }
             Org::Remove { id: i, person: p, .. } | Org::Part { id: i, person: p, .. } => id(i).and(person(p)),
             Org::AddTeam { id: i, name, people, rung: r, at, .. } => {
                 id(i)?;
@@ -228,11 +281,29 @@ impl Org {
         }
     }
 
-    /// Whether this asks again (the key store's own check): it shares
-    /// private data with someone, or removes someone. The app also asks for
-    /// a grant to someone new, which only it can tell
+    /// Whether this asks again (the key store's own check): every change to
+    /// who reaches what does, widening it (a role, a rung, a place, a team's
+    /// grant), handing over ownership, or taking any of it back. Only the
+    /// organisation's settings, leaving it oneself and founding one do not
     pub fn asks_again(&self) -> bool {
-        matches!(self, Org::Add { .. } | Org::Remove { .. } | Org::AddTeam { .. } | Org::Join { .. })
+        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Leave { .. })
+    }
+
+    /// The device PIN the window sent with a change that asks again
+    pub fn pin(&self) -> Option<&Zeroizing<String>> {
+        match self {
+            Org::Add { pin, .. }
+            | Org::SetRole { pin, .. }
+            | Org::Grant { pin, .. }
+            | Org::Ungrant { pin, .. }
+            | Org::Remove { pin, .. }
+            | Org::AddTeam { pin, .. }
+            | Org::DropTeam { pin, .. }
+            | Org::Join { pin, .. }
+            | Org::Part { pin, .. }
+            | Org::EditTeam { pin, .. } => pin.as_ref(),
+            _ => None,
+        }
     }
 }
 
@@ -313,6 +384,23 @@ mod tests {
         let add = parse(&format!(r#"{{"do":"add","id":"{K}","username":"ravi","role":"guest"}}"#));
         let remove = parse(&format!(r#"{{"do":"remove","id":"{K}","person":"{K}"}}"#));
         let set = parse(&format!(r#"{{"do":"setRole","id":"{K}","person":"{K}","role":"guest"}}"#));
-        assert!(add.asks_again() && remove.asks_again() && !set.asks_again());
+        assert!(add.asks_again() && remove.asks_again() && set.asks_again());
+        // every change to who reaches what: widening, handing over, taking back
+        for j in [
+            r#"{"do":"setRole","id":"$K","person":"$K","role":"owner"}"#,
+            r#"{"do":"grant","id":"$K","who":{"team":1},"rung":"read","at":"everything"}"#,
+            r#"{"do":"grant","id":"$K","who":{"person":"$K"},"rung":"manage","at":"everything"}"#,
+            r#"{"do":"ungrant","id":"$K","who":{"person":"$K"},"at":"everything"}"#,
+            r#"{"do":"dropTeam","id":"$K","team":1}"#,
+            r#"{"do":"part","id":"$K","team":1,"person":"$K"}"#,
+            r#"{"do":"editTeam","id":"$K","team":1,"part":["$K"]}"#,
+        ] {
+            assert!(parse(&j.replace("$K", K)).asks_again(), "{j}");
+        }
+        for j in [r#"{"do":"configure","id":"$K","storage":"shared","leaving":"go"}"#, r#"{"do":"leave","id":"$K"}"#, r#"{"do":"read","id":"$K"}"#] {
+            assert!(!parse(&j.replace("$K", K)).asks_again(), "{j}");
+        }
+        let p = parse(&format!(r#"{{"do":"dropTeam","id":"{K}","team":1,"pin":"123456"}}"#));
+        assert_eq!(p.pin().map(|p| p.as_str()), Some("123456"));
     }
 }

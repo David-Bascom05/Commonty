@@ -355,11 +355,19 @@ pub(crate) fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) ->
 }
 
 /// One change: read the record as it stands, try the change on a copy,
-/// then sign and send it as the next
+/// then sign and send it as the next. When another change took that place
+/// first (the Worker answers "Index"), read again and send it again, a few
+/// times, so nobody's changes can starve another's
 fn apply(r: &dyn Records, me: &Key, id: &Key, op: &Value) -> Result<(), String> {
-    let rd = r.read(id)?;
-    tried(&rd.access, me, op)?;
-    r.change(id, rd.next, op)
+    let mut tries = 0;
+    loop {
+        let rd = r.read(id)?;
+        tried(&rd.access, me, op)?;
+        match r.change(id, rd.next, op) {
+            Err(e) if e.contains("Index") && tries < 4 => tries += 1,
+            other => return other,
+        }
+    }
 }
 
 fn person(names: &Names, username: &str) -> Result<Key, String> {
@@ -393,12 +401,18 @@ pub(crate) fn change(
         | Org::DropTeam { id, .. }
         | Org::Join { id, .. }
         | Org::Part { id, .. }
+        | Org::EditTeam { id, .. }
         | Org::Configure { id, .. } => hex_key(id)?,
     };
+    // every change to who reaches what asks again, before anything is sent
+    // (core's org.rs says which); the window cannot leave the PIN out
+    if action.asks_again() {
+        again(&action.pin().cloned())?;
+    }
     let one = |op: Value| apply(r, me, &id, &op);
     match action {
         Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } => {}
-        Org::Add { username, role, rung, at, pin, .. } => {
+        Org::Add { username, role, rung, at, .. } => {
             let k = person(names, username)?;
             let a = r.read(&id)?.access;
             if belongs(&a, &k) {
@@ -412,7 +426,6 @@ pub(crate) fn change(
                 _ => return Err("a role, or a grant somewhere".into()),
             };
             tried(&a, me, &op)?;
-            again(pin)?;
             one(op)?;
         }
         Org::SetRole { person: p, role, .. } => {
@@ -430,31 +443,21 @@ pub(crate) fn change(
             };
             one(op)?;
         }
-        Org::Grant { who, rung, at, pin, .. } => {
-            let a = r.read(&id)?.access;
-            if let Who::Person(p) = who {
-                if !belongs(&a, &hex_key(p)?) {
-                    again(pin)?;
-                }
-            }
+        Org::Grant { who, rung, at, .. } => {
             one(json!({ "do": "grant", "who": who_of(who), "rung": rung, "at": at_json(at) }))?;
         }
         Org::Ungrant { who, at, .. } => one(json!({ "do": "ungrant", "who": who_of(who), "at": at_json(at) }))?,
-        Org::Remove { person: p, pin, .. } => {
-            let op = json!({ "do": "remove", "key": p });
-            tried(&r.read(&id)?.access, me, &op)?;
-            again(pin)?;
-            one(op)?;
+        Org::Remove { person: p, .. } => {
+            one(json!({ "do": "remove", "key": p }))?;
         }
         Org::Leave { .. } => one(json!({ "do": "leave" }))?,
-        Org::AddTeam { name, people, rung, at, pin, .. } => {
+        Org::AddTeam { name, people, rung, at, .. } => {
             let keys = people.iter().map(|u| person(names, u)).collect::<Result<Vec<_>, _>>()?;
             if keys.contains(me) {
                 return Err("not for yourself: nobody puts themselves in a team".into());
             }
             let before = r.read(&id)?.access;
             tried(&before, me, &json!({ "do": "addTeam", "name": name }))?;
-            again(pin)?;
             let from = before.next_team;
             one(json!({ "do": "addTeam", "name": name }))?;
             // the team just made: this name, numbered from where the record
@@ -477,24 +480,63 @@ pub(crate) fn change(
             }
         }
         Org::DropTeam { team, .. } => one(json!({ "do": "dropTeam", "team": team }))?,
-        Org::Join { team, usernames, pin, .. } => {
+        Org::Join { team, usernames, .. } => {
             let keys = usernames.iter().map(|u| person(names, u)).collect::<Result<Vec<_>, _>>()?;
-            let a = r.read(&id)?.access;
-            if let Some(k) = keys.first() {
-                tried(&a, me, &json!({ "do": "join", "team": team, "key": hex::encode(k) }))?;
-            }
-            again(pin)?;
             for k in keys {
                 one(json!({ "do": "join", "team": team, "key": hex::encode(k) }))?;
             }
         }
         Org::Part { team, person: p, .. } => one(json!({ "do": "part", "team": team, "key": p }))?,
+        Org::EditTeam { team, join, part, ungrant, rung, at, .. } => {
+            let keys = join.iter().map(|u| person(names, u)).collect::<Result<Vec<_>, _>>()?;
+            if keys.contains(me) {
+                return Err("not for yourself: nobody puts themselves in a team".into());
+            }
+            if let Some(old) = ungrant {
+                one(json!({ "do": "ungrant", "who": { "team": team }, "at": at_json(old) }))?;
+            }
+            for p in part {
+                one(json!({ "do": "part", "team": team, "key": p }))?;
+            }
+            if let (Some(rung), Some(at)) = (rung, at) {
+                one(json!({ "do": "grant", "who": { "team": team }, "rung": rung, "at": at_json(at) }))?;
+            }
+            for k in keys {
+                one(json!({ "do": "join", "team": team, "key": hex::encode(k) }))?;
+            }
+        }
         Org::Configure { storage, leaving, .. } => {
             let a = r.read(&id)?.access;
             one(json!({ "do": "configure", "storage": storage, "leaving": leaving, "removers": removers_name(a.org.settings.removers) }))?;
         }
     }
     Ok(id)
+}
+
+/// Each organisation's record, as this device first saw it: whose -> record
+pub(crate) type Pins = std::collections::BTreeMap<Key, Key>;
+
+/// A record for an organisation: the one pinned on first sight, else this
+/// one becomes it. Another record for an organisation already seen is
+/// refused: a Worker could otherwise swap in a record of its choosing
+pub(crate) fn pin(pins: &mut Pins, whose: &Key, record: &Key) -> Result<(), String> {
+    match pins.get(whose) {
+        Some(r) if r != record => Err("the users service shows another record for this organisation than before: it is not to be trusted".into()),
+        Some(_) => Ok(()),
+        None => {
+            pins.insert(*whose, *record);
+            Ok(())
+        }
+    }
+}
+
+// an organisation the Worker now lists only under another record
+fn other_record(pinned: &Key, name: &str) -> Value {
+    json!({
+        "id": hex::encode(pinned), "name": name, "kind": "work", "title": name, "role": null,
+        "grantsOnly": true, "sections": [], "manage": false,
+        "error": "The users service shows another record than before",
+    })
 }
 
 /// The users Worker's records, read and changed by this device
@@ -540,13 +582,25 @@ impl Device {
         match action {
             Org::List => {
                 let listed = users.access_mine(&account, &Speak(me.as_ref()), now())?;
-                // organisations only, one record each
+                // organisations only, one record each: the one this device
+                // first saw for it, never another the Worker lists later
+                let pins = self.org_pins();
                 let mut wanted: Vec<(Key, Key)> = Vec::new();
-                for l in listed {
+                for l in &listed {
                     let org = names_log::account_of(&st.names.accounts, &l.whose)
                         .is_some_and(|i| !names_log::is_person(&st.names.accounts[i]));
-                    if org && !wanted.iter().any(|(_, w)| *w == l.whose) {
+                    let ok = pins.get(&l.whose).is_none_or(|r| *r == l.record);
+                    if org && ok && !wanted.iter().any(|(_, w)| *w == l.whose) {
                         wanted.push((l.record, l.whose));
+                    }
+                }
+                // an organisation listed only under another record: said, not shown
+                let mut refused: Vec<Value> = Vec::new();
+                for l in &listed {
+                    if let Some(r) = pins.get(&l.whose) {
+                        if *r != l.record && !wanted.iter().any(|(_, w)| *w == l.whose) && !refused.iter().any(|x| x["id"] == hex::encode(r)) {
+                            refused.push(other_record(r, &named(&l.whose)));
+                        }
                     }
                 }
                 // each record read and checked side by side
@@ -564,26 +618,35 @@ impl Device {
                         })
                         .collect()
                 });
-                let list: Vec<Value> = wanted
+                let mut pins = pins;
+                let mut list: Vec<Value> = wanted
                     .iter()
                     .zip(read)
                     .filter_map(|((id, whose), r)| {
                         let r = r?;
-                        (r.whose == *whose && r.access.kind != Kind::Personal && belongs(&r.access, &account) && !r.access.closed)
-                            .then(|| summary_view(id, &named(whose), &r.access, &account))
+                        let shown = r.whose == *whose && r.access.kind != Kind::Personal && belongs(&r.access, &account) && !r.access.closed;
+                        if r.whose == *whose && pin(&mut pins, whose, id).is_err() {
+                            return None;
+                        }
+                        shown.then(|| summary_view(id, &named(whose), &r.access, &account))
                     })
                     .collect();
+                self.save_org_pins(&pins);
+                list.extend(refused);
                 Ok(json!(list))
             }
             Org::Spaces => {
                 let orgs = self.org_with(&Org::List, users, account, me)?;
-                let orgs = orgs.as_array().cloned().unwrap_or_default();
+                let orgs: Vec<Value> = orgs.as_array().cloned().unwrap_or_default().into_iter().filter(|o| o["error"].is_null()).collect();
                 let username = st.username(&account).unwrap_or_default();
                 Ok(spaces(&username, &orgs, self.settings().space.as_deref()))
             }
             Org::Read { id } => {
                 let id = hex_key(id)?;
                 let r = live.read(&id)?;
+                let mut pins = self.org_pins();
+                pin(&mut pins, &r.whose, &id)?;
+                self.save_org_pins(&pins);
                 Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
             }
             Org::Found { name, kind } => {
@@ -599,6 +662,9 @@ impl Device {
                 };
                 let id = users.access_create(&account, &Speak(me.as_ref()), &org, kind)?;
                 let r = live.read(&id)?;
+                let mut pins = self.org_pins();
+                pin(&mut pins, &org, &id)?;
+                self.save_org_pins(&pins);
                 Ok(view(&id, name, &r.access, &account, &names))
             }
             _ => {
@@ -620,6 +686,20 @@ impl Device {
             return Err("that is not this device's key".into());
         }
         Ok(())
+    }
+
+    // which record is each organisation's, as this device first saw it
+    fn org_pins(&self) -> Pins {
+        let Ok(b) = std::fs::read(self.dir.join("access-orgs.json")) else {
+            return Pins::new();
+        };
+        let v: Vec<(String, String)> = serde_json::from_slice(&b).unwrap_or_default();
+        v.into_iter().filter_map(|(w, r)| Some((hex_key(&w).ok()?, hex_key(&r).ok()?))).collect()
+    }
+
+    fn save_org_pins(&self, pins: &Pins) {
+        let v: Vec<(String, String)> = pins.iter().map(|(w, r)| (hex::encode(w), hex::encode(r))).collect();
+        let _ = std::fs::write(self.dir.join("access-orgs.json"), serde_json::to_vec(&v).unwrap_or_default());
     }
 
     // the newest access records seen, kept in the app's data folder, so a
@@ -757,6 +837,103 @@ mod tests {
         // a family: titled Family, storage shared, a leaver's things go
         let v = view(&ID, "bascoms", &mem.read(&ID).unwrap().access, &DAVID, &names);
         assert_eq!((v["title"].as_str(), v["settings"]["storage"].as_str(), v["settings"]["leaving"].as_str()), (Some("Family"), Some("shared"), Some("go")));
+    }
+
+    // acme with sam a member, ravi with a Git grant, and a team with sam in it
+    fn acme() -> Mem {
+        let mem = Mem(RefCell::new(vec![(ID, new_access(DAVID, Kind::Work, now()), [7; 32])]));
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        for j in [
+            json!({ "do": "add", "id": id, "username": "sam", "role": "member" }),
+            json!({ "do": "add", "id": id, "username": "ravi", "rung": "write", "at": { "service": "git" } }),
+            json!({ "do": "addTeam", "id": id, "name": "Design", "people": ["sam"], "rung": "read", "at": { "service": "files" } }),
+        ] {
+            change(&act_json(j), &mem, &DAVID, &names, &ok).unwrap();
+        }
+        mem
+    }
+
+    #[test]
+    fn every_change_to_who_reaches_what_asks_again() {
+        let mem = acme();
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let (sam, ravi) = (hex::encode(SAM), hex::encode(RAVI));
+        let no = |_: &Option<Zeroizing<String>>| Err("wrong PIN".to_string());
+        let before = format!("{:?}", mem.read(&ID).unwrap().access);
+        for j in [
+            // a grants-only person given a role, up to owner; a hand-over; a demotion
+            json!({ "do": "setRole", "id": id, "person": ravi, "role": "owner" }),
+            json!({ "do": "setRole", "id": id, "person": sam, "role": "owner" }),
+            json!({ "do": "setRole", "id": id, "person": sam, "role": "guest" }),
+            // a team's grant; more for someone already in
+            json!({ "do": "grant", "id": id, "who": { "team": 0 }, "rung": "manage", "at": "everything" }),
+            json!({ "do": "grant", "id": id, "who": { "person": sam }, "rung": "manage", "at": "everything" }),
+            // take-backs
+            json!({ "do": "ungrant", "id": id, "who": { "person": ravi }, "at": { "service": "git" } }),
+            json!({ "do": "dropTeam", "id": id, "team": 0 }),
+            json!({ "do": "part", "id": id, "team": 0, "person": sam }),
+            json!({ "do": "editTeam", "id": id, "team": 0, "part": [sam] }),
+        ] {
+            assert_eq!(change(&act_json(j.clone()), &mem, &DAVID, &names, &no).unwrap_err(), "wrong PIN", "{j}");
+        }
+        assert_eq!(format!("{:?}", mem.read(&ID).unwrap().access), before, "nothing was sent");
+        // settings and leaving are not about who reaches what
+        change(&act_json(json!({ "do": "configure", "id": id, "storage": "shared", "leaving": "go" })), &mem, &DAVID, &names, &no).unwrap();
+    }
+
+    #[test]
+    fn a_team_changed_at_once() {
+        let mem = acme();
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let j = json!({ "do": "editTeam", "id": id, "team": 0, "join": ["ravi"], "part": [hex::encode(SAM)],
+            "ungrant": { "service": "files" }, "rung": "write", "at": { "service": "git" } });
+        change(&act_json(j), &mem, &DAVID, &names, &ok).unwrap();
+        let a = mem.read(&ID).unwrap().access;
+        assert_eq!(a.teams[0].people, vec![RAVI]);
+        let g: Vec<_> = a.grants.iter().filter(|g| matches!(g.who, AWho::Team(0))).collect();
+        assert_eq!((g.len(), g[0].at, g[0].rung), (1, Where::Service(Service::Git), Rung::Write));
+    }
+
+    // a Worker where someone else's change takes the place first, `n` times
+    struct Busy(Mem, std::cell::Cell<u32>);
+
+    impl Records for Busy {
+        fn read(&self, id: &Key) -> Result<Read, String> {
+            self.0.read(id)
+        }
+        fn change(&self, id: &Key, i: u64, op: &Value) -> Result<(), String> {
+            if self.1.get() > 0 {
+                self.1.set(self.1.get() - 1);
+                return Err("the users service refused (409): refused: Index".into());
+            }
+            self.0.change(id, i, op)
+        }
+    }
+
+    #[test]
+    fn a_place_taken_first_is_tried_again() {
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let take_back = json!({ "do": "ungrant", "id": id, "who": { "person": hex::encode(RAVI) }, "at": { "service": "git" } });
+        let busy = Busy(acme(), std::cell::Cell::new(3));
+        change(&act_json(take_back.clone()), &busy, &DAVID, &names, &ok).unwrap();
+        assert!(!belongs(&busy.0.read(&ID).unwrap().access, &RAVI));
+        // a few times, not for ever
+        let busy = Busy(acme(), std::cell::Cell::new(100));
+        assert!(change(&act_json(take_back), &busy, &DAVID, &names, &ok).unwrap_err().contains("Index"));
+    }
+
+    #[test]
+    fn an_organisation_keeps_the_record_first_seen() {
+        let mut pins = Pins::new();
+        pin(&mut pins, &[7; 32], &ID).unwrap();
+        pin(&mut pins, &[7; 32], &ID).unwrap();
+        assert!(pin(&mut pins, &[7; 32], &[8; 32]).unwrap_err().contains("not to be trusted"));
+        pin(&mut pins, &[6; 32], &[8; 32]).unwrap();
+        assert_eq!(pins.get(&[7; 32]), Some(&ID));
     }
 
     #[test]
