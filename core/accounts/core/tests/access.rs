@@ -333,7 +333,17 @@ proptest! {
             }
             for p in &people {
                 for ks in keys_for(&a, p) {
-                    prop_assert!(holds(&a, p, &ks.at));
+                    prop_assert!(holds(&a, p, &ks.at) && ks.live);
+                }
+                // whoever reaches a thing through a grant gets keys for it
+                for g in &a.grants {
+                    if let Where::Thing(s, t) = g.at {
+                        if holds(&a, p, &g.at) {
+                            let set = keyset_of(&a, s, &t);
+                            prop_assert!(keys_for(&a, p).iter().any(|k| k.at == set.at),
+                                "{:?} reaches {:?} with no keys for it", p, g.at);
+                        }
+                    }
                 }
                 for (i, set) in a.keys.iter().enumerate() {
                     let was = before.keys.get(i);
@@ -350,4 +360,45 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn grant_churn_uses_up_nothing() {
+    let (o, f) = (key(1), key(6));
+    let mut a = new_access(o, Kind::Personal, 0);
+    let album = Where::Thing(Service::Photos, ALBUM);
+    for i in 0..5000u64 {
+        run(&mut a, &o, grant(Who::Person(f), Rung::Read, album)).unwrap();
+        assert!(a.keys.iter().any(|k| k.at == album && k.live));
+        run(&mut a, &o, Op::Ungrant(Who::Person(f), album)).unwrap();
+        // the set is kept only as its epoch, which never goes back
+        assert!(a.keys.iter().all(|k| k.at != album || !k.live));
+        assert_eq!(epoch(&a, album), i + 1);
+    }
+    assert_eq!(a.keys.len(), SERVICES + 1);
+    assert_eq!(a.made.len(), 1);
+    assert_eq!(a.made[0].sets, 1);
+}
+
+#[test]
+fn a_thing_set_only_when_needed() {
+    let (o, m, c) = (key(1), key(3), key(5));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    let repo = Where::Thing(Service::Git, REPO);
+    // a member already reaches the repository through the service's keys
+    run(&mut a, &o, grant(Who::Person(m), Rung::Manage, repo)).unwrap();
+    assert_eq!(a.keys.len(), SERVICES);
+    // someone with all of Git does not need it either
+    run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Git))).unwrap();
+    run(&mut a, &o, grant(Who::Person(c), Rung::Write, repo)).unwrap();
+    assert_eq!(a.keys.len(), SERVICES);
+    // taking Git away leaves the repository grant: its own set comes, and the
+    // Git set moves on
+    run(&mut a, &o, Op::Ungrant(Who::Person(c), Where::Service(Service::Git))).unwrap();
+    assert_eq!(epoch(&a, Where::Service(Service::Git)), 1);
+    let ks = keys_for(&a, &c);
+    assert_eq!(ks.len(), 1);
+    assert_eq!(ks[0].at, repo);
+    assert!(allows(&a, &c, &repo, Rung::Write));
 }
