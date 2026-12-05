@@ -117,6 +117,13 @@ pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> {
     device.my_boxes()
 }
 
+/// A box onto this account, by the name on its screen
+#[tauri::command(async)]
+pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String> {
+    device.activity();
+    device.add_box(&id)
+}
+
 /// The member's own name for one of its boxes
 #[tauri::command(async)]
 pub fn rename_box(device: State<'_, Device>, id: String, name: String) -> Result<BoxView, String> {

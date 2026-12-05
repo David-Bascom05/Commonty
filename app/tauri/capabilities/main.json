@@ -20,6 +20,7 @@
     "allow-storage-usage",
     "allow-admin",
     "allow-try-now",
-    "allow-change-pin"
+    "allow-change-pin",
+    "allow-add-box"
   ]
 }

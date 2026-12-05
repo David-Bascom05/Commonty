@@ -208,6 +208,14 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         "admin" => admin(args["action"].clone()),
         "my_boxes" => Ok(boxes().clone().into()),
         "rename_box" => rename_box(&text("id"), &text("name")),
+        "add_box" => {
+            let id = text("id").trim().to_ascii_lowercase();
+            commonty_storage::mine::check_box(&id).map_err(|e| e.to_string()).map(|_| {
+                let b = json!({ "id": id, "name": id, "added": now(), "up": true });
+                boxes().push(b.clone());
+                b
+            })
+        }
         "remove_box" => {
             boxes().retain(|b| b["id"] != text("id"));
             Ok(Value::Null)
@@ -434,6 +442,8 @@ fn desktop() -> Vec<Step> {
         s("SettingsHardware", "__w.click('c-tabs button', 'Hardware')", ".storage:not([hidden]) .meter"),
         s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),
+        s("AddBox", "__w.click('c-button button', 'Add a box')", "c-field#box-name"),
+        s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c')"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsDevice", "__w.click('c-row .act', 'Keep'); __w.click('c-tabs button', 'This device')", "c-toggle"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),

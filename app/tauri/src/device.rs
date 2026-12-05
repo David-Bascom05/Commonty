@@ -507,6 +507,32 @@ mod tests {
     }
 
     #[test]
+    fn the_pin_changes_while_unlocked_and_the_files_open_with_the_new_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        assert_eq!(d.change_pin("654321", "135790").unwrap_err(), "locked");
+        d.unlock(Some("654321")).unwrap();
+        assert!(d.change_pin("000000", "135790").is_err(), "the current PIN is asked for");
+        d.change_pin("654321", "135790").unwrap();
+        d.lock(Why::Asked);
+        assert!(d.unlock(Some("654321")).is_err(), "the old PIN no longer opens it");
+        d.unlock(Some("135790")).unwrap();
+        assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
+    }
+
+    #[test]
+    fn a_box_is_added_only_unlocked_and_through_the_storage_service() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        assert_eq!(d.add_box("box-7f3a").unwrap_err(), "locked");
+        d.unlock(Some("654321")).unwrap();
+        // no box reached through the relay: the service is not known yet
+        assert!(d.add_box("box-7f3a").unwrap_err().contains("storage service is not known"));
+    }
+
+    #[test]
     fn a_revoked_device_no_longer_unlocks() {
         let tmp = tempfile::tempdir().unwrap();
         let box_dir = tmp.path().join("box");

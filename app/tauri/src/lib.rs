@@ -56,6 +56,7 @@ fn handler() -> Handler {
         commands::admin,
         commands::try_now,
         commands::change_pin,
+        commands::add_box,
     ])
 }
 

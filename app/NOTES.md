@@ -267,12 +267,22 @@ The window's commands, none of which carries a key:
   account was granted (nothing is granted yet) and what its boxes give
   (their sizes as they say them, for the boxes this device reaches).
 
+- `add_box({ id })` → `{ id, name, added, up }`: the box onto this
+  account by the name its screen shows, named the same until renamed
+  (storage's `mine::add_box`, as `commonty-storage mine add`).
+
 Each answers an error string when locked or when the storage Worker is not
-known (no box reached through the relay). Adding a box is the storage
-command's for now (`commonty-storage mine add <box> <name>`).
+known (no box reached through the relay).
 The tab shows the storage bar, then the boxes with Rename (in place) and
 Remove (confirmed in the row); a box that did not answer is marked Away.
-It has no Add a box button until the app can add one.
+Add a box opens its own page: get an install stick (the admin makes it; no
+command is shown), start the box from it, type the name on its screen, then
+wait until this device reaches the box. The page cannot offer the boxes
+that joined the fleet and are no one's: the "this box is mine" records are
+sealed, and what anyone but an owner sees is the same whichever account owns
+which box (accounts.md, What is proved, item 6), so no one can list unowned
+boxes without learning which are owned. The box is named, not picked; a
+wrong name is a box this device never reaches, and is removed like any.
 
 ## The page
 

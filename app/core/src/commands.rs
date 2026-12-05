@@ -25,6 +25,7 @@ pub const COMMANDS: &[&str] = &[
     "admin",
     "try_now",
     "change_pin",
+    "add_box",
 ];
 
 /// The permission that lets the window call a command
@@ -349,7 +350,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 17);
+        assert_eq!(COMMANDS.len(), 18);
     }
 
     #[test]

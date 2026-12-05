@@ -15,6 +15,7 @@ import "./kit/tabs.js";
 import "./kit/row.js";
 import "./kit/badge.js";
 import "./kit/toggle.js";
+import "./kit/stage.js";
 import { el } from "./kit/dom.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
@@ -42,7 +43,7 @@ const screens = {
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file,
   settings: settings.settings, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
-  addKey: settings.addKey, password: settings.password, changePin: settings.changePin,
+  addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
 };
 
 let current = null;

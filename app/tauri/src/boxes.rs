@@ -35,6 +35,17 @@ impl Device {
         Ok(boxes.into_iter().map(|b| self.shown(b)).collect())
     }
 
+    /// A box onto this account by the name its screen shows (`box-7f3a`),
+    /// named after it until renamed. Which boxes of the fleet are no one's
+    /// cannot be known here: the records are sealed and no one else can tell
+    /// whose a box is (accounts.md, Privacy), so the box is named, not picked.
+    /// It shows as away until this device reaches it
+    pub fn add_box(&self, id: &str) -> Result<BoxView, String> {
+        let id = id.trim().to_ascii_lowercase();
+        let b = self.with_client(|c| mine::add_box(c, &slots(c)?, &id, &id))?;
+        Ok(self.shown(b))
+    }
+
     pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String> {
         let b = self.with_client(|c| mine::rename_box(c, &slots(c)?, id, name))?;
         Ok(self.shown(b))

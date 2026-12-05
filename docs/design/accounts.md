@@ -377,8 +377,6 @@ Not yet:
   limit a member's boxes give is counted on their device and enforced
   nowhere. The admin's enrolment does not write the record: it holds no
   owner's key; the owner adds the box from a device.
-- Adding a box in the app: the command is built (`commonty-storage mine
-  add`); the app's Hardware tab lists, renames and removes only.
 - A storage limit granted beyond what an account's boxes give: none is kept
   anywhere yet, so the limit shown is what the boxes give.
 - Redirects from old names; the names stay reserved already.

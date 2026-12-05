@@ -114,8 +114,7 @@ function size(n) {
   return i ? `${n < 10 ? n.toFixed(1).replace(/\.0$/u, "") : Math.round(n)} ${units[i]}` : `${n} bytes`;
 }
 
-// the member's own boxes and what the account stores; adding a box is the
-// storage command's for now (app/NOTES.md, Hardware)
+// the member's own boxes and what the account stores (app/NOTES.md, Hardware)
 function hardware() {
   const used = el("span", { className: "used" });
   const fill = el("div", { className: "fill" });
@@ -162,7 +161,8 @@ function hardware() {
   };
   drawUsage();
   draw();
-  return el("div", { className: "tab" }, storage, section("Your boxes", boxes));
+  return el("div", { className: "tab" }, storage, section("Your boxes", boxes,
+    el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })));
 }
 
 async function setting(name, value) {
@@ -344,4 +344,41 @@ export const changePin = {
     el("c-button", { label: "Save PIN", type: "submit", full: true })));
   },
   back() { go("settings", { tab: "device" }); return true; },
+};
+
+// a box onto this account, by the name its screen shows; then waiting until
+// this device reaches it
+let waiting = 0;
+export const addBox = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const name = el("c-field", { id: "box-name", label: "Name on its screen", placeholder: "box-7f3a", mono: true, autofocus: true });
+    const third = el("c-stage", { n: 3, title: "Type the name on its screen" });
+    const fourth = el("c-stage", { n: 4, title: "Waiting for the box", state: "later" });
+    const f = form(async () => {
+      const b = await invoke("add_box", { id: name.value });
+      third.update({ state: "done", body: el("span", { className: "text", text: b.id }) });
+      fourth.update({ state: "now", body: el("c-notice", { tone: "wait", text: `Looking for ${b.id}` }) });
+      const look = async () => {
+        if (!waiting) return;
+        let list = [];
+        try { list = await invoke("my_boxes"); } catch { /* asked again */ }
+        if (list.some((x) => x.id === b.id && x.up)) {
+          toast(`${b.id} added`);
+          go("settings", { tab: "hardware" });
+        } else waiting = setTimeout(look, 5000);
+      };
+      clearTimeout(waiting);
+      waiting = setTimeout(look, 0);
+    }, name, el("c-button", { label: "Add box", type: "submit", full: true }));
+    third.update({ body: f });
+    return flowFrom("hardware", "Add a box", true,
+      el("c-stage", { n: 1, title: "Get an install stick", text: "Your fleet's admin makes one." }),
+      el("c-stage", { n: 2, title: "Start the box from the stick", text: "Plug the stick and a network cable into the box, then turn it on." }),
+      third, fourth);
+  },
+  leave() { clearTimeout(waiting); waiting = 0; },
+  back() { go("settings", { tab: "hardware" }); return true; },
 };
