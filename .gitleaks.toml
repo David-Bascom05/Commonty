@@ -17,3 +17,7 @@ regexes = ['''CRK1-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC''']
 description = "the storage and mail Workers' public keys in fleet.json, and the mail Worker's in mail.md"
 regexTarget = "line"
 regexes = ['''^\s*"(storage|mail)WorkerKey": "[0-9a-f]{64}",?$''', '''^\s*(WORKER|NAMES|USERS)_KEY = "[0-9a-f]{64}"\s*$''']
+
+[[allowlists]]
+description = "a copy of the users Worker's public log: public keys, hashes and signatures"
+paths = ['''^core/accounts/worker/tests/live-log\.json$''']
