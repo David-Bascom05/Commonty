@@ -277,6 +277,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "git" => git(args["action"].clone()),
         "scan_code" => Ok(json!(CODE)),
+        "agent" => Ok(agent(&args["action"])),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -286,6 +287,30 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         other => Err(format!("no command {other}")),
     }
+}
+
+// Developer settings, made up: on, two programs, a question when asked for
+static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
+
+fn agent(action: &Value) -> Value {
+    let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
+    match action["do"].as_str() {
+        Some("turnOn") => a.0 = true,
+        Some("turnOff") => a.0 = false,
+        Some("answer") => a.1 = false,
+        Some("stop") => a.2 = false,
+        _ => {}
+    }
+    let question = a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }));
+    json!({
+        "on": a.0,
+        "programs": [
+            { "key": "4242-1", "name": "kitty", "path": "/usr/bin/kitty", "services": ["Git", "Files"], "last": now() - 120, "allowed": a.2 },
+            { "key": "77-9", "name": "code", "path": "/usr/share/code/code", "services": ["Git"], "last": now() - 86400, "allowed": false },
+        ],
+        "question": question,
+        "left": [],
+    })
 }
 
 fn status() -> Value {
@@ -545,6 +570,14 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
+        if value["agentAsk"].as_bool() == Some(true) {
+            AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+            if let Some(app) = APP.get() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
+                }
+            }
+        }
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
         }
@@ -671,7 +704,11 @@ fn desktop() -> Vec<Step> {
         s("AddBox", "__w.click('c-button button', 'Add a box')", "c-field#box-name"),
         s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c')"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
-        s("SettingsDevice", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'This device')", "c-toggle"),
+        s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
+        s("DeveloperAsk", "__w.world({ agentAsk: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'kitty wants to use Git' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/kitty'"),
+        s("DeveloperAnswered", "[...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 300)", "=!document.querySelector('#agent-ask')"),
+        s("DeveloperStop", "__w.click('.tab.developer c-row.program .act', 'Stop')", "=!document.querySelector('.tab.developer c-row.program .act')"),
+        s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),

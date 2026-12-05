@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
     crate::frametest::seen_status();
+    crate::agenttest::seen_status();
     device.status()
 }
 

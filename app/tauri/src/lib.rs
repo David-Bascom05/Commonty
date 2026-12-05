@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod account;
 mod agent;
+mod agenttest;
 mod background;
 mod boxes;
 mod commands;
@@ -132,6 +133,7 @@ pub fn run() {
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     smoke::start();
+    agenttest::start();
     frametest::start();
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
@@ -145,7 +147,7 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = Device::open(&dir);
+            let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             app.manage(device);
@@ -175,6 +177,7 @@ pub fn run() {
                 android::background_test();
             }
             walk::run(app.handle().clone());
+            agenttest::run(app.handle().clone());
             #[cfg(any(desktop, target_os = "android"))]
             updater::start(app.handle().clone());
             // the phone keeps the app running while it is unlocked, and no longer

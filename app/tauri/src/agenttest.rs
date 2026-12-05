@@ -1,0 +1,464 @@
+//! `--agent-test`: Developer settings from end to end in the real window
+//! engine, under Xvfb only (headless.rs), on a device of its own (keys in
+//! a file store, two boxes that are folders, the account `ann`). Turned on
+//! in the page with the PIN; then stock git, the `commonty` command and
+//! programs of the test's own make requests, and the page answers the
+//! questions by clicking Allow or Deny in the window. Passes (exit 0) only
+//! when: a clone and pushes go through with one question for the program
+//! that ran them; Deny refuses, and holds without asking again; a
+//! force-push and a deleted file are asked about by name; account actions
+//! answer "Do this in the Commonty app"; a locked app makes a command at a
+//! terminal wait until the PIN is typed in the window, then go on; Stop
+//! cuts a program off; locking ends every connection and approval; turning
+//! it off takes the commands away. Run by the app check (app/package.nix).
+use crate::device::Device;
+use commonty_agent::frame;
+use commonty_agent::proto::{Answer, Hello, Service, VERSION};
+use commonty_app_core::lock::Why;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tauri::Manager;
+
+static ON: AtomicBool = AtomicBool::new(false);
+static LOADED: AtomicBool = AtomicBool::new(false);
+const PIN: &str = "654321";
+
+pub fn on() -> bool {
+    ON.load(Ordering::SeqCst)
+}
+
+pub fn seen_status() {
+    LOADED.store(true, Ordering::SeqCst);
+}
+
+pub fn start() {
+    if !std::env::args().any(|a| a == "--agent-test") {
+        return;
+    }
+    ON.store(true, Ordering::SeqCst);
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(900));
+        eprintln!("agent test: no verdict within fifteen minutes");
+        std::process::exit(1);
+    });
+}
+
+fn mark(what: &str) {
+    eprintln!("agent test: {what}");
+}
+
+fn fail(why: String) -> ! {
+    eprintln!("agent test: FAILED: {why}");
+    std::process::exit(1);
+}
+
+/// The test's device in the app's data folder: storage with two folder
+/// boxes, its master key in a file as before per-device keys (the first
+/// unlock adds this device's own key, kept in a file store with the PIN),
+/// and the account it belongs to, by name only (no users service is asked)
+pub fn device(dir: &Path) -> Device {
+    use commonty_storage::client::Client;
+    use commonty_storage::keys::Keys;
+    let storage = dir.join(crate::device::STORAGE);
+    if !storage.join("catalog").exists() {
+        let keys = Keys::generate().unwrap_or_else(|e| fail(format!("keys: {e}")));
+        let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap_or_else(|e| fail(format!("storage: {e}")));
+        for (i, b) in ["box1", "box2"].iter().enumerate() {
+            c.add_box(&dir.join(b), &format!("r{i}"), &format!("h{i}"), b).unwrap_or_else(|e| fail(format!("a box: {e}")));
+        }
+        c.save().unwrap_or_else(|e| fail(format!("storage: {e}")));
+        drop(c);
+        for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+            let _ = std::fs::remove_file(storage.join(f));
+        }
+        std::fs::write(storage.join("key"), keys.master()).unwrap_or_else(|e| fail(e.to_string()));
+        let bound = crate::signin::Bound { username: "ann".into(), account: String::new(), joining: false };
+        crate::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
+    }
+    let store = commonty_app_keystore::FileStore::new(dir.join("keys"));
+    Device::with_store(dir, Box::new(store))
+}
+
+struct T {
+    app: tauri::AppHandle,
+    work: PathBuf,
+    path: std::ffi::OsString,
+}
+
+impl T {
+    fn device(&self) -> tauri::State<'_, Device> {
+        self.app.state::<Device>()
+    }
+
+    fn agent(&self) -> tauri::State<'_, crate::agent::Agent> {
+        self.app.state::<crate::agent::Agent>()
+    }
+
+    fn eval(&self, js: &str) {
+        if let Some(w) = self.app.get_webview_window("main") {
+            let _ = w.eval(js);
+        }
+    }
+
+    // a click the person makes, once what it clicks is there (the page
+    // looks for up to 60 s)
+    fn click(&self, sel: &str, text: &str) {
+        self.eval(&format!(
+            "(async () => {{ for (let i = 0; i < 600; i++) {{\
+               const e = [...document.querySelectorAll({sel:?})].find((x) => !{text:?} || x.textContent.trim() === {text:?});\
+               if (e) {{ e.click(); return; }} await new Promise((r) => setTimeout(r, 100)); }} }})();"
+        ));
+    }
+
+    fn typed(&self, sel: &str, value: &str) {
+        self.eval(&format!(
+            "(async () => {{ for (let i = 0; i < 600; i++) {{ const e = document.querySelector({sel:?});\
+               if (e) {{ e.value = {value:?}; e.dispatchEvent(new Event('input', {{ bubbles: true }})); return; }}\
+               await new Promise((r) => setTimeout(r, 100)); }} }})();"
+        ));
+    }
+
+    fn wait(&self, what: &str, secs: u64, ok: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !ok() {
+            if t.elapsed() > Duration::from_secs(secs) {
+                fail(format!("{what}: not within {secs} s"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        mark(what);
+    }
+
+    fn question(&self) -> Option<String> {
+        let st = self.agent().state(&self.device());
+        st["question"]["words"].as_str().map(str::to_string)
+    }
+
+    fn asked_all(&self) -> Vec<String> {
+        self.agent().asked()
+    }
+
+    fn asked(&self) -> usize {
+        self.agent().asked().len()
+    }
+
+    // the question is up, in the window, and the person answers it there
+    fn answer(&self, words: &str, allow: bool) {
+        let t = Instant::now();
+        while self.question().as_deref() != Some(words) {
+            if t.elapsed() > Duration::from_secs(60) {
+                fail(format!("asked \"{words}\": not within 60 s; showing {:?}, asked so far {:?}", self.question(), self.asked_all()));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        mark(&format!("asked \"{words}\""));
+        self.eval(&format!(
+            "(async () => {{ for (let i = 0; i < 600; i++) {{\
+               const d = document.getElementById('agent-ask');\
+               if (d && d.querySelector('.words')?.textContent === {words:?}) {{\
+                 [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === {label:?})?.click(); return; }}\
+               await new Promise((r) => setTimeout(r, 100)); }} }})();",
+            label = if allow { "Allow" } else { "Deny" }
+        ));
+        self.wait(&format!("answered {}", if allow { "Allow" } else { "Deny" }), 30, || self.question().as_deref() != Some(words));
+    }
+
+    // a program of the test's: `timeout` running a shell's commands, so the
+    // program asked about is that timeout, as a terminal would be
+    fn spawn(&self, program: &[&str], script: &str) -> Child {
+        let mut c = Command::new(program[0]);
+        c.args(&program[1..])
+            .arg(script)
+            .current_dir(&self.work)
+            .env("PATH", &self.path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "Ann")
+            .env("GIT_AUTHOR_EMAIL", "ann@example.org")
+            .env("GIT_COMMITTER_NAME", "Ann")
+            .env("GIT_COMMITTER_EMAIL", "ann@example.org")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        c.spawn().unwrap_or_else(|e| fail(format!("{program:?}: {e}")))
+    }
+
+    // `timeout`, copied to a file of that name: the program each step
+    // starts, as a terminal would be (coreutils may be one file for all its
+    // commands, which would name every program the same)
+    fn sh(&self, script: &str) -> Child {
+        let own = self.work.join("bin").join("timeout");
+        if !own.exists() {
+            let real = std::env::split_paths(&self.path)
+                .map(|d| d.join("timeout"))
+                .find(|p| p.is_file())
+                .and_then(|p| std::fs::canonicalize(p).ok())
+                .unwrap_or_else(|| fail("no timeout on PATH".into()));
+            let _ = std::fs::create_dir_all(own.parent().unwrap_or(&self.work));
+            std::fs::copy(&real, &own).unwrap_or_else(|e| fail(format!("timeout: {e}")));
+        }
+        let own = own.display().to_string();
+        self.spawn(&[&own, "300", "sh", "-c"], script)
+    }
+
+    fn finish(&self, what: &str, child: Child, ok: bool) -> String {
+        let o = child.wait_with_output().unwrap_or_else(|e| fail(e.to_string()));
+        let text = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+        if o.status.success() != ok {
+            fail(format!("{what}: {} ({}): {text}", if ok { "failed" } else { "went through" }, o.status));
+        }
+        mark(&format!("{what}: {}", if ok { "done" } else { "refused" }));
+        text
+    }
+
+    fn unlock_in_the_window(&self) {
+        self.typed(".locked c-pin#pin input", PIN);
+        self.click(".locked c-button button", "");
+        self.wait("unlocked with the PIN in the window", 60, || self.device().session().is_some());
+    }
+
+    // straight to the agent, as any program could: a hello, then one raw
+    // request; its answer
+    fn raw(&self, request: &str) -> Result<serde_json::Value, String> {
+        raw(request)
+    }
+}
+
+fn answer_of(s: &mut commonty_agent::ipc::Stream) -> Result<serde_json::Value, String> {
+    loop {
+        match frame::read_answer(s) {
+            Ok(Answer::Wait(_)) => continue,
+            Ok(Answer::Ok(v)) => return Ok(v),
+            Ok(Answer::Error(e)) => return Err(e),
+            Err(e) => return Err(format!("ended: {e}")),
+        }
+    }
+}
+
+fn hello() -> Result<commonty_agent::ipc::Stream, String> {
+    let address = commonty_agent::ipc::default_address().map_err(|e| e.to_string())?;
+    let mut s = commonty_agent::ipc::connect(&address).map_err(|e| e.to_string())?;
+    frame::write_json(&mut s, &Hello { version: VERSION, service: Service::Git, interactive: false }).map_err(|e| e.to_string())?;
+    answer_of(&mut s)?;
+    Ok(s)
+}
+
+fn raw(request: &str) -> Result<serde_json::Value, String> {
+    let mut s = hello()?;
+    let v: serde_json::Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    frame::write_json(&mut s, &v).map_err(|e| e.to_string())?;
+    answer_of(&mut s)
+}
+
+pub fn run(app: tauri::AppHandle) {
+    if !on() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let work = home.join("work");
+        let _ = std::fs::create_dir_all(&work);
+        let bin = commonty_agent::install::bin_dir().unwrap_or_else(|e| fail(e.to_string()));
+        let mut paths = vec![bin.clone()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        let path = std::env::join_paths(paths).unwrap_or_else(|e| fail(e.to_string()));
+        let t = T { app, work, path };
+        t.wait("the page loaded", 60, || LOADED.load(Ordering::SeqCst));
+        std::thread::sleep(Duration::from_secs(1));
+        steps(&t);
+        println!("agent test: Developer settings from end to end, every step held");
+        std::process::exit(0);
+    });
+}
+
+fn steps(t: &T) {
+    let bin = commonty_agent::install::bin_dir().unwrap_or_else(|e| fail(e.to_string()));
+
+    // unlocked with the PIN in the window, then turned on there with it again
+    t.unlock_in_the_window();
+    if Command::new("commonty").env("PATH", &t.path).arg("files").arg("list").output().is_ok_and(|o| o.status.success()) {
+        fail("a command answered before Developer settings was on".into());
+    }
+    t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
+    t.click("c-tabs button", "Developer settings");
+    t.click(".tab.developer c-toggle button", "");
+    t.typed("#again input", PIN);
+    t.click(".flow c-button button", "Turn on");
+    t.wait("turned on with the PIN; the commands on PATH", 60, || {
+        t.device().settings().developer && ["commonty", "git-remote-commonty", "git-lfs-commonty"].iter().all(|c| bin.join(c).is_file())
+    });
+
+    // a program pushes and clones: asked once, for all the git it runs
+    let before = t.asked();
+    let a = t.sh(
+        "set -e; git init -q -b main w; cd w; echo one > a; git add a; git commit -qm one;\
+         git push -q commonty://ann/garden main; cd ..; git clone -q commonty://ann/garden c; cd c;\
+         echo two >> a; git commit -qam two; git push -q origin main; git push -q origin main:topic",
+    );
+    t.answer("timeout wants to use Git", true);
+    t.finish("stock git clone and push through the app", a, true);
+    if t.asked() != before + 1 {
+        fail(format!("{} questions for one program's git, not one: {:?}", t.asked() - before, t.agent().asked()));
+    }
+
+    // Deny: refused, and not asked again for the same program
+    let before = t.asked();
+    let b = t.sh("git ls-remote commonty://ann/garden; echo again >&2; git ls-remote commonty://ann/garden");
+    t.answer("timeout wants to use Git", false);
+    let out = t.finish("a program said no to", b, false);
+    if out.matches("you said no").count() != 2 || t.asked() != before + 1 {
+        fail(format!("Deny did not hold without asking again: {out}"));
+    }
+
+    // a force-push and a deleted branch, each asked about by name
+    let c = t.sh(
+        "set -e; cd c; git reset -q --hard HEAD~1; echo three >> a; git commit -qam three;\
+         git push -q --force origin main; git push -q origin :topic",
+    );
+    t.answer("timeout wants to use Git", true);
+    t.answer("timeout wants to force-push main in garden, replacing 1 commit", true);
+    t.answer("timeout wants to delete topic in garden", true);
+    t.finish("a force-push and a delete, allowed", c, true);
+
+    // Files, a delete asked about
+    let f = t.sh(
+        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files list;\
+         commonty files get notes/f.txt back.txt; cat back.txt; commonty files delete notes/f.txt",
+    );
+    t.answer("timeout wants to use Files", true);
+    t.answer("timeout wants to delete notes/f.txt", true);
+    let out = t.finish("files put, list, get and delete", f, true);
+    if !out.contains("notes/f.txt") || !out.contains("hello") {
+        fail(format!("files: {out}"));
+    }
+
+    // account actions are not on the list; another service's request is refused
+    let me_name = commonty_agent::peer::program(std::process::id()).map(|p| p.name()).unwrap_or_default();
+    let me = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
+    t.answer(&format!("{me_name} wants to use Git"), true);
+    let repos = me.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
+    if repos[0]["name"] != "garden" {
+        fail(format!("git.repos: {repos}"));
+    }
+    for action in [
+        r#"{"do":"manage","action":{"do":"revoke","key":"00"}}"#,
+        r#"{"do":"revoke"}"#,
+        r#"{"do":"addPasskey"}"#,
+        r#"{"do":"recovery"}"#,
+        r#"{"do":"isThisYou"}"#,
+        r#"{"do":"changePin","pin":"1","newPin":"2"}"#,
+        r#"{"do":"admin","action":{"do":"invite"}}"#,
+        r#"{"do":"addBox","id":"box-1"}"#,
+        r#"{"do":"unlock","pin":"654321"}"#,
+        r#"{"do":"git.repos","sudo":true}"#,
+    ] {
+        match t.raw(action) {
+            Err(e) if e == commonty_agent::proto::IN_THE_APP => {}
+            other => fail(format!("{action} answered {other:?}")),
+        }
+    }
+    match t.raw(r#"{"do":"files.list"}"#) {
+        Err(e) if e.contains("for Git") => {}
+        other => fail(format!("a Files request on a Git connection: {other:?}")),
+    }
+    mark("account actions answered \"Do this in the Commonty app\"");
+
+    // locked: a command at a terminal waits, the window comes up on its
+    // unlock screen, and after the PIN it goes on
+    t.device().lock(Why::Asked);
+    let shell = std::env::split_paths(&t.path).map(|d| d.join("sh")).find(|p| p.is_file()).unwrap_or_else(|| fail("no sh".into()));
+    let mut d = Command::new("script");
+    d.args(["-q", "-e", "-c", "git ls-remote commonty://ann/garden", "/dev/null"])
+        .current_dir(&t.work)
+        .env("PATH", &t.path)
+        .env("SHELL", &shell)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut d = d.spawn().unwrap_or_else(|e| fail(format!("script: {e}")));
+    let mut out = d.stdout.take().unwrap_or_else(|| fail("no output".into()));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let s2 = seen.clone();
+    let reader = std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = std::io::Read::read(&mut out, &mut buf) {
+            if n == 0 {
+                break;
+            }
+            s2.lock().unwrap_or_else(|e| e.into_inner()).push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+    });
+    t.wait("a command at a terminal waits: \"Unlock Commonty to continue\"", 60, || {
+        seen.lock().unwrap_or_else(|e| e.into_inner()).contains(commonty_agent::server::UNLOCK)
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    if d.try_wait().ok().flatten().is_some() {
+        fail("the command did not wait while locked".into());
+    }
+    t.unlock_in_the_window();
+    t.answer("script wants to use Git", true);
+    let status = d.wait().unwrap_or_else(|e| fail(e.to_string()));
+    let _ = reader.join();
+    let text = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !status.success() || !text.contains("refs/heads/main") {
+        fail(format!("after the unlock: {status}: {text}"));
+    }
+    mark("it went on after the PIN");
+
+    // Stop: the program is cut off, and asked again
+    let go = t.work.join("go");
+    let e = t.sh(&format!(
+        "git ls-remote commonty://ann/garden >/dev/null && echo first >&2; while [ ! -e {} ]; do sleep 0.2; done; git ls-remote commonty://ann/garden",
+        go.display()
+    ));
+    let key = commonty_agent::peer::read(e.id()).map(|p| format!("{}-{}", p.pid, p.start)).unwrap_or_default();
+    t.answer("timeout wants to use Git", true);
+    t.wait("the program used Git", 60, || {
+        t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
+    });
+    t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
+    t.click("c-tabs button", "Developer settings");
+    t.click(&format!(".tab.developer c-row.program[data-key='{key}'] .act"), "Stop");
+    t.wait("Stop in Developer settings", 60, || {
+        !t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
+    });
+    let _ = std::fs::write(&go, b"");
+    t.answer("timeout wants to use Git", false);
+    t.finish("stopped, then asked again and said no to", e, false);
+
+    // locking ends every connection and approval
+    let app = t.app.clone();
+    let held = std::thread::spawn(move || {
+        let mut s = hello()?;
+        // connected and allowed: the lock comes now
+        app.state::<Device>().lock(Why::SystemLocked);
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = frame::write_json(&mut s, &serde_json::json!({ "do": "git.repos" }));
+        match frame::read_answer(&mut s) {
+            Err(_) => Ok(()),
+            other => Err(format!("served after the lock: {other:?}")),
+        }
+    });
+    t.answer(&format!("{me_name} wants to use Git"), true);
+    held.join().unwrap_or_else(|_| fail("the held connection".into())).unwrap_or_else(|e| fail(e));
+    if t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["allowed"] == true) {
+        fail("an approval outlived the lock".into());
+    }
+    mark("the lock ended the connection and every approval");
+    t.unlock_in_the_window();
+    let again = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
+    t.answer(&format!("{me_name} wants to use Git"), true);
+    again.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
+    mark("asked again after the lock");
+
+    // turned off: the commands are gone, and nothing answers
+    t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
+    t.click("c-tabs button", "Developer settings");
+    t.click(".tab.developer c-toggle button", "");
+    t.wait("turned off; the commands taken away", 60, || !t.device().settings().developer && !bin.join("commonty").exists());
+    if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {
+        fail("something answered after turning it off".into());
+    }
+}

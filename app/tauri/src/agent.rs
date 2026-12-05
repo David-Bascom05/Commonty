@@ -35,6 +35,8 @@ pub struct Agent {
     next: AtomicU64,
     // names a command could not take on PATH: a file the app did not put there
     left: Mutex<Vec<String>>,
+    // every question put, in its own words (the agent test counts them)
+    history: Mutex<Vec<String>>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,6 +77,7 @@ impl Backend for AppBackend {
         let device = self.app.state::<Device>();
         let Some(session) = device.session() else { return false };
         let id = agent.next.fetch_add(1, Ordering::SeqCst) + 1;
+        guard(&agent.history).push(q.words());
         guard(&agent.asking).queue.push_back((id, q.clone()));
         show(&self.app);
         tell(&self.app);
@@ -188,10 +191,6 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
 }
 
 impl Agent {
-    pub fn on(&self) -> bool {
-        guard(&self.server).is_some()
-    }
-
     /// The door opened (the setting is on): at the app's start, and when
     /// turned on
     fn open(&self, app: &AppHandle) -> Result<(), String> {
@@ -238,6 +237,11 @@ impl Agent {
             "question": question,
             "left": *guard(&self.left),
         })
+    }
+
+    /// Every question put since the app started
+    pub fn asked(&self) -> Vec<String> {
+        guard(&self.history).clone()
     }
 
     pub fn answer(&self, id: u64, allow: bool) {

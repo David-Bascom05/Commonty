@@ -31,17 +31,21 @@ let
         "commonty-git-view"
         "commonty-git-box"
         "commonty-git-testing"
+        "commonty-agent"
       ]
       (rust.workspace {
         commonty-git-core = crate ./core [ ./core/tests ];
         commonty-git = crate ./remote [ ];
         commonty-git-testing = crate ./testing [ ./testing/tests ];
+        commonty-agent = crate ../../app/agent [ ];
         commonty-git-view = crate ./view [ ./view/tests ];
         commonty-git-box = crate ./box [ ./box/tests ];
       }).workspaceMembers;
   device = members.commonty-git.build;
   # tests only: an agent for devices whose keys are in files
   testAgent = members.commonty-git-testing.build;
+  # the member's command, for the VM test (the app ships its own copy)
+  cli = members.commonty-agent.build;
   box = members.commonty-git-box.build;
   # tests that drive stock git and git-lfs, which run the helper and the
   # transfer agent from PATH
@@ -96,12 +100,13 @@ else
   # which reach the Commonty app; git and git-lfs come from the device. With
   # them, for the tests that drive stock git from outside Rust (the VM test,
   # the app's walk), commonty-test-agent, which answers for a device whose
-  # keys are in files
+  # keys are in files, and commonty-cli, the member's `commonty`
   pkgs.symlinkJoin {
     name = "commonty-git";
     paths = [
       device
       testAgent
+      cli
     ];
     meta.mainProgram = "git-remote-commonty";
   }

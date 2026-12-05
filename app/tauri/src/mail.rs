@@ -479,6 +479,7 @@ impl Device {
 
     // Mail to a member: their mail key looked up, the message sealed to it
     // here and signed by this device, handed to their hold
+    #[allow(clippy::too_many_arguments)]
     fn send_member_mail(
         &self,
         account: &Key,

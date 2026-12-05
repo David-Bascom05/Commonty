@@ -4,11 +4,16 @@ start_all()
 box.wait_for_unit("multi-user.target")
 client.wait_for_unit("multi-user.target")
 
-env = "HOME=/root COMMONTY_STORAGE_DIR=/root/device GIT_AUTHOR_NAME=Ann GIT_AUTHOR_EMAIL=ann@example.org GIT_COMMITTER_NAME=Ann GIT_COMMITTER_EMAIL=ann@example.org"
-box.succeed(f"{env} commonty-storage init --name laptop")
-box.succeed(f"{env} commonty-storage boxes add /var/lib/store --region r --home h --name box")
-box.succeed(f"{env} commonty-git name ann")
-owner = box.succeed(f"{env} commonty-git owner").strip()
+store = "HOME=/root COMMONTY_STORAGE_DIR=/root/device"
+env = "HOME=/root COMMONTY_AGENT=/root/agent/agent.sock GIT_AUTHOR_NAME=Ann GIT_AUTHOR_EMAIL=ann@example.org GIT_COMMITTER_NAME=Ann GIT_COMMITTER_EMAIL=ann@example.org"
+box.succeed(f"{store} commonty-storage init --name laptop")
+box.succeed(f"{store} commonty-storage boxes add /var/lib/store --region r --home h --name box")
+# the device answers git through its agent, as the app does (keys in files: tests only)
+box.succeed("(sleep infinity | commonty-test-agent serve /root/device ann /root/agent/agent.sock > /root/agent.log 2>&1 &)")
+box.wait_until_succeeds("grep -q ready /root/agent.log", timeout=60)
+# what turning Developer settings on does: git-lfs's filters for the user
+box.succeed("HOME=/root git lfs install --skip-repo")
+owner = box.succeed("commonty-test-agent owner /root/device").strip()
 box.succeed(f"echo 'ann {owner}' > /var/lib/names")
 
 box.succeed(
@@ -17,11 +22,11 @@ box.succeed(
     f" && git add -A && {env} git commit -q -m First"
     f" && git remote add origin commonty://ann/demo && {env} git push -q origin main"
 )
-box.succeed(f"{env} commonty-git describe demo --description 'A demo in a VM'")
-box.succeed(f"{env} commonty-git public demo")
+box.succeed(f"{env} commonty-cli git describe demo --description 'A demo in a VM'")
+box.succeed(f"{env} commonty-cli git public demo")
 first = box.succeed("cd /root/w && git rev-parse HEAD").strip()
 
-# a large file through stock git-lfs (commonty-git name set git-lfs's filters)
+# a large file through stock git-lfs
 box.succeed(
     "mkdir -p /root/l && cd /root/l && git init -q -b main && git lfs track '*.bin'"
     " && head -c 3000000 /dev/urandom > data.bin"
@@ -29,7 +34,7 @@ box.succeed(
     f" && git remote add origin commonty://ann/media && {env} git push -q origin main"
 )
 assert "oid sha256:" in box.succeed("cd /root/l && git cat-file blob HEAD:data.bin")
-box.succeed(f"{env} commonty-git public media")
+box.succeed(f"{env} commonty-cli git public media")
 data_sum = box.succeed("sha256sum /root/l/data.bin").split()[0]
 
 box.systemctl("start commonty-git")
