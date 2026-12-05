@@ -46,11 +46,26 @@ fn roles_are_default_rungs() {
 fn contractor_sees_git_only() {
     let (o, c) = (key(1), key(5));
     let mut a = new_access(o, Kind::Work, 0);
-    run(&mut a, &o, grant(Who::Person(c), Rung::Write, Where::Service(Service::Git))).unwrap();
+    run(
+        &mut a,
+        &o,
+        grant(Who::Person(c), Rung::Write, Where::Service(Service::Git)),
+    )
+    .unwrap();
     assert!(belongs(&a, &c));
     assert_eq!(sections(&a, &c), vec![Service::Git]);
-    assert!(allows(&a, &c, &Where::Thing(Service::Git, REPO), Rung::Write));
-    assert!(!allows(&a, &c, &Where::Thing(Service::Files, REPO), Rung::Read));
+    assert!(allows(
+        &a,
+        &c,
+        &Where::Thing(Service::Git, REPO),
+        Rung::Write
+    ));
+    assert!(!allows(
+        &a,
+        &c,
+        &Where::Thing(Service::Files, REPO),
+        Rung::Read
+    ));
     let ks = keys_for(&a, &c);
     assert_eq!(ks.len(), 1);
     assert_eq!(ks[0].at, Where::Service(Service::Git));
@@ -65,7 +80,10 @@ fn a_thing_grant_makes_its_own_keys() {
     let album = Where::Thing(Service::Photos, ALBUM);
     run(&mut a, &o, grant(Who::Person(f), Rung::Comment, album)).unwrap();
     assert_eq!(keyset_of(&a, Service::Photos, &ALBUM).at, album);
-    assert_eq!(keyset_of(&a, Service::Photos, &REPO).at, Where::Service(Service::Photos));
+    assert_eq!(
+        keyset_of(&a, Service::Photos, &REPO).at,
+        Where::Service(Service::Photos)
+    );
     let ks = keys_for(&a, &f);
     assert_eq!(ks.len(), 1);
     assert_eq!(ks[0].at, album);
@@ -102,9 +120,22 @@ fn removing_takes_every_grant_and_team() {
     run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
     run(&mut a, &ad, Op::AddTeam(b"Design".to_vec())).unwrap();
     run(&mut a, &ad, Op::Join(0, p)).unwrap();
-    run(&mut a, &ad, grant(Who::Team(0), Rung::Write, Where::Service(Service::Files))).unwrap();
-    run(&mut a, &ad, grant(Who::Person(p), Rung::Read, Where::Thing(Service::Git, REPO))).unwrap();
-    assert_eq!(rung_at(&a, &p, &Where::Thing(Service::Files, REPO)), Some(Rung::Write));
+    run(
+        &mut a,
+        &ad,
+        grant(Who::Team(0), Rung::Write, Where::Service(Service::Files)),
+    )
+    .unwrap();
+    run(
+        &mut a,
+        &ad,
+        grant(Who::Person(p), Rung::Read, Where::Thing(Service::Git, REPO)),
+    )
+    .unwrap();
+    assert_eq!(
+        rung_at(&a, &p, &Where::Thing(Service::Files, REPO)),
+        Some(Rung::Write)
+    );
     run(&mut a, &ad, Op::Remove(p)).unwrap();
     assert!(!belongs(&a, &p));
     assert!(keys_for(&a, &p).is_empty());
@@ -123,19 +154,45 @@ fn nobody_raises_themselves() {
     run(&mut a, &ad, Op::AddTeam(b"Ops".to_vec())).unwrap();
     assert_eq!(run(&mut a, &ad, Op::Join(0, ad)), Err(Refused::Itself));
     assert_eq!(
-        run(&mut a, &ad, grant(Who::Person(ad), Rung::Manage, Where::Everything)),
+        run(
+            &mut a,
+            &ad,
+            grant(Who::Person(ad), Rung::Manage, Where::Everything)
+        ),
         Err(Refused::Itself)
     );
     // a Manage grant on Git hands out up to Manage, on Git only
-    run(&mut a, &ad, grant(Who::Person(c), Rung::Manage, Where::Service(Service::Git))).unwrap();
+    run(
+        &mut a,
+        &ad,
+        grant(Who::Person(c), Rung::Manage, Where::Service(Service::Git)),
+    )
+    .unwrap();
     let d = key(8);
-    assert!(run(&mut a, &c, grant(Who::Person(d), Rung::Write, Where::Thing(Service::Git, REPO))).is_ok());
+    assert!(run(
+        &mut a,
+        &c,
+        grant(
+            Who::Person(d),
+            Rung::Write,
+            Where::Thing(Service::Git, REPO)
+        )
+    )
+    .is_ok());
     assert_eq!(
-        run(&mut a, &c, grant(Who::Person(d), Rung::Write, Where::Service(Service::Files))),
+        run(
+            &mut a,
+            &c,
+            grant(Who::Person(d), Rung::Write, Where::Service(Service::Files))
+        ),
         Err(Refused::NotAllowed)
     );
     assert_eq!(
-        run(&mut a, &c, grant(Who::Person(d), Rung::Owner, Where::Service(Service::Git))),
+        run(
+            &mut a,
+            &c,
+            grant(Who::Person(d), Rung::Owner, Where::Service(Service::Git))
+        ),
         Err(Refused::NotAllowed)
     );
     // nor roles
@@ -149,7 +206,10 @@ fn last_owner_stays() {
     let o = key(1);
     let mut a = new_access(o, Kind::Family, 0);
     assert_eq!(run(&mut a, &o, Op::Leave), Err(Refused::LastOwner));
-    assert_eq!(run(&mut a, &o, Op::SetRole(o, Role::Member)), Err(Refused::LastOwner));
+    assert_eq!(
+        run(&mut a, &o, Op::SetRole(o, Role::Member)),
+        Err(Refused::LastOwner)
+    );
     assert_eq!(owners(&a.org.members), 1);
 }
 
@@ -162,7 +222,10 @@ fn close_stops_everything() {
     run(&mut a, &o, Op::Close).unwrap();
     assert!(!allows(&a, &o, &Where::Everything, Rung::Read));
     assert!(keys_for(&a, &m).is_empty());
-    assert_eq!(run(&mut a, &o, Op::Add(key(4), Role::Member)), Err(Refused::Closed));
+    assert_eq!(
+        run(&mut a, &o, Op::Add(key(4), Role::Member)),
+        Err(Refused::Closed)
+    );
 }
 
 fn where_of(n: u8) -> Where {
@@ -175,7 +238,13 @@ fn where_of(n: u8) -> Where {
 }
 
 fn rung_of(n: u8) -> Rung {
-    [Rung::Read, Rung::Comment, Rung::Write, Rung::Manage, Rung::Owner][(n % 5) as usize]
+    [
+        Rung::Read,
+        Rung::Comment,
+        Rung::Write,
+        Rung::Manage,
+        Rung::Owner,
+    ][(n % 5) as usize]
 }
 
 fn role_of_n(n: u8) -> Role {
@@ -184,7 +253,11 @@ fn role_of_n(n: u8) -> Role {
 
 fn op_of(kind: u8, k: u8, x: u8, y: u8) -> Op {
     let p = key(k % 6 + 1);
-    let who = if x % 3 == 0 { Who::Team((y % 2) as u64) } else { Who::Person(p) };
+    let who = if x % 3 == 0 {
+        Who::Team((y % 2) as u64)
+    } else {
+        Who::Person(p)
+    };
     match kind % 12 {
         0 => Op::Add(p, role_of_n(x)),
         1 => Op::SetRole(p, role_of_n(x)),
@@ -214,7 +287,12 @@ fn start() -> Access {
     run(&mut a, &o, Op::Join(1, ad)).unwrap();
     run(&mut a, &o, grant(Who::Team(0), Rung::Write, where_of(4))).unwrap();
     run(&mut a, &o, grant(Who::Team(1), Rung::Comment, where_of(1))).unwrap();
-    run(&mut a, &o, grant(Who::Person(key(6)), Rung::Manage, where_of(2))).unwrap();
+    run(
+        &mut a,
+        &o,
+        grant(Who::Person(key(6)), Rung::Manage, where_of(2)),
+    )
+    .unwrap();
     a
 }
 
