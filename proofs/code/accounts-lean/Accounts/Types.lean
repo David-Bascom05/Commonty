@@ -55,21 +55,21 @@ inductive hold.HoldRefused where
 | Clock : hold.HoldRefused
 
 /-- [commonty_accounts_core::log::Request]
-    Source: 'core/accounts/core/src/log.rs', lines 46:0-49:1
+    Source: 'core/accounts/core/src/log.rs', lines 51:0-54:1
     Visibility: public -/
 structure log.Request where
   «by» : Array Std.U8 32#usize
   key : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::log::Counter]
-    Source: 'core/accounts/core/src/log.rs', lines 39:0-42:1
+    Source: 'core/accounts/core/src/log.rs', lines 44:0-47:1
     Visibility: public -/
 structure log.Counter where
   key : Array Std.U8 32#usize
   last : Std.U64
 
 /-- [commonty_accounts_core::log::Account]
-    Source: 'core/accounts/core/src/log.rs', lines 25:0-36:1
+    Source: 'core/accounts/core/src/log.rs', lines 30:0-41:1
     Visibility: public -/
 structure log.Account where
   key : Array Std.U8 32#usize
@@ -80,7 +80,7 @@ structure log.Account where
   seen : Std.U64
 
 /-- [commonty_accounts_core::log::Names]
-    Source: 'core/accounts/core/src/log.rs', lines 52:0-64:1
+    Source: 'core/accounts/core/src/log.rs', lines 57:0-71:1
     Visibility: public -/
 structure log.Names where
   owner : Array Std.U8 32#usize
@@ -88,11 +88,12 @@ structure log.Names where
   invited : alloc.vec.Vec (Array Std.U8 32#usize)
   requests : alloc.vec.Vec log.Request
   proposed : alloc.vec.Vec (Array Std.U8 32#usize)
+  removed : alloc.vec.Vec (Array Std.U8 32#usize)
   counters : alloc.vec.Vec log.Counter
   now : Std.U64
 
 /-- [commonty_accounts_core::log::Action]
-    Source: 'core/accounts/core/src/log.rs', lines 67:0-85:1
+    Source: 'core/accounts/core/src/log.rs', lines 74:0-98:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Action where
@@ -104,9 +105,12 @@ inductive log.Action where
 | ApproveAdmin : Array Std.U8 32#usize → log.Action
 | DeclineRequest : Array Std.U8 32#usize → log.Action
 | Heartbeat : log.Action
+| CancelInvite : Array Std.U8 32#usize → log.Action
+| Demote : Array Std.U8 32#usize → log.Action
+| Remove : Array Std.U8 32#usize → log.Action
 
 /-- [commonty_accounts_core::log::Entry]
-    Source: 'core/accounts/core/src/log.rs', lines 88:0-97:1
+    Source: 'core/accounts/core/src/log.rs', lines 101:0-110:1
     Visibility: public -/
 structure log.Entry where
   signer : Array Std.U8 32#usize
@@ -115,7 +119,7 @@ structure log.Entry where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::log::Refused]
-    Source: 'core/accounts/core/src/log.rs', lines 100:0-124:1
+    Source: 'core/accounts/core/src/log.rs', lines 113:0-143:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Refused where
@@ -137,6 +141,9 @@ inductive log.Refused where
 | TooManyNames : log.Refused
 | TooManyRequests : log.Refused
 | NotRequested : log.Refused
+| IsOwner : log.Refused
+| NotAnAdmin : log.Refused
+| Removed : log.Refused
 
 /-- [commonty_accounts_core::org::Role]
     Source: 'core/accounts/core/src/org.rs', lines 10:0-19:1
@@ -222,14 +229,14 @@ inductive org.Refused where
 | NoSuccessor : org.Refused
 
 /-- [commonty_accounts_core::signin::Way]
-    Source: 'core/accounts/core/src/signin.rs', lines 28:0-31:1
+    Source: 'core/accounts/core/src/signin.rs', lines 30:0-33:1
     Visibility: public -/
 structure signin.Way where
   key : Array Std.U8 32#usize
   kind : Std.U8
 
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 34:0-43:1
+    Source: 'core/accounts/core/src/signin.rs', lines 36:0-45:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
@@ -239,13 +246,13 @@ structure signin.Ways where
   last : Std.U64
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 46:0-48:1
+    Source: 'core/accounts/core/src/signin.rs', lines 48:0-50:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 51:0-56:1
+    Source: 'core/accounts/core/src/signin.rs', lines 53:0-58:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
@@ -254,7 +261,7 @@ inductive signin.Change where
 | Remove : Array Std.U8 32#usize → signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 59:0-67:1
+    Source: 'core/accounts/core/src/signin.rs', lines 61:0-69:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -264,7 +271,7 @@ structure signin.Step where
   proven : Bool
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 70:0-86:1
+    Source: 'core/accounts/core/src/signin.rs', lines 72:0-90:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where
@@ -279,5 +286,6 @@ inductive signin.SignInRefused where
 | BadKind : signin.SignInRefused
 | TooManyWays : signin.SignInRefused
 | NotProven : signin.SignInRefused
+| Removed : signin.SignInRefused
 
 end AccountsCore

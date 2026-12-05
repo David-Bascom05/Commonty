@@ -353,6 +353,54 @@ theorem log.requested_spec (v : Slice log.Request) (k : Key) :
   step*
   simp_all
 
+/-- `is_removed`: the key is on the removed list. -/
+@[step]
+theorem log.is_removed_spec (s : log.Names) (k : Key) :
+    log.is_removed s k ⦃ b => b = true ↔ k ∈ s.removed.val ⦄ := by
+  unfold log.is_removed
+  step*
+  simp_all
+
+@[step]
+theorem log.without_key_loop_spec (v : Slice Key) (k : Key)
+    (out : alloc.vec.Vec Key) (i : Usize) (hi : i.val ≤ v.length)
+    (hout : out.val = (v.val.take i.val).filter fun x => decide (x ≠ k)) :
+    log.without_key_loop v k out i ⦃ r => r.val = v.val.filter fun x => decide (x ≠ k) ⦄ := by
+  unfold log.without_key_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : v.val.take (i.val + 1) = v.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : out.length ≤ i.val := by
+      simp only [alloc.vec.Vec.length, hout]; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then ok out else alloc.vec.Vec.push out x) ⦃ o1 =>
+        o1.val = (v.val.take (i.val + 1)).filter fun y => decide (y ≠ k) ⦄ := by
+      rw [ht, List.filter_append]
+      split
+      · have hxk : x = k := hb.1 ‹_›
+        rw [WP.spec_ok, hout]; simp [hxk]
+      · have hxk : ¬ x = k := fun h => ‹¬ b = true› (hb.2 h)
+        step as ⟨ o1, ho1 ⟩
+        all_goals first | scalar_tac | (rw [ho1, hout]; simp [hxk])
+    step with hb2 as ⟨ o1, ho1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact ho1)
+  · rw [WP.spec_ok, hout]
+    have : v.val.take i.val = v.val := by simp; scalar_tac
+    rw [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+/-- `without_key` drops exactly the key `k`, keeping the order. -/
+@[step]
+theorem log.without_key_spec (v : Slice Key) (k : Key) :
+    log.without_key v k ⦃ r => r.val = v.val.filter fun x => decide (x ≠ k) ⦄ := by
+  unfold log.without_key
+  exact log.without_key_loop_spec v k _ 0#usize (by simp) (by simp)
+
 /-- Admin: the owner's key, or the first account with the key has the admin flag. -/
 def IsAdmin (s : log.Names) (k : Key) : Prop :=
   s.owner = k ∨ ∃ i, FirstKey s.accounts.val k i ∧ ∃ h : i < s.accounts.length,
@@ -405,7 +453,8 @@ theorem log.may_join_spec (s : log.Names) (k : Key) :
 @[step]
 theorem log.new_names_spec (o : Key) :
     log.new_names o ⦃ s => s.owner = o ∧ s.accounts.val = [] ∧ s.invited.val = [] ∧
-      s.requests.val = [] ∧ s.proposed.val = [] ∧ s.counters.val = [] ∧ s.now.val = 0 ⦄ := by
+      s.requests.val = [] ∧ s.proposed.val = [] ∧ s.counters.val = [] ∧ s.now.val = 0 ∧
+      s.removed.val = [] ⦄ := by
   unfold log.new_names
   simp
 

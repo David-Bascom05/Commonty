@@ -6,7 +6,8 @@ set_option linter.deprecated false
 namespace AccountsCore
 
 /-! What `apply` keeps true: no two accounts hold one name, keys distinct, every name held
-valid, at most 5 earlier names per account and 5 open requests per member. -/
+valid, at most 5 earlier names per account and 5 open requests per member; every removed key
+is an account's, never the owner's. -/
 
 def AccInv (l : List log.Account) : Prop :=
   l.Pairwise (fun a b => a.key ≠ b.key ∧ ∀ x, Holds a x → ¬ Holds b x) ∧
@@ -14,7 +15,11 @@ def AccInv (l : List log.Account) : Prop :=
 
 def ReqInv (r : List log.Request) : Prop := ∀ k, openBy r k ≤ 5
 
-def NamesInv (s : log.Names) : Prop := AccInv s.accounts.val ∧ ReqInv s.requests.val
+/-- Every removed key has an account (removal keeps it, and its names) and is not the owner. -/
+def RemInv (s : log.Names) : Prop := ∀ k ∈ s.removed.val, HasAccount s k ∧ k ≠ s.owner
+
+def NamesInv (s : log.Names) : Prop :=
+  AccInv s.accounts.val ∧ ReqInv s.requests.val ∧ RemInv s
 
 theorem NamesInv.unique {s : log.Names} (h : NamesInv s) : UniqueNames s :=
   h.1.1.imp fun h => h.2
@@ -76,7 +81,7 @@ theorem accInv_rename {s : log.Names} {e : log.Entry} {n : username.Name} {v : L
     {i : ℕ} (hi : AccInv s.accounts.val) (h : RenameOK s e.signer n e.at)
     (hf : FirstKey s.accounts.val e.signer i) (hr : RenamedAt s.accounts.val v i n e.at) :
     AccInv v := by
-  obtain ⟨hn, ⟨i0, hf0, hl0, -, hra, hown⟩⟩ := h
+  obtain ⟨hn, -, i0, hf0, hl0, -, hra, hown⟩ := h
   have := firstKey_unique hf hf0; subst this
   rw [accInv_iff] at hi ⊢
   obtain ⟨hp, hv⟩ := hi
@@ -106,22 +111,22 @@ theorem accInv_rename {s : log.Names} {e : log.Entry} {n : username.Name} {v : L
       have := hra.1; simp [alloc.vec.Vec.length] at this; omega
     · rw [hsame p (by omega) hpi]; exact (hv p (by omega)).2
 
-theorem accInv_approve {l : List log.Account} {i : ℕ} (hi : AccInv l) (hil : i < l.length) :
-    AccInv (l.set i { l[i] with admin := true }) := by
+theorem accInv_admin {l : List log.Account} {i : ℕ} {b : Bool} (hi : AccInv l) (hil : i < l.length) :
+    AccInv (l.set i { l[i] with admin := b }) := by
   rw [accInv_iff] at hi ⊢
   obtain ⟨hp, hv⟩ := hi
-  have hh : ∀ j (hj : j < (l.set i { l[i] with admin := true }).length) x,
-      Holds (l.set i { l[i] with admin := true })[j] x ↔ Holds (l[j]'(by simpa using hj)) x := by
+  have hh : ∀ j (hj : j < (l.set i { l[i] with admin := b }).length) x,
+      Holds (l.set i { l[i] with admin := b })[j] x ↔ Holds (l[j]'(by simpa using hj)) x := by
     intro j hj x; rw [List.getElem_set]; split
     · subst_vars; simp [Holds]
     · rfl
-  have hkk : ∀ j (hj : j < (l.set i { l[i] with admin := true }).length),
-      (l.set i { l[i] with admin := true })[j].key = (l[j]'(by simpa using hj)).key := by
+  have hkk : ∀ j (hj : j < (l.set i { l[i] with admin := b }).length),
+      (l.set i { l[i] with admin := b })[j].key = (l[j]'(by simpa using hj)).key := by
     intro j hj; rw [List.getElem_set]; split
     · subst_vars; rfl
     · rfl
-  have hold : ∀ j (hj : j < (l.set i { l[i] with admin := true }).length),
-      (l.set i { l[i] with admin := true })[j].old = (l[j]'(by simpa using hj)).old := by
+  have hold : ∀ j (hj : j < (l.set i { l[i] with admin := b }).length),
+      (l.set i { l[i] with admin := b })[j].old = (l[j]'(by simpa using hj)).old := by
     intro j hj; rw [List.getElem_set]; split
     · subst_vars; rfl
     · rfl
@@ -174,32 +179,99 @@ theorem reqInv_push {l : List log.Request} (h : ReqInv l) (by_ k : Key) (hlt : o
   · subst hb; simp; omega
   · simp [hb]; exact h k'
 
+theorem accInv_memberAt {l l' : List log.Account} {k : Key} (hi : AccInv l)
+    (h : MemberAt l l' k) : AccInv l' := by
+  rcases h with ⟨-, rfl⟩ | ⟨i, -, hil, rfl⟩
+  · exact hi
+  · exact accInv_admin hi hil
+
+theorem mem_keys_set {l : List log.Account} {i : ℕ} (hi : i < l.length) {x : log.Account}
+    (hx : x.key = l[i].key) {k : Key} (h : ∃ a ∈ l, a.key = k) : ∃ a ∈ l.set i x, a.key = k := by
+  obtain ⟨a, ha, rfl⟩ := h
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
+  refine ⟨(l.set i x)[j]'(by simpa using hj), List.getElem_mem _, ?_⟩
+  rw [List.getElem_set]; split
+  · subst_vars; exact hx
+  · rfl
+
+theorem mem_keys_memberAt {l l' : List log.Account} {k : Key} (h : MemberAt l l' k) {k' : Key}
+    (hk : ∃ a ∈ l, a.key = k') : ∃ a ∈ l', a.key = k' := by
+  rcases h with ⟨-, rfl⟩ | ⟨i, -, hi, rfl⟩
+  · exact hk
+  · exact mem_keys_set (x := { l[i] with admin := false }) hi rfl hk
+
+theorem mem_keys_renamed {l l' : List log.Account} {i : ℕ} {n : username.Name} {t : U64}
+    (h : RenamedAt l l' i n t) {k : Key} (hk : ∃ a ∈ l, a.key = k) : ∃ a ∈ l', a.key = k := by
+  obtain ⟨hl, hil, hsame, hkey, -⟩ := h
+  obtain ⟨a, ha, rfl⟩ := hk
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
+  refine ⟨l'[j]'(by omega), List.getElem_mem _, ?_⟩
+  by_cases hji : j = i
+  · subst hji; exact hkey
+  · rw [hsame j hj hji]
+
+theorem remInv_keep {s s1 : log.Names} (h : RemInv s) (hr : s1.removed = s.removed)
+    (ho : s1.owner = s.owner) (hk : ∀ k, HasAccount s k → HasAccount s1 k) : RemInv s1 := by
+  intro k hk'
+  rw [hr] at hk'
+  obtain ⟨h1, h2⟩ := h k hk'
+  exact ⟨hk k h1, by rw [ho]; exact h2⟩
+
 /-- One applied entry keeps the invariant. -/
 theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Allowed s e)
     (he : EffectPost s e s1) : NamesInv s1 := by
-  obtain ⟨hacc, hreq⟩ := hi
+  obtain ⟨hacc, hreq, hrem⟩ := hi
   obtain ⟨-, hok⟩ := ha
   unfold ActionOK at hok
   unfold EffectPost at he
   split at he <;> rename_i heq <;> rw [heq] at hok <;> dsimp only at hok
   · obtain ⟨v, w, rfl, hv, -⟩ := he
-    exact ⟨by rw [hv]; exact accInv_claim hacc hok, hreq⟩
+    refine ⟨by show AccInv v.val; rw [hv]; exact accInv_claim hacc hok, hreq, ?_⟩
+    intro k hk
+    obtain ⟨⟨a, ha, hak⟩, h2⟩ := hrem k hk
+    refine ⟨⟨a, by show a ∈ v.val; rw [hv]; simp [ha], hak⟩, ?_⟩
+    show k ≠ claimOwner s e
+    unfold claimOwner; split
+    · rename_i h0; rw [h0] at ha; simp at ha
+    · exact h2
   · rcases he with ⟨hno, rfl⟩ | ⟨i, hf, v, rfl, hr⟩
-    · exact ⟨hacc, hreq⟩
-    · exact ⟨accInv_rename hacc hok hf hr, hreq⟩
+    · exact ⟨hacc, hreq, hrem⟩
+    · exact ⟨accInv_rename hacc hok hf hr, hreq,
+        remInv_keep hrem rfl rfl fun k h => mem_keys_renamed hr h⟩
   · obtain ⟨v, w, rfl, -, hw⟩ := he
-    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_filter hreq _⟩
+    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_filter hreq _,
+      remInv_keep hrem rfl rfl fun k h => h⟩
   · obtain ⟨w, rfl, hw⟩ := he
-    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_push hreq _ _ hok.2.2.2.2⟩
+    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_push hreq _ _ hok.2.2.2.2.2,
+      remInv_keep hrem rfl rfl fun k h => h⟩
   · obtain ⟨v, rfl, -⟩ := he
-    exact ⟨hacc, hreq⟩
+    exact ⟨hacc, hreq, remInv_keep hrem rfl rfl fun k h => h⟩
   · rcases he with ⟨hno, rfl⟩ | ⟨i, hf, v, rfl, hil, hv⟩
-    · exact ⟨hacc, hreq⟩
-    · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_approve hacc hil, hreq⟩
+    · exact ⟨hacc, hreq, hrem⟩
+    · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_admin hacc hil, hreq,
+        remInv_keep hrem rfl rfl fun k h => by
+          show ∃ a ∈ v.val, a.key = k; rw [hv]; exact mem_keys_set (x := { s.accounts.val[i] with admin := true }) hil rfl h⟩
   · obtain ⟨w, rfl, hw⟩ := he
-    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_filter hreq _⟩
+    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_filter hreq _,
+      remInv_keep hrem rfl rfl fun k h => h⟩
   · rcases he with ⟨hno, rfl⟩ | ⟨i, hf, v, rfl, hil, hv⟩
-    · exact ⟨hacc, hreq⟩
-    · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_seen hacc hil, hreq⟩
+    · exact ⟨hacc, hreq, hrem⟩
+    · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_seen hacc hil, hreq,
+        remInv_keep hrem rfl rfl fun k h => by
+          show ∃ a ∈ v.val, a.key = k; rw [hv]; exact mem_keys_set (x := { s.accounts.val[i] with seen := e.at }) hil rfl h⟩
+  · obtain ⟨v, rfl, -⟩ := he
+    exact ⟨hacc, hreq, remInv_keep hrem rfl rfl fun k h => h⟩
+  · obtain ⟨v, w, rfl, hm, -⟩ := he
+    exact ⟨accInv_memberAt hacc hm, hreq, remInv_keep hrem rfl rfl fun k h => mem_keys_memberAt hm h⟩
+  · obtain ⟨v, w, u, rfl, hm, -, hu⟩ := he
+    refine ⟨accInv_memberAt hacc hm, hreq, ?_⟩
+    intro k hk
+    have hk' : k ∈ u.val := hk
+    rw [hu] at hk'
+    simp only [List.mem_append, List.mem_singleton] at hk'
+    rcases hk' with hk' | rfl
+    · obtain ⟨h1, h2⟩ := hrem k hk'
+      exact ⟨mem_keys_memberAt hm h1, h2⟩
+    · exact ⟨mem_keys_memberAt hm hok.2.1, Ne.symm hok.2.2.1⟩
 
 end AccountsCore

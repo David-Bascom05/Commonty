@@ -16,6 +16,10 @@ set_option linter.deprecated false
 * `signin.check_entry_speaker`: a names-log entry passes only when its signer speaks for it.
 * `signin.remove_way_spec`: a revoke takes the way off the list and keeps it as removed.
 * `signin.apply_spec`: `Ok` exactly when `check` allows; a refused step changes nothing.
+* `signin.speaker_ok_removed`, `signin.check_removed`: an account the names log removed has no
+  speaker and every sign-in step of it is refused.
+* `signin.drop_ways_drops`: after `drop_ways` the account lists no way and every taken key
+  stays taken.
 -/
 
 namespace AccountsCore
@@ -196,33 +200,50 @@ theorem signin.taken_spec (s : signin.SignIn) (k : Key) :
   step*
   simp_all
 
-/-- The model's `SpeakerOk`. -/
-def SpeakerOk (s : signin.SignIn) (a k : Key) : Prop :=
-  (∃ (i : ℕ) (h : FirstReg s.accounts.val a i), Speaks (s.accounts.val[i]'h.1) k) ∨
-    ((∀ w ∈ s.accounts.val, w.account ≠ a) ∧ a = k)
+/-- The model's `SpeakerOk`, for an account the names log has not removed (a removed account
+has no speaker at all). -/
+def SpeakerOk (s : signin.SignIn) (n : log.Names) (a k : Key) : Prop :=
+  a ∉ n.removed.val ∧
+  ((∃ (i : ℕ) (h : FirstReg s.accounts.val a i), Speaks (s.accounts.val[i]'h.1) k) ∨
+    ((∀ w ∈ s.accounts.val, w.account ≠ a) ∧ a = k))
 
 @[step]
-theorem signin.speaker_ok_spec (s : signin.SignIn) (a k : Key) :
-    signin.speaker_ok s a k ⦃ b => b = true ↔ SpeakerOk s a k ⦄ := by
+theorem signin.speaker_ok_spec (s : signin.SignIn) (n : log.Names) (a k : Key) :
+    signin.speaker_ok s n a k ⦃ b => b = true ↔ SpeakerOk s n a k ⦄ := by
   unfold signin.speaker_ok SpeakerOk
+  step as ⟨ r, hr ⟩
+  split
+  · rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
+    exact fun h => absurd (hr.1 ‹_›) h
+  have hnr : a ∉ n.removed.val := fun h => ‹¬ r = true› (hr.2 h)
   step as ⟨ o, ho ⟩
   rcases o with _ | x
   · step as ⟨ b, hb ⟩
     rw [hb]
     constructor
-    · exact fun h => Or.inr ⟨ho, h⟩
-    · rintro (⟨i, ⟨hi, hia, -⟩, -⟩ | ⟨-, h⟩)
+    · exact fun h => ⟨hnr, Or.inr ⟨ho, h⟩⟩
+    · rintro ⟨-, ⟨i, ⟨hi, hia, -⟩, -⟩ | ⟨-, h⟩⟩
       · exact absurd hia (ho _ (List.getElem_mem hi))
       · exact h
   · step as ⟨ w, hw ⟩
     step as ⟨ b, hb ⟩
     rw [hb, hw]
     constructor
-    · exact fun h => Or.inl ⟨x.val, ho, h⟩
-    · rintro (⟨i, hi, h⟩ | ⟨hn, -⟩)
+    · exact fun h => ⟨hnr, Or.inl ⟨x.val, ho, h⟩⟩
+    · rintro ⟨-, ⟨i, hi, h⟩ | ⟨hn, -⟩⟩
       · have := firstReg_unique hi ho; subst this; exact h
       · obtain ⟨hx, hxa, -⟩ := ho
         exact absurd hxa (hn _ (List.getElem_mem hx))
+
+/-- A removed account has no speaker: `speaker_ok` is false for every key, so no names-log entry
+it signs passes the sign-in rule. -/
+theorem signin.speaker_ok_removed (s : signin.SignIn) (n : log.Names) (a k : Key)
+    (h : a ∈ n.removed.val) : signin.speaker_ok s n a k ⦃ b => b = false ⦄ := by
+  apply WP.spec_mono (signin.speaker_ok_spec s n a k)
+  intro b hb
+  cases b
+  · rfl
+  · exact absurd h (hb.1 rfl).1
 
 @[step]
 theorem signin.asked_for_loop_spec (n : log.Names) (k : Key) (i : Usize)
@@ -333,7 +354,7 @@ theorem signin.fresh_spec (s : signin.SignIn) (n : log.Names) (k : Key) :
 
 /-- A names-log entry passes the sign-in rule only when its signer speaks for it. -/
 theorem signin.check_entry_speaker (s : signin.SignIn) (n : log.Names) (e : log.Entry) (k : Key) :
-    signin.check_entry s n e k ⦃ r => r = .Ok () → SpeakerOk s e.signer k ⦄ := by
+    signin.check_entry s n e k ⦃ r => r = .Ok () → SpeakerOk s n e.signer k ⦄ := by
   unfold signin.check_entry
   step as ⟨ b, hb ⟩
   split
@@ -346,7 +367,8 @@ theorem signin.check_entry_speaker (s : signin.SignIn) (n : log.Names) (e : log.
 /-- `check_register`, as the model's `register`. -/
 def RegisterOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) (root : Key)
     (w : signin.Way) : Prop :=
-  (∃ a ∈ n.accounts.val, a.key = st.account) ∧ (∀ x ∈ s.accounts.val, x.account ≠ st.account) ∧
+  (HasAccount n st.account ∧ st.account ∉ n.removed.val) ∧
+    (∀ x ∈ s.accounts.val, x.account ≠ st.account) ∧
     st.«by» = st.account ∧ w.kind.val ≤ 3 ∧ st.proven = true ∧ root ≠ w.key ∧ FreeWay s n w.key ∧
     (root = st.account ∨ FreeWay s n root)
 
@@ -355,15 +377,13 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
     (root : Key) (w : signin.Way) :
     signin.check_register s n st root w ⦃ r => r = .Ok () ↔ RegisterOK s n st root w ⦄ := by
   unfold signin.check_register RegisterOK signin.kind_ok
-  step as ⟨ o, ho ⟩
-  rcases o with _ | x
-  · simp only [Vec.deref_val] at ho
-    dsimp only; simp only [bind_ok, ↓reduceIte, WP.spec_ok, reduceCtorEq, false_iff, not_and]
-    rintro ⟨a, ha, hak⟩; exact absurd hak (ho a ha)
-  · obtain ⟨hx, hxk, -⟩ := ho
-    simp only [Vec.deref_val] at hx hxk
-    have hacc : ∃ a ∈ n.accounts.val, a.key = st.account := ⟨_, List.getElem_mem hx, hxk⟩
-    dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
+  step as ⟨ m, hm ⟩
+  split
+  swap
+  · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+    exact fun h1 h2 => absurd (hm.2 ⟨h1, h2⟩) ‹_›
+  · have hacc := hm.1 ‹_›
+    try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
     step as ⟨ o1, ho1 ⟩
     rcases o1 with _ | y
     · dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
@@ -378,36 +398,36 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
             step as ⟨ b4, hb4 ⟩
             split
             · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-              exact fun _ _ _ _ _ h => absurd (hb4.1 ‹_›) h
+              exact fun _ _ _ _ _ _ h => absurd (hb4.1 ‹_›) h
             · step as ⟨ b5, hb5 ⟩
               split
               · step as ⟨ b6, hb6 ⟩
                 split
                 · rw [WP.spec_ok]; simp only [true_iff]
-                  exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
+                  exact ⟨hacc.1, hacc.2, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
                     hb5.1 ‹_›, Or.inl (hb6.1 ‹_›)⟩
                 · step as ⟨ b7, hb7 ⟩
                   split
                   · rw [WP.spec_ok]; simp only [true_iff]
-                    exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
+                    exact ⟨hacc.1, hacc.2, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
                       hb5.1 ‹_›, Or.inr (hb7.1 ‹_›)⟩
                   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                    intro _ _ _ _ _ _ _ h
+                    intro _ _ _ _ _ _ _ _ h
                     rcases h with h | h
                     · exact ‹¬ b6 = true› (hb6.2 h)
                     · exact ‹¬ b7 = true› (hb7.2 h)
               · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                exact fun _ _ _ _ _ _ h => absurd (hb5.2 h) ‹_›
+                exact fun _ _ _ _ _ _ _ h => absurd (hb5.2 h) ‹_›
           · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-            rename_i hp; exact fun _ _ _ _ h => absurd h (by simpa using hp)
+            rename_i hp; exact fun _ _ _ _ _ h => absurd h (by simpa using hp)
         · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-          rename_i hk; exact fun _ _ _ h => absurd h (by scalar_tac)
+          rename_i hk; exact fun _ _ _ _ h => absurd h (by scalar_tac)
       · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-        exact fun _ _ h => absurd (hb2.2 h) ‹_›
+        exact fun _ _ _ h => absurd (hb2.2 h) ‹_›
     · obtain ⟨hy, hya, -⟩ := ho1
       dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
       simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
-      exact fun _ h => absurd hya (h _ (List.getElem_mem hy))
+      exact fun _ _ h => absurd hya (h _ (List.getElem_mem hy))
 
 /-- Room in memory: no registration's removed list near `usize::MAX` (inputs fit in memory). -/
 def WaysCaps (s : signin.SignIn) : Prop := ∀ w ∈ s.accounts.val, w.removed.val.length + 32 ≤ Usize.max
@@ -482,6 +502,7 @@ theorem signin.check_remove_spec (s : signin.SignIn) (a : Usize) (k by_ : Key)
 
 /-- `check`: per change, exactly the model's rules. -/
 def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
+  st.account ∉ n.removed.val ∧
   match st.change with
   | .Register root w => RegisterOK s n st root w
   | .Add x => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
@@ -496,6 +517,12 @@ def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
 theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s) :
     signin.check s n st ⦃ r => r = .Ok () ↔ StepOK s n st ⦄ := by
   unfold signin.check StepOK
+  step as ⟨ b, hb ⟩
+  split
+  · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+    exact fun h => absurd (hb.1 ‹_›) h
+  have hnr : st.account ∉ n.removed.val := fun h => ‹¬ b = true› (hb.2 h)
+  simp only [hnr, not_false_eq_true, true_and]
   split
   · rename_i root w hc
     step as ⟨ r, hr ⟩
@@ -551,12 +578,12 @@ theorem signin.check_remove_ok (s : signin.SignIn) (n : log.Names) (st : signin.
     (hseq : (s.accounts.val[i]'hi.1).last.val < st.seq.val)
     (hb : Speaks (s.accounts.val[i]'hi.1) st.«by»)
     (hk : ∃ x ∈ (s.accounts.val[i]'hi.1).ways.val, x.key = k) (hkb : k ≠ st.«by»)
-    (hcap : WaysCaps s) :
+    (hcap : WaysCaps s) (hnr : st.account ∉ n.removed.val) :
     signin.check s n st = ok (.Ok ()) := by
   obtain ⟨r, hr, hp⟩ := spec_exists (signin.check_spec s n st hcap)
   rw [hr]
   congr 1
-  exact hp.2 (by unfold StepOK; rw [hc]; exact ⟨i, hi, hseq, hb, hk, hkb⟩)
+  exact hp.2 (by unfold StepOK; rw [hc]; exact ⟨hnr, i, hi, hseq, hb, hk, hkb⟩)
 
 /-- (h) A step that adds a key (the first way at registration, or a later one) passes only if
 that key co-signed it, no account uses it and the names log does not name it; a root other than
@@ -568,8 +595,7 @@ theorem signin.check_adds_proven (s : signin.SignIn) (n : log.Names) (st : signi
     (∀ w, st.change = .Add w → st.proven = true ∧ FreeWay s n w.key) := by
   have hs := signin.check_spec s n st hcap
   rw [h, WP.spec_ok] at hs
-  have hok := hs.1 rfl
-  unfold StepOK at hok
+  have hok := (hs.1 rfl).2
   refine ⟨fun root w hc => ?_, fun w hc => ?_⟩
   · rw [hc] at hok; exact ⟨hok.2.2.2.2.1, hok.2.2.2.2.2.2.1, hok.2.2.2.2.2.2.2⟩
   · rw [hc] at hok
@@ -581,16 +607,23 @@ by its root or a listed way. -/
 theorem signin.check_speaker (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     (hcap : WaysCaps s) (h : signin.check s n st = ok (.Ok ())) :
     (∀ root w, st.change = .Register root w → st.«by» = st.account) ∧
-    (∀ w, st.change = .Add w → SpeakerOk s st.account st.«by») ∧
-    (∀ k, st.change = .Remove k → SpeakerOk s st.account st.«by») := by
+    (∀ w, st.change = .Add w → SpeakerOk s n st.account st.«by») ∧
+    (∀ k, st.change = .Remove k → SpeakerOk s n st.account st.«by») := by
   have hs := signin.check_spec s n st hcap
   rw [h, WP.spec_ok] at hs
-  have hok := hs.1 rfl
-  unfold StepOK at hok
+  obtain ⟨hnr, hok⟩ := hs.1 rfl
   refine ⟨fun root w hc => ?_, fun w hc => ?_, fun k hc => ?_⟩
   · rw [hc] at hok; exact hok.2.2.1
-  · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact Or.inl ⟨i, hi, hb⟩
-  · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact Or.inl ⟨i, hi, hb⟩
+  · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact ⟨hnr, Or.inl ⟨i, hi, hb⟩⟩
+  · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact ⟨hnr, Or.inl ⟨i, hi, hb⟩⟩
+
+/-- A removed account's sign-in steps are all refused (`Removed`), whatever they change. -/
+theorem signin.check_removed (s : signin.SignIn) (n : log.Names) (st : signin.Step)
+    (h : st.account ∈ n.removed.val) :
+    signin.check s n st ⦃ r => r = .Err .Removed ⦄ := by
+  unfold signin.check
+  step as ⟨ b, hb ⟩
+  rw [if_pos (hb.2 h), WP.spec_ok]
 
 @[step]
 theorem signin.without_loop_spec (v : Slice signin.Way) (k : Key)
@@ -683,5 +716,167 @@ theorem signin.apply_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     rw [from_residual_err_any]; simp only [bind_ok, WP.spec_ok]
     refine ⟨⟨fun h => by simp at h, fun h => by simpa using hr.2 h⟩, fun _ => ?_⟩
     trivial
+
+/-! Dropping a removed account's ways (`drop_ways`, called after a names-log Remove). -/
+
+/-- What dropping ways of registration `a` leaves: only it changed; its ways now `ws`, the keys
+`extra` appended to its removed list. -/
+def DroppedAt (l l' : List signin.Ways) (a : ℕ) (extra : List Key) (ws : List signin.Way) : Prop :=
+  ∃ hl : l'.length = l.length, ∃ h : a < l.length,
+    (∀ j (hj : j < l.length), j ≠ a → l'[j]'(by omega) = l[j]) ∧
+    (l'[a]'(by omega)).account = l[a].account ∧ (l'[a]'(by omega)).root = l[a].root ∧
+    (l'[a]'(by omega)).ways.val = ws ∧
+    (l'[a]'(by omega)).removed.val = l[a].removed.val ++ extra ∧
+    (l'[a]'(by omega)).last = l[a].last
+
+theorem droppedAt_trans {l l1 r : List signin.Ways} {a : ℕ} {e1 e2 : List Key}
+    {ws1 ws2 : List signin.Way} (h1 : DroppedAt l l1 a e1 ws1) (h2 : DroppedAt l1 r a e2 ws2) :
+    DroppedAt l r a (e1 ++ e2) ws2 := by
+  obtain ⟨hl1, ha1, hs1, hac1, hro1, -, hre1, hla1⟩ := h1
+  obtain ⟨hl2, ha2, hs2, hac2, hro2, hw2, hre2, hla2⟩ := h2
+  refine ⟨by omega, ha1, fun j hj hja => ?_, ?_, ?_, hw2, ?_, ?_⟩
+  · rw [hs2 j (by omega) hja, hs1 j hj hja]
+  · rw [hac2, hac1]
+  · rw [hro2, hro1]
+  · rw [hre2, hre1, List.append_assoc]
+  · rw [hla2, hla1]
+
+theorem droppedAt_refl (l : List signin.Ways) (a : ℕ) (h : a < l.length) :
+    DroppedAt l l a [] (l[a].ways.val) :=
+  ⟨rfl, h, fun _ _ _ => rfl, rfl, rfl, rfl, by simp, rfl⟩
+
+theorem signin.drop_all_loop_spec (n : ℕ) : ∀ (l : alloc.vec.Vec signin.Ways) (a i : Usize)
+    (ws : List signin.Way) (ha : a.val < l.length) (hws : (l.val[a.val]'ha).ways.val = ws)
+    (hi : i.val ≤ ws.length) (hn : ws.length - i.val = n)
+    (hcap : (l.val[a.val]'ha).removed.val.length + n ≤ Usize.max),
+    signin.drop_all_loop l a i ⦃ r => DroppedAt l.val r.val a.val ((ws.drop i.val).map (·.key)) ws ⦄ := by
+  induction n with
+  | zero =>
+    intro l a i ws ha hws hi hn hcap
+    unfold signin.drop_all_loop
+    step as ⟨ w, hw ⟩
+    have hwl : w.ways.val.length = ws.length := by rw [hw, hws]
+    rw [if_neg (by scalar_tac), WP.spec_ok]
+    have : ws.drop i.val = [] := by simp; omega
+    rw [this]
+    have := droppedAt_refl l.val a.val (by scalar_tac)
+    rw [hws] at this; simpa using this
+  | succ n ih =>
+    intro l a i ws ha hws hi hn hcap
+    unfold signin.drop_all_loop
+    step as ⟨ w, hw ⟩
+    have hwl : w.ways.val.length = ws.length := by rw [hw, hws]
+    rw [if_pos (by scalar_tac)]
+    step as ⟨ w1, hw1 ⟩
+    step as ⟨ w2, back, hw2, hback ⟩
+    subst hback
+    have hpc : w2.removed.val.length < Usize.max := by
+      have : w2 = l.val[a.val]'ha := hw2
+      rw [this]; omega
+    step with alloc.vec.Vec.push_spec _ _ hpc as ⟨ v, hv ⟩
+    step as ⟨ i2, hi2 ⟩
+    have hil : i.val < ws.length := by scalar_tac
+    have hw2' : w2 = l.val[a.val]'ha := hw2
+    have hal : a.val < (alloc.vec.Vec.set l a { w2 with removed := v }).length := by
+      simp [alloc.vec.Vec.set_val_eq, alloc.vec.Vec.length]; exact ha
+    have hget : (alloc.vec.Vec.set l a { w2 with removed := v }).val[a.val]'hal =
+        { w2 with removed := v } := by
+      simp [alloc.vec.Vec.set_val_eq]
+    have hx : w1 = ws[i.val]'hil := by
+      subst hws; simp_all
+    have step1 : DroppedAt l.val (alloc.vec.Vec.set l a { w2 with removed := v }).val a.val
+        [w1.key] ws := by
+      refine ⟨by simp [alloc.vec.Vec.set_val_eq], ha, fun j hj hja => ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · simp [alloc.vec.Vec.set_val_eq, List.getElem_set, Ne.symm hja]
+      all_goals simp [alloc.vec.Vec.set_val_eq, hw2', hv, hws]
+    have hr := ih (alloc.vec.Vec.set l a { w2 with removed := v }) a i2 ws hal
+      (by rw [hget]; simp [hw2', hws]) (by scalar_tac) (by scalar_tac)
+      (by rw [hget]; simp [hv, hw2']; omega)
+    apply WP.spec_mono hr
+    intro r hr'
+    have := droppedAt_trans step1 hr'
+    have hd : ws.drop i.val = ws[i.val] :: ws.drop (i.val + 1) := List.drop_eq_getElem_cons hil
+    rw [hd, List.map_cons, ← hx]
+    rw [hi2] at this
+    simpa using this
+
+/-- `drop_all`: registration `a`'s ways all gone, their keys appended to its removed list. -/
+theorem signin.drop_all_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (ha : a.val < l.length)
+    (hcap : (l.val[a.val]'ha).removed.val.length + (l.val[a.val]'ha).ways.val.length ≤ Usize.max) :
+    signin.drop_all l a ⦃ r => DroppedAt l.val r.val a.val
+      ((l.val[a.val]'ha).ways.val.map (·.key)) [] ⦄ := by
+  unfold signin.drop_all
+  simp only [alloc.vec.Vec.len]
+  rw [if_pos (by scalar_tac)]
+  have h0 := signin.drop_all_loop_spec _ l a 0#usize _ ha rfl (by simp) rfl (by simpa using hcap)
+  step with h0 as ⟨ l1, hl1 ⟩
+  have hl := hl1.1
+  step as ⟨ w, back, hw, hback ⟩
+  rw [hback]
+  have h2 : DroppedAt l1.val (alloc.vec.Vec.set l1 a { w with ways := alloc.vec.Vec.new signin.Way }).val
+      a.val [] [] := by
+    refine ⟨by simp [alloc.vec.Vec.set_val_eq], by scalar_tac, fun j hj hja => ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · simp [alloc.vec.Vec.set_val_eq, List.getElem_set, Ne.symm hja]
+    all_goals simp [alloc.vec.Vec.set_val_eq, hw]
+  simpa using droppedAt_trans hl1 h2
+
+/-- Room to drop: a registration's removed and listed ways fit together in a `usize`. -/
+def DropCaps (s : signin.SignIn) : Prop :=
+  ∀ w ∈ s.accounts.val, w.removed.val.length + w.ways.val.length ≤ Usize.max
+
+/-- `drop_ways`: with no registration nothing changes; else the first one's ways all move to its
+removed list and nothing else changes. -/
+theorem signin.drop_ways_spec (s : signin.SignIn) (k : Key) (hcap : DropCaps s) :
+    signin.drop_ways s k ⦃ s' => ((∀ w ∈ s.accounts.val, w.account ≠ k) ∧ s' = s) ∨
+      ∃ i, ∃ h : FirstReg s.accounts.val k i, DroppedAt s.accounts.val s'.accounts.val i
+        ((s.accounts.val[i]'h.1).ways.val.map (·.key)) [] ⦄ := by
+  unfold signin.drop_ways
+  step as ⟨ o, ho ⟩
+  rcases o with _ | x
+  · rw [WP.spec_ok]; exact Or.inl ⟨ho, rfl⟩
+  · have hx : x.val < s.accounts.length := ho.1
+    step with signin.drop_all_spec s.accounts x hx
+      (hcap _ (List.getElem_mem _)) as ⟨ v, hv ⟩
+    exact Or.inr ⟨x.val, ho, hv⟩
+
+theorem firstReg_dropped {l l' : List signin.Ways} {a : ℕ} {e : List Key} {ws : List signin.Way}
+    (h : DroppedAt l l' a e ws) {k : Key} {i : ℕ} (hi : FirstReg l' k i) : FirstReg l k i := by
+  obtain ⟨hl, ha, hs, hac, -⟩ := h
+  have acc : ∀ j (hj : j < l.length), (l'[j]'(by omega)).account = l[j].account := by
+    intro j hj
+    by_cases hja : j = a
+    · subst hja; exact hac
+    · rw [hs j hj hja]
+  obtain ⟨hil, hik, hib⟩ := hi
+  exact ⟨by omega, by rw [← acc i (by omega)]; exact hik,
+    fun j hj => by rw [← acc j (by omega)]; exact hib j hj⟩
+
+/-- After `drop_ways` the account's registration lists no way, and every key that was taken
+(dropped ways included: they move to its removed list) stays taken, so none can be listed
+again or speak for anyone. -/
+theorem signin.drop_ways_drops (s : signin.SignIn) (k : Key) (hcap : DropCaps s) :
+    signin.drop_ways s k ⦃ s' => s'.accounts.val.length = s.accounts.val.length ∧
+      (∀ i (h : FirstReg s'.accounts.val k i), (s'.accounts.val[i]'h.1).ways.val = []) ∧
+      ∀ x, Taken s x → Taken s' x ⦄ := by
+  apply WP.spec_mono (signin.drop_ways_spec s k hcap)
+  rintro s' (⟨hno, rfl⟩ | ⟨i0, hf0, hd⟩)
+  · refine ⟨rfl, fun i h => absurd h.2.1 (hno _ (List.getElem_mem h.1)), fun x hx => hx⟩
+  · have hd' := hd
+    obtain ⟨hl, ha, hs, hac, hro, hw, hre, -⟩ := hd
+    refine ⟨hl, fun i h => ?_, fun x hx => ?_⟩
+    · have := firstReg_unique (firstReg_dropped hd' h) hf0; subst this; exact hw
+    · obtain ⟨w, hwm, hu⟩ := hx
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hwm
+      refine ⟨s'.accounts.val[j]'(by omega), List.getElem_mem _, ?_⟩
+      by_cases hja : j = i0
+      · subst hja
+        rcases hu with hu | (hu | ⟨y, hy, hyx⟩) | hu
+        · exact Or.inl (by rw [hac]; exact hu)
+        · exact Or.inr (Or.inl (Or.inl (by rw [hro]; exact hu)))
+        · refine Or.inr (Or.inr ?_)
+          rw [hre]; exact List.mem_append_right _ (List.mem_map.2 ⟨y, hy, hyx⟩)
+        · refine Or.inr (Or.inr ?_)
+          rw [hre]; exact List.mem_append_left _ hu
+      · rw [hs j hj hja]; exact hu
 
 end AccountsCore

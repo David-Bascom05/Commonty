@@ -413,8 +413,12 @@ Smaller notes:
 
 Same project, library `Accounts`; `Axioms.lean` lists its theorems too (all on `propext`,
 `Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 4, 6, 7 and 8 are modelled here, and the
-sign-in parts of 3 and 5 (holds, ways in, revokes, password guesses, below). The model follows `core/accounts/core` rule for rule; the Aeneas
-proofs in `proofs/code/accounts-lean` are about the Rust itself.
+sign-in parts of 3 and 5 (holds, ways in, revokes, password guesses, below). The model follows `core/accounts/core` rule for rule, except that it has
+no CancelInvite, Demote or Remove (admins taking back an invite, making an admin a member again,
+removing an account) and no removed accounts in sign-in: those are proved only of the Rust, in
+`proofs/code/accounts-lean` (`log.apply_own_key`, `log.apply_owner_kept`,
+`log.apply_removed_refused`, `signin.check_removed`, ...). The Aeneas proofs there are about the
+Rust itself.
 
 Adversary, in every theorem below: any party submits any message, replays any old one, and
 the Worker reorders, drops, delays and time-stamps as it likes (a run is any list of
@@ -436,7 +440,8 @@ every message carrying an honest key was signed by it.
 - Item 3, `Accounts.Log.worker_cannot_give_name`: an honest key's account holds a name only
   if that key signed a claim or rename of exactly it (`holds_signed` without the signature
   hypothesis). `run_frame`: an account none of whose messages was applied keeps its names;
-  its admin flag changes only by an applied approval the owner signed
+  its admin flag changes only by an applied approval the owner signed (in the Rust also by an
+  admin's Demote or Remove, never of the owner: `log.apply_own_key`)
   (`admin_needs_owner`: from the empty log an admin is the owner, i.e. the first account, or
   the owner approved it). `owner_is_first`: the owner is the fleet's key while there is no
   account and the first account's key from then on, for good ("owner" only means whoever was

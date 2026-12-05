@@ -74,7 +74,8 @@ theorem log.Names.Insts.CoreCloneClone.clone_spec (s : log.Names) :
     apply WP.spec_bind (Slice.clone_spec (fun x _ => h x))
     intro s hs; simp [← hs]
   rw [key_clone, bind_ok, vc _ _ account_clone, bind_ok, vc _ _ key_clone, bind_ok,
-    vc _ _ (fun x => rfl), bind_ok, vc _ _ key_clone, bind_ok, vc _ _ (fun x => rfl), bind_ok]
+    vc _ _ (fun x => rfl), bind_ok, vc _ _ key_clone, bind_ok, vc _ _ key_clone, bind_ok,
+    vc _ _ (fun x => rfl), bind_ok]
   simp [lift, core.clone.impls.CloneU64.clone]
 
 end AccountsCore

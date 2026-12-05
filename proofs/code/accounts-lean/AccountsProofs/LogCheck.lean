@@ -23,7 +23,7 @@ def RenameAllowed (a : log.Account) (t : U64) : Prop :=
   a.old.length < 5 ∧ (a.old.length = 0 ∨ a.renamed_at.val + gap ≤ t.val)
 
 def RenameOK (s : log.Names) (signer : Key) (n : username.Name) (t : U64) : Prop :=
-  Accounts.StandingName (nameBytes n) ∧ ∃ i, FirstKey s.accounts.val signer i ∧
+  Accounts.StandingName (nameBytes n) ∧ signer ∉ s.removed.val ∧ ∃ i, FirstKey s.accounts.val signer i ∧
     ∃ h : i < s.accounts.length, s.accounts.val[i].name.bytes.val ≠ n.bytes.val ∧
       RenameAllowed s.accounts.val[i] t ∧
       ∀ j (hj : j < s.accounts.length), Holds s.accounts.val[j] n.bytes.val → j = i
@@ -32,24 +32,37 @@ def InviteOK (s : log.Names) (signer k : Key) : Prop :=
   IsAdmin s signer ∧ NoAccount s k ∧ k ∉ s.invited.val
 
 def RequestOK (s : log.Names) (signer k : Key) : Prop :=
-  HasAccount s signer ∧ NoAccount s k ∧ k ∉ s.invited.val ∧ (∀ r ∈ s.requests.val, r.key ≠ k) ∧
+  HasAccount s signer ∧ signer ∉ s.removed.val ∧ NoAccount s k ∧ k ∉ s.invited.val ∧ (∀ r ∈ s.requests.val, r.key ≠ k) ∧
     openBy s.requests.val signer < 5
 
 def ProposeOK (s : log.Names) (signer k : Key) : Prop :=
   IsAdmin s signer ∧ (∃ i, FirstKey s.accounts.val k i ∧ ∃ h : i < s.accounts.length,
-    s.accounts.val[i].admin = false) ∧ k ∉ s.proposed.val
+    s.accounts.val[i].admin = false) ∧ k ∉ s.removed.val ∧ k ∉ s.proposed.val
 
 def ApproveOK (s : log.Names) (signer k : Key) : Prop :=
   s.owner = signer ∧ (∃ i, FirstKey s.accounts.val k i ∧ ∃ h : i < s.accounts.length,
-    s.accounts.val[i].admin = false) ∧ k ∈ s.proposed.val
+    s.accounts.val[i].admin = false) ∧ k ∉ s.removed.val ∧ k ∈ s.proposed.val
 
 def DeclineOK (s : log.Names) (signer k : Key) : Prop :=
   IsAdmin s signer ∧ ∃ r ∈ s.requests.val, r.key = k
 
-/-- A heartbeat: the signer has an account, last seen at least a day ago. -/
+/-- A heartbeat: the signer has an account, not removed, last seen at least a day ago. -/
 def HeartbeatOK (s : log.Names) (signer : Key) (t : U64) : Prop :=
-  ∃ i, FirstKey s.accounts.val signer i ∧ ∃ h : i < s.accounts.length,
+  signer ∉ s.removed.val ∧ ∃ i, FirstKey s.accounts.val signer i ∧ ∃ h : i < s.accounts.length,
     s.accounts.val[i].seen.val + day ≤ t.val
+
+/-- Cancel: an admin takes back an open invite; a used one (the key has an account) stays. -/
+def CancelOK (s : log.Names) (signer k : Key) : Prop :=
+  IsAdmin s signer ∧ k ∈ s.invited.val ∧ NoAccount s k
+
+/-- Demote: an admin makes an admin account, never the owner's, a member. -/
+def DemoteOK (s : log.Names) (signer k : Key) : Prop :=
+  IsAdmin s signer ∧ s.owner ≠ k ∧ ∃ i, FirstKey s.accounts.val k i ∧
+    ∃ h : i < s.accounts.length, s.accounts.val[i].admin = true
+
+/-- Remove: an admin removes an account, never the owner's, not removed before. -/
+def RemoveOK (s : log.Names) (signer k : Key) : Prop :=
+  IsAdmin s signer ∧ HasAccount s k ∧ s.owner ≠ k ∧ k ∉ s.removed.val
 
 def ActionOK (s : log.Names) (e : log.Entry) : Prop :=
   match e.action with
@@ -61,6 +74,9 @@ def ActionOK (s : log.Names) (e : log.Entry) : Prop :=
   | .ApproveAdmin k => ApproveOK s e.signer k
   | .DeclineRequest k => DeclineOK s e.signer k
   | .Heartbeat => HeartbeatOK s e.signer e.at
+  | .CancelInvite k => CancelOK s e.signer k
+  | .Demote k => DemoteOK s e.signer k
+  | .Remove k => RemoveOK s e.signer k
 
 /-- Fresh: a sequence number above the signer's last, and log time not going back. -/
 def Fresh (s : log.Names) (e : log.Entry) : Prop :=
@@ -177,17 +193,21 @@ theorem log.check_rename_spec (s : log.Names) (signer : Key) (n : username.Name)
     rcases o with _ | x
     · dsimp only at ho ⊢
       simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and, not_exists]
-      intro _ i hi
+      intro _ _ i hi
       exact absurd hi.2.1 (ho _ (List.getElem_mem hi.1))
     · dsimp only at ho ⊢
       obtain ⟨hx, hxk, hxb⟩ := ho
+      step as ⟨ b0, hb0 ⟩
+      split
+      · simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
+        intro _ h; exact absurd (hb0.1 ‹_›) h
       step as ⟨ a1, ha1 ⟩
       step as ⟨ s3, hs3 ⟩
       step as ⟨ b1, hb1 ⟩
       rw [hs3, hs1] at hb1
       split
       · simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and, not_exists]
-        intro _ i hi hil hne
+        intro _ _ i hi hil hne
         have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
         exact absurd (by rw [← ha1]; exact hb1.1 ‹_›) hne
       · step as ⟨ r, hr ⟩
@@ -199,7 +219,7 @@ theorem log.check_rename_spec (s : log.Names) (signer : Key) (n : username.Name)
           rcases o1 with _ | h
           · dsimp only at ho1 ⊢
             simp only [WP.spec_ok, true_iff]
-            refine ⟨hb.1 ‹_›, x.val, ⟨hx, hxk, hxb⟩, hx, ?_, ?_, ?_⟩
+            refine ⟨hb.1 ‹_›, fun h => ‹¬ b0 = true› (hb0.2 h), x.val, ⟨hx, hxk, hxb⟩, hx, ?_, ?_, ?_⟩
             · rw [← ha1]; exact fun h => ‹¬ b1 = true› (hb1.2 h)
             · rw [← ha1]; exact hr.1 rfl
             · intro j hj hh; exact absurd hh (ho1 _ (List.getElem_mem hj))
@@ -209,7 +229,7 @@ theorem log.check_rename_spec (s : log.Names) (signer : Key) (n : username.Name)
             split
             · rename_i hne
               simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and, not_exists]
-              intro _ i hi hil _ _ hall
+              intro _ _ i hi hil _ _ hall
               have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
               have hv := hall h.val hh hhold
               have hne' : h ≠ x := by simpa using hne
@@ -217,7 +237,7 @@ theorem log.check_rename_spec (s : log.Names) (signer : Key) (n : username.Name)
             · rename_i heq
               simp only [WP.spec_ok, true_iff]
               have hhx : h.val = x.val := by scalar_tac
-              refine ⟨hb.1 ‹_›, x.val, ⟨hx, hxk, hxb⟩, hx, ?_, ?_, ?_⟩
+              refine ⟨hb.1 ‹_›, fun h => ‹¬ b0 = true› (hb0.2 h), x.val, ⟨hx, hxk, hxb⟩, hx, ?_, ?_, ?_⟩
               · rw [← ha1]; exact fun h => ‹¬ b1 = true› (hb1.2 h)
               · rw [← ha1]; exact hr.1 rfl
               · intro j hj hhj
@@ -229,7 +249,7 @@ theorem log.check_rename_spec (s : log.Names) (signer : Key) (n : username.Name)
               ok (core.result.Result.Err e) := from_residual_err e
           rw [hres, WP.spec_ok]
           simp only [reduceCtorEq, false_iff]
-          rintro ⟨-, i, hi, hil, -, hal, -⟩
+          rintro ⟨-, -, i, hi, hil, -, hal, -⟩
           have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
           have := hr.2 (by rw [ha1]; exact hal)
           simp at this
@@ -263,21 +283,31 @@ theorem log.check_invite_spec (s : log.Names) (signer k : Key) :
     rintro ⟨h, -⟩
     exact absurd (hb.2 h) ‹_›
 
+/-- `is_member`: an account, and not removed. -/
 @[step]
-theorem log.check_request_spec (s : log.Names) (signer k : Key) :
-    log.check_request s signer k ⦃ r => r = .Ok () ↔ RequestOK s signer k ⦄ := by
-  unfold log.check_request RequestOK
+theorem log.is_member_spec (s : log.Names) (k : Key) :
+    log.is_member s k ⦃ b => b = true ↔ HasAccount s k ∧ k ∉ s.removed.val ⦄ := by
+  unfold log.is_member
   step as ⟨ o, ho ⟩
   simp only [Vec.deref_val] at ho
   rcases o with _ | x
   · dsimp only at ho ⊢
-    simp only [bind_ok, ↓reduceIte, WP.spec_ok, reduceCtorEq, false_iff]
-    rintro ⟨⟨a, ha, hak⟩, -⟩
-    exact ho a ha hak
+    simp only [bind_ok, ↓reduceIte, WP.spec_ok, Bool.false_eq_true, false_iff, not_and]
+    rintro ⟨a, ha, hak⟩; exact absurd hak (ho a ha)
   · dsimp only at ho ⊢
     obtain ⟨hx, hxk, -⟩ := ho
-    have hacc : HasAccount s signer := ⟨_, List.getElem_mem hx, hxk⟩
     simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+    step as ⟨ c, hc ⟩
+    have hacc : HasAccount s k := ⟨_, List.getElem_mem hx, hxk⟩
+    cases c <;> simp_all
+
+@[step]
+theorem log.check_request_spec (s : log.Names) (signer k : Key) :
+    log.check_request s signer k ⦃ r => r = .Ok () ↔ RequestOK s signer k ⦄ := by
+  unfold log.check_request RequestOK
+  step as ⟨ m, hm ⟩
+  split
+  · obtain ⟨hacc, hnr⟩ := hm.1 ‹_›
     step as ⟨ o1, ho1 ⟩
     simp only [Vec.deref_val] at ho1
     rcases o1 with _ | y
@@ -287,28 +317,32 @@ theorem log.check_request_spec (s : log.Names) (signer k : Key) :
       simp only [Vec.deref_val] at hc
       split
       · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-        rintro ⟨-, -, h, -⟩; exact h (hc.1 ‹_›)
+        rintro ⟨-, -, -, h, -⟩; exact h (hc.1 ‹_›)
       · step as ⟨ d, hd ⟩
         simp only [Vec.deref_val] at hd
         split
         · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-          rintro ⟨-, -, -, h, -⟩
+          rintro ⟨-, -, -, -, h, -⟩
           obtain ⟨r, hr, hrk⟩ := hd.1 ‹_›
           exact h r hr hrk
-        · step as ⟨ m, hm ⟩
-          simp only [Vec.deref_val] at hm
+        · step as ⟨ n, hn ⟩
+          simp only [Vec.deref_val] at hn
           simp only [log.MAX_OPEN_REQUESTS]
           split
           · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-            rintro ⟨-, -, -, -, h⟩; scalar_tac
+            rintro ⟨-, -, -, -, -, h⟩; scalar_tac
           · simp only [WP.spec_ok, true_iff]
-            refine ⟨hacc, ho1, fun h => ‹¬ c = true› (hc.2 h), fun r hr hrk =>
+            refine ⟨hacc, hnr, ho1, fun h => ‹¬ c = true› (hc.2 h), fun r hr hrk =>
               ‹¬ d = true› (hd.2 ⟨r, hr, hrk⟩), by scalar_tac⟩
     · dsimp only at ho1 ⊢
       simp only [bind_ok, Bool.false_eq_true, ↓reduceIte, WP.spec_ok, reduceCtorEq, false_iff]
       obtain ⟨hy, hyk, -⟩ := ho1
-      rintro ⟨-, hno, -⟩
+      rintro ⟨-, -, hno, -⟩
       exact hno _ (List.getElem_mem hy) hyk
+  · have hnm : ¬ (HasAccount s signer ∧ signer ∉ s.removed.val) := fun h => ‹¬ m = true› (hm.2 h)
+    step as ⟨ b0, hb0 ⟩
+    split <;> simp only [WP.spec_ok, reduceCtorEq, false_iff] <;>
+      exact fun ⟨h1, h2, _⟩ => hnm ⟨h1, h2⟩
 
 @[step]
 theorem log.check_decline_spec (s : log.Names) (signer k : Key) :
@@ -346,13 +380,18 @@ theorem log.check_propose_spec (s : log.Names) (signer k : Key) :
         rintro ⟨-, ⟨i, hi, hil, hadm⟩, -⟩
         have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
         rw [← ha1] at hadm; simp_all
-      · step as ⟨ c, hc ⟩
+      · step as ⟨ b0, hb0 ⟩
+        split
+        · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+          rintro ⟨-, -, h, -⟩; exact h (hb0.1 ‹_›)
+        step as ⟨ c, hc ⟩
         simp only [Vec.deref_val] at hc
         split
         · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-          rintro ⟨-, -, h⟩; exact h (hc.1 ‹_›)
+          rintro ⟨-, -, -, h⟩; exact h (hc.1 ‹_›)
         · simp only [WP.spec_ok, true_iff]
-          refine ⟨hb.1 ‹_›, ⟨x.val, ⟨hx, hxk, hxb⟩, hx, ?_⟩, fun h => ‹¬ c = true› (hc.2 h)⟩
+          refine ⟨hb.1 ‹_›, ⟨x.val, ⟨hx, hxk, hxb⟩, hx, ?_⟩, fun h => ‹¬ b0 = true› (hb0.2 h),
+            fun h => ‹¬ c = true› (hc.2 h)⟩
           rw [← ha1]; simpa using ‹¬ a1.admin = true›
   · simp only [WP.spec_ok, reduceCtorEq, false_iff]
     rintro ⟨h, -⟩
@@ -379,14 +418,19 @@ theorem log.check_approve_spec (s : log.Names) (signer k : Key) :
         rintro ⟨-, ⟨i, hi, hil, hadm⟩, -⟩
         have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
         rw [← ha1] at hadm; simp_all
-      · step as ⟨ c, hc ⟩
+      · step as ⟨ b0, hb0 ⟩
+        split
+        · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+          rintro ⟨-, -, h, -⟩; exact h (hb0.1 ‹_›)
+        step as ⟨ c, hc ⟩
         simp only [Vec.deref_val] at hc
         split
         · simp only [WP.spec_ok, true_iff]
-          refine ⟨hb.1 ‹_›, ⟨x.val, ⟨hx, hxk, hxb⟩, hx, ?_⟩, hc.1 ‹_›⟩
+          refine ⟨hb.1 ‹_›, ⟨x.val, ⟨hx, hxk, hxb⟩, hx, ?_⟩, fun h => ‹¬ b0 = true› (hb0.2 h),
+            hc.1 ‹_›⟩
           rw [← ha1]; simpa using ‹¬ a1.admin = true›
         · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-          rintro ⟨-, -, h⟩; exact ‹¬ c = true› (hc.2 h)
+          rintro ⟨-, -, -, h⟩; exact ‹¬ c = true› (hc.2 h)
   · simp only [WP.spec_ok, reduceCtorEq, false_iff]
     rintro ⟨h, -⟩
     exact absurd (hb.2 h) ‹_›
@@ -418,18 +462,110 @@ theorem log.check_heartbeat_spec (s : log.Names) (signer : Key) (t : U64) :
   rcases o with _ | x
   · dsimp only at ho ⊢
     simp only [WP.spec_ok, reduceCtorEq, false_iff, not_exists, not_and]
-    intro i hi
+    intro _ i hi
     exact absurd hi.2.1 (ho _ (List.getElem_mem hi.1))
   · dsimp only at ho ⊢
     obtain ⟨hx, hxk, hxb⟩ := ho
+    step as ⟨ b0, hb0 ⟩
+    split
+    · simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
+      intro h; exact absurd (hb0.1 ‹_›) h
     step as ⟨ a1, ha1 ⟩
     step as ⟨ r, hr ⟩
     rw [hr, ha1]
     constructor
-    · intro h; exact ⟨x.val, ⟨hx, hxk, hxb⟩, hx, h⟩
-    · rintro ⟨i, hi, hil, h⟩
+    · intro h; exact ⟨fun h => ‹¬ b0 = true› (hb0.2 h), x.val, ⟨hx, hxk, hxb⟩, hx, h⟩
+    · rintro ⟨-, i, hi, hil, h⟩
       have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
       exact h
+
+@[step]
+theorem log.check_cancel_spec (s : log.Names) (signer k : Key) :
+    log.check_cancel s signer k ⦃ r => r = .Ok () ↔ CancelOK s signer k ⦄ := by
+  unfold log.check_cancel CancelOK
+  step as ⟨ b, hb ⟩
+  split
+  · step as ⟨ c, hc ⟩
+    simp only [Vec.deref_val] at hc
+    split
+    · step as ⟨ o, ho ⟩
+      simp only [Vec.deref_val] at ho
+      rcases o with _ | x
+      · dsimp only at ho ⊢
+        simp only [WP.spec_ok, true_iff]; exact ⟨hb.1 ‹_›, hc.1 ‹_›, ho⟩
+      · dsimp only at ho ⊢
+        simp only [WP.spec_ok, reduceCtorEq, false_iff]
+        obtain ⟨hx, hxk, -⟩ := ho
+        rintro ⟨-, -, hno⟩
+        exact hno _ (List.getElem_mem hx) hxk
+    · simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
+      exact fun _ h => absurd (hc.2 h) ‹_›
+  · simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
+    exact fun h => absurd (hb.2 h) ‹_›
+
+@[step]
+theorem log.check_demote_spec (s : log.Names) (signer k : Key) :
+    log.check_demote s signer k ⦃ r => r = .Ok () ↔ DemoteOK s signer k ⦄ := by
+  unfold log.check_demote DemoteOK
+  step as ⟨ b, hb ⟩
+  split
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · dsimp only at ho ⊢
+      simp only [WP.spec_ok, reduceCtorEq, false_iff]
+      rintro ⟨-, -, i, hi, -⟩
+      exact ho _ (List.getElem_mem hi.1) hi.2.1
+    · dsimp only at ho ⊢
+      obtain ⟨hx, hxk, hxb⟩ := ho
+      step as ⟨ b1, hb1 ⟩
+      split
+      · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+        rintro ⟨-, h, -⟩; exact h (hb1.1 ‹_›)
+      · step as ⟨ a1, ha1 ⟩
+        split
+        · simp only [WP.spec_ok, true_iff]
+          refine ⟨hb.1 ‹_›, fun h => ‹¬ b1 = true› (hb1.2 h), x.val, ⟨hx, hxk, hxb⟩, hx, ?_⟩
+          rw [← ha1]; assumption
+        · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+          rintro ⟨-, -, i, hi, hil, hadm⟩
+          have := firstKey_unique hi ⟨hx, hxk, hxb⟩; subst this
+          rw [← ha1] at hadm; simp_all
+  · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+    rintro ⟨h, -⟩
+    exact absurd (hb.2 h) ‹_›
+
+@[step]
+theorem log.check_remove_spec (s : log.Names) (signer k : Key) :
+    log.check_remove s signer k ⦃ r => r = .Ok () ↔ RemoveOK s signer k ⦄ := by
+  unfold log.check_remove RemoveOK
+  step as ⟨ b, hb ⟩
+  split
+  · step as ⟨ o, ho ⟩
+    simp only [Vec.deref_val] at ho
+    rcases o with _ | x
+    · dsimp only at ho ⊢
+      simp only [bind_ok, ↓reduceIte, WP.spec_ok, reduceCtorEq, false_iff]
+      rintro ⟨-, ⟨a, ha, hak⟩, -⟩
+      exact ho a ha hak
+    · dsimp only at ho ⊢
+      obtain ⟨hx, hxk, -⟩ := ho
+      have hacc : HasAccount s k := ⟨_, List.getElem_mem hx, hxk⟩
+      simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+      step as ⟨ b2, hb2 ⟩
+      split
+      · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+        rintro ⟨-, -, h, -⟩; exact h (hb2.1 ‹_›)
+      · step as ⟨ b3, hb3 ⟩
+        split
+        · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+          rintro ⟨-, -, -, h⟩; exact h (hb3.1 ‹_›)
+        · simp only [WP.spec_ok, true_iff]
+          exact ⟨hb.1 ‹_›, hacc, fun h => ‹¬ b2 = true› (hb2.2 h),
+            fun h => ‹¬ b3 = true› (hb3.2 h)⟩
+  · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+    rintro ⟨h, -⟩
+    exact absurd (hb.2 h) ‹_›
 
 /-- `check`: `Ok` exactly when the entry is fresh and its action's rules hold (given that no
 two accounts hold one name, which `apply` keeps); an old sequence number is `Replayed`. -/

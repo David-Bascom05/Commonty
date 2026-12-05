@@ -117,6 +117,16 @@ open StorageCore
 #print axioms AccountsCore.log.apply_first_invites
 #print axioms AccountsCore.log.replay_spec
 #print axioms AccountsCore.log.effect_spec
+#print axioms AccountsCore.log.check_cancel_spec
+#print axioms AccountsCore.log.check_demote_spec
+#print axioms AccountsCore.log.check_remove_spec
+#print axioms AccountsCore.log.is_member_spec
+#print axioms AccountsCore.log.apply_owner_kept
+#print axioms AccountsCore.log.apply_owner_stays
+#print axioms AccountsCore.log.apply_removed_refused
+#print axioms AccountsCore.log.apply_removed_kept
+#print axioms AccountsCore.log.apply_remove_keeps_names
+#print axioms AccountsCore.log.apply_cancel_open_only
 #print axioms AccountsCore.org.act_spec
 #print axioms AccountsCore.org.act_guest
 #print axioms AccountsCore.org.keys_for_spec
@@ -150,6 +160,10 @@ open StorageCore
 #print axioms AccountsCore.signin.check_speaker
 #print axioms AccountsCore.signin.remove_way_spec
 #print axioms AccountsCore.signin.apply_spec
+#print axioms AccountsCore.signin.speaker_ok_removed
+#print axioms AccountsCore.signin.check_removed
+#print axioms AccountsCore.signin.drop_ways_spec
+#print axioms AccountsCore.signin.drop_ways_drops
 #print axioms AccountsCore.guess.may_guess_spec
 #print axioms AccountsCore.guess.lock_for_spec
 #print axioms AccountsCore.guess.guessed_spec

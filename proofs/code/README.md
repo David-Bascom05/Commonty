@@ -342,11 +342,23 @@ log       fresh                   proved  Ok <-> a claimed or renamed name is Va
                                           old seq -> Replayed; Ok does effect + seq + time
                                   proved  keeps NamesInv: no two accounts hold one name,    log.apply_inv
                                           keys distinct, names valid, <= 5 old names,
-                                          <= 5 open requests per member
+                                          <= 5 open requests per member, every removed
+                                          key an account's and never the owner's
                                   proved  seq <= signer's last: Replayed, nothing changed   log.apply_replayed
                                   proved  after Ok the seq is the signer's last             log.apply_records_seq
-                                  proved  names change only on the signer's account,       log.apply_own_key
-                                          admin flags only when the owner signed
+                                  proved  names change only by the signer's own Rename;     log.apply_own_key
+                                          an admin flag turns on only by the owner's
+                                          ApproveAdmin of that account, off only by an
+                                          admin's Demote/Remove of it, never the owner's
+                                  proved  Demote/Remove of the owner: refused, unchanged    log.apply_owner_kept
+                                  proved  the owner is never removed; its admin flag stays  log.apply_owner_stays
+                                  proved  a removed account's Rename, RequestInvite,        log.apply_removed_refused
+                                          Heartbeat refused; nobody proposes, approves or
+                                          removes it again; nothing changes
+                                  proved  removed stays removed and keeps its names         log.apply_removed_kept
+                                  proved  Remove keeps every key, name and earlier name     log.apply_remove_keeps_names
+                                  proved  CancelInvite of a key with an account refused;    log.apply_cancel_open_only
+                                          an applied one touches no account
                                   proved  the owner moves only at the first claim, to the   log.apply_owner
                                           claimer
                                   proved  before any account an invite leaves only its own  log.apply_first_invites
@@ -359,16 +371,20 @@ log       fresh                   proved  Ok <-> a claimed or renamed name is Va
           check_claim, _rename,
           _invite, _request,
           _propose, _approve,
-          _decline, rename_allowed proved  Ok <-> the rule as a predicate (ClaimOK, ...)   log.check_*_spec, log.rename_allowed_spec
+          _decline, _cancel,
+          _demote, _remove,
+          rename_allowed          proved  Ok <-> the rule as a predicate (ClaimOK, ...)     log.check_*_spec, log.rename_allowed_spec
           effect                  proved  exactly what each action changes (EffectPost)     log.effect_spec
           set_seq, rename_account,
-          make_admin              proved  setSeq; one account renamed, old name kept;       log.set_seq_spec, log.rename_account_spec,
-                                          one admin flag set                                log.make_admin_spec
+          make_admin, make_member proved  setSeq; one account renamed, old name kept;       log.set_seq_spec, log.rename_account_spec,
+                                          one admin flag set / cleared                      log.make_admin_spec, log.make_member_spec
           holder, account_of,
           last_seq, holds,
           in_names, contains_key,
           requested, open_requests,
           without_requests,
+          without_key, is_removed,
+          is_member,
           is_admin, may_join,
           same_key, new_names     spec    first match / none, count, filter, equality       log.*_spec
           clone, == (derives)     spec    identity, equality                                log.*.clone_spec, eq_spec
@@ -424,8 +440,12 @@ hold      may_claim, held_by_other proved  true <-> no other invite's live hold 
           other_live_on, kept,
           may_hold, HOLD_SECS     spec    comparisons, first match, filter step             hold.*_spec
 signin    speaker_ok              proved  the model's SpeakerOk: a registered account's     signin.speaker_ok_spec
-                                          root or listed ways, else its own key
-          check                   proved  Ok <-> the model's register/add/remove rules      signin.check_spec
+                                          root or listed ways, else its own key; never
+                                          for an account the names log removed
+                                  proved  false for every key once the account is removed   signin.speaker_ok_removed
+          check                   proved  Ok <-> not removed and the model's                signin.check_spec
+                                          register/add/remove rules
+                                  proved  a removed account's every step: Err Removed       signin.check_removed
                                   proved  a revoke is never refused for room (g)            signin.check_remove_ok
                                   proved  an added key co-signed and is nobody's (h)        signin.check_adds_proven
                                   proved  a passing step is signed by the account's key     signin.check_speaker
@@ -434,6 +454,10 @@ signin    speaker_ok              proved  the model's SpeakerOk: a registered ac
           remove_way              proved  the way off the list, kept as removed, only that  signin.remove_way_spec
                                           registration changed
           apply                   proved  Ok <-> check allows; refused changes nothing      signin.apply_spec
+          drop_ways, drop_all     proved  the registration's ways all moved to its removed  signin.drop_ways_spec
+                                          list, nothing else changed
+                                  proved  afterwards it lists no way; every taken key       signin.drop_ways_drops
+                                          (the dropped ones too) stays taken
           check_register,
           check_add, check_remove,
           taken, uses, speaks,
@@ -452,7 +476,11 @@ needs (`apply_spec` takes that `effect` returns, i.e. no list at `usize::MAX`), 
 `reminder`, `count_ways`, `finished`, `find` of `guess` (no property depends on them). The
 lifetime properties (a revoked way never speaks again, one key one account) are the model's
 (`proofs/model/Accounts/SignIn.lean`), whose rules `check_spec` shows the Rust decides.
-`WaysCaps` (no removed list within 32 of `usize::MAX`) joins `Caps` as an assumption.
+`WaysCaps` (no removed list within 32 of `usize::MAX`) joins `Caps` as an assumption, and
+`DropCaps` (a registration's removed and listed ways fit in a `usize` together) for `drop_ways`.
+The model knows revoked ways but not accounts the names log removed; after `drop_ways` such an
+account lists no way and its keys stay taken, so the model's lifetime properties hold of it as
+of any account whose ways were all revoked.
 
 Assumptions in the statements: inputs fit in memory (`Caps`: every list of the state below
 `usize::MAX`; `replay` needs none, since a state grows by at most one per entry), and for
