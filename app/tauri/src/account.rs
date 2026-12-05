@@ -34,6 +34,19 @@ use zeroize::Zeroizing;
 /// a replaced recovery key's users-service step, kept until the service takes it
 const ROOT_STEP: &str = "root-step.json";
 
+/// Tests stop a replacement after one of its steps, as a crash would
+#[cfg(test)]
+pub(crate) static CRASH_AT: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+fn checkpoint(at: &'static str) -> Result<(), String> {
+    #[cfg(test)]
+    if *CRASH_AT.lock().unwrap_or_else(|e| e.into_inner()) == Some(at) {
+        return Err(format!("stopped after {at} (test)"));
+    }
+    let _ = at;
+    Ok(())
+}
+
 /// A sign-in step under way, in memory only
 pub enum Pending {
     None,
@@ -164,8 +177,10 @@ impl Device {
                 this_device: Some(w.key) == me,
             })
             .collect();
+        let recovery_unfinished = self.recovery_unfinished(&st, &account);
         Some(AccountView {
             username: st.username(&account).unwrap_or(b.username),
+            recovery_unfinished,
             ways,
             reminder: rules::reminder(&st.signin, &account),
             admin: commonty_accounts_core::log::is_admin(&st.names, &account),
@@ -247,32 +262,138 @@ impl Device {
         }
     }
 
+    /// Replacing the recovery key, once the person said the new one is
+    /// saved (docs/design/accounts.md, Signing in). The users service's step
+    /// is signed and saved on this device first, so whatever stops this
+    /// half way, the step is there to finish it: it is sent only once the
+    /// account this device holds has the hand-over to its new root
+    /// (`send_root_step`, at every unlock and sync). Then the hand-over at
+    /// the boxes; then the storage Worker and the users service, each told
+    /// at once. Done only when every box, the Worker and the users service
+    /// hold it; otherwise `pending` says what is left, and the syncs finish it.
+    fn hand_over_both(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
+        let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()))?;
+        let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
+        checkpoint("saved")?;
+        // the boxes: if none takes it, nothing changed and the old key still
+        // works. Re-sealing runs at the syncs (the client marks it, so a crash
+        // resumes it)
+        if let Err(e) = self.with_client_mut(|c| c.hand_over(old, new, true).map(|_| ()).map_err(|e| e.to_string())) {
+            if self.with_client(|c| Ok(c.account().root() != new.owner())) == Ok(true) {
+                let _ = std::fs::remove_file(self.dir.join(ROOT_STEP));
+            }
+            return Err(e);
+        }
+        checkpoint("handed")?;
+        let _ = self.with_client(|c| {
+            self.publish_mail_key(c);
+            Ok(())
+        });
+        let worker = self.tell_worker();
+        checkpoint("worker")?;
+        let told = self.send_root_step();
+        checkpoint("sent")?;
+        self.replacing_left(worker, told)
+    }
+
+    /// What is left of a hand-over: boxes that do not hold it yet, the
+    /// storage Worker, the users service. Done when nothing is
+    fn replacing_left(&self, worker: Result<(), String>, told: Result<(), String>) -> Result<Step, String> {
+        let boxes = self.with_client(|c| Ok(c.account_pending().len()))?;
+        let mut left = vec![];
+        if boxes > 0 {
+            left.push(format!("{boxes} box(es) take it at their next sync"));
+        }
+        if let Err(e) = worker {
+            left.push(format!("the storage service has not taken it yet ({e})"));
+        }
+        if let Err(e) = told {
+            left.push(format!("the users service has not taken it yet ({e})"));
+        }
+        Ok(Step {
+            done: left.is_empty(),
+            pending: (!left.is_empty()).then(|| format!("Your new key works; the old one still does where {}.", left.join("; "))),
+            ..Step::default()
+        })
+    }
+
+    /// The storage Worker told of the account now, and its answer awaited;
+    /// fine when this account reaches no box through it
+    fn tell_worker(&self) -> Result<(), String> {
+        let (relay, bytes, signer) = self.with_client(|c| {
+            Ok((crate::net::relay(c), c.account().encode(), c.device_key()))
+        })?;
+        match relay {
+            Some(base) => commonty_storage_net::arbiter::Worker::new(&base, signer).account(&bytes),
+            None => Ok(()),
+        }
+    }
+
+    /// A hand-over the boxes hold and the users service does not, with no
+    /// saved step to finish it (its sequence number was taken meanwhile, or
+    /// the step was lost): both keys typed again, a new step signed and sent
+    fn finish_recovery(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
+        if self.with_client(|c| Ok(c.account().root() == new.owner())) != Ok(true) {
+            return Err("the boxes do not hold that new recovery key: replace the key again instead".into());
+        }
+        let st = self.fresh_state()?;
+        let i = rules::find(&st.signin, account).ok_or("that account has no ways in yet")?;
+        if st.signin.accounts[i].root == new.owner() {
+            let _ = std::fs::remove_file(self.dir.join(ROOT_STEP));
+            return self.replacing_left(self.tell_worker(), Ok(()));
+        }
+        if st.signin.accounts[i].root != old.owner() {
+            return Err("that is not the recovery key the users service still has".into());
+        }
+        let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()))?;
+        let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
+        let told = self.send_root_step();
+        self.replacing_left(self.tell_worker(), told)
+    }
+
     /// A recovery key replaced at the boxes, told to the users service: the
     /// step signed then, sent until taken, only once the account on this
-    /// device has the hand-over to the step's new root
-    pub(crate) fn send_root_step(&self) {
+    /// device has the hand-over to the step's new root. Ok when nothing
+    /// waits to be sent
+    pub(crate) fn send_root_step(&self) -> Result<(), String> {
         let path = self.dir.join(ROOT_STEP);
         let Ok(bytes) = std::fs::read(&path) else {
-            return;
+            return Ok(());
         };
         let Ok(step) = serde_json::from_slice::<commonty_accounts_worker::wire::Signed>(&bytes) else {
             let _ = std::fs::remove_file(&path);
-            return;
+            return Ok(());
         };
         let Some(new) = step.root.as_deref().and_then(|h| hex_key(h).ok()) else {
             let _ = std::fs::remove_file(&path);
-            return;
+            return Ok(());
         };
         if self.with_client(|c| Ok(c.account().root() == new)) != Ok(true) {
-            return;
+            return Err("the boxes this device reached do not hold the new key yet".into());
         }
         match self.users().and_then(|u| u.send_signed(&step)) {
             Ok(()) => {
                 let _ = std::fs::remove_file(&path);
                 let _ = self.fresh_state();
+                Ok(())
             }
-            Err(e) => eprintln!("the new recovery key waits for the users service: {e}"),
+            Err(e) => {
+                eprintln!("the new recovery key waits for the users service: {e}");
+                Err(e)
+            }
         }
+    }
+
+    /// Whether this device's account and the users service disagree on the
+    /// root: a replacement not finished
+    pub(crate) fn recovery_unfinished(&self, st: &State, account: &Key) -> bool {
+        let Some(i) = rules::find(&st.signin, account) else {
+            return false;
+        };
+        let root = st.signin.accounts[i].root;
+        self.with_client(|c| Ok(c.account().root() != root)).unwrap_or(false)
     }
 
     /// After an unlock: still one of the account's ways at the users
@@ -300,7 +421,7 @@ impl Device {
         {
             return Err("this device was removed from the account".into());
         }
-        self.send_root_step();
+        let _ = self.send_root_step();
         if let Ok(u) = self.users() {
             if let Err(e) = u.heartbeat_if_due(&account, &Speak(key), now()) {
                 eprintln!("signed in today, not recorded: {e}");
@@ -729,22 +850,13 @@ impl Device {
                     .unwrap_or_else(|e| e.into_inner())
                     .take()
                     .ok_or("start again: no new recovery key is waiting")?;
-                // signed now, while both keys are here; sent once a box holds the hand-over
-                let step = users.rotate_root_signed(&account, &Speak(old.signer()), &Speak(new.signer()))?;
-                // the boxes first: if none takes it, nothing changed and the old key still works.
-                // Re-sealing runs at the next syncs (the client marks it, so a crash resumes it)
-                self.with_client_mut(|c| c.hand_over(&old, &new, true).map(|_| ()).map_err(|e| e.to_string()))?;
-                let _ = self.with_client(|c| {
-                    self.publish_mail_key(c);
-                    Ok(())
-                });
-                let pending = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
-                commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &pending, None).map_err(|e| e.to_string())?;
-                self.send_root_step();
-                Step {
-                    done: true,
-                    ..Step::default()
-                }
+                self.hand_over_both(&users, &account, &old, &new)?
+            }
+            Manage::FinishRecovery { old, new, pin } => {
+                self.ask_again(pin)?;
+                let old = Keys::from_recovery(old).map_err(|_| "the old recovery key is not typed as written")?;
+                let new = Keys::from_recovery(new).map_err(|_| "the new recovery key is not typed as written")?;
+                self.finish_recovery(&users, &account, &old, &new)?
             }
             Manage::SetPassword { password, pin } => {
                 self.ask_again(pin)?;
@@ -837,6 +949,11 @@ impl Device {
         let account = self.bound().and_then(|b| b.key()).unwrap();
         let me = self.with_client(|c| Ok(c.device_key())).unwrap();
         self.users().unwrap().publish_mail_key(&account, &Speak(me.as_ref()), gen, &key).unwrap();
+    }
+
+    /// the root in force in the account this device holds
+    pub(crate) fn test_storage_root(&self) -> Key {
+        self.with_client(|c| Ok(c.account().root())).unwrap()
     }
 
     pub(crate) fn test_device_key(&self) -> String {

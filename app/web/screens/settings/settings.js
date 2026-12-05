@@ -60,9 +60,22 @@ function account() {
 }
 
 function recoveryRow() {
-  const row = el("c-row", { icon: "recovery", title: "Recovery key", action: "Replace" });
-  row.onaction = () => go("replaceRecovery");
+  const unfinished = Boolean(status.account?.recoveryUnfinished);
+  const row = el("c-row", { icon: "recovery", title: "Recovery key", meta: unfinished ? "Replacement not finished" : undefined, action: unfinished ? "Finish" : "Replace" });
+  row.onaction = () => go(unfinished ? "finishRecovery" : "replaceRecovery");
   return row;
+}
+
+// what a replacement still waits for, or the toast that it is done
+async function replaced(s, where) {
+  await refresh();
+  if (s.pending) {
+    where.replaceChildren(el("c-notice", { tone: "warn", text: s.pending }),
+      el("c-button", { label: "Back to Settings", full: true, onclick: () => go("settings", { tab: "account" }) }));
+    return;
+  }
+  toast("Recovery key replaced");
+  go("settings", { tab: "account" });
 }
 
 // for admins: invites by email and those still open, and the fleet's members
@@ -380,11 +393,9 @@ export const replaceRecovery = {
       const code = el("c-codebox", { value: s.recovery ?? "" });
       code.classList.add("print-this");
       const save = form(async () => {
-        await invoke("manage", { action: { do: "replaceRecovery" } });
+        const r = await invoke("manage", { action: { do: "replaceRecovery" } });
         code.value = "";
-        toast("Recovery key replaced");
-        await refresh();
-        go("settings", { tab: "account" });
+        await replaced(r, body);
       },
       el("c-notice", { tone: "warn", text: "Your old key stops working once you save this one." }),
       el("div", { className: "two" },
@@ -397,6 +408,27 @@ export const replaceRecovery = {
     el("c-button", { label: "Continue", type: "submit", full: true }));
     body.append(ask);
     return flow("New recovery key", false, body);
+  },
+  back,
+};
+
+// a replacement the users service did not take: both keys typed again, and
+// the step signed anew
+export const finishRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      const r = await invoke("manage", { action: { do: "finishRecovery", old: take("old-recovery"), new: take("new-recovery"), pin: status.needsPin ? take("again") : null } });
+      await replaced(r, body);
+    },
+    el("c-field", { id: "old-recovery", label: "Old recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    el("c-field", { id: "new-recovery", label: "New recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true }),
+    again(),
+    el("c-button", { label: "Finish", type: "submit", full: true })));
+    return flow("Finish replacing the recovery key", false, body);
   },
   back,
 };

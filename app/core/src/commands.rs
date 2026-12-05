@@ -73,6 +73,8 @@ pub struct AccountView {
     pub reminder: bool,
     /// an admin of the fleet: invites and makes admins
     pub admin: bool,
+    /// a replaced recovery key the users service or some boxes do not hold yet
+    pub recovery_unfinished: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -113,6 +115,8 @@ pub struct Step {
     pub done: bool,
     /// the fingerprint both devices show when one approves the other
     pub fingerprint: Option<String>,
+    /// what is left before a change holds everywhere
+    pub pending: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -212,6 +216,9 @@ pub enum Manage {
     /// then, once the person says the new key is saved: the hand-over at the
     /// boxes and the users service; the old key stops working
     ReplaceRecovery,
+    /// a replacement the boxes hold and the users service does not, with no
+    /// saved step left to finish it: both keys typed again
+    FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> },
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a

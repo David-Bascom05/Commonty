@@ -331,6 +331,41 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
     phone.save_locked("after-key.txt", b"newer").unwrap();
     assert_eq!(phone.view("after-key.txt").unwrap().text.as_deref(), Some("newer"));
+    assert!(!phone.status().account.unwrap().recovery_unfinished);
+
+    // the replacement stopped after each of its steps, as a crash would, and
+    // the app opened again: the key in force is one key at the boxes and the
+    // users service, the step saved first finishes what was started, and the
+    // other key is refused
+    let users_root = || {
+        let st = service.lock().unwrap().state().clone();
+        let i = commonty_accounts_core::signin::find(&st.signin, &ann).unwrap();
+        st.signin.accounts[i].root
+    };
+    let mut current = replaced.clone();
+    let mut phone = phone;
+    for at in ["saved", "handed", "worker", "sent"] {
+        let shown = phone.manage(&Manage::NewRecovery { key: Zeroizing::new(current.clone()), pin: pin() }).unwrap();
+        let next = shown.recovery.clone().unwrap();
+        *crate::account::CRASH_AT.lock().unwrap() = Some(at);
+        let r = phone.manage(&Manage::ReplaceRecovery);
+        *crate::account::CRASH_AT.lock().unwrap() = None;
+        assert!(r.is_err(), "{at}");
+        drop(phone);
+        phone = w.device("phone");
+        phone.unlock(Some(PIN)).unwrap();
+        let (kept, refused) = if at == "saved" { (current.clone(), next.clone()) } else { (next.clone(), current.clone()) };
+        let kept_root = commonty_storage::keys::Keys::from_recovery(&kept).unwrap().owner();
+        assert_eq!(phone.test_storage_root(), kept_root, "{at}: the boxes");
+        assert_eq!(users_root(), kept_root, "{at}: the users service");
+        assert!(!phone.status().account.unwrap().recovery_unfinished, "{at}");
+        let lost = w.device(&format!("lost-{at}"));
+        assert!(lost.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(refused), pin: pin() }).is_err(), "{at}");
+        current = kept;
+    }
+    let found = w.device("found-last");
+    found.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current.clone()), pin: pin() }).unwrap();
+    assert_eq!(found.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
 
     // the owner is never made a member or removed; ann is, by david
     let ann_key = members.iter().find(|m| m["name"] == "ann").unwrap()["key"].as_str().unwrap().to_string();

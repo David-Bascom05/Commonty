@@ -239,6 +239,8 @@ impl Device {
         inner.synced = now();
         inner.network = network;
         drop(inner);
+        // a replaced recovery key still to tell the users service
+        let _ = self.send_root_step();
         Ok(())
     }
 
@@ -309,7 +311,7 @@ impl Device {
         }
         drop(inner);
         // a replaced recovery key still to tell the users service
-        self.send_root_step();
+        let _ = self.send_root_step();
         true
     }
 
