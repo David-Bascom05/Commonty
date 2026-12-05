@@ -1,6 +1,6 @@
 //! The pure rules of Commonty accounts (docs/design/accounts.md): the username
 //! rule, the names log, name holds at sign-up, ways in, password guesses,
-//! organisations and storage limits.
+//! organisations, access (the ladder, grants, key sets) and storage limits.
 //!
 //! No input or output, no crypto, no outside crates: plain structs, vectors and
 //! loops in the subset Aeneas translates to Lean (proofs/code/SUBSET.md). Signatures
@@ -27,6 +27,7 @@
     clippy::len_zero
 )]
 
+pub mod access;
 pub mod guess;
 pub mod hold;
 pub mod log;

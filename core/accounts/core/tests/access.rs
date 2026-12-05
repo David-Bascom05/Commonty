@@ -1,0 +1,275 @@
+use commonty_accounts_core::access::{
+    act, allows, belongs, holds, keys_for, keyset_of, level, new_access, rung_at, rung_level,
+    sections, Access, Grant, Kind, Op, Refused, Rung, Service, Where, Who, SERVICES,
+};
+use commonty_accounts_core::log::Key;
+use commonty_accounts_core::org::{owners, Role};
+use proptest::prelude::*;
+
+fn key(i: u8) -> Key {
+    [i; 32]
+}
+
+const REPO: [u8; 32] = [0xaa; 32];
+const ALBUM: [u8; 32] = [0xbb; 32];
+
+fn run(a: &mut Access, actor: &Key, op: Op) -> Result<(), Refused> {
+    act(a, actor, &op, 0, &[])
+}
+
+fn grant(who: Who, rung: Rung, at: Where) -> Op {
+    Op::Grant(Grant { who, rung, at })
+}
+
+fn epoch(a: &Access, at: Where) -> u64 {
+    a.keys.iter().find(|k| k.at == at).map(|k| k.epoch).unwrap()
+}
+
+#[test]
+fn roles_are_default_rungs() {
+    let (o, ad, m, g) = (key(1), key(2), key(3), key(4));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    run(&mut a, &o, Op::Add(g, Role::Guest)).unwrap();
+    let repo = Where::Thing(Service::Git, REPO);
+    assert_eq!(rung_at(&a, &o, &repo), Some(Rung::Owner));
+    assert_eq!(rung_at(&a, &ad, &repo), Some(Rung::Manage));
+    assert_eq!(rung_at(&a, &m, &Where::Everything), Some(Rung::Write));
+    assert_eq!(rung_at(&a, &g, &repo), Some(Rung::Read));
+    assert!(!allows(&a, &g, &repo, Rung::Comment));
+    assert!(allows(&a, &m, &repo, Rung::Write));
+    assert_eq!(rung_at(&a, &key(9), &repo), None);
+}
+
+#[test]
+fn contractor_sees_git_only() {
+    let (o, c) = (key(1), key(5));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, grant(Who::Person(c), Rung::Write, Where::Service(Service::Git))).unwrap();
+    assert!(belongs(&a, &c));
+    assert_eq!(sections(&a, &c), vec![Service::Git]);
+    assert!(allows(&a, &c, &Where::Thing(Service::Git, REPO), Rung::Write));
+    assert!(!allows(&a, &c, &Where::Thing(Service::Files, REPO), Rung::Read));
+    let ks = keys_for(&a, &c);
+    assert_eq!(ks.len(), 1);
+    assert_eq!(ks[0].at, Where::Service(Service::Git));
+    // owner holds every service's keys
+    assert_eq!(keys_for(&a, &o).len(), SERVICES);
+}
+
+#[test]
+fn a_thing_grant_makes_its_own_keys() {
+    let (o, f) = (key(1), key(6));
+    let mut a = new_access(o, Kind::Personal, 0);
+    let album = Where::Thing(Service::Photos, ALBUM);
+    run(&mut a, &o, grant(Who::Person(f), Rung::Comment, album)).unwrap();
+    assert_eq!(keyset_of(&a, Service::Photos, &ALBUM).at, album);
+    assert_eq!(keyset_of(&a, Service::Photos, &REPO).at, Where::Service(Service::Photos));
+    let ks = keys_for(&a, &f);
+    assert_eq!(ks.len(), 1);
+    assert_eq!(ks[0].at, album);
+    assert!(!holds(&a, &f, &Where::Service(Service::Photos)));
+    assert!(holds(&a, &o, &album));
+}
+
+#[test]
+fn ungrant_moves_only_the_lost_keys() {
+    let (o, f, m) = (key(1), key(6), key(3));
+    let mut a = new_access(o, Kind::Personal, 0);
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    let album = Where::Thing(Service::Photos, ALBUM);
+    run(&mut a, &o, grant(Who::Person(f), Rung::Write, album)).unwrap();
+    // lowering keeps Read: no key moves
+    run(&mut a, &o, grant(Who::Person(f), Rung::Read, album)).unwrap();
+    assert_eq!(epoch(&a, album), 0);
+    run(&mut a, &o, Op::Ungrant(Who::Person(f), album)).unwrap();
+    assert_eq!(epoch(&a, album), 1);
+    assert_eq!(epoch(&a, Where::Service(Service::Photos)), 0);
+    assert!(keys_for(&a, &f).is_empty());
+    assert!(!belongs(&a, &f));
+    // removing a member moves every set they held
+    run(&mut a, &o, Op::Remove(m)).unwrap();
+    for k in &a.keys {
+        assert_eq!(k.epoch, if k.at == album { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn removing_takes_every_grant_and_team() {
+    let (o, ad, p) = (key(1), key(2), key(7));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    run(&mut a, &ad, Op::AddTeam(b"Design".to_vec())).unwrap();
+    run(&mut a, &ad, Op::Join(0, p)).unwrap();
+    run(&mut a, &ad, grant(Who::Team(0), Rung::Write, Where::Service(Service::Files))).unwrap();
+    run(&mut a, &ad, grant(Who::Person(p), Rung::Read, Where::Thing(Service::Git, REPO))).unwrap();
+    assert_eq!(rung_at(&a, &p, &Where::Thing(Service::Files, REPO)), Some(Rung::Write));
+    run(&mut a, &ad, Op::Remove(p)).unwrap();
+    assert!(!belongs(&a, &p));
+    assert!(keys_for(&a, &p).is_empty());
+    assert_eq!(epoch(&a, Where::Service(Service::Files)), 1);
+    assert_eq!(epoch(&a, Where::Thing(Service::Git, REPO)), 1);
+    assert_eq!(epoch(&a, Where::Service(Service::Git)), 0);
+    // the team stays, without them
+    assert_eq!(a.teams.len(), 1);
+}
+
+#[test]
+fn nobody_raises_themselves() {
+    let (o, ad, c) = (key(1), key(2), key(5));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    run(&mut a, &ad, Op::AddTeam(b"Ops".to_vec())).unwrap();
+    assert_eq!(run(&mut a, &ad, Op::Join(0, ad)), Err(Refused::Itself));
+    assert_eq!(
+        run(&mut a, &ad, grant(Who::Person(ad), Rung::Manage, Where::Everything)),
+        Err(Refused::Itself)
+    );
+    // a Manage grant on Git hands out up to Manage, on Git only
+    run(&mut a, &ad, grant(Who::Person(c), Rung::Manage, Where::Service(Service::Git))).unwrap();
+    let d = key(8);
+    assert!(run(&mut a, &c, grant(Who::Person(d), Rung::Write, Where::Thing(Service::Git, REPO))).is_ok());
+    assert_eq!(
+        run(&mut a, &c, grant(Who::Person(d), Rung::Write, Where::Service(Service::Files))),
+        Err(Refused::NotAllowed)
+    );
+    assert_eq!(
+        run(&mut a, &c, grant(Who::Person(d), Rung::Owner, Where::Service(Service::Git))),
+        Err(Refused::NotAllowed)
+    );
+    // nor roles
+    assert!(run(&mut a, &c, Op::Add(key(9), Role::Member)).is_err());
+    // the admin may not make an owner
+    assert!(run(&mut a, &ad, Op::SetRole(ad, Role::Owner)).is_err());
+}
+
+#[test]
+fn last_owner_stays() {
+    let o = key(1);
+    let mut a = new_access(o, Kind::Family, 0);
+    assert_eq!(run(&mut a, &o, Op::Leave), Err(Refused::LastOwner));
+    assert_eq!(run(&mut a, &o, Op::SetRole(o, Role::Member)), Err(Refused::LastOwner));
+    assert_eq!(owners(&a.org.members), 1);
+}
+
+#[test]
+fn close_stops_everything() {
+    let (o, m) = (key(1), key(3));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    assert_eq!(run(&mut a, &m, Op::Close), Err(Refused::NotAllowed));
+    run(&mut a, &o, Op::Close).unwrap();
+    assert!(!allows(&a, &o, &Where::Everything, Rung::Read));
+    assert!(keys_for(&a, &m).is_empty());
+    assert_eq!(run(&mut a, &o, Op::Add(key(4), Role::Member)), Err(Refused::Closed));
+}
+
+fn where_of(n: u8) -> Where {
+    let svc = [Service::Files, Service::Git, Service::Photos][(n % 3) as usize];
+    match n % 7 {
+        0 => Where::Everything,
+        1 | 2 => Where::Service(svc),
+        _ => Where::Thing(svc, [n % 3 + 0xa0; 32]),
+    }
+}
+
+fn rung_of(n: u8) -> Rung {
+    [Rung::Read, Rung::Comment, Rung::Write, Rung::Manage, Rung::Owner][(n % 5) as usize]
+}
+
+fn role_of_n(n: u8) -> Role {
+    [Role::Owner, Role::Admin, Role::Member, Role::Guest][(n % 4) as usize]
+}
+
+fn op_of(kind: u8, k: u8, x: u8, y: u8) -> Op {
+    let p = key(k % 6 + 1);
+    let who = if x % 3 == 0 { Who::Team((y % 2) as u64) } else { Who::Person(p) };
+    match kind % 12 {
+        0 => Op::Add(p, role_of_n(x)),
+        1 => Op::SetRole(p, role_of_n(x)),
+        2 => Op::Remove(p),
+        3 => Op::Leave,
+        4 | 5 => grant(who, rung_of(y), where_of(x)),
+        6 => Op::Ungrant(who, where_of(x)),
+        7 => Op::AddTeam(vec![b'a' + y % 3]),
+        8 => Op::DropTeam((y % 2) as u64),
+        9 => Op::Join((y % 2) as u64, p),
+        10 => Op::Part((y % 2) as u64, p),
+        _ => Op::Succeed,
+    }
+}
+
+// an owner, an admin, a member, a guest, two teams with people and grants
+fn start() -> Access {
+    let (o, ad) = (key(1), key(2));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    run(&mut a, &o, Op::Add(key(3), Role::Member)).unwrap();
+    run(&mut a, &o, Op::Add(key(4), Role::Guest)).unwrap();
+    run(&mut a, &o, Op::AddTeam(b"t0".to_vec())).unwrap();
+    run(&mut a, &o, Op::AddTeam(b"t1".to_vec())).unwrap();
+    run(&mut a, &o, Op::Join(0, key(5))).unwrap();
+    run(&mut a, &o, Op::Join(1, key(6))).unwrap();
+    run(&mut a, &o, Op::Join(1, ad)).unwrap();
+    run(&mut a, &o, grant(Who::Team(0), Rung::Write, where_of(4))).unwrap();
+    run(&mut a, &o, grant(Who::Team(1), Rung::Comment, where_of(1))).unwrap();
+    run(&mut a, &o, grant(Who::Person(key(6)), Rung::Manage, where_of(2))).unwrap();
+    a
+}
+
+fn all_places() -> Vec<Where> {
+    (0..21u8).map(where_of).collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    // 9, 10, 11, 12 over random runs: keys only for what reaches, a lost set
+    // moves on, nobody raises themselves, an owner always stays
+    #[test]
+    fn access_rules_hold(steps in prop::collection::vec((0u8..6, any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>()), 1..60)) {
+        let mut a = start();
+        let people: Vec<Key> = (1..=6).map(key).collect();
+        for (signer, kind, k, x, y) in steps {
+            // the owner and the admin sign most, so most changes go through
+            let actor = key(if signer < 2 { 1 } else if signer < 4 { 2 } else { signer - 1 });
+            let op = if kind % 12 == 6 && !a.grants.is_empty() {
+                let g = a.grants[y as usize % a.grants.len()];
+                Op::Ungrant(g.who, g.at)
+            } else {
+                op_of(kind, k, x, y)
+            };
+            let before = a.clone();
+            let r = act(&mut a, &actor, &op, 0, &[]);
+            if r.is_err() {
+                prop_assert_eq!(format!("{:?}", before), format!("{:?}", a));
+                continue;
+            }
+            prop_assert!(owners(&a.org.members) >= 1);
+            if !matches!(op, Op::Succeed) {
+                for at in all_places() {
+                    prop_assert!(rung_level(&a, &actor, &at) <= rung_level(&before, &actor, &at),
+                        "{:?} raised itself at {:?} by {:?}", actor, at, op);
+                }
+            }
+            for p in &people {
+                for ks in keys_for(&a, p) {
+                    prop_assert!(holds(&a, p, &ks.at));
+                }
+                for (i, set) in a.keys.iter().enumerate() {
+                    let was = before.keys.get(i);
+                    if let Some(was) = was {
+                        if holds(&before, p, &set.at) && !holds(&a, p, &set.at) {
+                            prop_assert!(set.epoch > was.epoch, "{:?} lost {:?} with no new epoch", p, set.at);
+                        }
+                        prop_assert!(set.epoch >= was.epoch);
+                    }
+                }
+            }
+            for ks in &a.keys {
+                prop_assert!(level(Rung::Read) >= 1 && !matches!(ks.at, Where::Everything));
+            }
+        }
+    }
+}
