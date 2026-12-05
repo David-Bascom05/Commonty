@@ -19,17 +19,21 @@ Code, tests and OS use the same areas.
     `proofs/model/Mail`), `seal` (`commonty-mail`: the sealed format, opening,
     mail between members, the inbox index) and `box` (`commonty-mail-box`, a
     box's fetcher). [Mail](mail.md).
-  - `git/`: four crates: `core` (pure: names, the fold of signed tips;
+  - `git/`: five crates: `core` (pure: names, the fold of signed tips;
     modelled in `proofs/model/Git`), `remote` (`commonty-git`:
-    `git-remote-commonty`, `commonty-git`, `git-lfs-commonty`, the records,
-    the app's side), `view` (reading repositories with gitoxide, and
-    search) and `box` (`commonty-git-box`, a box's git service).
+    `git-remote-commonty` and `git-lfs-commonty`, which reach the app, the
+    records, the app's side), `view` (reading repositories with gitoxide,
+    and search), `box` (`commonty-git-box`, a box's git service) and
+    `testing` (tests only: `commonty-test-agent`, answering for devices
+    whose keys are in files).
     [Git](../design/git.md).
   - `rust.nix`: how Nix builds the workspace.
-- `app/`: the app (Tauri 2), three crates in the same workspace: `core` (pure:
+- `app/`: the app (Tauri 2), crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
-  (where the device key is kept on each system) and `tauri` (the window and the
-  rest); `web/` is its page and `isolation/` the frame its calls pass.
+  (where the device key is kept on each system), `authn`, `agent`
+  (Developer settings: the requests programs may make, the socket or pipe,
+  the `commonty` command; [agent](../design/agent.md)) and `tauri` (the
+  window and the rest); `web/` is its page and `isolation/` the frame its calls pass.
   `nix build .#commonty-app` makes it for Linux (the window's crate with Cargo
   in one derivation: Tauri's build scripts do not survive per-crate builds);
   `.github/workflows/app.yml` tests it on Windows, Mac and Linux, compiles it

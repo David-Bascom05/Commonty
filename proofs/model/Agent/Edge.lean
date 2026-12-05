@@ -1,0 +1,189 @@
+/-!
+The agent's edge (docs/design/agent.md, `app/agent/src/proto.rs`, `server.rs`): what a program on
+this computer may have the Commonty app do.
+
+A request arrives as its name on the wire. `parse` is the hard allow-list: the listed requests by
+name, nothing else (`proto::parse`; a name not on it is answered "Do this in the Commonty app").
+The app's actions are the listed requests served, or an account action (devices, passkeys, the
+recovery key, removing ways in, "Is this you?", members, the PIN), which only the window reaches.
+The state is the lock (the sitting's epoch while unlocked), the programs allowed per service, and
+the connections, each opened in a sitting. `edge` is what one request on one connection comes to.
+
+* `edge_never_account`: whatever arrives, the edge never runs an account action.
+* `edge_runs_listed`: what it runs is a listed request, of the connection's own service.
+* `locked_serves_nothing`: locked, nothing runs.
+* `stale_serves_nothing`: a connection from before a lock runs nothing after it.
+* `runs_only_allowed`: it runs only for a program allowed for the request's service.
+* `risky_asks`: a risky request runs only once the person allowed that very request.
+* `lock_clears`: locking leaves no approval and no connection.
+* `account_names_refused`: the account actions' own names parse to nothing.
+-/
+
+namespace Agent.Edge
+
+inductive Service where
+  | git | files | mail
+  deriving DecidableEq, Repr
+
+/-- Every request there is (`proto::Request`). -/
+inductive Req where
+  | gitRepos | gitList | gitFetch | gitPush | gitLfsUpload | gitLfsDownload
+  | gitPublic | gitPrivate | gitDescribe | gitDelete
+  | filesList | filesGet | filesPut | filesDelete
+  | mailList | mailRead | mailSend
+  deriving DecidableEq, Repr
+
+def Req.service : Req → Service
+  | .gitRepos | .gitList | .gitFetch | .gitPush | .gitLfsUpload | .gitLfsDownload
+  | .gitPublic | .gitPrivate | .gitDescribe | .gitDelete => .git
+  | .filesList | .filesGet | .filesPut | .filesDelete => .files
+  | .mailList | .mailRead | .mailSend => .mail
+
+/-- Asked every time (`Request::risk`); a force-push or a deleted ref inside a push is asked as
+the app finds it, by the same rule (`confirmed`). -/
+def Req.risky : Req → Bool
+  | .gitPublic | .gitDelete | .filesDelete | .mailSend => true
+  | _ => false
+
+/-- The wire names, as `Request::name` and serde have them. -/
+def Req.name : Req → String
+  | .gitRepos => "git.repos" | .gitList => "git.list" | .gitFetch => "git.fetch"
+  | .gitPush => "git.push" | .gitLfsUpload => "git.lfsUpload" | .gitLfsDownload => "git.lfsDownload"
+  | .gitPublic => "git.public" | .gitPrivate => "git.private" | .gitDescribe => "git.describe"
+  | .gitDelete => "git.delete" | .filesList => "files.list" | .filesGet => "files.get"
+  | .filesPut => "files.put" | .filesDelete => "files.delete" | .mailList => "mail.list"
+  | .mailRead => "mail.read" | .mailSend => "mail.send"
+
+def listed : List Req :=
+  [.gitRepos, .gitList, .gitFetch, .gitPush, .gitLfsUpload, .gitLfsDownload, .gitPublic,
+   .gitPrivate, .gitDescribe, .gitDelete, .filesList, .filesGet, .filesPut, .filesDelete,
+   .mailList, .mailRead, .mailSend]
+
+/-- The allow-list: a name is a request only if it is one of the listed requests' names. -/
+def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)
+
+/-- What only the app's window does. -/
+inductive Account where
+  | addDevice | revoke | addPasskey | addSecurityKey | setPassword | recoveryKey | removeWay
+  | isThisYou | changePin | members | invite | addBox | removeBox | signIn
+  deriving DecidableEq, Repr
+
+def Account.name : Account → String
+  | .addDevice => "approve" | .revoke => "revoke" | .addPasskey => "addPasskey"
+  | .addSecurityKey => "addSecurityKey" | .setPassword => "setPassword"
+  | .recoveryKey => "recovery" | .removeWay => "manage" | .isThisYou => "isThisYou"
+  | .changePin => "changePin" | .members => "admin" | .invite => "invite"
+  | .addBox => "addBox" | .removeBox => "removeBox" | .signIn => "signIn"
+
+def accounts : List Account :=
+  [.addDevice, .revoke, .addPasskey, .addSecurityKey, .setPassword, .recoveryKey, .removeWay,
+   .isThisYou, .changePin, .members, .invite, .addBox, .removeBox, .signIn]
+
+/-- Everything the app can do. -/
+inductive Action where
+  | serve (r : Req)
+  | account (a : Account)
+  deriving DecidableEq
+
+abbrev Program := Nat
+
+structure Conn where
+  program : Program
+  service : Service
+  /-- the sitting it was opened in -/
+  epoch : Nat
+
+structure State where
+  /-- the sitting's epoch while unlocked; none while locked -/
+  session : Option Nat
+  allowed : List (Program × Service)
+  conns : List Conn
+
+inductive Outcome where
+  | refused
+  | ask
+  | run (a : Action)
+
+/-- One request on one connection. `confirmed`: the person allowed this very request. -/
+def edge (s : State) (c : Conn) (w : String) (confirmed : Bool) : Outcome :=
+  match parse w with
+  | none => .refused
+  | some r =>
+    if s.session = some c.epoch ∧ c.service = r.service ∧ (c.program, r.service) ∈ s.allowed then
+      if r.risky && !confirmed then .ask else .run (.serve r)
+    else .refused
+
+/-- Locking (asked, idle, the window closed, the computer locking): `Gate::lock` and
+`Server::locked` (every connection cut). -/
+def lock (_s : State) : State := { session := none, allowed := [], conns := [] }
+
+/-- Everything a run tells: the request parsed, the sitting current, the service the
+connection's, the program allowed, and a risky request confirmed. -/
+theorem edge_spec (s : State) (c : Conn) (w : String) (k : Bool) (a : Action)
+    (h : edge s c w k = .run a) :
+    ∃ r, parse w = some r ∧ a = .serve r ∧ s.session = some c.epoch ∧ c.service = r.service ∧
+      (c.program, r.service) ∈ s.allowed ∧ (r.risky = false ∨ k = true) := by
+  unfold edge at h
+  split at h
+  · exact Outcome.noConfusion h
+  · rename_i r hp
+    split at h
+    · rename_i g
+      split at h
+      · exact Outcome.noConfusion h
+      · rename_i hk
+        cases h
+        refine ⟨r, hp, rfl, g.1, g.2.1, g.2.2, ?_⟩
+        cases hr : r.risky <;> cases k <;> simp_all
+    · exact Outcome.noConfusion h
+
+theorem parse_listed (w : String) (r : Req) (h : parse w = some r) : r ∈ listed :=
+  List.mem_of_find?_eq_some h
+
+theorem edge_runs_listed (s : State) (c : Conn) (w : String) (k : Bool) (a : Action)
+    (h : edge s c w k = .run a) : ∃ r, a = .serve r ∧ r ∈ listed ∧ r.service = c.service := by
+  obtain ⟨r, hp, ha, -, hc, -⟩ := edge_spec s c w k a h
+  exact ⟨r, ha, parse_listed w r hp, hc.symm⟩
+
+theorem edge_never_account (s : State) (c : Conn) (w : String) (k : Bool) (acc : Account) :
+    edge s c w k ≠ .run (.account acc) := by
+  intro h
+  obtain ⟨r, hr, -⟩ := edge_runs_listed s c w k _ h
+  exact Action.noConfusion hr
+
+theorem locked_serves_nothing (s : State) (c : Conn) (w : String) (k : Bool) (a : Action)
+    (hl : s.session = none) : edge s c w k ≠ .run a := by
+  intro h
+  obtain ⟨_, -, -, he, -⟩ := edge_spec s c w k a h
+  rw [hl] at he
+  cases he
+
+theorem stale_serves_nothing (s : State) (c : Conn) (w : String) (k : Bool) (a : Action)
+    (e : Nat) (hs : s.session = some e) (hc : c.epoch ≠ e) : edge s c w k ≠ .run a := by
+  intro h
+  obtain ⟨_, -, -, he, -⟩ := edge_spec s c w k a h
+  rw [hs] at he
+  exact hc (Option.some.inj he).symm
+
+theorem runs_only_allowed (s : State) (c : Conn) (w : String) (k : Bool) (r : Req)
+    (h : edge s c w k = .run (.serve r)) : (c.program, r.service) ∈ s.allowed := by
+  obtain ⟨r', -, ha, -, -, hal, -⟩ := edge_spec s c w k _ h
+  cases ha
+  exact hal
+
+theorem risky_asks (s : State) (c : Conn) (w : String) (r : Req) (hr : r.risky = true) :
+    edge s c w false ≠ .run (.serve r) := by
+  intro h
+  obtain ⟨r', -, ha, -, -, -, hk⟩ := edge_spec s c w false _ h
+  cases ha
+  cases hk with
+  | inl h' => rw [h'] at hr; exact Bool.noConfusion hr
+  | inr h' => exact Bool.noConfusion h'
+
+theorem lock_clears (s : State) :
+    (lock s).session = none ∧ (lock s).allowed = [] ∧ (lock s).conns = [] := ⟨rfl, rfl, rfl⟩
+
+theorem account_names_refused : ∀ a ∈ accounts, parse a.name = none := by
+  decide
+
+end Agent.Edge

@@ -64,6 +64,15 @@ people's homes, so private things open only in code installed on the device.
   for with Apple or Microsoft: "Open Anyway" in System Settings on Mac, "More
   info" then "Run anyway" on Windows.
 
+## Programs on this computer
+
+Settings, Developer settings lets programs in a terminal use the app's
+unlocked session, as ssh-agent lends SSH keys: `git clone
+commonty://<owner>/<repo>`, `commonty files …`, `commonty mail …`. Off by
+default, turned on with the PIN, every program asked about the first time
+and every risky step asked about each time, all of it ending when the app
+locks. The design is agent.md.
+
 ## Must hold
 
 - The window runs only the app's own code: a content policy allowing only
@@ -112,6 +121,8 @@ Built (`app/NOTES.md` has where it differs from this page):
 - Before revoking a device or way in, adding one, or changing the password,
   a phone checks the person with its own prompt (fingerprint, face or PIN),
   bound to a keystore key that works for one use after it.
+- Developer settings (agent.md): programs on this computer through the
+  app, the commands put on PATH, the questions, Stop.
 - Signing in (accounts.md, Signing in): sign-up with an invite, joining by
   code with the approval on a device already in, security keys, passkeys
   (Windows, Android), a password, the recovery key, revoking, and the

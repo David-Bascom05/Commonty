@@ -2,6 +2,7 @@ import Storage
 import Accounts
 import Mail
 import Git
+import Agent
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -286,3 +287,13 @@ import Git
 #print axioms Accounts.Removals.target_disputes_nothing_of_its_own
 #print axioms Accounts.Removals.disputed_decided_by_root
 #print axioms Accounts.Removals.dispute_removes_nothing
+#print axioms Agent.Edge.edge_spec
+#print axioms Agent.Edge.parse_listed
+#print axioms Agent.Edge.edge_runs_listed
+#print axioms Agent.Edge.edge_never_account
+#print axioms Agent.Edge.locked_serves_nothing
+#print axioms Agent.Edge.stale_serves_nothing
+#print axioms Agent.Edge.runs_only_allowed
+#print axioms Agent.Edge.risky_asks
+#print axioms Agent.Edge.lock_clears
+#print axioms Agent.Edge.account_names_refused
