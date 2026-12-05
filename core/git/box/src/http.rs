@@ -321,6 +321,8 @@ async fn raw(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query
     );
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    // as a Git LFS object: kept by no cache, so going private takes it down
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
 }
 
@@ -611,8 +613,9 @@ async fn lfs_object(
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
-    // an oid's bytes never change: caches in front may answer again
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    // never kept by a cache in front (Cloudflare): a repository gone
+    // private serves nothing more of it, from anywhere
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if let Ok(v) = HeaderValue::from_str(&obj.size.to_string()) {
         h.insert(header::CONTENT_LENGTH, v);
     }

@@ -168,6 +168,7 @@ fn a_public_repository_served_from_signed_tips_only() {
     assert_eq!(get(&format!("{url}/api/v1/repos/ann/demo/blob?path=../../etc/passwd")).0, 400);
     let raw = ureq::get(&format!("{url}/api/v1/repos/ann/demo/raw?path=README.md")).call().unwrap();
     assert_eq!(raw.headers()["content-security-policy"], "sandbox; default-src 'none'");
+    assert_eq!(raw.headers()["cache-control"], "no-store");
     assert!(raw.headers()["content-type"].to_str().unwrap().starts_with("text/plain"));
 
     let last = json(&format!("{url}/api/v1/repos/ann/demo/last?path="));

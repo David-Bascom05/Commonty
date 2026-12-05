@@ -428,6 +428,8 @@ fn git_lfs_end_to_end() {
     };
     let held: Vec<_> = (0..commonty_git_box::http::MOST_SENDING_CLIENT).map(|_| get_as("192.0.2.1")).collect();
     assert!(held.iter().all(|r| r.status() == 200));
+    // kept by no cache in front: going private takes it down everywhere
+    assert!(held.iter().all(|r| r.headers()["cache-control"] == "no-store"));
     assert_eq!(get_as("192.0.2.1").status(), 503);
     let other = get_as("192.0.2.2");
     assert_eq!(other.status(), 200);

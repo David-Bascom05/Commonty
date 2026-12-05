@@ -87,8 +87,9 @@ Decided 2026-12-05 (David approved the direction).
   one repository and 4 for one client (Cloudflare's CF-Connecting-IP, an
   IPv6 /48 counting as one), a request waiting up to 10 seconds for a slot
   and 503 past that; a client that reads nothing for 10 seconds, or falls
-  behind 1 MB/s after its first 10, is let go. Objects are sent as
-  immutable, so Cloudflare may answer repeats itself. A batch is
+  behind 1 MB/s after its first 10, is let go. Objects (and raw files) are
+  sent `Cache-Control: no-store`, so no cache in front keeps one after its
+  repository goes private. A batch is
   at most 256 KB and 1,000 objects. A box reads at most 16 GB of parts per
   owner per pass to check them, and 32 GB in all, owners taken in turn from
   a different one each pass, so no owner holds up another's; a check that runs out is
