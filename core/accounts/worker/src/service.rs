@@ -212,7 +212,7 @@ impl Reply {
         }
     }
 
-    fn error(status: u16, message: &str) -> Reply {
+    pub(crate) fn error(status: u16, message: &str) -> Reply {
         Reply {
             status,
             body: json!({ "error": message }).to_string(),
@@ -1184,6 +1184,7 @@ impl Service {
                 }
                 Reply::json(self.page(from, limit))
             }
+            "removed" if method == "GET" => self.removed_table(),
             "batch" if post => got(self.batch(body, now)),
             "hold" if post => got(self.hold(body, now)),
             "password/register" if post => {

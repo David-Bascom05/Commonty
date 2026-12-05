@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::Error;
 use commonty_storage_net::config::{load_or_make_key, BoxConfig};
+use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::service::{describe, direct, relay, Repairer};
 use commonty_storage_net::status;
@@ -92,7 +93,14 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
         Command::Status { json } => {
             let store = Arc::new(DirStore::reading(&cfg.data)?) as Arc<dyn PieceStore>;
-            let s = status::now_status(&cfg, store, &cfg.owner_keys()?);
+            // an owner an admin removed is no one's alert: its pieces wait to be erased
+            let removed = Removed::load(&cfg.data, cfg.removed_grace)?;
+            let owners: Vec<[u8; 32]> = cfg
+                .owner_keys()?
+                .into_iter()
+                .filter(|o| !removed.has(o))
+                .collect();
+            let s = status::now_status(&cfg, store, &owners);
             if json {
                 println!("{s}");
             } else {
@@ -121,6 +129,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                 .iter()
                 .map(|p| p.key())
                 .collect::<Result<_, _>>()?;
+            let mut repairer = Repairer::new(&cfg, &key, store.clone() as Arc<dyn PieceStore>)?;
+            repairer.binding = tpm_binding(&cfg);
             let server = {
                 let s = PieceServer::new(
                     store.clone(),
@@ -129,7 +139,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                     &peers,
                     &keys(&cfg.checkers)?,
                     cfg.staged_limit,
-                );
+                )
+                .with_removed(repairer.removed.clone());
                 let s = match cfg.worker_key()? {
                     Some(k) => s.with_arbiter(k),
                     None => s,
@@ -139,8 +150,6 @@ fn run(cli: Cli) -> Result<(), Error> {
                     None => s,
                 })
             };
-            let mut repairer = Repairer::new(&cfg, &key, store.clone() as Arc<dyn PieceStore>)?;
-            repairer.binding = tpm_binding(&cfg);
             let repairer = Arc::new(repairer);
             let first = repairer.clone();
             std::thread::spawn(move || first.bind());

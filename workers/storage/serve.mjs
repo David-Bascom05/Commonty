@@ -3,7 +3,9 @@
 // Cloudflare's. Mail is appended to MAILBOX, one message a line.
 //
 // From the environment: OWNER, BOXES, WORKER_SEED, WORKER_KEY, FROM, TO, PORT,
-// MAILBOX, CHECK_EVERY, BEHIND, and for tests only FAKE_CF: JSON, a box's
+// MAILBOX, CHECK_EVERY, BEHIND, USERS_URL and NAMES_KEY (the users service,
+// asked for removed members over HTTP where Cloudflare has a service
+// binding), REMOVED_EVERY, REMOVED_GRACE, and for tests only FAKE_CF: JSON, a box's
 // address as this machine sees it to {cf, address}, what Cloudflare would
 // say of it (Cloudflare's request.cf and CF-Connecting-IP); none is used
 // when it is unset.

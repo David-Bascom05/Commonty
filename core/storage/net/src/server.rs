@@ -51,6 +51,8 @@ pub struct PieceServer {
     me: Key,
     // the interim gate: the owners whose spaces this box serves
     owners: Vec<Key>,
+    // owners an admin removed (removed.rs): served nothing, whatever `owners` says
+    removed: Arc<crate::removed::Removed>,
     // per owner, who signs for it: its root, and the devices its account lists now
     signers: Mutex<HashMap<Key, Signers>>,
     roles: HashMap<Key, Role>,
@@ -127,7 +129,9 @@ fn top(name: &str) -> &str {
 }
 
 fn reserved(name: &str) -> bool {
-    matches!(top(name), "tmp" | "incoming" | "joinkeys") || name == "commonty-box"
+    matches!(top(name), "tmp" | "incoming" | "joinkeys")
+        || name == "commonty-box"
+        || name == crate::removed::FILE
 }
 
 fn io_answer(e: io::Error) -> Answer {
@@ -159,6 +163,7 @@ impl PieceServer {
             me: key.verifying_key().to_bytes(),
             key,
             owners: owners.to_vec(),
+            removed: Arc::new(crate::removed::Removed::none()),
             signers: Mutex::new(HashMap::new()),
             roles,
             nonces: Mutex::new(HashMap::new()),
@@ -177,6 +182,16 @@ impl PieceServer {
     pub fn with_arbiter(mut self, key: Key) -> PieceServer {
         self.arbiter = Some(key);
         self
+    }
+
+    pub fn with_removed(mut self, removed: Arc<crate::removed::Removed>) -> PieceServer {
+        self.removed = removed;
+        self
+    }
+
+    // an owner on the list and not removed: the one test of whom this box serves
+    pub fn serves(&self, owner: &Key) -> bool {
+        self.owners.contains(owner) && !self.removed.has(owner)
     }
 
     pub fn key(&self) -> Key {
@@ -210,7 +225,7 @@ impl PieceServer {
     // who signs for `owner` here, by the account kept in its space; kept in
     // memory only for owners this box serves, so the cache stays that small
     pub fn signers(&self, owner: &Key) -> Signers {
-        if !self.owners.contains(owner) {
+        if !self.serves(owner) {
             return Signers::root(*owner);
         }
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
@@ -234,7 +249,10 @@ impl PieceServer {
     fn role(&self, from: &Key, owner: Option<&Key>) -> Role {
         let owns = match owner {
             Some(o) => self.signers(o).accepts(from),
-            None => self.owners.iter().any(|o| self.signers(o).accepts(from)),
+            None => self
+                .owners
+                .iter()
+                .any(|o| self.serves(o) && self.signers(o).accepts(from)),
         };
         if owns {
             return Role::Owner;
@@ -251,7 +269,7 @@ impl PieceServer {
         let inner = space.map_or(req.name.as_str(), |(_, i)| i);
         // an owner this box does not serve is refused before anything is
         // looked up for it
-        if owner.is_some_and(|o| !self.owners.contains(&o)) {
+        if owner.is_some_and(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
         let join = join_parts(&req.name).is_some();
@@ -282,7 +300,7 @@ impl PieceServer {
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
         let outside = !matches!(req.op, Op::Free | Op::Binding) && !join;
-        if outside && owner.is_none_or(|o| !self.owners.contains(&o)) {
+        if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
         // the account changes only by put_account, and is never deleted; its
@@ -303,7 +321,7 @@ impl PieceServer {
             let answerer = self
                 .owners
                 .iter()
-                .any(|o| self.signers(o).accepts(&req.from));
+                .any(|o| self.serves(o) && self.signers(o).accepts(&req.from));
             return self.join(req, answerer);
         }
         if !allowed(role, req.op, inner, &req.name) {

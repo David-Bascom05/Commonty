@@ -224,6 +224,20 @@ they were; `other_owner_changes_nothing`: so nothing owner B's root or devices s
 records. A box takes a write in an owner's space only from that owner's signers, and only they
 change who its signers are. No assumptions beyond signatures.
 
+## A removed member (`Storage/Removal.lean`; storage.md, What is proved 14)
+
+A box takes as removed the owners a read of the users log names (the log checked whole on the
+box, so a name there is an admin's signed removal), noting the time it first saw each.
+`Storage.Removal.removed_kept`: a removal, once seen, stays, with that time, whatever comes
+after (a log that later leaves it out included). `removed_refuses`: no write changes a removed
+owner's space. `erase_needs_grace`: an erasure changes only the space of an owner removed at
+`s`, and only at `t ≥ s + grace` on the box's clock. `member_untouched`: an owner no read
+names, with no write signed by its signers, is never removed and keeps its space exactly as it
+was through any run of reads, erasures of other owners and writes. So "only the owner decides
+that a copy goes" has one exception, an admin's removal, and it reaches the removed owner alone.
+Assumption: the log check (signatures, and an admin signed the removal), as in the accounts
+proofs.
+
 ## Receipts name the owner (`Storage/Receipts.lean`)
 
 `Storage.Receipts.receipt_counts_only_for_its_owner`: when the arbiter signed receipts only for

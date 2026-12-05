@@ -14,6 +14,6 @@ description = "a made-up recovery key in a unit test"
 regexes = ['''CRK1-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC''']
 
 [[allowlists]]
-description = "the storage and mail Workers' public keys in fleet.json, and the mail Worker's in mail.md"
+description = "the storage and mail Workers' public keys and the users Worker's names key in fleet.json, and the mail Worker's in mail.md"
 regexTarget = "line"
-regexes = ['''^\s*"(storage|mail)WorkerKey": "[0-9a-f]{64}",?$''', '''^\s*(WORKER|NAMES|USERS)_KEY = "[0-9a-f]{64}"\s*$''']
+regexes = ['''^\s*"((storage|mail)WorkerKey|usersNamesKey)": "[0-9a-f]{64}",?$''', '''^\s*(WORKER|NAMES|USERS)_KEY = "[0-9a-f]{64}"\s*$''']

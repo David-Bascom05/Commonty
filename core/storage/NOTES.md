@@ -180,6 +180,33 @@
   and its neighbours see whose space empties; a record the member's device
   never took before its signer left is dropped, not kept.
 
+- **Removing a member** (2026-12-05, `net/src/removed.rs`; design:
+  storage.md, Removing a member). Boxes and the storage Worker learn it in
+  two ways, on purpose. A box erases, so it trusts nobody's word: each
+  repair round it fetches the users log from where it stopped and checks it
+  whole (`check_log`, the fleet's key and admin keys from fleet.json, as the
+  app does), then notes the roots of removed accounts it serves in
+  `removed.json` at the piece store's root (never served), with the time it
+  first saw each; the file only grows. The piece server refuses those owners
+  everywhere (`PieceServer::serves`), repair and the account push skip them,
+  and after `removed_grace` (30 days; the box's `removedGrace`) the round
+  erases `o/<owner>/` and that owner's staged pieces. The Worker only
+  refuses and forgets rows boxes would give it again, so it takes the users
+  Worker's signed table (`GET /v1/removed`, NAMES_KEY, through the `USERS`
+  service binding, at most every 5 minutes) rather than replay the log in
+  JavaScript: a lying users Worker can get a member refused there, never
+  erased. "Dropped" means erased: the files are removed from the data
+  dataset, nothing kept aside, because an admin removed the member and the
+  log never takes it back. There is no restore. Costs: a box with no users
+  settings (before its release) learns nothing; the grace counts from each
+  box's own first sight, so boxes erase up to a repair round apart; "this
+  box is mine" slots are anonymous and not refused (storage.md, Not yet).
+  Tests: `removed.rs` units, `net.rs`
+  `a_removed_owner_is_served_nothing_then_erased_and_the_other_owner_is_not`,
+  the Worker tests, the users Worker's
+  `the_removed_table_names_removed_roots_only_and_is_signed_with_the_names_key`,
+  and the last part of `storage-boxes`.
+
 ## Measured targets that are not met, or only just
 
 - Encrypting and splitting: 1.2-1.4 GB/s on the laptop, above the 1 GB/s

@@ -10,6 +10,7 @@
 pub mod local;
 pub mod mailside;
 pub mod password;
+pub mod removed;
 pub mod service;
 pub mod sshsig;
 pub mod wire;

@@ -56,6 +56,9 @@ pub struct Deploy {
 struct Fleet {
     #[serde(default)]
     storage_worker_key: Option<String>,
+    // the users Worker's names key: the table of removed members is signed with it
+    #[serde(default)]
+    users_names_key: Option<String>,
 }
 
 pub fn run(command: &Storage) -> Result<()> {
@@ -127,6 +130,19 @@ fn metadata(
             json!({ "new_tag": "v1", "new_sqlite_classes": ["Mailbox", "Storage"] });
     }
     metadata
+}
+
+/// The users Worker, for the members an admin removed (docs/design/storage.md,
+/// Removing a member): reached by a service binding, its table checked
+/// against its names key (fleet.json's usersNamesKey)
+pub const USERS_SERVICE: &str = "commonty-users";
+
+fn with_users(metadata: &mut Value, names_key: Option<&str>) {
+    let (Some(key), Some(bindings)) = (names_key, metadata["bindings"].as_array_mut()) else {
+        return;
+    };
+    bindings.push(json!({ "type": "plain_text", "name": "NAMES_KEY", "text": key }));
+    bindings.push(json!({ "type": "service", "name": "USERS", "service": USERS_SERVICE }));
 }
 
 /// The storage-owner secret: the owners the boxes serve, one per line
@@ -271,7 +287,7 @@ fn deploy(args: &Deploy) -> Result<()> {
         }
     };
     check_key(&worker_key, "storageWorkerKey")?;
-    let metadata = metadata(
+    let mut metadata = metadata(
         &args.owner,
         &boxes,
         &worker_key,
@@ -280,6 +296,10 @@ fn deploy(args: &Deploy) -> Result<()> {
         &args.from,
         made,
     );
+    if let Some(k) = &fleet.users_names_key {
+        check_key(k, "usersNamesKey")?;
+    }
+    with_users(&mut metadata, fleet.users_names_key.as_deref());
 
     // the seed and the address are in it: handed to curl by a file only this user reads
     let work = Scratch::new()?;
@@ -361,6 +381,26 @@ mod tests {
 
     fn boxes() -> BTreeMap<String, String> {
         BTreeMap::from([("home1".to_string(), "tpm-key".to_string())])
+    }
+
+    #[test]
+    fn the_users_worker_is_bound_with_its_names_key_when_fleet_json_has_it() {
+        let made = || metadata(&["a".repeat(64)], &boxes(), &"b".repeat(64), None, "me@x.org", "s@x.org", true);
+        let mut m = made();
+        with_users(&mut m, None);
+        assert_eq!(m, made());
+        with_users(&mut m, Some(&"c".repeat(64)));
+        let named = |n: &str| {
+            m["bindings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|b| b["name"] == n)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(named("NAMES_KEY"), json!({ "type": "plain_text", "name": "NAMES_KEY", "text": "c".repeat(64) }));
+        assert_eq!(named("USERS"), json!({ "type": "service", "name": "USERS", "service": "commonty-users" }));
     }
 
     #[test]

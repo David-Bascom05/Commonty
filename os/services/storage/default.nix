@@ -53,6 +53,10 @@ let
     repair_every = cfg.repairEvery;
     repair_rate = cfg.repairRate;
     time_scale = cfg.timeScale;
+    users = cfg.usersUrl;
+    users_owner = cfg.usersOwner;
+    admin_keys = cfg.adminKeys;
+    removed_grace = cfg.removedGrace;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   bind = pkgs.writeShellApplication {
@@ -163,6 +167,33 @@ in
     pcrBank = lib.mkOption {
       type = lib.types.str;
       default = lib.attrByPath [ "commonty" "unlock" "pcrBank" ] "sha256" config;
+    };
+    # members an admin removed (docs/design/storage.md, Removing a member)
+    usersUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default =
+        if (fleet.usersOwner or null) == null then
+          null
+        else if (fleet.usersUrl or null) != null then
+          fleet.usersUrl
+        else
+          "https://users.commonty.org";
+      description = "The users service, whose names log the box reads and checks whole for members an admin removed: it serves them nothing from then on, and erases their pieces after removedGrace.";
+    };
+    usersOwner = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = fleet.usersOwner or null;
+      description = "The fleet's key at the users service, which the log is checked against.";
+    };
+    adminKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = fleet.adminKeys or [ ];
+      description = "The admin keys that sign the log's first invite.";
+    };
+    removedGrace = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 30 * 24 * 60 * 60;
+      description = "Seconds a removed member's pieces stay, refused, before the box erases them.";
     };
     # tests only: silence counts this many times faster
     timeScale = lib.mkOption {

@@ -9,6 +9,7 @@ use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, Keep, S
 use commonty_storage_net::config::{owner_signer, place_for, place_id};
 use commonty_storage_net::noise;
 use commonty_storage_net::remote::{RemoteStore, Route};
+use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::service::direct;
 use commonty_storage_net::wire::{now, Answer, Op, Request, Status};
@@ -42,6 +43,8 @@ struct Served {
     disk: Arc<DirStore>,
     store: Arc<Scoped>,
     server: Arc<PieceServer>,
+    // the owners an admin removed, as this box has seen them (no grace here)
+    removed: Arc<Removed>,
     addr: SocketAddr,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     done: Option<tokio::task::JoinHandle<()>>,
@@ -86,6 +89,7 @@ impl World {
         for (i, k) in box_keys.into_iter().enumerate() {
             let disk = Arc::new(DirStore::create(&w.dir.path().join(format!("box{i}"))).unwrap());
             let peers: Vec<[u8; 32]> = pubs.iter().copied().filter(|p| *p != pubs[i]).collect();
+            let removed = Arc::new(Removed::load(disk.root(), 0).unwrap());
             let server = Arc::new(
                 PieceServer::new(
                     disk.clone(),
@@ -95,7 +99,8 @@ impl World {
                     &[key(99).verifying_key().to_bytes()],
                     1 << 30,
                 )
-                .with_arbiter(w.arbiter.key()),
+                .with_arbiter(w.arbiter.key())
+                .with_removed(removed.clone()),
             );
             w.boxes.push(Served {
                 key: k,
@@ -104,6 +109,7 @@ impl World {
                 store: Arc::new(Scoped::new(disk.clone(), &w.keys.owner())),
                 disk,
                 server,
+                removed,
                 addr: "127.0.0.1:0".parse().unwrap(),
                 stop: None,
                 done: None,
@@ -1531,4 +1537,77 @@ fn the_recovery_key_takes_back_a_box_that_took_a_revoked_devices_branch() {
     // the rescued device's link reaches the laptop too
     laptop.sync().unwrap();
     assert!(laptop.account_pending().is_empty());
+}
+// A member an admin removed (docs/design/storage.md, Removing a member): once
+// a box has seen it, its devices and root are refused everything in its space
+// and outside it, other boxes cannot send it pieces there, and the other
+// owner is served as before; after the grace its space is erased and the
+// other owner's is untouched.
+#[test]
+fn a_removed_owner_is_served_nothing_then_erased_and_the_other_owner_is_not() {
+    let other = Keys::generate().unwrap();
+    let w = World::serving(3, &[other.owner()]);
+    let mut a = w.device("a");
+    let fa = data(300_000, 31);
+    a.put("mine", &fa).unwrap();
+    a.sync().unwrap();
+    let mut b = Client::create(&w.dir.path().join("b"), "b", other.clone()).unwrap();
+    for (i, bx) in w.boxes.iter().enumerate() {
+        let space = Scoped::new(Arc::new(w.remote_as(i, b.access().signer)), &other.owner());
+        b.attach(
+            place_id(&bx.key.verifying_key().to_bytes()),
+            &bx.region,
+            &bx.home,
+            &format!("box{i}"),
+            Arc::new(space),
+        );
+    }
+    let fb = data(250_000, 32);
+    b.put("theirs", &fb).unwrap();
+    b.sync().unwrap();
+    assert_eq!(b.get("theirs").unwrap(), fb);
+    let theirs = |i: usize| w.boxes[i].disk.root().join(owner_prefix(&other.owner()));
+    let held: Vec<bool> = (0..3).map(|i| theirs(i).join("pieces").exists()).collect();
+    assert!(held.iter().filter(|h| **h).count() >= 2, "{held:?}");
+    let a_before: Vec<Vec<String>> = (0..3).map(|i| w.boxes[i].store.list("").unwrap()).collect();
+
+    let owners = [w.keys.owner(), other.owner()];
+    for bx in &w.boxes {
+        assert_eq!(bx.removed.note(&[other.owner()], &owners, now()).unwrap(), vec![other.owner()]);
+        assert!(!bx.server.serves(&other.owner()) && bx.server.serves(&w.keys.owner()));
+    }
+    // its device: no read, no write, not even how full a box is
+    let st = b.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, 0);
+    for i in 0..3 {
+        let its = Scoped::new(Arc::new(w.remote_as(i, b.device_key())), &other.owner());
+        assert!(its.get(&pname).is_err());
+        assert!(its.list("stripes/").is_err());
+        assert!(its.put("pieces/zz/new", b"more").is_err());
+        assert!(its.get(commonty_storage::account::ACCOUNT).is_err());
+        assert!(w.remote_as(i, b.device_key()).free().is_err());
+        // nor its root
+        let root = Scoped::new(Arc::new(w.remote_as(i, Arc::new(other.signer().clone()))), &other.owner());
+        assert!(root.get(&pname).is_err());
+    }
+    // another box cannot send it pieces in its space either
+    let peer = Scoped::new(Arc::new(w.remote_as(0, Arc::new(w.boxes[1].key.clone()))), &other.owner());
+    assert!(peer.get(&pname).is_err());
+    // the other owner reads and writes as before
+    assert_eq!(a.get("mine").unwrap(), fa);
+    a.put("later", &data(100_000, 33)).unwrap();
+    a.sync().unwrap();
+
+    // the grace (none here) over: its space goes, every byte of it, and only it
+    let mut freed = 0;
+    for bx in &w.boxes {
+        freed += bx.removed.erase(bx.disk.root(), &other.owner(), now()).unwrap();
+    }
+    assert!(freed >= 250_000, "{freed}");
+    for i in 0..3 {
+        assert!(!theirs(i).exists());
+        let now_a = w.boxes[i].store.list("").unwrap();
+        assert!(a_before[i].iter().all(|n| now_a.contains(n)), "box{i} lost a blob of the other owner");
+    }
+    assert_eq!(a.get("mine").unwrap(), fa);
 }

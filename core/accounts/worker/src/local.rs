@@ -68,18 +68,23 @@ fn one(stream: TcpStream, service: &Mutex<Service>) -> std::io::Result<()> {
 
 // serve on 127.0.0.1 (a free port); the address and the service, to look into
 pub fn serve(service: Service) -> std::io::Result<(SocketAddr, Arc<Mutex<Service>>)> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let addr = listener.local_addr()?;
     let service = Arc::new(Mutex::new(service));
-    let s = service.clone();
+    let addr = serve_at("127.0.0.1:0", service.clone())?;
+    Ok((addr, service))
+}
+
+// the same on a given address (tests across machines: tests/storage)
+pub fn serve_at(listen: &str, service: Arc<Mutex<Service>>) -> std::io::Result<SocketAddr> {
+    let listener = TcpListener::bind(listen)?;
+    let addr = listener.local_addr()?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            if let Err(e) = one(stream, &s) {
+            if let Err(e) = one(stream, &service) {
                 eprintln!("users (local): {e}");
             }
         }
     });
-    Ok((addr, service))
+    Ok(addr)
 }
 
 // What is due for the mail Worker at `now`, sent to it at `mail` (its base

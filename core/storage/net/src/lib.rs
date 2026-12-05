@@ -8,6 +8,7 @@ pub mod arbiter;
 pub mod config;
 pub mod mine;
 pub mod noise;
+pub mod removed;
 pub mod remote;
 pub mod server;
 pub mod service;

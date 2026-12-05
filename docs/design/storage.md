@@ -261,6 +261,43 @@ What a holder of the old key can still do, and cannot:
   the removed box, and the boxes the pieces go to, see that one owner's
   pieces leave it (accounts.md, What is proved).
 
+## Removing a member
+
+- When an admin removes a member (accounts.md, Who joins), storage stops
+  serving them too. Each box reads the users Worker's names log and checks
+  it whole, as the app does, and takes the storage key the removed account
+  registered at sign-up (no two accounts share one). No flag, no Worker's
+  word and no other box tells it.
+- From the moment a box sees the removal it serves that member nothing: no
+  write, no read of a piece or a record, not even how full it is, from any of
+  their devices or their recovery key. Other boxes cannot send it pieces of
+  theirs, and repair leaves their pieces alone.
+- The storage Worker learns it from a table of removed members' storage keys
+  the users Worker signs with its names key, as the mail Worker takes its
+  names table. It refuses their devices on the relay, their status and their
+  leases, and after the grace forgets their account, leases and keep
+  records. It erases no piece: a lying users Worker can get a member refused
+  at the storage Worker, never their files erased.
+- After the grace, 30 days from when each box first saw the removal, on its
+  own clock, each box erases that member's whole space: pieces, records,
+  receipts and their account, and pieces waiting for a record. The room is
+  free at once. This is the one deletion the owner does not decide, and it is
+  erasure, not hiding: an admin removed the member, the log never takes a
+  removal back, and there is no restore. The grace is not a way back; it is
+  time for the fleet's owner to notice a removal they did not expect (each
+  box's log says when it saw one) before anything goes, as long as a closed
+  account's files are kept.
+- Only encrypted bytes go: no box could read them, and what the member's own
+  devices hold stays with them.
+- Removing a box drains a member's pieces to keep them; removing a member
+  erases them, so the drain does not apply. The boxes the member owned keep
+  serving every other member: a box has no owner, and nobody else was told
+  whose it was.
+- "This box is mine" records cannot be told apart at the storage Worker
+  (accounts.md, Privacy), so the removed member's are not refused: they go
+  as any slot left unwritten does, and give the member nothing, since no box
+  takes a piece of theirs (Not yet).
+
 ## Repair
 
 - Each piece's stripe record carries a list of where its siblings are. What
@@ -360,6 +397,12 @@ Only the owner reads, and nothing is faked:
     every generation made after the hand-over is sealed only to the new
     recovery half and the devices.
 
+Removing a member:
+
+14. A box erases a member's pieces only once the checked names log says an
+    admin removed them, and only after the grace; a removal once seen stays;
+    nothing of any other member changes.
+
 Not proofs, and as important:
 
 - Deterministic simulation: thousands of boxes, failures, slow links and
@@ -405,11 +448,16 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - Several owners per box, from a list in its secrets.
 - Removing a box from an account: the member's pieces drained off it, losing
   nothing (`Client::drain`, `mine::settle`).
+- Removing a member: boxes read and check the names log, refuse the member at
+  once and erase their pieces after 30 days (`net/src/removed.rs`); the
+  storage Worker refuses them from the users Worker's signed table
+  (`GET /v1/removed`) and forgets their rows after the grace. Proved in the
+  model (14).
 - The history warning in the device's status; box alerts as JSON
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
-- The proofs of 1-12 in the model, and of the core's code; crash tests at
+- The proofs of 1-12 and 14 in the model, and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
   every check.
 
@@ -418,6 +466,14 @@ Not yet:
 - Running on real boxes; the storage Worker is not deployed.
 - Upload tokens in place of each box's owner list (accounts.md).
 - Expiry of a lost device: it is retired by hand.
+- A removed member's "this box is mine" slots are not refused: slots are
+  anonymous, so the Worker cannot tell theirs, and they go only once left
+  unwritten (a week, or a month once proven). A removed member's device that
+  keeps writing them keeps them, as anyone may hold rationed slots, until
+  upload tokens or a proof of membership (accounts.md, Not yet).
+- Boxes learn of removals from the OS release that gives them the users
+  service (fleet.json's `usersOwner` and `adminKeys`); boxes before it serve a
+  removed member until then.
 - Holder lists are not signed per box: a lying box can cost availability,
   not data, until the owner's next keep record.
 - Device keys in secure hardware for the storage command: the app's are

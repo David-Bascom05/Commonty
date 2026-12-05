@@ -43,6 +43,16 @@ let
   };
   cloudIp = home: "10.${toString home}.0.100";
   worker = home: "http://${cloudIp home}:8787";
+  # the users Worker's logic with a made-up fleet (core/accounts/client/src/bin/
+  # commonty-users-local.rs): its test admin key, names key and fleet key
+  accounts = self.packages.${pkgs.stdenv.hostPlatform.system}.accounts;
+  users = home: "http://${cloudIp home}:8788";
+  usersAdmin = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBl/ayPhbIUyxqvIOPrNXqeJvgx2spIDNAOb+os9No1h";
+  namesSeed = lib.concatStrings (lib.replicate 32 "07");
+  namesKey = "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+  usersOwner = lib.concatStrings (lib.replicate 32 "05");
+  # the two members: the fleet's owner (an admin) and the other owner
+  members = "ann=${fixture.owner_seed} bob=${fixture.account.other_root_seed}";
   # what each box says of where it is, everywhere it could: the same made-up
   # place for all, so pieces spread only by what the Worker signs
   region = _: "claimed";
@@ -176,6 +186,11 @@ let
         repairEvery = 5;
         # a quarter hour of silence is 15 seconds here
         timeScale = 60;
+        # members an admin removed: read from the users log, erased after a minute here
+        usersUrl = users b.home;
+        inherit usersOwner;
+        adminKeys = [ usersAdmin ];
+        removedGrace = 60;
         peers = lib.mapAttrsToList (n: p: {
           inherit (p) key;
           name = n;
@@ -228,7 +243,15 @@ in
           prefixLength = 24;
         }
       ];
-      networking.firewall.allowedTCPPorts = [ 8787 ];
+      networking.firewall.allowedTCPPorts = [
+        8787
+        8788
+      ];
+      environment.systemPackages = [ accounts ];
+      systemd.services.users-local = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${accounts}/bin/commonty-users-local serve 0.0.0.0:8788 ${namesSeed} ${members}";
+      };
       # started by the test with the boxes' TPM keys in /run/storage-worker.env
       systemd.services.storage-worker = {
         serviceConfig.EnvironmentFile = "/run/storage-worker.env";
@@ -241,6 +264,11 @@ in
           MAILBOX = "/tmp/mailbox";
           CHECK_EVERY = "100000";
           PORT = "8787";
+          # the removed members' table, from the users service beside it
+          USERS_URL = "http://127.0.0.1:8788";
+          NAMES_KEY = namesKey;
+          REMOVED_EVERY = "2";
+          REMOVED_GRACE = "60";
           FAKE_CF = builtins.toJSON (
             lib.mapAttrs' (_: b: lib.nameValuePair b.ip seenAs.${toString b.home}) boxes
           );
@@ -258,7 +286,8 @@ in
     };
   };
   passthru.scriptEnv = {
-    inherit (fixture) recovery owner;
+    inherit (fixture) recovery owner owner_seed;
+    inherit (fixture.account) other_owner other_recovery other_root_seed;
     boxes = lib.mapAttrs (n: b: {
       inherit (b) key home ip;
       region = region b.home;

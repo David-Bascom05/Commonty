@@ -6,7 +6,8 @@
 # Then "this box is mine": each member sees only their own boxes, renames one,
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
-# read from the others, and it comes back whole.
+# read from the others, and it comes back whole. Last, an admin removes the
+# second member: refused at once, erased after the grace.
 import json
 import time
 from typing import Any, cast
@@ -89,10 +90,11 @@ for name, m in named.items():
     m.succeed("zfs get -H -o value encryption,mounted data/enc/data | grep -c 'aes-256-gcm\\|yes' | grep -q 2")
     tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
 owner = str(nix["owner"])
-# a second owner, served by the same boxes (their allow-list names both)
-laptop.succeed("COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --name other")
+# a second owner, served by the same boxes (their allow-list names both): a
+# member of the users log beside the first, who is its admin
+laptop.succeed(f"COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --recover {nix['other_recovery']} --name other")
 other = laptop.succeed("commonty-storage fleet owner --dir /tmp/other").strip()
-assert len(other) == 64 and other != owner, other
+assert other == nix["other_owner"] and other != owner, other
 
 # the admin gives the Worker the boxes' TPM keys (fleet/boxes/<name>.key), and the
 # owners the boxes serve
@@ -419,3 +421,82 @@ with subtest("a box's storage killed again and again: left down, files read, and
     # the same pieces, one copy each, whichever box a rebuilt one stayed on
     until("every piece held again", lambda: held_names() >= settled)
     fresh_read()
+
+with subtest("an admin removes a member: refused at once, erased after the grace, the other member as before"):
+    theirs = "COMMONTY_STORAGE_DIR=/tmp/other"
+    a1.wait_for_open_port(7480)
+    device("/tmp/reader13")
+
+    # the second member's devices with nothing cached, set up while it is a member
+    def their_device(d):
+        env = f"COMMONTY_STORAGE_DIR={d}"
+        laptop.succeed(f"{env} commonty-storage init --recover {nix['other_recovery']}")
+        laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
+        for name, b in boxes.items():
+            laptop.succeed(
+                f"{env} commonty-storage boxes add {spec(name)} "
+                f"--region {b['region']} --home {b['homeName']} --name {name}"
+            )
+        return env
+
+    before, after = their_device("/tmp/theirs1"), their_device("/tmp/theirs2")
+    laptop.succeed(f"{before} commonty-storage sync", f"{before} commonty-storage get theirs /tmp/still")
+    laptop.succeed("cmp /tmp/theirs /tmp/still")
+    laptop.succeed(f"{theirs} commonty-storage sync")
+    laptop.succeed("head -c 1000000 /dev/urandom > /tmp/after", "commonty-storage put /tmp/after after")
+    laptop.succeed("commonty-storage sync")
+    files.append("after")
+    held_theirs = {n: space(n, other) for n in named}
+    assert sum(1 for n in named if held_theirs[n].strip()) >= 3, held_theirs
+
+    theirs_bytes = {
+        n: int(m.succeed(f"find /data/storage/o/{other} -type f -printf '%s\\n' | awk '{{s+=$1}} END {{print s+0}}'").strip())
+        for n, m in named.items()
+    }
+    # the first member, the fleet's admin, removes the second in the users log
+    cloud.succeed(
+        f"commonty-users-local remove http://127.0.0.1:8788 ann={nix['owner_seed']} bob={nix['other_root_seed']}"
+    )
+
+    def seen_by_all():
+        return all(
+            m.execute("journalctl -u commonty-storage -o cat | grep -q 'removed by an admin'")[0] == 0
+            for m in named.values()
+        )
+
+    until("every box sees the removal", seen_by_all, timeout=60)
+    # its device with nothing cached reads nothing; one that writes stores nothing
+    laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
+    laptop.succeed("head -c 500000 /dev/urandom > /tmp/more")
+    laptop.execute(f"{theirs} commonty-storage put /tmp/more more; {theirs} commonty-storage sync")
+    # nor will the Worker relay for it, or tell it anything; the first member it still answers
+    until(
+        "the Worker refuses the removed member",
+        lambda: laptop.execute(f"{theirs} commonty-storage fleet status --worker {relay}")[0] != 0,
+        timeout=30,
+    )
+    fleet("status")
+    # nothing is erased before the grace: its pieces wait, refused
+    for n in named:
+        assert space(n, other) == held_theirs[n], n
+    # the first member reads as before
+    fresh_read()
+
+    def erased():
+        return all(m.execute(f"test -e /data/storage/o/{other}")[0] != 0 for m in named.values())
+
+    until("the removed member's pieces erased after the grace", erased, timeout=240)
+    for m in named.values():
+        # the box keeps that it saw the removal, and does not serve it again
+        m.succeed(f"grep -q {other} /data/storage/removed.json")
+
+    # the room comes back: every byte the member's space took on each box
+    for n, m in named.items():
+        said = m.succeed("journalctl -u commonty-storage -o cat | grep \"a removed owner's space erased\"")
+        freed = int(said.strip().splitlines()[-1].split(", ")[-1].split()[0])
+        assert freed >= theirs_bytes[n], (n, freed, theirs_bytes[n])
+    laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
+    # the first member's files all read, from a device with nothing cached
+    fresh_read()
+    status = fleet("status")
+    assert list(status["owners"]) == [owner], status

@@ -44,8 +44,12 @@
   (`signin::drop_ways`, so the keys stay taken), its mail key and its
   password file; the names table keeps its names with no device and no mail
   key, so mail to it stops; password logins and mail routing find members
-  only (`member_named`). Its boxes and stored pieces are untouched: storage
-  does not consult the names log.
+  only (`member_named`). Storage stops serving it too (2026-12-05,
+  storage.md, Removing a member): boxes replay the log themselves and take
+  the removed accounts' roots, their storage owner keys
+  (`removed::removed_roots`); the storage Worker
+  takes `GET /v1/removed`, those roots signed with the names key under
+  `commonty users removed v1\n` (503 without NAMES_SEED).
 - A cancelled invite's address (`m:`) and its unsent invite email go with
   it. `POST /v1/invites` (signed by one of an admin's ways, `at` within 5
   minutes) lists the open invites: the key, the address, the log time sent.

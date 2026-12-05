@@ -25,7 +25,17 @@
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
 // MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS (new slots
 // a day from one IPv4 address or IPv6 /56), MINE_NEW and MINE_IDLE
-// (seconds a slot written once, and one written since, is kept unwritten).
+// (seconds a slot written once, and one written since, is kept unwritten),
+// USERS (the users Worker, a service binding; USERS_URL on an ordinary
+// machine), NAMES_KEY (hex: the users Worker's names key), REMOVED_EVERY and
+// REMOVED_GRACE (seconds, for tests).
+//
+// Members an admin removed (docs/design/storage.md, Removing a member): the
+// users Worker's table of their storage keys, signed with its names key as
+// the mail Worker's names table is. Their devices are refused from then on;
+// after the grace what is kept here for them (account, leases, keep
+// revisions) goes. The table only grows. This service erases no piece: the
+// boxes do, on the whole names log checked themselves, never on this word.
 //
 // "This box is mine" (docs/design/accounts.md, Privacy): members' records of
 // their own boxes, each sealed to its owner's devices and one length, kept in
@@ -59,6 +69,10 @@ const MINE_PER_ADDRESS = 16;
 // devices write each slot of theirs again daily (storage/store/src/mine.rs, REFRESH)
 const MINE_NEW = 7 * 24 * 60 * 60;
 const MINE_IDLE = 30 * 24 * 60 * 60;
+export const REMOVED_CONTEXT = 'commonty users removed v1\n';
+const REMOVED_EVERY = 5 * 60;
+// as long as the boxes keep a removed member's pieces (storage/net/src/removed.rs, GRACE)
+const REMOVED_GRACE = 30 * 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -547,6 +561,27 @@ async function fleetSigners(env, key) {
   return fresh.keys;
 }
 
+// the users Worker's table of removed members' storage keys, checked
+// against its names key: their hex keys, or an error
+export async function usersRemoved(env) {
+  const at = 'https://users/v1/removed';
+  const answer = env.USERS ? await env.USERS.fetch(new Request(at))
+    : await fetch(`${String(env.USERS_URL).replace(/\/+$/, '')}/v1/removed`);
+  if (answer.status !== 200) throw new Error(`the users service answered ${answer.status}`);
+  const { table, signature } = await answer.json();
+  if (typeof table !== 'string' || typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) {
+    throw new Error('not a signed table');
+  }
+  if (!(await verify(unhex(env.NAMES_KEY), encoder.encode(REMOVED_CONTEXT + table), unhex(signature)))) {
+    throw new Error('not signed by the names key');
+  }
+  const t = JSON.parse(table);
+  if (!Array.isArray(t.removed) || !t.removed.every((r) => typeof r === 'string' && HEX64.test(r))) {
+    throw new Error('not a table of keys');
+  }
+  return t.removed;
+}
+
 async function mail(env, subject, lines) {
   await env.MAIL.send({ from: env.FROM, to: env.TO, subject: `Commonty: ${subject}`, text: `${lines.join('\n')}\n` });
 }
@@ -659,6 +694,7 @@ export class Storage {
     if ((await this.storage.getAlarm()) === null) {
       await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);
     }
+    await this.learnRemoved();
     const url = new URL(request.url);
     if (url.pathname === '/internal/bound') return json(await this.boxes());
     if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
@@ -744,15 +780,67 @@ export class Storage {
   }
 
   // the owners whose boxes this service relays for: OWNER, whose files it
-  // checks and who may ask for status, and any in OWNERS (space-separated)
+  // checks and who may ask for status, and any in OWNERS (space-separated);
+  // never one an admin removed
   owners() {
-    return [...new Set([this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].filter((o) => HEX64.test(o)))];
+    return [...new Set([this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].filter((o) => HEX64.test(o) && !this.gone?.has(o)))];
+  }
+
+  // The removed members' keys, kept in `removed` ({at, roots: {key: {at,
+  // dropped}}}) and asked of the users Worker again at most every
+  // REMOVED_EVERY seconds; a table that does not come or does not check out
+  // changes nothing. Keys of owners this service never served are kept too:
+  // OWNERS may name them later.
+  async learnRemoved() {
+    if (!this.gone) {
+      const row = (await this.storage.get('removed')) ?? { at: 0, roots: {} };
+      this.gone = new Set(Object.keys(row.roots));
+      this.removedAt = row.at;
+    }
+    const usable = HEX64.test(this.env.NAMES_KEY ?? '') && (this.env.USERS || this.env.USERS_URL);
+    if (!usable || now() - this.removedAt < Number(this.env.REMOVED_EVERY ?? REMOVED_EVERY)) return;
+    this.removedAt = now();
+    let roots;
+    try {
+      roots = await usersRemoved(this.env);
+    } catch (error) {
+      console.error(`removed members: ${error.message}`);
+      return;
+    }
+    const row = (await this.storage.get('removed')) ?? { at: 0, roots: {} };
+    row.at = this.removedAt;
+    for (const r of roots) row.roots[r] ??= { at: now(), dropped: false };
+    await this.storage.put('removed', row);
+    this.gone = new Set(Object.keys(row.roots));
+  }
+
+  // what is kept here for a removed member, once its grace has passed: its
+  // account and its devices' replay rows, its leases and keep revisions
+  async dropRemoved() {
+    const row = await this.storage.get('removed');
+    if (!row) return;
+    const grace = Number(this.env.REMOVED_GRACE ?? REMOVED_GRACE);
+    let changed = false;
+    for (const [o, r] of Object.entries(row.roots)) {
+      if (r.dropped || now() - r.at < grace) continue;
+      const accountRow = o === this.env.OWNER ? 'account' : `account:${o}`;
+      const stored = await this.storage.get(accountRow);
+      for (const d of [...(stored?.devices ?? []), stored?.root ?? o]) await this.storage.delete(`hw:${d}`);
+      await this.storage.delete(accountRow);
+      for (const prefix of [`lease:${o}:`, `keeprev:${o}:`]) {
+        for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
+      }
+      r.dropped = true;
+      changed = true;
+    }
+    if (changed) await this.storage.put('removed', row);
   }
 
   // who signs for an owner (OWNER by default): its root, and the devices of
   // the newest account taken for it; a revoked device is refused once the
   // link is taken
   async signers(owner = this.env.OWNER) {
+    if (this.gone?.has(owner)) return new Set();
     const out = new Set([owner]);
     const stored = await this.storage.get(owner === this.env.OWNER ? 'account' : `account:${owner}`);
     if (stored) for (const d of stored.devices) out.add(d);
@@ -1305,6 +1393,8 @@ export class Storage {
   }
 
   async alarm() {
+    await this.learnRemoved();
+    await this.dropRemoved();
     await this.forgetOld();
     await this.checkRound(CHECKS);
     await this.storage.setAlarm(Date.now() + Number(this.env.CHECK_EVERY ?? CHECK_EVERY) * 1000);

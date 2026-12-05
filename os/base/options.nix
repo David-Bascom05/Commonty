@@ -81,7 +81,12 @@
     usersOwner = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = null;
-      description = "The fleet's key, which owns the users service (the app's, not a box's).";
+      description = "The fleet's key, which owns the users service: the app's, and the boxes', which check the names log with it for members an admin removed.";
+    };
+    usersNamesKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The users service's names key (its NAMES_SEED's public half): the storage service checks the table of removed members with it.";
     };
     adminKeys = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;

@@ -3459,6 +3459,13 @@ rec {
         crateName = "commonty-accounts";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-users-local";
+            path = "src/bin/commonty-users-local.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/client; };
         libName = "commonty_accounts";
         dependencies = [
@@ -3507,6 +3514,12 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
           }
           {
             name = "ureq";
@@ -4537,6 +4550,10 @@ rec {
             name = "clap";
             packageId = "clap";
             features = [ "derive" "env" ];
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
           }
           {
             name = "commonty-storage";

@@ -61,6 +61,19 @@ pub struct BoxConfig {
     // tests only: silence counts this many times faster
     #[serde(default = "one")]
     pub time_scale: u64,
+    // The users service (fleet.json's usersUrl), the fleet's key there
+    // (usersOwner) and the admin keys that sign its first invite
+    // (adminKeys): the box reads the names log, checked whole, for members
+    // an admin removed (removed.rs). Without them it learns of none.
+    #[serde(default)]
+    pub users: Option<String>,
+    #[serde(default)]
+    pub users_owner: Option<String>,
+    #[serde(default)]
+    pub admin_keys: Vec<String>,
+    // seconds a removed member's pieces stay before they are erased
+    #[serde(default = "default_removed_grace")]
+    pub removed_grace: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -91,6 +104,10 @@ fn default_staged_limit() -> u64 {
 
 fn one() -> u64 {
     1
+}
+
+fn default_removed_grace() -> u64 {
+    crate::removed::GRACE
 }
 
 impl BoxConfig {
@@ -132,6 +149,26 @@ impl BoxConfig {
                 "a box with a Worker needs worker_key, to trust its receipts".into(),
             )),
             (None, None) => Ok(None),
+        }
+    }
+
+    // the names log, when the box is told where it is and whose it is
+    pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error> {
+        match (&self.users, &self.users_owner) {
+            (None, None) => Ok(None),
+            (Some(url), Some(owner)) => {
+                let owner = unhex32(owner)
+                    .ok_or_else(|| Error::Refused("users_owner is not a hex key".into()))?;
+                if self.admin_keys.is_empty() {
+                    return Err(Error::Refused(
+                        "a box reading the users service needs admin_keys, to check its log".into(),
+                    ));
+                }
+                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone())))
+            }
+            _ => Err(Error::Refused(
+                "users and users_owner come together: the service and the fleet's key there".into(),
+            )),
         }
     }
 

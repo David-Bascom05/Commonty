@@ -296,8 +296,9 @@ Built:
 - The rules (`core/accounts/core`): usernames, reserved names, the names log,
   invites, invite requests, admin proposals, cancelling invites, making an
   admin a member again and removing members (never the owner; a removed
-  account's names stay held and nothing of it is taken again), renames and
-  their limits; name
+  account's names stay held and nothing of it is taken again; storage stops
+  serving it and erases its files after 30 days, storage.md, Removing a
+  member), renames and their limits; name
   holds, ways in and their revokes, password guesses.
 - Organisation rules: roles, the family and work presets, key epochs,
   ownership passing on.

@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
+# the names log, checked whole, for members an admin removed (src/removed.rs)
+commonty-accounts-worker = { path = "../../accounts/worker" }
 base64 = "0.22"
 blake3 = "1"
 curve25519-dalek = "4"

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
   accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
-  peekRequest, sealRequest, stripeValid, unhex,
+  peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT,
 } from './worker.js';
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
@@ -1205,4 +1205,88 @@ test('box record slots from before expiry are kept a full month', async () => {
   later(23 * 86400);
   assert.deepEqual(await list(), []);
   void call;
+});
+
+// Members an admin removed (docs/design/storage.md, Removing a member): the
+// users Worker's table, signed with its names key, is taken; a removed
+// owner's devices and root are refused everything, its leases too; after the
+// grace what is kept for it goes; the other owner is served as before, and a
+// table not signed with the names key, or one that drops a removal, changes nothing.
+test('a removed member is refused at once and forgotten after the grace; nobody else is', async () => {
+  const names = key(seed(0x31));
+  const liar = key(seed(0x32));
+  const other = fixture.account.other_owner;
+  const otherDevice = key(fixture.account.other_seed);
+  const { env, call } = await service({ OWNERS: other, NAMES_KEY: names.pub, REMOVED_EVERY: '0', REMOVED_GRACE: '100' });
+  let table = { removed: [] };
+  let by = names;
+  let asks = 0;
+  env.USERS = {
+    fetch: async () => {
+      asks += 1;
+      const text = JSON.stringify({ ...table, count: 9 });
+      const signature = hex(await by.sign(new TextEncoder().encode(REMOVED_CONTEXT + text)));
+      return new Response(JSON.stringify({ table: text, signature }));
+    },
+  };
+  serving(env);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  const signers = async () => new Set(await (await env.STORAGE.get(env.STORAGE.idFromName('fleet'))
+    .fetch('https://storage/internal/signers', { method: 'POST' })).json());
+  assert.equal(await take(fixture.account.other), 200);
+  assert.equal(await take(fixture.account.two), 200);
+  const OTHER_LEASE = fixture.account.other_stripe.lease;
+  assert.deepEqual(await call(boxB, 'claim', { lease: OTHER_LEASE, target: PLACE, seen_gen: 0, owner: other }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxA, 'claim', { lease: LEASE, target: PLACE, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(otherDevice, 'status'))[0], 200);
+  assert.ok(asks > 0, 'the users Worker is asked');
+
+  // a table someone else signed names the fleet's owner: nothing changes
+  by = liar;
+  table = { removed: [owner.pub] };
+  assert.equal((await call(owner, 'status'))[0], 200);
+  assert.ok((await signers()).has(owner.pub));
+
+  by = names;
+  table = { removed: [other] };
+  later(1);
+  assert.equal((await call(otherDevice, 'status'))[0], 403, 'its device');
+  assert.equal((await call(otherDevice, 'account-now'))[0], 403);
+  const all = await signers();
+  assert.equal(all.has(otherDevice.pub) || all.has(other), false, 'not through the relay');
+  assert.equal(await take(fixture.account.other), 403, 'its account is not taken');
+  assert.equal((await call(boxB, 'claim', { lease: OTHER_LEASE, target: PLACE, seen_gen: 0, owner: other }))[0], 400, 'no lease in its space');
+  // the fleet's owner as before, and the owners it sees no longer name it
+  const [st, mine] = await call(owner, 'status');
+  assert.equal(st, 200);
+  assert.deepEqual(Object.keys(mine.owners), [owner.pub]);
+  assert.ok(all.has(owner.pub));
+  // a table that no longer names it takes nothing back
+  table = { removed: [] };
+  later(1);
+  assert.equal((await call(otherDevice, 'status'))[0], 403);
+
+  const kept = () => [...env.STORAGE.get('fleet').kept.keys()];
+  assert.ok(kept().includes(`account:${other}`));
+  assert.ok(kept().some((k) => k.startsWith(`lease:${other}:`)));
+  // before the grace, kept; after it, gone, and the owner's own rows stay
+  await env.STORAGE.get('fleet').ring();
+  assert.ok(kept().includes(`account:${other}`));
+  later(100);
+  await env.STORAGE.get('fleet').ring();
+  assert.equal(kept().includes(`account:${other}`), false);
+  assert.equal(kept().some((k) => k.startsWith(`lease:${other}:`) || k.startsWith(`keeprev:${other}:`)), false);
+  assert.ok(kept().includes('account'));
+  assert.ok(kept().some((k) => k.startsWith(`lease:${owner.pub}:`)));
+  assert.equal((await call(otherDevice, 'status'))[0], 403, 'and for good');
+  assert.equal((await call(owner, 'status'))[0], 200);
+});
+
+test('with no names key or users Worker, nobody is removed and nothing is asked', async () => {
+  const { env, call } = await service({ OWNERS: fixture.account.other_owner, REMOVED_EVERY: '0' });
+  let asks = 0;
+  env.USERS = { fetch: async () => { asks += 1; return new Response('{}'); } };
+  assert.equal((await call(owner, 'status'))[0], 200);
+  assert.equal(asks, 0);
 });

@@ -227,6 +227,18 @@ in
     assert on.worker == service.storageUrl && on.relay == service.storageUrl;
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
+    # members an admin removed: read from the users log once the fleet names
+    # its key, checked with the admin keys; nothing without it
+    assert settings.users == null && settings.users_owner == null;
+    assert
+      let
+        withUsers = storageOf (service // { usersOwner = "3333333333333333333333333333333333333333333333333333333333333333"; }) place sealed;
+        u = builtins.fromJSON withUsers.environment.etc."commonty-storage/box.json".source.text;
+      in
+      u.users == "https://users.commonty.org"
+      && u.users_owner == withUsers.commonty.fleet.usersOwner
+      && u.admin_keys == [ "ssh-ed25519 AAAA test" ]
+      && u.removed_grace == 30 * 24 * 60 * 60;
     pkgs.writeText "storage-config" "ok";
 
   # a box takes members' mail only once it stores, the fleet has the mail

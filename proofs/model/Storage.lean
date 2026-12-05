@@ -20,5 +20,6 @@ import Storage.WorkerAdversary
 import Storage.Generations
 import Storage.AccountChain
 import Storage.Owners
+import Storage.Removal
 import Storage.Receipts
 import Storage.Located

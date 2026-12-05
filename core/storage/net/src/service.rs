@@ -1,6 +1,7 @@
 use crate::arbiter::Worker;
 use crate::config::{place_for, place_id, BoxConfig};
 use crate::remote::{RemoteStore, Route};
+use crate::removed::{Removed, UsersLog};
 use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT};
@@ -136,6 +137,9 @@ pub struct Repairer {
     // each place's box name, and where the Worker last said each box is
     names: Vec<String>,
     located: Mutex<HashMap<u64, (String, String)>>,
+    // the owners an admin removed, and where the box learns of them
+    pub removed: Arc<Removed>,
+    users: Option<UsersLog>,
 }
 
 impl Repairer {
@@ -191,7 +195,55 @@ impl Repairer {
             seen: Mutex::new(HashMap::new()),
             names,
             located: Mutex::new(HashMap::new()),
+            removed: Arc::new(Removed::load(&cfg.data, cfg.removed_grace)?),
+            users: cfg.users_log()?,
         })
+    }
+
+    // the owners this box serves, but those removed
+    pub fn serving(&self) -> Vec<Key> {
+        self.owners
+            .iter()
+            .filter(|o| !self.removed.has(o))
+            .copied()
+            .collect()
+    }
+
+    // Members an admin removed, from the users service's log checked whole:
+    // noted the first time, never forgotten. Kept as it was when the log
+    // does not come or does not check out.
+    pub fn learn_removals(&self) {
+        let Some(u) = &self.users else {
+            return;
+        };
+        match u.removed() {
+            Ok(roots) => match self.removed.note(&roots, &self.owners, now()) {
+                Ok(new) if !new.is_empty() => eprintln!(
+                    "removed: {} owner(s) this box serves were removed by an admin: served nothing from now, erased after {} s",
+                    new.len(),
+                    self.removed.grace
+                ),
+                Ok(_) => {}
+                Err(e) => eprintln!("removed: not kept: {e}"),
+            },
+            Err(e) => eprintln!("removed: {e}"),
+        }
+    }
+
+    // each removed owner's space, once its grace has passed: the bytes freed
+    pub fn erase_removed(&self) -> u64 {
+        let t = now();
+        let mut freed = 0;
+        for o in self.removed.due(t) {
+            match self.removed.erase(&self.cfg.data, &o, t) {
+                Ok(n) => {
+                    freed += n;
+                    eprintln!("removed: a removed owner's space erased, {n} bytes");
+                }
+                Err(e) => eprintln!("removed: not erased: {e}"),
+            }
+        }
+        freed
     }
 
     pub fn my_place(&self) -> u64 {
@@ -267,7 +319,7 @@ impl Repairer {
             }
         };
         let signers: Vec<Signers> = self
-            .owners
+            .serving()
             .iter()
             .map(|o| signers_in(&Scoped::new(self.stores[0].clone(), o), o))
             .collect();
@@ -279,6 +331,7 @@ impl Repairer {
 
     pub fn round(&self) -> Report {
         self.bind();
+        self.learn_removals();
         self.relocate();
         let fleet = self.fleet();
         let t = now();
@@ -292,6 +345,10 @@ impl Repairer {
         // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
         for (owner, arbiter) in &self.arbiters {
+            // a removed owner's space is left as it is until it is erased
+            if self.removed.has(owner) {
+                continue;
+            }
             let helpers = Helpers {
                 arbiter: arbiter.as_ref(),
                 throttle: &self.throttle,
@@ -321,6 +378,7 @@ impl Repairer {
                 eprintln!("repair: report not taken: {e}");
             }
         }
+        self.erase_removed();
         r
     }
 }

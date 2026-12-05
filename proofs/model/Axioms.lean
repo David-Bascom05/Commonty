@@ -131,6 +131,10 @@ import Git
 #print axioms Storage.AccountChain.revoked_stays_out
 #print axioms Storage.Owners.isolated
 #print axioms Storage.Owners.other_owner_changes_nothing
+#print axioms Storage.Removal.removed_kept
+#print axioms Storage.Removal.removed_refuses
+#print axioms Storage.Removal.erase_needs_grace
+#print axioms Storage.Removal.member_untouched
 
 -- accounts (docs/design/accounts.md, What is proved)
 #print axioms Accounts.name_safe

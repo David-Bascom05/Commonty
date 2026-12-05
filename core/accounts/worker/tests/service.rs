@@ -1138,3 +1138,47 @@ fn a_removed_member_signs_nothing_signs_in_nowhere_and_leaves_the_names_table() 
     let again = w.restarted();
     assert!(!commonty_accounts_core::log::is_member(&again.state().names, &public(2)));
 }
+
+// storage learns removals: the roots of removed accounts, signed with the
+// names key for the storage Worker, and the same from the checked log for boxes
+#[test]
+fn the_removed_table_names_removed_roots_only_and_is_signed_with_the_names_key() {
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_accounts_worker::removed::{removed_roots, REMOVED_CONTEXT};
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    // no names key, no table
+    assert_eq!(w.call("GET", "/v1/removed", None, b"").status, 503);
+    let names = SigningKey::from_bytes(&[91; 32]);
+    w.s.set_mail(Some(MailSide { names: names.clone(), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    let table = |w: &mut World| -> Value {
+        let r = w.call("GET", "/v1/removed", None, b"");
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        let text = v["table"].as_str().unwrap().to_string();
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(v["signature"].as_str().unwrap(), &mut sig).unwrap();
+        names
+            .verifying_key()
+            .verify_strict(format!("{REMOVED_CONTEXT}{text}").as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig))
+            .unwrap();
+        // the mail Worker's names table is under another context: one never passes for the other
+        assert!(names
+            .verifying_key()
+            .verify_strict(format!("commonty mail names v1\n{text}").as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig))
+            .is_err());
+        serde_json::from_str(&text).unwrap()
+    };
+    assert_eq!(table(&mut w)["removed"], json!([]));
+    w.one(signed(&names_act(OWNER, 3, Action::Remove(public(2))), 50)).unwrap();
+    // ann's root (key 60), never her account's key, her ways or the owner's
+    let t = table(&mut w);
+    assert_eq!(t["removed"], json!([hex::encode(public(60))]));
+    assert_eq!(t["count"], json!(w.s.len()));
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert_eq!(removed_roots(&st), vec![public(60)]);
+    assert_eq!(removed_roots(w.s.state()), vec![public(60)]);
+    // and after a restart
+    assert_eq!(removed_roots(w.restarted().state()), vec![public(60)]);
+}

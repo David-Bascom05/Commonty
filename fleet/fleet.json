@@ -23,5 +23,6 @@
   "mailWorkerKey": "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d",
   "usersUrl": "https://users.commonty.org",
   "gitUrl": "https://git.commonty.org",
-  "usersOwner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441"
+  "usersOwner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
+  "usersNamesKey": "4cbba08c382f8ba21e1abda660e0035635393c71c6db4b436e52d2252924de56"
 }

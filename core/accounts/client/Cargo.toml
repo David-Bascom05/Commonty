@@ -21,6 +21,8 @@ serde_json = "1"
 zeroize = "1"
 zxcvbn = "3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# the test admin's SSH key in src/bin/commonty-users-local.rs, as the Worker reads them
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
 
 [dev-dependencies]
 proptest = "1"
