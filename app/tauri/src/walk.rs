@@ -412,7 +412,7 @@ fn git(action: Value) -> Result<Value, String> {
     }
 }
 
-fn stock_git(dir: &std::path::Path, args: &[&str]) {
+fn stock_git(dir: &std::path::Path, args: &[&str]) -> Result<(), String> {
     let o = std::process::Command::new("git")
         .current_dir(dir)
         .args(args)
@@ -422,31 +422,29 @@ fn stock_git(dir: &std::path::Path, args: &[&str]) {
         .env("GIT_AUTHOR_EMAIL", "david@commonty.org")
         .env("GIT_COMMITTER_NAME", "david")
         .env("GIT_COMMITTER_EMAIL", "david@commonty.org")
-        .output();
-    match o {
-        Ok(o) if o.status.success() => {}
-        Ok(o) => panic!("git {args:?}: {}", String::from_utf8_lossy(&o.stderr)),
-        Err(e) => panic!("git {args:?}: {e}"),
+        .output()
+        .map_err(|e| format!("git {args:?}: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&o.stderr)));
     }
+    Ok(())
 }
 
 /// What a person pushes, in the walk and the end-to-end test: a README,
 /// code and a folder, then a second commit that changes the code
-pub fn push_example(work: &std::path::Path, to: &std::path::Path) {
-    let _ = std::fs::create_dir_all(work.join("src"));
-    let _ = std::fs::create_dir_all(work.join("docs"));
-    stock_git(work, &["init", "--quiet", "--initial-branch=main"]);
-    let _ = std::fs::write(
-        work.join("README.md"),
-        "# Garden planner\n\nWhere and when to plant.\n\n- [the notes](docs/notes.md)\n- **bold** and `code`\n\n<script>document.title='pwned'</script>\n",
-    );
-    let _ = std::fs::write(work.join("src/main.rs"), "// the planner\nfn main() {\n    println!(\"plant\");\n}\n");
-    let _ = std::fs::write(work.join("docs/notes.md"), "Tomatoes after the last frost.\n");
-    stock_git(work, &["add", "-A"]);
-    stock_git(work, &["commit", "--quiet", "-m", "First planting"]);
-    let _ = std::fs::write(work.join("src/main.rs"), "// the planner\nfn main() {\n    println!(\"plant beans\");\n    println!(\"water\");\n}\n");
-    stock_git(work, &["commit", "--quiet", "-am", "Beans, and watering\n\nThe second season."]);
-    stock_git(work, &["push", "--quiet", &to.to_string_lossy(), "main"]);
+pub fn push_example(work: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    let w = |p: &str, text: &str| std::fs::write(work.join(p), text).map_err(|e| format!("{p}: {e}"));
+    std::fs::create_dir_all(work.join("src")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(work.join("docs")).map_err(|e| e.to_string())?;
+    stock_git(work, &["init", "--quiet", "--initial-branch=main"])?;
+    w("README.md", "# Garden planner\n\nWhere and when to plant.\n\n- [the notes](docs/notes.md)\n- **bold** and `code`\n\n<script>document.title='pwned'</script>\n")?;
+    w("src/main.rs", "// the planner\nfn main() {\n    println!(\"plant\");\n}\n")?;
+    w("docs/notes.md", "Tomatoes after the last frost.\n")?;
+    stock_git(work, &["add", "-A"])?;
+    stock_git(work, &["commit", "--quiet", "-m", "First planting"])?;
+    w("src/main.rs", "// the planner\nfn main() {\n    println!(\"plant beans\");\n    println!(\"water\");\n}\n")?;
+    stock_git(work, &["commit", "--quiet", "-am", "Beans, and watering\n\nThe second season."])?;
+    stock_git(work, &["push", "--quiet", &to.to_string_lossy(), "main"])
 }
 
 fn member_repo(owner: &str, name: &str, about: &str, lang: &str, ago: u64) -> Value {
@@ -545,7 +543,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(repo) = value["gitPush"].as_str() {
             let to = walk_repos().root.join("david").join(format!("{repo}.git"));
             let work = walk_repos().root.join(format!("work-{repo}"));
-            push_example(&work, &to);
+            push_example(&work, &to)?;
         }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;

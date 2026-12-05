@@ -28,7 +28,7 @@ fn a_repository_made_in_the_app_takes_a_stock_git_push_and_shows_it() {
     assert!(repos.handle(&serde_json::from_value(json!({ "do": "create", "repo": "../x" })).unwrap()).is_err());
 
     let work = tmp.path().join("work");
-    push_example(&work, &tmp.path().join("git/david/garden.git"));
+    push_example(&work, &tmp.path().join("git/david/garden.git")).unwrap();
 
     let repo = ask(&repos, json!({ "do": "repo", "repo": "garden" }));
     assert_eq!(repo["defaultBranch"], "main");
