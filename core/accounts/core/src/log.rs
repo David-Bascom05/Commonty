@@ -316,7 +316,8 @@ pub fn founded(accounts: &[Account], k: &Key) -> usize {
     let mut n = 0;
     let mut i = 0;
     while i < accounts.len() {
-        match accounts[i].kind {
+        let kind = accounts[i].kind;
+        match kind {
             Kind::Organisation(f) => {
                 if same_key(&f, k) {
                     n += 1;
