@@ -255,6 +255,8 @@ fn stock_git_end_to_end() {
     std::fs::rename(state.join("records"), w.p("records.aside")).unwrap();
     let back = w.fails("laptop", &w.p("a"), "git", &["fetch", "origin"]);
     assert!(back.contains("went back"), "{back}");
+    // the refused fetch began a new folder of its own: set aside, the old one back
+    std::fs::rename(state.join("records"), w.p("records.refused")).unwrap();
     std::fs::rename(w.p("records.aside"), state.join("records")).unwrap();
     for b in ["box1", "box2"] {
         std::fs::rename(w.p(&format!("{b}.withheld")), tips_dir(b).join(&newest)).unwrap();
