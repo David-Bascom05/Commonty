@@ -537,3 +537,19 @@ fn take_backs_never_fill_the_records_window() {
     // so the owner may still grant
     run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Thing(Service::Photos, ALBUM))).unwrap();
 }
+
+#[test]
+fn an_admin_never_widens_who_removes() {
+    use commonty_accounts_core::org::{family, Removers};
+    let (o, ad) = (key(1), key(2));
+    let mut a = new_access(o, Kind::Family, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    let mut wider = family();
+    wider.removers = Removers::OwnersAndAdmins;
+    assert_eq!(run(&mut a, &ad, Op::Configure(wider)), Err(Refused::NotAllowed));
+    // other settings stay an admin's
+    let mut storage = family();
+    storage.storage = commonty_accounts_core::org::StorageMode::Owners;
+    run(&mut a, &ad, Op::Configure(storage)).unwrap();
+    run(&mut a, &o, Op::Configure(wider)).unwrap();
+}
