@@ -163,8 +163,12 @@ nothing it can sign and nothing new it can open.
   reaches that box it is undone there: the owner's branch wins the race,
   and from then on nothing the old key or the devices it added sign counts.
   Removing every vouched device with the root and then handing over wins
-  nothing either: the owner's devices were vouched for at the fork. A box
-  the owner's devices never reach again stays theirs until one does.
+  nothing either: the owner's devices were vouched for at the fork. Nor
+  does doing it first: a device does not follow a chain that takes every
+  vouched device away with none of them taking part (the app says the
+  recovery key was used elsewhere), and the replacement it then makes from
+  its own chain wins every box by the race. A box the owner's devices
+  never reach again stays theirs until one does.
 - Every device lost (the recovery path). The recovery key alone signs in,
   adds a new device and uses the account; that device is not vouched (the
   root added it), so it cannot witness a hand-over while the lost devices

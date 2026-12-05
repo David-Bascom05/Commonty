@@ -1,0 +1,46 @@
+{
+ "owner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
+ "adminKeys": [
+  "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBIlydljnjANITBZk+xO+qdFXB2Mz4Ky+EBr4emLMaeyuc7IKlaQ0YPePwdgtWGtdby22ZyrkhoEhmrqPQGrLFsc= commonty admin (laptop TPM)",
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb commonty offline spare"
+ ],
+ "count": 3,
+ "head": "03f9154d4e74e946fba327186d1ea56b8fdfc36ced632c2cfe7a718648d6441c",
+ "entries": [
+  {
+   "action": "invite",
+   "at": 1796412526,
+   "hash": "3ce402167cb681bb16e8fed9389988657d9fa6371dfbf0e9782f4a6d0aa90134",
+   "index": 0,
+   "key": "a1b47994a17149c1449b303f9d2b6fbc1fd9f8cf558c991d406a0dc5d3c397fc",
+   "seq": 1,
+   "signature": "",
+   "signer": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
+   "ssh": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgT+PqLqF36seR6vQ9QM104PjhRQ\nUMwOAcra1KPVxQlVsAAAAOY29tbW9udHktdXNlcnMAAAAAAAAABnNoYTUxMgAAAFMAAAAL\nc3NoLWVkMjU1MTkAAABAPwSEak6I3z7S+DegSEjp3O91d7GP0vhuriszskRvwibM+sJ//Y\nW8mYpPtFQll1JvVh8XmIH56NH7eocfWWfICw==\n-----END SSH SIGNATURE-----\n"
+  },
+  {
+   "action": "claim",
+   "at": 1796412759,
+   "hash": "c925e0b28aef85de125effee46d23ff60d91e8267a18c8da1a5e298d1b687c9f",
+   "index": 1,
+   "name": "david",
+   "seq": 1,
+   "signature": "9b00b786fbf57260ca8d149ec44de40686f5eeff589c2ddb5d48a9a0bddd4b0efd35c39d275ae1e7d3c656408a10e2e7eedee4b5eb73403bf64a88e11086ca03",
+   "signer": "a1b47994a17149c1449b303f9d2b6fbc1fd9f8cf558c991d406a0dc5d3c397fc"
+  },
+  {
+   "action": "register",
+   "at": 1796412759,
+   "hash": "03f9154d4e74e946fba327186d1ea56b8fdfc36ced632c2cfe7a718648d6441c",
+   "index": 2,
+   "key": "32475b32b15a20b34fc637dd58b107724e70644400e16599a25c8750b5f557e2",
+   "proof": "fed6b68514bc261c7d5f7e400baa9c6bb97149c84ffae7f331a11608f9fccfa2d11a109c1baf0942898d8ba14d5d449fe0001b5981332d434d66aa5023732707",
+   "root": "62a4a8e421199a05fe08ab917d2752dc9616218d66df3f3cfe3bdbe838180d45",
+   "root_proof": "f07a020dd075e0ab6d45c451830248e84a8a3fd8f7cb867c01873a39c3307236807d6ced0633675dc6a1434ea0551bac37a04e0cf316b960ee2b5c770d323c09",
+   "seq": 1,
+   "signature": "ac05b55c032e6e59acb33f044b092d9a478514a2576b3dbb03fceb0ccd2ee9bd67b3b6a4ad4843ff34953f67372642b3828527b1586a048b2f137942bc3d8a0b",
+   "signer": "a1b47994a17149c1449b303f9d2b6fbc1fd9f8cf558c991d406a0dc5d3c397fc",
+   "way": 0
+  }
+ ]
+}

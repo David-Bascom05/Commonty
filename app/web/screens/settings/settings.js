@@ -61,7 +61,9 @@ function account() {
 
 function recoveryRow() {
   const unfinished = Boolean(status.account?.recoveryUnfinished);
-  const row = el("c-row", { icon: "recovery", title: "Recovery key", meta: unfinished ? "Replacement not finished" : undefined, action: unfinished ? "Finish" : "Replace" });
+  const elsewhere = Boolean(status.account?.recoveryUsedElsewhere);
+  const meta = unfinished ? "Replacement not finished" : elsewhere ? "Used elsewhere to take your devices away: replace it now" : undefined;
+  const row = el("c-row", { icon: "recovery", title: "Recovery key", meta, action: unfinished ? "Finish" : "Replace" });
   row.onaction = () => go(unfinished ? "finishRecovery" : "replaceRecovery");
   return row;
 }

@@ -3,7 +3,7 @@ use crate::crypto;
 use crate::keys::{seal_to, verify, GenKeys, Key, KeySigner, Ring, Signers};
 use crate::Error;
 use commonty_storage_core::account::{
-    chain_ok, may_replace, pinned, race_wins, root_at, vouched, Link as CoreLink,
+    backed_from, chain_ok, may_replace, pinned, race_wins, root_at, vouched, Link as CoreLink,
 };
 
 // The owner's account on the boxes (`account`): a chain of signed links, each
@@ -223,6 +223,20 @@ impl Account {
         vouched(&self.owner, &self.core_links(), self.links.len())
     }
 
+    // Whether this chain goes on from `held` taking away every device vouched
+    // for there with no link one of them signed or witnessed: what the root
+    // alone (an old recovery key) does. A device does not follow it, and
+    // answers it with a hand-over from its own chain, which wins the race.
+    pub fn strips_vouched(&self, held: &Account) -> bool {
+        let v0 = held.vouched();
+        if v0.is_empty() || !self.extends(held) || self.links.len() == held.links.len() {
+            return false;
+        }
+        let left = self.vouched();
+        !v0.iter().any(|k| left.contains(k))
+            && !backed_from(&self.core_links(), held.links.len(), &v0)
+    }
+
     // links up to and including the last hand-over
     pub fn pinned(&self) -> usize {
         pinned(&self.core_links())
@@ -275,6 +289,12 @@ impl Account {
     // or be a longer branch the root in force signed off it, after the last
     // hand-over `held` holds.
     pub fn replaces(&self, held: &Account) -> bool {
+        self.valid() && self.replaces_valid(held)
+    }
+
+    // `replaces`, for a chain already found valid (a box checks it once,
+    // before its lock)
+    pub fn replaces_valid(&self, held: &Account) -> bool {
         let common = self.common(held);
         let by_root = self
             .links
@@ -283,7 +303,6 @@ impl Account {
         // two hand-overs racing from one old root (core::account::race_wins)
         let race = race_wins(&self.owner, &held.core_links(), &self.core_links(), common);
         self.owner == held.owner
-            && self.valid()
             && may_replace(
                 held.links.len() as u64,
                 self.links.len() as u64,

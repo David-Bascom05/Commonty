@@ -74,6 +74,11 @@ pub struct Ways {
     // the ways a vouched way brought in, and those asked to be removed
     pub vouched: Vec<Key>,
     pub pending: Vec<Pending>,
+    // keys a vouched way added, and keys the root or an unvouched way added
+    // (since the last rotation): each bounded by MAX_KEYS on its own, so the
+    // old recovery key's adds never use up the owner's
+    pub vouched_adds: u64,
+    pub other_adds: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -330,7 +335,12 @@ fn check_add(
     if s.accounts[a].ways.len() >= MAX_WAYS {
         return Err(SignInRefused::TooManyWays);
     }
-    if s.accounts[a].ways.len() + s.accounts[a].removed.len() >= MAX_KEYS {
+    let adds = if contains_key(&s.accounts[a].vouched, by) {
+        s.accounts[a].vouched_adds
+    } else {
+        s.accounts[a].other_adds
+    };
+    if adds >= MAX_KEYS as u64 {
         return Err(SignInRefused::TooManyWays);
     }
     Ok(())
@@ -388,13 +398,7 @@ fn check_root(
     if !free_way(s, names, k) {
         return Err(SignInRefused::Taken);
     }
-    // never more than MAX_WAYS are listed; the check keeps the sum below in range
-    if s.accounts[a].ways.len() > MAX_WAYS {
-        return Err(SignInRefused::TooManyWays);
-    }
-    if s.accounts[a].ways.len() + s.accounts[a].removed.len() >= MAX_KEYS {
-        return Err(SignInRefused::TooManyWays);
-    }
+    // no cap ever refuses a rotation
     Ok(())
 }
 
@@ -424,6 +428,20 @@ fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key, at: u64) -> Result<(), 
     Ok(())
 }
 
+// the first rule: speaks, listed, not itself
+fn check_remove_first(s: &SignIn, a: usize, k: &Key, by: &Key) -> Result<(), SignInRefused> {
+    if !speaks(&s.accounts[a], by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if !listed(&s.accounts[a].ways, k) {
+        return Err(SignInRefused::NotListed);
+    }
+    if same_key(k, by) {
+        return Err(SignInRefused::Itself);
+    }
+    Ok(())
+}
+
 fn check_contest(s: &SignIn, a: usize, by: &Key) -> Result<(), SignInRefused> {
     if !contains_key(&s.accounts[a].vouched, by) {
         return Err(SignInRefused::NotSpeaker);
@@ -440,7 +458,24 @@ fn next_seq(last: u64, seq: u64) -> bool {
     seq == last + 1
 }
 
+// The log's sign-in records before this index were taken under the first
+// rules (numbers only rising, a removal done at once); every later one meets
+// today's, on replay too. Anything today's rules take, the first take too.
+pub const SIGNIN_CUTOVER: u64 = 3;
+
+// the first rules' order: a number above the last
+fn seq_ok(last: u64, seq: u64, legacy: bool) -> bool {
+    if legacy {
+        return seq > last;
+    }
+    next_seq(last, seq)
+}
+
 pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> {
+    check_rules(s, names, st, false)
+}
+
+pub fn check_rules(s: &SignIn, names: &Names, st: &Step, legacy: bool) -> Result<(), SignInRefused> {
     if is_removed(names, &st.account) {
         return Err(SignInRefused::Removed);
     }
@@ -448,7 +483,7 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
         Change::Register(root, w) => check_register(s, names, st, root, w),
         Change::Add(w) => match find(s, &st.account) {
             Some(a) => {
-                if !next_seq(s.accounts[a].last, st.seq) {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
                     return Err(SignInRefused::Replayed);
                 }
                 check_add(s, names, a, w, &st.by, st.proven)
@@ -457,8 +492,11 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
         },
         Change::Remove(k) => match find(s, &st.account) {
             Some(a) => {
-                if !next_seq(s.accounts[a].last, st.seq) {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
                     return Err(SignInRefused::Replayed);
+                }
+                if legacy {
+                    return check_remove_first(s, a, k, &st.by);
                 }
                 check_remove(s, a, k, &st.by, st.at)
             }
@@ -474,7 +512,7 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
         },
         Change::Contest => match find(s, &st.account) {
             Some(a) => {
-                if !next_seq(s.accounts[a].last, st.seq) {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
                     return Err(SignInRefused::Replayed);
                 }
                 check_contest(s, a, &st.by)
@@ -496,8 +534,13 @@ fn without(ways: &[Way], k: &Key) -> Vec<Way> {
     out
 }
 
-fn add_way(accounts: &mut Vec<Ways>, a: usize, w: &Way, seq: u64) {
+fn add_way(accounts: &mut Vec<Ways>, a: usize, w: &Way, by: &Key, seq: u64) {
     if a < accounts.len() {
+        if contains_key(&accounts[a].vouched, by) {
+            accounts[a].vouched_adds = accounts[a].vouched_adds.saturating_add(1);
+        } else {
+            accounts[a].other_adds = accounts[a].other_adds.saturating_add(1);
+        }
         accounts[a].ways.push(*w);
         accounts[a].last = seq;
     }
@@ -508,8 +551,9 @@ fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, witness: &Key) {
         let old = accounts[a].root;
         accounts[a].removed.push(old);
         accounts[a].root = *k;
-        // whatever the old root asked is dropped with it
+        // whatever the old root asked is dropped with it, and its adds count no more
         accounts[a].pending = Vec::new();
+        accounts[a].other_adds = 0;
         if accounts[a].vouched.is_empty() {
             // a hand-over with none vouched vouches for its witness alone
             let mut v = Vec::new();
@@ -609,7 +653,7 @@ fn remove_way(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
     }
 }
 
-fn effect(s: &mut SignIn, st: &Step) {
+fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
     match &st.change {
         Change::Register(root, w) => {
             let mut ways = Vec::new();
@@ -625,11 +669,13 @@ fn effect(s: &mut SignIn, st: &Step) {
                 last: st.seq,
                 vouched,
                 pending: Vec::new(),
+                vouched_adds: 1,
+                other_adds: 0,
             });
         }
         Change::Add(w) => match find(s, &st.account) {
             Some(a) => {
-                add_way(&mut s.accounts, a, w, st.seq);
+                add_way(&mut s.accounts, a, w, &st.by, st.seq);
                 vouch(&mut s.accounts, a, &w.key, &st.by);
                 contest(&mut s.accounts, a, &st.by, st.seq);
             }
@@ -637,7 +683,7 @@ fn effect(s: &mut SignIn, st: &Step) {
         },
         Change::Remove(k) => match find(s, &st.account) {
             Some(a) => {
-                if only_asks(&s.accounts[a], k, &st.by) {
+                if !legacy && only_asks(&s.accounts[a], k, &st.by) {
                     ask_removal(&mut s.accounts, a, k, st.at, st.seq);
                 } else {
                     remove_way(&mut s.accounts, a, k, st.seq);
@@ -681,8 +727,17 @@ pub fn drop_ways(s: &mut SignIn, account: &Key) {
 }
 
 pub fn apply(s: &mut SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> {
-    check(s, names, st)?;
-    effect(s, st);
+    apply_rules(s, names, st, false)
+}
+
+// the record at `index` of the log: the first rules before SIGNIN_CUTOVER
+pub fn apply_at(s: &mut SignIn, names: &Names, st: &Step, index: u64) -> Result<(), SignInRefused> {
+    apply_rules(s, names, st, index < SIGNIN_CUTOVER)
+}
+
+fn apply_rules(s: &mut SignIn, names: &Names, st: &Step, legacy: bool) -> Result<(), SignInRefused> {
+    check_rules(s, names, st, legacy)?;
+    effect(s, st, legacy);
     Ok(())
 }
 

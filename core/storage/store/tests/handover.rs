@@ -585,6 +585,59 @@ fn the_owners_hand_over_wins_a_box_a_thief_reached_first() {
     assert_eq!(a.get("f").unwrap(), data(100_000, 4));
 }
 
+// The thief moves first: with the old key alone it takes every device away
+// on every box (a link the root alone signs) and hands over to a key of its
+// own, witnessed by a device of its own. The owner's device does not follow
+// that chain; it replaces the key from its own, and every box takes the
+// owner's hand-over by the race.
+#[test]
+fn a_thief_who_strips_every_device_first_still_loses_to_the_owner() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, old_text) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach(&mut a, &bs);
+    a.put("f", &data(100_000, 5)).unwrap();
+    a.sync().unwrap();
+    let old = Keys::from_recovery(&old_text).unwrap();
+    let base = held(bs[0].as_ref());
+    let thief_root = Keys::generate().unwrap();
+    let thief_dev = commonty_storage::keys::FileDeviceKey::from_secret([32; 32]);
+    let tm = commonty_storage::account::Member {
+        id: 32,
+        name: "thief".into(),
+        sign: KeySigner::public(&thief_dev),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&thief_dev),
+    };
+    let any = GenKeys::from_secret([0; 32], &[4; 32]);
+    let mut rival = base.clone();
+    let g = rival.gen() + 1;
+    rival
+        .append(old.signer(), g, old.recovery_public(), vec![tm], &any, Some(&any), &[])
+        .unwrap();
+    assert!(rival.strips_vouched(&base));
+    rival
+        .hand_over(old.signer(), thief_root.signer(), &thief_dev, thief_root.recovery_public(), &any, &any)
+        .unwrap();
+    for b in &bs {
+        assert!(rival.replaces(&held(b.as_ref())));
+        b.put(ACCOUNT, &rival.encode()).unwrap();
+    }
+    // the owner's device does not follow it
+    let _ = a.sync();
+    assert!(a.stripped);
+    assert_eq!(a.account().root(), old.owner());
+    // and answers it from its own chain: every box takes that by the race
+    let new = Keys::generate().unwrap();
+    a.hand_over(&old, &new, false).unwrap();
+    for b in &bs {
+        let now = held(b.as_ref());
+        assert_eq!(now.root(), new.owner());
+        assert!(!now.signers().accepts(&KeySigner::public(&thief_dev)));
+        assert!(!rival.replaces(&now));
+    }
+    assert_eq!(a.get("f").unwrap(), data(100_000, 5));
+}
+
 // Every device lost: the recovery key alone sets up a new device, which reads
 // every file, approves another, revokes the lost one and replaces the key (no
 // device another vouched for is left, so the new device witnesses). The new

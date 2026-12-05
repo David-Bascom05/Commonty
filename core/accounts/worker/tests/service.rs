@@ -1209,3 +1209,27 @@ fn a_removed_member_signs_nothing_signs_in_nowhere_and_leaves_the_names_table() 
     let again = w.restarted();
     assert!(!commonty_accounts_core::log::is_member(&again.state().names, &public(2)));
 }
+
+// The live log as it stands at the sign-in rules' cut-over (read from the
+// public /v1/log): it replays under today's code, its records all before
+// SIGNIN_CUTOVER, and the account's first way is vouched for
+#[test]
+fn the_live_log_replays_under_the_new_rules() {
+    let page: Value = serde_json::from_str(include_str!("live-log.json")).unwrap();
+    let records: Vec<Record> = serde_json::from_value(page["entries"].clone()).unwrap();
+    assert!(records.len() as u64 <= commonty_accounts_core::signin::SIGNIN_CUTOVER);
+    // the fleet's users owner and admin keys (fleet/fleet.json) beside it
+    let mut owner = [0u8; 32];
+    hex::decode_to_slice(page["owner"].as_str().unwrap(), &mut owner).unwrap();
+    let admins: Vec<String> = page["adminKeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap().to_string())
+        .collect();
+    let st = check_log(owner, &admins, &records).unwrap();
+    assert_eq!(st.signin.accounts.len(), 1);
+    let w = &st.signin.accounts[0];
+    assert_eq!(w.vouched, vec![w.ways[0].key]);
+    assert!(w.pending.is_empty());
+}

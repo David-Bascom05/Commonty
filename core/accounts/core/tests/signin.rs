@@ -415,6 +415,61 @@ fn every_device_lost_the_recovery_key_waits_and_then_hands_over() {
     assert!(!speaker_ok(&w, &s, &key(1), &key(60)));
 }
 
+// Records before the cut-over met the first rules: a number above the last,
+// and the root removes a vouched way at once. They replay so; later ones
+// meet today's rules
+#[test]
+fn records_before_the_cut_over_replay_under_the_first_rules() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    let i = signin::find(&w, &key(1)).unwrap();
+    let add = step(key(1), key(61), 5, Change::Add(Way { key: key(62), kind: DEVICE }));
+    let mut later = w.clone();
+    assert_eq!(signin::apply_at(&mut later, &s, &add, signin::SIGNIN_CUTOVER), Err(SignInRefused::Replayed));
+    signin::apply_at(&mut w, &s, &add, 1).unwrap();
+    let remove = step(key(1), key(60), 9, Change::Remove(key(61)));
+    let mut later = w.clone();
+    signin::apply_at(&mut later, &s, &step(key(1), key(60), 6, Change::Remove(key(61))), signin::SIGNIN_CUTOVER).unwrap();
+    assert!(speaker_ok(&later, &s, &key(1), &key(61)), "today: only asked");
+    signin::apply_at(&mut w, &s, &remove, 2).unwrap();
+    assert!(!speaker_ok(&w, &s, &key(1), &key(61)), "then: done at once");
+    assert!(!w.accounts[i].vouched.contains(&key(61)));
+}
+
+// The old recovery key adds and removes keys of its own until its share of
+// the cap is used up: the owner's vouched way still adds, and the rotation is
+// never refused for room; after it the root's share starts again
+#[test]
+fn the_old_key_never_uses_up_the_owners_room_or_blocks_a_rotation() {
+    use commonty_accounts_core::signin::MAX_KEYS;
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    let k = |n: u32| {
+        let mut b = [9u8; 32];
+        b[..4].copy_from_slice(&n.to_be_bytes());
+        b
+    };
+    let mut seq = 2;
+    let mut n = 0;
+    loop {
+        n += 1;
+        if apply(&mut w, &s, &step(key(1), key(60), seq, Change::Add(Way { key: k(n), kind: DEVICE }))).is_err() {
+            break;
+        }
+        seq += 1;
+        apply(&mut w, &s, &step(key(1), key(60), seq, Change::Remove(k(n)))).unwrap();
+        seq += 1;
+    }
+    assert_eq!(n as usize, MAX_KEYS + 1);
+    apply(&mut w, &s, &step(key(1), key(61), seq, Change::Add(Way { key: key(62), kind: DEVICE }))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(60), 0, Change::Root(key(70), key(61)))).unwrap();
+    let i = signin::find(&w, &key(1)).unwrap();
+    assert_eq!(w.accounts[i].root, key(70));
+    assert_eq!(w.accounts[i].other_adds, 0);
+}
+
 #[test]
 fn a_key_in_use_is_never_invited_or_claims() {
     let (s, w) = owner_signed_in();

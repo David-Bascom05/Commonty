@@ -161,6 +161,13 @@ about them. Git (git.md) and storage (storage.md) build on it.
   number after the last, so none skips ahead and freezes the account. The
   rotation carries none that counts: the root in force signs it and is
   removed by it, so it never applies twice and no other step stales it.
+  Records before `SIGNIN_CUTOVER` (the live log's first three) met the
+  first rules, numbers only rising and a removal done at once, and replay
+  under them.
+- Room: an account adds at most 256 keys through vouched ways and 256
+  through the recovery key or unvouched ways, counted apart, so the old
+  key's adds never use up the owner's room; a rotation starts the second
+  count again and is never refused for room.
 - Everything lost but the recovery key: it signs in, adds a device and uses
   the account at once, files included. To replace the key it asks to
   remove the lost ways, removes them after the wait, then replaces the key,

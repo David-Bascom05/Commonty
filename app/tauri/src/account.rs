@@ -181,6 +181,7 @@ impl Device {
         Some(AccountView {
             username: st.username(&account).unwrap_or(b.username),
             recovery_unfinished,
+            recovery_used_elsewhere: self.with_client(|c| Ok(c.stripped)).unwrap_or(false),
             ways,
             reminder: rules::reminder(&st.signin, &account),
             admin: commonty_accounts_core::log::is_admin(&st.names, &account),
@@ -272,8 +273,10 @@ impl Device {
     /// at once. Done only when every box, the Worker and the users service
     /// hold it; otherwise `pending` says what is left, and the syncs finish it.
     fn hand_over_both(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
-        // this device witnesses it, at the users service as at the boxes
+        // this device witnesses it, at the users service as at the boxes: it
+        // must be a witness both take, or nothing starts
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        self.witness_ok_at_users(account, &me.public())?;
         let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()), &Speak(me.as_ref()))?;
         let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
         commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
@@ -309,6 +312,18 @@ impl Device {
             });
         }
         Ok(step)
+    }
+
+    /// The users service takes this device as a rotation's witness: listed,
+    /// and vouched for (or nothing is)
+    fn witness_ok_at_users(&self, account: &Key, me: &Key) -> Result<(), String> {
+        let st = self.fresh_state()?;
+        let i = rules::find(&st.signin, account).ok_or("this account is not at the users service")?;
+        let w = &st.signin.accounts[i];
+        if !rules::listed(&w.ways, me) || !(w.vouched.is_empty() || w.vouched.contains(me)) {
+            return Err("the users service does not take this device as a witness (it was added with a recovery key alone): replace the key from a device another device approved".into());
+        }
+        Ok(())
     }
 
     /// What is left of a hand-over: boxes that do not hold it yet, the
@@ -361,6 +376,7 @@ impl Device {
             return Err("that is not the recovery key the users service still has".into());
         }
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        self.witness_ok_at_users(account, &me.public())?;
         let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()), &Speak(me.as_ref()))?;
         let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
         commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;

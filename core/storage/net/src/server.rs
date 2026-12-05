@@ -426,28 +426,28 @@ impl PieceServer {
         if new.owner != *owner || !new.valid() {
             return Answer::status(Status::Refused, "not that owner's account");
         }
-        // the chain held is checked before the lock: no request holds the
-        // other owners' requests up for its checks; under the lock it must
-        // still be the one checked
+        // every check runs before the lock: no request holds the other
+        // owners' requests up for its checks; under the lock the chain and
+        // head here must still be the ones checked
         let head_name = format!("{}{ACCOUNT_HEAD}", owner_prefix(owner));
         let held_bytes = self.store.get(name).ok();
+        let head = self.store.get(&head_name).ok();
         let held = held_bytes
             .as_deref()
             .and_then(|b| Account::decode(b).ok())
             .filter(|a| a.owner == *owner && a.valid());
-        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
-        if self.store.get(name).ok() != held_bytes {
-            return Answer::status(Status::Refused, "the account here changed meanwhile: try again");
-        }
-        let head = self.store.get(&head_name).ok();
         // the chain held, while it is the head the box remembers; the head
         // alone otherwise, and then only its exact extension
         let taken = match (&held, &head) {
-            (Some(old), Some(h)) if old.is_head(h) => new.replaces(old),
-            (Some(old), None) => new.replaces(old),
+            (Some(old), Some(h)) if old.is_head(h) => new.replaces_valid(old),
+            (Some(old), None) => new.replaces_valid(old),
             (_, Some(h)) => new.reaches(h),
             (None, None) => true,
         };
+        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        if self.store.get(name).ok() != held_bytes || self.store.get(&head_name).ok() != head {
+            return Answer::status(Status::Refused, "the account here changed meanwhile: try again");
+        }
         if !taken {
             return Answer::status(Status::Refused, "not newer than the account here");
         }

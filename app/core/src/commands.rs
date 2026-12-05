@@ -75,6 +75,9 @@ pub struct AccountView {
     pub admin: bool,
     /// a replaced recovery key the users service or some boxes do not hold yet
     pub recovery_unfinished: bool,
+    /// the boxes hold a change made with the recovery key alone that takes
+    /// every approved device away: replace the recovery key from here
+    pub recovery_used_elsewhere: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

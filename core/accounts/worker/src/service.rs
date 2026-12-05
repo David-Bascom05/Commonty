@@ -94,11 +94,15 @@ impl State {
 
     // the record at `index` of the log: its rules, and the name rule of its place in the log
     pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
-        self.apply(act, by)?;
-        if let Act::Names(e) = act {
-            log::fresh_at(e, index).map_err(Failure::Refused)?;
+        match act {
+            Act::SignIn(st) => {
+                signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
+            }
+            Act::Names(e) => {
+                self.apply(act, by)?;
+                log::fresh_at(e, index).map_err(Failure::Refused)
+            }
         }
-        Ok(())
     }
 
     pub fn username(&self, account: &Key) -> Option<String> {

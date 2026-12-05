@@ -168,6 +168,10 @@ pub struct Client {
     // the device key is held elsewhere (the app's key store): no key file is
     // read or written here, and the ring lives in memory only (open_with)
     held: bool,
+    // a chain the boxes offered that takes every vouched device away with no
+    // vouched one taking part: not followed (`Account::strips_vouched`); the
+    // owner answers it by replacing the recovery key from here
+    pub stripped: bool,
     // with a held key, the catalog and its log are sealed under this at
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
@@ -579,6 +583,7 @@ impl Client {
             account: Account::new(owner),
             root: None,
             held: false,
+            stripped: false,
             local: None,
             cat,
             stores: HashMap::new(),
@@ -928,6 +933,10 @@ impl Client {
                     // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
                         if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                            if a.strips_vouched(&self.account) {
+                                self.stripped = true;
+                                continue;
+                            }
                             self.account = a;
                         }
                     }
@@ -943,6 +952,10 @@ impl Client {
             for b in svc.newest() {
                 if let Ok(a) = Account::decode(&b) {
                     if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                        if a.strips_vouched(&self.account) {
+                            self.stripped = true;
+                            continue;
+                        }
                         self.account = a;
                     }
                 }
