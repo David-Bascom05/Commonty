@@ -924,8 +924,8 @@ fn needed_by_all(a: &Access, people: &[Key]) -> Vec<Where> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < people.len() {
-        let mut more = needed_by(a, &people[i]);
-        out.append(&mut more);
+        let more = needed_by(a, &people[i]);
+        out.extend_from_slice(&more);
         i += 1;
     }
     out
