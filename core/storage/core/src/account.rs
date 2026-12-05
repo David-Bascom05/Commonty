@@ -151,12 +151,12 @@ pub fn root_at(first: &Hash, links: &[Link], upto: usize) -> Hash {
 
 // how many links up to and including the last hand-over (0 with none): a box
 // never takes a branch that leaves its chain before this
-pub fn pinned(links: &[Link]) -> usize {
+pub fn pinned(links: &[Link]) -> u64 {
     let mut n = 0;
     let mut i = 0;
     while i < links.len() {
         if links[i].hands_over {
-            n = i + 1;
+            n = i as u64 + 1;
         }
         i += 1;
     }
