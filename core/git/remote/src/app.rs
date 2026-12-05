@@ -380,7 +380,7 @@ impl Local {
     }
 
     // the site's API, read for the page: only its GETs, nothing else
-    fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String> {
+    pub fn public(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Value, String> {
         let site = self.site.as_ref().ok_or("this app knows no git site")?;
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let plain = |p: &str| !p.is_empty() && p.len() <= 100 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));

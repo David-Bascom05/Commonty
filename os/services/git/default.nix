@@ -53,7 +53,7 @@ in
     };
     site = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = null;
+      default = pkgs.callPackage ../../../app/git-site.nix { };
       description = "The site's page and files (packages.git-site): site/git.html answers every page address, the rest is served under /_/. null: the API and cloning only.";
     };
     address = lib.mkOption {

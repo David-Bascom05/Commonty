@@ -394,57 +394,23 @@ fn admin(action: Value) -> Result<Value, String> {
 // walk's own folder and pushed to by stock git (a step asks); other
 // members' public repositories are made up here, as the site would answer
 
-fn walk_repos() -> crate::git::Repos {
+// the walk's own git world, made at the first ask, in the walk's own HOME
+fn walk_git() -> Result<&'static crate::gitworld::World, String> {
+    static WORLD_GIT: std::sync::OnceLock<crate::gitworld::World> = std::sync::OnceLock::new();
+    if let Some(w) = WORLD_GIT.get() {
+        return Ok(w);
+    }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    crate::git::Repos { root: home.join("git"), owner: "david".into(), site: "https://git.commonty.org".into() }
+    let w = crate::gitworld::World::at(&home.join("gitworld"), "david")?;
+    Ok(WORLD_GIT.get_or_init(|| w))
 }
 
 fn git(action: Value) -> Result<Value, String> {
-    let op: commonty_app_core::git::Git = serde_json::from_value(action).map_err(|e| e.to_string())?;
-    match op {
-        commonty_app_core::git::Git::Public { path, query } => {
-            if !commonty_app_core::git::public_ok(&path, &query) {
-                return Err("not something the site answers".into());
-            }
-            site(&path, &query)
-        }
-        op => walk_repos().handle(&op),
+    let a = crate::git::action(action)?;
+    match a {
+        commonty_git::app::Action::Public { path, query } => site(&path, &query),
+        a => walk_git()?.run(a),
     }
-}
-
-fn stock_git(dir: &std::path::Path, args: &[&str]) -> Result<(), String> {
-    let o = std::process::Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
-        .env("GIT_AUTHOR_NAME", "david")
-        .env("GIT_AUTHOR_EMAIL", "david@commonty.org")
-        .env("GIT_COMMITTER_NAME", "david")
-        .env("GIT_COMMITTER_EMAIL", "david@commonty.org")
-        .output()
-        .map_err(|e| format!("git {args:?}: {e}"))?;
-    if !o.status.success() {
-        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&o.stderr)));
-    }
-    Ok(())
-}
-
-/// What a person pushes, in the walk and the end-to-end test: a README,
-/// code and a folder, then a second commit that changes the code
-pub fn push_example(work: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
-    let w = |p: &str, text: &str| std::fs::write(work.join(p), text).map_err(|e| format!("{p}: {e}"));
-    std::fs::create_dir_all(work.join("src")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(work.join("docs")).map_err(|e| e.to_string())?;
-    stock_git(work, &["init", "--quiet", "--initial-branch=main"])?;
-    w("README.md", "# Garden planner\n\nWhere and when to plant.\n\n- [the notes](docs/notes.md)\n- **bold** and `code`\n\n<script>document.title='pwned'</script>\n")?;
-    w("src/main.rs", "// the planner\nfn main() {\n    println!(\"plant\");\n}\n")?;
-    w("docs/notes.md", "Tomatoes after the last frost.\n")?;
-    stock_git(work, &["add", "-A"])?;
-    stock_git(work, &["commit", "--quiet", "-m", "First planting"])?;
-    w("src/main.rs", "// the planner\nfn main() {\n    println!(\"plant beans\");\n    println!(\"water\");\n}\n")?;
-    stock_git(work, &["commit", "--quiet", "-am", "Beans, and watering\n\nThe second season."])?;
-    stock_git(work, &["push", "--quiet", &to.to_string_lossy(), "main"])
 }
 
 fn member_repo(owner: &str, name: &str, about: &str, lang: &str, ago: u64) -> Value {
@@ -541,9 +507,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         if let Some(repo) = value["gitPush"].as_str() {
-            let to = walk_repos().root.join("david").join(format!("{repo}.git"));
-            let work = walk_repos().root.join(format!("work-{repo}"));
-            push_example(&work, &to)?;
+            walk_git()?.push_example(repo)?;
         }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;

@@ -473,9 +473,14 @@ function branchPicker(p, host, repo, ref, target) {
   return wrap;
 }
 
+// the HTTPS clone address: the site's, never the app's commonty:// one
+function httpsOf(p, repo) {
+  return /^https:\/\//.test(repo.cloneUrl ?? "") ? repo.cloneUrl : `https://git.commonty.org/${p.owner}/${p.repo}.git`;
+}
+
 function cloneBox(p, host, repo) {
   const button = el("button", { type: "button", className: "gbtn primary", ariaHasPopup: "dialog" }, icon("code", 16), el("span", { text: "Clone" }), icon("down", 14));
-  const https = repo.cloneUrl || `https://git.commonty.org/${p.owner}/${p.repo}.git`;
+  const https = httpsOf(p, repo);
   const ways = [];
   // commonty:// is the owner's own address, read and write (git.md, Decided)
   if (!host.web && p.owner === host.me()) ways.push(["Commonty app", `commonty://${p.owner}/${p.repo}`]);
@@ -552,7 +557,7 @@ function code(p, host, root) {
 }
 
 function emptyRepo(p, host, repo) {
-  const address = host.web ? (repo.cloneUrl || `https://git.commonty.org/${p.owner}/${p.repo}.git`) : `commonty://${p.owner}/${p.repo}`;
+  const address = host.web ? httpsOf(p, repo) : `commonty://${p.owner}/${p.repo}`;
   const lines = host.web ? [`git clone ${address}`] : [`git remote add origin ${address}`, `git push -u origin ${repo.defaultBranch || "main"}`];
   return el("div", { className: "card empty-repo" },
     el("b", { text: "Nothing here yet" }),

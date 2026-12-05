@@ -1,11 +1,12 @@
 //! Git in the window (docs/design/git.md, API): what the window may ask of
 //! the member's repositories through the one `git` command, and the checks
-//! every name, ref, path and site address passes before it reaches a folder,
-//! a git command or the network
+//! every name, ref, path and site address passes at the window's edge, before
+//! `commonty_git::app` (which checks again) is asked
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// One thing the window asks; the answers are the shapes of git.md's API
+/// One thing the window asks; the answers are the shapes of git.md's API.
+/// Anything else the window sends is refused here
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Git {
@@ -182,6 +183,45 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
         })
 }
 
+impl Git {
+    /// Every name, ref, path and site read in the action is one the pages
+    /// make; Err says which is not
+    pub fn check(&self) -> Result<(), String> {
+        let repo = |r: &str| if repo_ok(r) { Ok(()) } else { Err(format!("{r} is not a repository name")) };
+        let at = |a: &Option<String>| match a.as_deref() {
+            None | Some("") => Ok(()),
+            Some(r) if ref_ok(r) => Ok(()),
+            Some(r) => Err(format!("{r} is not a branch, tag or commit")),
+        };
+        let path = |p: &Option<String>| match p.as_deref() {
+            None | Some("") => Ok(()),
+            Some(p) if path_ok(p) => Ok(()),
+            Some(p) => Err(format!("{p} is not a path in a repository")),
+        };
+        match self {
+            Git::Repos | Git::Search { .. } => Ok(()),
+            Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
+            Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
+            Git::Blob { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
+            Git::Readme { repo: r, at: a } | Git::Paths { repo: r, at: a } => repo(r).and(at(a)),
+            Git::Commits { repo: r, at: a, path: p, after, .. } => repo(r).and(at(a)).and(path(p)).and(match after.as_deref() {
+                Some(x) if !id_ok(x) => Err("not a commit id".into()),
+                _ => Ok(()),
+            }),
+            Git::Commit { repo: r, id } => repo(r).and(if id_ok(id) || ref_ok(id) { Ok(()) } else { Err("not a commit".into()) }),
+            Git::SearchCode { repo: r, .. } => r.as_deref().map_or(Ok(()), repo),
+            Git::Describe { repo: r, default_branch, description, .. } => repo(r)
+                .and(at(default_branch))
+                .and(if description.as_ref().is_some_and(|d| d.len() > MOST_DESCRIPTION) { Err("the description is too long".into()) } else { Ok(()) }),
+            Git::Create { repo: r, description, .. } => repo(r).and(if description.len() > MOST_DESCRIPTION { Err("the description is too long".into()) } else { Ok(()) }),
+            Git::Rename { repo: r, to } => repo(r).and(repo(to)),
+            Git::NewBranch { repo: r, name, from } => repo(r).and(at(&Some(name.clone()))).and(at(&Some(from.clone()))),
+            Git::DeleteBranch { repo: r, name } => repo(r).and(at(&Some(name.clone()))),
+            Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +255,19 @@ mod tests {
             assert!(!path_ok(bad), "{bad:?}");
         }
         assert!(id_ok("f4e1770") && !id_ok("xyz1") && !id_ok("abc"));
+    }
+
+    #[test]
+    fn the_windows_edge_refuses_what_the_pages_never_send() {
+        let check = |j: &str| serde_json::from_str::<Git>(j).unwrap().check();
+        assert!(check(r#"{"do":"tree","repo":"garden","ref":"main","path":"src"}"#).is_ok());
+        assert!(check(r#"{"do":"tree","repo":"../x"}"#).is_err());
+        assert!(check(r#"{"do":"blob","repo":"garden","path":"../../etc/passwd"}"#).is_err());
+        assert!(check(r#"{"do":"commits","repo":"garden","ref":"--output=/tmp/x"}"#).is_err());
+        assert!(check(r#"{"do":"newBranch","repo":"garden","name":"-f","from":"main"}"#).is_err());
+        assert!(check(r#"{"do":"rename","repo":"garden","to":"Garden"}"#).is_err());
+        assert!(check(r#"{"do":"public","path":"repos/ann/x/raw","query":{}}"#).is_err());
+        assert!(check(r#"{"do":"create","repo":"garden","description":"Where and when to plant."}"#).is_ok());
     }
 
     #[test]

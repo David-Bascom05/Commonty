@@ -329,10 +329,10 @@ still empty after the walk.
 
 ## Git
 
-The member's repositories are bare git repositories in the app's data
-folder, `git/<username>/<repo>.git`, read by running git (so git must be
-installed; the app says so when it is not). They are in the clear on the
-device, as any clone is, and not yet taken from or kept in storage
-(docs/design/git.md, Decided, and Built and not yet). Other members' public
-repositories are read from the site by the app (`git` with `do: "public"`,
-only the site's own GETs), never by the window.
+The window's `git` command is answered by `commonty_git::app`: the member's
+repositories are mirrored from storage into bare git repositories in the
+app's data folder (`git/`), in the clear on the device as any clone is, and
+read there; mirroring runs git, so git must be installed. Each action is
+checked at the window's edge first (`core/src/git.rs`). Other members'
+public repositories are read from the site by the app (`do: "public"`, only
+the site's own GETs), never by the window.

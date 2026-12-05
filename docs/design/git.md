@@ -129,14 +129,13 @@ Picked while building the pages (2026-12-05), for David to review:
   repository and Settings, and offers only the HTTPS clone address. In the
   app, the `commonty://` address is shown for the member's own repositories
   only, and HTTPS beside it once a repository is public.
-- The app's own copy of a repository is a bare git repository in its data
-  folder (`git/<owner>/<repo>.git`), in the clear on the device as any clone
-  is. Until the app takes its copies from storage through
-  `git-remote-commonty`'s library, a repository made in the app is pushed to
-  by path (`git push <that folder>`), and the empty repository's page shows
-  the `commonty://` commands that will push there once it does.
-- The app reads its copies by asking git, as `git-remote-commonty` does:
-  the app needs git installed, and says so when it is not.
+- The window's `git` command checks every action at the window's edge
+  (`app/core/src/git.rs`: only the actions the pages send, every repository
+  name, ref, path and site read in them) before `commonty_git::app` takes
+  it. The list and a repository's card sync the device with the boxes first,
+  so a push from another device or the terminal shows when they open.
+- Other members' public repositories are read from the site by the app, not
+  the window, while the app is unlocked, without holding the device.
 - A README is drawn by the kit's own Markdown reader: elements made one by
   one with their text as text. HTML in it is dropped (its tags removed, the
   words between kept). Links to other files of the repository stay in the
@@ -325,6 +324,12 @@ Built (`core/git/`):
   gives it; a record naming someone else's username takes nothing of theirs
   down. What no served tip reaches is pruned. On when fleet.json has
   `gitUrl` and `usersUrl` (neither is set yet).
+- The pages (Pages above), in the app (Git on Home, the window's `git`
+  command calling `commonty_git::app`) and on the site (`packages.git-site`,
+  the box's `commonty.git.site` by default): the member's repositories,
+  members' public ones, search, a member, New repository, a repository's
+  Code, files, Commits, a commit's diff, Branches and Settings. The kit gained
+  a repository header, a file tree, code, a diff and a Markdown reader.
 - Tests: the rules' property tests; stock git end to end on two devices
   (push, clone, refused push, force-push, pushes made apart, going public and
   back, a stale device writing nothing in the clear, a rollback refused, the
@@ -332,18 +337,16 @@ Built (`core/git/`):
   box serving signed tips only (one taken away, an unsigned one, another
   owner's claim to the name, a force-push dropping a commit, going private);
   the API and search; `git-vm`, a public clone over HTTP from another
-  machine.
+  machine; the app's end-to-end git test (made in the app, pushed to by
+  stock git, read back) and its walk through every Git screen on that
+  repository; `git-site`, the site's page for an anonymous visitor in
+  Chromium, and the Markdown reader against hostile input.
 
 Not yet:
 
 - The tunnel and DNS for git.commonty.org (proposed below, not made).
-- The app's side is a library, `commonty_git::app` (`Local::run` takes the
-  `{ do: ... }` actions above and answers their shapes, every one including
-  `last`, `paths`, `create`, `rename`, `delete`, `newBranch`, `deleteBranch`
-  and `public`); the window's `git` command that calls it, and the pages,
-  come with the pages. It mirrors with the git command, so Windows and
+- The app mirrors with the git command (`commonty_git::app`), so Windows and
   Android need git beside the app for now.
-- `packages.git-site` set as the box's `commonty.git.site`: with the pages.
 - Boxes telling each other of a push: a box that missed one serves the older
   tip until the owner's device reaches it.
 - A packed history in a public repository's old packs stays on the boxes'

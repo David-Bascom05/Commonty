@@ -3705,6 +3705,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-git";
+            packageId = "commonty-git";
+          }
+          {
             name = "commonty-mail";
             packageId = "commonty-mail";
           }

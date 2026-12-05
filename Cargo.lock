@@ -1125,6 +1125,7 @@ dependencies = [
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
+ "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-storage",

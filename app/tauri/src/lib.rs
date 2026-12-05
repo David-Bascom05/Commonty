@@ -7,7 +7,7 @@ mod commands;
 mod device;
 mod devkey;
 mod git;
-mod gitread;
+mod gitworld;
 mod mail;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]

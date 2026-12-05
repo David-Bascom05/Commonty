@@ -327,6 +327,7 @@ in
   app = pkgs.callPackage ../app/package.nix {
     runTests = true;
     commonty = pkgs.callPackage ../core/cli/package.nix { };
+    commontyGit = pkgs.callPackage ../core/git/package.nix { };
   };
 
   # the Rust the proofs were extracted from is the Rust in this tree: each

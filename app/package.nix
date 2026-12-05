@@ -29,8 +29,11 @@
   xvfb-run,
   xdotool,
   dbus,
-  # Git reads the member's repositories by asking git (tauri/src/gitread.rs)
+  # Git: the member's repositories are mirrored by running git
   git,
+  # git-remote-commonty, which stock git pushes through in the git test and
+  # the walk (tauri/src/gitworld.rs)
+  commontyGit ? null,
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
@@ -94,6 +97,9 @@ let
     # the inbox test runs the mail Worker beside the app's devices
     + ''
       export NODE=${nodejs}/bin/node COMMONTY_MAIL_WORKER=${../workers/mail}
+    ''
+    + lib.optionalString (commontyGit != null) ''
+      export PATH=${commontyGit}/bin:$PATH
     '';
     # ssh-keygen makes the test's admin key; git, the end-to-end git test's
     nativeCheckInputs = [
@@ -185,6 +191,8 @@ if runTests then
         grep -q 'refused' refused
         if DISPLAY=:7 ${app}/bin/commonty-app --frame-test 2> refused; then exit 1; fi
         grep -q 'is not an Xvfb' refused
+        # stock git pushes to the walk's repository through git-remote-commonty
+        ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         timeout 400 xvfb-run -a -s "-screen 0 1400x900x24" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }
