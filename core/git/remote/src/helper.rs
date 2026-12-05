@@ -98,9 +98,14 @@ impl Helper {
             }
         }
         let l = Loaded::load(repo::area(&mut self.c, &self.repo, public).as_mut(), &owner, &self.repo, &signers);
-        for r in &l.refused {
+        let unread = l.refused.iter().filter(|r| r.contains("pieces could be read")).count();
+        for r in l.refused.iter().filter(|r| !r.contains("pieces could be read")) {
             eprintln!("commonty: left out, did not check out: {r}");
         }
+        if unread > 0 {
+            eprintln!("commonty: {unread} record(s) not reachable now; using what this device kept");
+        }
+        let l = l.with_kept(&self.state, &owner, &self.repo, &signers);
         l
     }
 
@@ -181,6 +186,7 @@ impl Helper {
             &updates,
             &self.listed,
             &self.fresh,
+            &self.state,
         );
         for (dst, a) in &answers {
             match a {

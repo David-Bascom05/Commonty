@@ -9,6 +9,7 @@ use commonty_git_core::tips::{self, Id, Mark, Tip};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Signers;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 // a file larger than this is refused at push (git.md, Decided)
 pub const MOST_FILE: u64 = 50 * 1000 * 1000;
@@ -80,6 +81,64 @@ impl Loaded {
             }
         }
         l
+    }
+
+    // Every record that ever checked out here is kept in `dir` (the
+    // repository's own folder for this remote): offline, the device still
+    // knows the tips it saw, and a box that lost a record cannot take this
+    // device back. Kept records are checked again, against the account now.
+    pub fn with_kept(mut self, dir: &Path, owner: &Key, repo: &str, signers: &Signers) -> Loaded {
+        let tips = dir.join("records").join("tips");
+        let metas = dir.join("records").join("meta");
+        let _ = std::fs::create_dir_all(&tips);
+        let _ = std::fs::create_dir_all(&metas);
+        let have: std::collections::BTreeSet<Id> = self.refs.values().flatten().map(|(id, _)| *id).collect();
+        for e in std::fs::read_dir(&tips).into_iter().flatten().flatten() {
+            let Some(id) = unhex32(&e.file_name().to_string_lossy()) else { continue };
+            if have.contains(&id) {
+                continue;
+            }
+            let Ok(b) = std::fs::read(e.path()) else { continue };
+            if id_of(&b) != id {
+                continue;
+            }
+            if let Some(r) = TipRecord::decode(&b).filter(|r| r.valid(owner, repo, signers)) {
+                self.refs.entry(r.refname.clone()).or_default().push((id, r));
+            }
+        }
+        let mut metas_all: Vec<(Id, Meta)> = self.meta.take().into_iter().collect();
+        for e in std::fs::read_dir(&metas).into_iter().flatten().flatten() {
+            let Some(id) = unhex32(&e.file_name().to_string_lossy()) else { continue };
+            let Ok(b) = std::fs::read(e.path()) else { continue };
+            if id_of(&b) != id {
+                continue;
+            }
+            if let Some(m) = Meta::decode(&b).filter(|m| m.valid(owner, repo, signers)) {
+                metas_all.push((id, m));
+            }
+        }
+        self.meta = newest_meta(metas_all);
+        self.keep(dir);
+        self
+    }
+
+    // what checked out, kept for next time
+    pub fn keep(&self, dir: &Path) {
+        let base = dir.join("records");
+        let put = |sub: &str, id: &Id, bytes: &[u8]| {
+            let d = base.join(sub);
+            let name = hex(id);
+            if !d.join(&name).exists() {
+                let _ = std::fs::create_dir_all(&d);
+                let _ = commonty_storage::boxes::atomic_write(&d, &name, bytes, None);
+            }
+        };
+        for (id, t) in self.refs.values().flatten() {
+            put("tips", id, &t.encode());
+        }
+        if let Some((id, m)) = &self.meta {
+            put("meta", id, &m.encode());
+        }
     }
 
     fn tips(&self, r: &str) -> Vec<Tip> {
@@ -249,12 +308,16 @@ pub fn push(
     updates: &[Update],
     listed: &BTreeMap<String, String>,
     fresh: &Fresh,
+    kept: &Path,
 ) -> (Vec<(String, Result<(), String>)>, Loaded) {
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();
     let (meta, public) = locate(c, repo);
-    let mut l = Loaded::load(area(c, repo, public).as_mut(), &owner, repo, &signers);
+    let mut l = Loaded::load(area(c, repo, public).as_mut(), &owner, repo, &signers).with_kept(kept, &owner, repo, &signers);
+    let meta = meta.or_else(|| l.meta.clone());
+    // public as this device last knew it, if the boxes cannot say now
+    let public = public || l.meta.as_ref().is_some_and(|(_, m)| m.public);
     if public {
         if let Err(e) = fresh.may_publish(c, meta.as_ref().map(|(_, m)| m)) {
             return (updates.iter().map(|u| (u.dst.clone(), Err(e.clone()))).collect(), l);
@@ -372,6 +435,7 @@ pub fn push(
     for (id, rec) in signed {
         l.refs.entry(rec.refname.clone()).or_default().push((id, rec));
     }
+    l.keep(kept);
     (answers, l)
 }
 
