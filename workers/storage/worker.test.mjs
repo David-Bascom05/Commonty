@@ -1262,6 +1262,16 @@ test('racing hand-overs: the same rule as the boxes', async () => {
     const held = decodeAccount(unhex(c.held));
     const next = decodeAccount(unhex(c.new));
     assert.notEqual(await accountCheck(next, hex(next.owner)), null, c.name);
+    assert.notEqual(await accountCheck(held, hex(held.owner)), null, c.name);
     assert.equal(replacesAccount(next, held), c.takes, c.name);
   }
+  // a service holding the thief's chain keeps the owner's of the same length
+  const c = fixture.races.find((x) => x.name === 'owner over thief');
+  const owner = c.new;
+  const { env } = await service({ OWNERS: hex(decodeAccount(unhex(owner)).owner) });
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  assert.equal(await take(c.held), 200);
+  assert.equal(await take(owner), 200);
+  assert.equal(await take(c.held), 409, 'the thief never takes it back');
 });

@@ -1636,12 +1636,11 @@ fn boxes_refuse_the_old_root_once_they_hold_the_hand_over() {
     // the same old-root chain is refused where the hand-over is
     assert!(as_old!(0).put(ACCOUNT, &fork.encode()).is_err());
     assert!(lb.put(ACCOUNT, &fork.encode()).is_err());
-    // the owner takes box 2 back with the new key
+    // the laptop's next sync takes box 2 back: its hand-over, witnessed by
+    // the laptop, beats a branch only the old root signed, with no take-back
     laptop.sync().unwrap();
-    assert_eq!(laptop.account_pending(), vec![lagging]);
-    let plan = laptop.plan_take_back().unwrap();
-    let t = laptop.take_back(&new, &plan).unwrap();
-    assert!(t.pending.is_empty(), "{t:?}");
+    assert!(laptop.account_pending().is_empty());
+    let _ = lagging;
     for b in &w.boxes {
         let s = b.server.signers(&owner);
         assert!(!s.accepts(&old.owner()) && !s.accepts(&extra.public()));

@@ -200,51 +200,59 @@ fn race_cases() -> Vec<(&'static str, Account, Account)> {
         sign: k.public(),
         seal: k.seal_public(),
     };
-    let (a, b, t) = (dev(31), dev(32), dev(37));
-    let (am, bm, tm) = (member(&a, 31), member(&b, 32), member(&t, 37));
+    let (a, b, t, n9) = (dev(31), dev(32), dev(37), dev(39));
+    let (am, bm, tm, nm) = (member(&a, 31), member(&b, 32), member(&t, 37), member(&n9, 39));
     let rec = root.recovery_public();
-    let mut base = Account::new(root.owner());
-    base.append(root.signer(), 0, rec, vec![am.clone(), bm.clone()], &any, None, &[])
-        .unwrap();
-    let (n1, n2, thief) = (Keys::from_master([22; 32]), Keys::from_master([23; 32]), Keys::from_master([24; 32]));
+    let (n1, n2, thief) = (
+        Keys::from_master([22; 32]),
+        Keys::from_master([23; 32]),
+        Keys::from_master([24; 32]),
+    );
+    let first = |ms: Vec<Member>| {
+        let mut c = Account::new(root.owner());
+        c.append(root.signer(), 0, rec, ms, &any, None, &[]).unwrap();
+        c
+    };
     let hand = |c: &Account, by: &Keys, to: &Keys, w: &FileDeviceKey| {
         let mut c = c.clone();
         c.hand_over(by.signer(), to.signer(), w, to.recovery_public(), &any, &any).unwrap();
         c
     };
-    let add = |c: &Account, by: &dyn KeySigner, ms: Vec<Member>, rec| {
+    let set = |c: &Account, by: &dyn KeySigner, ms: Vec<Member>, rec| {
         let mut c = c.clone();
         let g = c.gen() + 1;
         c.append(by, g, rec, ms, &any, Some(&any), &[]).unwrap();
         c
     };
-    // the owner's hand-over, and a thief's: its own device, then its hand-over
+    let base = first(vec![am.clone()]);
+    let mut base2 = base.clone();
+    base2.append(&a, 0, rec, vec![am.clone(), bm.clone()], &any, None, &[bm.seal]).unwrap();
+    // the owner's hand-over; the thief's: the old root takes every device away,
+    // lists its own, hands over (nothing vouched in its branch)
     let owner = hand(&base, &root, &n1, &a);
-    let rival = hand(&add(&base, root.signer(), vec![tm.clone()], rec), &root, &thief, &t);
-    // the owner handed over twice; an old-root hand-over off the base witnessed by b
-    let twice = hand(&owner, &n1, &n2, &a);
-    let old = hand(&base, &root, &thief, &b);
-    // a revoked device b and the old key, against a revoke and a thief
-    let revoked = add(&base, &a, vec![am.clone()], rec);
-    let after = hand(&add(&revoked, root.signer(), vec![am.clone(), tm.clone()], rec), &root, &thief, &t);
-    // a deeper fork: the owner's device added b first
-    let one = {
-        let mut c = Account::new(root.owner());
-        c.append(root.signer(), 0, rec, vec![am.clone()], &any, None, &[]).unwrap();
-        c
-    };
-    let mut grown = one.clone();
-    grown.append(&a, 0, rec, vec![am.clone(), bm.clone()], &any, None, &[bm.seal]).unwrap();
-    let thief_on_grown = hand(&add(&grown, root.signer(), vec![tm.clone()], rec), &root, &thief, &t);
-    let deep = hand(&one, &root, &n1, &a);
-    let owner_on_grown = hand(&grown, &root, &n1, &a);
+    let rival = hand(&set(&base, root.signer(), vec![tm.clone()], rec), &root, &thief, &t);
+    // the review's H1: a fork before the owner's last link, two hand-overs
+    let owner2 = hand(&base2, &root, &n1, &b);
+    let deep = hand(
+        &hand(&set(&set(&base, root.signer(), vec![tm.clone()], rec), root.signer(), vec![tm.clone()], rec), &root, &thief, &t),
+        &thief,
+        &n2,
+        &t,
+    );
+    // a revoked device and the old key, against a revoke a vouched device made
+    let two = first(vec![am.clone(), bm.clone()]);
+    let revoked = hand(&set(&two, &a, vec![am.clone()], rec), &root, &n1, &a);
+    let stolen = hand(&two, &root, &thief, &b);
+    // every device lost: the recovery key lists a new device and hands over
+    let recovered = hand(&set(&base, root.signer(), vec![nm.clone()], rec), &root, &n1, &n9);
     vec![
         ("owner over thief", rival.clone(), owner.clone()),
-        ("thief over owner", owner.clone(), rival),
-        ("old fork over two hand-overs", twice, old.clone()),
-        ("old fork over a witnessed hand-over", owner, old),
-        ("removed device", after, hand(&base, &root, &thief, &b)),
-        ("deeper fork", thief_on_grown.clone(), deep),
-        ("owner at the true fork", thief_on_grown, owner_on_grown),
+        ("thief over owner", owner.clone(), rival.clone()),
+        ("owner over an earlier fork with two hand-overs", deep.clone(), owner2.clone()),
+        ("an earlier fork over the owner", owner2, deep),
+        ("stolen device over a vouched revoke", revoked.clone(), stolen.clone()),
+        ("vouched revoke over a stolen device", stolen, revoked),
+        ("the recovery key alone, every device lost", base.clone(), recovered),
+        ("owner over the root taking every device away", rival, owner),
     ]
 }

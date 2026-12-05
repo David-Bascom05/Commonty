@@ -396,19 +396,15 @@ fn a_box_that_missed_the_hand_over_refuses_the_old_root_once_it_has_it() {
     thief.sync().unwrap();
     let theirs = held(bs[2].as_ref());
     assert!(theirs.member(&thief.device_key().public()).is_some());
-    // the box comes back: the owner's chain is a root branch there, taken
-    // back with the new key; from then the old root and the thief are out
+    // the box comes back: the owner's hand-over, witnessed by the laptop (a
+    // device vouched for where the chains part), replaces the thief's branch,
+    // which only the old root signed, at the laptop's next sync; from then the
+    // old root and the thief are out
     let mut a = Client::open(&dir.path().join("laptop")).unwrap();
     attach(&mut a, &bs);
     a.sync().unwrap();
-    assert!(
-        !a.account_pending().is_empty(),
-        "the box holds the thief's branch"
-    );
-    let plan = a.plan_take_back().unwrap();
-    assert_eq!(plan.forks, 1);
-    a.take_back(&new, &plan).unwrap();
-    assert!(a.account_pending().is_empty());
+    assert!(a.account_pending().is_empty(), "the owner's chain took the box back");
+    assert_eq!(a.plan_take_back().unwrap().forks, 0);
     let now = held(bs[2].as_ref());
     assert_eq!(now.root(), new.owner());
     assert!(!now.signers().accepts(&old.owner()));
@@ -587,4 +583,69 @@ fn the_owners_hand_over_wins_a_box_a_thief_reached_first() {
         assert!(!longer.replaces(&now));
     }
     assert_eq!(a.get("f").unwrap(), data(100_000, 4));
+}
+
+// Every device lost: the recovery key alone sets up a new device, which reads
+// every file, approves another, revokes the lost one and replaces the key (no
+// device another vouched for is left, so the new device witnesses). The new
+// key and both new devices read everything; the old key sets up nothing; the
+// hand-over vouches for the new devices, so the next replacement needs one.
+#[test]
+fn every_device_lost_the_recovery_key_alone_recovers_everything() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, old_text) = Client::init(&dir.path().join("lost"), "lost").unwrap();
+    attach(&mut a, &bs);
+    let files: Vec<Vec<u8>> = (0..3).map(|i| data(120_000, 50 + i)).collect();
+    for (i, f) in files.iter().enumerate() {
+        a.put(&format!("f{i}"), f).unwrap();
+    }
+    a.sync().unwrap();
+    let owner = a.owner();
+    drop(a);
+    // a new device from the recovery key alone
+    let mut b = Client::recover(&dir.path().join("b"), "b", &old_text).unwrap();
+    attach(&mut b, &bs);
+    b.sync().unwrap();
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(b.get(&format!("f{i}")).unwrap(), *f);
+    }
+    // it keeps using the account: saves, approves another device
+    b.put("new", b"written after the loss").unwrap();
+    b.sync().unwrap();
+    let cd = dir.path().join("c");
+    let code = request_join(&cd, "c", bs[0].clone(), &rec(0)).unwrap();
+    b.approve(&code).unwrap();
+    let (mut c, _) = finish_join(&cd, bs[0].clone()).unwrap();
+    attach(&mut c, &bs);
+    c.sync().unwrap();
+    assert_eq!(c.get("f1").unwrap(), files[1]);
+    // the lost device is still vouched for: this one cannot witness a hand-over yet
+    let old = Keys::from_recovery(&old_text).unwrap();
+    let new = Keys::generate().unwrap();
+    assert!(b.hand_over(&old, &new, false).is_err());
+    // it revokes the lost device; nothing vouched is left, so it may
+    b.sync().unwrap();
+    b.revoke("lost").unwrap();
+    assert!(b.account().vouched().is_empty());
+    let r = b.hand_over(&old, &new, false).unwrap();
+    assert!(r.dropped.is_empty(), "every device the owner has now stays");
+    assert_eq!(b.account().vouched().len(), 2, "the hand-over vouches for b and c");
+    // the new key and both devices read everything; the old key nothing
+    let mut fresh = Client::recover_account(&dir.path().join("fresh"), "fresh", &new.recovery_key(), owner).unwrap();
+    attach(&mut fresh, &bs);
+    fresh.sync().unwrap();
+    c.sync().unwrap();
+    for cl in [&fresh, &c] {
+        for (i, f) in files.iter().enumerate() {
+            assert_eq!(cl.get(&format!("f{i}")).unwrap(), *f);
+        }
+        assert_eq!(cl.get("new").unwrap(), b"written after the loss");
+    }
+    let mut stale = Client::recover_account(&dir.path().join("stale"), "stale", &old_text, owner).unwrap();
+    attach(&mut stale, &bs);
+    assert!(stale.sync().is_err());
+    // the next replacement: from a vouched device, as any
+    let newer = Keys::generate().unwrap();
+    c.hand_over(&new, &newer, false).unwrap();
 }

@@ -3,7 +3,7 @@ use crate::crypto;
 use crate::keys::{seal_to, verify, GenKeys, Key, KeySigner, Ring, Signers};
 use crate::Error;
 use commonty_storage_core::account::{
-    chain_ok, may_replace, pinned, race_wins, root_at, Link as CoreLink,
+    chain_ok, may_replace, pinned, race_wins, root_at, vouched, Link as CoreLink,
 };
 
 // The owner's account on the boxes (`account`): a chain of signed links, each
@@ -74,6 +74,9 @@ pub struct Account {
 }
 
 const MAGIC: &[u8; 8] = b"CTYACCT1";
+// links in a chain: far more than a lifetime of devices and revokes, and a
+// bound on the rule checks anyone can make a box run
+pub const MOST_LINKS: usize = 4096;
 
 fn put_link_body(w: &mut Writer, l: &Link) {
     w.u64(l.gen);
@@ -148,6 +151,10 @@ impl Account {
         }
         let owner = r.hash()?;
         let n = r.count(8)?;
+        // a bound on what a box checks for anyone who offers a chain
+        if n > MOST_LINKS {
+            return Err(Error::Corrupt("account too long"));
+        }
         let mut links = Vec::with_capacity(n);
         for _ in 0..n {
             links.push(get_link(r.bytes()?)?);
@@ -198,6 +205,11 @@ impl Account {
     // the root in force for link `i`: after the links before it
     pub fn root_at(&self, i: usize) -> Key {
         root_at(&self.owner, &self.core_links(), i)
+    }
+
+    // the devices a vouched device brought in (core::account::vouched)
+    pub fn vouched(&self) -> Vec<Key> {
+        vouched(&self.owner, &self.core_links(), self.links.len())
     }
 
     // links up to and including the last hand-over
@@ -379,7 +391,16 @@ impl Account {
         keys: &GenKeys,
         prev: &GenKeys,
     ) -> Result<(), Error> {
-        let devices = self.devices().to_vec();
+        // the new generation goes to the vouched devices only: a device the
+        // root alone (an old key) listed gets nothing new. With none vouched
+        // (every device lost, the recovery key alone) all listed devices stay.
+        let v = self.vouched();
+        let devices: Vec<Member> = self
+            .devices()
+            .iter()
+            .filter(|d| v.is_empty() || v.contains(&d.sign))
+            .cloned()
+            .collect();
         let gen = self.gen().checked_add(1).ok_or(Error::Refused(
             "no generation is left after this one".into(),
         ))?;

@@ -165,31 +165,90 @@ pub fn pinned(links: &[Link]) -> usize {
     n
 }
 
-// A hand-over at link `i`: by the root in force, witnessed by a device of the
-// link before, moving the generation and sealing the one before, to a key
-// that was never a root nor a device of the link before
+// The devices of link `i` a vouched device brought in: kept from `kept`
+// (the vouched devices before), or new here when a vouched device signed it
+fn vouched_step(kept: &[Hash], prev: &[Hash], devices: &[Hash], by_device: bool) -> Vec<Hash> {
+    let mut out = Vec::new();
+    let mut j = 0;
+    while j < devices.len() {
+        if contains_key(kept, &devices[j]) || (by_device && !contains_key(prev, &devices[j])) {
+            out.push(devices[j]);
+        }
+        j += 1;
+    }
+    out
+}
+
+// The vouched devices after the links before `upto`: the first link's, and
+// any a link signed by a vouched device added; a link the root alone, or a
+// device nobody vouched for, signed only takes devices away. Whoever holds
+// only a root key (an old recovery key, say) can list devices of its own but
+// never vouch for them. A hand-over made when none was vouched (the owner
+// recovering with the recovery key alone, every device lost) vouches for the
+// devices it lists, so the account has vouched devices again after it.
+pub fn vouched(first: &Hash, links: &[Link], upto: usize) -> Vec<Hash> {
+    if upto == 0 || links.is_empty() {
+        return Vec::new();
+    }
+    let mut v = links[0].devices.clone();
+    let mut root = *first;
+    let mut i = 1;
+    while i < upto && i < links.len() {
+        let by_device = !same_hash(&links[i].signer, &root) && contains_key(&v, &links[i].signer);
+        if links[i].hands_over && v.is_empty() {
+            v = links[i].devices.clone();
+        } else {
+            v = vouched_step(&v, &links[i - 1].devices, &links[i].devices, by_device);
+        }
+        if links[i].hands_over {
+            root = links[i].new_root;
+        }
+        i += 1;
+    }
+    v
+}
+
+// A hand-over's witness: a vouched device of the link before; or, when none
+// is vouched any more, any device of the link before (the recovery path)
+fn witness_ok(first: &Hash, links: &[Link], i: usize) -> bool {
+    let v = vouched(first, links, i);
+    if v.is_empty() {
+        contains_key(&links[i - 1].devices, &links[i].witness)
+    } else {
+        contains_key(&v, &links[i].witness)
+    }
+}
+
+// A hand-over at link `i`: by the root in force, witnessed by a vouched
+// device of the link before, moving the generation and sealing the one
+// before, to a key that was never a root nor a device of the link before
 fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
     let prev = &links[i - 1];
     let next = &links[i];
     by_root
         && next.gen > prev.gen
         && next.sealed_prev
-        && contains_key(&prev.devices, &next.witness)
+        && witness_ok(first, links, i)
         && !was_root(first, links, i, &next.new_root)
         && !contains_key(&prev.devices, &next.new_root)
 }
 
-// how many links from `from` on hand the root over
-pub fn hand_overs_after(links: &[Link], from: usize) -> u64 {
-    let mut n = 0;
+// whether a link from `from` on hands the root over
+pub fn hands_over_after(links: &[Link], from: usize) -> bool {
     let mut i = from;
     while i < links.len() {
         if links[i].hands_over {
-            n += 1;
+            return true;
         }
         i += 1;
     }
-    n
+    false
+}
+
+// whether a device of `devices` took part in the links from `from` on:
+// signed one or witnessed a hand-over
+pub fn backed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
+    witnessed_after(links, from, devices) || signed_after(links, from, devices)
 }
 
 // whether a link from `from` on hands over witnessed by one of `devices`
@@ -216,32 +275,22 @@ pub fn signed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
     false
 }
 
-// Two hand-overs racing from one old root (docs/design/storage.md, Replacing
-// the recovery key): a box holding `held` takes `new`, which shares its first
-// `common` links, only when
-// - `new`'s link at `common` is a hand-over by the root in force there,
-//   witnessed by a device of the last shared link (the owner's devices then);
-// - `held` hands over exactly once from `common` on, and that hand-over no
-//   device of the last shared link witnessed (so it is the last hand-over the
-//   box holds, every earlier one stays in the shared part);
-// - and no device of the last shared link signed anything in `held` from
-//   `common` on (so no device the owner kept, revoked or added since counts
-//   for a branch the owner's devices moved on).
-// A holder of the old key alone never meets the first condition; the owner's
-// devices meet it against such a holder's rival.
+// The owner's hand-over against a branch only a root key made
+// (docs/design/storage.md, Replacing the recovery key): a box holding `held`
+// takes `new`, which shares its first `common` links, when `new` hands over
+// from `common` on and a device vouched for at the fork took part in it
+// (signed a link or witnessed the hand-over), and none took part in `held`
+// from `common` on. A holder of a root key alone (an old recovery key) can
+// make only such held branches (its own devices are never vouched for at the
+// fork, whatever it removes or adds after) and never such a new one,
+// wherever the fork and however long; the owner's devices can, wherever
+// they reach.
 pub fn race_wins(first: &Hash, held: &[Link], new: &[Link], common: usize) -> bool {
     if common == 0 || common >= held.len() || common >= new.len() {
         return false;
     }
-    let shared = &held[common - 1].devices;
-    let n = &new[common];
-    let root = root_at(first, held, common);
-    n.hands_over
-        && same_hash(&n.signer, &root)
-        && contains_key(shared, &n.witness)
-        && hand_overs_after(held, common) == 1
-        && !witnessed_after(held, common, shared)
-        && !signed_after(held, common, shared)
+    let v = vouched(first, held, common);
+    hands_over_after(new, common) && backed_after(new, common, &v) && !backed_after(held, common, &v)
 }
 
 // the recovery half stays, but at a hand-over

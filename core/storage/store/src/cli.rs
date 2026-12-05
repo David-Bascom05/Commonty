@@ -172,7 +172,8 @@ enum DeviceCommand {
     /// stdin) signs a hand-over to a new one, printed once; from then on the
     /// old one opens nothing new and signs nothing that counts
     ReplaceRecovery {
-        #[arg(long)]
+        /// "-" (the default) reads it from stdin, out of the process list
+        #[arg(long, default_value = "-")]
         recovery: String,
         /// leave re-sealing to the next sync
         #[arg(long)]
@@ -581,10 +582,11 @@ pub fn run(
                 };
                 let old = Keys::from_recovery(&text)?;
                 let new = Keys::generate()?;
-                let r = c.hand_over(&old, &new, later)?;
+                // shown before anything changes: whatever stops the hand-over
+                // half way, the key the boxes may hold is on screen
                 w(
                     &mut out,
-                    "New recovery key (keep it somewhere safe; the old one stops working now):"
+                    "New recovery key (keep it somewhere safe; once the boxes take it the old one stops working):"
                         .into(),
                 )?;
                 w(&mut out, format!("  {}", new.recovery_key()))?;
@@ -595,6 +597,21 @@ pub fn run(
                         crate::stripe::hex(&c.owner())
                     ),
                 )?;
+                out.flush()?;
+                let r = match c.hand_over(&old, &new, later) {
+                    Ok(r) => r,
+                    Err(e) if c.account().root() == new.owner() => {
+                        w(&mut out, format!("The boxes hold the new key; finishing failed ({e}): the next sync finishes it."))?;
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        w(&mut out, "Nothing changed: discard the key above; the old one still works.".into())?;
+                        return Err(e);
+                    }
+                };
+                if !r.dropped.is_empty() {
+                    w(&mut out, format!("Left out of the new key: {} (listed by a recovery key alone); approve them again from this device.", r.dropped.join(", ")))?;
+                }
                 if r.later {
                     w(
                         &mut out,

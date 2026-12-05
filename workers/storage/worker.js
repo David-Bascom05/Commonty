@@ -412,6 +412,8 @@ export function decodeAccount(bytes) {
   const owner = r.raw(32);
   const n = r.u64();
   if (n * 8 > bytes.length) throw new Error('count beyond the data');
+  // storage/store/src/account.rs MOST_LINKS
+  if (n > 4096) throw new Error('account too long');
   const links = [];
   for (let i = 0; i < n; i += 1) {
     const raw = r.bytes();
@@ -468,6 +470,25 @@ export function rootAt(acc, upto) {
   return root;
 }
 
+// The vouched devices after the links before `upto` (storage/core/src/
+// account.rs, vouched): the first link's, and any a link signed by a vouched
+// device added; a link the root alone signed only takes devices away; a
+// hand-over made when none was vouched vouches for the devices it lists
+export function vouchedAt(acc, upto) {
+  if (upto === 0 || !acc.links.length) return [];
+  let v = [...acc.links[0].devices];
+  let root = hex(acc.owner);
+  for (let i = 1; i < upto && i < acc.links.length; i += 1) {
+    const l = acc.links[i];
+    const signer = hex(l.signer);
+    const byDevice = signer !== root && v.includes(signer);
+    if (l.newRoot !== null && v.length === 0) v = [...l.devices];
+    else v = l.devices.filter((d) => v.includes(d) || (byDevice && !acc.links[i - 1].devices.includes(d)));
+    if (l.newRoot !== null) root = l.newRoot;
+  }
+  return v;
+}
+
 // links up to and including the last hand-over: a branch off before it is never taken
 export function pinnedOf(acc) {
   let n = 0;
@@ -500,10 +521,13 @@ export async function accountCheck(acc, owner) {
       // only a link that moves the generation seals the one before
       if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
       if (l.newRoot !== null) {
-        // by the root in force, witnessed by a device of the link before, a
-        // new generation sealing the one before, to a key never a root nor a
-        // device of the link before
-        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || !prev.devices.includes(l.witness)
+        // by the root in force, witnessed by a vouched device of the link
+        // before (any of its devices when none is vouched), a new generation
+        // sealing the one before, to a key never a root nor a device of the
+        // link before
+        const v = vouchedAt(acc, i);
+        const witnessOk = v.length ? v.includes(l.witness) : prev.devices.includes(l.witness);
+        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || !witnessOk
           || roots.has(l.newRoot) || prev.devices.includes(l.newRoot)) return null;
       } else if (l.recovery !== prev.recovery) return null;
     }
@@ -525,20 +549,16 @@ export async function accountDevices(acc, owner) {
   return (await accountCheck(acc, owner))?.devices ?? null;
 }
 
-// Two hand-overs racing from one old root (storage/core/src/account.rs,
-// race_wins): `next`'s link at the fork is a hand-over by the root in force
-// there witnessed by a device of the last shared link; `old` hands over
-// exactly once from the fork on, with no such witness, and no device of the
-// last shared link signed anything in it from the fork on
+// The owner's hand-over against a branch only a root key made (storage/core/
+// src/account.rs, race_wins): `next` hands over from the fork on and a device
+// vouched for at the fork took part in it (signed a link or witnessed the
+// hand-over); none took part in `old` from the fork on
+const backed = (acc, from, v) => acc.links.slice(from)
+  .some((l) => v.includes(hex(l.signer)) || (l.newRoot !== null && v.includes(l.witness)));
 export function raceWins(old, next, common) {
   if (common === 0 || common >= old.links.length || common >= next.links.length) return false;
-  const shared = old.links[common - 1].devices;
-  const n = next.links[common];
-  const after = old.links.slice(common);
-  return n.newRoot !== null && hex(n.signer) === rootAt(old, common) && shared.includes(n.witness)
-    && after.filter((l) => l.newRoot !== null).length === 1
-    && !after.some((l) => l.newRoot !== null && shared.includes(l.witness))
-    && !after.some((l) => shared.includes(hex(l.signer)));
+  const v = vouchedAt(old, common);
+  return next.links.slice(common).some((l) => l.newRoot !== null) && backed(next, common, v) && !backed(old, common, v);
 }
 
 // whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
@@ -870,7 +890,9 @@ export class Storage {
     if (stored) {
       const old = decodeAccount(unhex(stored.bytes));
       if (!replacesAccount(acc, old)) return text(409, 'not newer than the account here');
-      if (acc.links.length === old.links.length) return json({ ok: true });
+      // the same chain: nothing to keep (a different one of the same length,
+      // the race's, is kept below)
+      if (hex(unhex(String(h))) === stored.bytes) return json({ ok: true });
     }
     await this.storage.put(row, { bytes: hex(unhex(String(h))), devices: checked.devices, root: checked.root });
     return json({ ok: true });

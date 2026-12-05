@@ -351,6 +351,9 @@ pub struct RevokeReport {
 #[derive(Clone, Debug, Default)]
 pub struct HandOverReport {
     pub gen: u64,
+    // devices the hand-over left out: listed by a root key alone, never
+    // vouched for by another device; approve them again from this one
+    pub dropped: Vec<String>,
     pub pending: Vec<u64>,
     pub resigned: usize,
     pub rewritten: usize,
@@ -1217,6 +1220,20 @@ impl Client {
                 "that is not this account's recovery key".into(),
             ));
         }
+        let v = self.account.vouched();
+        let me = self.device.public();
+        if !v.is_empty() && !v.contains(&me) {
+            return Err(Error::Refused(
+                "this device was added with the recovery key alone, so it cannot witness a new one while devices another device approved remain: replace the key from one of those, or revoke them first".into(),
+            ));
+        }
+        let dropped: Vec<String> = self
+            .account
+            .devices()
+            .iter()
+            .filter(|d| !v.is_empty() && !v.contains(&d.sign))
+            .map(|d| d.name.clone())
+            .collect();
         let cur = self.ring.gen(self.account.gen())?.clone();
         let secret: Key = random_bytes()?;
         let keys = GenKeys::from_secret(cur.naming, &secret);
@@ -1253,6 +1270,7 @@ impl Client {
             self.save()?;
             return Ok(HandOverReport {
                 gen,
+                dropped,
                 pending: self.account_pending(),
                 later: true,
                 ..HandOverReport::default()
@@ -1265,6 +1283,7 @@ impl Client {
         self.resync = false;
         Ok(HandOverReport {
             gen,
+            dropped,
             pending: self.account_pending(),
             resigned,
             rewritten,

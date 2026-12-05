@@ -242,98 +242,120 @@ fn signed(signer: u8, gen: u64, devices: &[u8]) -> Link {
     link(signer, gen, devices)
 }
 
-// Two hand-overs from one old root: the owner's, witnessed by a device of the
-// last link both chains share, replaces a thief's that only a device the thief
-// added witnessed, wherever it arrives first; never the other way round.
+fn with_witness(mut l: Link, w: u8) -> Link {
+    l.witness = k(w);
+    l
+}
+
+#[test]
+fn only_vouched_devices_vouch() {
+    let first = k(0);
+    // device 1 adds 2: vouched; the root adds 3: not; 3 adds 4: not
+    let c = vec![link(0, 0, &[1]), signed(1, 0, &[1, 2]), link(0, 1, &[1, 2, 3]), signed(3, 1, &[1, 2, 3, 4])];
+    assert!(chain_ok(&first, &c));
+    assert_eq!(vouched(&first, &c, 4), vec![k(1), k(2)]);
+    // the root takes 1 and 2 away: nothing vouched
+    let mut d = c.clone_links();
+    d.push(link(0, 2, &[3, 4]));
+    assert!(vouched(&first, &d, 5).is_empty());
+}
+
+// The owner's hand-over, witnessed by a vouched device, against a thief with
+// the old key alone, who takes every device away with the root, adds its own
+// and hands over (allowed: nothing is vouched in its branch): the owner's
+// wins wherever it arrives, the thief's never displaces the owner's.
 #[test]
 fn the_witnessed_hand_over_wins_the_race() {
     let first = k(0);
     let base = vec![link(0, 0, &[1])];
     let mut owner = base.clone_links();
     owner.push(hand(0, 1, &[1], 50, 201));
-    // the thief: a root link adding its own device 7, then a hand-over it witnesses
     let mut thief = base.clone_links();
     thief.push(link(0, 1, &[7]));
-    let mut h = hand(0, 2, &[7], 60, 202);
-    h.witness = k(7);
-    thief.push(h);
+    thief.push(with_witness(hand(0, 2, &[7], 60, 202), 7));
     assert!(chain_ok(&first, &owner) && chain_ok(&first, &thief));
     assert!(race_wins(&first, &thief, &owner, 1), "the owner wins a box the thief reached first");
     assert!(!race_wins(&first, &owner, &thief, 1), "never the reverse");
     assert!(may_replace(3, 2, 1, true, pinned(&thief) as u64, true));
     assert!(!may_replace(2, 3, 1, true, pinned(&owner) as u64, false));
-    // only at the one fork where they part
-    assert!(!race_wins(&first, &thief, &owner, 0) && !race_wins(&first, &thief, &owner, 2));
+    // a box that took the thief's as an extension of the base: still the owner's
+    assert!(race_wins(&first, &thief, &owner, 1));
 }
 
-// An old fork from before an earlier hand-over is never raced back: the held
-// chain hands over twice after it, or its hand-over was witnessed.
+// The review's H1: the thief forks earlier than the owner's hand-over and
+// hands over twice; the owner still wins, since no device vouched at the fork
+// took part in the thief's branch
 #[test]
-fn an_old_fork_never_undoes_an_earlier_hand_over() {
+fn an_earlier_fork_or_two_hand_overs_do_not_keep_a_box() {
     let first = k(0);
-    let base = vec![link(0, 0, &[1, 2])];
-    // held: the owner hands over to 50, then 50 hands over to 51
-    let mut held = base.clone_links();
-    held.push(hand(0, 1, &[1, 2], 50, 201));
-    let mut h2 = hand(50, 2, &[1, 2], 51, 202);
-    h2.witness = k(1);
-    held.push(h2);
-    assert!(chain_ok(&first, &held));
-    // an old-root hand-over off the base, witnessed by device 2
-    let mut old = base.clone_links();
-    let mut h = hand(0, 1, &[1, 2], 60, 203);
-    h.witness = k(2);
-    old.push(h);
-    assert!(chain_ok(&first, &old));
-    assert!(!race_wins(&first, &held, &old, 1), "two hand-overs past the fork");
-    // and with one: the owner's, witnessed by a device of the shared link
-    let mut one = base.clone_links();
-    one.push(hand(0, 1, &[1, 2], 50, 201));
-    assert!(!race_wins(&first, &one, &old, 1), "a witnessed hand-over is never raced");
-}
-
-// A device removed after the fork never witnesses a win: the held branch has
-// a link a device of the shared link signed (the revoke).
-#[test]
-fn a_removed_device_never_witnesses_a_win() {
-    let first = k(0);
-    let base = vec![link(0, 0, &[1, 2])];
-    // held: device 1 revokes device 2; then a thief's hand-over witnessed by its own device 7
-    let mut held = base.clone_links();
-    held.push(signed(1, 1, &[1]));
-    held.push(link(0, 2, &[1, 7]));
-    let mut t = hand(0, 3, &[1, 7], 60, 202);
-    t.witness = k(7);
-    held.push(t);
-    assert!(chain_ok(&first, &held));
-    // the stolen device 2 and the old key: a hand-over off the base witnessed by 2
-    let mut stolen = base.clone_links();
-    let mut h = hand(0, 1, &[2], 61, 203);
-    h.witness = k(2);
-    stolen.push(h);
-    assert!(chain_ok(&first, &stolen));
-    assert!(!race_wins(&first, &held, &stolen, 1));
-}
-
-// A fork deeper than it needs to be, past links the owner's devices signed,
-// is refused: only the fork right where the branches part counts.
-#[test]
-fn a_deeper_fork_is_refused() {
-    let first = k(0);
-    // the owner's devices moved on: device 1 added device 2
     let base = vec![link(0, 0, &[1]), signed(1, 0, &[1, 2])];
-    let mut held = base.clone_links();
-    held.push(link(0, 1, &[7]));
-    let mut t = hand(0, 2, &[7], 60, 202);
-    t.witness = k(7);
-    held.push(t);
-    assert!(chain_ok(&first, &held));
-    // a hand-over forking before device 2 was added, witnessed by 1
-    let mut deep = vec![link(0, 0, &[1])];
-    deep.push(hand(0, 1, &[1], 50, 201));
-    assert!(!race_wins(&first, &held, &deep, 1), "the held branch has the owner's own link");
-    // at the true fork the owner wins
     let mut owner = base.clone_links();
     owner.push(hand(0, 1, &[1, 2], 50, 201));
-    assert!(race_wins(&first, &held, &owner, 2));
+    let mut thief = vec![link(0, 0, &[1])];
+    thief.push(link(0, 1, &[7]));
+    thief.push(link(0, 2, &[7]));
+    thief.push(with_witness(hand(0, 3, &[7], 60, 202), 7));
+    thief.push(with_witness(hand(60, 4, &[7], 61, 203), 7));
+    assert!(chain_ok(&first, &thief));
+    assert!(race_wins(&first, &thief, &owner, 1));
+    assert!(!race_wins(&first, &owner, &thief, 1));
 }
+
+// The review's H2, where a vouched device acted: a revoke by a vouched device
+// shields the owner's branch from the revoked device and the old key
+#[test]
+fn a_revoked_device_never_wins_against_a_vouched_revoke() {
+    let first = k(0);
+    let base = vec![link(0, 0, &[1, 2])];
+    let mut owner = base.clone_links();
+    owner.push(signed(1, 1, &[1]));
+    owner.push(hand(0, 2, &[1], 50, 201));
+    let stolen = vec![link(0, 0, &[1, 2]), with_witness(hand(0, 1, &[1, 2], 60, 202), 2)];
+    assert!(chain_ok(&first, &owner) && chain_ok(&first, &stolen));
+    assert!(!race_wins(&first, &owner, &stolen, 1));
+}
+
+// Every device lost: the recovery key alone recovers, adds devices, and
+// hands over (nothing vouched any more); the hand-over vouches for the new
+// devices, so the next one needs them
+#[test]
+fn the_recovery_key_alone_recovers_and_hands_over() {
+    let first = k(0);
+    let mut c = vec![link(0, 0, &[1])];
+    // the root takes the lost device away and adds the new one; it approves another
+    c.push(link(0, 1, &[9]));
+    c.push(signed(9, 1, &[9, 10]));
+    assert!(vouched(&first, &c, 3).is_empty());
+    c.push(with_witness(hand(0, 2, &[9, 10], 50, 201), 9));
+    assert!(chain_ok(&first, &c));
+    assert_eq!(vouched(&first, &c, 4), vec![k(9), k(10)]);
+    // the next hand-over: a vouched device witnesses it, nobody else
+    let mut next = c.clone_links();
+    let mut h = with_witness(hand(50, 3, &[9, 10], 51, 202), 10);
+    h.recovery = k(202);
+    next.push(h);
+    assert!(chain_ok(&first, &next));
+    let mut bad = c.clone_links();
+    bad.push(link(50, 3, &[9, 10, 11]));
+    bad.push(with_witness(hand(50, 4, &[9, 10, 11], 51, 202), 11));
+    assert!(!chain_ok(&first, &bad), "a device the root added does not witness while others are vouched");
+}
+
+// The root-only removal attack: the old key alone takes every vouched device
+// away and hands over. A box that took it as an extension still takes the
+// owner's witnessed hand-over; the thief's never displaces the owner's.
+#[test]
+fn removing_every_vouched_device_with_the_root_wins_nothing() {
+    let first = k(0);
+    let base = vec![link(0, 0, &[1]), signed(1, 0, &[1, 2])];
+    let mut thief = base.clone_links();
+    thief.push(link(0, 1, &[]));
+    thief.push(link(0, 2, &[7]));
+    thief.push(with_witness(hand(0, 3, &[7], 60, 202), 7));
+    assert!(chain_ok(&first, &thief));
+    let mut owner = base.clone_links();
+    owner.push(with_witness(hand(0, 1, &[1, 2], 50, 201), 2));
+    assert!(race_wins(&first, &thief, &owner, 2));
+    assert!(!race_wins(&first, &owner, &thief, 2));
+}
+
