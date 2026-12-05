@@ -372,3 +372,61 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     files.append("later")
     fresh_read()
     a1.succeed("systemctl start commonty-storage")
+
+with subtest("replacing the recovery key: the old one is refused, the new one and the devices open everything"):
+    import re
+
+    a1.wait_for_open_port(7480)
+    cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 5", timeout=120)
+
+    def device_from(d, key, refused=False):
+        env = f"COMMONTY_STORAGE_DIR={d}"
+        laptop.succeed(f"{env} commonty-storage init --recover {key} --account {owner} --name {d.rsplit('/', 1)[-1]}")
+        laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
+        for name, b in boxes.items():
+            add = (
+                f"{env} commonty-storage boxes add {spec(name)} "
+                f"--region {b['region']} --home {b['homeName']} --name {name}"
+            )
+            # a key the boxes refuse may not get as far as adding them
+            if refused:
+                laptop.execute(add)
+            else:
+                laptop.succeed(add)
+        return env
+
+    def reads_all(env):
+        for f in files:
+            laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}", f"cmp /tmp/{f} /tmp/out-{f}")
+
+    # a device of the account from before, set up with the old key
+    before = device_from("/tmp/before-key", nix["recovery"])
+    laptop.succeed(f"{before} commonty-storage sync")
+    # the hand-over, re-sealing left for the next sync: the state a crash
+    # right after the boxes took it leaves
+    out = laptop.succeed(f"echo {nix['recovery']} | commonty-storage devices replace-recovery --recovery - --later")
+    new_key = re.search(r"CRK1(-[0-9A-Z]{1,5})+", out)
+    assert new_key, out
+    new_key = new_key.group(0)
+    assert new_key != nix["recovery"]
+    assert "re-sealing runs at the next sync" in out, out
+    # the old key sets up nothing: every box refuses its root
+    old = device_from("/tmp/old-key", nix["recovery"], refused=True)
+    laptop.fail(f"{old} commonty-storage sync")
+    laptop.fail(f"{old} commonty-storage get note /tmp/out-old")
+    # mid re-seal, the new key opens every file, and so do the devices
+    fresh = device_from("/tmp/new-key", new_key)
+    laptop.succeed(f"{fresh} commonty-storage sync")
+    reads_all(fresh)
+    laptop.succeed(f"{before} commonty-storage sync")
+    reads_all(before)
+    reads_all("COMMONTY_STORAGE_DIR=/root/.local/share/commonty-storage")
+    # the re-seal resumes at the next sync and finishes
+    laptop.succeed("test -e /root/.local/share/commonty-storage/resync")
+    laptop.succeed("commonty-storage sync")
+    laptop.fail("test -e /root/.local/share/commonty-storage/resync")
+    reads_all(fresh)
+    # a second replacement by the old key is refused
+    laptop.fail(f"echo {nix['recovery']} | commonty-storage devices replace-recovery --recovery -")
+    # nor does the old key take the account back anywhere
+    laptop.fail(f"commonty-storage devices recover-account --recovery {nix['recovery']} --yes")

@@ -205,6 +205,12 @@ pub enum Manage {
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// replacing the recovery key, first: the current one typed, a new one
+    /// made and shown (Step::recovery); nothing changes yet
+    NewRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// then, once the person says the new key is saved: the hand-over at the
+    /// boxes and the users service; the old key stops working
+    ReplaceRecovery,
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a

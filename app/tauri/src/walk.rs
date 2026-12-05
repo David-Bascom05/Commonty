@@ -322,6 +322,8 @@ fn sign_in(way: Value) -> Result<Value, String> {
 fn manage(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
         "approve" => Ok(json!({ "fingerprint": "maple river ninety", "done": true })),
+        // a made-up key in the shape sign-up shows
+        "newRecovery" => Ok(json!({ "recovery": "CRK1-QW3RT-Y7UPA-SDF2G-HJK9L-ZXC4V-BNM8Q-W2E5R-T6YU7-IOP0A-SDF3G-HJ", "done": false })),
         _ => Ok(json!({ "done": true })),
     }
 }
@@ -495,6 +497,9 @@ fn desktop() -> Vec<Step> {
         s("AddKey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300)", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
+        s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
+        s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
+        s("RecoveryReplaced", "__w.click('.flow c-button button', \"I've saved it\")", "=!document.querySelector('#toast').hidden && document.querySelector('c-tabs')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),

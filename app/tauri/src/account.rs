@@ -31,6 +31,9 @@ use std::path::Path;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+/// a replaced recovery key's users-service step, kept until the service takes it
+const ROOT_STEP: &str = "root-step.json";
+
 /// A sign-in step under way, in memory only
 pub enum Pending {
     None,
@@ -244,6 +247,34 @@ impl Device {
         }
     }
 
+    /// A recovery key replaced at the boxes, told to the users service: the
+    /// step signed then, sent until taken, only once the account on this
+    /// device has the hand-over to the step's new root
+    pub(crate) fn send_root_step(&self) {
+        let path = self.dir.join(ROOT_STEP);
+        let Ok(bytes) = std::fs::read(&path) else {
+            return;
+        };
+        let Ok(step) = serde_json::from_slice::<commonty_accounts_worker::wire::Signed>(&bytes) else {
+            let _ = std::fs::remove_file(&path);
+            return;
+        };
+        let Some(new) = step.root.as_deref().and_then(|h| hex_key(h).ok()) else {
+            let _ = std::fs::remove_file(&path);
+            return;
+        };
+        if self.with_client(|c| Ok(c.account().root() == new)) != Ok(true) {
+            return;
+        }
+        match self.users().and_then(|u| u.send_signed(&step)) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&path);
+                let _ = self.fresh_state();
+            }
+            Err(e) => eprintln!("the new recovery key waits for the users service: {e}"),
+        }
+    }
+
     /// After an unlock: still one of the account's ways at the users
     /// service (a revoke there locks it too), and a sign-in recorded at most
     /// once a day. Not reaching the service is not an error
@@ -269,6 +300,7 @@ impl Device {
         {
             return Err("this device was removed from the account".into());
         }
+        self.send_root_step();
         if let Ok(u) = self.users() {
             if let Err(e) = u.heartbeat_if_due(&account, &Speak(key), now()) {
                 eprintln!("signed in today, not recorded: {e}");
@@ -489,13 +521,16 @@ impl Device {
         let st = self.fresh_state()?;
         let account = st.member_named(name).ok_or("there is no account by that name")?;
         let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+        // the root in force: a recovery key that was replaced is refused
         if st.signin.accounts[i].root != root.owner() {
-            return Err("that recovery key is not this account's".into());
+            return Err("that recovery key is not this account's, or it was replaced".into());
         }
+        let storage = st.signin.accounts[i].storage;
         let device = Arc::new(self.device_key(p)?);
         let dir = self.storage_dir();
-        let mut client = Client::create_with(&dir, &signin::device_name(), root.clone(), device.clone())
-            .map_err(|e| e.to_string())?;
+        let mut client =
+            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
+                .map_err(|e| e.to_string())?;
         for (b, s) in self.known_boxes(&client.access()) {
             client.attach(b.place, &b.region, &b.home, &b.name, s);
         }
@@ -536,7 +571,8 @@ impl Device {
         if !rules::listed(&st.signin.accounts[i].ways, &way.public()) {
             return Err("that is not one of this account's ways in".into());
         }
-        let root = st.signin.accounts[i].root;
+        // the account's name at the boxes: its first root, whatever root is in force
+        let root = st.signin.accounts[i].storage;
         let device = Arc::new(self.device_key(p)?);
         let access = Access {
             signer: way.clone(),
@@ -669,6 +705,46 @@ impl Device {
                 let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
                 let out = a.enroll(&account, &b.username, &salt(&users.owner(), PASSKEY), None)?;
                 self.add_way(&users, &account, me.as_ref(), PASSKEY, way_secret(PASSKEY, out.secret.as_ref()), None)?
+            }
+            Manage::NewRecovery { key, pin } => {
+                self.ask_again(pin)?;
+                let old = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if st.signin.accounts[i].root != old.owner() {
+                    return Err("that is not this account's recovery key".into());
+                }
+                let new = Keys::generate().map_err(|e| e.to_string())?;
+                let shown = Zeroizing::new(new.recovery_key());
+                *self.replacing.lock().unwrap_or_else(|e| e.into_inner()) = Some((old, new));
+                Step {
+                    recovery: Some(shown.to_string()),
+                    ..Step::default()
+                }
+            }
+            Manage::ReplaceRecovery => {
+                let (old, new) = self
+                    .replacing
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .ok_or("start again: no new recovery key is waiting")?;
+                // signed now, while both keys are here; sent once a box holds the hand-over
+                let step = users.rotate_root_signed(&account, &Speak(old.signer()), &Speak(new.signer()))?;
+                // the boxes first: if none takes it, nothing changed and the old key still works.
+                // Re-sealing runs at the next syncs (the client marks it, so a crash resumes it)
+                self.with_client_mut(|c| c.hand_over(&old, &new, true).map(|_| ()).map_err(|e| e.to_string()))?;
+                let _ = self.with_client(|c| {
+                    self.publish_mail_key(c);
+                    Ok(())
+                });
+                let pending = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+                commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &pending, None).map_err(|e| e.to_string())?;
+                self.send_root_step();
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
             }
             Manage::SetPassword { password, pin } => {
                 self.ask_again(pin)?;
