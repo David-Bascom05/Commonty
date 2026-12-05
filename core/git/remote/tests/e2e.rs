@@ -98,8 +98,11 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 // whether any file under the boxes holds `needle`
 fn boxes_hold(w: &World, needle: &[u8]) -> bool {
     let mut all = Vec::new();
-    for b in ["box1", "box2"] {
-        files(&w.p(b), &mut all);
+    // a box set aside (away) holds what it held
+    for b in ["box1", "box2", "box1.away", "box2.away"] {
+        if w.p(b).is_dir() {
+            files(&w.p(b), &mut all);
+        }
     }
     all.iter().any(|f| {
         let bytes = std::fs::read(f).unwrap_or_default();
