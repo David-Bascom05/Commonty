@@ -100,10 +100,11 @@ Built (`app/NOTES.md` has where it differs from this page):
   a new device's QR code with the camera, saving and attaching mail files
   through the system's dialogs, a "new mail" notification, and Git that
   reads repositories without git (gitoxide; phones only read).
-- On Android the app stays unlocked off the screen for the idle window, the
-  same setting as on computers (30 minutes unless changed), so it syncs and
-  says "new mail" meanwhile; the phone shows "Commonty is unlocked" while it
-  is, and it locks after that.
+- On Android the app locks when the phone locks. With the phone unlocked
+  and the app off the screen it stays unlocked for the idle window (at most
+  30 minutes), so it syncs and says "new mail" meanwhile, then locks; mail
+  that comes while the phone is locked is said after the next unlock. Its
+  screen is kept out of the recent apps while it is unlocked.
 - Signing in (accounts.md, Signing in): sign-up with an invite, joining by
   code with the approval on a device already in, security keys, passkeys
   (Windows, Android), a password, the recovery key, revoking, and the

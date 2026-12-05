@@ -103,25 +103,42 @@ log | grep -F "screens, no errors"
 seen "walk: on the phone"
 
 # Off the screen while unlocked (app/tauri/src/android.rs, background_test):
-# the unlocked service runs, new mail is said, and at the idle lock (one
-# minute here) the service stops
-$adb shell am force-stop $pkg
-$adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS
-$adb shell run-as $pkg touch files/background-test
-$adb logcat -c
-$adb shell am start -W -n $pkg/.MainActivity >&2
-most=60 until_ok "unlocked" seen "background test: unlocked"
+# the unlocked service runs and the window is kept out of recents; away from
+# the screen new mail is said; the phone locking locks at once, and the idle
+# lock (one minute here) locks off the screen
 service_runs() { $adb shell dumpsys activity services $pkg | grep -q UnlockedService; }
-most=30 until_ok "the unlocked service" service_runs
-$adb shell input keyevent KEYCODE_HOME
-most=30 until_ok "new mail said" seen "background test: away, mail said"
+service_stopped() { ! service_runs; }
+secure() { $adb shell dumpsys window windows | grep -A15 "$pkg/$pkg.MainActivity" | grep -q SECURE; }
+not_secure() { ! secure; }
 note_shows() { $adb shell dumpsys notification --noredact | grep -qF "2 new messages"; }
+awake() { $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+background() {
+  $adb shell am force-stop $pkg
+  $adb shell run-as $pkg touch files/background-test
+  $adb logcat -c
+  $adb shell am start -W -n $pkg/.MainActivity >&2
+  most=60 until_ok "unlocked" seen "background test: unlocked"
+  most=30 until_ok "the unlocked service" service_runs
+  most=30 until_ok "kept out of recents" secure
+  $adb shell input keyevent KEYCODE_HOME
+  most=30 until_ok "new mail said" seen "background test: away, mail said"
+}
+$adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS
+background
 most=30 until_ok "the new mail notification" note_shows
 service_runs || { say "the app stopped running off the screen"; exit 1; }
-most=150 until_ok "the idle lock" seen "background test: locked (Idle)"
-service_stopped() { ! service_runs; }
+$adb shell input keyevent KEYCODE_SLEEP
+most=15 until_ok "locking with the phone" seen "background test: locked (SystemLocked)"
 most=30 until_ok "the service stopping" service_stopped
-say "off the screen: unlocked, new mail said, locked when idle"
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell wm dismiss-keyguard
+most=30 until_ok "the emulator awake" awake
+background
+most=150 until_ok "the idle lock" seen "background test: locked (Idle)"
+most=30 until_ok "the service stopping" service_stopped
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=30 until_ok "back in recents once locked" not_secure
+say "off the screen: unlocked and out of recents, new mail said, locked with the phone and when idle"
 
 # The device key's store: a secret kept and read back with the keystore,
 # which needs a lock screen and the person to have unlocked the phone

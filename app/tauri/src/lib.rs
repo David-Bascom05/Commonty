@@ -89,6 +89,27 @@ fn new_mail(_: &tauri::AppHandle, device: &Device) {
 #[cfg(not(target_os = "android"))]
 fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 
+// one arm on most systems, two on phones other than Android
+#[allow(clippy::single_match)]
+fn window_event(window: &tauri::Window, event: &WindowEvent) {
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            let device = window.state::<Device>();
+            device.lock(Why::WindowClosed);
+            // with background on, closing hides to the tray, locked
+            if cfg!(desktop) && device.settings().background {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        }
+        // other phones: off the screen is closed, as far as the lock goes
+        // (Android keeps it for the idle window while the phone is unlocked)
+        #[cfg(all(mobile, not(target_os = "android")))]
+        WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
@@ -148,12 +169,25 @@ pub fn run() {
             // the phone keeps the app running while it is unlocked, and no longer
             #[cfg(target_os = "android")]
             {
+                // the phone locking locks the app at once; off the screen it
+                // stays unlocked at most OFF_SCREEN_MOST, whatever the idle setting
                 let handle = app.handle().clone();
-                std::thread::spawn(move || loop {
-                    if !android::testing() {
-                        android::unlocked(handle.state::<Device>().is_unlocked());
+                std::thread::spawn(move || {
+                    let mut off = commonty_app_core::lock::OffScreen::default();
+                    loop {
+                        if !android::testing() {
+                            let device = handle.state::<Device>();
+                            if device.is_unlocked() {
+                                if let Some(why) = off.check(android::in_front(), android::phone_locked(), device::now()) {
+                                    device.lock(why);
+                                }
+                            } else {
+                                off = Default::default();
+                            }
+                            android::unlocked(device.is_unlocked());
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
                     }
-                    std::thread::sleep(Duration::from_secs(1));
                 });
             }
             let handle = app.handle().clone();
@@ -174,17 +208,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let device = window.state::<Device>();
-                device.lock(Why::WindowClosed);
-                // with background on, closing hides to the tray, locked
-                if cfg!(desktop) && device.settings().background {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
+        .on_window_event(window_event)
         .invoke_handler(handler())
         .run(context)
         .expect("the app could not start");

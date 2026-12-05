@@ -121,8 +121,16 @@ pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
 }
 
 /// The app's activity is on the screen
+/// The app's activity is on the screen; not, when the phone cannot say
 pub fn in_front() -> bool {
-    call("inFront", "").ok().and_then(|v| v["front"].as_bool()).unwrap_or(true)
+    let answer = call("inFront", "");
+    commonty_app_core::lock::in_front(answer.as_ref().map_err(String::as_str))
+}
+
+/// The phone is locked or its screen is off; locked, when the phone cannot say
+pub fn phone_locked() -> bool {
+    let answer = call("phoneLocked", "");
+    commonty_app_core::lock::phone_locked(answer.as_ref().map_err(String::as_str))
 }
 
 /// Whether the app is unlocked, told to the phone when it changes: while it
@@ -228,8 +236,9 @@ pub fn keystore_test() {
 /// A debuggable build only, with `background-test` in the app's folder: the
 /// off-screen path with a lock of one minute's idle window standing in for
 /// the device's (whose unlock needs an account): unlocked, the foreground
-/// service starts; away from the screen, two new messages are said; at the
-/// idle lock the service stops. tests/android/walk.sh watches each
+/// service starts and the window is kept out of recents; away from the
+/// screen, two new messages are said; the phone locking, or the idle lock,
+/// locks it and the service stops. tests/android/walk.sh watches each
 static TESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The background test holds the phone's side: the device's own lock state
@@ -257,14 +266,18 @@ pub fn background_test() {
         lock.finish_unlock(ticket, now());
         eprintln!("background test: unlocked");
         let mut said = false;
+        let mut off = commonty_app_core::lock::OffScreen::default();
         loop {
             unlocked(lock.is_unlocked());
-            if !said && !in_front() {
+            let front = in_front();
+            if !said && !front {
                 new_mail(|| Ok(2));
                 said = true;
                 eprintln!("background test: away, mail said");
             }
-            if let Some(why) = lock.tick(now()) {
+            // as lib.rs does for the device's own lock
+            let why = off.check(front, phone_locked(), now()).and_then(|w| lock.lock(w)).or_else(|| lock.tick(now()));
+            if let Some(why) = why {
                 unlocked(false);
                 eprintln!("background test: locked ({why:?})");
                 return;

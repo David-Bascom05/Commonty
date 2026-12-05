@@ -12,6 +12,7 @@ class MainActivity : TauriActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         current = WeakReference(this)
+        Phone.secure(this)
         // the page sits between the system bars and above the keyboard
         val content = findViewById<View>(android.R.id.content)
         ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->

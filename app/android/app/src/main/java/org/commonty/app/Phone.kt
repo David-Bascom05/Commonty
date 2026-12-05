@@ -204,8 +204,30 @@ object Phone {
 
     // Unlocked: the foreground service runs, so the app goes on off the
     // screen; locked: it stops, and the phone may stop the app
+    // The phone locked, or its screen off: the app locks at once (Rust asks
+    // each second)
+    @JvmStatic
+    fun phoneLocked(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val locked = keyguard.isKeyguardLocked || !power.isInteractive
+        return JSONObject().put("locked", locked).toString()
+    }
+
+    // Unlocked: the window is kept out of recents' snapshots and screenshots
+    @Volatile
+    var unlocked = false
+        private set
+
+    fun secure(activity: android.app.Activity) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        if (unlocked) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+    }
+
     @JvmStatic
     fun setUnlocked(context: Context, now: String): String {
+        unlocked = now == "true"
+        MainActivity.activity()?.let { a -> a.runOnUiThread { secure(a) } }
         val service = Intent(context, UnlockedService::class.java)
         if (now == "true") askNotifications(context)
         return try {

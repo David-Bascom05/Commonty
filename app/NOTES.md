@@ -100,17 +100,21 @@ person to confirm when the app is next in front (the first time, Android
 asks them to let Commonty install its own updates). Android also refuses
 an APK signed with another APK key or older than the installed one.
 
-Locking: off the screen the app stays unlocked for the idle window (the
-idle setting, as on computers), then locks. While unlocked a foreground
+Locking: the phone locking (or its screen going off) locks the app at
+once. Off the screen, with the phone unlocked, the app stays unlocked for
+the idle window (the idle setting, as on computers) and never more than 30
+minutes (`lock::OFF_SCREEN_MOST`), then locks. While unlocked a foreground
 service (`UnlockedService.kt`, "Commonty is unlocked") keeps the app
 running, so syncs go on, and mail taken in after a sync is said as "N new
-messages" when the app is not in front. Notifications are asked for at the
-first unlock. Off the screen only the person counts as activity: the page's
-own timers (a box being waited for, a list redrawn) do not keep the app
-unlocked. The "unlocked" notice is not shown on the lock screen. If the
-phone sleeps through the idle window, the lock comes
-when it next wakes the app. Dialogs over the app (scanner, passkeys, save)
-no longer lock it.
+messages" when the app is not in front; with the phone locked nothing is
+unlocked to sync, so mail that came meanwhile is said after the next
+unlock's sync. Notifications are asked for at the first unlock. Off the
+screen only the person counts as activity: the page's own timers do not
+keep the app unlocked. When the phone cannot say whether it is locked or
+the app is in front, the answer is "locked" and "not in front". While
+unlocked the window is kept out of recents' snapshots and screenshots
+(FLAG_SECURE). The "unlocked" notice is not shown on the lock screen.
+Dialogs over the app (scanner, passkeys, save) do not lock it.
 
 Passkeys: commonty.org's `/.well-known/assetlinks.json` names the release
 APK key (`workers/assetlinks`, a Worker on that one path; the rest of

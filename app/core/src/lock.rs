@@ -106,9 +106,97 @@ impl Lock {
     }
 }
 
+/// The longest a phone keeps the app unlocked off the screen, whatever the
+/// idle setting or the page does
+pub const OFF_SCREEN_MOST: u64 = 30 * 60;
+
+/// On a phone, each second: the phone locked (or its screen went off, or it
+/// could not say) locks the app at once; off the screen longer than
+/// OFF_SCREEN_MOST locks it too. `away_since` is when the app left the
+/// screen, kept by the caller and updated here
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OffScreen {
+    away_since: Option<u64>,
+}
+
+impl OffScreen {
+    pub fn check(&mut self, front: bool, phone_locked: bool, now: u64) -> Option<Why> {
+        if front {
+            self.away_since = None;
+        } else if self.away_since.is_none() {
+            self.away_since = Some(now);
+        }
+        if phone_locked {
+            return Some(Why::SystemLocked);
+        }
+        match self.away_since {
+            Some(t) if now < t => Some(Why::ClockBack),
+            Some(t) if now - t >= OFF_SCREEN_MOST => Some(Why::Idle),
+            _ => None,
+        }
+    }
+}
+
+/// The phone's answer to "is the phone locked" (`{"locked": bool}`), read
+/// failing closed: anything but a plain false is locked
+pub fn phone_locked(answer: Result<&serde_json::Value, &str>) -> bool {
+    !matches!(answer, Ok(v) if v.get("locked") == Some(&serde_json::Value::Bool(false)))
+}
+
+/// The phone's answer to "is the app on the screen" (`{"front": bool}`), read
+/// failing closed: an error, or anything but a plain true, is not in front,
+/// so the page's calls do not keep the app unlocked and new mail is said
+pub fn in_front(answer: Result<&serde_json::Value, &str>) -> bool {
+    matches!(answer, Ok(v) if v.get("front") == Some(&serde_json::Value::Bool(true)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn off_the_screen_the_phone_locking_or_the_most_time_locks() {
+        let mut o = OffScreen::default();
+        assert_eq!(o.check(true, false, 100), None);
+        assert_eq!(o.check(false, false, 200), None);
+        assert_eq!(o.check(false, false, 200 + OFF_SCREEN_MOST - 1), None);
+        assert_eq!(o.check(false, false, 200 + OFF_SCREEN_MOST), Some(Why::Idle));
+        // back in front starts the count again
+        let mut o = OffScreen::default();
+        o.check(false, false, 0);
+        o.check(true, false, OFF_SCREEN_MOST - 10);
+        assert_eq!(o.check(false, false, OFF_SCREEN_MOST), None);
+        // the phone locking locks at once, in front or not
+        assert_eq!(OffScreen::default().check(true, true, 5), Some(Why::SystemLocked));
+        assert_eq!(OffScreen::default().check(false, true, 5), Some(Why::SystemLocked));
+        // the clock going back
+        let mut o = OffScreen::default();
+        o.check(false, false, 1000);
+        assert_eq!(o.check(false, false, 10), Some(Why::ClockBack));
+    }
+
+    #[test]
+    fn only_a_plain_no_is_an_unlocked_phone() {
+        use serde_json::json;
+        assert!(!phone_locked(Ok(&json!({ "locked": false }))));
+        assert!(phone_locked(Ok(&json!({ "locked": true }))));
+        assert!(phone_locked(Err("the phone: no class")));
+        for odd in [json!({}), json!({ "locked": "false" }), json!({ "locked": 0 }), json!(null)] {
+            assert!(phone_locked(Ok(&odd)), "{odd}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_yes_is_in_front() {
+        use serde_json::json;
+        assert!(in_front(Ok(&json!({ "front": true }))));
+        assert!(!in_front(Ok(&json!({ "front": false }))));
+        // the bridge failed, or answered something else
+        assert!(!in_front(Err("the phone: no class")));
+        for odd in [json!({}), json!({ "front": "true" }), json!({ "front": 1 }), json!(null), json!([true])] {
+            assert!(!in_front(Ok(&odd)), "{odd}");
+        }
+    }
     use proptest::prelude::*;
 
     impl Lock {
