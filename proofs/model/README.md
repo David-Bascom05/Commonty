@@ -204,32 +204,6 @@ from how it was set up and takes an offered chain only when it is valid for that
 once it holds one, by the boxes' rule; the code's `account::newer`), so whatever boxes serve,
 another owner's valid chain included, it only ever holds chains rooted at its own owner.
 
-## Replacing the recovery key (`Storage/HandOver.lean`, `Storage/HandOverKeys.lean`; storage.md, What is proved 13)
-
-`Storage.HandOver`: the account chain with hand-overs (`handTo`): every link after the first is
-signed by the root in force or a device of the link before, a hand-over by the root in force to
-a key never a root nor a device of the link before, and no root is ever a device. A box takes
-an offered chain that extends its own, or a longer branch signed at the fork by the root in force
-there that leaves after its last hand-over (`pinned`). `run_keeps_hand_over`: once a box holds a
-hand-over at link `r`, every chain it holds later has the same first `r + 1` links, whatever is
-offered, deleted or replayed; `second_hand_over_refused` and `one_successor`: no other link at
-`r` (a second hand-over by the old root included) is ever accepted, so the first hand-over a box
-takes wins and the chain is linear past it. `old_root_refused`: in every chain the box holds
-afterwards, no link after `r` is signed by the old root, and the old root is neither the root in
-force nor a device (`SignerOk`), so no record or request it signs is taken; a box that missed
-the hand-over is covered from the moment it takes it. `run_valid`: what a box holds stays valid.
-The code's rules: `account.chain_ok_spec`, `may_replace_keeps_hand_over`, `old_root_refused`
-(`proofs/code/`).
-
-`Storage.HandOverKeys`: symbolic, as `Storage.Generations`, with numbered roots.
-`sealed_only_to_new_root`: when every link seals only to its recovery half and devices and the
-recovery half changes only at a hand-over (the code's `chain_ok`, `account.sealed_after_hand_over`),
-every link from a hand-over to the new root on seals only to the new root and the devices.
-`old_root_learns_nothing_new` and `hand_over_safe`: a holder of the old key, of every generation
-before the hand-over and of everything boxes store learns no later generation, so opens no
-bundle rewritten after it. `new_root_reaches_all`: the new key alone reaches every generation.
-What the old key still opens (whatever it copied before) is in storage.md.
-
 ## Where boxes are (`Storage/Located.lean`)
 
 The placement proofs take each place's region and home as given. `Storage.Located`: a device

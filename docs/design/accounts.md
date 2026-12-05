@@ -325,8 +325,7 @@ Built:
   webauthn.dll on Windows) and passkeys (Windows, Android) that unlock with
   the person verified, a password, the recovery key, the reminder, revoking
   a device or way at the users Worker and the boxes, asked again for
-  revokes and changes to the ways in, and replacing the recovery key
-  (Settings, Account; `rotate-root` at the users Worker).
+  revokes and changes to the ways in.
 - A test from end to end, headless: the command makes the first invite, the
   first person signs up with it and invites, a device signs up with a held
   name, a second joins by code
