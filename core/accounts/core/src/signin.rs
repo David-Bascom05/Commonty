@@ -499,8 +499,10 @@ fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
         accounts[a].removed.push(old);
         accounts[a].root = *k;
         accounts[a].last = seq;
-        // a hand-over with none vouched vouches for every way listed now
+        // whatever the old root asked is dropped with it
+        accounts[a].pending = Vec::new();
         if accounts[a].vouched.is_empty() {
+            // a hand-over with none vouched vouches for every way listed now
             let mut v = Vec::new();
             let mut i = 0;
             while i < accounts[a].ways.len() {
@@ -508,6 +510,32 @@ fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
                 i += 1;
             }
             accounts[a].vouched = v;
+        } else {
+            // ways only a root key (the old one) or an unvouched way added go
+            drop_unvouched(accounts, a);
+        }
+    }
+}
+
+fn drop_unvouched(accounts: &mut Vec<Ways>, a: usize) {
+    if a < accounts.len() {
+        let mut kept = Vec::new();
+        let mut gone = Vec::new();
+        let mut i = 0;
+        while i < accounts[a].ways.len() {
+            let w = accounts[a].ways[i];
+            if contains_key(&accounts[a].vouched, &w.key) {
+                kept.push(w);
+            } else {
+                gone.push(w.key);
+            }
+            i += 1;
+        }
+        accounts[a].ways = kept;
+        let mut j = 0;
+        while j < gone.len() {
+            accounts[a].removed.push(gone[j]);
+            j += 1;
         }
     }
 }

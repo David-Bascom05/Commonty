@@ -357,6 +357,28 @@ fn the_old_key_alone_hands_over_nothing_and_removes_no_vouched_way() {
     assert!(!speaker_ok(&w, &s, &key(1), &key(80)));
 }
 
+// The old root queues a removal of the owner's vouched device and adds a
+// way of its own; the owner rotates (witnessed by that device): the queued
+// removal never applies, and the old root's way is gone
+#[test]
+fn a_rotation_drops_what_the_old_root_queued_and_added() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    let i = signin::find(&w, &key(1)).unwrap();
+    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Add(Way { key: key(80), kind: DEVICE }))).unwrap();
+    apply(&mut w, &s, &at(step(key(1), key(60), 3, Change::Remove(key(61))), 100)).unwrap();
+    assert!(!w.accounts[i].pending.is_empty());
+    apply(&mut w, &s, &step(key(1), key(60), 4, Change::Root(key(70), key(61)))).unwrap();
+    assert!(w.accounts[i].pending.is_empty());
+    assert!(!speaker_ok(&w, &s, &key(1), &key(80)), "the old root's way is gone");
+    assert!(signin::taken(&w, &key(80)));
+    // a week later nothing applies: the removal is not asked any more
+    assert!(speaker_ok(&w, &s, &key(1), &key(61)));
+    apply(&mut w, &s, &at(step(key(1), key(70), 5, Change::Remove(key(61))), 100 + signin::WAIT)).unwrap();
+    assert!(speaker_ok(&w, &s, &key(1), &key(61)), "asked anew by the new root, not done");
+}
+
 // Every device lost: the recovery key alone adds a new way and uses the
 // account; it asks to remove the lost device and, a week of log time later
 // with nobody contesting, removes it; with no vouched way left the new way
