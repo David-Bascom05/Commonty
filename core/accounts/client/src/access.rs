@@ -59,7 +59,14 @@ impl Users {
             Some(r) => hex32(&r.hash)?,
             None => [0; 32],
         };
-        let at = now().max(names.last().map_or(0, |r| r.at));
+        // never after the Worker's time, never before the logs' last records
+        let worker = self.info()?["now"].as_u64().unwrap_or(0);
+        let last_change = self
+            .access_read(record)
+            .ok()
+            .and_then(|ch| ch.changes.last().map(|s| s.change.at))
+            .unwrap_or(0);
+        let at = now().min(worker).max(names.last().map_or(0, |r| r.at)).max(last_change);
         let seen = Seen {
             names: names.len() as u64,
             head,

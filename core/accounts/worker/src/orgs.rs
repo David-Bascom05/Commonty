@@ -27,8 +27,34 @@ pub const ACCESS_DOMAIN: &[u8] = b"commonty access v1\n";
 pub const READ_DOMAIN: &[u8] = b"commonty access mine v1\n";
 // one change's text, at most
 pub const OP_MAX: usize = 2048;
-// how far a change's own time may be from the Worker's
+// how far a change's own time may lag the Worker's; never ahead of it
 pub const AT_SLACK: u64 = 300;
+// changes one record takes in a day, take-backs aside (never refused), far
+// above honest use
+pub const DAY_CHANGES: usize = 10_000;
+pub const DAY: u64 = 24 * 60 * 60;
+
+// a take-back: never held up by any bound
+pub fn takes_back(op: &Op) -> bool {
+    matches!(op, Op::Ungrant(..) | Op::Remove(_) | Op::Leave | Op::Part(..) | Op::DropTeam(_))
+}
+
+// whether a record already took DAY_CHANGES changes, take-backs aside, in the
+// day before `at` (by the changes' signed times)
+pub fn day_full(changes: &[Stored], at: u64) -> bool {
+    let from = at.saturating_sub(DAY);
+    let mut n = 0;
+    for s in changes.iter().rev() {
+        if s.change.at < from {
+            break;
+        }
+        match op_from(&s.change.op) {
+            Ok(Parsed::Op(op)) if takes_back(&op) => {}
+            _ => n += 1,
+        }
+    }
+    n >= DAY_CHANGES
+}
 
 // one signed change, as sent
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -418,6 +444,9 @@ pub fn admit(
             if c.index as usize != ch.changes.len() {
                 return Err(Failure::Access("Index".into()));
             }
+            if !takes_back(&op) && day_full(&ch.changes, c.at) {
+                return Err(refused(access::Refused::Full));
+            }
             for k in named_people(&ch.access, &op) {
                 if !log::is_member(&st.names, &k) {
                     return Err(Failure::Refused(log::Refused::NoAccount));
@@ -488,7 +517,9 @@ impl Book {
         let id = hex32(&c.record).map_err(Failure::Malformed)?;
         let names_at = names.len() as u64;
         let ch = self.chains.get(&id);
-        if c.at.abs_diff(now) > AT_SLACK {
+        // never ahead of the Worker: the log records after it come later, so
+        // every check after takes it as the Worker did
+        if c.at > now || now - c.at > AT_SLACK {
             return Err(Failure::Access("Time".into()));
         }
         if let Some(last) = ch.and_then(|c| c.changes.last()) {
