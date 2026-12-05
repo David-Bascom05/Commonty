@@ -476,10 +476,10 @@ fn check_cancel(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
         return Err(Refused::NotInvited);
     }
     // a used invite's key is its account's: only an open invite is cancelled
-    if !matches!(account_of(&s.accounts, k), None) {
-        return Err(Refused::HasAccount);
+    match account_of(&s.accounts, k) {
+        Some(_) => Err(Refused::HasAccount),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn check_demote(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
