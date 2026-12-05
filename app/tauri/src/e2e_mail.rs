@@ -22,11 +22,11 @@ use commonty_app_core::commands::{Mail, MailFilter, SignIn};
 use commonty_app_keystore::FileStore;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 struct Node(Child);
@@ -42,12 +42,12 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
-fn mail_worker(port: u16, notices: &Path, names: &SigningKey, users: &SigningKey, hold: &SigningKey) -> Node {
+fn mail_worker(notices: &Path, names: &SigningKey, users: &SigningKey, hold: &SigningKey) -> (Node, u16) {
     let dir = std::env::var_os("COMMONTY_MAIL_WORKER")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../workers/mail"));
     let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
-    let child = Command::new(node)
+    let mut child = Command::new(node)
         .arg(dir.join("serve.mjs"))
         .envs([
             ("DOMAIN", "commonty.org".to_string()),
@@ -59,20 +59,24 @@ fn mail_worker(port: u16, notices: &Path, names: &SigningKey, users: &SigningKey
             ("LINK_ORIGIN", "https://commonty.org".into()),
             ("CF_ACCOUNT", "acct".into()),
             ("CF_API_TOKEN", "token".into()),
-            ("PORT", port.to_string()),
+            ("PORT", "0".into()),
             ("NOTICES", notices.display().to_string()),
             ("TEST_EMAIL", "1".into()),
             ("FAKE_CF", "1".into()),
         ])
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
         .expect("node runs workers/mail/serve.mjs");
-    let started = Instant::now();
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(started.elapsed() < Duration::from_secs(20), "the mail Worker did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    Node(child)
+    // the port it bound itself: one picked here and handed over could be
+    // taken by another test in between, which then answered for the Worker
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let node = Node(child);
+    let port = lines
+        .next()
+        .and_then(|l| l.ok()?.strip_prefix("listening ")?.parse().ok())
+        .expect("the mail Worker did not start");
+    std::thread::spawn(move || lines.for_each(drop));
+    (node, port)
 }
 
 fn pin() -> Option<Zeroizing<String>> {
@@ -111,8 +115,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
     let hold = SigningKey::from_bytes(&[93; 32]);
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let _node = mail_worker(port, &tmp.path().join("notices"), &names, &users_key, &hold);
+    let (_node, port) = mail_worker(&tmp.path().join("notices"), &names, &users_key, &hold);
     let mail = format!("http://127.0.0.1:{port}");
 
     // the fleet's key: no one's; the admin key makes the first invite, david joins with it

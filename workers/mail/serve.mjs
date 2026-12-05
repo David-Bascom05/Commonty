@@ -4,7 +4,8 @@
 // with the bounce, if any. Notices are appended to NOTICES, one a line.
 //
 // From the environment: DOMAIN, NAMES_KEY, USERS_KEY, WORKER_SEED, WORKER_KEY,
-// NOTICE_FROM, LINK_ORIGIN, PORT, NOTICES, TEST_EMAIL, FAKE_CF.
+// NOTICE_FROM, LINK_ORIGIN, PORT, NOTICES, TEST_EMAIL, FAKE_CF. Once
+// listening it prints `listening <port>`.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { local } from './local.mjs';
@@ -84,4 +85,7 @@ createServer(async (req, res) => {
     res.writeHead(500);
     res.end(String(e?.stack ?? e));
   }
-}).listen(Number(process.env.PORT ?? 8790));
+}).listen(Number(process.env.PORT ?? 8790), function () {
+  // with PORT=0 the system picks the port: a test reads it from this line
+  console.log(`listening ${this.address().port}`);
+});
