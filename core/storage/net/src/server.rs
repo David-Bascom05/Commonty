@@ -426,15 +426,20 @@ impl PieceServer {
         if new.owner != *owner || !new.valid() {
             return Answer::status(Status::Refused, "not that owner's account");
         }
-        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        // the chain held is checked before the lock: no request holds the
+        // other owners' requests up for its checks; under the lock it must
+        // still be the one checked
         let head_name = format!("{}{ACCOUNT_HEAD}", owner_prefix(owner));
-        let head = self.store.get(&head_name).ok();
-        let held = self
-            .store
-            .get(name)
-            .ok()
-            .and_then(|b| Account::decode(&b).ok())
+        let held_bytes = self.store.get(name).ok();
+        let held = held_bytes
+            .as_deref()
+            .and_then(|b| Account::decode(b).ok())
             .filter(|a| a.owner == *owner && a.valid());
+        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        if self.store.get(name).ok() != held_bytes {
+            return Answer::status(Status::Refused, "the account here changed meanwhile: try again");
+        }
+        let head = self.store.get(&head_name).ok();
         // the chain held, while it is the head the box remembers; the head
         // alone otherwise, and then only its exact extension
         let taken = match (&held, &head) {

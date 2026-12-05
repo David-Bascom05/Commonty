@@ -434,7 +434,7 @@ export function decodeAccount(bytes) {
   const n = r.u64();
   if (n * 8 > bytes.length) throw new Error('count beyond the data');
   // storage/store/src/account.rs MOST_LINKS
-  if (n > 4096) throw new Error('account too long');
+  if (n > 1024) throw new Error('account too long');
   const links = [];
   for (let i = 0; i < n; i += 1) {
     const raw = r.bytes();
@@ -443,6 +443,8 @@ export function decodeAccount(bytes) {
     const recovery = hex(l.raw(32));
     const nd = l.u64();
     if (nd * 80 > raw.length) throw new Error('count beyond the data');
+    // MOST_DEVICES
+    if (nd > 64) throw new Error('account link: too many devices');
     const devices = [];
     const deviceSeals = [];
     for (let j = 0; j < nd; j += 1) {
@@ -453,6 +455,8 @@ export function decodeAccount(bytes) {
     }
     const ns = l.u64();
     if (ns * 40 > raw.length) throw new Error('count beyond the data');
+    // MOST_SEALS
+    if (ns > 65) throw new Error('account link: too many seals');
     const sealedTo = [];
     for (let j = 0; j < ns; j += 1) {
       sealedTo.push(hex(l.raw(32)));
@@ -481,6 +485,8 @@ export function decodeAccount(bytes) {
     links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0 });
   }
   if (r.at !== bytes.length) throw new Error('account');
+  // MOST_HAND_OVERS
+  if (links.filter((l) => l.newRoot !== null).length > 32) throw new Error('account: too many hand-overs');
   return { owner, links };
 }
 

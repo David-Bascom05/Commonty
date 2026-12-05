@@ -75,8 +75,15 @@ pub struct Account {
 
 const MAGIC: &[u8; 8] = b"CTYACCT1";
 // links in a chain: far more than a lifetime of devices and revokes, and a
-// bound on the rule checks anyone can make a box run
-pub const MOST_LINKS: usize = 4096;
+// bound on the rule checks anyone can make a box run (they grow with the
+// square of the links and the devices, and with the hand-overs)
+pub const MOST_LINKS: usize = 1024;
+// devices one link lists (the users service lists 32 ways at most)
+pub const MOST_DEVICES: usize = 64;
+// seals one link carries: its devices and its recovery half
+pub const MOST_SEALS: usize = MOST_DEVICES + 1;
+// hand-overs in a chain: each costs a pass over the chain before it
+pub const MOST_HAND_OVERS: usize = 32;
 
 fn put_link_body(w: &mut Writer, l: &Link) {
     w.u64(l.gen);
@@ -162,6 +169,9 @@ impl Account {
         if !r.done() {
             return Err(Error::Corrupt("account"));
         }
+        if links.iter().filter(|l| l.hand_over.is_some()).count() > MOST_HAND_OVERS {
+            return Err(Error::Corrupt("account: too many hand-overs"));
+        }
         Ok(Account { owner, links })
     }
 
@@ -186,15 +196,16 @@ impl Account {
     // every signature good (a hand-over's by both roots), and the chain the
     // owner's by the core's rule: who signs, generations, recovery halves,
     // seals and hand-overs
+    // The signatures first: they cost one pass, and nobody without the keys
+    // gets a box to run the rule checks, which cost more
     pub fn valid(&self) -> bool {
-        chain_ok(&self.owner, &self.core_links())
-            && self.links.iter().enumerate().all(|(i, l)| {
-                let msg = self.signed(i, l);
-                verify(&l.signer, &msg, &l.signature)
-                    && l.hand_over.as_ref().is_none_or(|h| {
-                        verify(&h.root, &msg, &h.proof) && verify(&h.witness, &msg, &h.witnessed)
-                    })
-            })
+        self.links.iter().enumerate().all(|(i, l)| {
+            let msg = self.signed(i, l);
+            verify(&l.signer, &msg, &l.signature)
+                && l.hand_over.as_ref().is_none_or(|h| {
+                    verify(&h.root, &msg, &h.proof) && verify(&h.witness, &msg, &h.witnessed)
+                })
+        }) && chain_ok(&self.owner, &self.core_links())
     }
 
     // the root in force: the last one handed over to, or the first
@@ -548,6 +559,9 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
     let gen = r.u64()?;
     let recovery = r.hash()?;
     let n = r.count(80)?;
+    if n > MOST_DEVICES {
+        return Err(Error::Corrupt("account link: too many devices"));
+    }
     let mut devices = Vec::with_capacity(n);
     for _ in 0..n {
         devices.push(Member {
@@ -558,6 +572,9 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
         });
     }
     let n = r.count(40)?;
+    if n > MOST_SEALS {
+        return Err(Error::Corrupt("account link: too many seals"));
+    }
     let mut seals = Vec::with_capacity(n);
     for _ in 0..n {
         seals.push(Sealed {
@@ -641,6 +658,39 @@ mod tests {
     // holds the revoke and refuses the branch; the lagging box refuses the
     // revoke until the owner takes the account back with the recovery key, a
     // longer branch the root signed; no replay of either older chain is taken.
+    // What a box decodes is bounded before any check runs: devices and seals
+    // per link, hand-overs per chain; and a chain whose first signature is bad
+    // is refused before the rule checks
+    #[test]
+    fn a_box_checks_only_bounded_chains_and_signatures_first() {
+        let root = Keys::generate().unwrap();
+        let g0 = root.gen0();
+        let (_, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone()], &g0, None, &[]).unwrap();
+        assert!(Account::decode(&a.encode()).is_ok());
+        let mut many = a.clone();
+        many.links[0].devices = (0..=MOST_DEVICES as u64).map(|i| Member { id: i, ..lm.clone() }).collect();
+        assert!(Account::decode(&many.encode()).is_err());
+        let mut hands = a.clone();
+        let mut h = a.links[0].clone();
+        h.hand_over = Some(HandOver { root: [3; 32], witness: lm.sign, proof: [0; 64], witnessed: [0; 64] });
+        for _ in 0..=MOST_HAND_OVERS {
+            hands.links.push(h.clone());
+        }
+        assert!(Account::decode(&hands.encode()).is_err());
+        // the longest chain a box decodes, every signature bad: refused at the first
+        let mut long = a.clone();
+        let mut l = a.links[0].clone();
+        l.signature = [0; 64];
+        l.devices = (0..MOST_DEVICES as u64).map(|i| Member { id: i, sign: [i as u8 + 10; 32], ..lm.clone() }).collect();
+        long.links = vec![l; MOST_LINKS];
+        let back = Account::decode(&long.encode()).unwrap();
+        let t = std::time::Instant::now();
+        assert!(!back.valid());
+        assert!(t.elapsed() < std::time::Duration::from_millis(200), "{:?}", t.elapsed());
+    }
+
     // A link signed again (another signature over the same link, which its
     // signer can always make) is the same link: a box holding the copy takes
     // the owner's chain that goes on from the original, and the head the box
