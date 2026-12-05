@@ -52,6 +52,12 @@ jobs:
       - name: The admin's command, for the sign-in test
         if: runner.os != 'Windows'
         run: cargo build -p commonty
+      # the git test pushes with stock git, which finds git-remote-commonty on PATH
+      - name: The git helper, for the git test
+        shell: bash
+        run: |
+          cargo build -p commonty-git --bin git-remote-commonty
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: Tests
         if: runner.os != 'Linux'
         run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
