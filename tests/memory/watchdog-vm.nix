@@ -10,13 +10,7 @@ alerts
   nodes = alerts.nodes // {
     box = {
       imports = [ alerts.nodes.box ];
-      # with the chipset's own timer strapped off: QEMU's ICH9 timer can reset
-      # the machine while its driver loads after a reset, and so a second
-      # restart would hide why the first happened
-      virtualisation.qemu.options = [
-        "-device i6300esb"
-        "-global ICH9-LPC.noreboot=true"
-      ];
+      virtualisation.qemu.options = [ "-device i6300esb" ];
     };
   };
 }
