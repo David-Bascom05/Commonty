@@ -190,22 +190,41 @@ pub fn vouched(first: &Hash, links: &[Link], upto: usize) -> Vec<Hash> {
     if upto == 0 || links.is_empty() {
         return Vec::new();
     }
-    let mut v = links[0].devices.clone();
+    let mut v = vouched_step(&links[0].devices, &[], &links[0].devices, false);
     let mut root = *first;
     let mut i = 1;
     while i < upto && i < links.len() {
-        let by_device = !same_hash(&links[i].signer, &root) && contains_key(&v, &links[i].signer);
-        if links[i].hands_over && v.is_empty() {
-            v = links[i].devices.clone();
-        } else {
-            v = vouched_step(&v, &links[i - 1].devices, &links[i].devices, by_device);
-        }
-        if links[i].hands_over {
-            root = links[i].new_root;
-        }
+        v = vouched_after(&v, &root, &links[i - 1], &links[i]);
+        root = root_after(&root, &links[i]);
         i += 1;
     }
     v
+}
+
+// the vouched devices after link `l`, `v` before it, `root` in force for it
+fn vouched_after(v: &[Hash], root: &Hash, prev: &Link, l: &Link) -> Vec<Hash> {
+    if l.hands_over && v.is_empty() {
+        return vouched_step(&l.devices, &[], &l.devices, false);
+    }
+    let by_device = by_vouched(v, root, &l.signer);
+    vouched_step(v, &prev.devices, &l.devices, by_device)
+}
+
+// a vouched device, not the root, signed
+fn by_vouched(v: &[Hash], root: &Hash, signer: &Hash) -> bool {
+    if same_hash(signer, root) {
+        return false;
+    }
+    contains_key(v, signer)
+}
+
+// the root in force after link `l`
+fn root_after(root: &Hash, l: &Link) -> Hash {
+    if l.hands_over {
+        l.new_root
+    } else {
+        *root
+    }
 }
 
 // A hand-over's witness: a vouched device of the link before; or, when none
