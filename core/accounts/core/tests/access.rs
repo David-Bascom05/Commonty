@@ -496,3 +496,27 @@ fn taking_back_never_runs_out_of_room_and_stays_quick() {
         Err(Refused::Full)
     );
 }
+
+#[test]
+fn a_take_back_is_counted_but_never_refused() {
+    use commonty_accounts_core::access::{Made, MAX_MADE, MAX_MADE_ALL};
+    for whole_record in [false, true] {
+        let (o, c) = (key(1), key(5));
+        let mut a = new_access(o, Kind::Work, 0);
+        let repo = Where::Thing(Service::Git, REPO);
+        run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Git))).unwrap();
+        run(&mut a, &o, grant(Who::Person(c), Rung::Write, repo)).unwrap();
+        if whole_record {
+            a.made_all = Made { by: [0; 32], since: 0, sets: MAX_MADE_ALL };
+        } else {
+            a.made = vec![Made { by: o, since: 0, sets: MAX_MADE }];
+        }
+        // the take-back needs the repository's own set: made, counted, not refused
+        run(&mut a, &o, Op::Ungrant(Who::Person(c), Where::Service(Service::Git))).unwrap();
+        assert!(has_set(&a, repo));
+        // the next grant that needs a set waits for the window
+        let album = Where::Thing(Service::Photos, ALBUM);
+        assert_eq!(run(&mut a, &o, grant(Who::Person(c), Rung::Read, album)), Err(Refused::Full));
+        act(&mut a, &o, &grant(Who::Person(c), Rung::Read, album), 24 * 60 * 60, &[]).unwrap();
+    }
+}

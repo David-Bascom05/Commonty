@@ -4,6 +4,7 @@
 //! Only tips the owner's devices signed are served, and never an older one
 //! than the box has served.
 
+pub mod access;
 pub mod http;
 pub mod names;
 pub mod scan;

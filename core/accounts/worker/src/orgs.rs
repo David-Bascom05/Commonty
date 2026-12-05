@@ -27,8 +27,8 @@ pub const ACCESS_DOMAIN: &[u8] = b"commonty access v1\n";
 pub const READ_DOMAIN: &[u8] = b"commonty access mine v1\n";
 // one change's text, at most
 pub const OP_MAX: usize = 2048;
-// changes one record takes, at most: far above any honest record
-pub const CHAIN_MAX: usize = 1 << 20;
+// how far a change's own time may be from the Worker's
+pub const AT_SLACK: u64 = 300;
 
 // one signed change, as sent
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -39,23 +39,37 @@ pub struct Change {
     pub by: String,
     // the change as JSON text, signed as sent (`op_from`)
     pub op: String,
+    // what the signer saw: the names log's length and its head there (hex,
+    // empty for none), and its own time; all signed
+    pub names: u64,
+    pub head: String,
+    pub at: u64,
     pub signature: String,
 }
 
-// one change as kept: stamped with log time and the names log's length then
+// one change as kept, with the names log's length when the Worker took it
+// (never below what the signer saw; checked against the change's own time)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Stored {
     #[serde(flatten)]
     pub change: Change,
-    pub at: u64,
     #[serde(rename = "namesAt")]
     pub names_at: u64,
     pub hash: String,
 }
 
+// where in the names log a signer stood: its length, and the hash there
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub names: u64,
+    pub head: [u8; 32],
+    pub at: u64,
+}
+
 // the bytes a way signs for a change
-pub fn change_bytes(owner: &Key, record: &Key, index: u64, account: &Key, by: &Key, op: &str) -> Vec<u8> {
-    let mut b = Vec::with_capacity(ACCESS_DOMAIN.len() + 32 * 4 + 8 + 32);
+#[allow(clippy::too_many_arguments)]
+pub fn change_bytes(owner: &Key, record: &Key, index: u64, account: &Key, by: &Key, op: &str, seen: &Seen) -> Vec<u8> {
+    let mut b = Vec::with_capacity(ACCESS_DOMAIN.len() + 32 * 5 + 8 * 3 + 32);
     b.extend_from_slice(ACCESS_DOMAIN);
     b.extend_from_slice(owner);
     b.extend_from_slice(record);
@@ -63,7 +77,49 @@ pub fn change_bytes(owner: &Key, record: &Key, index: u64, account: &Key, by: &K
     b.extend_from_slice(account);
     b.extend_from_slice(by);
     b.extend_from_slice(&Sha256::digest(op.as_bytes()));
+    b.extend_from_slice(&seen.names.to_be_bytes());
+    b.extend_from_slice(&seen.head);
+    b.extend_from_slice(&seen.at.to_be_bytes());
     b
+}
+
+fn head_of(names: &[Record], n: u64) -> Result<[u8; 32], Failure> {
+    if n == 0 {
+        return Ok([0; 32]);
+    }
+    let r = names.get((n - 1) as usize).ok_or_else(|| Failure::Access("Names".into()))?;
+    hex32(&r.hash).map_err(|_| Failure::Corrupt(n - 1))
+}
+
+fn seen_of_change(c: &Change) -> Result<Seen, Failure> {
+    let head = if c.head.is_empty() { [0; 32] } else { hex32(&c.head).map_err(Failure::Malformed)? };
+    Ok(Seen {
+        names: c.names,
+        head,
+        at: c.at,
+    })
+}
+
+// The names-log position a change is judged at, `names_at`: never before
+// what its signer saw, whose head must be the log's; its own time within the
+// log times around that position, so no rule ever runs on a Worker's clock.
+fn place_ok(names: &[Record], c: &Change, names_at: u64) -> Result<(), Failure> {
+    let seen = seen_of_change(c)?;
+    if seen.names > names_at || names_at > names.len() as u64 {
+        return Err(Failure::Access("Names".into()));
+    }
+    if head_of(names, seen.names)? != seen.head {
+        return Err(Failure::Access("Names".into()));
+    }
+    if names_at > 0 && c.at < names[(names_at - 1) as usize].at {
+        return Err(Failure::Access("Time".into()));
+    }
+    if let Some(r) = names.get(names_at as usize) {
+        if c.at > r.at {
+            return Err(Failure::Access("Time".into()));
+        }
+    }
+    Ok(())
 }
 
 pub fn mine_bytes(owner: &Key, account: &Key, by: &Key, at: u64) -> Vec<u8> {
@@ -305,13 +361,14 @@ pub struct Chain {
 }
 
 fn check_signature(owner: &Key, c: &Change) -> Result<(Key, Key, Key), Failure> {
+    let seen = seen_of_change(c)?;
     let record = hex32(&c.record).map_err(Failure::Malformed)?;
     let account = hex32(&c.account).map_err(Failure::Malformed)?;
     let by = hex32(&c.by).map_err(Failure::Malformed)?;
     let mut sig = [0u8; 64];
     hex::decode_to_slice(&c.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
     let k = VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
-    k.verify_strict(&change_bytes(owner, &record, c.index, &account, &by, &c.op), &Signature::from_bytes(&sig))
+    k.verify_strict(&change_bytes(owner, &record, c.index, &account, &by, &c.op, &seen), &Signature::from_bytes(&sig))
         .map_err(|_| Failure::BadSignature)?;
     Ok((record, account, by))
 }
@@ -326,7 +383,7 @@ pub fn admit(
     c: &Change,
     at: u64,
 ) -> Result<(Create, Access), Failure> {
-    let (record, account, by) = check_signature(owner, c)?;
+    let (_, account, by) = check_signature(owner, c)?;
     if !log::is_member(&st.names, &account) {
         return Err(Failure::Refused(log::Refused::NoAccount));
     }
@@ -355,15 +412,11 @@ pub fn admit(
                     }
                 }
             }
-            let _ = record;
             Ok((cr, new_access(account, cr.kind, at)))
         }
         (Some(ch), Parsed::Op(op)) => {
             if c.index as usize != ch.changes.len() {
                 return Err(Failure::Access("Index".into()));
-            }
-            if ch.changes.len() >= CHAIN_MAX {
-                return Err(refused(access::Refused::Full));
             }
             for k in named_people(&ch.access, &op) {
                 if !log::is_member(&st.names, &k) {
@@ -379,7 +432,8 @@ pub fn admit(
     }
 }
 
-fn stored_hash(prev: &[u8; 32], s: &Change, at: u64, names_at: u64) -> [u8; 32] {
+fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32] {
+    let at = s.at;
     let mut b = Vec::new();
     b.extend_from_slice(s.record.as_bytes());
     b.push(0);
@@ -390,6 +444,8 @@ fn stored_hash(prev: &[u8; 32], s: &Change, at: u64, names_at: u64) -> [u8; 32] 
     b.extend_from_slice(s.op.as_bytes());
     b.push(0);
     b.extend_from_slice(&names_at.to_be_bytes());
+    b.extend_from_slice(&s.names.to_be_bytes());
+    b.extend_from_slice(s.head.as_bytes());
     chain(prev, s.index, at, &b, s.signature.as_bytes())
 }
 
@@ -425,29 +481,31 @@ impl Book {
         }
     }
 
-    // a new change from a device
-    pub fn post(&mut self, owner: &Key, st: &State, names_len: u64, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    // A new change from a device: checked whole first, so nothing about which
+    // records exist is said to anyone who is not a member speaking.
+    pub fn post(&mut self, owner: &Key, st: &State, names: &[Record], body: &[u8], now: u64) -> Result<Reply, Failure> {
         let c: Change = serde_json::from_slice(body).map_err(|_| bad())?;
         let id = hex32(&c.record).map_err(Failure::Malformed)?;
+        let names_at = names.len() as u64;
         let ch = self.chains.get(&id);
-        if ch.is_none() {
-            if let Ok(Parsed::Create(cr)) = op_from(&c.op) {
-                if self.whose.contains_key(&cr.whose) {
-                    return Err(Failure::Access("Exists".into()));
-                }
+        if c.at.abs_diff(now) > AT_SLACK {
+            return Err(Failure::Access("Time".into()));
+        }
+        if let Some(last) = ch.and_then(|c| c.changes.last()) {
+            if c.at < last.change.at || names_at < last.names_at {
+                return Err(Failure::Access("Time".into()));
             }
         }
-        let at = match ch.and_then(|c| c.changes.last()) {
-            Some(last) => now.max(last.at),
-            None => now,
-        };
-        let (cr, a) = admit(owner, st, ch, &c, at)?;
+        place_ok(names, &c, names_at)?;
+        let (cr, a) = admit(owner, st, ch, &c, c.at)?;
+        if ch.is_none() && self.whose.contains_key(&cr.whose) {
+            return Err(Failure::Access("Exists".into()));
+        }
         let prev = ch.map(|c| c.head).unwrap_or([0; 32]);
-        let head = stored_hash(&prev, &c, at, names_len);
+        let head = stored_hash(&prev, &c, names_at);
         let s = Stored {
             change: c,
-            at,
-            names_at: names_len,
+            names_at,
             hash: hex::encode(head),
         };
         let mut w = Writes::default();
@@ -457,7 +515,7 @@ impl Book {
         );
         let index = s.change.index;
         self.take(id, cr, a, s, head);
-        let mut r = Reply::json(json!({ "index": index, "hash": hex::encode(head), "at": at }));
+        let mut r = Reply::json(json!({ "index": index, "hash": hex::encode(head) }));
         r.writes = w;
         Ok(r)
     }
@@ -551,9 +609,10 @@ pub fn check_chain(
     let mut prev_at = 0;
     for (i, s) in changes.iter().enumerate() {
         let i = i as u64;
-        if s.change.index != i || hex32(&s.change.record).ok() != Some(*id) || s.at < prev_at {
+        if s.change.index != i || hex32(&s.change.record).ok() != Some(*id) || s.change.at < prev_at {
             return Err(Failure::Corrupt(i));
         }
+        place_ok(names, &s.change, s.names_at).map_err(|_| Failure::Corrupt(i))?;
         if s.names_at > names.len() as u64 || s.names_at < applied {
             return Err(Failure::Corrupt(i));
         }
@@ -569,13 +628,13 @@ pub fn check_chain(
             st.apply_at(&p.act, &p.by, applied)?;
             applied += 1;
         }
-        let (cr, a) = admit(owner, &st, chain.as_ref(), &s.change, s.at)?;
+        let (cr, a) = admit(owner, &st, chain.as_ref(), &s.change, s.change.at)?;
         let prev = chain.as_ref().map(|c| c.head).unwrap_or([0; 32]);
-        let head = stored_hash(&prev, &s.change, s.at, s.names_at);
+        let head = stored_hash(&prev, &s.change, s.names_at);
         if hex::encode(head) != s.hash {
             return Err(Failure::Corrupt(i));
         }
-        prev_at = s.at;
+        prev_at = s.change.at;
         match chain.as_mut() {
             Some(c) => {
                 c.access = a;

@@ -47,7 +47,7 @@ pub struct Users {
     // older one, however well signed, is refused
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
-    pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, usize>>,
+    pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
 }
 
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {

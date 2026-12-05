@@ -1649,10 +1649,7 @@ impl Service {
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
-            "access" if post => {
-                let len = self.len();
-                got(self.access.post(&self.owner, &self.state, len, body, now))
-            }
+            "access" if post => got(self.access.post(&self.owner, &self.state, &self.records, body, now)),
             "access/mine" if post => got(self.access.mine(&self.owner, &self.state, body, now)),
             _ => {
                 if let Some(id) = rest.strip_prefix("access/") {
