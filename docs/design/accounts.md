@@ -281,44 +281,108 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - So each device has its own keys, never the owner's master key
   (storage.md, Keys).
 
+## Access
+
+Decided 2026-12-05 (David). One ladder for every service, defined here
+once; each service says what its rungs mean and checks them at its edge.
+
+- The ladder, each rung holding the ones below it:
+  - Read: see it.
+  - Comment: read, plus discuss and organise: issues and labels in Git,
+    comments on albums.
+  - Write: change content: push and merge in Git, edit files.
+  - Manage: settings and sharing. GitHub's maintain and admin both land here.
+  - Owner: delete and hand over.
+- A grant is who, how much and where:
+  - who: a person or a team;
+  - how much: a rung, up to Manage (Owner comes only with the owner role);
+  - where: one thing (a repository, a folder, an album), a whole service
+    within the organisation ("all of Acme's Git"), or everything.
+- A person's rung at a thing is the highest that reaches it: their role's
+  default, their own grants, and their teams' grants, each where it covers
+  that thing. A grant on a whole service does not reach another service; a
+  grant on one thing reaches nothing else. A contractor given Write on Git
+  only sees Acme with a Git section and nothing else.
+- A grant is made, changed or taken back by someone with Manage over all of
+  where it lands, never above their own rung there. Nobody grants to
+  themselves or to a team they are in, or puts themselves in a team: nobody
+  raises their own rung. Taking back one's own grant, or leaving a team, is
+  always allowed.
+- A personal account works like a one-person organisation, its owner the
+  person: sharing your own repository, folder or album with someone is one
+  grant on one thing, the same mechanism.
+- Each account has a kind: a person or an organisation. A guest kind (an
+  account someone makes for themselves, without an invite) is the next one
+  the field leaves room for; it is not built.
+
+### The access record
+
+- Every organisation, and every person who shares something, has one access
+  record: an append-only chain of signed changes (roles, teams, grants,
+  settings), each signed by a device of an account whose rung allows the
+  change. The users Worker keeps and orders it beside the names log and
+  checks each change with the same rules (`accounts-core`, `access`); every
+  device and box checks the whole chain again. A Worker that lies can
+  refuse, delay or hold back the newest changes, never make one: devices
+  keep the newest record they have seen and send it with their writes.
+- Every service checks writes at its edge: a write counts only when its
+  signer's device belongs to an account whose rung at that thing allows it,
+  in the newest access record the checker holds. There is no admin override
+  and no box is trusted: boxes only see ciphertext and signed records.
+- Git adds rules of its own on top of the ladder later (per-folder write
+  rules, branch protection); they only ever narrow what a rung allows.
+
+### Keys follow grants
+
+- An organisation's read keys come one set per service, and one per thing
+  where a grant is narrower than its service. A thing with its own keys is
+  encrypted under them, everything else under its service's.
+- Each set goes to everyone whose rung reaches all of it, and to nobody else:
+  a person only ever holds keys for what they are granted. The keys are
+  shared with those people's devices through MLS (RFC 9420), one group per
+  set.
+- Each set has epochs. When someone stops reaching a set (a grant taken back
+  or narrowed, a team left, removed from the organisation) it moves to a new
+  epoch they never get: new data uses it, and older data is re-encrypted in
+  the background, as for a revoked device. Being given a set reads what came
+  before. Lowering a rung without losing Read changes no keys: writes are
+  checked against the signed access record, not against keys.
+
 ## Organisations
 
 - Anyone with an account can create an organisation. An organisation is an
-  account made of accounts: a name in the same space as
-  usernames, a profile, and members with roles. It owns things from every
+  account made of accounts: a name in the same space as usernames, a
+  profile, and people with roles and grants. It owns things from every
   service (folders, repositories, albums, what comes later), not whoever made
   them.
-- Everything it owns is shared with all its members, unless it uses teams.
-- Teams are optional: smaller groups inside an organisation, each with its own
-  keys, for things not every member should see (a family's tax papers for the
-  parents only, a work team's own folders). An organisation without teams
-  shares everything with everyone.
-- Roles:
-  - Owner: deletes the organisation and manages members; there may be
-    several. Owners promote, demote and remove anyone, other owners included,
-    but never the last owner. Its storage is theirs where the organisation
-    uses the owner's.
-  - Admin: changes settings, and promotes, demotes and removes members, guests
-    and other admins (making a member an admin included). Never touches an
-    owner or makes anyone an owner, and is never responsible for its storage.
-  - Member: reads and writes everything it owns.
-  - Guest: reads what it owns and changes nothing. Guests hold read keys only
-    and add nothing to storage.
+- Roles are default rungs for everything the organisation owns:
+  - Owner (rung Owner): deletes the organisation and hands it over; there may
+    be several. Owners promote, demote and remove anyone, other owners
+    included, but never the last owner. Its storage is theirs where the
+    organisation uses the owner's.
+  - Admin (rung Manage): changes settings, teams and grants, and promotes,
+    demotes and removes members, guests and other admins (making a member an
+    admin included). Never touches an owner or makes anyone an owner, and is
+    never responsible for its storage.
+  - Member (rung Write): reads and writes everything it owns.
+  - Guest (rung Read): reads what it owns and changes nothing. Guests hold
+    read keys only and add nothing to storage.
   - Nobody raises their own role.
-- Writing is checked against the organisation's writers list: every write is
-  signed by the member's own key, and a write counts only while that key's
-  role writes. Making someone a guest takes them off the list at once, and no
-  shared key changes for it.
-- It has its own read keys, shared with its members' devices through MLS (RFC
-  9420). They change only when someone leaves or is removed (or loses a
-  device): new data uses keys they never had, as for a stolen device.
+- Someone can belong with grants only and no role (a contractor on one
+  service, a friend on one album): they reach only what is granted.
+- Teams are groups that get grants: made, filled and removed by admins and
+  owners. A team holds no keys of its own; its people get the keys its
+  grants reach.
+- Removing a person from the organisation, or their leaving, takes away
+  their role, every grant and every team at once.
 - Ownership passes on by itself when no owner is left: the last owner's
   account closed (after its 30 days), or no owner signed in for a year. It goes
   to the active admin who has been one longest, else the active member who has
-  been one longest, never a guest; with nobody active, the organisation closes
-  as an account does (everyone may keep a copy). The new owner can hand it on.
-  Active means signed in within the year: each sign-in leaves a signed record
-  in the names log, at most one a day.
+  been one longest, never a guest or someone with grants only; with nobody
+  active, the organisation closes as an account does (everyone may keep a
+  copy). The new owner can hand it on. Active means signed in within the
+  year: each sign-in leaves a signed record in the names log, at most one a
+  day.
 - Its storage comes one of two ways:
   - The owner's: everything counts against the owner's limit.
   - Shared: usage is split equally across the members' limits. If one member
@@ -335,6 +399,12 @@ about them. Git (git.md) and storage (storage.md) build on it.
   | Sharing | Everything with everyone | Everything with everyone |
 
 - No caps on size, for now.
+- In the app, Settings gains an Organisation section, titled Family for a
+  family, for each organisation the person belongs to or created: People
+  (add a person, choosing what and how much), Teams, each person's grants
+  and role, storage (the owner's or shared), and what happens to a leaver's
+  things. Someone with grants only sees what they were granted, and only
+  the sections of those services.
 
 ## Closing an account
 
@@ -423,6 +493,11 @@ Nobody should be able to put an account, a box and a place together.
    never escapes its removal.
 10. The "Is this you?" link only delays: a held removal is decided by the
     recovery key alone, and a hold adds, removes and approves nothing.
+11. A person is only ever given keys for what their grants and role reach.
+12. After a grant is taken back or narrowed, or its person removed, nothing
+    written afterwards opens for them, until they are granted again.
+13. Nobody raises their own rung, whatever they sign.
+14. The last owner is never removed, demoted or let go.
 
 ## Later
 
