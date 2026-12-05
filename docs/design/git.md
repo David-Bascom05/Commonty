@@ -279,7 +279,7 @@ pieces they add (repository header, file tree, code with line numbers, diff,
 Markdown) are in `app/web/kit/` for any service.
 
 The site: every GET that is not `/api/`, `/_/` or a `.git` address answers
-the page (`app/web/site/git.html`), which draws the screen its address names:
+the page (`app/site/git.html`), which draws the screen its address names:
 
 ```
 /                                   public repositories, newest first

@@ -6,6 +6,6 @@ runCommand "commonty-git-site" { } ''
   cp -r ${./web/kit} $out/kit
   cp -r ${./web/fonts} $out/fonts
   cp -r ${./web/screens/git} $out/screens/git
-  cp -r ${./web/site} $out/site
+  cp -r ${./site} $out/site
   cp ${./web/app.css} $out/app.css
 ''
