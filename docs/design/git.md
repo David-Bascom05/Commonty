@@ -64,8 +64,11 @@ Decided 2026-12-05 (David approved the direction).
   repository record no older than the device has seen). What a box lists
   never makes a write skip an object: a box can list parts it does not
   hold, so every part is sent to every box, and the storage copy is
-  deleted only after. Where boxes list more than one hash for a part, each
-  choice is tried (at most 16) and the whole's hash decides.
+  deleted only after. Where a box lists more than one hash for a part,
+  each is read and kept only if its bytes match its name; the choices of
+  what is left are tried, each box's listing on its own first (so one box
+  cannot crowd out another's), then all boxes' together, and the whole's
+  hash decides. More than 256 choices is refused, loudly.
 - The box serves git-lfs's batch API for downloads, anonymous, at
   `git.commonty.org/<owner>/<repo>.git/info/lfs`, so a plain `git clone`
   over HTTPS with git-lfs installed gets the files. It serves only objects a

@@ -244,6 +244,13 @@ fn git_lfs_end_to_end() {
         }
     };
     plant(&small_oid, b"not the small file");
+    // and the first box lists twenty more made-up parts for it, ahead of
+    // the real one, each matching its own name
+    for j in 0..20u8 {
+        let junk = vec![j; 100];
+        let d = w.p("box1").join("git/pub/big/lfs");
+        std::fs::write(d.join(format!("{small_oid}.1.0.{}", hex(blake3::hash(&junk).as_bytes()))), &junk).unwrap();
+    }
 
     // public: the objects go to every box in the clear, and the box serves them
     w.ok("laptop", w.tmp.path(), &["commonty-git", "public", "big"]);

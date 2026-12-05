@@ -464,8 +464,22 @@ fn check_lfs(
     if have.len() != total as usize {
         return None;
     }
-    // where a part has more than one listed hash (one made up), each choice
-    'choices: for choice in commonty_git::area::combos(have) {
+    // where a part has more than one listed hash (one made up), each read
+    // and kept only if its bytes match its name; each choice of those
+    let mut ok = |i: u32, ph: &str| {
+        let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
+        space
+            .get(&name)
+            .is_ok_and(|b| commonty_git::record::hex(blake3::hash(&b).as_bytes()) == ph)
+    };
+    let choices = match commonty_git::area::combos(have, &mut ok) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("commonty-git-box: {oid}: {e}");
+            return None;
+        }
+    };
+    'choices: for choice in choices {
         let mut h = Sha256::new();
         let mut n = 0u64;
         let mut parts = Vec::new();

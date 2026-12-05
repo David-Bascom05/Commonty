@@ -353,44 +353,81 @@ impl Public {
     // the whole is the caller's to check against the oid.
     pub fn lfs_readers(&self, oid: &str) -> Vec<PartsReader> {
         let mut out = Vec::new();
-        for ((_, total), have) in self.parts("lfs").into_iter().filter(|((p, _), _)| p == oid) {
-            for parts in combos(&have) {
-                out.push(PartsReader {
-                    stores: self.stores.clone(),
-                    prefix: format!("{}lfs/{oid}.{total}.", self.base),
-                    parts,
-                    next: 0,
-                    cur: Vec::new(),
-                    pos: 0,
-                });
+        // each box's own listing first, so one box's made-up parts crowd out
+        // no other's; then every box's together, for parts spread over them
+        let mut groups: Vec<Vec<Arc<dyn PieceStore>>> = self.stores.iter().map(|s| vec![s.clone()]).collect();
+        if self.stores.len() > 1 {
+            groups.push(self.stores.clone());
+        }
+        for stores in groups {
+            let one = Public::new(stores.clone(), "");
+            let one = Public { base: self.base.clone(), ..one };
+            for ((_, total), have) in one.parts("lfs").into_iter().filter(|((p, _), _)| p == oid) {
+                let prefix = format!("{}lfs/{oid}.{total}.", self.base);
+                let mut ok = |i: u32, h: &str| {
+                    let name = format!("{prefix}{i}.{h}");
+                    stores.iter().any(|s| s.get(&name).is_ok_and(|b| hash_hex(&b) == h))
+                };
+                match combos(&have, &mut ok) {
+                    Ok(cs) => {
+                        for parts in cs {
+                            out.push(PartsReader {
+                                stores: stores.clone(),
+                                prefix: prefix.clone(),
+                                parts,
+                                next: 0,
+                                cur: Vec::new(),
+                                pos: 0,
+                            });
+                        }
+                    }
+                    Err(e) => eprintln!("commonty: {oid}: {e}"),
+                }
             }
         }
         out
     }
 }
 
-// The sets of part hashes to try, one hash per part: where boxes list more
-// than one for a part (one made up), each choice, up to MOST_COMBOS; the
-// whole's hash decides which is the object.
-pub const MOST_COMBOS: usize = 16;
+// The choices of an object's parts to try, one hash per part. Where a part
+// has more than one listed hash, each is read first and kept only if its
+// bytes hash to the BLAKE3 its name carries (`ok`); the choices are made
+// from what is left, and the whole's hash decides which is the object.
+// Past MOST_COMBOS the set is refused, loudly, never cut short.
+pub const MOST_COMBOS: usize = 256;
 
-pub fn combos(have: &BTreeMap<u32, BTreeSet<String>>) -> Vec<Vec<String>> {
+pub fn combos(
+    have: &BTreeMap<u32, BTreeSet<String>>,
+    ok: &mut dyn FnMut(u32, &str) -> bool,
+) -> Result<Vec<Vec<String>>, String> {
     let mut out: Vec<Vec<String>> = vec![vec![]];
-    for hashes in have.values() {
-        let mut next = Vec::new();
-        for prefix in &out {
-            for h in hashes {
-                if next.len() == MOST_COMBOS {
-                    break;
-                }
-                let mut p = prefix.clone();
-                p.push(h.clone());
-                next.push(p);
-            }
+    for (i, hashes) in have {
+        let good: Vec<&String> = if hashes.len() == 1 {
+            // one choice: checked as it is read
+            hashes.iter().collect()
+        } else {
+            hashes.iter().filter(|h| ok(*i, h)).collect()
+        };
+        if good.is_empty() {
+            return Ok(vec![]);
         }
-        out = next;
+        if out.len().saturating_mul(good.len()) > MOST_COMBOS {
+            return Err(format!(
+                "more than {MOST_COMBOS} ways to put the parts together: parts made up, refused"
+            ));
+        }
+        out = out
+            .iter()
+            .flat_map(|p| {
+                good.iter().map(move |h| {
+                    let mut p = p.clone();
+                    p.push((*h).clone());
+                    p
+                })
+            })
+            .collect();
     }
-    out
+    Ok(out)
 }
 
 // how many parts an object of `size` bytes is kept in
