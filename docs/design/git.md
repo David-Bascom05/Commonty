@@ -623,6 +623,11 @@ Not yet:
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
 - Mirroring to GitHub, sharing, issues and pull requests, CI.
+- Organisations' and shared repositories: the box's check of a push against
+  the access ladder is built (`core/git/box/src/access.rs`, with Git's own
+  rules in `commonty_git_core::rules`: branch protection and per-folder
+  write rules go there and only narrow a rung), not yet called, as no
+  repository is owned by an organisation yet.
 - Git LFS file locking (`git lfs lock`): not served.
 
 ## The way in (proposed, not made)

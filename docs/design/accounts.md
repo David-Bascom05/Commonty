@@ -517,6 +517,22 @@ Built:
   holds, ways in and their revokes, password guesses.
 - Organisation rules: roles, the family and work presets, key epochs,
   ownership passing on.
+- Access (`core/accounts/core/src/access.rs`): the ladder, roles as default
+  rungs, grants to people and teams on a thing, a service or everything,
+  teams, removing and leaving taking every grant at once, key sets per
+  service and per thing that needs one, epochs from one counter per record
+  that only goes up, a thing's set made only while a grant needs it.
+- Organisations' names in the names log (`Found`, the account's kind), their
+  keys made from the founding, never chosen.
+- Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
+  `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
+  checked with the same rules, each change signed with the names log's place
+  and time its signer saw; devices check every record whole and keep each
+  record's head, so a shorter or different history is refused
+  (`core/accounts/client/src/access.rs`).
+- Git's edge check (`core/git/box/src/access.rs`): a push counts when its
+  signer's account may push that ref, after Git's own rules
+  (`commonty_git_core::rules`, empty for now).
 - Storage limit arithmetic, spares included, and shared organisations.
 - The users Worker (`core/accounts/worker`, `wrangler.toml` for
   `users.commonty.org`), built for Cloudflare: the log of names and ways in,
@@ -582,7 +598,12 @@ Not yet:
 - The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
 - Closing an account.
-- Organisations' MLS keys, and teams.
+- Organisations' keys through MLS, and re-encrypting older data in the
+  background after a set moves on.
+- Organisations owning storage: their files, repositories and albums are
+  not stored yet, so services check the ladder only where they can (Git's
+  check above is ready for organisations' repositories, not yet called).
+- Renaming an organisation.
 - Upload tokens; boxes serve a list of owners meanwhile (storage.md).
 - Who may say a box is theirs: any member's device may add any box of the
   fleet to its account. Nothing proves a new slot at the storage Worker is a
