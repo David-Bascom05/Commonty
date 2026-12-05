@@ -13,6 +13,7 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_mail;
 mod net;
+mod online;
 mod oslock;
 mod signin;
 mod frametest;
@@ -53,6 +54,7 @@ fn handler() -> Handler {
         commands::remove_box,
         commands::storage_usage,
         commands::admin,
+        commands::try_now,
     ])
 }
 
@@ -113,6 +115,12 @@ pub fn run() {
                 device.tick();
                 // a sync every few minutes, and at once on a new network
                 device.sync_if_due(net::network_now());
+                // the page told when a service stops or starts answering
+                if device.online.due(device::now()) {
+                    if let Some(offline) = device.check_online() {
+                        online::tell(&handle, offline);
+                    }
+                }
             });
             Ok(())
         })

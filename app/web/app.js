@@ -61,6 +61,7 @@ export function go(name, params = {}) {
       name: status?.username ?? "", sub: Boolean(screen.sub), query: params.query ?? "" });
   }
   renderBanner();
+  renderOffline();
   const view = $("view");
   view.replaceChildren(screen.render(params));
   view.scrollTop = 0;
@@ -90,8 +91,31 @@ export async function refresh() {
   status = await invoke("status");
   settle();
   renderBanner();
+  offline = Boolean(status.offline);
+  renderOffline();
   return status;
 }
+
+// a service does not answer: the app says when, and when it is back
+let offline = false;
+function renderOffline() {
+  const b = $("offline");
+  b.hidden = !offline || current?.screen.frame !== "app";
+  if (b.hidden || b.firstChild) return;
+  const again = el("c-button", { label: "Try now", variant: "quiet", size: "tiny" });
+  again.onclick = async () => {
+    again.disabled = true;
+    try { offline = (await invoke("try_now")).offline; }
+    catch (e) { fail(e); }
+    finally { again.disabled = false; }
+    renderOffline();
+  };
+  b.replaceChildren(el("span", { text: "Offline. Showing what this device has; new mail arrives when you reconnect." }), again);
+}
+window.addEventListener("commonty-reach", (e) => {
+  offline = Boolean(e.detail?.offline);
+  renderOffline();
+});
 
 // an update waits: the app restarts into it once locked
 function renderBanner() {
@@ -182,7 +206,7 @@ window.addEventListener("keydown", (e) => {
 setInterval(async () => {
   const was = status?.unlocked;
   const now = await invoke("status");
-  if (now.unlocked !== was || now.updateReady !== status?.updateReady) await refresh();
+  if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline) await refresh();
 }, 15000);
 
 refresh().catch(fail);

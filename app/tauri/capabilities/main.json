@@ -18,6 +18,7 @@
     "allow-rename-box",
     "allow-remove-box",
     "allow-storage-usage",
-    "allow-admin"
+    "allow-admin",
+    "allow-try-now"
   ]
 }

@@ -43,6 +43,7 @@ struct World {
     update_ready: bool,
     empty: bool,
     password: bool,
+    offline: bool,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -54,7 +55,11 @@ static WORLD: Mutex<World> = Mutex::new(World {
     update_ready: false,
     empty: false,
     password: true,
+    offline: false,
 });
+
+// the window, for what the app tells the page on its own (online.rs)
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 fn world() -> std::sync::MutexGuard<'static, World> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner())
@@ -93,6 +98,7 @@ fn status_now() -> Value {
         "username": w.set_up.then_some("david"),
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
+        "offline": w.offline && w.unlocked,
     })
 }
 
@@ -208,6 +214,13 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         }
         "storage_usage" => Ok(json!({ "used": 4_120_000_000_u64, "limit": 189_000_000_000_u64 })),
         "set_setting" => set_setting(text("name"), args["value"].clone()),
+        "try_now" => {
+            world().offline = false;
+            if let Some(app) = APP.get() {
+                crate::online::tell(app, false);
+            }
+            Ok(json!({ "offline": false }))
+        }
         other => Err(format!("no command {other}")),
     };
     match answer {
@@ -347,6 +360,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
+        if let Some(off) = value["offline"].as_bool() {
+            w.offline = off;
+            // as the app tells it when a service stops answering
+            if let Some(app) = APP.get() {
+                crate::online::tell(app, off);
+            }
+        }
         return Ok(json!({}));
     }
     Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15 }))
@@ -397,6 +417,8 @@ fn desktop() -> Vec<Step> {
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
+        s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "c-tabs"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-tabs button', 'Admin')", ".invite-form"),
@@ -441,6 +463,7 @@ pub fn run(app: tauri::AppHandle) {
     if !on() {
         return;
     }
+    let _ = APP.set(app.clone());
     std::thread::spawn(move || {
         let start = std::time::Instant::now();
         while !LOADED.load(Ordering::SeqCst) {

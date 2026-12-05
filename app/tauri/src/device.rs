@@ -50,6 +50,7 @@ pub struct Device {
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
     pub(crate) passkey: Option<Box<dyn Authenticator>>,
+    pub(crate) online: crate::online::Online,
 }
 
 impl Inner {
@@ -116,6 +117,7 @@ impl Device {
             seen: Mutex::new(None),
             security,
             passkey,
+            online: Default::default(),
         }
     }
 
@@ -162,7 +164,44 @@ impl Device {
             username: self.bound().filter(|b| !b.joining).map(|b| b.username),
             mail_domain: self.cfg.domain.clone(),
             update_ready: update_ready(),
+            offline: unlocked && self.online.offline(),
         }
+    }
+
+    /// The services this device talks to, by where they are
+    fn services(&self) -> Vec<(&'static str, String)> {
+        use crate::online::{MAIL, STORAGE, USERS};
+        let storage = self
+            .with_client(|c| Ok(crate::net::relay(c)))
+            .ok()
+            .flatten()
+            .or_else(|| self.cfg.storage_url.clone());
+        [(USERS, self.cfg.users_url.clone()), (STORAGE, storage), (MAIL, self.cfg.mail_url.clone())]
+            .into_iter()
+            .filter_map(|(name, url)| Some((name, url?)))
+            .collect()
+    }
+
+    /// Whether the services answer, asked now while unlocked (locked,
+    /// nothing is asked and nothing is down). Some(offline) when that changed
+    pub fn check_online(&self) -> Option<bool> {
+        if !self.inner().lock.is_unlocked() {
+            return self.online.clear().then_some(false);
+        }
+        let changed = self.online.check(&self.services(), now(), crate::online::answers);
+        changed.then(|| self.online.offline())
+    }
+
+    /// "Try now": asked again, and once back a sync at once. Whether still
+    /// offline, and whether that changed
+    pub fn try_now(&self) -> (bool, bool) {
+        let changed = self.check_online().is_some();
+        let offline = self.online.offline();
+        if !offline {
+            self.inner().synced = 0;
+            self.sync_if_due(crate::net::network_now());
+        }
+        (offline, changed)
     }
 
     /// Open the device key with the system's own check, then the files: the

@@ -130,6 +130,17 @@ pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String> {
     device.storage_usage()
 }
 
+/// "Try now" on the offline banner: the services asked again, and a sync
+/// once they answer
+#[tauri::command(async)]
+pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value {
+    let (offline, changed) = device.try_now();
+    if changed {
+        crate::online::tell(&app, offline);
+    }
+    serde_json::json!({ "offline": offline })
+}
+
 /// What an admin does for the fleet: members, invites, new admins
 #[tauri::command(async)]
 pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String> {

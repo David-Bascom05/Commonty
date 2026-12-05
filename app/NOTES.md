@@ -112,6 +112,17 @@ sync together, not one per box and call; a new network tries them all again
 (`core::sync`, `net::Reach`). The window's commands wait while a sync runs.
 Not done: showing a box that is away.
 
+## Offline
+
+While unlocked the app asks the users Worker, the storage Worker (the
+relay's, else fleet.json's `storageUrl`) and the mail Worker whether they
+answer: any HTTP answer within 5 seconds counts, every 5 minutes, every 30
+seconds while one does not (`tauri/src/online.rs`). A change is put on the
+window as the event `commonty-reach` (`{ offline }`), with `window.eval`, so
+the page needs no permission to listen; `status` carries `offline` too. The
+page shows the banner on every screen of the app while one does not answer.
+"Try now" (`try_now`) asks at once and, once they answer, syncs.
+
 ## Signing in
 
 - The window's `sign_in` takes the steps (hold, create, join, poll, recovery key, security key, passkey, password) and returns

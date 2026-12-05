@@ -11,6 +11,8 @@ body.frame-app #view { overflow: auto; }
 
 .banner { height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 14px; background: var(--ok-bg); color: var(--ok-ink); font-size: 14px; font-weight: 600; }
 .banner c-button > button { height: 30px; padding: 0 12px; }
+.banner.offline { height: 40px; gap: 10px; background: var(--wait-bg); color: var(--wait-ink); }
+.banner.offline c-button > button { color: var(--wait-ink); text-decoration: underline; }
 
 #toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 12px; max-width: min(640px, calc(100vw - 32px)); padding: 12px 18px; border-radius: var(--r-md); background: var(--navy); color: #fff; font: 500 15px var(--sans); box-shadow: 0 12px 32px rgba(5, 15, 30, .3); }
 #toast .icon { color: #7CCBA2; }

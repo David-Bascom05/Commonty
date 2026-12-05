@@ -23,6 +23,7 @@ pub const COMMANDS: &[&str] = &[
     "remove_box",
     "storage_usage",
     "admin",
+    "try_now",
 ];
 
 /// The permission that lets the window call a command
@@ -56,6 +57,8 @@ pub struct Status {
     pub mail_domain: String,
     /// an update installed and waiting for a restart, which comes once locked
     pub update_ready: Option<String>,
+    /// unlocked, and the users, storage or mail service does not answer
+    pub offline: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -345,7 +348,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 15);
+        assert_eq!(COMMANDS.len(), 16);
     }
 
     #[test]
