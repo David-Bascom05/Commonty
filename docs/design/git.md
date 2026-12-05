@@ -93,7 +93,7 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   `commonty-git private <repo>` writes it into storage again, encrypted,
   leaves a newer record saying private on the boxes (they stop serving it at
   once), and deletes the public copy from every box it reaches; boxes away
-  then are cleaned at the next push or `commonty-git private` run. A clone
+  then are cleaned by running `commonty-git private` again. A clone
   someone already made cannot be taken back.
 - Large files: a file over 50 MB is refused at push, naming it (GitHub
   warns there). Large-file storage comes later. A public pack is kept in parts

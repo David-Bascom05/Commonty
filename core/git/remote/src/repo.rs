@@ -1,0 +1,553 @@
+// One repository of the owner's, on this device: where it lives (storage, or
+// published on the boxes), its records checked and folded, and a push.
+
+use crate::area::{Area, Private, Public};
+use crate::gitcli::Git;
+use crate::record::{hex, id_of, newest_meta, unhex32, Key, Meta, TipRecord};
+use commonty_git_core::name::{is_branch, ref_ok, repo_ok};
+use commonty_git_core::tips::{self, Id, Mark, Tip};
+use commonty_storage::client::Client;
+use commonty_storage::keys::Signers;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+// a file larger than this is refused at push (git.md, Decided)
+pub const MOST_FILE: u64 = 50 * 1000 * 1000;
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// "commonty://owner/repo", "commonty::owner/repo" (git passes "owner/repo")
+pub fn parse_url(url: &str) -> Result<(String, String), String> {
+    let rest = url
+        .strip_prefix("commonty://")
+        .or_else(|| url.strip_prefix("commonty::"))
+        .unwrap_or(url);
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let (owner, repo) = rest
+        .split_once('/')
+        .ok_or_else(|| format!("{url}: an address is commonty://<owner>/<repo>"))?;
+    if !crate::record::username_shape(owner) || !repo_ok(repo.as_bytes()) {
+        return Err(format!(
+            "{url}: an address is commonty://<owner>/<repo>, the repository 1 to 100 of a-z 0-9 . _ -"
+        ));
+    }
+    Ok((owner.to_string(), repo.to_string()))
+}
+
+// everything checked out of an area
+#[derive(Default, Clone)]
+pub struct Loaded {
+    pub meta: Option<(Id, Meta)>,
+    pub refs: BTreeMap<String, Vec<(Id, TipRecord)>>,
+    // records that did not check out (another owner's, unsigned, revoked)
+    pub refused: usize,
+}
+
+impl Loaded {
+    pub fn load(area: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> Loaded {
+        let mut l = Loaded::default();
+        let mut metas = Vec::new();
+        for n in area.names("meta") {
+            let Some(id) = unhex32(&n) else { continue };
+            match area.get(&format!("meta/{n}")) {
+                Ok(b) if id_of(&b) == id => match Meta::decode(&b) {
+                    Some(m) if m.valid(owner, repo, signers) => metas.push((id, m)),
+                    _ => l.refused += 1,
+                },
+                _ => l.refused += 1,
+            }
+        }
+        l.meta = newest_meta(metas);
+        for n in area.names("tips") {
+            let Some(id) = unhex32(&n) else { continue };
+            match area.get(&format!("tips/{n}")) {
+                Ok(b) if id_of(&b) == id => match TipRecord::decode(&b) {
+                    Some(r) if r.valid(owner, repo, signers) => {
+                        l.refs.entry(r.refname.clone()).or_default().push((id, r))
+                    }
+                    _ => l.refused += 1,
+                },
+                _ => l.refused += 1,
+            }
+        }
+        l
+    }
+
+    fn tips(&self, r: &str) -> Vec<Tip> {
+        self.refs
+            .get(r)
+            .map(|v| v.iter().map(|(id, t)| t.tip(*id)).collect())
+            .unwrap_or_default()
+    }
+
+    // the ref's tip record, a deleted ref's included
+    pub fn head(&self, r: &str) -> Option<&(Id, TipRecord)> {
+        let v = self.refs.get(r)?;
+        tips::winner(&self.tips(r)).map(|i| &v[i])
+    }
+
+    pub fn target(&self, r: &str) -> Option<String> {
+        self.head(r).and_then(|(_, t)| t.target.clone())
+    }
+
+    pub fn conflicts(&self, r: &str) -> Vec<&(Id, TipRecord)> {
+        let Some(v) = self.refs.get(r) else { return vec![] };
+        tips::conflicts(&self.tips(r)).into_iter().map(|i| &v[i]).collect()
+    }
+
+    pub fn next_seq(&self, r: &str) -> u64 {
+        tips::next_seq(&self.tips(r)).unwrap_or(u64::MAX)
+    }
+
+    // the name a conflicting record is shown under, beside its ref
+    pub fn conflict_name(r: &str, id: &Id) -> String {
+        format!("{r}-conflict-{}", &hex(id)[..8])
+    }
+
+    // what git sees: every live ref, and each conflict beside its ref
+    pub fn listing(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for r in self.refs.keys() {
+            if let Some(t) = self.target(r) {
+                out.push((r.clone(), t));
+            }
+            for (id, c) in self.conflicts(r) {
+                if let Some(t) = &c.target {
+                    out.push((Loaded::conflict_name(r, id), t.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    // a conflict's shown name back to its ref and record
+    pub fn conflict_of(&self, name: &str) -> Option<(String, Id)> {
+        let (base, short) = name.rsplit_once("-conflict-")?;
+        self.conflicts(base)
+            .into_iter()
+            .find(|(id, _)| hex(id).starts_with(short) && short.len() == 8)
+            .map(|(id, _)| (base.to_string(), *id))
+    }
+
+    pub fn default_branch(&self) -> Option<String> {
+        let want = self.meta.as_ref().map(|(_, m)| format!("refs/heads/{}", m.default_branch));
+        want.filter(|w| self.target(w).is_some()).or_else(|| {
+            ["refs/heads/main", "refs/heads/master"]
+                .iter()
+                .map(|s| s.to_string())
+                .find(|w| self.target(w).is_some())
+                .or_else(|| self.refs.keys().find(|r| is_branch(r.as_bytes()) && self.target(r).is_some()).cloned())
+        })
+    }
+
+    // each ref's tip as a mark, to remember what was seen
+    pub fn marks(&self) -> BTreeMap<String, Mark> {
+        self.refs
+            .keys()
+            .filter_map(|r| self.head(r).map(|(id, t)| (r.clone(), Mark { seq: t.seq, id: *id })))
+            .collect()
+    }
+
+    // the refs whose tip is behind a mark seen before, or gone
+    pub fn behind(&self, seen: &BTreeMap<String, Mark>) -> Vec<String> {
+        let now = self.marks();
+        seen.iter()
+            .filter(|(r, m)| now.get(*r).is_none_or(|n| !tips::not_behind(m, n)))
+            .map(|(r, _)| r.clone())
+            .collect()
+    }
+}
+
+// The newest repository record of the two places, and which it names.
+pub fn locate(c: &mut Client, repo: &str) -> (Option<(Id, Meta)>, bool) {
+    let owner = c.owner();
+    let signers = c.signers();
+    let private = Loaded::load(&mut Private::new(c, repo), &owner, repo, &signers).meta;
+    let public = Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers).meta;
+    let newest = newest_meta(private.into_iter().chain(public).collect());
+    let public = newest.as_ref().is_some_and(|(_, m)| m.public);
+    (newest, public)
+}
+
+pub fn area<'a>(c: &'a mut Client, repo: &str, public: bool) -> Box<dyn Area + 'a> {
+    if public {
+        Box::new(Public::of(c, repo))
+    } else {
+        Box::new(Private::new(c, repo))
+    }
+}
+
+pub struct Update {
+    pub src: Option<String>,
+    pub dst: String,
+    pub force: bool,
+}
+
+// One push: each ref checked against the records as they are now, one pack
+// of what the records do not reach yet, then a record per ref. Answers per
+// ref, git's way: Ok, or why not.
+#[allow(clippy::too_many_arguments)]
+pub fn push(
+    c: &mut Client,
+    git: &Git,
+    repo: &str,
+    username: &str,
+    updates: &[Update],
+    listed: &BTreeMap<String, String>,
+    tmp: &Path,
+) -> (Vec<(String, Result<(), String>)>, Loaded) {
+    let owner = c.owner();
+    let signers = c.signers();
+    let signer = c.device_key();
+    let (meta, public) = locate(c, repo);
+    let mut l = Loaded::load(area(c, repo, public).as_mut(), &owner, repo, &signers);
+    let mut answers = Vec::new();
+    let mut records: Vec<(String, TipRecord)> = Vec::new();
+    let mut want = Vec::new();
+    let time = now();
+    for u in updates {
+        let r = check(git, &l, u, &owner, repo, time);
+        match r {
+            Ok(Some(rec)) => {
+                if let Some(t) = &rec.target {
+                    want.push(t.clone());
+                }
+                answers.push((u.dst.clone(), Ok(())));
+                records.push((u.dst.clone(), rec));
+            }
+            Ok(None) => answers.push((u.dst.clone(), Ok(()))),
+            Err(e) => answers.push((u.dst.clone(), Err(e))),
+        }
+    }
+    // a ref changed since git listed it is refused, as git does
+    for (dst, a) in answers.iter_mut() {
+        let u = updates.iter().find(|u| &u.dst == dst);
+        let now = l.target(dst);
+        let then = listed.get(dst.as_str()).cloned();
+        if a.is_ok() && !u.is_some_and(|u| u.force) && now != then && l.conflict_of(dst).is_none() {
+            *a = Err("fetch first".into());
+            records.retain(|(d, _)| d != dst);
+        }
+    }
+    let have: Vec<String> = l
+        .refs
+        .values()
+        .flatten()
+        .filter_map(|(_, t)| t.target.clone())
+        .filter(|t| git.has(t))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // no file over the limit, named
+    for (dst, a) in answers.iter_mut() {
+        let Some((_, rec)) = records.iter().find(|(d, _)| d == dst) else { continue };
+        let Some(t) = &rec.target else { continue };
+        match git.large(std::slice::from_ref(t), &have, MOST_FILE) {
+            Ok(big) if big.is_empty() => {}
+            Ok(big) => {
+                let (p, s) = &big[0];
+                *a = Err(format!(
+                    "{p} is {} MB: the most a file may be is {} MB",
+                    s / 1_000_000,
+                    MOST_FILE / 1_000_000
+                ));
+            }
+            Err(e) => *a = Err(e),
+        }
+    }
+    let ok: Vec<String> = answers.iter().filter(|(_, a)| a.is_ok()).map(|(d, _)| d.clone()).collect();
+    records.retain(|(d, _)| ok.contains(d));
+    want.retain(|w| records.iter().any(|(_, r)| r.target.as_deref() == Some(w)));
+    if records.is_empty() {
+        return (answers, l);
+    }
+    let fail = |answers: &mut Vec<(String, Result<(), String>)>, e: String| {
+        for (_, a) in answers.iter_mut() {
+            if a.is_ok() {
+                *a = Err(e.clone());
+            }
+        }
+    };
+    // the pack
+    let pack_file = tmp.join("push.pack");
+    let pack = match git.pack(&want, &have, &pack_file) {
+        Ok(0) => None,
+        Ok(_) => match std::fs::read(&pack_file) {
+            Ok(b) => Some(hex(blake3::hash(&b).as_bytes())),
+            Err(e) => {
+                fail(&mut answers, e.to_string());
+                return (answers, l);
+            }
+        },
+        Err(e) => {
+            fail(&mut answers, e);
+            return (answers, l);
+        }
+    };
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    // a new repository's own record comes with its first push
+    if meta.is_none() {
+        let mut m = Meta::new(owner, repo, username);
+        m.seq = 1;
+        m.time = time;
+        m.default_branch = records
+            .iter()
+            .map(|(d, _)| d.clone())
+            .find(|d| d == "refs/heads/main")
+            .or_else(|| records.iter().map(|(d, _)| d.clone()).find(|d| is_branch(d.as_bytes())))
+            .and_then(|d| d.strip_prefix("refs/heads/").map(str::to_string))
+            .unwrap_or_else(|| "main".into());
+        let b = m.sign(signer.as_ref()).encode();
+        out.push((format!("meta/{}", hex(&id_of(&b))), b));
+    }
+    let mut signed = Vec::new();
+    for (_, rec) in &records {
+        let rec = rec.clone().sign(signer.as_ref());
+        let b = rec.encode();
+        let id = id_of(&b);
+        out.push((format!("tips/{}", hex(&id)), b));
+        signed.push((id, rec));
+    }
+    let mut a = area(c, repo, public);
+    let have_pack = pack.as_ref().is_some_and(|p| a.packs().contains(p));
+    let pack_arg = pack.as_deref().filter(|_| !have_pack).map(|p| (p, pack_file.as_path()));
+    let r = a.put_all(pack_arg, &out).and_then(|_| a.done());
+    drop(a);
+    let _ = std::fs::remove_file(&pack_file);
+    if let Err(e) = r {
+        fail(&mut answers, e);
+        return (answers, l);
+    }
+    for (id, rec) in signed {
+        l.refs.entry(rec.refname.clone()).or_default().push((id, rec));
+    }
+    (answers, l)
+}
+
+// one ref's update as a record to sign, None when nothing changes
+fn check(git: &Git, l: &Loaded, u: &Update, owner: &Key, repo: &str, time: u64) -> Result<Option<TipRecord>, String> {
+    // deleting a conflict branch settles it; it cannot be pushed to
+    if let Some((base, id)) = l.conflict_of(&u.dst) {
+        if u.src.is_some() {
+            return Err(format!("this is a conflict copy of {base}: merge it into {base}, or delete it"));
+        }
+        let (prev, head) = l.head(&base).ok_or("no such branch")?;
+        return Ok(Some(record(owner, repo, &base, l.next_seq(&base), Some(*prev), vec![id], head.target.clone(), false, time)));
+    }
+    if !ref_ok(u.dst.as_bytes()) {
+        return Err("Commonty keeps branches and tags only (refs/heads/, refs/tags/), named as git allows".into());
+    }
+    let cur = l.target(&u.dst);
+    let prev = l.head(&u.dst).map(|(id, _)| *id);
+    let tag = u.dst.starts_with("refs/tags/");
+    let mut forced = false;
+    match (&cur, &u.src) {
+        (None, None) => return Ok(None),
+        (Some(c), Some(n)) if c == n => return Ok(None),
+        (Some(c), Some(n)) if !u.force => {
+            if tag {
+                return Err("already exists".into());
+            }
+            if !git.has(c) {
+                return Err("fetch first".into());
+            }
+            if !git.is_ancestor(c, n)? {
+                return Err("non-fast-forward".into());
+            }
+        }
+        (Some(c), Some(n)) => forced = !(git.has(c) && git.is_ancestor(c, n)?),
+        _ => {}
+    }
+    if let Some(n) = &u.src {
+        let kind = git.kind(n).unwrap_or_default();
+        let fits = if tag { kind == "commit" || kind == "tag" } else { kind == "commit" };
+        if !fits {
+            return Err(format!("a {} cannot point at a {kind}", if tag { "tag" } else { "branch" }));
+        }
+    }
+    // conflicts this push takes in: their commits are in it, it deletes the
+    // branch, or it is forced
+    let settles = l
+        .conflicts(&u.dst)
+        .into_iter()
+        .filter(|(_, c)| match (&u.src, &c.target) {
+            (None, _) | (_, None) => true,
+            _ if u.force => true,
+            (Some(n), Some(t)) => git.has(t) && git.is_ancestor(t, n).unwrap_or(false),
+        })
+        .map(|(id, _)| *id)
+        .take(crate::record::MOST_SETTLES)
+        .collect();
+    Ok(Some(record(owner, repo, &u.dst, l.next_seq(&u.dst), prev, settles, u.src.clone(), forced, time)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record(
+    owner: &Key,
+    repo: &str,
+    r: &str,
+    seq: u64,
+    prev: Option<Id>,
+    settles: Vec<Id>,
+    target: Option<String>,
+    force: bool,
+    time: u64,
+) -> TipRecord {
+    TipRecord {
+        owner: *owner,
+        repo: repo.to_string(),
+        refname: r.to_string(),
+        seq,
+        prev,
+        settles,
+        target,
+        force,
+        time,
+        signer: [0; 32],
+        sig: [0; 64],
+    }
+}
+
+// Every record and pack of a repository from one place to the other, then
+// a newer repository record there saying which it is (going public, going
+// private). The old place is emptied after; a public copy left on a box
+// that was away is cleaned on a later run.
+pub fn move_to(c: &mut Client, repo: &str, public: bool) -> Result<Meta, String> {
+    let owner = c.owner();
+    let signers = c.signers();
+    let signer = c.device_key();
+    let (meta, was_public) = locate(c, repo);
+    let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
+    if was_public == public && m.public == public {
+        if !public {
+            // a public copy a box kept while it was away goes now
+            let b = m.encode();
+            let mut p = Public::of(c, repo);
+            let leftover: Vec<String> = ["packs", "tips"]
+                .iter()
+                .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
+                .collect();
+            if !leftover.is_empty() {
+                p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
+                for n in leftover {
+                    p.delete(&n)?;
+                }
+            }
+        }
+        return Ok(m);
+    }
+    // what the old place holds, checked
+    let mut from = area(c, repo, was_public);
+    let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
+    let mut packs = Vec::new();
+    for p in from.packs() {
+        packs.push((p.clone(), from.get_pack(&p)?));
+    }
+    let mut tips = Vec::new();
+    for v in l.refs.values() {
+        for (id, t) in v {
+            tips.push((format!("tips/{}", hex(id)), t.encode()));
+        }
+    }
+    drop(from);
+    m.public = public;
+    m.seq += 1;
+    m.time = now();
+    let mb = m.clone().sign(signer.as_ref()).encode();
+    let meta_name = format!("meta/{}", hex(&id_of(&mb)));
+    let dir = std::env::temp_dir().join(format!("commonty-git-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    {
+        let mut to = area(c, repo, public);
+        for (i, (id, bytes)) in packs.iter().enumerate() {
+            let f = dir.join(format!("{i}.pack"));
+            std::fs::write(&f, bytes).map_err(|e| e.to_string())?;
+            let r = to.put_all(Some((id, &f)), &[]);
+            let _ = std::fs::remove_file(&f);
+            r?;
+        }
+        let mut all = tips.clone();
+        all.push((meta_name.clone(), mb.clone()));
+        to.put_all(None, &all)?;
+        to.done()?;
+    }
+    let _ = std::fs::remove_dir(&dir);
+    // the old place: a public copy goes, with the newer record left on the
+    // boxes saying private; storage's copy is deleted as a file is
+    let mut old = area(c, repo, was_public);
+    if was_public {
+        old.put_all(None, &[(meta_name, mb)])?;
+    }
+    for p in old.names("packs") {
+        old.delete(&format!("packs/{p}"))?;
+    }
+    for (name, _) in &tips {
+        old.delete(name)?;
+    }
+    old.done()?;
+    Ok(m)
+}
+
+// a newer repository record with what changed
+pub fn describe(
+    c: &mut Client,
+    repo: &str,
+    description: Option<String>,
+    topics: Option<Vec<String>>,
+    default_branch: Option<String>,
+) -> Result<Meta, String> {
+    let owner = c.owner();
+    let signers = c.signers();
+    let signer = c.device_key();
+    let (meta, public) = locate(c, repo);
+    let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
+    if let Some(d) = description {
+        m.description = d;
+    }
+    if let Some(t) = topics {
+        m.topics = t;
+    }
+    if let Some(b) = default_branch {
+        m.default_branch = b;
+    }
+    m.seq += 1;
+    m.time = now();
+    let m = m.sign(signer.as_ref());
+    if !m.valid(&owner, repo, &signers) {
+        return Err("a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name".into());
+    }
+    let b = m.encode();
+    let mut a = area(c, repo, public);
+    a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
+    a.done()?;
+    Ok(m)
+}
+
+// the owner's repositories, by name: (record, public)
+pub fn list(c: &mut Client) -> Vec<Meta> {
+    let mut names: std::collections::BTreeSet<String> = c
+        .list()
+        .into_iter()
+        .filter_map(|l| l.path.strip_prefix("git/").and_then(|r| r.split('/').next()).map(str::to_string))
+        .filter(|r| r != "pub")
+        .collect();
+    let stores: Vec<_> = c.cat.boxes.iter().filter_map(|b| c.store(b.place).cloned()).collect();
+    for s in stores {
+        for n in s.list("git/pub/").unwrap_or_default() {
+            if let Some(r) = n.strip_prefix("git/pub/").and_then(|r| r.split('/').next()) {
+                names.insert(r.to_string());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .filter(|r| repo_ok(r.as_bytes()))
+        .filter_map(|r| locate(c, &r).0.map(|(_, m)| m))
+        .collect()
+}

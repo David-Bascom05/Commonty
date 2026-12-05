@@ -1117,6 +1117,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-git"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-git-core",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "commonty-git-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "commonty-mail"
 version = "0.1.0"
 dependencies = [

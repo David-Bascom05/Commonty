@@ -57,6 +57,8 @@
         accounts = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/package.nix { };
         # mail: the rules, the sealed format, the box's fetcher (docs/design/email.md)
         mail = nixpkgs.legacyPackages.${system}.callPackage ./core/mail/package.nix { };
+        # git: git-remote-commonty and commonty-git (docs/design/git.md)
+        git = nixpkgs.legacyPackages.${system}.callPackage ./core/git/package.nix { };
         # the users Worker as Cloudflare runs it: wasm and its JavaScript shim
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub

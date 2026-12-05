@@ -1,0 +1,28 @@
+[package]
+name = "commonty-git"
+description = "Commonty git on a device: git-remote-commonty, signed branch tips, repositories kept by storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-git-core = { path = "../core" }
+commonty-storage = { path = "../../storage/store" }
+commonty-storage-net = { path = "../../storage/net" }
+blake3 = "1"
+ed25519-dalek = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "git-remote-commonty"
+path = "src/bin/git-remote-commonty.rs"
+
+[[bin]]
+name = "commonty-git"
+path = "src/bin/commonty-git.rs"

@@ -1,0 +1,193 @@
+// Git itself, run as the git command: packs are made and taken in by git,
+// never by code of ours. Every call runs in the repository git started the
+// helper for (GIT_DIR is in the environment), or in `dir` when given.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Clone, Default)]
+pub struct Git {
+    // a repository to run in; None for the one in the environment
+    pub dir: Option<PathBuf>,
+}
+
+impl Git {
+    pub fn at(dir: &Path) -> Git {
+        Git {
+            dir: Some(dir.to_path_buf()),
+        }
+    }
+
+    pub fn cmd(&self) -> Command {
+        let mut c = Command::new("git");
+        if let Some(d) = &self.dir {
+            c.arg("--git-dir").arg(d);
+        }
+        // never ask anyone anything
+        c.env("GIT_TERMINAL_PROMPT", "0");
+        c
+    }
+
+    fn out(&self, args: &[&str]) -> Result<String, String> {
+        let o = self
+            .cmd()
+            .args(args)
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !o.status.success() {
+            return Err(format!(
+                "git {}: {}",
+                args.first().unwrap_or(&""),
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    }
+
+    pub fn rev_parse(&self, spec: &str) -> Result<String, String> {
+        self.out(&["rev-parse", "--verify", "--end-of-options", spec])
+    }
+
+    pub fn has(&self, oid: &str) -> bool {
+        self.cmd()
+            .args(["cat-file", "-e", oid])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    pub fn kind(&self, oid: &str) -> Option<String> {
+        self.out(&["cat-file", "-t", oid]).ok()
+    }
+
+    // whether `a` is in `b`'s history (or is b)
+    pub fn is_ancestor(&self, a: &str, b: &str) -> Result<bool, String> {
+        let s = self
+            .cmd()
+            .args(["merge-base", "--is-ancestor", a, b])
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| format!("git: {e}"))?;
+        match s.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(format!("git merge-base could not compare {a} and {b}")),
+        }
+    }
+
+    // A pack of what `want` reaches and `have` does not, written to `out`:
+    // whole, never thin, so it opens on its own. Returns its object count.
+    pub fn pack(&self, want: &[String], have: &[String], out: &Path) -> Result<u32, String> {
+        let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+        let mut child = self
+            .cmd()
+            .args(["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"])
+            .stdin(Stdio::piped())
+            .stdout(file)
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("git: {e}"))?;
+        {
+            let mut i = child.stdin.take().ok_or("git pack-objects: no input")?;
+            for w in want {
+                writeln!(i, "{w}").map_err(|e| e.to_string())?;
+            }
+            for h in have {
+                writeln!(i, "^{h}").map_err(|e| e.to_string())?;
+            }
+        }
+        let o = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(format!(
+                "git pack-objects: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        let mut head = [0u8; 12];
+        std::fs::File::open(out)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .map_err(|e| format!("the pack: {e}"))?;
+        if &head[..4] != b"PACK" {
+            return Err("git pack-objects wrote something else".into());
+        }
+        Ok(u32::from_be_bytes([head[8], head[9], head[10], head[11]]))
+    }
+
+    // a pack taken into the repository by git, which checks every object
+    pub fn index_pack(&self, pack: &[u8]) -> Result<(), String> {
+        let mut child = self
+            .cmd()
+            .args(["index-pack", "--stdin", "--fix-thin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("git: {e}"))?;
+        let mut i = child.stdin.take().ok_or("git index-pack: no input")?;
+        let wrote = i.write_all(pack);
+        drop(i);
+        let o = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !o.status.success() || wrote.is_err() {
+            return Err(format!(
+                "git index-pack: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+
+    // The files over `most` bytes that `want` brings and `have` lacks: path, size
+    pub fn large(&self, want: &[String], have: &[String], most: u64) -> Result<Vec<(String, u64)>, String> {
+        let mut list = self
+            .cmd()
+            .args(["rev-list", "--objects", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("git: {e}"))?;
+        {
+            let mut i = list.stdin.take().ok_or("git rev-list: no input")?;
+            let mut text = String::new();
+            for w in want {
+                text.push_str(&format!("{w}\n"));
+            }
+            for h in have {
+                text.push_str(&format!("^{h}\n"));
+            }
+            i.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let objects = list.stdout.take().ok_or("git rev-list: no output")?;
+        let check = self
+            .cmd()
+            .args([
+                "cat-file",
+                "--batch-check=%(objecttype) %(objectsize) %(rest)",
+            ])
+            .stdin(Stdio::from(objects))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("git: {e}"))?;
+        let mut found = Vec::new();
+        let out = check.stdout.ok_or("git cat-file: no output")?;
+        for line in BufReader::new(out).lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            let mut p = line.splitn(3, ' ');
+            if p.next() != Some("blob") {
+                continue;
+            }
+            let size: u64 = p.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            if size > most {
+                found.push((p.next().unwrap_or("").to_string(), size));
+            }
+        }
+        let ok = list.wait().is_ok_and(|s| s.success());
+        if !ok {
+            return Err("git rev-list failed".into());
+        }
+        Ok(found)
+    }
+}

@@ -10,6 +10,8 @@ members = [
     "core/mail/core",
     "core/mail/seal",
     "core/mail/box",
+    "core/git/core",
+    "core/git/remote",
     "core/cli",
     "app/core",
     "app/keystore",

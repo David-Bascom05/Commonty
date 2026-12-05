@@ -1,0 +1,12 @@
+[package]
+name = "commonty-git-core"
+description = "The pure rules of Commonty git: repository and ref names, signed branch tips and which one is served"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"

@@ -1,0 +1,244 @@
+// Stock git against commonty:// with two devices of one owner and two boxes
+// (directories): push, clone on the second device, a push that is not a
+// fast-forward refused, a force-push, two devices pushing while apart, the
+// box holding ciphertext only, going public and back, a rollback refused, a
+// file over the limit refused.
+use commonty_storage::client::Client;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+struct World {
+    tmp: TempDir,
+    path: String,
+}
+
+fn bin_dir() -> Option<PathBuf> {
+    option_env!("CARGO_BIN_EXE_git-remote-commonty").map(|p| Path::new(p).parent().unwrap().to_path_buf())
+}
+
+impl World {
+    fn new() -> World {
+        let tmp = TempDir::new().unwrap();
+        let mut path = std::env::var("PATH").unwrap_or_default();
+        if let Some(b) = bin_dir() {
+            path = format!("{}:{path}", b.display());
+        }
+        World { tmp, path }
+    }
+    fn p(&self, s: &str) -> PathBuf {
+        self.tmp.path().join(s)
+    }
+    fn run(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> Output {
+        Command::new(prog)
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", &self.path)
+            .env("HOME", self.p("home"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Ann")
+            .env("GIT_AUTHOR_EMAIL", "ann@example.org")
+            .env("GIT_COMMITTER_NAME", "Ann")
+            .env("GIT_COMMITTER_EMAIL", "ann@example.org")
+            .env("COMMONTY_STORAGE_DIR", self.p(device))
+            .output()
+            .unwrap()
+    }
+    fn ok(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> String {
+        let o = self.run(device, cwd, prog, args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{prog} {args:?} failed: {err}");
+        String::from_utf8_lossy(&o.stdout).into_owned() + &err
+    }
+    fn fails(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> String {
+        let o = self.run(device, cwd, prog, args);
+        assert!(!o.status.success(), "{prog} {args:?} should have failed");
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    }
+    fn git(&self, device: &str, repo: &str, args: &[&str]) -> String {
+        self.ok(device, &self.p(repo), "git", args)
+    }
+    fn commit(&self, device: &str, repo: &str, file: &str, text: &[u8]) -> String {
+        std::fs::write(self.p(repo).join(file), text).unwrap();
+        self.git(device, repo, &["add", "-A"]);
+        self.git(device, repo, &["commit", "-q", "-m", &format!("{file}")]);
+        self.git(device, repo, &["rev-parse", "HEAD"]).trim().to_string()
+    }
+}
+
+// bytes no compressor shrinks: a pack keeps them as they are
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed | 1;
+    (0..len)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s as u8
+        })
+        .collect()
+}
+
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+// whether any file under the boxes holds `needle`
+fn boxes_hold(w: &World, needle: &[u8]) -> bool {
+    let mut all = Vec::new();
+    for b in ["box1", "box2"] {
+        files(&w.p(b), &mut all);
+    }
+    all.iter().any(|f| {
+        let bytes = std::fs::read(f).unwrap_or_default();
+        bytes.windows(needle.len()).any(|x| x == needle)
+    })
+}
+
+fn device(w: &World, name: &str, recovery: Option<&str>) -> String {
+    let dir = w.p(name);
+    let (mut c, rk) = match recovery {
+        None => Client::init(&dir, name).unwrap(),
+        Some(rk) => (Client::recover(&dir, name, rk).unwrap(), rk.to_string()),
+    };
+    for (i, b) in ["box1", "box2"].iter().enumerate() {
+        c.add_box(&w.p(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
+    }
+    c.sync().unwrap();
+    rk
+}
+
+#[test]
+fn stock_git_end_to_end() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    let rk = device(&w, "laptop", None);
+    device(&w, "desktop", Some(&rk));
+    for d in ["laptop", "desktop"] {
+        w.ok(d, w.tmp.path(), "commonty-git", &["name", "ann"]);
+    }
+    let url = "commonty://ann/demo";
+
+    // the first push makes the repository, private
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    let secret = noise(64 * 1024, 7);
+    w.commit("laptop", "a", "noise.bin", &secret);
+    let first = w.commit("laptop", "a", "README.md", b"# Demo\nPLAINTEXT-MARKER-4471\n");
+    w.git("laptop", "a", &["remote", "add", "origin", url]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+
+    // the boxes hold none of it in the clear
+    assert!(!boxes_hold(&w, &secret[1000..1064]));
+    assert!(!boxes_hold(&w, b"PLAINTEXT-MARKER-4471"));
+
+    // the second device clones it
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "b"]);
+    assert_eq!(std::fs::read(w.p("b/noise.bin")).unwrap(), secret);
+    assert_eq!(w.git("desktop", "b", &["rev-parse", "HEAD"]).trim(), first);
+
+    // it pushes; the first device, not having fetched, is refused as git refuses
+    let theirs = w.commit("desktop", "b", "b.txt", b"from the desktop\n");
+    w.git("desktop", "b", &["push", "-q", "origin", "main"]);
+    let mine = w.commit("laptop", "a", "a.txt", b"from the laptop\n");
+    let refused = w.fails("laptop", &w.p("a"), "git", &["push", "origin", "main"]);
+    assert!(refused.contains("rejected"), "{refused}");
+    // after a fetch it is still not a fast-forward
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    assert_eq!(w.git("laptop", "a", &["rev-parse", "origin/main"]).trim(), theirs);
+    let refused = w.fails("laptop", &w.p("a"), "git", &["push", "origin", "main"]);
+    assert!(refused.contains("non-fast-forward") || refused.contains("rejected"), "{refused}");
+
+    // forced, on purpose
+    w.git("laptop", "a", &["push", "-q", "--force", "origin", "main"]);
+    w.git("desktop", "b", &["fetch", "-q", "origin"]);
+    assert_eq!(w.git("desktop", "b", &["rev-parse", "origin/main"]).trim(), mine);
+    w.git("desktop", "b", &["reset", "-q", "--hard", "origin/main"]);
+
+    // both devices push while the boxes are away: both pushes are kept
+    for b in ["box1", "box2"] {
+        std::fs::rename(w.p(b), w.p(&format!("{b}.away"))).unwrap();
+    }
+    let la = w.commit("laptop", "a", "apart-a.txt", b"apart a\n");
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    let de = w.commit("desktop", "b", "apart-b.txt", b"apart b\n");
+    w.git("desktop", "b", &["push", "-q", "origin", "main"]);
+    for b in ["box1", "box2"] {
+        std::fs::rename(w.p(&format!("{b}.away")), w.p(b)).unwrap();
+    }
+    w.git("desktop", "b", &["fetch", "-q", "origin"]);
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    let remote = w.git("laptop", "a", &["ls-remote", "origin"]);
+    let conflict = remote
+        .lines()
+        .find(|l| l.contains("refs/heads/main-conflict-"))
+        .unwrap_or_else(|| panic!("no conflict branch: {remote}"))
+        .to_string();
+    let tips: Vec<&str> = remote.lines().filter(|l| l.contains("refs/heads/main")).map(|l| &l[..40]).collect();
+    assert!(tips.contains(&la.as_str()) && tips.contains(&de.as_str()), "{remote}");
+    // a merge of both settles it
+    let name = conflict.split('\t').nth(1).unwrap().trim_start_matches("refs/heads/").to_string();
+    w.git("laptop", "a", &["merge", "-q", "--no-edit", "origin/main", &format!("origin/{name}")]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    let remote = w.git("laptop", "a", &["ls-remote", "origin"]);
+    assert!(!remote.contains("-conflict-"), "{remote}");
+
+    // going public puts it on the boxes in the clear, on purpose
+    w.ok("laptop", w.tmp.path(), "commonty-git", &["describe", "demo", "--description", "A demo", "--topics", "rust,git"]);
+    w.ok("laptop", w.tmp.path(), "commonty-git", &["public", "demo"]);
+    assert!(boxes_hold(&w, &secret[1000..1064]), "the public copy holds the files");
+    w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
+    let pubpush = w.commit("desktop", "b", "public.txt", b"in public\n");
+    w.git("desktop", "b", &["push", "-q", "origin", "main"]);
+    let list = w.ok("laptop", w.tmp.path(), "commonty-git", &["list"]);
+    assert!(list.contains("ann/demo  public  A demo  [rust, git]"), "{list}");
+
+    // a box that loses the newest record cannot take a device back
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    let tips_dir = |b: &str| w.p(b).join("git/pub/demo/tips");
+    let newest = {
+        let mut found = None;
+        for e in std::fs::read_dir(tips_dir("box1")).unwrap().flatten() {
+            let b = std::fs::read(e.path()).unwrap();
+            let r = commonty_git::record::TipRecord::decode(&b).unwrap();
+            if r.target.as_deref() == Some(pubpush.as_str()) {
+                found = Some(e.file_name());
+            }
+        }
+        found.unwrap()
+    };
+    for b in ["box1", "box2"] {
+        std::fs::rename(tips_dir(b).join(&newest), w.p(&format!("{b}.withheld"))).unwrap();
+    }
+    let back = w.fails("laptop", &w.p("a"), "git", &["fetch", "origin"]);
+    assert!(back.contains("went back"), "{back}");
+    for b in ["box1", "box2"] {
+        std::fs::rename(w.p(&format!("{b}.withheld")), tips_dir(b).join(&newest)).unwrap();
+    }
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    assert_eq!(w.git("laptop", "a", &["rev-parse", "origin/main"]).trim(), pubpush);
+
+    // and back to private: gone from the boxes, still whole for the owner
+    w.ok("laptop", w.tmp.path(), "commonty-git", &["private", "demo"]);
+    assert!(!boxes_hold(&w, &secret[1000..1064]));
+    assert!(!w.p("box1/git/pub/demo/packs").exists() || std::fs::read_dir(w.p("box1/git/pub/demo/packs")).unwrap().next().is_none());
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "c"]);
+    assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), pubpush);
+
+    // a file over the limit is refused, by name
+    w.git("laptop", "a", &["pull", "-q", "--no-rebase", "origin", "main"]);
+    w.commit("laptop", "a", "big.bin", &noise(51 * 1000 * 1000, 3));
+    let big = w.fails("laptop", &w.p("a"), "git", &["push", "origin", "main"]);
+    assert!(big.contains("big.bin is 51 MB"), "{big}");
+
+    // someone else's address is not this device's to push to
+    let other = w.fails("laptop", &w.p("a"), "git", &["ls-remote", "commonty://bob/demo"]);
+    assert!(other.contains("git.commonty.org/bob/demo.git"), "{other}");
+}

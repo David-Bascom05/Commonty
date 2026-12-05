@@ -300,6 +300,9 @@ in
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
 
+  # git: the rules' property tests, the records, stock git end to end
+  git = pkgs.callPackage ../core/git/package.nix { runTests = true; };
+
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../core/cli/package.nix { runTests = true; };
   # the app's crates' tests on Linux, and its configuration audit
