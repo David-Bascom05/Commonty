@@ -503,6 +503,56 @@ fn a_revoked_device_is_refused_by_the_worker() {
         .unwrap();
 }
 
+fn rotate_root(account: u8, by: u8, seq: u64, new: u8, proof_by: Option<u8>) -> Signed {
+    let act = Act::SignIn(Step {
+        account: public(account),
+        by: public(by),
+        seq,
+        change: Change::Root(public(new)),
+        proven: true,
+    });
+    let mut s = signed(&act, by);
+    s.root_proof = proof_by.map(|p| hex::encode(signing(p).sign(&root_bytes(&fleet(), &public(account), &public(new))).to_bytes()));
+    s
+}
+
+// The recovery key replaced at the users Worker: the root in force signs it,
+// the new root co-signs it; from then the old root is refused, sign-in steps
+// and names-log entries alike, the log replays at clients and after a
+// restart, and a mail key the old root published goes with it.
+#[test]
+fn the_root_hands_over_and_the_old_one_is_refused() {
+    use commonty_accounts_worker::mailside::mail_key_bytes;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.one(signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)).unwrap();
+    w.one(register(OWNER, 1, 60, 50)).unwrap();
+    // the old root publishes the mail key, as a device set up from it would
+    let k = [9; 32];
+    let sig = signing(60).sign(&mail_key_bytes(&fleet(), &public(OWNER), &public(60), 1, 0, &k));
+    w.post("/v1/mail-key", json!({ "account": hex::encode(public(OWNER)), "gen": 0, "key": hex::encode(k),
+        "by": hex::encode(public(60)), "seq": 1, "signature": hex::encode(sig.to_bytes()) }))
+        .unwrap();
+    refused(w.one(rotate_root(OWNER, 50, 2, 70, Some(70))), "NotSpeaker");
+    refused(w.one(rotate_root(OWNER, 60, 2, 70, None)), "NotProven");
+    refused(w.one(rotate_root(OWNER, 60, 2, 70, Some(71))), "bad signature");
+    refused(w.one(rotate_root(OWNER, 60, 2, 50, Some(50))), "Taken");
+    w.one(rotate_root(OWNER, 60, 2, 70, Some(70))).unwrap();
+    assert!(!w.store.0.keys().any(|k| k.starts_with("x:")), "the old root's mail key went");
+    w.now += 86400;
+    refused(w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 60)), "NotSpeaker");
+    refused(w.one(add_way(OWNER, 60, 3, 52, DEVICE)), "NotSpeaker");
+    refused(w.one(rotate_root(OWNER, 60, 3, 71, Some(71))), "NotSpeaker");
+    w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 70)).unwrap();
+    w.one(add_way(OWNER, 70, 3, 52, DEVICE)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
+    assert_eq!(st.signin.accounts[i].root, public(70));
+    assert_eq!(st.signin.accounts[i].storage, public(60));
+    let again = w.restarted();
+    assert_eq!(again.head(), w.s.head());
+}
+
 #[test]
 fn an_added_key_must_cosign() {
     let mut w = World::new();

@@ -6,6 +6,10 @@
 // any way already in. From registration on, the account speaks only through
 // its root or a listed way: whatever key its invite named no longer counts,
 // and a removed way never comes back, so a revoked device is refused for good.
+// The root itself is replaced only by the root (`Root`, the recovery key
+// replaced: docs/design/storage.md): co-signed by the new root, a key nobody
+// uses; the old root joins the removed keys and speaks for nobody again. The
+// account's storage name, the first root, stays (`storage`).
 // Every key speaks for at most one account. A key is added only when it
 // co-signed the step (`proven`, checked by the caller like every signature),
 // so nobody lists someone else's key, and a removal is never refused for
@@ -36,8 +40,10 @@ pub struct Way {
 pub struct Ways {
     // the names log's account key
     pub account: Key,
-    // the storage owner key: the recovery key speaks with it
+    // the root in force: the recovery key speaks with it
     pub root: Key,
+    // the account's name in storage: the first root, kept when the root moves
+    pub storage: Key,
     pub ways: Vec<Way>,
     pub removed: Vec<Key>,
     // the highest sequence number of the account's sign-in steps
@@ -55,6 +61,8 @@ pub enum Change {
     Register(Key, Way),
     Add(Way),
     Remove(Key),
+    // the root handed over to a new key, by the root in force alone
+    Root(Key),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -295,6 +303,32 @@ fn check_add(
     Ok(())
 }
 
+// A new root: only the root in force hands over, co-signed by the new one,
+// which must be a key nobody uses or waits for; the old one is kept among the
+// removed, bounded like an added way
+fn check_root(
+    s: &SignIn,
+    names: &Names,
+    a: usize,
+    k: &Key,
+    by: &Key,
+    proven: bool,
+) -> Result<(), SignInRefused> {
+    if !same_key(&s.accounts[a].root, by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if !proven {
+        return Err(SignInRefused::NotProven);
+    }
+    if !free_way(s, names, k) {
+        return Err(SignInRefused::Taken);
+    }
+    if s.accounts[a].ways.len() + s.accounts[a].removed.len() >= MAX_KEYS {
+        return Err(SignInRefused::TooManyWays);
+    }
+    Ok(())
+}
+
 fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key) -> Result<(), SignInRefused> {
     if !speaks(&s.accounts[a], by) {
         return Err(SignInRefused::NotSpeaker);
@@ -332,6 +366,15 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
             }
             None => Err(SignInRefused::NotRegistered),
         },
+        Change::Root(k) => match find(s, &st.account) {
+            Some(a) => {
+                if st.seq <= s.accounts[a].last {
+                    return Err(SignInRefused::Replayed);
+                }
+                check_root(s, names, a, k, &st.by, st.proven)
+            }
+            None => Err(SignInRefused::NotRegistered),
+        },
     }
 }
 
@@ -354,6 +397,15 @@ fn add_way(accounts: &mut Vec<Ways>, a: usize, w: &Way, seq: u64) {
     }
 }
 
+fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
+    if a < accounts.len() {
+        let old = accounts[a].root;
+        accounts[a].removed.push(old);
+        accounts[a].root = *k;
+        accounts[a].last = seq;
+    }
+}
+
 fn remove_way(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
     if a < accounts.len() {
         let rest = without(&accounts[a].ways, k);
@@ -371,6 +423,7 @@ fn effect(s: &mut SignIn, st: &Step) {
             s.accounts.push(Ways {
                 account: st.account,
                 root: *root,
+                storage: *root,
                 ways,
                 removed: Vec::new(),
                 last: st.seq,
@@ -382,6 +435,10 @@ fn effect(s: &mut SignIn, st: &Step) {
         },
         Change::Remove(k) => match find(s, &st.account) {
             Some(a) => remove_way(&mut s.accounts, a, k, st.seq),
+            None => {}
+        },
+        Change::Root(k) => match find(s, &st.account) {
+            Some(a) => move_root(&mut s.accounts, a, k, st.seq),
             None => {}
         },
     }
