@@ -132,10 +132,12 @@ impl Repo {
 
     // ls-tree of one folder, or of one path itself (`one`)
     fn ls(&self, commit: &str, path: Option<&str>, one: bool) -> Result<Vec<Value>, String> {
-        let mut args = vec!["ls-tree", "-l", "-z", "--end-of-options", commit, "--"];
+        let mut args = vec!["ls-tree", "-l", "-z", "--end-of-options", commit];
         let spec;
+        // no "--" without a path: with literal pathspecs it would list nothing
         if let Some(p) = path {
             spec = if one { p.to_string() } else { format!("{p}/") };
+            args.push("--");
             args.push(&spec);
         }
         let raw = self.out(&args)?;
