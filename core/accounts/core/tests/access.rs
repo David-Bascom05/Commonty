@@ -388,11 +388,13 @@ fn a_thing_set_only_when_needed() {
     let repo = Where::Thing(Service::Git, REPO);
     // a member already reaches the repository through the service's keys
     run(&mut a, &o, grant(Who::Person(m), Rung::Manage, repo)).unwrap();
-    assert_eq!(a.keys.len(), SERVICES);
+    let live = |a: &Access| a.keys.iter().filter(|k| k.live).count();
+    assert_eq!(live(&a), SERVICES);
     // someone with all of Git does not need it either
     run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Git))).unwrap();
     run(&mut a, &o, grant(Who::Person(c), Rung::Write, repo)).unwrap();
-    assert_eq!(a.keys.len(), SERVICES);
+    assert_eq!(live(&a), SERVICES);
+    assert_eq!(a.keys.len(), SERVICES + 1);
     // taking Git away leaves the repository grant: its own set comes, and the
     // Git set moves on
     run(&mut a, &o, Op::Ungrant(Who::Person(c), Where::Service(Service::Git))).unwrap();
@@ -401,4 +403,59 @@ fn a_thing_set_only_when_needed() {
     assert_eq!(ks.len(), 1);
     assert_eq!(ks[0].at, repo);
     assert!(allows(&a, &c, &repo, Rung::Write));
+}
+
+// a record at its limits: a taking back still goes through, and in time
+fn full_record() -> (Access, Key) {
+    use commonty_accounts_core::access::{KeySet, Made, Team, MAX_GRANTS, MAX_KEYSETS, MAX_TEAM_PEOPLE, MAX_MADE};
+    let o = key(1);
+    let mut a = new_access(o, Kind::Work, 0);
+    let people: Vec<Key> = (0..MAX_TEAM_PEOPLE as u32)
+        .map(|i| {
+            let mut k = [7u8; 32];
+            k[..4].copy_from_slice(&i.to_be_bytes());
+            k
+        })
+        .collect();
+    a.teams.push(Team { id: 0, name: b"all".to_vec(), people: people.clone() });
+    a.next_team = 1;
+    let thing = |i: usize| {
+        let mut t = [9u8; 32];
+        t[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        t
+    };
+    for i in 0..MAX_GRANTS {
+        let at = Where::Thing(Service::Files, thing(i));
+        a.grants.push(Grant { who: Who::Team(0), rung: Rung::Write, at });
+    }
+    for i in 0..(MAX_KEYSETS - SERVICES) {
+        a.keys.push(KeySet { at: Where::Thing(Service::Files, thing(i)), epoch: 0, live: true });
+    }
+    a.made.push(Made { by: o, sets: MAX_MADE });
+    (a, people[0])
+}
+
+#[test]
+fn taking_back_never_runs_out_of_room_and_stays_quick() {
+    let (a, p) = full_record();
+    let o = key(1);
+    let t = std::time::Instant::now();
+    let mut x = a.clone();
+    run(&mut x, &o, Op::Part(0, p)).unwrap();
+    let mut y = a.clone();
+    run(&mut y, &o, Op::DropTeam(0)).unwrap();
+    assert!(keys_for(&y, &p).is_empty());
+    assert!(y.keys.iter().skip(SERVICES).all(|k| k.epoch == 1 && !k.live));
+    let mut z = a.clone();
+    let g = z.grants[0];
+    run(&mut z, &o, Op::Ungrant(g.who, g.at)).unwrap();
+    // the Worker allows 30 s of CPU a request; the worst change takes far less
+    let took = t.elapsed();
+    assert!(took.as_secs() < 10, "the worst changes took {took:?}");
+    // making a new thing's set is what runs out, never taking one back
+    let mut w = a;
+    assert_eq!(
+        run(&mut w, &o, grant(Who::Person(key(3)), Rung::Read, Where::Thing(Service::Git, REPO))),
+        Err(Refused::Full)
+    );
 }
