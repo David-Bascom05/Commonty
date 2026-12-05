@@ -461,18 +461,27 @@ fn check_lfs(
     total: u32,
     have: &BTreeMap<u32, BTreeSet<String>>,
 ) -> Option<LfsObject> {
-    let mut h = Sha256::new();
-    let mut n = 0u64;
-    let mut parts = Vec::new();
-    for i in 0..total {
-        let (name, bytes) = have.get(&i)?.iter().find_map(|ph| {
-            let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
-            let b = space.get(&name).ok()?;
-            (commonty_git::record::hex(blake3::hash(&b).as_bytes()) == *ph).then(|| ((name, ph.clone()), b))
-        })?;
-        h.update(&bytes);
-        n += bytes.len() as u64;
-        parts.push(name);
+    if have.len() != total as usize {
+        return None;
     }
-    (commonty_git::record::hex(&h.finalize()) == oid && n == size).then_some(LfsObject { size, parts })
+    // where a part has more than one listed hash (one made up), each choice
+    'choices: for choice in commonty_git::area::combos(have) {
+        let mut h = Sha256::new();
+        let mut n = 0u64;
+        let mut parts = Vec::new();
+        for (i, ph) in choice.iter().enumerate() {
+            let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
+            let Ok(b) = space.get(&name) else { continue 'choices };
+            if commonty_git::record::hex(blake3::hash(&b).as_bytes()) != *ph {
+                continue 'choices;
+            }
+            h.update(&b);
+            n += b.len() as u64;
+            parts.push((name, ph.clone()));
+        }
+        if commonty_git::record::hex(&h.finalize()) == oid && n == size {
+            return Some(LfsObject { size, parts });
+        }
+    }
+    None
 }

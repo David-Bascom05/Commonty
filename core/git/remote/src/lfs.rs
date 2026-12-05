@@ -192,7 +192,9 @@ impl Agent {
         if !self.upload {
             return Err("an upload in a download".into());
         }
-        if self.stored().contains(oid) {
+        // storage's own list is trusted; what boxes list is not (a box can
+        // list parts it does not hold), so a public object is always sent
+        if !self.public && self.stored().contains(oid) {
             return Ok(());
         }
         let mut a = repo::area(&mut self.c, &self.repo, self.public);

@@ -32,7 +32,9 @@ pub trait Area {
     fn delete(&mut self, name: &str) -> Result<(), String>;
     // finished: uploaded where it can be
     fn done(&mut self) -> Result<(), String>;
-    // the Git LFS objects held, by oid
+    // The Git LFS objects held, by oid. Storage's list is the device's own;
+    // a public one is what boxes list, which a box can make up: never a
+    // reason to skip writing an object (the box checks before serving)
     fn lfs_objects(&mut self) -> Vec<String>;
     // A file's bytes stored as the object `oid`; refused unless they hash to it
     fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String>;
@@ -304,7 +306,8 @@ impl Public {
 impl Public {
     // An object's bytes from a reader, `size` long, in parts of PART, each
     // sent to every box before the next is read; refused, and what was sent
-    // taken back, unless they hash to its oid.
+    // taken back, unless they hash to its oid. Nothing is skipped for what
+    // a box lists: the bytes every box took are the bytes checked here.
     pub fn lfs_put_reader(&mut self, oid: &str, size: u64, mut r: impl Read) -> Result<(), String> {
         let total = parts_for(size);
         let mut h = Sha256::new();
@@ -325,7 +328,9 @@ impl Public {
             n += filled as u64;
             let full = format!("{}lfs/{oid}.{total}.{i}.{}", self.base, hash_hex(chunk));
             for (s, ok) in self.stores.iter().zip(ok.iter_mut()) {
-                if *ok && !s.exists(&full).unwrap_or(false) && s.put(&full, chunk).is_err() {
+                // sent whatever a box lists: a box that claims a part it
+                // lacks, or holds other bytes under its name, is written over
+                if *ok && s.put(&full, chunk).is_err() {
                     *ok = false;
                 }
             }
@@ -347,19 +352,45 @@ impl Public {
     // Each part is checked against the hash its name carries as it is read;
     // the whole is the caller's to check against the oid.
     pub fn lfs_readers(&self, oid: &str) -> Vec<PartsReader> {
-        self.parts("lfs")
-            .into_iter()
-            .filter(|((p, _), _)| p == oid)
-            .map(|((_, total), have)| PartsReader {
-                stores: self.stores.clone(),
-                prefix: format!("{}lfs/{oid}.{total}.", self.base),
-                parts: have.into_values().collect(),
-                next: 0,
-                cur: Vec::new(),
-                pos: 0,
-            })
-            .collect()
+        let mut out = Vec::new();
+        for ((_, total), have) in self.parts("lfs").into_iter().filter(|((p, _), _)| p == oid) {
+            for parts in combos(&have) {
+                out.push(PartsReader {
+                    stores: self.stores.clone(),
+                    prefix: format!("{}lfs/{oid}.{total}.", self.base),
+                    parts,
+                    next: 0,
+                    cur: Vec::new(),
+                    pos: 0,
+                });
+            }
+        }
+        out
     }
+}
+
+// The sets of part hashes to try, one hash per part: where boxes list more
+// than one for a part (one made up), each choice, up to MOST_COMBOS; the
+// whole's hash decides which is the object.
+pub const MOST_COMBOS: usize = 16;
+
+pub fn combos(have: &BTreeMap<u32, BTreeSet<String>>) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = vec![vec![]];
+    for hashes in have.values() {
+        let mut next = Vec::new();
+        for prefix in &out {
+            for h in hashes {
+                if next.len() == MOST_COMBOS {
+                    break;
+                }
+                let mut p = prefix.clone();
+                p.push(h.clone());
+                next.push(p);
+            }
+        }
+        out = next;
+    }
+    out
 }
 
 // how many parts an object of `size` bytes is kept in
@@ -370,8 +401,8 @@ pub fn parts_for(size: u64) -> u64 {
 pub struct PartsReader {
     stores: Vec<Arc<dyn PieceStore>>,
     prefix: String,
-    // each part's possible hashes, in order
-    parts: Vec<BTreeSet<String>>,
+    // each part's hash, in order
+    parts: Vec<String>,
     next: usize,
     cur: Vec<u8>,
     pos: usize,
@@ -391,12 +422,12 @@ impl Read for PartsReader {
                 return Ok(0);
             }
             let i = self.next;
-            let found = self.parts[i].iter().find_map(|h| {
-                let name = format!("{}{i}.{h}", self.prefix);
-                self.stores
-                    .iter()
-                    .find_map(|s| s.get(&name).ok().filter(|b| hash_hex(b) == *h))
-            });
+            let h = &self.parts[i];
+            let name = format!("{}{i}.{h}", self.prefix);
+            let found = self
+                .stores
+                .iter()
+                .find_map(|s| s.get(&name).ok().filter(|b| hash_hex(b) == *h));
             self.cur = found.ok_or_else(|| std::io::Error::other(format!("no box holds part {i} as its name says")))?;
             self.pos = 0;
             self.next += 1;

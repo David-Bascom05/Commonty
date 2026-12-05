@@ -394,6 +394,9 @@ pub fn push(
         if pointers.is_empty() {
             continue;
         }
+        // a check that git-lfs ran, not what keeps bytes honest: for a public
+        // repository this is what boxes list, and a box serves an object
+        // only once its bytes hash to the oid
         let have_objects = stored.get_or_insert_with(|| area(c, repo, public).lfs_objects().into_iter().collect());
         if let Some((p, oid, _)) = pointers.iter().find(|(_, o, _)| !have_objects.contains(o)) {
             *a = Err(format!(
@@ -635,13 +638,11 @@ fn move_lfs(c: &mut Client, repo: &str, from_public: bool, to_public: bool) -> R
         return Ok(());
     }
     if to_public {
+        // every object written whole to the boxes, whatever they list: the
+        // storage copy goes only after (move_to)
         let mut to = Public::of(c, repo);
-        let there: BTreeSet<String> = to.lfs_objects().into_iter().collect();
         let mut from = Private::new(c, repo);
         for oid in from.lfs_objects() {
-            if there.contains(&oid) {
-                continue;
-            }
             let r = from.lfs_reader(&oid)?;
             let size = r.size();
             to.lfs_put_reader(&oid, size, r)?;

@@ -5,7 +5,8 @@
 // was never stored is refused at push. Public: the object is on the boxes,
 // anyone clones it over HTTP with plain git lfs, and a box's made-up parts
 // are refused by hash, on the device and by the box. Private again: no box
-// holds it in the clear, and HTTP serves nothing of it.
+// holds it in the clear, and HTTP serves nothing of it. Boxes that list
+// parts of an object they do not hold make no write skip it.
 use commonty_git::record::hex;
 use commonty_git_box::names::File as NameFile;
 use commonty_git_box::scan::{Scanner, Shared};
@@ -232,6 +233,18 @@ fn git_lfs_end_to_end() {
     w.ok("desktop", &b, &["git", "commit", "-q", "-m", "small"]);
     w.ok("desktop", &b, &["git", "push", "-q", "origin", "main"]);
 
+    // boxes that list a set of parts for an object they do not hold: going
+    // public writes it all the same
+    let small_oid = sha256_hex(&small);
+    let plant = |oid: &str, junk: &[u8]| {
+        for bx in ["box1", "box2"] {
+            let d = w.p(bx).join("git/pub/big/lfs");
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(format!("{oid}.1.0.{}", hex(blake3::hash(junk).as_bytes()))), junk).unwrap();
+        }
+    };
+    plant(&small_oid, b"not the small file");
+
     // public: the objects go to every box in the clear, and the box serves them
     w.ok("laptop", w.tmp.path(), &["commonty-git", "public", "big"]);
     assert!(boxes_hold(&w, &big[50_000_000..50_000_064]));
@@ -243,6 +256,7 @@ fn git_lfs_end_to_end() {
     s.scan();
     let e = shared.entry("ann", "big").expect("not served");
     assert_eq!(e.lfs.len(), 2, "both objects served");
+    assert!(e.lfs[&small_oid].parts.len() == 1 && !e.lfs[&small_oid].parts[0].1.is_empty());
     serve(l, shared.clone());
 
     // anyone clones it over HTTP with plain git-lfs, no account
@@ -250,6 +264,19 @@ fn git_lfs_end_to_end() {
     w.ok("anon", w.tmp.path(), &["git", "clone", "-q", &format!("{site}/ann/big.git"), "c"]);
     assert!(std::fs::read(w.p("c/big.bin")).unwrap() == big, "the public large file did not come back");
     assert_eq!(std::fs::read(w.p("c/small.bin")).unwrap(), small);
+    // a new object pushed to the public repository while the boxes list a
+    // made-up set for it: sent all the same, and served
+    let third = noise(5000, 13);
+    plant(&sha256_hex(&third), b"not the third file");
+    std::fs::write(b.join("third.bin"), &third).unwrap();
+    w.ok("desktop", &b, &["git", "pull", "-q", "--no-rebase", "origin", "main"]);
+    w.ok("desktop", &b, &["git", "add", "-A"]);
+    w.ok("desktop", &b, &["git", "commit", "-q", "-m", "third"]);
+    w.ok("desktop", &b, &["git", "push", "-q", "origin", "main"]);
+    s.scan();
+    w.ok("anon", &w.p("c"), &["git", "pull", "-q", "--no-rebase"]);
+    assert_eq!(std::fs::read(w.p("c/third.bin")).unwrap(), third);
+
     // the batch API: download only, unknown objects not found
     let api = format!("{site}/ann/big.git/info/lfs/objects/batch");
     let (code, v) = batch(&api, "download", &[&big_oid, &sha256_hex(b"elsewhere")]);

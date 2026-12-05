@@ -43,6 +43,69 @@ owner's device.
   private access for now.
 - A web page never offers sign-in.
 
+## Large files
+
+Decided 2026-12-05 (David approved the direction).
+
+- Stock git-lfs, not a large-file system of our own. `git-lfs-commonty` is
+  a git-lfs custom transfer agent, standalone (git-lfs's custom transfer
+  protocol: JSON lines on stdin and stdout, `init`, `upload`, `download`,
+  `terminate`), so git-lfs never asks an LFS server. It ships beside
+  `git-remote-commonty`.
+- An object is named by its oid, the SHA-256 of its bytes. The agent checks
+  a file against its oid before storing it, and every download against it
+  before git-lfs takes it, so a box cannot hand back other bytes.
+- Private repository: each object is a file in storage
+  (`git/<repo>/lfs/<oid>`), encrypted and spread over the owner's boxes like
+  any private data. Nothing of it is plaintext on a box.
+- Public repository: each object is written to every box, in the clear, as
+  public packs are: parts of 16 MB, `git/pub/<repo>/lfs/<oid>.<parts>.<i>.<part
+  BLAKE3>`. Writing needs what a public push needs (every box answering, a
+  repository record no older than the device has seen). What a box lists
+  never makes a write skip an object: a box can list parts it does not
+  hold, so every part is sent to every box, and the storage copy is
+  deleted only after. Where boxes list more than one hash for a part, each
+  choice is tried (at most 16) and the whole's hash decides.
+- The box serves git-lfs's batch API for downloads, anonymous, at
+  `git.commonty.org/<owner>/<repo>.git/info/lfs`, so a plain `git clone`
+  over HTTPS with git-lfs installed gets the files. It serves only objects a
+  pointer file in a served commit names (the rule that keeps unreachable
+  objects from being served by id), whose parts it read and found to hash,
+  whole, to the oid and to the pointer's size. Each part is checked again
+  against its BLAKE3 as it is sent; a part changed since cuts the answer
+  short. Uploads there are refused (403): pushing needs the owner's key.
+- A push whose new commits hold a pointer to an object the repository does
+  not have is refused, naming the file (git-lfs uploads before git pushes;
+  GitHub refuses the same push).
+- Setup is automatic: `git-remote-commonty` sets, in every repository it
+  runs for (clone, fetch, push), `lfs.standalonetransferagent=commonty`,
+  `lfs.customtransfer.commonty.path=git-lfs-commonty`,
+  `lfs.customtransfer.commonty.concurrent=false` and `lfs.locksverify=false`,
+  and git-lfs's filters when git-lfs is installed and nothing sets them.
+  `commonty-git name`, the device's one setup step, also sets git-lfs's
+  filters for the user (`git lfs install`) when none are set, so a file is
+  taken in as a pointer from the first `git add`. The agent is used for
+  every remote of such a repository: a repository on Commonty keeps its
+  large files on Commonty.
+- Limits: a file in git stays at most 100 MB; an LFS object at most 5 GB.
+  Objects are never whole in memory: stored and read part by part.
+- Going public or private moves the objects as it moves packs, each checked
+  against its oid on the way; going private deletes the public parts from
+  every box reached. Renaming copies them; deleting a repository deletes
+  them.
+- Devices need git-lfs beside git: Linux packages, `brew install git-lfs`
+  on Mac, Git for Windows includes it. Android has no git-lfs beside the
+  app; large files of a private repository show as their pointer there for
+  now. Boxes need no git-lfs: they serve objects themselves.
+- The app reads repositories from its own mirror and shows a large file as
+  its pointer; its going public or private, renaming and deleting move the
+  objects (the same library).
+- Modelled in Lean (`proofs/model/Git/Lfs.lean`): what a box serves and
+  what the agent accepts hash to the oid, and only objects a served pointer
+  names are served; no private object is ever plaintext on a box, and a
+  box holds a public copy only while the repository is public or until
+  going private reaches it.
+
 ## Order
 
 1. Encrypted private repositories; a code browser for the owner; public
@@ -102,8 +165,8 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   then are cleaned by running `commonty-git private` again. A clone
   someone already made cannot be taken back.
 - Large files: a file over 100 MB is refused at push, naming it (GitHub
-  refuses there too). Large-file storage comes later. A public pack is kept
-  in parts of 16 MB, one box request each.
+  refuses there too); larger files go in Git LFS (Large files). A
+  public pack is kept in parts of 16 MB, one box request each.
 - Offline browsing: a private repository is browsed from the device's own
   copy (the app keeps one per repository it opened), so it works offline; a
   push while offline is saved on the device and uploaded at the next sync,
@@ -170,6 +233,8 @@ HTTP (`https://git.commonty.org`), read-only, no sign-in, no cookies:
 ```
 GET /<owner>/<repo>.git/info/refs?service=git-upload-pack   clone and fetch (smart HTTP, v0-v2)
 POST /<owner>/<repo>.git/git-upload-pack
+POST /<owner>/<repo>.git/info/lfs/objects/batch          Git LFS batch API, download only
+GET /<owner>/<repo>.git/info/lfs/objects/<oid>           a Git LFS object's bytes
 GET /api/v1/repos/<owner>/<repo>                         Repo
 GET /api/v1/repos/<owner>/<repo>/branches                [RefInfo]
 GET /api/v1/repos/<owner>/<repo>/tags                    [RefInfo]
@@ -309,7 +374,8 @@ Built (`core/git/`):
 - `commonty-git` (`core/git/remote`): `git-remote-commonty`, the signed tip
   and repository records, a repository kept by storage (private) or written
   to every box (public), going public and back, the 100 MB limit; and
-  `commonty-git` (`name`, `owner`, `list`, `public`, `private`, `describe`).
+  `commonty-git` (`name`, `owner`, `list`, `public`, `private`, `describe`),
+  and `git-lfs-commonty`, git-lfs's transfer agent (Large files).
   A public push, going public and a public description need every box the
   device knows to answer and a repository record no older than the device
   has seen, so a device that missed the repository going private writes
@@ -322,7 +388,8 @@ Built (`core/git/`):
 - `commonty-git-box` (`os/services/git`): the box's service, on 127.0.0.1:
   every record checked against the owner's account and kept, the refs set to
   the signed tips, packs taken in by git, git http-backend for cloning,
-  the API and search, `last` and `paths`, and the site's page and files when
+  the API and search, `last` and `paths`, Git LFS's batch API for the
+  objects served pointers name, and the site's page and files when
   `commonty.git.site` names them. A username is served only for the owner the names log
   gives it; a record naming someone else's username takes nothing of theirs
   down. What no served tip reaches is pruned. On when fleet.json has
@@ -336,27 +403,32 @@ Built (`core/git/`):
 - Tests: the rules' property tests; stock git end to end on two devices
   (push, clone, refused push, force-push, pushes made apart, going public and
   back, a stale device writing nothing in the clear, a rollback refused, the
-  file limit); the boxes holding ciphertext only for a private repository; a
-  box serving signed tips only (one taken away, an unsigned one, another
-  owner's claim to the name, a force-push dropping a commit, going private);
-  the API and search; `git-vm`, a public clone over HTTP from another
-  machine; the app's end-to-end git test (made in the app, pushed to by
-  stock git, read back) and its walk through every Git screen on that
-  repository; `git-site`, the site's page for an anonymous visitor in
-  Chromium, and the Markdown reader against hostile input.
+  file limit); stock git-lfs end to end (`core/git/box/tests/lfs.rs`: a
+  101 MB object pushed privately and cloned on the other device, a pointer
+  without its object refused, going public, an anonymous HTTP clone with
+  plain git-lfs, a box's made-up parts refused by hash on the device and by
+  the box, going private again); the boxes holding ciphertext only for a
+  private repository; a box serving signed tips only (one taken away, an
+  unsigned one, another owner's claim to the name, a force-push dropping a
+  commit, going private); the API and search; `git-vm`, a public clone over
+  HTTP from another machine, a Git LFS file in it included; the app's
+  end-to-end git test (made in the app, pushed to by stock git, read back)
+  and its walk through every Git screen on that repository; `git-site`, the
+  site's page for an anonymous visitor in Chromium, and the Markdown reader
+  against hostile input.
 
 Not yet:
 
 - The tunnel and DNS for git.commonty.org (proposed below, not made).
 - The app mirrors with the git command (`commonty_git::app`), so Windows and
-  Android need git beside the app for now.
+  Android need git beside the app for now, and git-lfs for large files.
 - Boxes telling each other of a push: a box that missed one serves the older
   tip until the owner's device reaches it.
 - A packed history in a public repository's old packs stays on the boxes'
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
-- Large-file storage, mirroring to GitHub, sharing, issues and pull
-  requests, CI.
+- Mirroring to GitHub, sharing, issues and pull requests, CI.
+- Git LFS file locking (`git lfs lock`): not served.
 
 ## The way in (proposed, not made)
 

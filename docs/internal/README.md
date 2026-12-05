@@ -21,9 +21,10 @@ Code, tests and OS use the same areas.
     box's fetcher). [Mail](mail.md).
   - `git/`: four crates: `core` (pure: names, the fold of signed tips;
     modelled in `proofs/model/Git`), `remote` (`commonty-git`:
-    `git-remote-commonty`, `commonty-git`, the records, the app's side),
-    `view` (reading repositories with gitoxide, and search) and `box`
-    (`commonty-git-box`, a box's git service). [Git](../design/git.md).
+    `git-remote-commonty`, `commonty-git`, `git-lfs-commonty`, the records,
+    the app's side), `view` (reading repositories with gitoxide, and
+    search) and `box` (`commonty-git-box`, a box's git service).
+    [Git](../design/git.md).
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), three crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
