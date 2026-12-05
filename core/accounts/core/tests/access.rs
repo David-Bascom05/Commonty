@@ -25,6 +25,10 @@ fn epoch(a: &Access, at: Where) -> u64 {
     a.keys.iter().find(|k| k.at == at).map(|k| k.epoch).unwrap()
 }
 
+fn has_set(a: &Access, at: Where) -> bool {
+    a.keys.iter().any(|k| k.at == at)
+}
+
 #[test]
 fn roles_are_default_rungs() {
     let (o, ad, m, g) = (key(1), key(2), key(3), key(4));
@@ -99,17 +103,25 @@ fn ungrant_moves_only_the_lost_keys() {
     let album = Where::Thing(Service::Photos, ALBUM);
     run(&mut a, &o, grant(Who::Person(f), Rung::Write, album)).unwrap();
     // lowering keeps Read: no key moves
+    let e = epoch(&a, album);
     run(&mut a, &o, grant(Who::Person(f), Rung::Read, album)).unwrap();
-    assert_eq!(epoch(&a, album), 0);
+    assert_eq!(epoch(&a, album), e);
+    let photos = epoch(&a, Where::Service(Service::Photos));
     run(&mut a, &o, Op::Ungrant(Who::Person(f), album)).unwrap();
-    assert_eq!(epoch(&a, album), 1);
-    assert_eq!(epoch(&a, Where::Service(Service::Photos)), 0);
+    // its last grant gone, the album's set goes; the service's stays
+    assert!(!has_set(&a, album));
+    assert_eq!(epoch(&a, Where::Service(Service::Photos)), photos);
     assert!(keys_for(&a, &f).is_empty());
     assert!(!belongs(&a, &f));
+    // granted again, it comes back above every epoch used
+    let next = a.next_epoch;
+    run(&mut a, &o, grant(Who::Person(f), Rung::Read, album)).unwrap();
+    assert!(epoch(&a, album) >= next && epoch(&a, album) > e);
     // removing a member moves every set they held
+    let before = a.clone();
     run(&mut a, &o, Op::Remove(m)).unwrap();
     for k in &a.keys {
-        assert_eq!(k.epoch, if k.at == album { 2 } else { 1 });
+        assert!(k.epoch >= before.next_epoch);
     }
 }
 
@@ -139,9 +151,9 @@ fn removing_takes_every_grant_and_team() {
     run(&mut a, &ad, Op::Remove(p)).unwrap();
     assert!(!belongs(&a, &p));
     assert!(keys_for(&a, &p).is_empty());
-    assert_eq!(epoch(&a, Where::Service(Service::Files)), 1);
-    assert_eq!(epoch(&a, Where::Thing(Service::Git, REPO)), 1);
-    assert_eq!(epoch(&a, Where::Service(Service::Git)), 0);
+    assert!(epoch(&a, Where::Service(Service::Files)) >= SERVICES as u64);
+    assert!(!has_set(&a, Where::Thing(Service::Git, REPO)));
+    assert_eq!(epoch(&a, Where::Service(Service::Git)), 1);
     // the team stays, without them
     assert_eq!(a.teams.len(), 1);
 }
@@ -333,7 +345,7 @@ proptest! {
             }
             for p in &people {
                 for ks in keys_for(&a, p) {
-                    prop_assert!(holds(&a, p, &ks.at) && ks.live);
+                    prop_assert!(holds(&a, p, &ks.at));
                 }
                 // whoever reaches a thing through a grant gets keys for it
                 for g in &a.grants {
@@ -345,39 +357,68 @@ proptest! {
                         }
                     }
                 }
-                for (i, set) in a.keys.iter().enumerate() {
-                    let was = before.keys.get(i);
-                    if let Some(was) = was {
-                        if holds(&before, p, &set.at) && !holds(&a, p, &set.at) {
-                            prop_assert!(set.epoch > was.epoch, "{:?} lost {:?} with no new epoch", p, set.at);
-                        }
+                for set in &a.keys {
+                    if holds(&before, p, &set.at) && !holds(&a, p, &set.at) {
+                        prop_assert!(set.epoch >= before.next_epoch, "{:?} lost {:?} with no new epoch", p, set.at);
+                    }
+                    if let Some(was) = before.keys.iter().find(|k| k.at == set.at) {
                         prop_assert!(set.epoch >= was.epoch);
+                    } else {
+                        prop_assert!(set.epoch >= before.next_epoch);
                     }
                 }
             }
-            for ks in &a.keys {
-                prop_assert!(level(Rung::Read) >= 1 && !matches!(ks.at, Where::Everything));
-            }
+            // epochs are never shared or reused, and sets never outnumber grants
+            let mut es: Vec<u64> = a.keys.iter().map(|k| k.epoch).collect();
+            es.sort();
+            es.dedup();
+            prop_assert_eq!(es.len(), a.keys.len());
+            prop_assert!(a.keys.iter().all(|k| k.epoch < a.next_epoch && !matches!(k.at, Where::Everything)));
+            prop_assert!(a.keys.len() <= SERVICES + a.grants.len());
+            prop_assert!(level(Rung::Read) >= 1);
         }
     }
 }
 
 #[test]
-fn grant_churn_uses_up_nothing() {
+fn grant_churn_uses_up_nothing_and_taking_back_always_goes_through() {
     let (o, f) = (key(1), key(6));
     let mut a = new_access(o, Kind::Personal, 0);
     let album = Where::Thing(Service::Photos, ALBUM);
-    for i in 0..5000u64 {
-        run(&mut a, &o, grant(Who::Person(f), Rung::Read, album)).unwrap();
-        assert!(a.keys.iter().any(|k| k.at == album && k.live));
-        run(&mut a, &o, Op::Ungrant(Who::Person(f), album)).unwrap();
-        // the set is kept only as its epoch, which never goes back
-        assert!(a.keys.iter().all(|k| k.at != album || !k.live));
-        assert_eq!(epoch(&a, album), i + 1);
+    let mut last = 0;
+    for i in 0..100_000u64 {
+        // thirty seconds apart: the window resets each day
+        let now = i * 30;
+        act(&mut a, &o, &grant(Who::Person(f), Rung::Read, album), now, &[]).unwrap();
+        let e = epoch(&a, album);
+        assert!(e > last || i == 0);
+        last = e;
+        act(&mut a, &o, &Op::Ungrant(Who::Person(f), album), now, &[]).unwrap();
+        assert!(!has_set(&a, album));
+        assert_eq!(a.keys.len(), SERVICES);
     }
-    assert_eq!(a.keys.len(), SERVICES + 1);
+    assert!(a.grants.is_empty());
     assert_eq!(a.made.len(), 1);
-    assert_eq!(a.made[0].sets, 1);
+}
+
+#[test]
+fn a_day_of_new_sets_is_bounded_per_account() {
+    use commonty_accounts_core::access::MAX_MADE;
+    let o = key(1);
+    let mut a = new_access(o, Kind::Personal, 0);
+    let f = key(6);
+    for i in 0..MAX_MADE {
+        let mut t = [0u8; 32];
+        t[..8].copy_from_slice(&i.to_be_bytes());
+        act(&mut a, &o, &grant(Who::Person(f), Rung::Read, Where::Thing(Service::Files, t)), 0, &[]).unwrap();
+    }
+    let more = grant(Who::Person(f), Rung::Read, Where::Thing(Service::Files, [0xee; 32]));
+    assert_eq!(act(&mut a, &o, &more, 0, &[]), Err(Refused::Full));
+    // taking back is never counted
+    let g = a.grants[0];
+    act(&mut a, &o, &Op::Ungrant(g.who, g.at), 0, &[]).unwrap();
+    // a day later there is room again
+    act(&mut a, &o, &more, 24 * 60 * 60, &[]).unwrap();
 }
 
 #[test]
@@ -388,17 +429,16 @@ fn a_thing_set_only_when_needed() {
     let repo = Where::Thing(Service::Git, REPO);
     // a member already reaches the repository through the service's keys
     run(&mut a, &o, grant(Who::Person(m), Rung::Manage, repo)).unwrap();
-    let live = |a: &Access| a.keys.iter().filter(|k| k.live).count();
-    assert_eq!(live(&a), SERVICES);
+    assert_eq!(a.keys.len(), SERVICES);
     // someone with all of Git does not need it either
     run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Git))).unwrap();
     run(&mut a, &o, grant(Who::Person(c), Rung::Write, repo)).unwrap();
-    assert_eq!(live(&a), SERVICES);
-    assert_eq!(a.keys.len(), SERVICES + 1);
-    // taking Git away leaves the repository grant: its own set comes, and the
-    // Git set moves on
+    assert_eq!(a.keys.len(), SERVICES);
+    // taking Git away leaves the repository grant: its own set comes, at a
+    // fresh epoch, and the Git set moves on
+    let git = epoch(&a, Where::Service(Service::Git));
     run(&mut a, &o, Op::Ungrant(Who::Person(c), Where::Service(Service::Git))).unwrap();
-    assert_eq!(epoch(&a, Where::Service(Service::Git)), 1);
+    assert!(epoch(&a, Where::Service(Service::Git)) > git);
     let ks = keys_for(&a, &c);
     assert_eq!(ks.len(), 1);
     assert_eq!(ks[0].at, repo);
@@ -407,7 +447,7 @@ fn a_thing_set_only_when_needed() {
 
 // a record at its limits: a taking back still goes through, and in time
 fn full_record() -> (Access, Key) {
-    use commonty_accounts_core::access::{KeySet, Made, Team, MAX_GRANTS, MAX_KEYSETS, MAX_TEAM_PEOPLE, MAX_MADE};
+    use commonty_accounts_core::access::{KeySet, Team, MAX_GRANTS, MAX_TEAM_PEOPLE};
     let o = key(1);
     let mut a = new_access(o, Kind::Work, 0);
     let people: Vec<Key> = (0..MAX_TEAM_PEOPLE as u32)
@@ -419,19 +459,14 @@ fn full_record() -> (Access, Key) {
         .collect();
     a.teams.push(Team { id: 0, name: b"all".to_vec(), people: people.clone() });
     a.next_team = 1;
-    let thing = |i: usize| {
+    for i in 0..MAX_GRANTS {
         let mut t = [9u8; 32];
         t[..8].copy_from_slice(&(i as u64).to_be_bytes());
-        t
-    };
-    for i in 0..MAX_GRANTS {
-        let at = Where::Thing(Service::Files, thing(i));
+        let at = Where::Thing(Service::Files, t);
         a.grants.push(Grant { who: Who::Team(0), rung: Rung::Write, at });
+        a.keys.push(KeySet { at, epoch: a.next_epoch });
+        a.next_epoch += 1;
     }
-    for i in 0..(MAX_KEYSETS - SERVICES) {
-        a.keys.push(KeySet { at: Where::Thing(Service::Files, thing(i)), epoch: 0, live: true });
-    }
-    a.made.push(Made { by: o, sets: MAX_MADE });
     (a, people[0])
 }
 
@@ -442,17 +477,19 @@ fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let t = std::time::Instant::now();
     let mut x = a.clone();
     run(&mut x, &o, Op::Part(0, p)).unwrap();
+    assert!(keys_for(&x, &p).is_empty());
     let mut y = a.clone();
     run(&mut y, &o, Op::DropTeam(0)).unwrap();
     assert!(keys_for(&y, &p).is_empty());
-    assert!(y.keys.iter().skip(SERVICES).all(|k| k.epoch == 1 && !k.live));
+    assert_eq!(y.keys.len(), SERVICES);
     let mut z = a.clone();
     let g = z.grants[0];
     run(&mut z, &o, Op::Ungrant(g.who, g.at)).unwrap();
-    // the Worker allows 30 s of CPU a request; the worst change takes far less
+    assert_eq!(z.keys.len(), a.keys.len() - 1);
+    // the Worker allows 30 s of CPU a request; the worst changes take far less
     let took = t.elapsed();
     assert!(took.as_secs() < 10, "the worst changes took {took:?}");
-    // making a new thing's set is what runs out, never taking one back
+    // making is what runs out, never taking back
     let mut w = a;
     assert_eq!(
         run(&mut w, &o, grant(Who::Person(key(3)), Rung::Read, Where::Thing(Service::Git, REPO))),

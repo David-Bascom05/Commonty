@@ -133,20 +133,20 @@ pub struct Team {
     pub people: Vec<Key>,
 }
 
-// a key set: a service's, or a thing's own. A thing's set lives while a grant
-// on that thing reaches someone its service's keys do not; otherwise it is kept
-// only as its last epoch (not live), so an epoch is never handed out twice
+// a key set: a service's, or a thing's own while a grant on the thing reaches
+// someone its service's keys do not. Its epoch comes from the record's one
+// counter, which only goes up, so a set made again never reuses an epoch.
 #[derive(Clone, Copy, Debug)]
 pub struct KeySet {
     pub at: Where,
     pub epoch: u64,
-    pub live: bool,
 }
 
-// how many thing key sets an account has had made: each pays for its own
+// the thing key sets an account's grants made in the current window
 #[derive(Clone, Copy, Debug)]
 pub struct Made {
     pub by: Key,
+    pub since: u64,
     pub sets: u64,
 }
 
@@ -166,24 +166,27 @@ pub struct Access {
     pub teams: Vec<Team>,
     pub grants: Vec<Grant>,
     pub keys: Vec<KeySet>,
+    // the next epoch handed to any key set
+    pub next_epoch: u64,
     pub made: Vec<Made>,
     pub next_team: u64,
     pub closed: bool,
 }
 
 // Bounds on the record's size only, far above honest use: no cap is put on
-// anyone's things. A thing's key set is made only when a grant needs it and
-// comes back as itself, so churning grants uses none up.
+// anyone's things. Thing key sets need no bound of their own: one lives only
+// while a grant on its thing needs it, so there are never more than grants.
 // The largest change (a full team's grants dropped) does at most about
-// MAX_TEAM_PEOPLE * (MAX_GRANTS + MAX_KEYSETS) * log MAX_GRANTS steps; the
-// benchmark in tests/access.rs holds it well inside the Worker's time.
+// MAX_TEAM_PEOPLE * MAX_GRANTS * log MAX_GRANTS steps; the benchmark in
+// tests/access.rs holds it well inside the Worker's time.
 pub const MAX_GRANTS: usize = 16384;
 pub const MAX_TEAMS: usize = 1024;
 pub const MAX_TEAM_PEOPLE: usize = 256;
 pub const MAX_ROLES: usize = 16384;
-pub const MAX_KEYSETS: usize = 16384;
-// thing key sets one account may have made in one record
+// thing key sets one account's grants may make in a day; taking back is never
+// counted
 pub const MAX_MADE: u64 = 4096;
+pub const MADE_WINDOW: u64 = 24 * 60 * 60;
 pub const TEAM_NAME: usize = 64;
 
 #[derive(Clone, Debug)]
@@ -238,8 +241,7 @@ pub fn new_access(founder: Key, kind: Kind, now: u64) -> Access {
     while i < SERVICES {
         keys.push(KeySet {
             at: Where::Service(service_at(i)),
-            epoch: 0,
-            live: true,
+            epoch: i as u64,
         });
         i += 1;
     }
@@ -249,6 +251,7 @@ pub fn new_access(founder: Key, kind: Kind, now: u64) -> Access {
         teams: Vec::new(),
         grants: Vec::new(),
         keys,
+        next_epoch: SERVICES as u64,
         made: Vec::new(),
         next_team: 0,
         closed: false,
@@ -386,7 +389,7 @@ pub fn keys_for(a: &Access, k: &Key) -> Vec<KeySet> {
     let r = reach_of(a, k);
     let mut i = 0;
     while i < a.keys.len() {
-        if a.keys[i].live && reach_level(&r, &a.keys[i].at) >= level(Rung::Read) {
+        if reach_level(&r, &a.keys[i].at) >= level(Rung::Read) {
             out.push(a.keys[i]);
         }
         i += 1;
@@ -405,30 +408,16 @@ fn keyset_index(keys: &[KeySet], at: &Where) -> Option<usize> {
     None
 }
 
-fn live_index(keys: &[KeySet], at: &Where) -> Option<usize> {
-    match keyset_index(keys, at) {
-        Some(i) => {
-            if keys[i].live {
-                Some(i)
-            } else {
-                None
-            }
-        }
-        None => None,
-    }
-}
-
 // the key set a thing's data is sealed under: its own if it has one, else its
 // service's
 pub fn keyset_of(a: &Access, s: Service, t: &Thing) -> KeySet {
-    match live_index(&a.keys, &Where::Thing(s, *t)) {
+    match keyset_index(&a.keys, &Where::Thing(s, *t)) {
         Some(i) => a.keys[i],
         None => match keyset_index(&a.keys, &Where::Service(s)) {
             Some(i) => a.keys[i],
             None => KeySet {
                 at: Where::Service(s),
                 epoch: 0,
-                live: true,
             },
         },
     }
@@ -833,112 +822,110 @@ fn role_op(a: &mut Access, actor: &Key, op: &org::Op, now: u64) -> Result<(), Re
     }
 }
 
-fn made_by(made: &[Made], k: &Key) -> u64 {
+// one more set made by `k`'s grant at `now`, within its window
+fn count_made(made: &mut Vec<Made>, k: &Key, now: u64) -> Result<(), Refused> {
     let mut i = 0;
     while i < made.len() {
         if same_key(&made[i].by, k) {
-            return made[i].sets;
-        }
-        i += 1;
-    }
-    0
-}
-
-fn count_made(made: &mut Vec<Made>, k: &Key) -> Result<(), Refused> {
-    let mut i = 0;
-    while i < made.len() {
-        if same_key(&made[i].by, k) {
-            let n = match made[i].sets.checked_add(1) {
-                Some(n) => n,
-                None => return Err(Refused::Exhausted),
+            let fresh = match made[i].since.checked_add(MADE_WINDOW) {
+                Some(end) => now >= end,
+                None => false,
             };
-            made[i].sets = n;
+            if fresh {
+                made[i].since = now;
+                made[i].sets = 0;
+            }
+            if made[i].sets >= MAX_MADE {
+                return Err(Refused::Full);
+            }
+            made[i].sets += 1;
             return Ok(());
         }
         i += 1;
     }
-    made.push(Made { by: *k, sets: 1 });
+    made.push(Made {
+        by: *k,
+        since: now,
+        sets: 1,
+    });
     Ok(())
 }
 
-// A thing's key set gets its place when a grant lands on the thing, paid for
-// by `actor` and never given back (a place not live keeps its epoch); taking a
-// grant back only marks places live or not, so it never runs out of room.
-fn make_keyset(a: &mut Access, actor: &Key, at: &Where) -> Result<(), Refused> {
-    match at {
-        Where::Thing(_, _) => match keyset_index(&a.keys, at) {
-            Some(_) => Ok(()),
-            None => {
-                if a.keys.len() >= MAX_KEYSETS || made_by(&a.made, actor) >= MAX_MADE {
-                    return Err(Refused::Full);
-                }
-                count_made(&mut a.made, actor)?;
-                a.keys.push(KeySet {
-                    at: *at,
-                    epoch: 0,
-                    live: false,
-                });
-                Ok(())
-            }
-        },
-        _ => Ok(()),
-    }
+fn fresh_epoch(a: &mut Access) -> Result<u64, Refused> {
+    let e = a.next_epoch;
+    a.next_epoch = match e.checked_add(1) {
+        Some(n) => n,
+        None => return Err(Refused::Exhausted),
+    };
+    Ok(e)
 }
 
-// every thing grant reaching `p` that its service's keys do not cover makes
-// its thing's set live
-fn sets_for_person(a: &mut Access, p: &Key) {
+// the thing grants reaching `p` that its service's keys do not cover
+fn needed_by(a: &Access, p: &Key) -> Vec<Where> {
     let mine = teams_of(&a.teams, p);
     let r = reach_of(a, p);
-    let mut wake = Vec::new();
+    let mut out = Vec::new();
     let mut i = 0;
     while i < a.grants.len() {
         let g = a.grants[i];
         match g.at {
             Where::Thing(s, _) => {
                 if reaches_with(&g.who, p, &mine) && reach_level(&r, &Where::Service(s)) == 0 {
-                    wake.push(g.at);
+                    out.push(g.at);
                 }
             }
             _ => {}
         }
         i += 1;
     }
-    wake_all(a, &wake);
+    out
 }
 
-// the places' thing sets live, the key sets looked over once
-fn wake_all(a: &mut Access, places: &[Where]) {
-    let want = thing_list(places);
-    if want.len() == 0 {
-        return;
-    }
-    let mut k = 0;
-    while k < a.keys.len() {
-        let at = a.keys[k].at;
-        match at {
-            Where::Thing(s, t) => {
-                let x = ThingReach {
-                    svc: svc_index(s),
-                    id: t,
-                    level: 0,
-                };
-                if thing_level(&want, &x) > 0 {
-                    a.keys[k].live = true;
-                }
-            }
-            _ => {}
-        }
-        k += 1;
-    }
-}
-
-fn sets_for_people(a: &mut Access, people: &[Key]) {
+fn needed_by_all(a: &Access, people: &[Key]) -> Vec<Where> {
+    let mut out = Vec::new();
     let mut i = 0;
     while i < people.len() {
-        sets_for_person(a, &people[i]);
+        let mut more = needed_by(a, &people[i]);
+        out.append(&mut more);
         i += 1;
     }
+    out
+}
+
+// Every needed place without a set gets one, at a fresh epoch. `charge` names
+// the account whose grant made them (counted in its window); taking back
+// charges nobody and never fails for room: sets never outnumber grants.
+fn make_sets(a: &mut Access, places: &[Where], charge: Option<Key>, now: u64) -> Result<(), Refused> {
+    let want = thing_list(places);
+    let have = thing_list(&keyset_places(&a.keys));
+    let mut i = 0;
+    while i < want.len() {
+        let t = want[i];
+        if thing_level(&have, &t) == 0 {
+            match charge {
+                Some(k) => count_made(&mut a.made, &k, now)?,
+                None => {}
+            }
+            let e = fresh_epoch(a)?;
+            a.keys.push(KeySet {
+                at: Where::Thing(service_at(t.svc as usize), t.id),
+                epoch: e,
+            });
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn keyset_places(keys: &[KeySet]) -> Vec<Where> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < keys.len() {
+        let k = keys[i];
+        out.push(k.at);
+        i += 1;
+    }
+    out
 }
 
 // things as a sorted list, to look up at once
@@ -971,30 +958,37 @@ fn grant_places(grants: &[Grant]) -> Vec<Where> {
     out
 }
 
-// a thing whose last grant went keeps only its set's epoch
+// a thing whose last grant went loses its set; the counter keeps its epoch
+// from ever coming back
 fn free_unused(a: &mut Access, places: &[Where]) {
     let gone = thing_list(places);
     if gone.len() == 0 {
         return;
     }
     let still = thing_list(&grant_places(&a.grants));
+    let mut kept = Vec::new();
     let mut k = 0;
     while k < a.keys.len() {
-        let at = a.keys[k].at;
-        match at {
-            Where::Thing(s, t) => {
-                let want = ThingReach {
-                    svc: svc_index(s),
-                    id: t,
-                    level: 0,
-                };
-                if thing_level(&gone, &want) > 0 && thing_level(&still, &want) == 0 {
-                    a.keys[k].live = false;
-                }
-            }
-            _ => {}
+        let set = a.keys[k];
+        if !set_unused(&set, &gone, &still) {
+            kept.push(set);
         }
         k += 1;
+    }
+    a.keys = kept;
+}
+
+fn set_unused(set: &KeySet, gone: &[ThingReach], still: &[ThingReach]) -> bool {
+    match set.at {
+        Where::Thing(s, t) => {
+            let want = ThingReach {
+                svc: svc_index(s),
+                id: t,
+                level: 0,
+            };
+            thing_level(gone, &want) > 0 && thing_level(still, &want) == 0
+        }
+        _ => false,
     }
 }
 
@@ -1066,7 +1060,6 @@ fn change(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resul
                     if a.grants.len() >= MAX_GRANTS {
                         return Err(Refused::Full);
                     }
-                    make_keyset(a, actor, &g.at)?;
                     a.grants.push(*g);
                     Ok(())
                 }
@@ -1265,10 +1258,7 @@ fn move_epochs(before: &Access, after: &mut Access, people: &[Key]) -> Result<()
     let mut k = 0;
     while k < after.keys.len() {
         if k < lost.len() && lost[k] {
-            let e = match after.keys[k].epoch.checked_add(1) {
-                Some(e) => e,
-                None => return Err(Refused::Exhausted),
-            };
+            let e = fresh_epoch(after)?;
             after.keys[k].epoch = e;
         }
         k += 1;
@@ -1299,12 +1289,14 @@ pub fn act(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resu
     let places = emptied(&before, actor, op);
     let mut next = a.clone();
     change(&mut next, actor, op, now, seen)?;
-    // a set not live keeps moving too: whoever stops reaching it never gets
-    // its epoch back when it comes back
     move_epochs(&before, &mut next, &people)?;
     free_unused(&mut next, &places);
-    sets_for_people(&mut next, &people);
-    sets_for_people(&mut next, &more);
+    // sets someone now needs: free for those who lost reach, counted against
+    // the actor for what its change gave
+    let lost_need = needed_by_all(&next, &people);
+    make_sets(&mut next, &lost_need, None, now)?;
+    let gave = needed_by_all(&next, &more);
+    make_sets(&mut next, &gave, Some(*actor), now)?;
     *a = next;
     Ok(())
 }

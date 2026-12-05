@@ -36,9 +36,9 @@ fn an_organisation_from_founding_to_a_contractor() {
     });
     let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
     u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
-    let d = u.sign_up(&david, "david", &david, &david_dev, None).unwrap();
+    let d = u.sign_up(&david, "david", &key(5), &david_dev, None).unwrap();
     u.invite(&d, &david_dev, &Speaker::public(&ravi), None, None).unwrap();
-    let r = u.sign_up(&ravi, "ravi", &ravi, &ravi_dev, None).unwrap();
+    let r = u.sign_up(&ravi, "ravi", &key(6), &ravi_dev, None).unwrap();
 
     let acme = u.found(&d, &david_dev, "acme").unwrap();
     // ravi can not start acme's record; david can
@@ -60,5 +60,5 @@ fn an_organisation_from_founding_to_a_contractor() {
     u.access_change(&rec, next, &d, &david_dev, &json!({"do": "ungrant", "who": {"person": hex::encode(r)}, "at": {"service": "git"}})).unwrap();
     let (a, _) = u.access_state(&rec).unwrap();
     assert!(keys_for(&a, &r).is_empty());
-    assert_eq!(a.keys.iter().find(|k| k.at == Where::Service(Service::Git)).unwrap().epoch, 1);
+    assert!(a.keys.iter().find(|k| k.at == Where::Service(Service::Git)).unwrap().epoch > 2);
 }
