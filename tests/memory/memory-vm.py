@@ -36,7 +36,8 @@ SSH = (
     f"-i /etc/admin-key admin@{addr}"
 )
 laptop.wait_until_succeeds(f"{SSH} true", timeout=60)
-core_pids = {u: show(u, "MainPID") for u in CORE}
+# journald is restarted once at every boot, as the early boot hands over
+core_pids = {u: (show(u, "MainPID"), show(u, "NRestarts")) for u in CORE}
 report()
 assert "needs a look" not in mail(), mail()
 
@@ -71,9 +72,8 @@ with subtest("restarted with backoff, then left down; the core ran on throughout
         "5",
         "10s",
     ]
-    for u, pid in core_pids.items():
-        assert show(u, "MainPID") == pid, u
-        assert show(u, "NRestarts") == "0", u
+    for u, was in core_pids.items():
+        assert (show(u, "MainPID"), show(u, "NRestarts")) == was, u
     box.succeed("systemctl is-active commonty-update.timer commonty-report.timer commonty-enrol.timer")
     box.fail("journalctl -o cat | grep -E 'Marked /(system|user).slice|Out of memory: Killed process .*(sshd|journald|commonty-agent)'")
     laptop.succeed(f"{SSH} true")
