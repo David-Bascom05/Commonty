@@ -29,6 +29,8 @@
   xvfb-run,
   xdotool,
   dbus,
+  # Git reads the member's repositories by asking git (tauri/src/gitread.rs)
+  git,
 }:
 let
   rust = import ../core/rust.nix { inherit pkgs lib; };
@@ -93,8 +95,11 @@ let
     + ''
       export NODE=${nodejs}/bin/node COMMONTY_MAIL_WORKER=${../workers/mail}
     '';
-    # ssh-keygen makes the test's admin key
-    nativeCheckInputs = [ openssh ];
+    # ssh-keygen makes the test's admin key; git, the end-to-end git test's
+    nativeCheckInputs = [
+      openssh
+      git
+    ];
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
@@ -109,8 +114,10 @@ let
       librsvg
     ];
     # the tray icon's library is opened at run time
+    # and git after the system's own, for Git
     preFixup = ''
       gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";
   };

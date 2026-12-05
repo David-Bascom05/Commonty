@@ -246,6 +246,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 crate::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
+        "git" => git(args["action"].clone()),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -388,6 +389,132 @@ fn admin(action: Value) -> Result<Value, String> {
     }
 }
 
+
+// Git: the member's own repositories are real ones, made by the app in the
+// walk's own folder and pushed to by stock git (a step asks); other
+// members' public repositories are made up here, as the site would answer
+
+fn walk_repos() -> crate::git::Repos {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    crate::git::Repos { root: home.join("git"), owner: "david".into(), site: "https://git.commonty.org".into() }
+}
+
+fn git(action: Value) -> Result<Value, String> {
+    let op: commonty_app_core::git::Git = serde_json::from_value(action).map_err(|e| e.to_string())?;
+    match op {
+        commonty_app_core::git::Git::Public { path, query } => {
+            if !commonty_app_core::git::public_ok(&path, &query) {
+                return Err("not something the site answers".into());
+            }
+            site(&path, &query)
+        }
+        op => walk_repos().handle(&op),
+    }
+}
+
+fn stock_git(dir: &std::path::Path, args: &[&str]) {
+    let o = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env("GIT_AUTHOR_NAME", "david")
+        .env("GIT_AUTHOR_EMAIL", "david@commonty.org")
+        .env("GIT_COMMITTER_NAME", "david")
+        .env("GIT_COMMITTER_EMAIL", "david@commonty.org")
+        .output();
+    match o {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => panic!("git {args:?}: {}", String::from_utf8_lossy(&o.stderr)),
+        Err(e) => panic!("git {args:?}: {e}"),
+    }
+}
+
+/// What a person pushes, in the walk and the end-to-end test: a README,
+/// code and a folder, then a second commit that changes the code
+pub fn push_example(work: &std::path::Path, to: &std::path::Path) {
+    let _ = std::fs::create_dir_all(work.join("src"));
+    let _ = std::fs::create_dir_all(work.join("docs"));
+    stock_git(work, &["init", "--quiet", "--initial-branch=main"]);
+    let _ = std::fs::write(
+        work.join("README.md"),
+        "# Garden planner\n\nWhere and when to plant.\n\n- [the notes](docs/notes.md)\n- **bold** and `code`\n\n<script>document.title='pwned'</script>\n",
+    );
+    let _ = std::fs::write(work.join("src/main.rs"), "// the planner\nfn main() {\n    println!(\"plant\");\n}\n");
+    let _ = std::fs::write(work.join("docs/notes.md"), "Tomatoes after the last frost.\n");
+    stock_git(work, &["add", "-A"]);
+    stock_git(work, &["commit", "--quiet", "-m", "First planting"]);
+    let _ = std::fs::write(work.join("src/main.rs"), "// the planner\nfn main() {\n    println!(\"plant beans\");\n    println!(\"water\");\n}\n");
+    stock_git(work, &["commit", "--quiet", "-am", "Beans, and watering\n\nThe second season."]);
+    stock_git(work, &["push", "--quiet", &to.to_string_lossy(), "main"]);
+}
+
+fn member_repo(owner: &str, name: &str, about: &str, lang: &str, ago: u64) -> Value {
+    json!({ "owner": owner, "name": name, "description": about, "topics": [], "defaultBranch": "main", "public": true,
+        "updated": now() - ago, "branches": 1, "tags": 0, "cloneUrl": format!("https://git.commonty.org/{owner}/{name}.git"),
+        "conflicts": [], "language": lang, "commits": 3 })
+}
+
+fn members() -> Vec<Value> {
+    vec![
+        member_repo("ann", "recipes", "Family recipes, one Markdown file each.", "Markdown", 86400),
+        member_repo("sam", "home-assistant", "Automations for the house.", "YAML", 3 * 86400),
+        member_repo("ann", "garden-planner", "Where and when to plant.", "Rust", 7 * 86400),
+    ]
+}
+
+fn person(name: &str, ago: u64) -> Value {
+    json!({ "name": name, "email": format!("{name}@commonty.org"), "time": now() - ago })
+}
+
+// other members' public repositories, as the site answers for them
+fn site(path: &str, q: &std::collections::BTreeMap<String, String>) -> Result<Value, String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let hits = |list: Vec<Value>| {
+        let mut owners = serde_json::Map::new();
+        let mut langs = serde_json::Map::new();
+        for r in &list {
+            let o = r["owner"].as_str().unwrap_or_default().to_string();
+            owners.insert(o.clone(), json!(owners.get(&o).and_then(Value::as_u64).unwrap_or(0) + 1));
+            let l = r["language"].as_str().unwrap_or_default().to_string();
+            langs.insert(l.clone(), json!(langs.get(&l).and_then(Value::as_u64).unwrap_or(0) + 1));
+        }
+        json!({ "total": list.len(), "page": 1, "hits": list, "facets": { "owners": owners, "languages": langs } })
+    };
+    let commit = json!({ "id": "a1b2c3d4".repeat(5), "summary": "Pea soup, the winter one", "author": person("ann", 86400), "committer": person("ann", 86400), "parents": [] });
+    match parts.as_slice() {
+        ["search", "repos"] => {
+            let words: Vec<String> = q.get("q").map(|s| s.to_lowercase()).unwrap_or_default().split_whitespace().map(String::from).collect();
+            let found = members()
+                .into_iter()
+                .filter(|r| words.iter().all(|w| format!("{} {}", r["name"], r["description"]).to_lowercase().contains(w.as_str())))
+                .collect();
+            Ok(hits(found))
+        }
+        ["search", "code"] => Ok(json!({ "total": 0, "page": 1, "hits": [], "facets": { "owners": {}, "languages": {} } })),
+        ["users", o, "repos"] => Ok(json!(members().into_iter().filter(|r| r["owner"] == *o).collect::<Vec<_>>())),
+        ["repos", o, r, rest @ ..] => {
+            let repo = members().into_iter().find(|x| x["owner"] == *o && x["name"] == *r).ok_or("Not found")?;
+            let readme = json!({ "ref": "main", "commit": commit["id"], "path": "README.md", "id": "e".repeat(40), "size": 40,
+                "binary": false, "truncated": false, "text": format!("# {r}\n\n{}\n", repo["description"].as_str().unwrap_or_default()), "language": "Markdown" });
+            match rest {
+                [] => Ok(repo),
+                ["branches"] => Ok(json!([{ "name": "main", "commit": commit, "conflictOf": null }])),
+                ["tree"] => Ok(json!({ "ref": "main", "commit": commit["id"], "path": "", "entries": [
+                    { "name": "README.md", "path": "README.md", "kind": "file", "mode": "100644", "id": "e".repeat(40), "size": 40 }] })),
+                ["readme"] | ["blob"] => Ok(readme),
+                ["last"] => Ok(json!({ "README.md": commit })),
+                ["paths"] => Ok(json!(["README.md"])),
+                ["commits"] => Ok(json!({ "commits": [commit], "next": null })),
+                ["commit", _] => Ok(json!({ "commit": { "message": "Pea soup, the winter one", "id": commit["id"], "summary": commit["summary"],
+                    "author": commit["author"], "committer": commit["committer"], "parents": [] }, "files": [], "truncated": false })),
+                _ => Err("Not found".into()),
+            }
+        }
+        _ => Err("Not found".into()),
+    }
+}
+
 static BOXES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
@@ -415,6 +542,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
+        if let Some(repo) = value["gitPush"].as_str() {
+            let to = walk_repos().root.join("david").join(format!("{repo}.git"));
+            let work = walk_repos().root.join(format!("work-{repo}"));
+            push_example(&work, &to);
+        }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;
             // as the app tells it when a service stops answering
@@ -472,6 +604,35 @@ fn desktop() -> Vec<Step> {
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
+        s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
+        s("GitNewBadName", "__w.type('#repo-name', 'Garden'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.new-form .said').textContent === 'Lowercase letters only'"),
+        s("GitCreated", "__w.type('#repo-name', 'garden'); __w.type('#repo-about', 'Where and when to plant.'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.empty-repo .push')?.textContent.includes('commonty://david/garden') && document.querySelector('c-repohead c-badge').textContent === 'Private'"),
+        s("GitPushed", "__w.world({ gitPush: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md' && document.querySelector('.readme .md h1')?.textContent === 'Garden planner' && !document.querySelector('.readme script') && document.title !== 'pwned' && document.querySelector('.last-bar .msg').textContent === 'Beans, and watering'"),
+        s("GitLastCommits", "", "=[...document.querySelectorAll('.frow a.msg')].map((m) => m.textContent).join() === 'First planting,Beans, and watering,First planting'"),
+        s("GitClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=!document.querySelector('.clone-pop').hidden && document.querySelector('.clone-pop').textContent.includes('commonty://david/garden') && !document.querySelector('.clone-pop').textContent.includes('https://')"),
+        s("GitBranchPicker", "__w.click('.tools .pop-wrap > .gbtn')", "=!document.querySelector('.branches-pop').hidden && document.querySelector('.branches-pop .item[aria-checked=true]')?.textContent === 'main'"),
+        s("GitFolder", "__w.click('.frow .fname', 'src')", "=document.querySelector('.crumbs .here')?.textContent === 'src' && [...document.querySelectorAll('.frow .fname')].some((f) => f.textContent === 'main.rs')"),
+        s("GitFile", "__w.click('.frow .fname', 'main.rs')", "=document.querySelectorAll('c-code .line').length === 5 && document.querySelector('c-code .lines').textContent.includes('println!(\"water\");') && document.querySelector('c-tree .tr.on')?.textContent === 'main.rs'"),
+        s("GitGoToFile", "__w.type('c-tree .find input', 'notes')", "=[...document.querySelectorAll('c-tree .tr')].some((t) => t.textContent === 'docs/notes.md')"),
+        s("GitCommits", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelectorAll('.crow').length === 2 && document.querySelector('.crow .msg').textContent === 'Beans, and watering'"),
+        s("GitCommit", "__w.click('.crow .msg', 'Beans, and watering')", "=[...document.querySelectorAll('c-diff .row.add .t')].some((t) => t.textContent === '    println!(\"water\");') && [...document.querySelectorAll('c-diff .row.del .t')].some((t) => t.textContent === '    println!(\"plant\");') && document.querySelector('.commit-card .body')?.textContent === 'The second season.'"),
+        s("GitBranches", "__w.click('c-repohead .tabs a', 'Branches')", "=document.querySelectorAll('.brow').length === 1 && document.querySelector('.brow c-badge')?.textContent === 'Default'"),
+        s("GitNewBranch", "__w.click('.tools .gbtn', 'New branch'); __w.type('.new-branch input', 'winter'); __w.click('.new-branch button[type=submit]')", "=document.querySelectorAll('.brow').length === 2"),
+        s("GitDeleteBranch", "__w.click('.brow .del')", ".brow .ask"),
+        s("GitBranchDeleted", "__w.click('.brow .gbtn.danger', 'Delete')", "=document.querySelectorAll('.brow').length === 1"),
+        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden'"),
+        s("GitMadePublic", "__w.click('.set .gbtn', 'Make public')", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.set .gbtn')].some((b) => b.textContent === 'Make private')"),
+        s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
+        s("GitSearchCode", "__w.click('.git-search .kind', 'Code')", "=[...document.querySelectorAll('.hit-lines mark')].some((m) => m.textContent.toLowerCase() === 'plant') && [...document.querySelectorAll('.hit-head .path')].some((p) => p.textContent === 'src/main.rs')"),
+        s("GitMemberRepo", "__w.click('.git-search .kind', 'Repositories'); setTimeout(() => __w.click('.repo-row .rname', 'ann/garden-planner'), 600)", "=document.querySelector('.readme .md h1')?.textContent === 'garden-planner' && ![...document.querySelectorAll('c-repohead .tabs a')].some((t) => t.textContent === 'Settings')"),
+        s("GitMemberClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=document.querySelector('.clone-pop').textContent.includes('https://git.commonty.org/ann/garden-planner.git') && !document.querySelector('.clone-pop').textContent.includes('commonty://')"),
+        s("GitProfile", "__w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann' && document.querySelectorAll('.git-profile .repo-row').length === 2"),
+        s("GitYours", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
+        s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings')", ".danger-zone"),
+        s("GitDelete", "__w.click('.danger-zone .gbtn', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm .gbtn')].find((b) => b.textContent === 'Delete forever').disabled"),
+        s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm .gbtn', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "c-tabs"),
@@ -514,6 +675,9 @@ fn phone() -> Vec<Step> {
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
         s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".ftable .frow"),
+        s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
+        s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
+        s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
         s("PhoneSettings", "__w.menu('Settings')", "c-tabs"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),

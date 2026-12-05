@@ -476,7 +476,8 @@ function cloneBox(p, host, repo) {
   const button = el("button", { type: "button", className: "gbtn primary", ariaHasPopup: "dialog" }, icon("code", 16), el("span", { text: "Clone" }), icon("down", 14));
   const https = repo.cloneUrl || `https://git.commonty.org/${p.owner}/${p.repo}.git`;
   const ways = [];
-  if (!host.web) ways.push(["Commonty app", `commonty://${p.owner}/${p.repo}`]);
+  // commonty:// is the owner's own address, read and write (git.md, Decided)
+  if (!host.web && p.owner === host.me()) ways.push(["Commonty app", `commonty://${p.owner}/${p.repo}`]);
   if (repo.public) ways.push(["HTTPS", https]);
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
