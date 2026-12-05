@@ -856,6 +856,20 @@ function settings(p, host, root) {
 
 // ---- where the data comes from
 
+// a repository's card, kept a few seconds so moving between its tabs is
+// instant; an empty repository's never (a push may come any moment), and
+// anything that changes a repository forgets them all
+const cards = new Map();
+function cached(key, get) {
+  const hit = cards.get(key);
+  if (hit && Date.now() - hit.at < 20000) return hit.value;
+  const value = get();
+  cards.set(key, { at: Date.now(), value });
+  value.then((r) => { if (!r?.branches) cards.delete(key); }, () => cards.delete(key));
+  return value;
+}
+const changes = (p) => p.finally(() => cards.clear());
+
 // The site: its own API, same origin
 export function webData() {
   const get = async (path, query = {}) => {
@@ -872,7 +886,7 @@ export function webData() {
 function publicData(get) {
   const R = (o, r) => `repos/${enc(o)}/${enc(r)}`;
   return {
-    repo: (o, r) => get(R(o, r)),
+    repo: (o, r) => cached(`${o}/${r}`, () => get(R(o, r))),
     branches: (o, r) => get(`${R(o, r)}/branches`),
     tree: (o, r, ref, path) => get(`${R(o, r)}/tree`, { ref, path }),
     blob: (o, r, ref, path) => get(`${R(o, r)}/blob`, { ref, path }),
@@ -923,7 +937,7 @@ export function appData(call, me) {
   const empty = { total: 0, page: 1, hits: [] };
   return {
     mine: () => call({ do: "repos" }),
-    repo: (o, r) => pick(o, () => call({ do: "repo", repo: r }), () => pub.repo(o, r)),
+    repo: (o, r) => pick(o, () => cached(`${o}/${r}`, () => call({ do: "repo", repo: r })), () => pub.repo(o, r)),
     branches: (o, r) => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r)),
     tree: (o, r, ref, path) => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path)),
     blob: (o, r, ref, path) => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path)),
@@ -937,11 +951,11 @@ export function appData(call, me) {
     recent: () => pub.recent().catch(() => empty),
     searchRepos: (q, page) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
     searchCode: (q, page) => Promise.all([call({ do: "searchCode", q, page: page ?? 1 }), pub.searchCode(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
-    create: (name, description, isPublic) => call({ do: "create", repo: name, description, public: isPublic }),
-    rename: (r, toName) => call({ do: "rename", repo: r, to: toName }),
-    remove: (r) => call({ do: "delete", repo: r }),
-    setPublic: (r, isPublic) => call({ do: "visibility", repo: r, public: isPublic }),
-    newBranch: (r, name, from) => call({ do: "newBranch", repo: r, name, from }),
-    deleteBranch: (r, name) => call({ do: "deleteBranch", repo: r, name }),
+    create: (name, description, isPublic) => changes(call({ do: "create", repo: name, description, public: isPublic })),
+    rename: (r, toName) => changes(call({ do: "rename", repo: r, to: toName })),
+    remove: (r) => changes(call({ do: "delete", repo: r })),
+    setPublic: (r, isPublic) => changes(call({ do: "visibility", repo: r, public: isPublic })),
+    newBranch: (r, name, from) => changes(call({ do: "newBranch", repo: r, name, from })),
+    deleteBranch: (r, name) => changes(call({ do: "deleteBranch", repo: r, name })),
   };
 }
