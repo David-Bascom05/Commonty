@@ -297,4 +297,23 @@ fn stock_git_end_to_end() {
     // someone else's address is not this device's to push to
     let other = w.fails("laptop", &w.p("a"), "git", &["ls-remote", "commonty://bob/demo"]);
     assert!(other.contains("git.commonty.org/bob/demo.git"), "{other}");
+
+    // the app's side: the member's own repositories, private, read and searched on the device
+    use commonty_git::app::{Action, Local};
+    let local = Local::new(&w.p("appgit"), "ann");
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let act = |j: &str| -> Action { serde_json::from_str(j).unwrap() };
+    let repos = local.run(&mut c, act(r#"{"do":"repos"}"#)).unwrap();
+    assert_eq!(repos[0]["name"], "demo");
+    assert_eq!(repos[0]["public"], false);
+    let tree = local.run(&mut c, act(r#"{"do":"tree","repo":"demo"}"#)).unwrap();
+    assert!(tree["entries"].as_array().unwrap().iter().any(|e| e["name"] == "README.md"));
+    let readme = local.run(&mut c, act(r#"{"do":"readme","repo":"demo"}"#)).unwrap();
+    assert!(readme["text"].as_str().unwrap().contains("PLAINTEXT-MARKER-4471"));
+    let hits = local.run(&mut c, act(r#"{"do":"searchCode","q":"marker"}"#)).unwrap();
+    assert_eq!(hits["hits"][0]["path"], "README.md");
+    let found = local.run(&mut c, act(r#"{"do":"search","q":"demo"}"#)).unwrap();
+    assert_eq!(found["total"], 1);
+    let branches = local.run(&mut c, act(r#"{"do":"branches","repo":"demo"}"#)).unwrap();
+    assert_eq!(branches[0]["name"], "main");
 }

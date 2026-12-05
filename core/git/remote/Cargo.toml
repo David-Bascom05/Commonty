@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-git-core = { path = "../core" }
+commonty-git-view = { path = "../view" }
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
 blake3 = "1"

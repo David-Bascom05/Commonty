@@ -190,4 +190,55 @@ impl Git {
         }
         Ok(found)
     }
+
+    // The bare repository's refs made exactly `want`, by self. Whether a ref
+    // went or moved somewhere that does not contain where it was.
+    pub fn set_refs(&self, want: &std::collections::BTreeMap<String, String>) -> Result<bool, String> {
+        let o = self
+            .cmd()
+            .args(["for-each-ref", "--format=%(objectname) %(refname)"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let have: std::collections::BTreeMap<String, String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| l.split_once(' ').map(|(o, r)| (r.to_string(), o.to_string())))
+            .collect();
+        let mut cmds = String::new();
+        let mut dropped = false;
+        for (r, oid) in want {
+            match have.get(r) {
+                Some(old) if old == oid => continue,
+                Some(old) => dropped |= !self.is_ancestor(old, oid).unwrap_or(false),
+                None => {}
+            }
+            cmds.push_str(&format!("update {r} {oid}\n"));
+        }
+        for r in have.keys() {
+            if !want.contains_key(r) {
+                cmds.push_str(&format!("delete {r}\n"));
+                dropped = true;
+            }
+        }
+        if cmds.is_empty() {
+            return Ok(false);
+        }
+        let mut child = self
+            .cmd()
+            .args(["update-ref", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        child
+            .stdin
+            .take()
+            .ok_or("no input")?
+            .write_all(cmds.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let o = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(format!("git update-ref: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        Ok(dropped)
+    }
 }

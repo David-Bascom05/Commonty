@@ -4082,6 +4082,10 @@ rec {
             packageId = "commonty-git-core";
           }
           {
+            name = "commonty-git-view";
+            packageId = "commonty-git-view";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -4092,6 +4096,12 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
+          }
+          {
+            name = "gix";
+            packageId = "gix";
+            usesDefaultFeatures = false;
+            features = [ "sha1" ];
           }
           {
             name = "rustls";

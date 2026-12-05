@@ -295,6 +295,11 @@ impl Index {
         let _ = std::fs::remove_file(dir.join(format!("{owner}--{name}.json")));
     }
 
+    pub fn load_one(dir: &Path, owner: &str, name: &str) -> Option<RepoIndex> {
+        let b = std::fs::read(dir.join(format!("{owner}--{name}.json"))).ok()?;
+        serde_json::from_slice(&b).ok()
+    }
+
     pub fn load(dir: &Path) -> Index {
         let mut ix = Index::default();
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -329,10 +334,10 @@ impl Index {
             let desc_terms: BTreeSet<String> = tokens(&c.description).into_iter().collect();
             let topic_terms: BTreeSet<String> = c.topics.iter().flat_map(|t| tokens(t)).collect();
             let desc_low = c.description.to_lowercase();
-            let mut score = 0.0;
+            let mut score: f64 = 0.0;
             let mut all = true;
             for w in &q.words {
-                let mut s = 0.0;
+                let mut s: f64 = 0.0;
                 if c.name == *w {
                     s += 20.0;
                 } else if name_terms.contains(w) {

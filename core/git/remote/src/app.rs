@@ -1,0 +1,283 @@
+// The app's side (git.md, API: the window's command `git`): the member's
+// own repositories, private ones included, read from copies on this device.
+// Each is mirrored from storage (or the boxes, for a public one) into a bare
+// repository in the app's folder: packs taken in by git, refs set to the
+// signed tips. The answers have the shapes the box's API gives.
+
+use crate::device::Settings;
+use crate::gitcli::Git;
+use crate::repo::{self, Fresh, Loaded};
+use commonty_git_view::search::{Card, Index, RepoIndex};
+use commonty_git_view::{Error as ViewError, RefInfo, Repo};
+use commonty_storage::client::Client;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Action {
+    Repos,
+    Repo { repo: String },
+    Branches { repo: String },
+    Tags { repo: String },
+    Tree {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    Blob {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        path: String,
+    },
+    Commits {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    Commit { repo: String, id: String },
+    Readme {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
+    Search {
+        q: String,
+        #[serde(default)]
+        page: Option<usize>,
+    },
+    SearchCode {
+        q: String,
+        #[serde(default)]
+        page: Option<usize>,
+        #[serde(default)]
+        repo: Option<String>,
+    },
+    Describe {
+        repo: String,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        topics: Option<Vec<String>>,
+        #[serde(default)]
+        default_branch: Option<String>,
+    },
+    Visibility { repo: String, public: bool },
+}
+
+// the app's git folder: repos/<repo>.git, kept/<repo>/, index/
+pub struct Local {
+    pub dir: PathBuf,
+    pub username: String,
+}
+
+fn view(e: ViewError) -> String {
+    e.to_string()
+}
+
+fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+impl Local {
+    pub fn new(dir: &Path, username: &str) -> Local {
+        Local {
+            dir: dir.to_path_buf(),
+            username: username.to_string(),
+        }
+    }
+
+    fn bare(&self, repo: &str) -> PathBuf {
+        self.dir.join("repos").join(format!("{repo}.git"))
+    }
+
+    // The repository brought up to date from storage or the boxes, as far
+    // as they answer; offline, the copy as it was. Its card.
+    pub fn mirror(&self, c: &mut Client, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
+        if !commonty_git_core::name::repo_ok(repo.as_bytes()) {
+            return Err("not a repository name".into());
+        }
+        let owner = c.owner();
+        let signers = c.signers();
+        let (_, public) = repo::locate(c, repo);
+        let kept = self.dir.join("kept").join(repo);
+        std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
+        let dir = self.bare(repo);
+        let git = Git::at(&dir);
+        if !dir.join("HEAD").exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let o = std::process::Command::new("git")
+                .args(["init", "-q", "--bare"])
+                .arg(&dir)
+                .output()
+                .map_err(|e| format!("git: {e}"))?;
+            if !o.status.success() {
+                return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+            }
+        }
+        let mut area = repo::area(c, repo, public);
+        let l = Loaded::load(area.as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);
+        let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
+        let _ = Settings::remember(&self.dir, repo, meta.seq);
+        let done_file = kept.join("packs");
+        let mut done: BTreeSet<String> = std::fs::read_to_string(&done_file)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        for p in area.packs() {
+            if done.contains(&p) {
+                continue;
+            }
+            match area.get_pack(&p) {
+                Ok(bytes) => {
+                    git.index_pack(&bytes)?;
+                    done.insert(p);
+                }
+                // offline: what is here already is shown
+                Err(_) => continue,
+            }
+        }
+        drop(area);
+        let text: String = done.iter().map(|p| format!("{p}\n")).collect();
+        commonty_storage::boxes::atomic_write(&kept, "packs", text.as_bytes(), None).map_err(|e| e.to_string())?;
+        let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
+        git.set_refs(&want)?;
+        let mut conflicts = BTreeMap::new();
+        for r in l.refs.keys() {
+            for (id, _) in l.conflicts(r) {
+                let n = Loaded::conflict_name(r, id);
+                if want.contains_key(&n) {
+                    conflicts.insert(
+                        n.trim_start_matches("refs/heads/").to_string(),
+                        r.trim_start_matches("refs/heads/").to_string(),
+                    );
+                }
+            }
+        }
+        let default_branch = l
+            .default_branch()
+            .filter(|d| want.contains_key(d))
+            .map(|d| d.trim_start_matches("refs/heads/").to_string())
+            .unwrap_or(meta.default_branch.clone());
+        let card = Card {
+            owner: self.username.clone(),
+            name: repo.to_string(),
+            description: meta.description.clone(),
+            topics: meta.topics.clone(),
+            default_branch,
+            public: meta.public,
+            updated: l.refs.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.time as i64).max().unwrap_or(meta.time as i64),
+            branches: want.keys().filter(|r| r.starts_with("refs/heads/")).count(),
+            tags: want.keys().filter(|r| r.starts_with("refs/tags/")).count(),
+            clone_url: format!("commonty://{}/{repo}", self.username),
+            conflicts: conflicts.keys().cloned().collect(),
+        };
+        // private repositories are searched here, on the device
+        let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
+        let ixdir = self.dir.join("index");
+        let current = Index::load_one(&ixdir, &card.owner, repo);
+        if let Some(h) = head {
+            if current.is_none_or(|r| r.commit != h || r.card != card) {
+                let r = Repo::open(&dir).map_err(view)?;
+                let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
+                let ix = RepoIndex::build(&r, card.clone(), id).map_err(view)?;
+                Index::save(&ix, &ixdir).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok((card, conflicts))
+    }
+
+    pub fn run(&self, c: &mut Client, a: Action) -> Result<Value, String> {
+        let open = |repo: &str| Repo::open(&self.bare(repo)).map_err(view);
+        match a {
+            Action::Repos => {
+                let mut cards = Vec::new();
+                for m in repo::list(c) {
+                    if let Ok((card, _)) = self.mirror(c, &m.repo) {
+                        cards.push(card);
+                    }
+                }
+                cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
+                to_json(cards)
+            }
+            Action::Repo { repo } => to_json(self.mirror(c, &repo)?.0),
+            Action::Branches { repo } => self.refs(c, &repo, "refs/heads/"),
+            Action::Tags { repo } => self.refs(c, &repo, "refs/tags/"),
+            Action::Tree { repo, reference, path } => {
+                let (card, _) = self.mirror(c, &repo)?;
+                to_json(open(&repo)?.tree(reference.as_deref(), &card.default_branch, path.as_deref().unwrap_or("")).map_err(view)?)
+            }
+            Action::Blob { repo, reference, path } => {
+                let (card, _) = self.mirror(c, &repo)?;
+                to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
+            }
+            Action::Commits { repo, reference, path, limit, after } => {
+                let (card, _) = self.mirror(c, &repo)?;
+                to_json(
+                    open(&repo)?
+                        .commits(reference.as_deref(), &card.default_branch, path.as_deref().unwrap_or(""), limit, after.as_deref())
+                        .map_err(view)?,
+                )
+            }
+            Action::Commit { repo, id } => {
+                self.mirror(c, &repo)?;
+                to_json(open(&repo)?.commit_diff(&id).map_err(view)?)
+            }
+            Action::Readme { repo, reference } => {
+                let (card, _) = self.mirror(c, &repo)?;
+                to_json(open(&repo)?.readme(reference.as_deref(), &card.default_branch).map_err(view)?)
+            }
+            Action::Search { q, page } => {
+                let ix = Index::load(&self.dir.join("index"));
+                to_json(ix.repos(&q, page.unwrap_or(1), repo::now() as i64))
+            }
+            Action::SearchCode { q, page, repo } => {
+                let ix = Index::load(&self.dir.join("index"));
+                let q = match repo {
+                    Some(r) if commonty_git_core::name::repo_ok(r.as_bytes()) => format!("{q} repo:{r}"),
+                    _ => q,
+                };
+                let opener = |_: &str, r: &str| Repo::open(&self.bare(r)).ok();
+                to_json(ix.code(&q, page.unwrap_or(1), &opener))
+            }
+            Action::Describe { repo, description, topics, default_branch } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let m = repo::describe(c, &repo, description, topics, default_branch, &fresh)?;
+                Settings::remember(&self.dir, &repo, m.seq)?;
+                to_json(self.mirror(c, &repo)?.0)
+            }
+            Action::Visibility { repo, public } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let m = repo::move_to(c, &repo, public, &fresh)?;
+                Settings::remember(&self.dir, &repo, m.seq)?;
+                to_json(self.mirror(c, &repo)?.0)
+            }
+        }
+    }
+
+    fn refs(&self, c: &mut Client, repo: &str, prefix: &str) -> Result<Value, String> {
+        let (_, conflicts) = self.mirror(c, repo)?;
+        let r = Repo::open(&self.bare(repo)).map_err(view)?;
+        let mut out = Vec::new();
+        for (name, id) in r.refs(prefix).map_err(view)? {
+            out.push(RefInfo {
+                conflict_of: conflicts.get(&name).cloned(),
+                commit: r.summary(id).map_err(view)?,
+                name,
+            });
+        }
+        Ok(json!(out))
+    }
+}

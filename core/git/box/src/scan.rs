@@ -246,7 +246,7 @@ impl Scanner {
         // a branch forced back or deleted, or packs holding what no tip
         // reaches: what nothing served reaches is dropped, so it is never
         // served by id
-        if set_refs(&git, &want)? || took {
+        if git.set_refs(&want)? || took {
             for args in [&["repack", "-a", "-d", "-q"][..], &["prune", "--expire=now"][..]] {
                 let o = git.cmd().args(args).output().map_err(|e| e.to_string())?;
                 if !o.status.success() {
@@ -327,56 +327,4 @@ impl Scanner {
         }
         Ok(Some(key))
     }
-}
-
-// The bare repository's refs made exactly `want`, by git. Whether a ref
-// went or moved somewhere that does not contain where it was.
-fn set_refs(git: &Git, want: &BTreeMap<String, String>) -> Result<bool, String> {
-    let o = git
-        .cmd()
-        .args(["for-each-ref", "--format=%(objectname) %(refname)"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let have: BTreeMap<String, String> = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter_map(|l| l.split_once(' ').map(|(o, r)| (r.to_string(), o.to_string())))
-        .collect();
-    let mut cmds = String::new();
-    let mut dropped = false;
-    for (r, oid) in want {
-        match have.get(r) {
-            Some(old) if old == oid => continue,
-            Some(old) => dropped |= !git.is_ancestor(old, oid).unwrap_or(false),
-            None => {}
-        }
-        cmds.push_str(&format!("update {r} {oid}\n"));
-    }
-    for r in have.keys() {
-        if !want.contains_key(r) {
-            cmds.push_str(&format!("delete {r}\n"));
-            dropped = true;
-        }
-    }
-    if cmds.is_empty() {
-        return Ok(false);
-    }
-    use std::io::Write;
-    let mut child = git
-        .cmd()
-        .args(["update-ref", "--stdin"])
-        .stdin(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    child
-        .stdin
-        .take()
-        .ok_or("no input")?
-        .write_all(cmds.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let o = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err(format!("git update-ref: {}", String::from_utf8_lossy(&o.stderr).trim()));
-    }
-    Ok(dropped)
 }

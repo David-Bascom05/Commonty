@@ -81,10 +81,12 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   `<branch>-conflict-<8 hex>` (as storage keeps both versions of a file). A
   later push that contains the conflict's commits settles it, and so does
   deleting the conflict branch or a force-push.
-- Rollback: a device remembers, per remote, the tip record it last saw of
-  each ref, and refuses a remote that answers with an older one (or none). A
-  box keeps every record it ever checked and folds those, so a record taken
-  away or an older one put back changes nothing it serves. A box that missed
+- Rollback: a device keeps, per remote, every record that checked out and
+  the tip it last saw of each ref, and folds what it kept with what the
+  boxes answer, so a record a box withholds moves it nowhere; with its copies
+  gone too, it refuses an older answer than it saw. A box keeps every record
+  it ever checked and folds those, so a record taken away or an older one
+  put back changes nothing it serves. A box that missed
   a push serves the older tip until the owner's device reaches it again; the
   device writes a public repository to every box it reaches.
 - Going public: `commonty-git public <repo>` copies its packs and records,
