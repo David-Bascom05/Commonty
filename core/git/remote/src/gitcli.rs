@@ -138,8 +138,8 @@ impl Git {
         Ok(())
     }
 
-    // The files over `most` bytes that `want` brings and `have` lacks: path, size
-    pub fn large(&self, want: &[String], have: &[String], most: u64) -> Result<Vec<(String, u64)>, String> {
+    // Every blob `want` brings and `have` lacks: (id, size, path)
+    pub fn blobs(&self, want: &[String], have: &[String]) -> Result<Vec<(String, u64, String)>, String> {
         let mut list = self
             .cmd()
             .args(["rev-list", "--objects", "--stdin"])
@@ -164,7 +164,7 @@ impl Git {
             .cmd()
             .args([
                 "cat-file",
-                "--batch-check=%(objecttype) %(objectsize) %(rest)",
+                "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)",
             ])
             .stdin(Stdio::from(objects))
             .stdout(Stdio::piped())
@@ -175,19 +175,77 @@ impl Git {
         let out = check.stdout.ok_or("git cat-file: no output")?;
         for line in BufReader::new(out).lines() {
             let line = line.map_err(|e| e.to_string())?;
-            let mut p = line.splitn(3, ' ');
+            let mut p = line.splitn(4, ' ');
             if p.next() != Some("blob") {
                 continue;
             }
+            let id = p.next().unwrap_or("").to_string();
             let size: u64 = p.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-            if size > most {
-                found.push((p.next().unwrap_or("").to_string(), size));
-            }
+            found.push((id, size, p.next().unwrap_or("").to_string()));
         }
         let ok = list.wait().is_ok_and(|s| s.success());
         if !ok {
             return Err("git rev-list failed".into());
         }
+        Ok(found)
+    }
+
+    // The files over `most` bytes that `want` brings and `have` lacks: path, size
+    pub fn large(&self, want: &[String], have: &[String], most: u64) -> Result<Vec<(String, u64)>, String> {
+        Ok(self
+            .blobs(want, have)?
+            .into_iter()
+            .filter(|(_, s, _)| *s > most)
+            .map(|(_, s, p)| (p, s))
+            .collect())
+    }
+
+    // The Git LFS pointers among blobs: (path, oid, size), one per oid
+    pub fn pointers(&self, blobs: &[(String, u64, String)]) -> Result<Vec<(String, String, u64)>, String> {
+        use commonty_git_core::lfs::{pointer, MOST_POINTER};
+        let small: Vec<&(String, u64, String)> = blobs
+            .iter()
+            .filter(|(_, s, _)| (100..=MOST_POINTER as u64).contains(s))
+            .collect();
+        if small.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut child = self
+            .cmd()
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("git: {e}"))?;
+        let mut input = child.stdin.take().ok_or("git cat-file: no input")?;
+        let ids: String = small.iter().map(|(id, _, _)| format!("{id}\n")).collect();
+        // written while the answers are read, so neither side waits on the other
+        let writer = std::thread::spawn(move || input.write_all(ids.as_bytes()));
+        let mut out = BufReader::new(child.stdout.take().ok_or("git cat-file: no output")?);
+        let mut found = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (_, _, path) in &small {
+            let mut head = String::new();
+            out.read_line(&mut head).map_err(|e| e.to_string())?;
+            let size: usize = head
+                .trim_end()
+                .rsplit(' ')
+                .next()
+                .and_then(|s| s.parse().ok())
+                .ok_or("git cat-file: an odd answer")?;
+            let mut body = vec![0u8; size + 1];
+            std::io::Read::read_exact(&mut out, &mut body).map_err(|e| e.to_string())?;
+            body.pop();
+            if let Some((at, n)) = pointer(&body) {
+                let oid = String::from_utf8_lossy(&body[at..at + 64]).into_owned();
+                if seen.insert(oid.clone()) {
+                    found.push((path.clone(), oid, n));
+                }
+            }
+        }
+        let _ = writer.join();
+        let _ = child.wait();
         Ok(found)
     }
 

@@ -11,7 +11,7 @@ use commonty_git_core::tips::Mark;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Helper {
     c: Client,
@@ -70,6 +70,11 @@ impl Helper {
         // what other devices pushed; offline is fine for reading and for a
         // private push, the device's own copy answers
         let fresh = Fresh::sync(&mut c, Settings::seen(&dir, &repo));
+        // a repository git runs this in sends its large files through
+        // git-lfs-commonty, set up here once
+        if let Some(d) = std::env::var_os("GIT_DIR") {
+            crate::lfs::setup(&Git::at(Path::new(&d)));
+        }
         let git_dir = PathBuf::from(std::env::var_os("GIT_DIR").unwrap_or_else(|| ".git".into()));
         let state = git_dir
             .join("commonty")
@@ -177,6 +182,10 @@ impl Helper {
                 force,
             });
         }
+        // git-lfs's pre-push hook ran since this opened, saving its objects
+        // through this device's storage: what it wrote is read again, so
+        // nothing of it is written over
+        self.c = device::open(&self.dir)?;
         let (answers, l) = repo::push(
             &mut self.c,
             &self.git,

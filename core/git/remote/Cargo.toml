@@ -13,6 +13,7 @@ gix = { version = "0.91", default-features = false, features = ["sha1"] }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
 blake3 = "1"
+sha2 = "0.10"
 ed25519-dalek = "2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,3 +30,7 @@ path = "src/bin/git-remote-commonty.rs"
 [[bin]]
 name = "commonty-git"
 path = "src/bin/commonty-git.rs"
+
+[[bin]]
+name = "git-lfs-commonty"
+path = "src/bin/git-lfs-commonty.rs"

@@ -1,7 +1,8 @@
 // What the box serves, made from what owners' devices put in their spaces
 // (git/pub/<repo>/ in o/<owner>/): every record checked against the owner's
 // account and kept for good, the tips folded from all the box ever kept, the
-// packs taken in by git, and the repository indexed for search.
+// packs taken in by git, the Git LFS objects its pointers name checked
+// against their oids, and the repository indexed for search.
 
 use crate::names::Names;
 use commonty_git::area::{Area, Public};
@@ -14,6 +15,8 @@ use commonty_git_view::Repo;
 use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage_net::service::signers_in;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -26,6 +29,38 @@ pub struct Entry {
     pub card: Card,
     // conflict branch -> the branch it sits beside
     pub conflicts: BTreeMap<String, String>,
+    // the Git LFS objects served: each named by a pointer in a served
+    // commit, its parts' bytes found to hash to its oid
+    pub lfs: Arc<BTreeMap<String, LfsObject>>,
+    // the owner's space in the store, where those parts are
+    pub space: Space,
+}
+
+#[derive(Clone)]
+pub struct Space(pub Arc<dyn PieceStore>);
+
+impl std::fmt::Debug for Space {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Space")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LfsObject {
+    pub size: u64,
+    // the parts in order: each full name in the space and the BLAKE3 its
+    // bytes must have, checked again as they are served
+    pub parts: Vec<(String, String)>,
+}
+
+// what the box worked out of a repository's Git LFS objects, kept beside it
+#[derive(Default, Serialize, Deserialize)]
+struct LfsState {
+    // the served refs this was worked out for
+    refs: String,
+    // oid -> size, from the pointers in served commits
+    named: BTreeMap<String, u64>,
+    served: BTreeMap<String, LfsObject>,
 }
 
 // what is served, by (username, repository)
@@ -100,6 +135,9 @@ pub struct Scanner {
     pub shared: Arc<Shared>,
     pub names: Box<dyn Names>,
     kept: Arc<DirStore>,
+    // sets of Git LFS parts found not to hash to their oid, not read again
+    // for a while
+    bad: BTreeMap<String, std::time::Instant>,
 }
 
 impl Scanner {
@@ -110,6 +148,7 @@ impl Scanner {
             shared,
             names,
             kept,
+            bad: BTreeMap::new(),
         })
     }
 
@@ -262,6 +301,7 @@ impl Scanner {
                 }
             }
         }
+        let lfs = Arc::new(self.lfs(&dir, &git, &live, &want)?);
         let default = l.default_branch().filter(|d| want.contains_key(d));
         if let Some(d) = &default {
             let _ = git.cmd().args(["symbolic-ref", "HEAD", d]).output();
@@ -337,9 +377,102 @@ impl Scanner {
                 dir: dir.clone(),
                 card,
                 conflicts,
+                lfs,
+                space: Space(space.clone()),
             },
         );
         drop(s);
         Ok(Some(key))
     }
+
+    // The Git LFS objects to serve for a repository whose refs are `want`:
+    // those a pointer in a served commit names, whose parts in the owner's
+    // space hash, whole, to the oid and come to the pointer's size. Worked
+    // out again when the refs move; an object's parts are read once.
+    fn lfs(
+        &mut self,
+        dir: &Path,
+        git: &Git,
+        live: &Public,
+        want: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, LfsObject>, String> {
+        let file = dir.join("commonty-lfs.json");
+        let mut st: LfsState = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let refs: String = want.iter().map(|(r, o)| format!("{o} {r}\n")).collect();
+        let mut changed = false;
+        if st.refs != refs || (st.refs.is_empty() && !want.is_empty()) {
+            let tips: Vec<String> = want.values().cloned().collect::<BTreeSet<_>>().into_iter().collect();
+            let blobs = git.blobs(&tips, &[])?;
+            st.named = git.pointers(&blobs)?.into_iter().map(|(_, oid, n)| (oid, n)).collect();
+            st.refs = refs;
+            changed = true;
+        }
+        let space = live.stores.first().cloned();
+        let Some(space) = space else { return Ok(BTreeMap::new()) };
+        // an object no served pointer names, or whose parts went, is not served
+        let before = st.served.len();
+        st.served.retain(|oid, o| {
+            st.named.get(oid) == Some(&o.size) && o.parts.iter().all(|(n, _)| space.exists(n).unwrap_or(false))
+        });
+        changed |= st.served.len() != before;
+        let sets = live.parts("lfs");
+        for (oid, size) in &st.named {
+            if st.served.contains_key(oid) {
+                continue;
+            }
+            for ((id, total), have) in sets.range((oid.clone(), 0)..=(oid.clone(), u32::MAX)) {
+                if id != oid || commonty_git::area::parts_for(*size) != *total as u64 {
+                    continue;
+                }
+                let key = format!("{oid} {total} {have:?}");
+                if self.bad.get(&key).is_some_and(|t| t.elapsed().as_secs() < 600) {
+                    continue;
+                }
+                match check_lfs(space.as_ref(), live.base(), oid, *size, *total, have) {
+                    Some(o) => {
+                        st.served.insert(oid.clone(), o);
+                        changed = true;
+                        break;
+                    }
+                    None => {
+                        self.bad.insert(key, std::time::Instant::now());
+                    }
+                }
+            }
+        }
+        if changed {
+            let b = serde_json::to_vec(&st).map_err(|e| e.to_string())?;
+            std::fs::write(&file, b).map_err(|e| e.to_string())?;
+        }
+        Ok(st.served)
+    }
+}
+
+// One set of an object's parts, read part by part: each part's bytes must
+// hash to the BLAKE3 its name carries, and the whole to the oid and the size.
+fn check_lfs(
+    space: &dyn PieceStore,
+    base: &str,
+    oid: &str,
+    size: u64,
+    total: u32,
+    have: &BTreeMap<u32, BTreeSet<String>>,
+) -> Option<LfsObject> {
+    let mut h = Sha256::new();
+    let mut n = 0u64;
+    let mut parts = Vec::new();
+    for i in 0..total {
+        let (name, bytes) = have.get(&i)?.iter().find_map(|ph| {
+            let name = format!("{base}lfs/{oid}.{total}.{i}.{ph}");
+            let b = space.get(&name).ok()?;
+            (commonty_git::record::hex(blake3::hash(&b).as_bytes()) == *ph).then(|| ((name, ph.clone()), b))
+        })?;
+        h.update(&bytes);
+        n += bytes.len() as u64;
+        parts.push(name);
+    }
+    (commonty_git::record::hex(&h.finalize()) == oid && n == size).then_some(LfsObject { size, parts })
 }

@@ -2,7 +2,8 @@
 # it over HTTP. The owner's device publishes into the box's store (a
 # directory box, on the box itself); the box's git service serves only the
 # tips the owner's device signed, and keeps serving the newest after a
-# record is taken from its store.
+# record is taken from its store. A Git LFS file in a public repository is
+# cloned with stock git-lfs over the box's batch API.
 { inputs, self }:
 { pkgs, lib, ... }:
 let
@@ -19,6 +20,7 @@ in
       networking.firewall.allowedTCPPorts = [ 7490 ];
       environment.systemPackages = [
         pkgs.git
+        pkgs.git-lfs
         device
         storage
         pkgs.curl
@@ -49,6 +51,7 @@ in
       virtualisation.memorySize = 768;
       environment.systemPackages = [
         pkgs.git
+        pkgs.git-lfs
         pkgs.curl
         pkgs.jq
       ];

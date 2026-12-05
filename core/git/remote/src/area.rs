@@ -2,11 +2,16 @@
 // files in the owner's storage, encrypted on the device like any other file
 // (git/<repo>/...). A public one is published unencrypted, on purpose, to
 // every box the device reaches (git/pub/<repo>/... in the owner's space),
-// where boxes serve it (git.md).
+// where boxes serve it (git.md). Git LFS objects sit beside them, named by
+// the SHA-256 of their bytes (lfs/<oid>), and are checked against it on the
+// way in and the way out.
 
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::client::Client;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 // a part of a public pack: one box request carries one (wire::MOST_FRAME)
@@ -27,6 +32,82 @@ pub trait Area {
     fn delete(&mut self, name: &str) -> Result<(), String>;
     // finished: uploaded where it can be
     fn done(&mut self) -> Result<(), String>;
+    // the Git LFS objects held, by oid
+    fn lfs_objects(&mut self) -> Vec<String>;
+    // A file's bytes stored as the object `oid`; refused unless they hash to it
+    fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String>;
+    // The object written to `dest`, checked against its oid; its size
+    fn lfs_get(&mut self, oid: &str, dest: &Path) -> Result<u64, String>;
+    fn lfs_delete(&mut self, oid: &str) -> Result<(), String>;
+}
+
+pub fn sha256_hex(b: &[u8]) -> String {
+    crate::record::hex(&Sha256::digest(b))
+}
+
+// a file's SHA-256 and size
+pub fn sha256_file(file: &Path) -> Result<(String, u64), String> {
+    let mut f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut n = 0u64;
+    loop {
+        let got = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if got == 0 {
+            break;
+        }
+        h.update(&buf[..got]);
+        n += got as u64;
+    }
+    Ok((crate::record::hex(&h.finalize()), n))
+}
+
+// a file that is the object it claims to be, and not over the limit
+pub fn check_object(oid: &str, file: &Path) -> Result<u64, String> {
+    if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
+        return Err(format!("{oid}: not a Git LFS object id"));
+    }
+    let (h, n) = sha256_file(file)?;
+    if h != oid {
+        return Err(format!("{oid}: the file's bytes hash to {h}"));
+    }
+    if n > commonty_git_core::lfs::MOST_OBJECT {
+        return Err(format!(
+            "{oid} is {} MB: the most a large file may be is {} GB",
+            n / 1_000_000,
+            commonty_git_core::lfs::MOST_OBJECT / 1_000_000_000
+        ));
+    }
+    Ok(n)
+}
+
+// reads through, hashing what passes
+struct Hashing<R> {
+    inner: R,
+    h: Sha256,
+    n: u64,
+}
+
+impl<R: Read> Read for Hashing<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let got = self.inner.read(buf)?;
+        self.h.update(&buf[..got]);
+        self.n += got as u64;
+        Ok(got)
+    }
+}
+
+// a reader's bytes into a new file at `dest`, checked against `oid`
+fn copy_checked(oid: &str, src: &mut dyn Read, dest: &Path) -> Result<u64, String> {
+    let mut f = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut r = Hashing { inner: src, h: Sha256::new(), n: 0 };
+    std::io::copy(&mut r, &mut f).map_err(|e| e.to_string())?;
+    f.flush().map_err(|e| e.to_string())?;
+    let h = crate::record::hex(&r.h.finalize());
+    if h != oid {
+        return Err(format!("{oid}: the bytes stored hash to {h}, not to its name: refused"));
+    }
+    Ok(r.n)
 }
 
 pub struct Private<'a> {
@@ -40,6 +121,24 @@ impl<'a> Private<'a> {
             c,
             base: format!("git/{repo}/"),
         }
+    }
+}
+
+impl Private<'_> {
+    // the object's bytes from a reader, kept only if they hash to its oid
+    pub fn lfs_put_reader(&mut self, oid: &str, r: impl Read) -> Result<(), String> {
+        let name = format!("{}lfs/{oid}", self.base);
+        let mut r = Hashing { inner: r, h: Sha256::new(), n: 0 };
+        self.c.put_reader(&name, &mut r).map_err(|e| e.to_string())?;
+        if crate::record::hex(&r.h.finalize()) != oid {
+            let _ = self.c.delete(&name);
+            return Err(format!("{oid}: the bytes changed on their way to storage"));
+        }
+        Ok(())
+    }
+
+    pub fn lfs_reader(&self, oid: &str) -> Result<commonty_storage::reader::FileReader<'_>, String> {
+        self.c.reader(&format!("{}lfs/{oid}", self.base)).map_err(|e| e.to_string())
     }
 }
 
@@ -92,6 +191,30 @@ impl Area for Private<'_> {
         // at the next sync
         self.c.sync().map(|_| ()).map_err(|e| e.to_string())
     }
+    fn lfs_objects(&mut self) -> Vec<String> {
+        self.names("lfs")
+            .into_iter()
+            .filter(|n| commonty_git_core::lfs::oid_ok(n.as_bytes()))
+            .collect()
+    }
+    fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String> {
+        check_object(oid, file)?;
+        let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        self.lfs_put_reader(oid, f)
+    }
+    fn lfs_get(&mut self, oid: &str, dest: &Path) -> Result<u64, String> {
+        if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
+            return Err(format!("{oid}: not a Git LFS object id"));
+        }
+        let mut r = self
+            .c
+            .reader(&format!("{}lfs/{oid}", self.base))
+            .map_err(|e| e.to_string())?;
+        copy_checked(oid, &mut r, dest)
+    }
+    fn lfs_delete(&mut self, oid: &str) -> Result<(), String> {
+        self.delete(&format!("lfs/{oid}"))
+    }
 }
 
 pub struct Public {
@@ -106,11 +229,12 @@ fn hash_hex(b: &[u8]) -> String {
 }
 
 // A name that says what its bytes hash to: records ("tips/<id>",
-// "meta/<id>") and pack parts ("packs/<pack>.<parts>.<i>.<part hash>").
-// Bytes a box changed are found, and the next box is asked.
+// "meta/<id>"), pack parts ("packs/<pack>.<parts>.<i>.<part hash>") and
+// Git LFS object parts ("lfs/<oid>.<parts>.<i>.<part hash>"). Bytes a box
+// changed are found, and the next box is asked.
 fn checks_out(name: &str, bytes: &[u8]) -> bool {
     let leaf = name.rsplit('/').next().unwrap_or("");
-    let want = if name.starts_with("packs/") {
+    let want = if name.starts_with("packs/") || name.starts_with("lfs/") {
         match part_name(leaf) {
             Some(p) => p.hash,
             None => return false,
@@ -128,6 +252,11 @@ impl Public {
             base: format!("git/pub/{repo}/"),
             missed: 0,
         }
+    }
+
+    // "git/pub/<repo>/", where its files are in an owner's space
+    pub fn base(&self) -> &str {
+        &self.base
     }
 
     pub fn of(c: &Client, repo: &str) -> Public {
@@ -150,13 +279,14 @@ impl Public {
             .collect()
     }
 
-    // every pack's parts as boxes list them: by (pack, number of parts),
-    // each part's possible hashes; a box may list a set of its own making,
-    // so every complete set is a candidate and the pack's hash decides
-    fn parts(&self) -> BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> {
+    // every pack's (or, in "lfs", object's) parts as boxes list them: by
+    // (id, number of parts), each part's possible hashes; a box may list a
+    // set of its own making, so every complete set is a candidate and the
+    // whole's hash decides
+    pub fn parts(&self, dir: &str) -> BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> {
         let mut out: BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> = BTreeMap::new();
         for s in &self.stores {
-            for n in self.listed(s.as_ref(), "packs") {
+            for n in self.listed(s.as_ref(), dir) {
                 if let Some(p) = part_name(&n) {
                     out.entry((p.id, p.total))
                         .or_default()
@@ -168,6 +298,113 @@ impl Public {
         }
         out.retain(|(_, total), have| have.len() as u32 == *total);
         out
+    }
+}
+
+impl Public {
+    // An object's bytes from a reader, `size` long, in parts of PART, each
+    // sent to every box before the next is read; refused, and what was sent
+    // taken back, unless they hash to its oid.
+    pub fn lfs_put_reader(&mut self, oid: &str, size: u64, mut r: impl Read) -> Result<(), String> {
+        let total = parts_for(size);
+        let mut h = Sha256::new();
+        let mut n = 0u64;
+        let mut ok = vec![true; self.stores.len()];
+        let mut buf = vec![0u8; PART];
+        for i in 0..total {
+            let mut filled = 0;
+            while filled < PART {
+                let got = r.read(&mut buf[filled..]).map_err(|e| e.to_string())?;
+                if got == 0 {
+                    break;
+                }
+                filled += got;
+            }
+            let chunk = &buf[..filled];
+            h.update(chunk);
+            n += filled as u64;
+            let full = format!("{}lfs/{oid}.{total}.{i}.{}", self.base, hash_hex(chunk));
+            for (s, ok) in self.stores.iter().zip(ok.iter_mut()) {
+                if *ok && !s.exists(&full).unwrap_or(false) && s.put(&full, chunk).is_err() {
+                    *ok = false;
+                }
+            }
+        }
+        // nothing left over: the reader was `size` long
+        let more = r.read(&mut buf[..1]).map_err(|e| e.to_string())?;
+        if crate::record::hex(&h.finalize()) != oid || parts_for(n) != total || more != 0 {
+            let _ = self.lfs_delete(oid);
+            return Err(format!("{oid}: the bytes changed on their way to the boxes"));
+        }
+        self.missed = ok.iter().filter(|o| !**o).count();
+        if self.missed == self.stores.len() {
+            return Err("no box took it: a public repository needs a box to push to".into());
+        }
+        Ok(())
+    }
+
+    // A reader for each complete set of the object's parts the boxes list.
+    // Each part is checked against the hash its name carries as it is read;
+    // the whole is the caller's to check against the oid.
+    pub fn lfs_readers(&self, oid: &str) -> Vec<PartsReader> {
+        self.parts("lfs")
+            .into_iter()
+            .filter(|((p, _), _)| p == oid)
+            .map(|((_, total), have)| PartsReader {
+                stores: self.stores.clone(),
+                prefix: format!("{}lfs/{oid}.{total}.", self.base),
+                parts: have.into_values().collect(),
+                next: 0,
+                cur: Vec::new(),
+                pos: 0,
+            })
+            .collect()
+    }
+}
+
+// how many parts an object of `size` bytes is kept in
+pub fn parts_for(size: u64) -> u64 {
+    size.div_ceil(PART as u64).max(1)
+}
+
+pub struct PartsReader {
+    stores: Vec<Arc<dyn PieceStore>>,
+    prefix: String,
+    // each part's possible hashes, in order
+    parts: Vec<BTreeSet<String>>,
+    next: usize,
+    cur: Vec<u8>,
+    pos: usize,
+}
+
+impl PartsReader {
+    // the most bytes it may give: the parts it reads, each at most PART
+    pub fn most(&self) -> u64 {
+        self.parts.len() as u64 * PART as u64
+    }
+}
+
+impl Read for PartsReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos == self.cur.len() {
+            if self.next == self.parts.len() {
+                return Ok(0);
+            }
+            let i = self.next;
+            let found = self.parts[i].iter().find_map(|h| {
+                let name = format!("{}{i}.{h}", self.prefix);
+                self.stores
+                    .iter()
+                    .find_map(|s| s.get(&name).ok().filter(|b| hash_hex(b) == *h))
+            });
+            self.cur = found.ok_or_else(|| std::io::Error::other(format!("no box holds part {i} as its name says")))?;
+            self.pos = 0;
+            self.next += 1;
+        }
+        let n = buf.len().min(self.cur.len() - self.pos);
+        buf[..n].copy_from_slice(&self.cur[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
     }
 }
 
@@ -220,7 +457,7 @@ impl Area for Public {
         Err(last)
     }
     fn get_pack(&mut self, id: &str) -> Result<Vec<u8>, String> {
-        let sets: Vec<_> = self.parts().into_iter().filter(|((p, _), _)| p == id).collect();
+        let sets: Vec<_> = self.parts("packs").into_iter().filter(|((p, _), _)| p == id).collect();
         'sets: for ((_, total), have) in sets {
             let mut out = Vec::new();
             for (i, hashes) in &have {
@@ -240,7 +477,7 @@ impl Area for Public {
         Err(format!("no box holds pack {id} whole"))
     }
     fn packs(&mut self) -> Vec<String> {
-        self.parts()
+        self.parts("packs")
             .into_keys()
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>()
@@ -290,6 +527,42 @@ impl Area for Public {
         Ok(())
     }
     fn done(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn lfs_objects(&mut self) -> Vec<String> {
+        self.parts("lfs")
+            .into_keys()
+            .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    fn lfs_put(&mut self, oid: &str, file: &Path) -> Result<(), String> {
+        let size = check_object(oid, file)?;
+        let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        self.lfs_put_reader(oid, size, f)
+    }
+    fn lfs_get(&mut self, oid: &str, dest: &Path) -> Result<u64, String> {
+        if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
+            return Err(format!("{oid}: not a Git LFS object id"));
+        }
+        let mut last = format!("no box holds {oid} whole");
+        for mut r in self.lfs_readers(oid) {
+            match copy_checked(oid, &mut r, dest) {
+                Ok(n) => return Ok(n),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+    fn lfs_delete(&mut self, oid: &str) -> Result<(), String> {
+        for s in &self.stores {
+            for n in self.listed(s.as_ref(), "lfs") {
+                if part_name(&n).is_some_and(|p| p.id == oid) {
+                    let _ = s.delete(&format!("{}lfs/{n}", self.base));
+                }
+            }
+        }
         Ok(())
     }
 }

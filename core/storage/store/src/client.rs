@@ -801,6 +801,11 @@ impl Client {
         self.account.owner
     }
 
+    // this device's folder
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn fingerprint(&self) -> String {
         show_fingerprint(&fingerprint_bytes(&self.account.owner))
     }

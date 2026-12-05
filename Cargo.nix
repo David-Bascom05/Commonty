@@ -4082,6 +4082,11 @@ rec {
             requiredFeatures = [ ];
           }
           {
+            name = "git-lfs-commonty";
+            path = "src/bin/git-lfs-commonty.rs";
+            requiredFeatures = [ ];
+          }
+          {
             name = "git-remote-commonty";
             path = "src/bin/git-remote-commonty.rs";
             requiredFeatures = [ ];
@@ -4136,6 +4141,10 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "ureq";
             packageId = "ureq";
             usesDefaultFeatures = false;
@@ -4169,6 +4178,10 @@ rec {
             packageId = "axum";
             usesDefaultFeatures = false;
             features = [ "http1" "tokio" "query" "json" ];
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
           }
           {
             name = "commonty-accounts";
@@ -4212,6 +4225,10 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
           {
             name = "tokio";

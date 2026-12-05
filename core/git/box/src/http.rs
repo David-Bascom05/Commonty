@@ -1,7 +1,8 @@
 // What the box answers on git.<domain>, read-only and anonymous: git's smart
-// HTTP for cloning and fetching (git http-backend does it), and the pages'
-// JSON API (docs/design/git.md, API). Pushing is never here: it needs the
-// owner's key, through storage.
+// HTTP for cloning and fetching (git http-backend does it), Git LFS's batch
+// API for the large files (downloads only), and the pages' JSON API
+// (docs/design/git.md, API). Pushing is never here: it needs the owner's
+// key, through storage.
 
 use crate::scan::{Entry, Shared};
 use axum::body::{Body, Bytes};
@@ -28,6 +29,8 @@ pub fn router(app: App) -> Router {
         .route("/{owner}/{repo}/info/refs", get(info_refs))
         .route("/{owner}/{repo}/git-upload-pack", post(upload_pack))
         .route("/{owner}/{repo}/git-receive-pack", post(receive_pack))
+        .route("/{owner}/{repo}/info/lfs/objects/batch", post(lfs_batch))
+        .route("/{owner}/{repo}/info/lfs/objects/{oid}", get(lfs_object))
         .route("/api/v1/repos/{owner}/{repo}", get(repo_card))
         .route("/api/v1/repos/{owner}/{repo}/branches", get(branches))
         .route("/api/v1/repos/{owner}/{repo}/tags", get(tags))
@@ -367,6 +370,119 @@ async fn search_code(State(app): State<App>, Query(a): Query<At>) -> Response {
         Ok(h) => json_out(StatusCode::OK, serde_json::to_value(h).unwrap_or(Value::Null)),
         Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "the search failed"),
     }
+}
+
+// Git LFS answers: its own JSON type, its error shape { "message" }
+const LFS_JSON: &str = "application/vnd.git-lfs+json";
+// objects in one batch, at most (git-lfs sends 100)
+const MOST_BATCH: usize = 1000;
+
+fn lfs_out(code: StatusCode, v: Value) -> Response {
+    let mut r = json_out(code, v);
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(LFS_JSON));
+    r
+}
+
+fn lfs_err(code: StatusCode, why: &str) -> Response {
+    lfs_out(code, json!({ "message": why }))
+}
+
+// The batch API, for downloads: each object a served pointer names, and
+// whose bytes the box found to hash to its oid, gets an address; any other
+// is "not found", as if it were not there.
+async fn lfs_batch(State(app): State<App>, Path((o, r)): Path<(String, String)>, body: Bytes) -> Response {
+    let Some(e) = app.entry(&o, repo_name(&r)) else {
+        return lfs_err(StatusCode::NOT_FOUND, "no such public repository");
+    };
+    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+        return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "a batch is JSON");
+    };
+    if req["operation"] != "download" {
+        return lfs_err(
+            StatusCode::FORBIDDEN,
+            "Pushing needs the owner's key: the owner pushes to commonty://<owner>/<repo>.",
+        );
+    }
+    if req.get("hash_algo").is_some_and(|h| h != "sha256") {
+        return lfs_err(StatusCode::CONFLICT, "objects here are named by sha256");
+    }
+    let Some(objects) = req["objects"].as_array() else {
+        return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "a batch names its objects");
+    };
+    if objects.len() > MOST_BATCH {
+        return lfs_err(StatusCode::UNPROCESSABLE_ENTITY, "at most 1000 objects a batch");
+    }
+    let mut out = Vec::new();
+    for x in objects {
+        let oid = x["oid"].as_str().unwrap_or("");
+        if !commonty_git_core::lfs::oid_ok(oid.as_bytes()) {
+            out.push(json!({ "oid": oid, "error": { "code": 422, "message": "not an object id" } }));
+            continue;
+        }
+        match e.lfs.get(oid) {
+            Some(obj) => out.push(json!({
+                "oid": oid,
+                "size": obj.size,
+                "authenticated": true,
+                "actions": { "download": {
+                    "href": format!("{}/{}/{}.git/info/lfs/objects/{oid}", app.public_url, e.card.owner, e.card.name),
+                    "expires_in": 86400
+                } }
+            })),
+            None => out.push(json!({
+                "oid": oid,
+                "size": x["size"].as_u64().unwrap_or(0),
+                "error": { "code": 404, "message": "no such object in this repository" }
+            })),
+        }
+    }
+    lfs_out(StatusCode::OK, json!({ "transfer": "basic", "objects": out, "hash_algo": "sha256" }))
+}
+
+// An object's bytes, part by part from the owner's space, each part checked
+// against the hash it was served under: a part changed since cuts the
+// answer short, and git-lfs refuses what does not hash to the oid.
+async fn lfs_object(State(app): State<App>, Path((o, r, oid)): Path<(String, String, String)>) -> Response {
+    let Some(e) = app.entry(&o, repo_name(&r)) else {
+        return lfs_err(StatusCode::NOT_FOUND, "no such public repository");
+    };
+    let Some(obj) = e.lfs.get(&oid).cloned() else {
+        return lfs_err(StatusCode::NOT_FOUND, "no such object in this repository");
+    };
+    let (mut w, rd) = tokio::io::duplex(1 << 20);
+    let space = e.space.clone();
+    tokio::spawn(async move {
+        for (name, hash) in obj.parts {
+            let s = space.clone();
+            let got = tokio::task::spawn_blocking(move || {
+                s.0.get(&name)
+                    .ok()
+                    .filter(|b| commonty_git::record::hex(blake3::hash(b).as_bytes()) == hash)
+            })
+            .await;
+            let Ok(Some(b)) = got else {
+                eprintln!("commonty-git-box: a Git LFS part changed under {oid}; the answer was cut short");
+                return;
+            };
+            if w.write_all(&b).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut resp = Response::new(Body::from_stream(tokio_util::io::ReaderStream::new(rd)));
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+    if let Ok(v) = HeaderValue::from_str(&obj.size.to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp
 }
 
 async fn receive_pack() -> Response {

@@ -1,5 +1,6 @@
 // The owner's command for what git has no words for:
-//   commonty-git name <username>        who this device's account is
+//   commonty-git name <username>        who this device's account is (and git-lfs's
+//                                       filters set, when git-lfs is here and has none)
 //   commonty-git owner                  the owner's key, as boxes know it
 //   commonty-git list                   the owner's repositories
 //   commonty-git public <repo>          publish it, unencrypted, on the boxes
@@ -40,7 +41,9 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let mut s = Settings::read(&dir);
             s.username = Some(n.clone());
-            s.write(&dir)
+            s.write(&dir)?;
+            commonty_git::lfs::install();
+            Ok(())
         }
         Some("owner") => {
             let c = device::open(&dir)?;

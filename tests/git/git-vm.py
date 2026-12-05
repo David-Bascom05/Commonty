@@ -21,6 +21,17 @@ box.succeed(f"{env} commonty-git describe demo --description 'A demo in a VM'")
 box.succeed(f"{env} commonty-git public demo")
 first = box.succeed("cd /root/w && git rev-parse HEAD").strip()
 
+# a large file through stock git-lfs (commonty-git name set git-lfs's filters)
+box.succeed(
+    "mkdir -p /root/l && cd /root/l && git init -q -b main && git lfs track '*.bin'"
+    " && head -c 3000000 /dev/urandom > data.bin"
+    f" && git add -A && {env} git commit -q -m Data"
+    f" && git remote add origin commonty://ann/media && {env} git push -q origin main"
+)
+assert "oid sha256:" in box.succeed("cd /root/l && git cat-file blob HEAD:data.bin")
+box.succeed(f"{env} commonty-git public media")
+data_sum = box.succeed("sha256sum /root/l/data.bin").split()[0]
+
 box.systemctl("start commonty-git")
 box.wait_for_open_port(7490)
 client.wait_until_succeeds("curl -sf http://box:7490/api/v1/repos/ann/demo", timeout=60)
@@ -32,6 +43,19 @@ card = json.loads(client.succeed("curl -sf http://box:7490/api/v1/repos/ann/demo
 assert card["description"] == "A demo in a VM", card
 hits = json.loads(client.succeed("curl -sf 'http://box:7490/api/v1/search/code?q=served'"))
 assert hits["hits"][0]["path"] == "README.md", hits
+# the large file, cloned with plain git-lfs through the box's batch API
+client.succeed("git lfs install")
+client.wait_until_succeeds("curl -sf http://box:7490/api/v1/repos/ann/media", timeout=60)
+client.succeed("git clone -q http://box:7490/ann/media.git /tmp/m")
+assert client.succeed("sha256sum /tmp/m/data.bin").split()[0] == data_sum
+# an unknown repository: Git LFS's not found, in its own JSON
+lfs_post = "curl -s -o /tmp/out -w '%{http_code}' -X POST -H 'Content-Type: application/vnd.git-lfs+json'"
+code = client.succeed(
+    f"{lfs_post} -d '{{\"operation\":\"download\",\"objects\":[]}}' http://box:7490/ann/nope.git/info/lfs/objects/batch"
+)
+assert code == "404", code
+assert json.loads(client.succeed("cat /tmp/out"))["message"], "no message"
+
 # no pushing over HTTP
 client.succeed("cd /tmp/c && git config user.name x && git config user.email x@example.org && echo x > x && git add x && git commit -q -m x")
 client.fail("cd /tmp/c && git push origin main")

@@ -2,6 +2,8 @@
   lib,
   pkgs,
   git,
+  # stock git-lfs, which the large-file tests drive through git-lfs-commonty
+  git-lfs,
   # the check runs every test of every crate; the package alone skips them
   runTests ? false,
   # the box's service instead of the device's tools
@@ -37,11 +39,16 @@ let
       }).workspaceMembers;
   device = members.commonty-git.build;
   box = members.commonty-git-box.build;
-  # tests that drive stock git, which runs the helper from PATH
+  # tests that drive stock git and git-lfs, which run the helper and the
+  # transfer agent from PATH
   withGit =
     m: inputs:
     ((rust.tested m).override {
-      testInputs = [ git ] ++ inputs;
+      testInputs = [
+        git
+        git-lfs
+      ]
+      ++ inputs;
     }).test;
 in
 if runTests then
@@ -75,6 +82,8 @@ else if forBox then
     meta.mainProgram = "commonty-git-box";
   }
 else
+  # git-remote-commonty, git-lfs-commonty (git-lfs's transfer agent) and
+  # commonty-git; git and git-lfs come from the device
   pkgs.symlinkJoin {
     name = "commonty-git";
     paths = [ device ];
