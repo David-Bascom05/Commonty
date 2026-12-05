@@ -419,6 +419,7 @@ pub struct Service {
     added_by: BTreeMap<Key, (Key, u64)>,
     // the access records (orgs.rs)
     pub(crate) access: crate::orgs::Book,
+    pub(crate) mls: crate::mls::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -467,6 +468,7 @@ impl Service {
             signup_email: BTreeMap::new(),
             added_by: BTreeMap::new(),
             access: crate::orgs::Book::default(),
+            mls: crate::mls::Store::default(),
         }
     }
 
@@ -578,6 +580,9 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
+            if s.mls.restore_one(&k, &v)? {
+                continue;
+            }
             if k.starts_with("a:") {
                 access.push((k, v));
                 continue;
@@ -1654,6 +1659,9 @@ impl Service {
             "access" if post => got(self.access.post(&self.owner, &self.state, &self.records, body, now)),
             "access/mine" if post => got(self.access.mine(&self.owner, &self.state, body, now)),
             _ => {
+                if let Some(r) = rest.strip_prefix("mls/") {
+                    return self.mls.handle(&self.owner, &self.state, &self.access, method, r, query, body, now);
+                }
                 if let Some(id) = rest.strip_prefix("access/") {
                     if method != "GET" {
                         return Reply::error(405, "method not allowed");
