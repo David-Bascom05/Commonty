@@ -343,7 +343,7 @@ function marked(text, ranges) {
 }
 
 function codeHit(h) {
-  return el("div", { className: "card hit" },
+  return el("div", { className: "card code-hit" },
     el("div", { className: "hit-head" }, avatar(h.owner, 20),
       link(to.repo(h.owner, h.repo), { className: "rname", text: `${h.owner}/${h.repo}` }),
       el("span", { className: "slash", text: "/" }),
@@ -452,7 +452,7 @@ function branchPicker(p, host, repo, ref, target) {
   const label = el("span", { className: "ref", text: /^[0-9a-f]{40,64}$/.test(ref) ? short(ref) : ref });
   const button = el("button", { type: "button", className: "gbtn", ariaHasPopup: "menu" }, icon("branch", 16), label, icon("down", 14));
   const [find, input] = findField("Find a branch", () => draw());
-  const list = el("div", { className: "items" });
+  const list = el("div", { className: "pitems" });
   const panel = el("div", { className: "pop branches-pop", role: "menu" }, find, list,
     link(to.branches(p.owner, p.repo), { className: "all", text: "All branches" }));
   let names = null;
@@ -503,10 +503,10 @@ function crumbs(p, ref, path, lastIsFile) {
 }
 
 function lastBar(p, c, extra) {
-  if (!c) return el("div", { className: "last-bar" }, el("span", { className: "msg", text: "No commits yet" }));
+  if (!c) return el("div", { className: "last-bar" }, el("span", { className: "cmsg", text: "No commits yet" }));
   return el("div", { className: "last-bar" }, avatar(c.author?.name ?? "?", 24),
     el("span", { className: "who", text: c.author?.name ?? "" }),
-    link(to.commit(p.owner, p.repo, c.id), { className: "msg", text: c.summary }),
+    link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary }),
     el("span", { className: "id", text: short(c.id) }),
     el("span", { className: "when", text: ago(c.committer?.time ?? c.author?.time) }),
     extra);
@@ -527,7 +527,7 @@ function code(p, host, root) {
       const head = log.commits?.[0];
       const lasts = new Map();
       const rows = tree.entries.map((e) => {
-        const msg = el("span", { className: "msg" });
+        const msg = el("span", { className: "cmsg" });
         const when = el("span", { className: "when" });
         lasts.set(e.name, [msg, when]);
         const target = e.kind === "dir" ? to.tree(p.owner, p.repo, p.ref, e.path) : to.blob(p.owner, p.repo, p.ref, e.path);
@@ -545,7 +545,7 @@ function code(p, host, root) {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];
           if (!c) continue;
-          msg.replaceWith(link(to.commit(p.owner, p.repo, c.id), { className: "msg", text: c.summary }));
+          msg.replaceWith(link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary }));
           when.textContent = ago(c.committer?.time ?? c.author?.time);
         }
       }).catch(() => {});
@@ -596,7 +596,7 @@ function readmeCard(p, host, ref, b) {
 
 function goToFile(p, host, ref) {
   const [find, input] = findField("Go to file", () => draw(), 220);
-  const list = el("div", { className: "items" });
+  const list = el("div", { className: "pitems" });
   const panel = el("div", { className: "pop files-pop", role: "listbox" }, list);
   panel.hidden = true;
   let all = null;
@@ -651,7 +651,7 @@ function file(p, host, root) {
       branchPicker(p, host, repo, ref, (b) => to.blob(p.owner, p.repo, b, path)),
       crumbs(p, ref, path, true),
       linkBtn(to.commits(p.owner, p.repo, p.ref, path), "History", "clock"));
-    const bar = el("div", { className: "card last-card" }, el("div", { className: "last-bar" }, el("span", { className: "msg", text: "Loading…" })));
+    const bar = el("div", { className: "card last-card" }, el("div", { className: "last-bar" }, el("span", { className: "cmsg", text: "Loading…" })));
     const body = el("div", { className: "card" }, loading());
     const col = el("div", { className: "file-col" }, tools, bar, body);
     main.append(side, col);
@@ -703,7 +703,7 @@ function commits(p, host, root) {
         el("h2", {}, icon("commit", 16), d),
         el("div", { className: "card" }, cs.map((c) => el("div", { className: "crow" },
           el("div", { className: "what" },
-            link(to.commit(p.owner, p.repo, c.id), { className: "msg", text: c.summary }),
+            link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary }),
             el("span", { className: "by" }, avatar(c.author?.name ?? "?", 18), el("b", { text: c.author?.name ?? "" }), el("span", { text: ago(c.committer?.time ?? c.author?.time) }))),
           link(to.commit(p.owner, p.repo, c.id), { className: "id", text: short(c.id) }),
           copyButton(c.id, "Copy commit id"),
@@ -779,7 +779,7 @@ function branches(p, host, root) {
           el("span", { className: "bname" }, link(to.tree(p.owner, p.repo, b.name, ""), { className: "mono", text: b.name }),
             isDefault ? el("c-badge", { text: "Default", tone: "blue" }) : null,
             b.conflictOf ? el("c-badge", { text: `Conflict with ${b.conflictOf}`, tone: "amber" }) : null),
-          b.commit ? link(to.commit(p.owner, p.repo, b.commit.id), { className: "msg", text: b.commit.summary }) : el("span"),
+          b.commit ? link(to.commit(p.owner, p.repo, b.commit.id), { className: "cmsg", text: b.commit.summary }) : el("span"),
           el("span", { className: "when", text: ago(b.commit?.committer?.time ?? b.commit?.author?.time) }),
           end);
       }) : [nothing(all.length ? "No branch matches" : "No branches yet")]));

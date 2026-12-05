@@ -141,7 +141,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .pop { position: absolute; top: 44px; z-index: 10; display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
 .branches-pop { left: 0; width: 280px; padding: 8px; gap: 2px; }
 .branches-pop .gfind { width: 100%; height: 34px; margin-bottom: 6px; }
-.pop .items { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
+.pop .pitems { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; }
 .pop .item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm); font-size: 14px; color: var(--ink); }
 .pop .item:hover, .pop .item:focus-visible { background: var(--bar); color: var(--ink); }
 .pop .item[aria-checked="true"] { font-weight: 700; }
@@ -164,8 +164,8 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .crumbs .here { font-weight: 700; overflow-wrap: anywhere; }
 .git .last-bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 16px; background: var(--bar); font-size: 14px; min-width: 0; }
 .git .last-bar .who { font-weight: 700; white-space: nowrap; }
-.git .last-bar .msg { flex: 1; min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.git .last-bar a.msg:hover { color: var(--link); text-decoration: underline; }
+.git .last-bar .cmsg { flex: 1; min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git .last-bar a.cmsg:hover { color: var(--link); text-decoration: underline; }
 .git .last-bar .id { font: 13px var(--mono); color: var(--ink-2); }
 .git .last-bar .when { color: var(--ink-2); white-space: nowrap; }
 .git .last-card .last-bar { height: 48px; background: var(--paper); gap: 10px; }
@@ -176,8 +176,8 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .frow .fname:hover span { color: var(--link); text-decoration: underline; }
 .git .frow .fname .i-folder { color: var(--link); }
 .git .frow .fname .i-file { color: var(--ink-3); }
-.git .frow .msg { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.git .frow a.msg:hover { color: var(--link); text-decoration: underline; }
+.git .frow .cmsg { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git .frow a.cmsg:hover { color: var(--link); text-decoration: underline; }
 .git .frow .when { text-align: right; color: var(--ink-2); white-space: nowrap; }
 .git .readme-head { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 20px; border-bottom: 1px solid var(--line-soft); font-size: 14px; font-weight: 700; }
 .git .readme-head .icon { width: 16px; height: 16px; color: var(--ink-3); }
@@ -206,8 +206,8 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .crow { display: flex; align-items: center; gap: 14px; padding: 12px 18px; }
 .git .crow + .crow { border-top: 1px solid var(--line-soft); }
 .git .crow .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.git .crow .msg { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.git .crow .msg:hover { color: var(--link); text-decoration: underline; }
+.git .crow .cmsg { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git .crow .cmsg:hover { color: var(--link); text-decoration: underline; }
 .git .crow .by { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
 .git .crow .by b { font-weight: 600; color: var(--ink); }
 .git .crow .id { font: 13px var(--mono); color: var(--link); }
@@ -232,8 +232,8 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .brow .bname { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .git .brow .bname a { font: 500 14px var(--mono); color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .brow .bname c-badge { height: 22px; padding: 0 9px; }
-.git .brow .msg { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.git .brow .msg:hover { color: var(--link); text-decoration: underline; }
+.git .brow .cmsg { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git .brow .cmsg:hover { color: var(--link); text-decoration: underline; }
 .git .brow .when { text-align: right; color: var(--ink-2); white-space: nowrap; }
 .git .brow .end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .git .brow .ask { color: var(--ink-2); white-space: nowrap; }
@@ -273,7 +273,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
   .git .tools { flex-wrap: wrap; }
   .git .tools .grow { display: none; }
   .git .frow { grid-template-columns: minmax(0, 1fr) auto; }
-  .git .frow .msg { display: none; }
+  .git .frow .cmsg { display: none; }
   .git .last-bar .id, .git .last-bar .when { display: none; }
   .git .tree-side { display: none; }
   .git .file-col { padding: 16px; }
@@ -281,7 +281,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
   .git .crow { padding: 12px 14px; gap: 10px; }
   .git .crow .sq { display: none; }
   .git .brow { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 14px; }
-  .git .brow .msg, .git .brow .when { display: none; }
+  .git .brow .cmsg, .git .brow .when { display: none; }
   .clone-pop { width: min(400px, calc(100vw - 32px)); }
   .files-pop { width: min(380px, calc(100vw - 32px)); }
   .new-form .owner-name { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1.4fr); }
