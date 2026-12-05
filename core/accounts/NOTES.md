@@ -226,24 +226,40 @@
 
 ## Access records (core/src/access.rs, worker/src/orgs.rs; 2026-12-05)
 
-- A record is named by a random id its creator picks. Who knows the id reads
-  it: its people are told it (`POST /v1/access/mine`, signed by a way), boxes
-  get it with writes. Nobody else learns who is in it. The organisation's
-  names-log key (`whose`) is public; the record id is not.
+- An organisation and a person each have one record, its id a hash of the
+  fleet and whose it is (`orgs::record_id`): the Worker cannot serve a
+  second one for them, and the first change must name that id.
+- Only its people read a record: `POST /v1/access/read` (a page of at most
+  500 changes from `from`), signed by one of their ways with the time, for
+  someone the record reaches now. Anyone else, a removed person included,
+  gets the same refusal whether the record exists or not. Boxes do not read
+  records yet; a box key the record lists is the way in when they do.
+  `POST /v1/access/mine` lists a person's records. Team names are plain to
+  the record's people.
 - An organisation's key is a hash of the fleet, its founder, the founding's
   sequence number and its name (`wire::org_key`): no secret exists for it,
   and it cannot be aimed at a key in use. A held name is not founded over.
 - Each change is signed with the names log's length and head its signer saw
-  and the signer's own time; the Worker judges it at the log's end, never
-  before what the signer saw, and every check after does the same with the
-  position stored. Time rules (the daily window for new key sets, succession)
-  use the signed time, bounded by the log records around its position.
+  and the signer's own time, never after the Worker's. The Worker judges it
+  at the log's end, at most 16 records past what the signer saw
+  (`NAMES_BEHIND`), and every check after does the same with the position
+  stored. Devices refuse changes dated more than five minutes past their
+  own clock. Names records are never dated before the latest access change,
+  so a clock going back moves nothing out of place. Time rules (the daily
+  window for new key sets, succession) use the signed time.
   What stays: a lying Worker with a removed device's key can place that
-  device's change at a position before its removal, if no other change of
-  the record came after the removal.
-- Changes are refused only by rules: there is no cap on a record's length,
-  and taking access back is never refused for room. New thing key sets from
-  grants are bounded per account and per record per day (`MAX_MADE`,
-  `MAX_MADE_ALL`); grants, teams and people have bounds far above honest
-  use, for the Worker's time (a benchmark in core/tests/access.rs).
+  device's change up to 16 names records before its removal.
+- The Worker keeps each record's folded state, never its changes, in
+  memory: a snapshot (`A:<id>`) is written with every change and read back
+  at a cold start, which never replays changes. Changes are kept under
+  `~a:<id>:<index>`, after everything a cold start loads, and read a page at
+  a time from storage. A snapshot that does not read keeps its record out
+  (said in the log), never the names log or other records.
+- Changes are refused only by rules and bounds that leave take-backs free:
+  a day's changes per record (`DAY_CHANGES`) and a record's changes in all
+  (`RECORD_CHANGES`, 200,000) count everything but take-backs, which need
+  something before them to take back. New thing key sets from grants are
+  bounded per account and per record per day (`MAX_MADE`, `MAX_MADE_ALL`);
+  grants, teams and people have bounds far above honest use, for the
+  Worker's time (a benchmark in core/tests/access.rs).
 - The people a change names must be members of the fleet.

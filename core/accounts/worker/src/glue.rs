@@ -8,7 +8,7 @@
 // due for the mail Worker is sent after each request and at the alarm.
 
 use crate::mailside::MailSide;
-use crate::service::{Service, Writes};
+use crate::service::{Page, Service, Writes};
 use std::cell::RefCell;
 use worker::*;
 
@@ -51,7 +51,9 @@ impl Users {
         if self.service.borrow().is_some() {
             return Ok(());
         }
-        let map = self.state.storage().list().await?;
+        // everything but access records' changes, which sort last ("~a:")
+        // and are read a page at a time when asked for
+        let map = self.state.storage().list_with_options(ListOptions::new().end("~")).await?;
         let mut stored = Vec::new();
         for key in map.keys() {
             let key = key?
@@ -71,6 +73,25 @@ impl Users {
             *slot = Some(s);
         }
         Ok(())
+    }
+
+    // a page of an access record's changes, from storage
+    async fn page(&self, p: &Page) -> Result<String> {
+        let map = self
+            .state
+            .storage()
+            .list_with_options(ListOptions::new().start(&p.start).end(&p.end))
+            .await?;
+        let mut changes = Vec::new();
+        for key in map.keys() {
+            let key = key?;
+            if let Some(v) = map.get(&key).as_string() {
+                if let Ok(c) = serde_json::from_str::<serde_json::Value>(&v) {
+                    changes.push(c);
+                }
+            }
+        }
+        Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes }).to_string())
     }
 
     async fn store(&self, w: Writes) -> Result<()> {
@@ -202,6 +223,10 @@ impl DurableObject for Users {
         if let Err(e) = self.send_mail().await {
             console_error!("the mail Worker: {e}");
         }
+        let body = match &reply.page {
+            Some(p) => self.page(p).await?,
+            None => reply.body,
+        };
         let headers = Headers::new();
         if url.path() == crate::held::PAGE_PATH {
             for (k, v) in crate::held::PAGE_HEADERS {
@@ -210,7 +235,7 @@ impl DurableObject for Users {
         } else {
             headers.set("content-type", "application/json")?;
         }
-        Ok(Response::ok(reply.body)?
+        Ok(Response::ok(body)?
             .with_status(reply.status)
             .with_headers(headers))
     }

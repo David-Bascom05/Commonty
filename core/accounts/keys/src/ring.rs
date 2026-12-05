@@ -214,7 +214,11 @@ impl KeyRing {
     // Brings every set of `record` this device's account holds up to the
     // record as `users` checks it now.
     pub fn sync(&mut self, users: &Users, t: &dyn Transport, record: &Key) -> Result<Synced, String> {
-        let chain = users.access_read(record)?;
+        // someone no longer in the record is not let read it: they hold no set
+        let chain = match users.access_read(record, &self.account, self.way.as_ref()) {
+            Err(e) if e.ends_with("(409): refused: NotHolder") => return Ok(Synced::default()),
+            other => other?,
+        };
         let names = users.records();
         let mut truth = Truth::new(self.owner, &names, *record, &chain.changes);
         let mut out = Synced::default();
@@ -619,7 +623,7 @@ impl KeyRing {
     // ways, whoever's they are. Every honest device refuses it.
     #[doc(hidden)]
     pub fn commit_adding(&mut self, users: &Users, t: &dyn Transport, record: &Key, at: &Where, extra: &[Key]) -> Result<bool, String> {
-        let chain = users.access_read(record)?;
+        let chain = users.access_read(record, &self.account, self.way.as_ref())?;
         let names = users.records();
         let mut truth = Truth::new(self.owner, &names, *record, &chain.changes);
         let epoch = keys_for(&chain.access, &self.account)
