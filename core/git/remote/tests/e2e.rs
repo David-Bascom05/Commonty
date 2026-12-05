@@ -247,8 +247,15 @@ fn stock_git_end_to_end() {
     for b in ["box1", "box2"] {
         std::fs::rename(tips_dir(b).join(&newest), w.p(&format!("{b}.withheld"))).unwrap();
     }
+    // the device kept what it saw: the newest tip stands
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    assert_eq!(w.git("laptop", "a", &["rev-parse", "origin/main"]).trim(), pubpush);
+    // without its own copies, it refuses the older answer outright
+    let state = std::fs::read_dir(w.p("a/.git/commonty")).unwrap().flatten().next().unwrap().path();
+    std::fs::rename(state.join("records"), w.p("records.aside")).unwrap();
     let back = w.fails("laptop", &w.p("a"), "git", &["fetch", "origin"]);
     assert!(back.contains("went back"), "{back}");
+    std::fs::rename(w.p("records.aside"), state.join("records")).unwrap();
     for b in ["box1", "box2"] {
         std::fs::rename(w.p(&format!("{b}.withheld")), tips_dir(b).join(&newest)).unwrap();
     }

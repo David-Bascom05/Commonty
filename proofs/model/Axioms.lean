@@ -1,6 +1,7 @@
 import Storage
 import Accounts
 import Mail
+import Git
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -229,3 +230,14 @@ import Mail
 #print axioms Mail.Stream.open_seal
 #print axioms Mail.Stream.open_is_sealing
 #print axioms Mail.Stream.open_exact
+#print axioms Git.Tips.key_ne_of_id_ne
+#print axioms Git.Tips.winner_set
+#print axioms Git.Tips.winner_perm
+#print axioms Git.Tips.winner_set_eq
+#print axioms Git.Tips.no_rollback
+#print axioms Git.Tips.served_signed
+#print axioms Git.Tips.next_push_wins
+#print axioms Git.Tips.box_monotone
+#print axioms Git.Tips.box_signed
+#print axioms Git.Tips.reader_monotone
+#print axioms Git.Tips.conflict_not_winner

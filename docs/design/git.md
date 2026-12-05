@@ -264,11 +264,61 @@ cookies and no sign-in, and offers only the HTTPS clone address.
 
 ## Built and not yet
 
-Built: nothing; repositories can already be stored as files (storage.md).
+Built (`core/git/`):
+
+- `commonty-git-core`: the pure rules (repository, ref and topic names; the
+  fold of tip records, conflicts, the next number, never going back),
+  property-tested and modelled in Lean (`proofs/model/Git`).
+- `commonty-git` (`core/git/remote`): `git-remote-commonty`, the signed tip
+  and repository records, a repository kept by storage (private) or written
+  to every box (public), going public and back, the 50 MB limit; and
+  `commonty-git` (`name`, `owner`, `list`, `public`, `private`, `describe`).
+  A public push, going public and a public description need every box the
+  device knows to answer and a repository record no older than the device
+  has seen, so a device that missed the repository going private writes
+  nothing in the clear. Reads from boxes are checked against the hashes the
+  names carry, and a box's bytes that do not match are passed over.
+- `commonty-git-view`: trees, files, history, diffs and README in the API's
+  shapes, read with gitoxide, and the search library (repositories and code,
+  ranked) the box and the app share. A commit is shown by its id only if a
+  branch or tag reaches it.
+- `commonty-git-box` (`os/services/git`): the box's service, on 127.0.0.1:
+  every record checked against the owner's account and kept, the refs set to
+  the signed tips, packs taken in by git, git http-backend for cloning,
+  the API and search. A username is served only for the owner the names log
+  gives it; a record naming someone else's username takes nothing of theirs
+  down. What no served tip reaches is pruned. On when fleet.json has
+  `gitUrl` and `usersUrl` (neither is set yet).
+- Tests: the rules' property tests; stock git end to end on two devices
+  (push, clone, refused push, force-push, pushes made apart, going public and
+  back, a stale device writing nothing in the clear, a rollback refused, the
+  file limit); the boxes holding ciphertext only for a private repository; a
+  box serving signed tips only (one taken away, an unsigned one, another
+  owner's claim to the name, a force-push dropping a commit, going private);
+  the API and search; `git-vm`, a public clone over HTTP from another
+  machine.
 
 Not yet:
 
-- `git-remote-commonty` and signed branches.
-- The site and its tunnel.
-- Public repositories, and private ones in the app.
-- Sharing, issues and pull requests, CI.
+- The tunnel and DNS for git.commonty.org (proposed below, not made).
+- The app's `git` command and pages: the API is settled above; the pages are
+  being built.
+- Boxes telling each other of a push: a box that missed one serves the older
+  tip until the owner's device reaches it.
+- A packed history in a public repository's old packs stays on the boxes'
+  stores after a force-push (the box serves none of it): a leaked secret must
+  be rotated, as on GitHub.
+- Large-file storage, mirroring to GitHub, sharing, issues and pull
+  requests, CI.
+
+## The way in (proposed, not made)
+
+One more Cloudflare tunnel, `commonty-git`, remote-managed, with one route:
+`git.commonty.org` to `http://127.0.0.1:7490`. Every box that serves git
+runs a connector for it with the same token (`git-tunnel-token` in its
+sops secrets, read by `commonty-git-tunnel.service`), so Cloudflare sends
+each request to a box that is up. It carries nothing else: SSH keeps each
+box's own tunnel. Making it: the tunnel and its route in Cloudflare, the
+token into each serving box's secrets, `gitUrl` and `usersUrl` in
+fleet.json, and git.commonty.org's DNS moved from the old system to the
+tunnel.

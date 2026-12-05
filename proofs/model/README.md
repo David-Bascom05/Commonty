@@ -605,3 +605,31 @@ Lean's standard axioms only.
   opens to itself), `open_is_sealing` (whatever opens is the honest sealing of what it opened
   to). The nonce is modelled as the pair (index, last); `MailCore.stream.nonce_inj` proves the
   Rust's 12 bytes are injective in it.
+
+# Git proofs (`Git/`)
+
+`Git/Tips.lean` models how a branch's tip is chosen from its signed records
+(`core/git/core/src/tips.rs`). A record is `(id, seq, prev, settles, live)`; the tip is the record
+last in the order "seq, then id" (ids compared byte by byte, so distinct ids never tie:
+`Git.Tips.key_ne_of_id_ne`); a record counts only if signed by a signer the account lists, the
+predicate `valid`. `lake env lean Axioms.lean` prints what each rests on: Lean's standard
+axioms only.
+
+- `Git.Tips.winner_set`, `winner_perm`: the tip's `(seq, id)` depends only on which records are
+  held, not their order or how often each is held. `winner_set_eq`: when an id names one
+  record, the tip itself is the same.
+- `Git.Tips.no_rollback`: for records `S ⊆ T`, the tip of `T` is not behind the tip of `S`.
+  Holding more records never gives an older tip.
+- `Git.Tips.served_signed`: the tip of the valid records is one of the records and valid.
+- `Git.Tips.box_monotone`, `box_signed`: a box that keeps every record it ever checked (what it
+  holds grows by the valid records of each batch) never serves a tip behind one it served
+  before, whatever batches arrive; starting empty, it serves only valid records it was sent.
+- `Git.Tips.reader_monotone`: a reader that accepts an answer only if it is not behind its mark,
+  then moves the mark there, accepts only answers not behind its starting mark and each not
+  behind every one it accepted before, whatever a lying source sends.
+- `Git.Tips.conflict_not_winner`: a conflict is never the tip, nor shares its `(seq, id)`.
+- `Git.Tips.next_push_wins`: a push numbered one past the tip it saw becomes the tip.
+
+Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_less`, `winner`,
+`superseded`) compute these definitions; the ids' order is any linear order, `Bytes` being the
+32-byte lexicographic one.
