@@ -91,9 +91,86 @@ OS (os.md): each box gives it room on its ZFS data pool.
 - If a stolen device got onto a box that missed its revoke, or revoked the
   owner's other devices first, the recovery key takes the account back on
   every box; the devices that did it are revoked.
-- One recovery key, downloaded when the owner starts. Losing it and every
+- One recovery key, downloaded when the owner starts, and replaced from a
+  device with it (Replacing the recovery key, below). Losing it and every
   device loses the files: nobody can reset it. Emailing a locked copy may come
   later.
+
+## Replacing the recovery key
+
+The recovery key is the account's root: it signs the first link, may take
+the account back, and every generation is sealed to its recovery half.
+Replacing it moves that root to a new key and leaves the old one with
+nothing it can sign and nothing new it can open.
+
+- The account keeps its name on the boxes: the first root's public key, as
+  every box's list of owners, the storage Worker and the "this box is mine"
+  records know it. The root in force is a second thing: the first root
+  until a hand-over, then the key the newest hand-over named.
+- The hand-over is a link signed by the root in force. It names the new
+  root, which signs the same link too (proof that its holder made it), a
+  new recovery half, and a new generation sealed to the link's devices and
+  the new recovery half only, with the one before sealed under it. It must
+  move the generation. A hand-over never names a key that was ever the
+  account's root, or one of its devices, and no link ever lists a root, old
+  or current, as a device.
+- A link's recovery half changes only at a hand-over, and every seal in a
+  link goes to its recovery half or to one of its devices.
+- From the hand-over on, only the new root and the devices count: links
+  after it are checked against the new root, and boxes, the storage Worker
+  and devices take records and requests from the new root and the devices
+  the newest link lists. The old root is a stranger: its chain links, new
+  generations, stripe and keep records, "this box is mine" records,
+  requests and take-backs are refused.
+- Linear: a box (and the Worker) never takes a branch that leaves its chain
+  at or before the last hand-over it holds, whoever signed it; past a
+  hand-over it takes extensions, and the new root's take-backs after it. So
+  at every box the first hand-over it takes wins, and a second hand-over by
+  the old root, before or after, is refused there for good. Each box keeps
+  the head it took (`account-head`), so a box that lost its chain still
+  never goes back.
+- A box that missed the hand-over still takes the old root, until it has
+  the link: then nothing the old root signs counts there, records it took
+  meanwhile included. Every sync pushes the link to every box and to the
+  Worker, and status lists the boxes that do not have it yet, as for a
+  revoke.
+- The boxes are not one ledger: if someone else holds the old key, they
+  can race a hand-over of their own to boxes that have not taken the
+  owner's yet, and keep those. Replacing a key that may have been seen is
+  a race against whoever saw it; done at once, the owner's reaches every
+  reachable box and the Worker in one step.
+- Re-sealing is a revoke's: records are signed again by the device, every
+  bundle is rewritten under the new generation in the background, each
+  device seals its catalog anew at its next sync, and "this box is mine"
+  records move to the new generation at the next look. The old pieces go
+  at the next cleanup, once every device has synced.
+- Crashes: once any box holds the hand-over, everything stays readable by
+  the new key (its generation seals every older one) and by the devices;
+  re-sealing is marked on the device (`resync`) and resumes at the next
+  sync, from wherever it stopped. If no box took the link, nothing changed:
+  the old key still works, and the app says so.
+- Signing in with the new key needs the account's name: the app finds the
+  account's storage name by username at the users Worker; the storage
+  command takes it as `--account`.
+
+What a holder of the old key can still do, and cannot:
+
+- They can read whatever they copied before the hand-over: the old key
+  opens every generation up to it, so every version of every file that
+  existed then, if they also kept the pieces. They can also fetch pieces
+  from a box that has not taken the hand-over, or that its operator gives
+  them; those hold only data written before it, and go at the next cleanup.
+- They can compute chunk names: the naming key is the first master's and
+  stays, so chunks written before and after still share names. It opens
+  nothing; names are only stored inside sealed catalogs. The offline
+  repair stand-in's key is made from it too: its receipts delete nothing.
+- They hold the "this box is mine" slot keys of the generations they
+  had, until the records move to new slots, as a revoked device does.
+- They cannot open any generation made at or after the hand-over, so
+  nothing written after it: files, catalogs, "this box is mine" records.
+- Once a box or the Worker has the hand-over, nothing they sign counts
+  there, and they cannot hand over again. At the users Worker their key
+  speaks for nobody from the moment it takes the step (accounts.md).
 
 ## History
 
@@ -277,6 +354,11 @@ Only the owner reads, and nothing is faked:
 11. The recovery key alone recovers everything; without any key, nothing can be.
 12. A box missing part of its pieces passes N random checks only with a
     probability that is provably small.
+13. Replacing the recovery key: once a box or the Worker holds a hand-over,
+    no step it takes accepts anything the old root signed; a root hands over
+    at most once on any chain a box takes (no two accepted successors); and
+    every generation made after the hand-over is sealed only to the new
+    recovery half and the devices.
 
 Not proofs, and as important:
 

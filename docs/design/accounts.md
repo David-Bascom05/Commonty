@@ -99,7 +99,12 @@ about them. Git (git.md) and storage (storage.md) build on it.
   (five) and then locks (an hour, doubling with each try after, up to a week). It must be at least 12 characters, pass a strength estimate
   of 10^12 guesses (zxcvbn), and not be on a common or leaked password list
   shipped with the app.
-- A recovery key, saved by the person.
+- A recovery key, saved by the person. It can be replaced from a device
+  already in (Settings, Account), with the current key typed: a new key is
+  shown in the same form as at sign-up, the person confirms it is saved,
+  and only then is anything changed. Devices never hold the master key, so
+  the current key is needed to sign the hand-over (storage.md, Replacing
+  the recovery key).
 - Signing in happens once a sitting, not once a service. The device's key is
   in its secure hardware and works only after Face ID, a fingerprint, Windows
   Hello or the device's PIN. One unlock, when the app is opened,
@@ -119,6 +124,18 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - Passkeys all lost: a device already signed in can register new ones.
 - Everything lost but the recovery key: it restores the account and every
   file.
+- A recovery key that may have been seen: replaced (Signing in). At the
+  users Worker the account's root moves in one signed step, `rotate-root`:
+  signed by the root in force, co-signed by the new root, which must be a
+  key nobody uses or is waiting for. The old root joins the account's
+  removed keys, so it never speaks for the account or anyone again, and
+  signing in with it is refused. The account's storage name (the first
+  root) is kept beside it, since the root no longer names it. The app
+  hands over at the boxes first and at the users Worker only once a box
+  holds the hand-over; the signed step waits on the device and is sent
+  again until taken. The step names no name, so the names log's rule
+  cut-over (records before `RULE_CUTOVER` meet only the first name rule)
+  does not touch it.
 - Everything lost, recovery key included: the account and its files are gone
   for good. There is no admin reset and no recovery contacts: nobody else can
   ever take an account over or open its files.
