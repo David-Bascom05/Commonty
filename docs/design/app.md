@@ -47,7 +47,8 @@ Decided 2026-12-05 (David).
 - A space is the person's own things, or one organisation's (accounts.md,
   Organisations). The header's switcher shows the current space's name and
   icon, always, so nothing lands in the wrong one; its menu lists the
-  person's own space and every organisation they belong to.
+  person's own space first, then their families, then their other
+  organisations, a group with nothing in it left out.
 - The switcher is on every screen, Home included. Choosing a space scopes
   Home, Files, Git and Photos: only that space's things, and only the
   services the person has there (a contractor with Git in Acme sees Git
