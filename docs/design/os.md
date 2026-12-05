@@ -175,11 +175,15 @@ A box restarts itself when it hangs, and sheds services, never its core, when
 memory runs short.
 
 **Watchdog.** systemd feeds the machine's own watchdog every few seconds and
-the machine restarts if that stops for 30 seconds; the early boot does the same
-with 60. Intel, AMD and ACPI-described timers are loaded where present, the one
-QEMU offers in tests; ARM boards load theirs from the firmware's description.
-With none, the kernel's software watchdog stands in: it catches a stuck system,
-not a dead kernel. A restarted box unlocks as after any restart. Each boot
+the machine restarts if that stops for 30 seconds. Exactly one timer is armed:
+one the firmware describes loads by itself; otherwise the first of QEMU's, the
+ACPI-described, AMD's and Intel's that finds its timer, and no other. A second
+driver is not harmless: Intel's lifts the chipset's reboot guard while it loads,
+and a box restarted by the watchdog was seen to restart again mid-boot that way
+(in QEMU). ARM boards load theirs from the firmware's description. With none,
+the kernel's software watchdog stands in: it catches a stuck system, not a dead
+kernel. The early boot has no hardware watchdog; a failed early boot restarts
+by itself, and one waiting to unlock waits on purpose. A restarted box unlocks as after any restart. Each boot
 notes why the last one ended: the watchdog fired (the timer says so), it never
 shut down (a power cut, crash or hang), or cleanly. For the first hour after
 either of the first two the report says so, which also holds a rollout behind

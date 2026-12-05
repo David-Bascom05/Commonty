@@ -8,14 +8,18 @@
   ...
 }:
 let
-  # the timers on common machines: Intel chipsets, AMD chipsets, the ACPI
-  # table newer servers describe theirs in, and the one QEMU offers. On other
-  # machines (ARM) the firmware's description loads the right driver by itself
+  # the timers on common machines: the one QEMU offers, the ACPI table newer
+  # servers describe theirs in, AMD chipsets, Intel chipsets. On other machines
+  # (ARM) the firmware's description loads the right driver by itself.
+  # None loads by itself: only the first that finds its timer, and only if the
+  # machine has no other, so one timer is armed. A second driver is not
+  # harmless: the Intel one lifts its chipset's reboot guard while it loads, and
+  # a timer the firmware left running restarts the box again mid-boot
   hardware = lib.optionals pkgs.stdenv.hostPlatform.isx86 [
-    "iTCO_wdt"
-    "sp5100_tco"
-    "wdat_wdt"
     "i6300esb"
+    "wdat_wdt"
+    "sp5100_tco"
+    "iTCO_wdt"
   ];
   feed = 30;
   watchdog = pkgs.writeShellApplication {
@@ -64,9 +68,7 @@ in
     # a shutdown or restart that hangs is forced after this
     RebootWatchdogSec = "10min";
   };
-  # so a hang before the disks open is caught as well (the early boot's own
-  # watchdog setting is with the updates)
-  boot.initrd.availableKernelModules = hardware;
+  boot.blacklistedKernelModules = hardware;
 
   systemd.services.commonty-watchdog = {
     description = "The watchdog, and why the last boot ended";
