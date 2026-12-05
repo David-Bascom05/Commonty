@@ -40,6 +40,22 @@ people's homes, so private things open only in code installed on the device.
   upload: new files are encrypted to the account's public key, which needs no
   secret, and nothing is read until it is unlocked.
 
+## Spaces
+
+Decided 2026-12-05 (David).
+
+- A space is the person's own things, or one organisation's (accounts.md,
+  Organisations). The header's switcher shows the current space's name and
+  icon, always, so nothing lands in the wrong one; its menu lists the
+  person's own space and every organisation they belong to.
+- Choosing a space scopes the whole app: Home, Files, Git, Photos and
+  Search show only that space's things, and only the services the person
+  has there (a contractor with Git in Acme sees Git alone).
+- Search looks in the current space, with a choice to look everywhere.
+- The last space is remembered per device.
+- Later: a view across spaces (notifications, recent activity), from the
+  same menu.
+
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
