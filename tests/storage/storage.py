@@ -4,9 +4,10 @@
 # returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
 # Then "this box is mine": each member sees only their own boxes, renames one,
-# and removes one, whose pieces of theirs move to the other boxes. Last, a box
+# and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
-# read from the others, and it comes back whole.
+# read from the others, and it comes back whole. Last, the recovery key
+# replaced.
 import json
 import time
 from typing import Any, cast
