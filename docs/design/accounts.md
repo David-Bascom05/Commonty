@@ -265,12 +265,15 @@ once; each service says what its rungs mean and checks them at its edge.
   | Sharing | Everything with everyone | Everything with everyone |
 
 - No caps on size, for now.
-- In the app, Settings gains an Organisation section, titled Family for a
-  family, for each organisation the person belongs to or created: People
-  (add a person, choosing what and how much), Teams, each person's grants
-  and role, storage (the owner's or shared), and what happens to a leaver's
-  things. Someone with grants only sees what they were granted, and only
-  the sections of those services.
+- In the app, each organisation is a space (app.md, Spaces): the header's
+  switcher moves between the person's own and each organisation they belong
+  to, and the whole app shows that space's things and the services they
+  have there. Someone with grants only sees what they were granted, and only
+  those services: a contractor with Git sees Acme as Git alone.
+- Settings gains an Organisation section, titled Family for a family, for
+  each organisation the person belongs to or created: People (add a person,
+  choosing what and how much), Teams, each person's grants and role, storage
+  (the owner's or shared), and what happens to a leaver's things.
 
 ## Closing an account
 
