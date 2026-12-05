@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
+  accountDevices, accountCheck, pinnedOf, replacesAccount, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
   peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
@@ -617,6 +617,43 @@ test('devices count while the account lists them', async () => {
   assert.equal((await call(laptop, 'status'))[0], 200);
   assert.equal(await take(fixture.account.two), 409, 'the account before the revoke');
   assert.equal((await call(phone, 'status'))[0], 403);
+});
+
+// The recovery key replaced (docs/design/storage.md, Replacing the recovery
+// key): once this service takes the hand-over, the old root is refused, for
+// requests and chains, and a second hand-over by the old root never replaces
+// the first; before it, the old root's own hand-over would have been taken.
+test('the old root is refused once the hand-over is taken', async () => {
+  const { env, call } = await service();
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  const oldRoot = key(fixture.owner_seed);
+  const newRoot = key(fixture.account.handed_root_seed);
+  const laptop = key(fixture.account.laptop_seed);
+  const handed = decodeAccount(unhex(fixture.account.handed));
+  const race = decodeAccount(unhex(fixture.account.race));
+  const revoked = decodeAccount(unhex(fixture.account.revoked));
+  const checked = await accountCheck(handed, owner.pub);
+  assert.equal(checked.root, newRoot.pub);
+  assert.equal((await accountCheck(race, owner.pub)).root === newRoot.pub, false);
+  assert.equal(pinnedOf(handed), handed.links.length);
+  // either hand-over replaces the chain before both, never the other
+  assert.equal(replacesAccount(handed, revoked) && replacesAccount(race, revoked), true);
+  assert.equal(replacesAccount(race, handed) || replacesAccount(handed, race), false);
+  // a hand-over whose new root did not sign it is not the owner's
+  const forged = unhex(fixture.account.handed);
+  const at = forged.length - 64 - 64 - 1;
+  forged[at] ^= 1;
+  assert.equal(await accountCheck(decodeAccount(forged), owner.pub), null);
+  assert.equal(await take(fixture.account.revoked), 200);
+  assert.equal((await call(oldRoot, 'status'))[0], 200, 'the root before the hand-over');
+  assert.equal(await take(fixture.account.handed), 200);
+  assert.equal((await call(oldRoot, 'status'))[0], 403, 'the old root after it');
+  assert.equal((await call(newRoot, 'status'))[0], 200);
+  assert.equal((await call(laptop, 'status'))[0], 200);
+  assert.equal(await take(fixture.account.race), 409, 'the old root\'s second hand-over');
+  assert.equal(await take(fixture.account.revoked), 409);
+  assert.equal((await call(oldRoot, 'status'))[0], 403);
 });
 
 // Another owner the boxes serve uses the relay with its own account; an

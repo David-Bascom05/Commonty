@@ -11,7 +11,22 @@ fn link(signer: u8, gen: u64, devices: &[u8]) -> Link {
         gen,
         devices: devices.iter().map(|d| k(*d)).collect(),
         sealed_prev: false,
+        hands_over: false,
+        new_root: [0; 32],
+        recovery: k(200),
+        device_seals: vec![],
+        sealed_to: vec![],
     }
+}
+
+// a hand-over by `signer` to `to`, at generation `gen`, with recovery half `rec`
+fn hand(signer: u8, gen: u64, devices: &[u8], to: u8, rec: u8) -> Link {
+    let mut l = link(signer, gen, devices);
+    l.hands_over = true;
+    l.new_root = k(to);
+    l.sealed_prev = true;
+    l.recovery = k(rec);
+    l
 }
 
 fn chain(links: &[(u8, u64, &[u8])]) -> Vec<Link> {
@@ -93,13 +108,122 @@ proptest! {
     #[test]
     fn replacing_never_goes_back(stored in 0u64..20, new in 0u64..20, common in 0u64..20, root: bool) {
         let common = common.min(stored).min(new);
-        if may_replace(stored, new, common, root) {
+        if may_replace(stored, new, common, root, 0) {
             prop_assert!(new >= stored);
             if common < stored {
                 prop_assert!(root && new > stored);
             }
         }
         // an extension is always taken
-        prop_assert!(may_replace(stored, stored + new, stored, false));
+        prop_assert!(may_replace(stored, stored + new, stored, false, 0));
+    }
+
+    // a branch that leaves the held chain at or before its last hand-over is
+    // never taken, whoever signed it and however long it is
+    #[test]
+    fn a_hand_over_is_never_undone(stored in 1u64..20, new in 0u64..40, common in 0u64..20, root: bool, pin in 1u64..20) {
+        let pin = pin.min(stored);
+        let common = common.min(stored).min(new);
+        if may_replace(stored, new, common, root, pin) {
+            prop_assert!(common >= pin);
+        }
+    }
+}
+
+#[test]
+fn the_root_hands_over_and_the_old_one_signs_nothing_more() {
+    let first = k(0);
+    let base = vec![link(0, 0, &[1])];
+    // the root in force hands over to 50, at a new generation
+    let mut c = base.clone_links();
+    c.push(hand(0, 1, &[1], 50, 201));
+    assert!(chain_ok(&first, &c));
+    assert_eq!(root_at(&first, &c, c.len()), k(50));
+    assert_eq!(pinned(&c), 2);
+    // the new root signs on, at any generation above
+    let mut ok = c.clone_links();
+    let mut l = link(50, 5, &[1, 2]);
+    l.recovery = k(201);
+    ok.push(l);
+    assert!(chain_ok(&first, &ok));
+    // the old root signs nothing more, not even a link that changes nothing
+    let mut bad = c.clone_links();
+    let mut l = link(0, 5, &[1]);
+    l.recovery = k(201);
+    bad.push(l);
+    assert!(!chain_ok(&first, &bad), "the old root signs nothing after");
+    // nor hands over again
+    let mut again = c.clone_links();
+    again.push(hand(0, 2, &[1], 60, 202));
+    assert!(!chain_ok(&first, &again));
+    // the recovery half changes only at a hand-over
+    let mut moved = c.clone_links();
+    let mut l = link(1, 2, &[1]);
+    l.recovery = k(202);
+    moved.push(l);
+    assert!(!chain_ok(&first, &moved));
+}
+
+#[test]
+fn a_hand_over_needs_the_root_in_force_a_new_generation_and_a_fresh_key() {
+    let first = k(0);
+    let ok = |c: Vec<Link>| chain_ok(&first, &c);
+    // a device cannot hand over
+    assert!(!ok(vec![link(0, 0, &[1]), hand(1, 1, &[1], 50, 201)]));
+    // the generation must move, and the one before be sealed under it
+    assert!(!ok(vec![link(0, 0, &[1]), hand(0, 0, &[1], 50, 201)]));
+    let mut unsealed = hand(0, 1, &[1], 50, 201);
+    unsealed.sealed_prev = false;
+    assert!(!ok(vec![link(0, 0, &[1]), unsealed]));
+    // never back to a root it had, nor to a device
+    assert!(!ok(vec![link(0, 0, &[1]), hand(0, 1, &[1], 0, 201)]));
+    assert!(!ok(vec![
+        link(0, 0, &[1]),
+        hand(0, 1, &[1], 50, 201),
+        hand(50, 2, &[1], 0, 202)
+    ]));
+    assert!(!ok(vec![link(0, 0, &[1]), hand(0, 1, &[2], 1, 201)]));
+    // a chain cannot start with one
+    assert!(!ok(vec![hand(0, 0, &[1], 50, 201)]));
+    // no root, old or new, is ever a device
+    assert!(!ok(vec![link(0, 0, &[0])]));
+    assert!(!ok(vec![link(0, 0, &[1]), hand(0, 1, &[1, 50], 50, 201)]));
+    let mut c = vec![link(0, 0, &[1]), hand(0, 1, &[1], 50, 201)];
+    let mut l = link(50, 2, &[1, 0]);
+    l.recovery = k(201);
+    c.push(l);
+    assert!(!ok(c));
+    // and it seals only to its recovery half and its devices
+    let mut sealed = hand(0, 1, &[1], 50, 201);
+    sealed.device_seals = vec![k(101)];
+    sealed.sealed_to = vec![k(101), k(201)];
+    assert!(ok(vec![link(0, 0, &[1]), sealed]));
+    let mut leak = hand(0, 1, &[1], 50, 201);
+    leak.sealed_to = vec![k(200)];
+    assert!(
+        !ok(vec![link(0, 0, &[1]), leak]),
+        "never to the old recovery half"
+    );
+}
+
+trait CloneLinks {
+    fn clone_links(&self) -> Vec<Link>;
+}
+
+impl CloneLinks for Vec<Link> {
+    fn clone_links(&self) -> Vec<Link> {
+        self.iter()
+            .map(|l| Link {
+                signer: l.signer,
+                gen: l.gen,
+                devices: l.devices.clone(),
+                sealed_prev: l.sealed_prev,
+                hands_over: l.hands_over,
+                new_root: l.new_root,
+                recovery: l.recovery,
+                device_seals: l.device_seals.clone(),
+                sealed_to: l.sealed_to.clone(),
+            })
+            .collect()
     }
 }
