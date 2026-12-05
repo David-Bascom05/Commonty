@@ -514,7 +514,7 @@ function code(p, host, root) {
     if (path) tools.append(crumbs(p, ref, path));
     else tools.append(link(to.branches(p.owner, p.repo), { className: "count-link" }, icon("branch", 15), el("span", { text: plural(repo.branches ?? 0, "branch", "branches") })));
     tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), cloneBox(p, host, repo));
-    const files = el("div", { className: "card files" }, loading());
+    const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
     main.append(tools, files, readme);
     if (!repo.commits && !repo.branches) { files.replaceWith(emptyRepo(p, host, repo)); return; }
