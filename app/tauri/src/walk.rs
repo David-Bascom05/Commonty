@@ -27,8 +27,10 @@ pub fn start() {
     }
     ON.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(300));
-        eprintln!("walk: no verdict within five minutes");
+        // each step waits for what it should show, so a slow machine is slow,
+        // never wrong; only a walk that stopped altogether ends here
+        std::thread::sleep(Duration::from_secs(1200));
+        eprintln!("walk: no verdict within twenty minutes");
         std::process::exit(1);
     });
 }
@@ -501,6 +503,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk" {
         verdict(&value);
     }
+    if name == "walk-step" {
+        let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+        *seen = value.as_str().map(String::from);
+        STEP.1.notify_all();
+        return Ok(json!({}));
+    }
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
@@ -519,6 +527,24 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15 }))
+}
+
+// the longest a step's check waits to hold
+const STEP_MOST: Duration = Duration::from_secs(30);
+// the step the page last reported, and a wakeup when it does
+static STEP: (Mutex<Option<String>>, std::sync::Condvar) = (Mutex::new(None), std::sync::Condvar::new());
+
+fn step_seen(name: &str, most: Duration) -> bool {
+    let start = std::time::Instant::now();
+    let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+    while seen.as_deref() != Some(name) {
+        let left = most.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        seen = STEP.1.wait_timeout(seen, left).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+    }
+    true
 }
 
 // One step: what to do in the page, the screenshot's name, and what must be
@@ -691,16 +717,28 @@ pub fn run(app: tauri::AppHandle) {
         std::thread::sleep(Duration::from_millis(800));
         let walk = |steps: Vec<Step>| {
             for st in steps {
+                *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
                     let _ = w.eval(st.act);
                 }
-                std::thread::sleep(Duration::from_millis(1400));
                 // a selector that must match, or after "=" an expression that must hold
                 let check = match st.expect.strip_prefix('=') {
                     Some(js) => js.to_string(),
                     None => format!("document.querySelector({:?})", st.expect),
                 };
-                let _ = w.eval(format!("window.__steps.push([{:?}, Boolean({check})]);", st.name));
+                // Looked at from 1.4 s on, again every 0.1 s until it holds or
+                // STEP_MOST has gone by, by the page's own clock; the page says
+                // when, so a slow machine waits longer instead of failing
+                let _ = w.eval(format!(
+                    "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                       else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
+                    name = st.name,
+                    most = STEP_MOST.as_millis(),
+                ));
+                if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
+                    eprintln!("walk: {} not reported: the page stopped answering", st.name);
+                }
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
             }
