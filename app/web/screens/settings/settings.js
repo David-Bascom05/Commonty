@@ -296,7 +296,8 @@ export const addDevice = {
       done.replaceChildren(el("c-notice", { tone: "ok", text: `Approved. Both screens show ${s.fingerprint}` }));
       done.hidden = false;
     },
-    el("c-field", { id: "approve-code", label: "The code on the new device", mono: true, autofocus: true }),
+    el("c-field", { id: "approve-code", label: "The code on the new device", mono: true, autofocus: !status?.canScan }),
+    status?.canScan ? el("c-button", { label: "Scan the code", variant: "secondary", icon: "camera", full: true, onclick: scan }) : null,
     el("c-button", { label: "Approve", type: "submit", full: true }));
     return flow("Add a device", true, f, done);
   },
@@ -304,6 +305,18 @@ export const addDevice = {
 };
 
 const $code = () => document.getElementById("approve-code");
+
+// the phone's camera reads the code off the new device's screen
+async function scan() {
+  try {
+    const code = await invoke("scan_code");
+    const field = $code();
+    field.value = code;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  } catch (e) {
+    fail(e);
+  }
+}
 
 export const addPasskey = {
   frame: "app",

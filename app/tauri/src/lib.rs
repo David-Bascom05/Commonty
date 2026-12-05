@@ -24,8 +24,10 @@ mod frametest;
 mod headless;
 mod smoke;
 mod titlebar;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 mod updater;
+#[cfg(target_os = "android")]
+mod android;
 mod walk;
 
 use commonty_app_core::lock::Why;
@@ -45,7 +47,7 @@ fn handler() -> Handler {
     if walk::on() {
         return Box::new(walk::handle);
     }
-    Box::new(tauri::generate_handler![
+    let real: Handler = Box::new(tauri::generate_handler![
         commands::status,
         commands::list_things,
         commands::open_thing,
@@ -65,8 +67,33 @@ fn handler() -> Handler {
         commands::change_pin,
         commands::add_box,
         commands::git,
-    ])
+        commands::scan_code,
+    ]);
+    // the phone's walk begins once the app's context is there (setup)
+    #[cfg(target_os = "android")]
+    return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
+    #[cfg(not(target_os = "android"))]
+    real
 }
+
+/// Phones: mail the boxes hold is taken in after each sync, and a
+/// notification says how many arrived while the app is not in front
+#[cfg(target_os = "android")]
+fn new_mail(app: &tauri::AppHandle, device: &Device) {
+    match device.take_in_mail() {
+        Ok(0) => {}
+        Ok(n) => {
+            let in_front = app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+            if !in_front {
+                android::notify_mail(n);
+            }
+        }
+        Err(e) => eprintln!("mail, not taken in: {e}"),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn new_mail(_: &tauri::AppHandle, _: &Device) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -115,8 +142,13 @@ pub fn run() {
                 handle.state::<Device>().lock(Why::SystemLocked)
             }));
             frametest::run(app.handle().clone());
+            #[cfg(target_os = "android")]
+            {
+                walk::start_android();
+                android::keystore_test();
+            }
             walk::run(app.handle().clone());
-            #[cfg(desktop)]
+            #[cfg(any(desktop, target_os = "android"))]
             updater::start(app.handle().clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -124,7 +156,9 @@ pub fn run() {
                 let device = handle.state::<Device>();
                 device.tick();
                 // a sync every few minutes, and at once on a new network
-                device.sync_if_due(net::network_now());
+                if device.sync_if_due(net::network_now()) {
+                    new_mail(&handle, &device);
+                }
                 // the page told when a service stops or starts answering
                 if device.online.due(device::now()) {
                     if let Some(offline) = device.check_online() {

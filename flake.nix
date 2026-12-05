@@ -73,7 +73,18 @@
             inherit system;
             modules = [ (import ./os/installer (nixpkgs.lib.importJSON ./fleet/fleet.json)) ];
           }).config.system.build.isoImage;
-      });
+      }
+      // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") (
+        let
+          android = nixpkgs.legacyPackages.${system}.callPackage ./app/android.nix { };
+        in
+        {
+          # the app for Android, unsigned (app/android.nix)
+          android-apk = android.release;
+          # after changing app/android's dependencies (app/android.nix)
+          android-deps-update = android.depsUpdate;
+        }
+      ));
 
       # regenerate Cargo.nix after changing Cargo.lock
       apps = forSystems (

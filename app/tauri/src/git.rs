@@ -28,6 +28,34 @@ pub fn local(dir: &Path, username: &str) -> Local {
     Local::new(dir, username).with_site(&site())
 }
 
+/// What writes to the member's repositories; phones only read. Every
+/// action is named, so a new one must be placed here
+pub fn changes(a: &Action) -> bool {
+    match a {
+        Action::Describe { .. }
+        | Action::Create { .. }
+        | Action::Rename { .. }
+        | Action::Delete { .. }
+        | Action::NewBranch { .. }
+        | Action::DeleteBranch { .. }
+        | Action::Visibility { .. } => true,
+        Action::Repos
+        | Action::Repo { .. }
+        | Action::Branches { .. }
+        | Action::Tags { .. }
+        | Action::Tree { .. }
+        | Action::Blob { .. }
+        | Action::Commits { .. }
+        | Action::Commit { .. }
+        | Action::Readme { .. }
+        | Action::Search { .. }
+        | Action::SearchCode { .. }
+        | Action::Last { .. }
+        | Action::Paths { .. }
+        | Action::Public { .. } => false,
+    }
+}
+
 /// The window's places to start from (the list, a repository's card) take
 /// in what other devices pushed first, as far as the boxes answer
 pub fn wants_sync(a: &Action) -> bool {
@@ -36,6 +64,9 @@ pub fn wants_sync(a: &Action) -> bool {
 
 impl Device {
     pub fn git(&self, action: Action) -> Result<Value, String> {
+        if cfg!(target_os = "android") && changes(&action) {
+            return Err("Git only reads on a phone".into());
+        }
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("this device is not signed in to an account")?;
         let local = local(&self.dir.join("git"), &me);
         if let Action::Public { path, query } = &action {

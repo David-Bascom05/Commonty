@@ -3,12 +3,20 @@
 //! `app.json` in the release tagged `index`, signed with the update key,
 //! names the newest app release, never "latest"; Tauri's updater installs
 //! it only if the same key signed it for that very version
-//! (requireSignedVersion in tauri.conf.json) and it is strictly newer
+//! (requireSignedVersion in tauri.conf.json) and it is strictly newer.
+//! Android has no Tauri updater: the same checks are made here, and the
+//! system's installer asks the person to confirm (`android`)
+#[cfg(desktop)]
 use crate::device::Device;
 use commonty_app_core::release::{self, Version};
-use commonty_app_core::update::{self, Decision};
+use commonty_app_core::update;
+#[cfg(any(desktop, test))]
+use commonty_app_core::update::Decision;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
+#[cfg(desktop)]
+use tauri::Manager;
+#[cfg(desktop)]
 use tauri_plugin_updater::UpdaterExt;
 
 /// tauri.conf.json's updater key until the offline update key's public half
@@ -20,10 +28,12 @@ const EVERY: Duration = Duration::from_secs(6 * 3600);
 static READY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// for the window's status: an update is in, and the app restarts into it once locked
+#[cfg(desktop)]
 pub fn ready() -> Option<String> {
     READY.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+#[cfg(desktop)]
 pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config> {
     tauri_plugin_updater::Builder::new().build()
 }
@@ -43,6 +53,7 @@ fn release_key<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     (key != NO_KEY && !key.is_empty()).then(|| key.to_string())
 }
 
+#[cfg(desktop)]
 pub fn start<R: Runtime>(app: AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         loop {
@@ -55,10 +66,12 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
+#[cfg(desktop)]
 async fn tokio_sleep(d: Duration) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
 }
 
+#[cfg(desktop)]
 /// The provider tauri-plugin-updater 2.14 installs itself, if none is yet
 fn tls() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
@@ -67,6 +80,7 @@ fn tls() {
     }
 }
 
+#[cfg(desktop)]
 fn client() -> Result<reqwest::Client, String> {
     tls();
     reqwest::Client::builder()
@@ -77,9 +91,21 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Packages kept from before, installed or passed over, but `keep`
+#[cfg(target_os = "android")]
+fn clear(dir: &std::path::Path, keep: Option<&std::path::Path>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if Some(e.path().as_path()) != keep {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// An index and its signature are a few hundred bytes
+#[cfg(desktop)]
 const MOST_INDEX: usize = 64 * 1024;
 
+#[cfg(desktop)]
 async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     let response = client
         .get(url)
@@ -90,6 +116,7 @@ async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     read_capped(response, MOST_INDEX).await.map_err(|e| format!("{url}: {e}"))
 }
 
+#[cfg(desktop)]
 /// The body, refused as soon as it says or turns out to be more than `cap`:
 /// never held whole first
 async fn read_capped(mut response: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
@@ -106,6 +133,7 @@ async fn read_capped(mut response: reqwest::Response, cap: usize) -> Result<Vec<
     Ok(body)
 }
 
+#[cfg(desktop)]
 async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let Some(key) = release_key(app) else {
         return Ok("no release key in this build: not checking".into());
@@ -147,6 +175,76 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
         tokio_sleep(Duration::from_secs(60)).await;
     }
     app.restart()
+}
+
+/// Android: the same index, manifest and signature, checked here; the
+/// package is kept in the app's cache and the system's installer asks the
+/// person to confirm it (app/android, Phone.kt). Android itself refuses a
+/// package signed with another APK key, or older than what is installed
+#[cfg(target_os = "android")]
+pub fn start<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || loop {
+        match check_android(&app) {
+            Ok(said) => eprintln!("updates: {said}"),
+            Err(e) => eprintln!("updates: {e}"),
+        }
+        std::thread::sleep(EVERY);
+    });
+}
+
+/// An index and its signature are a few hundred bytes, a manifest a few thousand
+#[cfg(target_os = "android")]
+const MOST_SMALL: u64 = 64 * 1024;
+
+#[cfg(target_os = "android")]
+fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("{url}: not https"));
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
+        .timeout_global(Some(Duration::from_secs(600)))
+        .build()
+        .into();
+    let mut r = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    r.body_mut().with_config().limit(cap).read_to_vec().map_err(|e| format!("{url}: {e}"))
+}
+
+#[cfg(target_os = "android")]
+fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    use tauri::Manager;
+    let Some(key) = release_key(app) else {
+        return Ok("no release key in this build: not checking".into());
+    };
+    let repo = repo().ok_or("fleet.json names no GitHub releases")?;
+    let running = app.package_info().version.to_string();
+    let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
+    let url = release::index_url(&repo);
+    let index = fetch(&url, MOST_SMALL)?;
+    let signature = String::from_utf8(fetch(&format!("{url}.sig"), MOST_SMALL)?).map_err(|_| "the index's signature is not text")?;
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("update");
+    let Some(offer) = release::app_offer(&index, &signature, &key, &repo, running_v)? else {
+        clear(&dir, None);
+        return Ok(format!("{running_v} is the newest"));
+    };
+    let listed = offer.version;
+    let manifest = fetch(&offer.manifest, MOST_SMALL)?;
+    let (package, package_sig) = update::android_package(&manifest, &repo, &running, listed)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let apk = dir.join(format!("commonty-{listed}.apk"));
+    clear(&dir, Some(&apk));
+    // checked again whenever it is offered: the cache is the app's own, but
+    // nothing unchecked goes to the installer
+    let kept = std::fs::read(&apk).ok().filter(|b| update::check_package(b, &package_sig, &key, listed).is_ok());
+    if kept.is_none() {
+        let bytes = fetch(&package, update::MOST_APK as u64)?;
+        update::check_package(&bytes, &package_sig, &key, listed)?;
+        std::fs::write(&apk, &bytes).map_err(|e| e.to_string())?;
+    }
+    crate::android::offer_update(&apk)?;
+    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
+    Ok(format!("{listed} is ready to install"))
 }
 
 #[cfg(test)]

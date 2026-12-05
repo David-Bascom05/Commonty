@@ -1,12 +1,10 @@
 // Called from Rust (app/authn/src/android.rs) on a background thread: one
 // Credential Manager request, waited for, its WebAuthn JSON returned. Errors
 // come back as {"error": "..."} so Rust never sees a Java exception.
-// Needs androidx.credentials:credentials (and -play-services-auth) in the
-// Android app's Gradle dependencies; not built yet (the Android app is
-// compiled from Rust only so far).
+// The system checks commonty.org's /.well-known/assetlinks.json names this
+// app's signing key before it makes or uses a passkey for commonty.org.
 package org.commonty.app
 
-import android.app.Activity
 import android.content.Context
 import android.os.CancellationSignal
 import androidx.credentials.CreateCredentialResponse
@@ -33,7 +31,7 @@ object Passkeys {
 
     @JvmStatic
     fun create(context: Context, requestJson: String): String {
-        val activity = context as? Activity ?: return failure("no window to ask in")
+        val activity = MainActivity.activity() ?: return failure("no window to ask in")
         val done = CountDownLatch(1)
         var out = failure(null)
         CredentialManager.create(activity).createCredentialAsync(
@@ -60,7 +58,7 @@ object Passkeys {
 
     @JvmStatic
     fun get(context: Context, requestJson: String): String {
-        val activity = context as? Activity ?: return failure("no window to ask in")
+        val activity = MainActivity.activity() ?: return failure("no window to ask in")
         val done = CountDownLatch(1)
         var out = failure(null)
         val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(requestJson)))

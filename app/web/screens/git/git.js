@@ -207,7 +207,7 @@ export function render(href, host) {
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
   const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings };
   const view = views[p.view];
-  if (!view || (host.web && (p.view === "new" || p.view === "settings"))) {
+  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings"))) {
     problem("Not found", root);
     return root;
   }
@@ -235,7 +235,7 @@ function home(p, host, root) {
   const [find, input] = findField("Find a repository", () => redraw(), 240);
   const section = el("section", { className: "main-col" },
     el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
-      host.web ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
+      host.web || host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
   // the list redraws in place
   const redraw = () => {
@@ -436,7 +436,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
-      ...(host.web || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
+      ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
@@ -747,7 +747,7 @@ function commit(p, host, root) {
 
 function branches(p, host, root) {
   repoPage(p, host, root, "branches", (main, repo) => {
-    const mine = !host.web && p.owner === host.me();
+    const mine = !host.web && !host.readOnly && p.owner === host.me();
     const [find, input] = findField("Find a branch", () => draw(), 260);
     const form = el("form", { className: "card new-branch", hidden: true });
     const head = el("div", { className: "tools" }, el("h1", { text: "Branches" }), el("span", { className: "grow" }), find,

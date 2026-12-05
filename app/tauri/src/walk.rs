@@ -25,6 +25,31 @@ pub fn start() {
     if !std::env::args().any(|a| a == "--walk") {
         return;
     }
+    begin();
+}
+
+/// Android: asked for by a file named `walk` in the app's own folder, which
+/// only `adb shell run-as` can put there, and only in a debuggable build (the
+/// emulator test's, tests/android); taken away as it is seen. Called once the
+/// app's context is there, from setup
+#[cfg(target_os = "android")]
+pub fn start_android() {
+    let Some(flag) = crate::android::files_dir().map(|d| d.join("walk")) else {
+        return;
+    };
+    if !flag.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&flag);
+    if !crate::android::debuggable() {
+        eprintln!("walk: not in a release build");
+        return;
+    }
+    eprintln!("walk: on the phone");
+    begin();
+}
+
+fn begin() {
     ON.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,
@@ -101,6 +126,8 @@ fn status_now() -> Value {
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
+        "canScan": true,
+        "gitReadOnly": cfg!(target_os = "android"),
     })
 }
 
@@ -249,6 +276,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "git" => git(args["action"].clone()),
+        "scan_code" => Ok(json!(CODE)),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -400,6 +428,9 @@ fn walk_git() -> Result<&'static crate::gitworld::World, String> {
     if let Some(w) = WORLD_GIT.get() {
         return Ok(w);
     }
+    #[cfg(target_os = "android")]
+    let home = crate::android::files_dir().ok_or("no folder of the app's")?.join("walk-home");
+    #[cfg(not(target_os = "android"))]
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let w = crate::gitworld::World::at(&home.join("gitworld"), "david")?;
     Ok(WORLD_GIT.get_or_init(|| w))
@@ -641,6 +672,7 @@ fn desktop() -> Vec<Step> {
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-tabs button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
+        s("ScanCode", "__w.click('c-button button', 'Scan the code')", "=document.querySelector('#approve-code input').value === 'K7D2P-4X9M2-C8QRT-VW3YZ-A6BNF-H'"),
         s("AddKey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300)", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
@@ -667,6 +699,25 @@ fn phone() -> Vec<Step> {
     ]
 }
 
+/// On the phone: signing in, then the phone's screens, and reading a new
+/// device's code with the camera
+#[cfg(target_os = "android")]
+fn android() -> Vec<Step> {
+    let mut steps: Vec<Step> = desktop().into_iter().take_while(|st| st.name != "Mail").collect();
+    steps.extend(phone());
+    steps.push(s("PhoneAddDevice", "__w.menu('Settings'); setTimeout(() => __w.click('c-button button', 'Add a device'), 600)", "c-field#approve-code"));
+    steps.extend(desktop().into_iter().filter(|st| st.name == "ScanCode"));
+    steps
+}
+
+/// How many steps a whole walk reports
+fn total() -> usize {
+    #[cfg(target_os = "android")]
+    return android().len();
+    #[cfg(not(target_os = "android"))]
+    return desktop().len() + phone().len();
+}
+
 fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
@@ -685,6 +736,12 @@ pub fn run(app: tauri::AppHandle) {
         if let Err(e) = walk_git() {
             eprintln!("walk: no git world: {e}");
             std::process::exit(1);
+        }
+        // the page may have asked the real device before the walk began
+        #[cfg(target_os = "android")]
+        if let Some(w) = app.get_webview_window("main") {
+            LOADED.store(false, Ordering::SeqCst);
+            let _ = w.eval("location.reload()");
         }
         let start = std::time::Instant::now();
         while !LOADED.load(Ordering::SeqCst) {
@@ -738,10 +795,15 @@ pub fn run(app: tauri::AppHandle) {
                 shot(st.name);
             }
         };
-        walk(desktop());
-        let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
-        std::thread::sleep(Duration::from_millis(800));
-        walk(phone());
+        #[cfg(not(target_os = "android"))]
+        {
+            walk(desktop());
+            let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
+            std::thread::sleep(Duration::from_millis(800));
+            walk(phone());
+        }
+        #[cfg(target_os = "android")]
+        walk(android());
         let _ = w.eval(
             "document.fonts.ready.then(() => {\
                if (!document.fonts.check(\"15px 'Public Sans'\")) window.__errors.push('Public Sans did not load');\
@@ -755,8 +817,8 @@ pub fn run(app: tauri::AppHandle) {
 fn verdict(value: &Value) {
     let mut bad = Vec::new();
     let steps = value["steps"].as_array().cloned().unwrap_or_default();
-    if steps.len() != desktop().len() + phone().len() {
-        bad.push(format!("{} of {} steps reported", steps.len(), desktop().len() + phone().len()));
+    if steps.len() != total() {
+        bad.push(format!("{} of {} steps reported", steps.len(), total()));
     }
     for st in &steps {
         if st[1] != true {

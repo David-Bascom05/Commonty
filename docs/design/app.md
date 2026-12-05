@@ -1,7 +1,7 @@
 # App
 
-Status: built in part, on Linux, Windows and Mac; Android compiles only. What
-is and is not yet is listed at the end.
+Status: built in part, on Linux, Windows, Mac and Android. What is and is
+not yet is listed at the end.
 
 The Commonty app is the only way to open private things. Public things work in
 any browser, with no app and no account.
@@ -54,6 +54,12 @@ people's homes, so private things open only in code installed on the device.
   release key, which is kept offline, and newer than what is running (Tauri's
   updater, version 2.12 or later, with signed versions required). The page
   inside the app cannot start or change updates.
+- Android: the APK is downloaded from the release and installed by the
+  person, outside any app store. Updates are checked the same way, in the
+  app's own code, and handed to the system's installer, which asks the
+  person to confirm each one. The APK is also signed with the app's own APK
+  key, kept offline: Android installs an update only if the same key signed
+  it.
 - Mac and Windows warn once at the first install, because the app is not paid
   for with Apple or Microsoft: "Open Anyway" in System Settings on Mac, "More
   info" then "Run anyway" on Windows.
@@ -70,6 +76,8 @@ people's homes, so private things open only in code installed on the device.
 ## Open
 
 - Synced folders, which services come first, photo backup: with the services.
+- Whether a phone stays unlocked a while in the background, for syncing and
+  "new mail", or locks as soon as the app is off the screen (now).
 
 ## Built and not yet
 
@@ -86,6 +94,14 @@ Built (`app/NOTES.md` has where it differs from this page):
 - The signed updater, with the release key.
 - The signed release index (`app.json`).
 - Tests on GitHub's Windows, Mac and Linux runners, and an Android compile.
+- The Android app: an APK built with Nix, reproducibly, released with the
+  others and signed offline; installed by download, updating itself through
+  the system's installer. A test installs it on an Android emulator, starts
+  it and walks signing in and the phone's screens.
+- On Android: the device key in StrongBox where the phone has one, reading
+  a new device's QR code with the camera, saving and attaching mail files
+  through the system's dialogs, a "new mail" notification, and Git that
+  reads repositories without git (gitoxide; phones only read).
 - Signing in (accounts.md, Signing in): sign-up with an invite, joining by
   code with the approval on a device already in, security keys, passkeys
   (Windows, Android), a password, the recovery key, revoking, and the
@@ -101,13 +117,14 @@ Built (`app/NOTES.md` has where it differs from this page):
 
 Not yet:
 
-- Scanning a new device's QR code with the camera: the window shows the
-  code as a QR code and the approving device types it.
+- Scanning a new device's QR code with the camera on computers: there the
+  approving device types the code.
 - Security keys and passkeys on real hardware (stand-in key in the tests).
-- The Android app: compiled, never built into an app or run.
+  Passkeys on Android also need commonty.org to serve
+  `/.well-known/assetlinks.json` (`app/android/assetlinks.json`).
 - The download page on commonty.org.
 - Showing a box that is away.
-- Saving an attachment on Android (the save dialog gives no file path
-  there).
+- "New mail" on a phone: a phone locks as soon as the app is off the
+  screen, so no sync runs to notice new mail (Open).
 - Synced folders, photo backup, the other services: with the services.
 - The iPhone app: later.

@@ -82,15 +82,34 @@ pub fn set_setting(
 /// dialogs and browser, from here: the window never names a file or a URL
 #[tauri::command(async)]
 pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String> {
+    #[cfg(not(target_os = "android"))]
     use tauri_plugin_dialog::DialogExt;
     use tauri_plugin_opener::OpenerExt;
     device.activity();
     match &action {
+        #[cfg(not(target_os = "android"))]
         Mail::Attach => {
             let picked = app.dialog().file().set_title("Attach files").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.attach(&paths)
         }
+        // Android's dialogs give the app places to read and write, not paths
+        #[cfg(target_os = "android")]
+        Mail::Attach => {
+            device.account_key()?;
+            device.attach_files(crate::android::pick_files(commonty_app_core::message::MOST)?)
+        }
+        #[cfg(target_os = "android")]
+        Mail::Save { id, index } => {
+            let (name, bytes) = device.attachment(id, *index)?;
+            let name = commonty_app_core::message::safe_file_name(&name);
+            match crate::android::save(&name, commonty_app_core::message::mime_for(&name), &bytes) {
+                Ok(()) => Ok(serde_json::json!({ "ok": true })),
+                Err(e) if e == "not saved" => Ok(serde_json::json!({ "ok": false })),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
         Mail::Save { id, index } => {
             let name = device.attachment_name(id, *index)?;
             let Some(place) = app.dialog().file().set_title("Save the attachment").set_file_name(&name).blocking_save_file() else {
@@ -171,4 +190,20 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 pub fn git(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.git(crate::git::action(action)?)
+}
+
+/// The add-a-device code read with this phone's camera, given to the
+/// window as if typed (Settings, Add a device). Not on computers
+#[tauri::command(async)]
+pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
+    device.activity();
+    #[cfg(target_os = "android")]
+    {
+        let text = crate::android::scan("The code on the new device")?;
+        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "that is not a device's code".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Err("no camera to read the code with here".into())
+    }
 }

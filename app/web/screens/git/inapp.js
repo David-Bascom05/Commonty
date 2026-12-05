@@ -8,6 +8,8 @@ import { render, to, up, appData } from "./git.js";
 const me = () => status?.username ?? "";
 const host = {
   web: false,
+  // phones read repositories and change nothing (no git there to push with)
+  get readOnly() { return Boolean(status?.gitReadOnly); },
   me,
   data: appData((action) => invoke("git", { action }), me),
   go: (href) => go("git", { to: href }),

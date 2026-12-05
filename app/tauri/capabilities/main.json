@@ -22,6 +22,7 @@
     "allow-try-now",
     "allow-change-pin",
     "allow-add-box",
-    "allow-git"
+    "allow-git",
+    "allow-scan-code"
   ]
 }

@@ -3746,6 +3746,16 @@ rec {
             packageId = "hex";
           }
           {
+            name = "jni";
+            packageId = "jni 0.21.1";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "ndk-context";
+            packageId = "ndk-context";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
             name = "objc2-app-kit";
             packageId = "objc2-app-kit";
             target = { target, features }: ("macos" == target."os" or null);
@@ -4124,6 +4134,12 @@ rec {
             packageId = "gix";
             usesDefaultFeatures = false;
             features = [ "sha1" ];
+          }
+          {
+            name = "gix-pack";
+            packageId = "gix-pack";
+            usesDefaultFeatures = false;
+            features = [ "streaming-input" "sha1" ];
           }
           {
             name = "rustls";
@@ -10514,6 +10530,12 @@ rec {
             packageId = "gix-error";
           }
           {
+            name = "gix-fs";
+            packageId = "gix-fs";
+            optional = true;
+            target = { target, features }: (!("wasm32" == target."arch" or null));
+          }
+          {
             name = "gix-hash";
             packageId = "gix-hash";
           }
@@ -10535,6 +10557,13 @@ rec {
             packageId = "gix-path";
           }
           {
+            name = "gix-tempfile";
+            packageId = "gix-tempfile";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: (!("wasm32" == target."arch" or null));
+          }
+          {
             name = "gix-trace";
             packageId = "gix-trace";
           }
@@ -10550,6 +10579,12 @@ rec {
           {
             name = "memmap2";
             packageId = "memmap2";
+          }
+          {
+            name = "parking_lot";
+            packageId = "parking_lot 0.13.0";
+            optional = true;
+            usesDefaultFeatures = false;
           }
           {
             name = "smallvec";
@@ -10570,7 +10605,7 @@ rec {
           "streaming-input" = [ "dep:parking_lot" "dep:gix-tempfile" "dep:gix-fs" ];
           "wasm" = [ "gix-diff?/wasm" ];
         };
-        resolvedDefaultFeatures = [ "object-cache-dynamic" "sha1" ];
+        resolvedDefaultFeatures = [ "object-cache-dynamic" "sha1" "streaming-input" ];
       };
       "gix-packetline" = rec {
         crateName = "gix-packetline";

@@ -1,0 +1,185 @@
+//! The phone's own screens and services, asked for from Rust through
+//! org.commonty.app.Phone (app/android): the camera's code scanner, the save
+//! and open dialogs, notifications, the installer. The window reaches none
+//! of them directly; each is behind one of its narrow commands, or the app's
+//! own work (updates, new mail)
+use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::{JNIEnv, JavaVM};
+use serde_json::Value;
+
+const PHONE: &str = "org.commonty.app.Phone";
+
+/// Run `f` with the JVM, the app's context and the Phone class. A thread Rust
+/// started sees only the system's classes: the app's come through its class loader
+fn with_phone<T>(f: impl for<'a> FnOnce(&mut JNIEnv<'a>, &JClass<'a>, &JObject<'a>) -> jni::errors::Result<T>) -> Result<T, String> {
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let out = (|| {
+        let loader = env.call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string(PHONE)?;
+        let class = env
+            .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+            .l()?;
+        let class = JClass::from(class);
+        f(&mut env, &class, &context)
+    })();
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+    out.map_err(|e| format!("the phone: {e}"))
+}
+
+fn string(env: &mut JNIEnv, o: JObject) -> jni::errors::Result<String> {
+    Ok(env.get_string(&JString::from(o))?.into())
+}
+
+/// A Phone method's JSON answer, its "error" as the error
+fn answer(json: String) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(&json).map_err(|_| "an odd answer from the phone".to_string())?;
+    match v["error"].as_str() {
+        Some(e) => Err(e.to_string()),
+        None => Ok(v),
+    }
+}
+
+/// `Phone.<method>(Context, String): String`
+fn call(method: &str, arg: &str) -> Result<Value, String> {
+    let json = with_phone(|env, class, context| {
+        let arg = env.new_string(arg)?;
+        let out = env
+            .call_static_method(
+                class,
+                method,
+                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(context), JValue::Object(&arg)],
+            )?
+            .l()?;
+        string(env, out)
+    })?;
+    answer(json)
+}
+
+/// The text of a QR code read with the camera
+pub fn scan(prompt: &str) -> Result<String, String> {
+    call("scan", prompt)?["text"].as_str().map(str::to_string).ok_or_else(|| "nothing was scanned".into())
+}
+
+/// Bytes saved where the person picks in the system's dialog (no path: the
+/// dialog gives the app a place to write to, once)
+pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+    let json = with_phone(|env, class, context| {
+        let name = env.new_string(name)?;
+        let mime = env.new_string(mime)?;
+        let bytes = env.byte_array_from_slice(bytes)?;
+        let out = env
+            .call_static_method(
+                class,
+                "save",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[B)Ljava/lang/String;",
+                &[JValue::Object(context), JValue::Object(&name), JValue::Object(&mime), JValue::Object(&bytes)],
+            )?
+            .l()?;
+        string(env, out)
+    })?;
+    answer(json).map(|_| ())
+}
+
+/// Files the person picks in the system's dialog, each read whole if it is
+/// at most `most` bytes: (name, bytes)
+pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let picked = call("pickFiles", "")?;
+    let mut files = Vec::new();
+    for f in picked["files"].as_array().into_iter().flatten() {
+        let (Some(name), Some(index)) = (f["name"].as_str(), f["index"].as_u64()) else {
+            continue;
+        };
+        let bytes = with_phone(|env, class, context| {
+            let out: JByteArray = env
+                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(most as i64)])?
+                .l()?
+                .into();
+            if out.is_null() {
+                return Ok(None);
+            }
+            env.convert_byte_array(out).map(Some)
+        })?
+        .ok_or("too large: a message is at most 25 MB, files included, once encoded")?;
+        files.push((name.to_string(), bytes));
+    }
+    Ok(files)
+}
+
+/// "N new messages", nothing more: the lock screen may show it
+pub fn notify_mail(count: usize) {
+    if let Err(e) = call("notifyMail", &count.to_string()) {
+        eprintln!("new mail: not shown: {e}");
+    }
+}
+
+/// An update checked against the release key: the system's installer asks
+/// the person to confirm it when the app is in front
+pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
+    call("offerUpdate", &apk.to_string_lossy()).map(|_| ())
+}
+
+/// This build is debuggable (the emulator test's, never a release)
+pub fn debuggable() -> bool {
+    with_phone(|env, _, context| {
+        let info = env.call_method(context, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", &[])?.l()?;
+        // ApplicationInfo.FLAG_DEBUGGABLE
+        Ok(env.get_field(&info, "flags", "I")?.i()? & 2 != 0)
+    })
+    .unwrap_or(false)
+}
+
+/// The app's private files folder
+pub fn files_dir() -> Option<std::path::PathBuf> {
+    with_phone(|env, _, context| {
+        let dir = env.call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?.l()?;
+        let path = env.call_method(&dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?;
+        string(env, path)
+    })
+    .ok()
+    .map(std::path::PathBuf::from)
+}
+
+/// A debuggable build only (the test phone's): with a file named
+/// `keystore-test` in the app's folder (put there by `adb shell run-as`),
+/// a secret is kept and read back with the phone's keystore, and where the
+/// key lives is logged. The person must have unlocked the phone in the last
+/// 30 minutes, or the phone asks them to confirm
+pub fn keystore_test() {
+    let Some(dir) = files_dir() else { return };
+    // the same for the camera's code scanner: what it read, or that nothing was
+    let scan = dir.join("scan-test");
+    if scan.exists() {
+        let _ = std::fs::remove_file(&scan);
+        if debuggable() {
+            std::thread::spawn(|| eprintln!("scan test: {:?}", self::scan("The code on the new device")));
+        }
+    }
+    let flag = dir.join("keystore-test");
+    if !flag.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&flag);
+    if !debuggable() {
+        return;
+    }
+    std::thread::spawn(move || {
+        use commonty_app_keystore::KeyStore;
+        let place = dir.join("keystore-test-dir");
+        let _ = std::fs::create_dir_all(&place);
+        let store = commonty_app_keystore::AndroidStore::new(place);
+        let secret = b"the phone keeps this";
+        let result = store
+            .put("keystore-test", secret, None)
+            .and_then(|_| store.get("keystore-test", None))
+            .map(|got| got.map(|g| g.as_slice() == secret));
+        let kept = commonty_app_keystore::kept_in().map_err(|e| format!("{e:?}"));
+        eprintln!("keystore test: {result:?}, kept in {kept:?}");
+    });
+}

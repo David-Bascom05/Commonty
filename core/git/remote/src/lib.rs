@@ -8,6 +8,7 @@ pub mod app;
 pub mod area;
 pub mod device;
 pub mod gitcli;
+pub mod gixops;
 pub mod helper;
 pub mod lfs;
 pub mod record;

@@ -30,6 +30,7 @@ use commonty_storage::client::Client;
 use commonty_storage::keys::{DeviceKey, KeySigner};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(not(target_os = "android"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -160,7 +161,7 @@ impl Device {
         Ok(HttpHold::new(url, Box::new(Signer(key))))
     }
 
-    fn account_key(&self) -> Result<Key, String> {
+    pub(crate) fn account_key(&self) -> Result<Key, String> {
         self.bound()
             .filter(|b| !b.joining)
             .and_then(|b| b.key())
@@ -580,16 +581,30 @@ impl Device {
     }
 
     /// Files for the next message, from where the person picked them
+    #[cfg(not(target_os = "android"))]
     pub fn attach(&self, paths: &[PathBuf]) -> Result<Value, String> {
         self.account_key()?;
-        let mut files = self.inner().draft.clone();
+        let mut files = Vec::new();
         for p in paths {
             let size = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?.len() as usize;
             if size > message::MOST {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
             }
-            let name = message::safe_file_name(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-            let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            files.push((name, std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?));
+        }
+        self.attach_files(files)
+    }
+
+    /// Files to attach as (name, bytes), however they were picked
+    pub fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
+        self.account_key()?;
+        let mut files = self.inner().draft.clone();
+        for (name, bytes) in picked {
+            if bytes.len() > message::MOST {
+                return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+            }
+            let name = message::safe_file_name(&name);
             files.push(Attached { mime: message::mime_for(&name).into(), name, bytes });
             if !message::fits(&files, "") {
                 return Err("too large: a message is at most 25 MB, files included, once encoded".into());
@@ -610,14 +625,21 @@ impl Device {
     }
 
     /// The name an attachment is offered to be saved under
+    #[cfg(not(target_os = "android"))]
     pub fn attachment_name(&self, id: &str, index: usize) -> Result<String, String> {
         self.with_message(id, |raw| message::attachment(raw, index).map(|a| a.0).ok_or_else(|| "no such attachment".into()))
     }
 
     /// One attachment, written where the person picked: never opened
+    #[cfg(not(target_os = "android"))]
     pub fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
-        let bytes = self.with_message(id, |raw| message::attachment(raw, index).map(|a| a.2).ok_or_else(|| "no such attachment".into()))?;
+        let (_, bytes) = self.attachment(id, index)?;
         std::fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+    }
+
+    /// One attachment's name and bytes, for a save dialog that takes them
+    pub fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String> {
+        self.with_message(id, |raw| message::attachment(raw, index).map(|a| (a.0, a.2)).ok_or_else(|| "no such attachment".into()))
     }
 
     /// A link of a message, as listed with it, for the system browser

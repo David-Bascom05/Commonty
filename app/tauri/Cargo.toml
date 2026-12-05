@@ -67,6 +67,11 @@ tauri-plugin-updater = "2.14"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# the phone's screens and services, through app/android's Kotlin (android.rs)
+jni = "0.21"
+ndk-context = "0.1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }

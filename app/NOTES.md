@@ -72,6 +72,54 @@ phone's PIN (Android 11+: strong biometric or device credential; older: any
 unlock). Past that, unlocking shows the phone's confirm screen and asks to
 unlock again. Turning the lock screen off ends the key; the phone then joins
 again. The key has a new name, so a key made by an earlier build is not used.
+The key is made in the phone's StrongBox (its own secure chip) where the
+phone has one, else in the keystore's trusted environment; which one is in
+the app's log.
+
+The APK (`app/android.nix`): the window's crate built with the Rust
+project's own toolchain (nixpkgs' has no Android standard library) and the
+NDK, put in an APK by Gradle offline from `app/android` with every Maven
+file pinned in `app/android/deps.json`. The Kotlin tauri and wry generate
+is made in Nix the way their build scripts make it, and the Rust build
+fails if the two differ. Phones get arm64 only; the emulator test builds
+x86_64. Released APKs are signed offline (docs/internal/releases.md).
+Builds are reproducible but for Tauri's random isolation identifiers.
+
+The phone's own screens are Kotlin (`app/android/.../Phone.kt`), called
+from Rust (`tauri/src/android.rs`), never from the window: the code
+scanner (zxing, on the phone; the camera is asked for when first used),
+the save and open dialogs (Android gives the app a place to write to, or
+files to read, never a path), the "new mail" notification, the installer.
+
+Updates: the same signed `app.json` and `update.json` as the other
+systems, checked in Rust (Tauri's updater does not run on Android): the
+APK must be a file of exactly the listed release and signed with the
+update key for that version (`commonty_app_core::update`). It is kept in
+the app's cache and handed to the system's installer, which asks the
+person to confirm when the app is next in front (the first time, Android
+asks them to let Commonty install its own updates). Android also refuses
+an APK signed with another APK key or older than the installed one.
+
+Locking: off the screen is locked, as before. So "new mail" can only be
+said by a sync while the app is unlocked and not in front, which today
+does not happen: the notification is built, and waits on a decision
+whether a phone stays unlocked in the background (docs/design/app.md, Open).
+
+Git: no git binary on a phone. The mirror takes packs in, checks objects
+and sets refs with gitoxide (`core/git/remote/src/gixops.rs`, tested
+against git), and Git only reads: the page hides New, Settings and
+branches' changes, and the app refuses every action that writes.
+
+The emulator test's and the test phone's build (`android-vm`,
+`android-phone-apk`) is debuggable under the same package name: adb can read
+everything the app holds there, so it is for test phones only, never one
+with a real account. In it, files named `walk`, `keystore-test` or
+`scan-test` put in the app's folder with `adb shell run-as` start the walk,
+keep and read back a secret with the keystore (logging StrongBox or not),
+or open the code scanner; each is taken away as it is seen.
+
+Not backed up by Android (`no_backup.xml`): the app's files open only with
+this phone's keystore key.
 
 ## The device PIN
 

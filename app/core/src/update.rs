@@ -39,6 +39,57 @@ pub fn signed_version(trusted_comment: &str) -> Option<&str> {
         .find_map(|f| f.strip_prefix("version:"))
 }
 
+/// The platform Android's package is listed under in `update.json`, beside
+/// Tauri's own (`linux-x86_64`, `windows-x86_64`, ...)
+pub const ANDROID_PLATFORM: &str = "android-aarch64";
+
+/// An APK is at most this large
+pub const MOST_APK: usize = 256 * 1024 * 1024;
+
+/// Android's package in a release's `update.json`: where it is and its
+/// signature. Tauri's updater does this on the other systems; Android has
+/// no Tauri updater. The manifest must announce exactly the listed release,
+/// newer than `running`, and the package must be a file of that very release
+pub fn android_package(
+    manifest: &[u8],
+    repo: &str,
+    running: &str,
+    listed: Version,
+) -> Result<(String, String), String> {
+    let m: serde_json::Value = serde_json::from_slice(manifest).map_err(|e| format!("not an update manifest: {e}"))?;
+    let announced = m["version"].as_str().ok_or("the manifest names no version")?;
+    match decide(running, listed, announced) {
+        Decision::Install => {}
+        d => return Err(format!("not an update for this one: {d:?}")),
+    }
+    let p = &m["platforms"][ANDROID_PLATFORM];
+    let url = p["url"].as_str().ok_or("this release has no Android package")?;
+    let signature = p["signature"].as_str().ok_or("the Android package has no signature")?;
+    let base = crate::release::download_url(repo, &crate::release::Kind::App.tag(listed), "");
+    let file = url.strip_prefix(&base).ok_or("the Android package is not a file of the release")?;
+    if file.is_empty() || !file.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) || file.starts_with('.') {
+        return Err("the Android package is not a file of the release".into());
+    }
+    Ok((url.to_string(), signature.to_string()))
+}
+
+/// The package's bytes are what the update key signed for exactly `listed`:
+/// what requireSignedVersion makes Tauri's updater check on the other systems
+pub fn check_package(bytes: &[u8], signature: &str, key: &str, listed: Version) -> Result<(), String> {
+    use base64::Engine;
+    let b64 = |t: &str| -> Result<String, String> {
+        let raw = base64::engine::general_purpose::STANDARD.decode(t.trim()).map_err(|_| "not base64".to_string())?;
+        String::from_utf8(raw).map_err(|_| "not text".to_string())
+    };
+    let key = minisign_verify::PublicKey::decode(&b64(key)?).map_err(|e| format!("the update key: {e}"))?;
+    let sig = minisign_verify::Signature::decode(&b64(signature)?).map_err(|e| format!("the signature: {e}"))?;
+    key.verify(bytes, &sig, false).map_err(|_| "not signed with the update key".to_string())?;
+    if signed_version(sig.trusted_comment()) != Some(listed.semver().as_str()) {
+        return Err(format!("not signed for {listed}"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,5 +116,67 @@ mod tests {
             Some("0.4.0")
         );
         assert_eq!(signed_version("timestamp:1700000000\tfile:app.tar.gz"), None);
+    }
+
+    const REPO: &str = "David-Bascom05/Commonty";
+
+    fn manifest(version: &str, url: &str) -> Vec<u8> {
+        serde_json::json!({
+            "version": version,
+            "platforms": { "android-aarch64": { "url": url, "signature": "c2ln" } }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    const APK: &str = "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.5/commonty-0.5.apk";
+
+    #[test]
+    fn the_android_package_is_a_file_of_the_listed_newer_release() {
+        let (url, sig) = android_package(&manifest("0.5.0", APK), REPO, "0.4.0", v("0.5")).unwrap();
+        assert_eq!((url.as_str(), sig.as_str()), (APK, "c2ln"));
+        // older, the same, or not the listed one
+        assert!(android_package(&manifest("0.5.0", APK), REPO, "0.5.0", v("0.5")).is_err());
+        assert!(android_package(&manifest("0.6.0", APK), REPO, "0.4.0", v("0.5")).is_err());
+        for url in [
+            "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.4/commonty-0.5.apk",
+            "https://github.com/someone/Commonty/releases/download/app-v0.5/commonty-0.5.apk",
+            "https://example.com/commonty.apk",
+            "http://github.com/David-Bascom05/Commonty/releases/download/app-v0.5/commonty-0.5.apk",
+            "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.5/",
+            "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.5/../app-v0.4/x.apk",
+            "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.5/a/b.apk",
+            "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.5/x.apk?y",
+        ] {
+            assert!(android_package(&manifest("0.5.0", url), REPO, "0.4.0", v("0.5")).is_err(), "{url}");
+        }
+        let none = serde_json::json!({ "version": "0.5.0", "platforms": {} }).to_string();
+        assert!(android_package(none.as_bytes(), REPO, "0.4.0", v("0.5")).is_err());
+    }
+
+    fn b64(s: &str) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(s)
+    }
+
+    #[test]
+    fn a_package_must_be_signed_for_its_version() {
+        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let key = b64(&kp.pk.to_box().unwrap().to_string());
+        let sign = |bytes: &[u8], comment: &str, sk: &minisign::SecretKey| {
+            b64(&minisign::sign(None, sk, bytes, Some(comment), None).unwrap().to_string())
+        };
+        let apk = b"the new app";
+        let good = sign(apk, "timestamp:1\tfile:commonty-0.5.apk\tversion:0.5.0", &kp.sk);
+        check_package(apk, &good, &key, v("0.5")).unwrap();
+        assert!(check_package(b"something else", &good, &key, v("0.5")).is_err());
+        assert!(check_package(apk, &good, &key, v("0.6")).is_err());
+        let unversioned = sign(apk, "timestamp:1\tfile:commonty-0.5.apk", &kp.sk);
+        assert!(check_package(apk, &unversioned, &key, v("0.5")).is_err());
+        let old = sign(apk, "timestamp:1\tfile:commonty-0.2.apk\tversion:0.2.0", &kp.sk);
+        assert!(check_package(apk, &old, &key, v("0.5")).is_err());
+        let stranger = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let theirs = sign(apk, "timestamp:1\tfile:commonty-0.5.apk\tversion:0.5.0", &stranger.sk);
+        assert!(check_package(apk, &theirs, &key, v("0.5")).is_err());
     }
 }

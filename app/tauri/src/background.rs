@@ -1,12 +1,17 @@
 //! Running in the background and starting with the computer, each a
 //! setting (docs/design/app.md, Using it). Desktop only: phones run apps
 //! their own way
+#[cfg(desktop)]
 use crate::device::Device;
+#[cfg(desktop)]
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
+#[cfg(desktop)]
+use tauri::Manager;
 
 /// What the app is started with by the computer: no window until asked
+#[cfg(desktop)]
 pub const BACKGROUND_ARG: &str = "--background";
 
 #[cfg(desktop)]
@@ -70,6 +75,7 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(desktop)]
 pub fn show<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();

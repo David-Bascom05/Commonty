@@ -4,6 +4,7 @@
   pkgs,
 }:
 let
+  android = pkgs.callPackage ../app/android.nix { };
   # a test is <area>/<name>.nix (the machines) and <area>/<name>.py (what
   # happens to them)
   # values the Nix side computed reach the script as one name, `nix`; tests
@@ -341,6 +342,19 @@ in
     commonty = pkgs.callPackage ../core/cli/package.nix { };
     commontyGit = pkgs.callPackage ../core/git/package.nix { };
   };
+
+  # the app for Android, as phones install it (unsigned; app/android.nix)
+  android-apk = android.release;
+  # installed and started on an Android 13 emulator, then walked through
+  # signing in and the phone's screens (tests/android/walk.sh)
+  android-vm = pkgs.runCommand "commonty-android-walk" { requiredSystemFeatures = [ "kvm" ]; } ''
+    bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} > $out
+  '';
+  # clippy over the app's crates for the phone, as CI runs it for the others
+  android-clippy = android.rustLib "arm64-v8a" { lint = true; };
+  # the emulator test's build for a real phone (arm64), for what the emulator
+  # cannot show: StrongBox, the camera, passkeys
+  android-phone-apk = android.phone;
 
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean

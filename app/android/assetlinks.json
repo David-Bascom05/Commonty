@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.commonty.app",
+      "sha256_cert_fingerprints": ["DB:83:0B:89:1A:94:2C:C2:21:92:46:B7:B4:58:B6:C3:ED:DD:39:6C:11:05:85:26:51:C3:08:FD:4A:02:78:93"]
+    }
+  }
+]

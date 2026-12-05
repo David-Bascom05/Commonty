@@ -69,7 +69,14 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 1. Set the version, `0.N.0`, in `app/tauri/Cargo.toml` and
    `app/tauri/tauri.conf.json`.
-2. Build the installers and updater packages (CI).
+2. Build the installers and updater packages (CI), and the Android APK
+   from the same commit with Nix (`nix build .#android-apk`, or the
+   `android-apk` check on a build machine): `result/commonty.apk`,
+   unsigned. Two builds of the same commit (2026-12-05, the PC and the
+   laptop) differ only in the Rust library's two isolation identifiers,
+   which Tauri's code generation draws at random in every build (61
+   bytes); everything else is the same. A bit-for-bit match needs a patch
+   to Tauri that draws them from the sources instead.
 3. Offline, sign each updater package so that its trusted comment names the
    version: the app refuses a package whose signature does not
    (`requireSignedVersion`). Tauri's key file is a minisign secret key in
@@ -82,8 +89,22 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    base64 -w0 <package>.minisig > <package>.sig
    ```
 
+   The APK is signed twice, offline: with the APK key, which Android holds
+   every update to (an APK signed with another key does not install over
+   the app), then with the update key like the packages above.
+   `app/android/sign-release.sh result/commonty.apk 0.N` does both and
+   prints the APK's entry for `update.json`. The APK key is
+   `~/.config/commonty-os/keys/apk-release.pk8` (RSA 4096, made on the
+   admin's laptop 2026-12-05 for the new system; the old system's key is
+   not used), its certificate beside it and in
+   `app/android/release.x509.pem`, SHA-256
+   `DB:83:0B:89:1A:94:2C:C2:21:92:46:B7:B4:58:B6:C3:ED:DD:39:6C:11:05:85:26:51:C3:08:FD:4A:02:78:93`.
+   Losing it means every phone installs the app again by hand: keep it
+   with the update key's spare.
+
 4. Write `update.json` with the version, and each platform's package address
-   and `.sig` contents. Publish `app-v0.N` with all of it, never as latest:
+   and `.sig` contents; Android's is `android-aarch64`, the signed
+   `commonty-0.N.apk`. Publish `app-v0.N` with all of it, never as latest:
    `gh release create app-v0.N --latest=false ...`.
 5. Write `app.json` and sign it the same way (any trusted comment):
 
@@ -98,6 +119,11 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 The app accepts `app.json` only if it names exactly that tag and address for a
 version newer than its own. It builds `update.json`'s address itself.
+On Android it takes the APK only from that release's own files, checks the
+update key's signature for exactly that version itself (Tauri's updater
+does not run there), and hands it to the system's installer, which asks the
+person to confirm and refuses an APK signed with another APK key or older
+than what is installed.
 
 ## The move away from "latest"
 

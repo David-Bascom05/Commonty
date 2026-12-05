@@ -1,0 +1,266 @@
+// What the app asks of the phone, called from Rust (app/tauri/src/android.rs)
+// on a background thread: each call waits for the system and answers JSON,
+// {"error": "..."} when it did not happen, so Rust never sees a Java exception.
+// The window never reaches these: Rust calls them for its own commands.
+package org.commonty.app
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+object Phone {
+    private const val TAG = "Commonty"
+    private const val WAIT_SECONDS = 300L
+    private const val MAIL_CHANNEL = "mail"
+    private const val MAIL_NOTE = 1
+    private val keys = AtomicInteger()
+
+    private fun failure(why: String?): String = JSONObject().put("error", why ?: "it did not happen").toString()
+
+    private fun ok(): String = JSONObject().put("ok", true).toString()
+
+    // One activity result, waited for: the launcher is registered for this
+    // call only and let go after
+    private fun <I, O> ask(
+        contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+        input: I,
+    ): Result<O> {
+        val activity = MainActivity.activity() ?: return Result.failure(IllegalStateException("no window to ask in"))
+        val done = CountDownLatch(1)
+        var out: Result<O> = Result.failure(IllegalStateException("no answer"))
+        activity.runOnUiThread {
+            try {
+                var launcher: androidx.activity.result.ActivityResultLauncher<I>? = null
+                launcher = activity.activityResultRegistry.register("commonty-${keys.incrementAndGet()}", contract) { o ->
+                    out = Result.success(o)
+                    launcher?.unregister()
+                    done.countDown()
+                }
+                launcher.launch(input)
+            } catch (e: Exception) {
+                out = Result.failure(e)
+                done.countDown()
+            }
+        }
+        if (!done.await(WAIT_SECONDS, TimeUnit.SECONDS)) return Result.failure(IllegalStateException("no answer in time"))
+        return out
+    }
+
+    // The add-a-device code, read from the new device's screen with the camera
+    @JvmStatic
+    fun scan(context: Context, prompt: String): String {
+        val options = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(prompt)
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+        return ask(ScanContract(), options).fold(
+            { r -> r.contents?.let { JSONObject().put("text", it).toString() } ?: failure("nothing was scanned") },
+            { e -> failure(e.message) },
+        )
+    }
+
+    // An attachment, saved where the person picks in the system's dialog;
+    // the app learns no path, and keeps no copy
+    @JvmStatic
+    fun save(context: Context, name: String, mime: String, bytes: ByteArray): String {
+        val uri = ask(ActivityResultContracts.CreateDocument(mime), name).getOrElse { return failure(it.message) }
+            ?: return failure("not saved")
+        return try {
+            context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: return failure("could not write there")
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // Files to attach, picked in the system's dialog; read one by one by
+    // their place in the last pick
+    @Volatile
+    private var picked: List<Uri> = emptyList()
+
+    @JvmStatic
+    fun pickFiles(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val uris = ask(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*")).getOrElse { return failure(it.message) }
+        picked = uris
+        val files = org.json.JSONArray()
+        uris.forEachIndexed { i, uri ->
+            var name = "file"
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.let { name = it }
+            }
+            files.put(JSONObject().put("name", name).put("index", i))
+        }
+        return JSONObject().put("files", files).toString()
+    }
+
+    // The file's bytes, or null past `most`
+    @JvmStatic
+    fun read(context: Context, index: Int, most: Long): ByteArray? {
+        val uri = picked.getOrNull(index) ?: return null
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > most) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // "New mail", without who or what: the lock screen may show it
+    @JvmStatic
+    fun notifyMail(context: Context, howMany: String): String {
+        val count = howMany.toIntOrNull() ?: return failure("not a number")
+        val manager = NotificationManagerCompat.from(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val granted = ask(ActivityResultContracts.RequestPermission(), Manifest.permission.POST_NOTIFICATIONS).getOrDefault(false)
+            if (!granted) return failure("notifications are off")
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(MAIL_CHANNEL, "New mail", NotificationManager.IMPORTANCE_DEFAULT)
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = if (count == 1) "1 new message" else "$count new messages"
+        val note = NotificationCompat.Builder(context, MAIL_CHANNEL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Commonty")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        return try {
+            manager.notify(MAIL_NOTE, note)
+            ok()
+        } catch (e: SecurityException) {
+            failure(e.message)
+        }
+    }
+
+    // The update Rust checked against the release key, waiting to be put in
+    // front of the person: the system's installer asks them to confirm, once
+    // the app is in front; once a check, not again until the next
+    @Volatile
+    private var update: String? = null
+
+    @Volatile
+    private var asked = false
+
+    @JvmStatic
+    fun offerUpdate(context: Context, path: String): String {
+        update = path
+        asked = false
+        MainActivity.activity()?.let { a -> a.runOnUiThread { resumed(a) } }
+        return ok()
+    }
+
+    // sent to the "install unknown apps" setting once a run
+    @Volatile
+    private var sentToSetting = false
+
+    fun resumed(activity: MainActivity) {
+        val path = update ?: return
+        if (asked) return
+        if (!activity.packageManager.canRequestPackageInstalls()) {
+            // the person lets Commonty install its own updates, once; checked
+            // again when they come back
+            if (sentToSetting) return
+            sentToSetting = true
+            try {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "update: no settings screen: ${e.message}")
+            }
+            return
+        }
+        asked = true
+        val context = activity.applicationContext
+        Thread { install(context, path) }.start()
+    }
+
+    private fun install(context: Context, path: String) {
+        val file = File(path)
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        // only this app: a package by any other name is refused
+        params.setAppPackageName(context.packageName)
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        }
+        try {
+            val id = installer.createSession(params)
+            installer.openSession(id).use { session ->
+                file.inputStream().use { input ->
+                    session.openWrite("commonty.apk", 0, file.length()).use { out ->
+                        input.copyTo(out)
+                        session.fsync(out)
+                    }
+                }
+                val done = Intent(context, InstallResult::class.java).setPackage(context.packageName)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                session.commit(PendingIntent.getBroadcast(context, id, done, flags).intentSender)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "update: not installed: ${e.message}")
+        }
+    }
+
+    class InstallResult : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    @Suppress("DEPRECATION")
+                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(confirm)
+                }
+                PackageInstaller.STATUS_SUCCESS -> Log.i(TAG, "update: installed")
+                else -> {
+                    // passed over: asked again at the next check (6 hours) or start
+                    Log.w(TAG, "update: not installed ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                }
+            }
+        }
+    }
+}

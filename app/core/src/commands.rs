@@ -27,7 +27,16 @@ pub const COMMANDS: &[&str] = &[
     "change_pin",
     "add_box",
     "git",
+    "scan_code",
 ];
+
+/// A code read from a new device's screen, as the approving device would
+/// type it: letters, digits and dashes, nothing else reaches the window
+pub fn scanned_code(text: &str) -> Option<String> {
+    let t = text.trim();
+    (!t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .then(|| t.to_ascii_uppercase())
+}
 
 /// The permission that lets the window call a command
 pub fn permission(command: &str) -> String {
@@ -62,6 +71,10 @@ pub struct Status {
     pub update_ready: Option<String>,
     /// unlocked, and the users, storage or mail service does not answer
     pub offline: bool,
+    /// the add-a-device code can be read with this device's camera (`scan_code`)
+    pub can_scan: bool,
+    /// Git only reads here: phones have no git to push with
+    pub git_read_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -370,9 +383,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_scanned_code_is_only_a_code() {
+        assert_eq!(scanned_code(" k7d2p-4X9M2-C8QRT \n").as_deref(), Some("K7D2P-4X9M2-C8QRT"));
+        for bad in ["", "   ", "https://example.com", "<script>", "a b", &"A".repeat(65), "ünï"] {
+            assert_eq!(scanned_code(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 19);
+        assert_eq!(COMMANDS.len(), 20);
     }
 
     #[test]

@@ -21,6 +21,7 @@ const allowed = new Set([
   "change_pin",
   "add_box",
   "git",
+  "scan_code",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

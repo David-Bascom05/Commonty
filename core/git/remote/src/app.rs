@@ -105,6 +105,60 @@ pub enum Action {
     },
 }
 
+// What the mirror does to its bare repository: by git where git is
+// installed, by gitoxide on phones, which have none and only read
+struct Ops {
+    dir: PathBuf,
+}
+
+impl Ops {
+    fn at(dir: &Path) -> Ops {
+        Ops { dir: dir.to_path_buf() }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn init(&self) -> Result<(), String> {
+        let o = std::process::Command::new("git")
+            .args(["init", "-q", "--bare"])
+            .arg(&self.dir)
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
+    fn init(&self) -> Result<(), String> {
+        crate::gixops::init_bare(&self.dir)
+    }
+
+    fn index_pack(&self, pack: &[u8]) -> Result<(), String> {
+        if cfg!(target_os = "android") {
+            crate::gixops::index_pack(&self.dir, pack)
+        } else {
+            Git::at(&self.dir).index_pack(pack)
+        }
+    }
+
+    fn has(&self, oid: &str) -> bool {
+        if cfg!(target_os = "android") {
+            crate::gixops::has(&self.dir, oid)
+        } else {
+            Git::at(&self.dir).has(oid)
+        }
+    }
+
+    fn set_refs(&self, want: &BTreeMap<String, String>) -> Result<bool, String> {
+        if cfg!(target_os = "android") {
+            crate::gixops::set_refs(&self.dir, want)
+        } else {
+            Git::at(&self.dir).set_refs(want)
+        }
+    }
+}
+
 // the app's git folder: repos/<repo>.git, kept/<repo>/, index/
 pub struct Local {
     pub dir: PathBuf,
@@ -151,17 +205,10 @@ impl Local {
         let kept = self.dir.join("kept").join(repo);
         std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
         let dir = self.bare(repo);
-        let git = Git::at(&dir);
+        let git = Ops::at(&dir);
         if !dir.join("HEAD").exists() {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let o = std::process::Command::new("git")
-                .args(["init", "-q", "--bare"])
-                .arg(&dir)
-                .output()
-                .map_err(|e| format!("git: {e}"))?;
-            if !o.status.success() {
-                return Err(String::from_utf8_lossy(&o.stderr).into_owned());
-            }
+            git.init()?;
         }
         let mut area = repo::area(c, repo, public);
         let l = Loaded::load(area.as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);

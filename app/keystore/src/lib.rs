@@ -27,7 +27,7 @@ pub use macos::KeychainStore;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
-pub use android::AndroidStore;
+pub use android::{kept_in, AndroidStore};
 
 pub type Secret = Zeroizing<Vec<u8>>;
 

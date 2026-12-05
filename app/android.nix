@@ -1,0 +1,310 @@
+# The app for Android (docs/design/app.md): the window's crate built for the
+# phone with the Rust project's own toolchain and the NDK, then put in an APK
+# by Gradle from app/android, offline, every Maven file pinned in
+# app/android/deps.json. The APK is unsigned: it is signed offline with the
+# release key (docs/internal/releases.md). `check` is the same release build,
+# debuggable and signed with a key made for the build, for the emulator test
+# (tests/android).
+#
+# After changing app/android's dependencies, from the repository's root:
+#   $(nix build --no-link --print-out-paths --impure --expr \
+#     '(builtins.getFlake "path:'$PWD'").packages.x86_64-linux.android-deps-update')
+{
+  lib,
+  pkgs,
+}:
+let
+  # nixpkgs with the Android SDK's license accepted: its parts are unfree
+  apkgs = import pkgs.path {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    config = {
+      allowUnfree = true;
+      android_sdk.accept_license = true;
+    };
+  };
+  ndkVersion = "28.2.13676358";
+  buildTools = "35.0.0";
+  compose =
+    extra:
+    (apkgs.androidenv.composeAndroidPackages (
+      {
+        platformVersions = [ "36" ];
+        buildToolsVersions = [ buildTools ];
+        includeNDK = true;
+        ndkVersions = [ ndkVersion ];
+        includeCmake = false;
+      }
+      // extra
+    )).androidsdk;
+  sdk = compose { };
+  sdkRoot = "${sdk}/libexec/android-sdk";
+  ndk = "${sdkRoot}/ndk/${ndkVersion}";
+
+  # Rust as the Rust project ships it, with the standard library for both
+  # phones' processors: nixpkgs' rustc has no Android std
+  rustVersion = "1.95.0";
+  component =
+    name: target: hash:
+    pkgs.fetchurl {
+      url = "https://static.rust-lang.org/dist/${name}-${rustVersion}-${target}.tar.xz";
+      inherit hash;
+    };
+  rust = pkgs.stdenv.mkDerivation {
+    pname = "rust-android";
+    version = rustVersion;
+    srcs = [
+      (component "rustc" "x86_64-unknown-linux-gnu" "sha256-hCaj0XClh59WgvX73QJKF3mzlR57q6aFry1twypt/BU=")
+      (component "cargo" "x86_64-unknown-linux-gnu" "sha256-507dLPfQ8fE4O08A65DIQ3ULxInizPchTmR2Z4qQdCU=")
+      (component "clippy" "x86_64-unknown-linux-gnu" "sha256-rHebyYOd1HGAgGsTPk4lY8SjRxYoTNW4/t6O8on0Uso=")
+      (component "rust-std" "x86_64-unknown-linux-gnu" "sha256-BH6nCYgD01APoQcunO5Tkml+IVJVWeRFgSiiv4dKo4I=")
+      (component "rust-std" "aarch64-linux-android" "sha256-3l6PpdlVgJiR7qd2goEfyQvnBfeIg72UBx6Y9ac40Fs=")
+      (component "rust-std" "x86_64-linux-android" "sha256-d7jivkpueEpjzXfelEhkyARN301cfVb2Y62oo4qDGcQ=")
+    ];
+    sourceRoot = ".";
+    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+    buildInputs = [
+      pkgs.zlib
+      pkgs.stdenv.cc.cc.lib
+    ];
+    dontConfigure = true;
+    dontBuild = true;
+    dontStrip = true;
+    # only the compiler's own programs and libraries run here; the Android
+    # libraries are linked into the phone's, never loaded on this machine
+    dontAutoPatchelf = true;
+    installPhase = ''
+      for d in */; do
+        bash "$d/install.sh" --prefix=$out --disable-ldconfig > /dev/null
+      done
+      addAutoPatchelfSearchPath $out/lib ${pkgs.zlib}/lib ${pkgs.stdenv.cc.cc.lib}/lib
+      autoPatchelf -- $out/bin $out/lib/*.so* $out/libexec $out/lib/rustlib/x86_64-unknown-linux-gnu/bin
+    '';
+  };
+
+  # tauri.conf.json's 0.N.0, and a version code Android compares: 0.5.0 is 5000
+  version = (lib.importJSON ./tauri/tauri.conf.json).version;
+  versionCode =
+    let
+      p = map lib.toInt (lib.splitString "." version);
+    in
+    toString ((builtins.elemAt p 0) * 1000000 + (builtins.elemAt p 1) * 1000 + (builtins.elemAt p 2));
+
+  rustPkgs = import ../core/rust.nix { inherit pkgs lib; };
+  # the workspace, the window's build script, configuration and icons, its
+  # pages and isolation frame, and fleet.json, as the Linux app's
+  src = rustPkgs.cargoSource [
+    ./tauri/build.rs
+    ./tauri/tauri.conf.json
+    ./tauri/capabilities
+    ./tauri/icons
+    ./web
+    ./isolation
+    ../fleet/fleet.json
+  ];
+  cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
+
+  # the crates whose Android code goes into the APK: Gradle's project name,
+  # the crate, and its Android folder
+  lock = (builtins.fromTOML (builtins.readFile ../Cargo.lock)).package;
+  vendored =
+    crate:
+    let
+      found = builtins.filter (p: p.name == crate) lock;
+    in
+    assert lib.length found == 1;
+    "${cargoDeps}/${crate}-${(builtins.head found).version}";
+  libraries = {
+    "tauri-android" = "${vendored "tauri"}/mobile/android";
+    "tauri-plugin-dialog" = "${vendored "tauri-plugin-dialog"}/android";
+    "tauri-plugin-opener" = "${vendored "tauri-plugin-opener"}/android";
+  };
+
+  package = "org.commonty.app";
+  # the Kotlin tauri and wry write for the app (their build scripts, with
+  # what tauri's CLI sets), and their ProGuard rules: made here the same way,
+  # and held to what the build scripts wrote (`rustLib`)
+  kotlin = pkgs.runCommand "commonty-android-kotlin" { } ''
+    mkdir -p $out/generated
+    for f in ${vendored "tauri"}/mobile/android-codegen/* ${vendored "wry"}/src/android/kotlin/*; do
+      name=$(basename $f)
+      case $name in
+        *.kt) printf '/* THIS FILE IS AUTO-GENERATED. DO NOT MODIFY!! */\n\n' ;;
+        *.pro) printf '# THIS FILE IS AUTO-GENERATED. DO NOT MODIFY!!\n\n' ;;
+      esac > $out/generated/$name
+      sed -e 's/{{package}}/${package}/g' -e 's/{{package-unescaped}}/${package}/g' \
+        -e 's/{{library}}/commonty_app/g' -e 's/{{class-extension}}//g' -e 's/{{class-init}}//g' \
+        $f >> $out/generated/$name
+    done
+    # tauri's codegen file has its own header
+    sed -i '1,2d' $out/generated/TauriActivity.kt
+    sed 's/\$PACKAGE/${package}/g' ${vendored "tauri"}/mobile/proguard-tauri.pro > $out/proguard-tauri.pro
+  '';
+
+  targets = {
+    arm64-v8a = "aarch64-linux-android";
+    x86_64 = "x86_64-linux-android";
+  };
+
+  # the window's crate as the phone's library, for one processor; with
+  # `lint`, clippy over the app's crates for it instead, as the other
+  # systems' CI runs it (alone: two Rust builds at once outgrow the build
+  # machines' build space)
+  rustLib =
+    abi:
+    {
+      lint ? false,
+    }:
+    let
+      target = targets.${abi};
+      env = lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] target);
+      under = builtins.replaceStrings [ "-" ] [ "_" ] target;
+    in
+    pkgs.stdenv.mkDerivation {
+      pname = "commonty-app-android-${abi}${lib.optionalString lint "-clippy"}";
+      inherit version src cargoDeps;
+      nativeBuildInputs = [
+        rust
+        pkgs.rustPlatform.cargoSetupHook
+      ];
+      # minSdk in app/android/app/build.gradle.kts
+      buildPhase = ''
+        runHook preBuild
+        export HOME=$TMPDIR
+        tc=${ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin
+        export CC_${under}=$tc/${target}28-clang CXX_${under}=$tc/${target}28-clang++ AR_${under}=$tc/llvm-ar
+        export CARGO_TARGET_${env}_LINKER=$tc/${target}28-clang
+        export ANDROID_NDK_HOME=${ndk} ANDROID_NDK_ROOT=${ndk}
+        export WRY_ANDROID_PACKAGE=${package} TAURI_ANDROID_PACKAGE_UNESCAPED=${package} WRY_ANDROID_LIBRARY=commonty_app
+        mkdir -p $TMPDIR/project/app $TMPDIR/kotlin
+        export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$TMPDIR/kotlin TAURI_ANDROID_PROJECT_PATH=$TMPDIR/project
+        ${
+          if lint then
+            "cargo clippy --offline --frozen --no-deps --target ${target} -p commonty-app -p commonty-app-keystore -p commonty-app-authn -p commonty-app-core --lib -- -D warnings"
+          else
+            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib"
+        }
+        runHook postBuild
+      '';
+      doCheck = !lint;
+      # the Kotlin and the Gradle projects made here are the ones the APK is built from
+      checkPhase = ''
+        diff -r ${kotlin}/generated $TMPDIR/kotlin
+        diff ${kotlin}/proguard-tauri.pro $TMPDIR/project/app/proguard-tauri.pro
+        grep -o "include ':[a-z-]*'" $TMPDIR/project/tauri.settings.gradle | sort > found
+        printf "include ':%s'\n" ${lib.concatStringsSep " " (lib.attrNames libraries)} | sort > wanted
+        diff wanted found
+      '';
+      installPhase =
+        if lint then
+          "touch $out"
+        else
+          ''
+            mkdir -p $out/${abi}
+            cp target/${target}/app/libcommonty_app.so $out/${abi}/
+          '';
+    };
+
+  gradle = apkgs.gradle;
+  settings = pkgs.writeText "tauri.settings.gradle" (
+    lib.concatStrings (
+      lib.mapAttrsToList (name: _: ''
+        include ':${name}'
+        project(':${name}').projectDir = new File(rootDir, 'libs/${name}')
+      '') libraries
+    )
+  );
+
+  # The APK: `abis` the processors it carries, `buildType` release (unsigned)
+  # or check
+  apk =
+    {
+      abis,
+      buildType ? "release",
+    }:
+    pkgs.stdenv.mkDerivation (finalAttrs: {
+      pname = "commonty-android-${buildType}";
+      inherit version;
+      src = lib.fileset.toSource {
+        root = ./android;
+        fileset = lib.fileset.difference ./android (lib.fileset.maybeMissing ./android/deps.json);
+      };
+      nativeBuildInputs = [
+        gradle
+        apkgs.jdk17
+      ];
+      mitmCache = gradle.fetchDeps {
+        pkg = apk { abis = [ ]; };
+        data = ./android/deps.json;
+      };
+      env = {
+        ANDROID_HOME = sdkRoot;
+        ANDROID_SDK_ROOT = sdkRoot;
+        JAVA_HOME = apkgs.jdk17.home;
+      };
+      gradleFlags = [
+        "-Dorg.gradle.java.home=${apkgs.jdk17.home}"
+        # Maven's aapt2 is built for other Linuxes: the SDK's runs here
+        "-Pandroid.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildTools}/aapt2"
+        "-Pcommonty.versionName=${version}"
+        "-Pcommonty.versionCode=${versionCode}"
+      ];
+      gradleBuildTask = "assemble${lib.toUpper (lib.substring 0 1 buildType)}${lib.substring 1 (-1) buildType}";
+      # updating deps.json runs the whole build, which fetches what it uses
+      gradleUpdateTask = finalAttrs.gradleBuildTask;
+      preBuild = ''
+        export HOME=$TMPDIR
+        cp ${settings} tauri.settings.gradle
+        mkdir -p libs
+        ${lib.concatStrings (
+          lib.mapAttrsToList (name: path: ''
+            cp -r ${path} libs/${name}
+          '') libraries
+        )}
+        chmod -R u+w libs
+        mkdir -p app/src/main/java/org/commonty/app/generated app/src/main/jniLibs
+        cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
+        cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
+        ${lib.concatMapStrings (abi: ''
+          cp -r ${rustLib abi { }}/${abi} app/src/main/jniLibs/
+        '') abis}
+        chmod -R u+w app
+      '';
+      installPhase = ''
+        mkdir -p $out
+        find app/build/outputs/apk -name '*.apk' -exec cp {} $out/commonty.apk \;
+        test -f $out/commonty.apk
+      '';
+      meta.sourceProvenance = with lib.sourceTypes; [
+        fromSource
+        binaryBytecode
+      ];
+    });
+in
+{
+  inherit rust sdk;
+  # the emulator and an Android 13 phone's system (the test phone's), for tests/android
+  emulatorSdk =
+    (apkgs.androidenv.composeAndroidPackages {
+      platformVersions = [ "33" ];
+      includeEmulator = true;
+      includeSystemImages = true;
+      systemImageTypes = [ "google_apis" ];
+      abiVersions = [ "x86_64" ];
+      includeNDK = false;
+      includeCmake = false;
+    }).androidsdk;
+  inherit rustLib;
+  # what phones install: arm64, unsigned
+  release = apk { abis = [ "arm64-v8a" ]; };
+  # what the emulator runs
+  check = apk {
+    abis = [ "x86_64" ];
+    buildType = "check";
+  };
+  # the same, for a real phone (the test phone; arm64)
+  phone = apk {
+    abis = [ "arm64-v8a" ];
+    buildType = "check";
+  };
+  depsUpdate = (apk { abis = [ ]; }).mitmCache.updateScript;
+}

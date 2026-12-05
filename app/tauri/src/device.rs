@@ -68,6 +68,7 @@ fn update_ready() -> Option<String> {
     crate::updater::ready()
 }
 
+// phones: the system's installer asks the person itself, no banner
 #[cfg(not(desktop))]
 fn update_ready() -> Option<String> {
     None
@@ -165,6 +166,8 @@ impl Device {
             mail_domain: self.cfg.domain.clone(),
             update_ready: update_ready(),
             offline: unlocked && self.online.offline(),
+            can_scan: cfg!(target_os = "android"),
+            git_read_only: cfg!(target_os = "android"),
         }
     }
 

@@ -1,0 +1,5 @@
+rootProject.name = "commonty"
+include ':app'
+// the Android code of tauri and of the plugins the app uses, from the vendored
+// crates: written by app/android.nix
+apply from: 'tauri.settings.gradle'

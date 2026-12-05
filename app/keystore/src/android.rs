@@ -103,6 +103,8 @@ fn confirm(env: &mut JNIEnv) -> jni::errors::Result<()> {
         // no lock screen: the key could not have been made
         return Ok(());
     }
+    // started from the app's context, not an activity: Intent.FLAG_ACTIVITY_NEW_TASK
+    env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
     env.call_method(
         &activity,
         "startActivity",
@@ -198,9 +200,46 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
             &[JValue::Int(VALIDITY)],
         )?;
     }
+    // in the phone's StrongBox (its own secure chip) where it has one, else
+    // the keystore's trusted environment
+    let strongbox = has_strongbox(env)?;
+    if strongbox {
+        env.call_method(&builder, "setIsStrongBoxBacked", format!("(Z){builder_type}"), &[JValue::Bool(1)])?;
+    }
+    match generate(env, &builder, &provider) {
+        Ok(key) => {
+            eprintln!("keystore: the device key's key made in {}", if strongbox { "StrongBox" } else { "the trusted environment" });
+            Ok(key)
+        }
+        Err(e) if strongbox => {
+            // StrongBoxUnavailableException: a chip that cannot hold this key
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            eprintln!("keystore: StrongBox refused the key ({e}); made in the trusted environment");
+            env.call_method(&builder, "setIsStrongBoxBacked", format!("(Z){builder_type}"), &[JValue::Bool(0)])?;
+            generate(env, &builder, &provider)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// PackageManager.FEATURE_STRONGBOX_KEYSTORE
+fn has_strongbox(env: &mut JNIEnv) -> jni::errors::Result<bool> {
+    let ctx = ndk_context::android_context();
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let pm = env
+        .call_method(&context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?
+        .l()?;
+    let feature = env.new_string("android.hardware.strongbox_keystore")?;
+    env.call_method(&pm, "hasSystemFeature", "(Ljava/lang/String;)Z", &[JValue::Object(&feature)])?
+        .z()
+}
+
+fn generate<'a>(env: &mut JNIEnv<'a>, builder: &JObject, provider: &JObject) -> jni::errors::Result<JObject<'a>> {
     let spec = env
         .call_method(
-            &builder,
+            builder,
             "build",
             "()Landroid/security/keystore/KeyGenParameterSpec;",
             &[],
@@ -212,7 +251,7 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
             "javax/crypto/KeyGenerator",
             "getInstance",
             "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;",
-            &[JValue::Object(&aes), JValue::Object(&provider)],
+            &[JValue::Object(&aes), JValue::Object(provider)],
         )?
         .l()?;
     env.call_method(
@@ -243,6 +282,46 @@ fn final_bytes(env: &mut JNIEnv, cipher: &JObject, input: &[u8]) -> jni::errors:
         .l()?
         .into();
     env.convert_byte_array(out)
+}
+
+/// Where the app's key is kept, as the keystore reports it: StrongBox, the
+/// trusted environment, or software (for the log and the phone test)
+pub fn kept_in() -> Result<String> {
+    with_env(|env| {
+        let key = key(env)?;
+        let algorithm = env.call_method(&key, "getAlgorithm", "()Ljava/lang/String;", &[])?.l()?;
+        let provider = env.new_string(PROVIDER)?;
+        let factory = env
+            .call_static_method(
+                "javax/crypto/SecretKeyFactory",
+                "getInstance",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/SecretKeyFactory;",
+                &[JValue::Object(&algorithm), JValue::Object(&provider)],
+            )?
+            .l()?;
+        let class = env.find_class("android/security/keystore/KeyInfo")?;
+        let info = env
+            .call_method(
+                &factory,
+                "getKeySpec",
+                "(Ljavax/crypto/SecretKey;Ljava/lang/Class;)Ljava/security/spec/KeySpec;",
+                &[JValue::Object(&key), JValue::Object(&class)],
+            )?
+            .l()?;
+        if sdk(env)? >= 31 {
+            // KeyProperties.SECURITY_LEVEL_*
+            let level = env.call_method(&info, "getSecurityLevel", "()I", &[])?.i()?;
+            return Ok(match level {
+                2 => "StrongBox",
+                1 => "the trusted environment",
+                0 => "software",
+                _ => "an unknown place",
+            }
+            .to_string());
+        }
+        let hw = env.call_method(&info, "isInsideSecureHardware", "()Z", &[])?.z()?;
+        Ok(if hw { "secure hardware" } else { "software" }.to_string())
+    })
 }
 
 impl AndroidStore {
