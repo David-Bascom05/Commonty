@@ -1,6 +1,6 @@
 use commonty_accounts_core::guess::{self, FREE_GUESSES, LOCK_SECS, MAX_LOCK_SECS};
 use commonty_accounts_core::hold::{self, check_hold, place, Hold, HoldRefused, HOLD_SECS};
-use commonty_accounts_core::log::{apply as log_apply, new_names, Action, Entry, Key, Names};
+use commonty_accounts_core::log::{apply as log_apply, is_member, new_names, Action, Entry, Key, Names};
 use commonty_accounts_core::signin::{
     self, apply, check_entry, new_sign_in, reminder, speaker_ok, Change, SignIn, SignInRefused,
     Step, Way, DEVICE, PASSWORD, SECURITY_KEY,
@@ -202,15 +202,45 @@ fn an_invited_account_registers_once_and_then_its_invite_key_is_silent() {
     let reg = step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }));
     apply(&mut w, &s, &reg).unwrap();
     assert_eq!(apply(&mut w, &s, &reg), Err(SignInRefused::Registered));
-    assert!(!speaker_ok(&w, &key(1), &key(1)), "the emailed invite key no longer speaks");
-    assert!(speaker_ok(&w, &key(1), &key(60)), "the recovery key does");
-    assert!(speaker_ok(&w, &key(1), &key(61)));
+    assert!(!speaker_ok(&w, &s, &key(1), &key(1)), "the emailed invite key no longer speaks");
+    assert!(speaker_ok(&w, &s, &key(1), &key(60)), "the recovery key does");
+    assert!(speaker_ok(&w, &s, &key(1), &key(61)));
     assert!(reminder(&w, &key(1)));
     // a password is not a second way in
     apply(&mut w, &s, &step(key(1), key(61), 2, Change::Add(Way { key: key(62), kind: PASSWORD }))).unwrap();
     assert!(reminder(&w, &key(1)));
     apply(&mut w, &s, &step(key(1), key(61), 3, Change::Add(Way { key: key(63), kind: SECURITY_KEY }))).unwrap();
     assert!(!reminder(&w, &key(1)));
+}
+
+// removed from the names log: nothing the account's ways or root sign is
+// taken, no way is added or removed, its ways are dropped and stay taken
+#[test]
+fn a_removed_account_speaks_no_more() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(61), 2, Change::Add(Way { key: key(62), kind: PASSWORD }))).unwrap();
+    assert!(is_member(&s, &key(1)));
+    log_apply(&mut s, &entry(OWNER, 20, Action::Remove(key(1)))).unwrap();
+    assert!(!is_member(&s, &key(1)));
+    signin::drop_ways(&mut w, &key(1));
+    for by in [key(60), key(61), key(62), key(1)] {
+        assert!(!speaker_ok(&w, &s, &key(1), &by));
+        let hb = Entry { signer: key(1), seq: 9, action: Action::Heartbeat, at: 0 };
+        assert_eq!(check_entry(&w, &s, &hb, &by), Err(SignInRefused::NotSpeaker));
+    }
+    assert_eq!(
+        apply(&mut w, &s, &step(key(1), key(61), 3, Change::Add(Way { key: key(63), kind: DEVICE }))),
+        Err(SignInRefused::Removed)
+    );
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 3, Change::Remove(key(61)))), Err(SignInRefused::Removed));
+    let i = signin::find(&w, &key(1)).unwrap();
+    assert!(w.accounts[i].ways.is_empty());
+    // the dropped keys stay taken: none becomes anyone else's way
+    for k in [61, 62] {
+        assert!(signin::taken(&w, &key(k)));
+    }
 }
 
 #[test]
@@ -222,7 +252,7 @@ fn a_removed_way_is_refused_for_good() {
         Err(SignInRefused::Itself)
     );
     apply(&mut w, &s, &step(OWNER, key(50), 3, Change::Remove(key(51)))).unwrap();
-    assert!(!speaker_ok(&w, &OWNER, &key(51)));
+    assert!(!speaker_ok(&w, &s, &OWNER, &key(51)));
     assert_eq!(
         apply(&mut w, &s, &step(OWNER, key(51), 4, Change::Add(Way { key: key(52), kind: DEVICE }))),
         Err(SignInRefused::NotSpeaker)
@@ -281,12 +311,12 @@ proptest! {
             }
             for k in 0..=255u8 {
                 let n = accounts.iter().filter(|acc| {
-                    signin::find(&w, acc).is_some() && speaker_ok(&w, acc, &key(k))
+                    signin::find(&w, acc).is_some() && speaker_ok(&w, &s, acc, &key(k))
                 }).count();
                 prop_assert!(n <= 1, "key {} speaks for {} accounts", k, n);
             }
             for (acc, k) in &removed {
-                prop_assert!(!speaker_ok(&w, acc, k));
+                prop_assert!(!speaker_ok(&w, &s, acc, k));
             }
         }
     }
@@ -410,7 +440,7 @@ proptest! {
                 0 | 1 => Change::Add(Way { key: key(k), kind: DEVICE }),
                 _ => Change::Remove(key(k)),
             };
-            let by = if by == OWNER || speaker_ok(&w, &OWNER, &by) { by } else { key(50) };
+            let by = if by == OWNER || speaker_ok(&w, &s, &OWNER, &by) { by } else { key(50) };
             let _ = apply(&mut w, &s, &step(OWNER, by, seq, change));
         }
         let ways = w.accounts[0].ways.clone();
@@ -424,6 +454,6 @@ proptest! {
         };
         let last = w.accounts[0].last;
         prop_assert_eq!(apply(&mut w, &s, &step(OWNER, by, last + 1, Change::Remove(target))), Ok(()));
-        prop_assert!(!speaker_ok(&w, &OWNER, &target));
+        prop_assert!(!speaker_ok(&w, &s, &OWNER, &target));
     }
 }

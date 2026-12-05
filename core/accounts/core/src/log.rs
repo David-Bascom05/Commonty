@@ -278,6 +278,12 @@ pub fn is_removed(s: &Names, k: &Key) -> bool {
     contains_key(&s.removed, k)
 }
 
+// a member: an account, and not removed. Every check of membership asks this,
+// so none can miss a removal (an account's key stays in `accounts` for good)
+pub fn is_member(s: &Names, k: &Key) -> bool {
+    !matches!(account_of(&s.accounts, k), None) && !is_removed(s, k)
+}
+
 // the owner's key, or an admin's account
 pub fn is_admin(s: &Names, k: &Key) -> bool {
     if same_key(&s.owner, k) {
@@ -368,11 +374,11 @@ fn check_invite(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
 }
 
 fn check_request(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
-    if matches!(account_of(&s.accounts, signer), None) {
+    if !is_member(s, signer) {
+        if is_removed(s, signer) {
+            return Err(Refused::Removed);
+        }
         return Err(Refused::NoAccount);
-    }
-    if is_removed(s, signer) {
-        return Err(Refused::Removed);
     }
     if !matches!(account_of(&s.accounts, k), None) {
         return Err(Refused::HasAccount);

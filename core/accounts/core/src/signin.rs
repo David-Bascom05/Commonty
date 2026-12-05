@@ -9,9 +9,11 @@
 // Every key speaks for at most one account. A key is added only when it
 // co-signed the step (`proven`, checked by the caller like every signature),
 // so nobody lists someone else's key, and a removal is never refused for
-// room: growth is bounded when adding.
+// room: growth is bounded when adding. An account an admin removed from the
+// names log speaks no more at all: nothing it signs is taken, no way is added
+// or removed, and its ways are dropped (`drop_ways`), never to come back.
 
-use crate::log::{account_of, contains_key, same_key, Action, Entry, Key, Names, Request};
+use crate::log::{account_of, contains_key, is_member, is_removed, same_key, Action, Entry, Key, Names, Request};
 
 pub const DEVICE: u8 = 0;
 pub const SECURITY_KEY: u8 = 1;
@@ -83,6 +85,8 @@ pub enum SignInRefused {
     TooManyWays,
     // a key the step adds did not co-sign it
     NotProven,
+    // the account was removed from the names log
+    Removed,
 }
 
 pub fn new_sign_in() -> SignIn {
@@ -144,8 +148,11 @@ pub fn taken(s: &SignIn, k: &Key) -> bool {
 }
 
 // whether `by` may sign for the names-log key `signer`: once registered, only
-// its root and its ways; before, the key itself
-pub fn speaker_ok(s: &SignIn, signer: &Key, by: &Key) -> bool {
+// its root and its ways; before, the key itself; once removed, nobody
+pub fn speaker_ok(s: &SignIn, names: &Names, signer: &Key, by: &Key) -> bool {
+    if is_removed(names, signer) {
+        return false;
+    }
     match find(s, signer) {
         Some(i) => speaks(&s.accounts[i], by),
         None => same_key(signer, by),
@@ -202,7 +209,7 @@ fn free_way(s: &SignIn, names: &Names, k: &Key) -> bool {
 // The sign-in rule on a names-log entry, beside log::check: who signed it
 // speaks for its signer, and no key in use by an account is invited or claims.
 pub fn check_entry(s: &SignIn, names: &Names, e: &Entry, by: &Key) -> Result<(), SignInRefused> {
-    if !speaker_ok(s, &e.signer, by) {
+    if !speaker_ok(s, names, &e.signer, by) {
         return Err(SignInRefused::NotSpeaker);
     }
     match &e.action {
@@ -233,7 +240,7 @@ fn check_register(
     root: &Key,
     w: &Way,
 ) -> Result<(), SignInRefused> {
-    if matches!(account_of(&names.accounts, &st.account), None) {
+    if !is_member(names, &st.account) {
         return Err(SignInRefused::NoAccount);
     }
     if !matches!(find(s, &st.account), None) {
@@ -302,6 +309,9 @@ fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key) -> Result<(), SignInRef
 }
 
 pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> {
+    if is_removed(names, &st.account) {
+        return Err(SignInRefused::Removed);
+    }
     match &st.change {
         Change::Register(root, w) => check_register(s, names, st, root, w),
         Change::Add(w) => match find(s, &st.account) {
@@ -374,6 +384,28 @@ fn effect(s: &mut SignIn, st: &Step) {
             Some(a) => remove_way(&mut s.accounts, a, k, st.seq),
             None => {}
         },
+    }
+}
+
+// every way of a removed account dropped: each stays taken (in `removed`),
+// so it never speaks for anyone again
+fn drop_all(accounts: &mut Vec<Ways>, a: usize) {
+    if a < accounts.len() {
+        let mut i = 0;
+        while i < accounts[a].ways.len() {
+            let k = accounts[a].ways[i].key;
+            accounts[a].removed.push(k);
+            i += 1;
+        }
+        accounts[a].ways = Vec::new();
+    }
+}
+
+// After the names log removed `account`: its ways go
+pub fn drop_ways(s: &mut SignIn, account: &Key) {
+    match find(s, account) {
+        Some(a) => drop_all(&mut s.accounts, a),
+        None => {}
     }
 }
 
