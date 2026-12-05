@@ -5,6 +5,10 @@
 .org-mark.family { background: var(--green); }
 .org-name { font-size: 20px; font-weight: 700; }
 .org-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; }
+.org-role { display: flex; flex-direction: column; gap: 14px; }
+.org-ask { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.org-ask c-pin { width: 320px; max-width: 100%; }
+.org-ask .buttons { display: flex; gap: 8px; }
 .org-who { display: flex; flex-direction: column; gap: 16px; }
 .org-flow > * { width: 720px; }
 .org-set { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }

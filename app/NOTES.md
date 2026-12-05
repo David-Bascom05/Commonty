@@ -428,10 +428,16 @@ the newest of each seen is kept in `access-seen.json`, so a Worker cannot
 show an older or another history after a restart. What the window shows and
 what the person may change is worked out on the device from the checked
 record: every change is tried on a copy with `access::act` before it is
-signed and sent. Usernames are found in the checked names log. Adding a
-person, a grant to someone not yet in, putting people in a team and removing
-someone ask again (the key store's own check, as `manage` does for revokes);
-a role is never given to someone not in the organisation (add them instead).
+signed and sent; when another change took its place first (the Worker
+answers "Index") it is read and sent again, up to four times more. Usernames
+are found in the checked names log. Every change to who reaches what asks
+again (the key store's own check, as `manage` does for revokes), checked in
+Rust whatever the window sends: a role, a grant, a team and its people,
+handing over ownership, and every take-back; only the settings, leaving and
+founding do not. A role is never given to someone not in the organisation
+(add them instead). Each organisation's record is the one this device first
+saw for it (`access-orgs.json`): another record the Worker lists for it
+later is refused and shown as an error, never read in its place.
 Someone with grants only is sent their own grants and nothing of anyone
 else.
 
