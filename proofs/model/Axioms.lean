@@ -129,6 +129,18 @@ import Git
 #print axioms Storage.AccountChain.fork_by_root
 #print axioms Storage.AccountChain.readmit_needs_other
 #print axioms Storage.AccountChain.revoked_stays_out
+#print axioms Storage.HandOver.run_valid
+#print axioms Storage.HandOver.run_keeps_hand_over
+#print axioms Storage.HandOver.second_hand_over_refused
+#print axioms Storage.HandOver.one_successor
+#print axioms Storage.HandOver.old_root_signs_nothing_after
+#print axioms Storage.HandOver.old_root_not_signer
+#print axioms Storage.HandOver.old_root_refused
+#print axioms Storage.HandOverKeys.sealed_only_to_new_root
+#print axioms Storage.HandOverKeys.old_root_learns_nothing_new
+#print axioms Storage.HandOverKeys.hand_over_safe
+#print axioms Storage.HandOverKeys.new_root_reaches_all
+#print axioms Storage.HandOverKeys.honest_seals
 #print axioms Storage.Owners.isolated
 #print axioms Storage.Owners.other_owner_changes_nothing
 
