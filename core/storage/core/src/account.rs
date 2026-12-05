@@ -271,7 +271,8 @@ pub fn hands_over_after(links: &[Link], from: usize) -> bool {
 // link is already backed). A hand-over made with none vouched (the
 // recovery path) vouches for nobody here: the old root alone makes those.
 pub fn backed_from(links: &[Link], from: usize, v0: &[Hash]) -> bool {
-    let mut v = v0.to_vec();
+    // a copy of v0 (every key of v0 is in v0)
+    let mut v = vouched_step(v0, &[], v0, false);
     let mut i = from;
     while i < links.len() {
         let l = &links[i];
