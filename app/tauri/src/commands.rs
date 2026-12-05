@@ -1,7 +1,6 @@
 //! The window's commands: core::commands::COMMANDS, each a thin call into
 //! the device. Whatever the window sends is checked here
 use crate::device::Device;
-use commonty_app_core::git::Git;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
@@ -165,10 +164,11 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 }
 
 /// Git (docs/design/git.md, API): the member's own repositories, private
-/// ones included, from this device's copies; other members' public ones
-/// read from the site for the window
+/// ones included, mirrored from storage onto this device; other members'
+/// public ones read from the site for the window. The action is checked at
+/// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: Git) -> Result<serde_json::Value, String> {
+pub fn git(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
-    device.git(&action)
+    device.git(crate::git::action(action)?)
 }
