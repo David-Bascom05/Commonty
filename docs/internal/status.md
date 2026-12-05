@@ -31,6 +31,14 @@ on an ordinary machine:
   boots (`rollout`).
 - Mail for a unit that keeps restarting and for a box waiting at boot to
   unlock (`alerts`).
+- A runaway service killed by systemd-oomd under real memory pressure while
+  SSH and the core run on, restarted with backoff, left down and mailed after
+  repeated kills, and tried again; the ZFS cache capped (`memory-vm`).
+- A hung kernel restarted by the machine's watchdog, unlocking by itself and
+  mailing that the watchdog restarted it (`watchdog-vm`); a release that hangs
+  once switched to undone by the watchdog's restart (`releases-switch`).
+- A box's storage killed again and again: left down, the files read from the
+  other boxes, and back with every piece whole (`storage-boxes`).
 
 ## Deployed
 
