@@ -273,54 +273,6 @@ fn a_removed_way_is_refused_for_good() {
     assert_eq!(check_entry(&w, &s, &e, &key(50)), Ok(()));
 }
 
-// The recovery key replaced: only the root in force hands over, co-signed by
-// a key nobody uses; the old root speaks for nobody from then on and is never
-// anyone's again; the account's storage name stays the first root.
-#[test]
-fn only_the_root_hands_over_and_the_old_root_speaks_no_more() {
-    let (mut s, mut w) = owner_signed_in();
-    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
-    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
-    // a device, the account's key or a stranger hands nothing over
-    for by in [key(61), key(1), key(99)] {
-        assert_eq!(apply(&mut w, &s, &step(key(1), by, 2, Change::Root(key(70)))), Err(SignInRefused::NotSpeaker));
-    }
-    // not without the new root's own signature
-    let mut unproven = step(key(1), key(60), 2, Change::Root(key(70)));
-    unproven.proven = false;
-    assert_eq!(apply(&mut w, &s, &unproven), Err(SignInRefused::NotProven));
-    // never to a key in use or waiting: a way, another account's root or way, an invitee
-    for k in [key(61), key(50), key(2), OWNER] {
-        assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(k))), Err(SignInRefused::Taken));
-    }
-    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70)))).unwrap();
-    let i = signin::find(&w, &key(1)).unwrap();
-    assert_eq!(w.accounts[i].root, key(70));
-    assert_eq!(w.accounts[i].storage, key(60), "the storage name stays");
-    assert!(!speaker_ok(&w, &s, &key(1), &key(60)), "the old root speaks no more");
-    assert!(speaker_ok(&w, &s, &key(1), &key(70)));
-    assert!(speaker_ok(&w, &s, &key(1), &key(61)), "the devices still do");
-    // the old root signs nothing more: no way, no second hand-over, no entry
-    assert_eq!(
-        apply(&mut w, &s, &step(key(1), key(60), 3, Change::Add(Way { key: key(62), kind: DEVICE }))),
-        Err(SignInRefused::NotSpeaker)
-    );
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 3, Change::Root(key(71)))), Err(SignInRefused::NotSpeaker));
-    let hb = entry(key(1), 2, Action::Heartbeat);
-    assert_eq!(check_entry(&w, &s, &hb, &key(60)), Err(SignInRefused::NotSpeaker));
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70)))), Err(SignInRefused::Replayed));
-    // the old root stays taken: nobody's way or root again, this account's included
-    assert!(signin::taken(&w, &key(60)));
-    assert_eq!(
-        apply(&mut w, &s, &step(key(1), key(70), 3, Change::Add(Way { key: key(60), kind: DEVICE }))),
-        Err(SignInRefused::Taken)
-    );
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(60)))), Err(SignInRefused::Taken));
-    // the new root hands over in its turn
-    apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(71)))).unwrap();
-    assert!(!speaker_ok(&w, &s, &key(1), &key(70)));
-}
-
 #[test]
 fn a_key_in_use_is_never_invited_or_claims() {
     let (s, w) = owner_signed_in();

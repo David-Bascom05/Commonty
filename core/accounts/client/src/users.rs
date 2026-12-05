@@ -326,51 +326,6 @@ impl Users {
         self.submit(vec![s], json!({})).map(|_| ())
     }
 
-    // The recovery key replaced (docs/design/accounts.md, Losing things): the
-    // step the root in force signs and the new root co-signs, made now and
-    // sent by `send_signed`, so it can wait on the device until taken
-    pub fn rotate_root_signed(&self, account: &Key, old: &dyn Speaker, new: &dyn Speaker) -> Result<Signed, String> {
-        let st = self.state()?;
-        let i = signin::find(&st.signin, account).ok_or("that account has no ways in")?;
-        if st.signin.accounts[i].root != old.public() {
-            return Err("that is not this account's recovery key".into());
-        }
-        let act = Act::SignIn(Step {
-            account: *account,
-            by: old.public(),
-            seq: Self::next_signin_seq(&st, account),
-            change: Change::Root(new.public()),
-            proven: true,
-        });
-        let mut s = self.signed(&act, old);
-        s.root_proof = Some(self.root_proof(account, new));
-        Ok(s)
-    }
-
-    // A record signed earlier, sent as it is; one the checked log already
-    // holds counts as sent
-    pub fn send_signed(&self, s: &Signed) -> Result<(), String> {
-        let _ = self.state()?;
-        if self.holds(s) {
-            return Ok(());
-        }
-        match self.submit(vec![s.clone()], json!({})) {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                let _ = self.state()?;
-                if self.holds(s) {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            }
-        }
-    }
-
-    fn holds(&self, s: &Signed) -> bool {
-        self.known.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r.signed == *s)
-    }
-
     // a way cut off: the Worker refuses it from this record on, for good
     pub fn remove_way(&self, account: &Key, by: &dyn Speaker, key: &Key) -> Result<(), String> {
         let st = self.state()?;
