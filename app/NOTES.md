@@ -100,10 +100,22 @@ person to confirm when the app is next in front (the first time, Android
 asks them to let Commonty install its own updates). Android also refuses
 an APK signed with another APK key or older than the installed one.
 
-Locking: off the screen is locked, as before. So "new mail" can only be
-said by a sync while the app is unlocked and not in front, which today
-does not happen: the notification is built, and waits on a decision
-whether a phone stays unlocked in the background (docs/design/app.md, Open).
+Locking: off the screen the app stays unlocked for the idle window (the
+idle setting, as on computers), then locks. While unlocked a foreground
+service (`UnlockedService.kt`, "Commonty is unlocked") keeps the app
+running, so syncs go on, and mail taken in after a sync is said as "N new
+messages" when the app is not in front. Notifications are asked for at the
+first unlock. Off the screen only the person counts as activity: the page's
+own timers (a box being waited for, a list redrawn) do not keep the app
+unlocked. The "unlocked" notice is not shown on the lock screen. If the
+phone sleeps through the idle window, the lock comes
+when it next wakes the app. Dialogs over the app (scanner, passkeys, save)
+no longer lock it.
+
+Passkeys: commonty.org's `/.well-known/assetlinks.json` names the release
+APK key (`workers/assetlinks`, a Worker on that one path; the rest of
+commonty.org is not its). Builds signed with other keys cannot use
+passkeys for commonty.org.
 
 Git: no git binary on a phone. The mirror takes packs in, checks objects
 and sets refs with gitoxide (`core/git/remote/src/gixops.rs`, tested

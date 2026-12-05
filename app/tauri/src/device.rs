@@ -321,7 +321,18 @@ impl Device {
         inner.locked(why);
     }
 
+    /// Unlocked now, without locking for idleness first (the idle tick does)
+    pub fn is_unlocked(&self) -> bool {
+        self.inner().lock.is_unlocked()
+    }
+
     pub fn activity(&self) {
+        // a page's own timers keep calling while the phone shows something
+        // else: only the person, in front, keeps the app unlocked
+        #[cfg(target_os = "android")]
+        if !crate::android::in_front() {
+            return;
+        }
         let mut inner = self.inner();
         let why = inner.lock.activity(now());
         inner.locked(why);

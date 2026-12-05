@@ -208,7 +208,7 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
     }
     match generate(env, &builder, &provider) {
         Ok(key) => {
-            eprintln!("keystore: the device key's key made in {}", if strongbox { "StrongBox" } else { "the trusted environment" });
+            eprintln!("keystore: the device key's key made in {}", if strongbox { "StrongBox" } else { "the keystore, without StrongBox" });
             Ok(key)
         }
         Err(e) if strongbox => {
@@ -216,7 +216,7 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
             if env.exception_check().unwrap_or(false) {
                 let _ = env.exception_clear();
             }
-            eprintln!("keystore: StrongBox refused the key ({e}); made in the trusted environment");
+            eprintln!("keystore: StrongBox refused the key ({e}); made in the keystore without it");
             env.call_method(&builder, "setIsStrongBoxBacked", format!("(Z){builder_type}"), &[JValue::Bool(0)])?;
             generate(env, &builder, &provider)
         }

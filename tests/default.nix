@@ -313,6 +313,12 @@ in
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
         HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs
+        # the app's asset links, beside the file the Worker must match
+        mkdir -p links/workers/assetlinks links/app/android
+        cp ${../workers/assetlinks/worker.js} links/workers/assetlinks/worker.js
+        cp ${../workers/assetlinks/worker.test.mjs} links/workers/assetlinks/worker.test.mjs
+        cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
+        HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
         touch $out
       '';
 

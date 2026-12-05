@@ -23,6 +23,16 @@ class MainActivity : TauriActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        Phone.front = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Phone.front = false
+    }
+
     override fun onResume() {
         super.onResume()
         current = WeakReference(this)

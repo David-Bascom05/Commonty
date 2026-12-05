@@ -107,10 +107,16 @@ object Phone {
         val files = org.json.JSONArray()
         uris.forEachIndexed { i, uri ->
             var name = "file"
-            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0)?.let { name = it }
+            var size = -1L
+            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
+            context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getString(0)?.let { name = it }
+                    if (!c.isNull(1)) size = c.getLong(1)
+                }
             }
-            files.put(JSONObject().put("name", name).put("index", i))
+            // the size the provider says, or -1: read files are held to it too
+            files.put(JSONObject().put("name", name).put("index", i).put("size", size))
         }
         return JSONObject().put("files", files).toString()
     }
@@ -172,6 +178,40 @@ object Phone {
             manager.notify(MAIL_NOTE, note)
             ok()
         } catch (e: SecurityException) {
+            failure(e.message)
+        }
+    }
+
+    // Asked once a run, at an unlock (the app is in front then): "new mail"
+    // and the unlocked notice need it from Android 13
+    @Volatile
+    private var askedNotifications = false
+
+    private fun askNotifications(context: Context) {
+        if (Build.VERSION.SDK_INT < 33 || askedNotifications) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        askedNotifications = true
+        Thread { ask(ActivityResultContracts.RequestPermission(), Manifest.permission.POST_NOTIFICATIONS) }.start()
+    }
+
+    // Whether the app's activity is on the screen (MainActivity tells)
+    @Volatile
+    var front = false
+
+    @JvmStatic
+    fun inFront(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        JSONObject().put("front", front).toString()
+
+    // Unlocked: the foreground service runs, so the app goes on off the
+    // screen; locked: it stops, and the phone may stop the app
+    @JvmStatic
+    fun setUnlocked(context: Context, now: String): String {
+        val service = Intent(context, UnlockedService::class.java)
+        if (now == "true") askNotifications(context)
+        return try {
+            if (now == "true") ContextCompat.startForegroundService(context, service) else context.stopService(service)
+            ok()
+        } catch (e: Exception) {
             failure(e.message)
         }
     }

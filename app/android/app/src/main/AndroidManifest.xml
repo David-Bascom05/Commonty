@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- the app installs its own updates, each confirmed by the person (Phone.kt) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- unlocked off the screen: the app keeps running until the idle lock (UnlockedService.kt) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- "new mail" -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the add-a-device QR code; the phone works without a camera -->
@@ -35,6 +38,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".UnlockedService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->

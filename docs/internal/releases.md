@@ -100,7 +100,10 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    `app/android/release.x509.pem`, SHA-256
    `DB:83:0B:89:1A:94:2C:C2:21:92:46:B7:B4:58:B6:C3:ED:DD:39:6C:11:05:85:26:51:C3:08:FD:4A:02:78:93`.
    Losing it means every phone installs the app again by hand: keep it
-   with the update key's spare.
+   with the update key's spare. commonty.org's
+   `/.well-known/assetlinks.json` names this key for passkeys
+   (`workers/assetlinks`, deployed with its `deploy.sh` and the workers
+   token); a new key goes there too.
 
 4. Write `update.json` with the version, and each platform's package address
    and `.sig` contents; Android's is `android-aarch64`, the signed

@@ -197,18 +197,45 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 const MOST_SMALL: u64 = 64 * 1024;
 
 #[cfg(target_os = "android")]
-fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://") {
-        return Err(format!("{url}: not https"));
-    }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .https_only(true)
         .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
         .timeout_global(Some(Duration::from_secs(600)))
         .build()
-        .into();
-    let mut r = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+        .into()
+}
+
+#[cfg(target_os = "android")]
+fn fetch(url: &str, cap: u64) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("{url}: not https"));
+    }
+    let mut r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
     r.body_mut().with_config().limit(cap).read_to_vec().map_err(|e| format!("{url}: {e}"))
+}
+
+/// The package streamed into `<apk>.part` as its signature is checked, and
+/// named `apk` only once it checks
+#[cfg(target_os = "android")]
+fn download(url: &str, apk: &std::path::Path, signature: &str, key: &str, listed: Version) -> Result<(), String> {
+    use std::io::Write;
+    let part = apk.with_extension("part");
+    let mut r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let body = r.body_mut().with_config().limit(update::MOST_APK as u64).reader();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&part).map_err(|e| e.to_string())?);
+    let checked = update::check_package_from(body, signature, key, listed, &mut |piece| {
+        out.write_all(piece).map_err(|e| e.to_string())
+    })
+    .and_then(|_| out.flush().map_err(|e| e.to_string()));
+    drop(out);
+    match checked {
+        Ok(()) => std::fs::rename(&part, apk).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -235,12 +262,13 @@ fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let apk = dir.join(format!("commonty-{listed}.apk"));
     clear(&dir, Some(&apk));
     // checked again whenever it is offered: the cache is the app's own, but
-    // nothing unchecked goes to the installer
-    let kept = std::fs::read(&apk).ok().filter(|b| update::check_package(b, &package_sig, &key, listed).is_ok());
-    if kept.is_none() {
-        let bytes = fetch(&package, update::MOST_APK as u64)?;
-        update::check_package(&bytes, &package_sig, &key, listed)?;
-        std::fs::write(&apk, &bytes).map_err(|e| e.to_string())?;
+    // nothing unchecked goes to the installer. Read and written a piece at a
+    // time, never held whole
+    let kept = std::fs::File::open(&apk)
+        .ok()
+        .is_some_and(|f| update::check_package_from(std::io::BufReader::new(f), &package_sig, &key, listed, &mut |_| Ok(())).is_ok());
+    if !kept {
+        download(&package, &apk, &package_sig, &key, listed)?;
     }
     crate::android::offer_update(&apk)?;
     *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());

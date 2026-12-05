@@ -140,6 +140,18 @@ let
     sed 's/\$PACKAGE/${package}/g' ${vendored "tauri"}/mobile/proguard-tauri.pro > $out/proguard-tauri.pro
   '';
 
+  # the emulator and an Android 13 phone's system (the test phone's), for tests/android
+  emulatorSdk =
+    (apkgs.androidenv.composeAndroidPackages {
+      platformVersions = [ "33" ];
+      includeEmulator = true;
+      includeSystemImages = true;
+      systemImageTypes = [ "google_apis" ];
+      abiVersions = [ "x86_64" ];
+      includeNDK = false;
+      includeCmake = false;
+    }).androidsdk;
+
   targets = {
     arm64-v8a = "aarch64-linux-android";
     x86_64 = "x86_64-linux-android";
@@ -153,6 +165,9 @@ let
     abi:
     {
       lint ? false,
+      # built only once this is: the emulator's system image unpacks into the
+      # same build space, and the two at once outgrow it
+      after ? null,
     }:
     let
       target = targets.${abi};
@@ -162,6 +177,7 @@ let
     pkgs.stdenv.mkDerivation {
       pname = "commonty-app-android-${abi}${lib.optionalString lint "-clippy"}";
       inherit version src cargoDeps;
+      env = lib.optionalAttrs (after != null) { BUILT_AFTER = "${after}"; };
       nativeBuildInputs = [
         rust
         pkgs.rustPlatform.cargoSetupHook
@@ -220,6 +236,7 @@ let
     {
       abis,
       buildType ? "release",
+      after ? null,
     }:
     pkgs.stdenv.mkDerivation (finalAttrs: {
       pname = "commonty-android-${buildType}";
@@ -265,7 +282,7 @@ let
         cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
         cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
         ${lib.concatMapStrings (abi: ''
-          cp -r ${rustLib abi { }}/${abi} app/src/main/jniLibs/
+          cp -r ${rustLib abi { inherit after; }}/${abi} app/src/main/jniLibs/
         '') abis}
         chmod -R u+w app
       '';
@@ -281,18 +298,7 @@ let
     });
 in
 {
-  inherit rust sdk;
-  # the emulator and an Android 13 phone's system (the test phone's), for tests/android
-  emulatorSdk =
-    (apkgs.androidenv.composeAndroidPackages {
-      platformVersions = [ "33" ];
-      includeEmulator = true;
-      includeSystemImages = true;
-      systemImageTypes = [ "google_apis" ];
-      abiVersions = [ "x86_64" ];
-      includeNDK = false;
-      includeCmake = false;
-    }).androidsdk;
+  inherit rust sdk emulatorSdk;
   inherit rustLib;
   # what phones install: arm64, unsigned
   release = apk { abis = [ "arm64-v8a" ]; };
@@ -300,6 +306,7 @@ in
   check = apk {
     abis = [ "x86_64" ];
     buildType = "check";
+    after = emulatorSdk;
   };
   # the same, for a real phone (the test phone; arm64)
   phone = apk {

@@ -76,6 +76,19 @@ pub fn android_package(
 /// The package's bytes are what the update key signed for exactly `listed`:
 /// what requireSignedVersion makes Tauri's updater check on the other systems
 pub fn check_package(bytes: &[u8], signature: &str, key: &str, listed: Version) -> Result<(), String> {
+    check_package_from(bytes, signature, key, listed, &mut |_| Ok(()))
+}
+
+/// The same, read from `from` a piece at a time (never held whole), each
+/// piece also handed to `each` (to write it where it is kept). At most
+/// MOST_APK bytes
+pub fn check_package_from(
+    mut from: impl std::io::Read,
+    signature: &str,
+    key: &str,
+    listed: Version,
+    each: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
     use base64::Engine;
     let b64 = |t: &str| -> Result<String, String> {
         let raw = base64::engine::general_purpose::STANDARD.decode(t.trim()).map_err(|_| "not base64".to_string())?;
@@ -83,11 +96,25 @@ pub fn check_package(bytes: &[u8], signature: &str, key: &str, listed: Version) 
     };
     let key = minisign_verify::PublicKey::decode(&b64(key)?).map_err(|e| format!("the update key: {e}"))?;
     let sig = minisign_verify::Signature::decode(&b64(signature)?).map_err(|e| format!("the signature: {e}"))?;
-    key.verify(bytes, &sig, false).map_err(|_| "not signed with the update key".to_string())?;
     if signed_version(sig.trusted_comment()) != Some(listed.semver().as_str()) {
         return Err(format!("not signed for {listed}"));
     }
-    Ok(())
+    let mut check = key.verify_stream(&sig).map_err(|_| "not signed with the update key".to_string())?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0usize;
+    loop {
+        let n = from.read(&mut buf).map_err(|e| format!("the package: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+        if total > MOST_APK {
+            return Err("the package is too large".into());
+        }
+        check.update(&buf[..n]);
+        each(&buf[..n])?;
+    }
+    check.finalize().map_err(|_| "not signed with the update key".to_string())
 }
 
 #[cfg(test)]
@@ -178,5 +205,13 @@ mod tests {
         let stranger = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
         let theirs = sign(apk, "timestamp:1\tfile:commonty-0.5.apk\tversion:0.5.0", &stranger.sk);
         assert!(check_package(apk, &theirs, &key, v("0.5")).is_err());
+        // read as a stream, every piece handed on
+        let mut seen = Vec::new();
+        check_package_from(std::io::Read::take(&apk[..], 1 << 20), &good, &key, v("0.5"), &mut |p| {
+            seen.extend_from_slice(p);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, apk);
     }
 }

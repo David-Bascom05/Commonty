@@ -87,18 +87,25 @@ pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     answer(json).map(|_| ())
 }
 
-/// Files the person picks in the system's dialog, each read whole if it is
-/// at most `most` bytes: (name, bytes)
+/// Files the person picks in the system's dialog, read only while all of
+/// them together stay within `most` bytes: (name, bytes)
 pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
     let picked = call("pickFiles", "")?;
+    let list = picked["files"].as_array().cloned().unwrap_or_default();
+    // too large together, by the sizes the providers give: nothing is read
+    let said = list.iter().filter_map(|f| f["size"].as_u64()).fold(0u64, u64::saturating_add);
+    if said > most as u64 {
+        return Err("too large: a message is at most 25 MB, files included, once encoded".into());
+    }
     let mut files = Vec::new();
-    for f in picked["files"].as_array().into_iter().flatten() {
+    let mut left = most;
+    for f in &list {
         let (Some(name), Some(index)) = (f["name"].as_str(), f["index"].as_u64()) else {
             continue;
         };
         let bytes = with_phone(|env, class, context| {
             let out: JByteArray = env
-                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(most as i64)])?
+                .call_static_method(class, "read", "(Landroid/content/Context;IJ)[B", &[JValue::Object(context), JValue::Int(index as i32), JValue::Long(left as i64)])?
                 .l()?
                 .into();
             if out.is_null() {
@@ -107,9 +114,43 @@ pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
             env.convert_byte_array(out).map(Some)
         })?
         .ok_or("too large: a message is at most 25 MB, files included, once encoded")?;
+        left = left.saturating_sub(bytes.len());
         files.push((name.to_string(), bytes));
     }
     Ok(files)
+}
+
+/// The app's activity is on the screen
+pub fn in_front() -> bool {
+    call("inFront", "").ok().and_then(|v| v["front"].as_bool()).unwrap_or(true)
+}
+
+/// Whether the app is unlocked, told to the phone when it changes: while it
+/// is, a foreground service ("Commonty is unlocked") keeps the app running
+/// off the screen, so syncs and new mail go on until the idle lock
+pub fn unlocked(now: bool) {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // 0 not told yet, 1 locked, 2 unlocked
+    static TOLD: AtomicU8 = AtomicU8::new(0);
+    let v = if now { 2 } else { 1 };
+    if TOLD.load(Ordering::SeqCst) != v {
+        // told again next time if the phone refused it
+        match call("setUnlocked", if now { "true" } else { "false" }) {
+            Ok(_) => TOLD.store(v, Ordering::SeqCst),
+            Err(e) => eprintln!("unlocked off the screen: {e}"),
+        }
+    }
+}
+
+/// Mail taken in after a sync (`take_in`, how many), said in a notification
+/// when the app is not in front
+pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>) {
+    match take_in() {
+        Ok(0) => {}
+        Ok(n) if !in_front() => notify_mail(n),
+        Ok(_) => {}
+        Err(e) => eprintln!("mail, not taken in: {e}"),
+    }
 }
 
 /// "N new messages", nothing more: the lock screen may show it
@@ -181,5 +222,54 @@ pub fn keystore_test() {
             .map(|got| got.map(|g| g.as_slice() == secret));
         let kept = commonty_app_keystore::kept_in().map_err(|e| format!("{e:?}"));
         eprintln!("keystore test: {result:?}, kept in {kept:?}");
+    });
+}
+
+/// A debuggable build only, with `background-test` in the app's folder: the
+/// off-screen path with a lock of one minute's idle window standing in for
+/// the device's (whose unlock needs an account): unlocked, the foreground
+/// service starts; away from the screen, two new messages are said; at the
+/// idle lock the service stops. tests/android/walk.sh watches each
+static TESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The background test holds the phone's side: the device's own lock state
+/// is not told meanwhile
+pub fn testing() -> bool {
+    TESTING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn background_test() {
+    let Some(dir) = files_dir() else { return };
+    let flag = dir.join("background-test");
+    if !flag.exists() {
+        return;
+    }
+    let _ = std::fs::remove_file(&flag);
+    if !debuggable() {
+        return;
+    }
+    TESTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::spawn(|| {
+        use commonty_app_core::lock::Lock;
+        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let mut lock = Lock::new(1);
+        let ticket = lock.begin_unlock();
+        lock.finish_unlock(ticket, now());
+        eprintln!("background test: unlocked");
+        let mut said = false;
+        loop {
+            unlocked(lock.is_unlocked());
+            if !said && !in_front() {
+                new_mail(|| Ok(2));
+                said = true;
+                eprintln!("background test: away, mail said");
+            }
+            if let Some(why) = lock.tick(now()) {
+                unlocked(false);
+                eprintln!("background test: locked ({why:?})");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     });
 }

@@ -76,8 +76,6 @@ people's homes, so private things open only in code installed on the device.
 ## Open
 
 - Synced folders, which services come first, photo backup: with the services.
-- Whether a phone stays unlocked a while in the background, for syncing and
-  "new mail", or locks as soon as the app is off the screen (now).
 
 ## Built and not yet
 
@@ -102,6 +100,10 @@ Built (`app/NOTES.md` has where it differs from this page):
   a new device's QR code with the camera, saving and attaching mail files
   through the system's dialogs, a "new mail" notification, and Git that
   reads repositories without git (gitoxide; phones only read).
+- On Android the app stays unlocked off the screen for the idle window, the
+  same setting as on computers (30 minutes unless changed), so it syncs and
+  says "new mail" meanwhile; the phone shows "Commonty is unlocked" while it
+  is, and it locks after that.
 - Signing in (accounts.md, Signing in): sign-up with an invite, joining by
   code with the approval on a device already in, security keys, passkeys
   (Windows, Android), a password, the recovery key, revoking, and the
@@ -120,11 +122,9 @@ Not yet:
 - Scanning a new device's QR code with the camera on computers: there the
   approving device types the code.
 - Security keys and passkeys on real hardware (stand-in key in the tests).
-  Passkeys on Android also need commonty.org to serve
-  `/.well-known/assetlinks.json` (`app/android/assetlinks.json`).
+  On Android, commonty.org names the app's APK key for passkeys
+  (`/.well-known/assetlinks.json`, served by `workers/assetlinks`).
 - The download page on commonty.org.
 - Showing a box that is away.
-- "New mail" on a phone: a phone locks as soon as the app is off the
-  screen, so no sync runs to notice new mail (Open).
 - Synced folders, photo backup, the other services: with the services.
 - The iPhone app: later.

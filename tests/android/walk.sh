@@ -101,3 +101,43 @@ if ! seen "screens, no errors"; then
 fi
 log | grep -F "screens, no errors"
 seen "walk: on the phone"
+
+# Off the screen while unlocked (app/tauri/src/android.rs, background_test):
+# the unlocked service runs, new mail is said, and at the idle lock (one
+# minute here) the service stops
+$adb shell am force-stop $pkg
+$adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS
+$adb shell run-as $pkg touch files/background-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=60 until_ok "unlocked" seen "background test: unlocked"
+service_runs() { $adb shell dumpsys activity services $pkg | grep -q UnlockedService; }
+most=30 until_ok "the unlocked service" service_runs
+$adb shell input keyevent KEYCODE_HOME
+most=30 until_ok "new mail said" seen "background test: away, mail said"
+note_shows() { $adb shell dumpsys notification --noredact | grep -qF "2 new messages"; }
+most=30 until_ok "the new mail notification" note_shows
+service_runs || { say "the app stopped running off the screen"; exit 1; }
+most=150 until_ok "the idle lock" seen "background test: locked (Idle)"
+service_stopped() { ! service_runs; }
+most=30 until_ok "the service stopping" service_stopped
+say "off the screen: unlocked, new mail said, locked when idle"
+
+# The device key's store: a secret kept and read back with the keystore,
+# which needs a lock screen and the person to have unlocked the phone
+# lately: the emulator gets a PIN and is unlocked with it
+$adb shell am force-stop $pkg
+$adb shell locksettings set-pin 1111 >&2
+$adb shell input keyevent KEYCODE_SLEEP
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell input keyevent KEYCODE_MENU
+$adb shell input text 1111
+$adb shell input keyevent KEYCODE_ENTER
+unlocked_screen() { $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+most=30 until_ok "the emulator unlocked" unlocked_screen
+$adb shell run-as $pkg touch files/keystore-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=60 until_ok "the keystore test" seen "keystore test:"
+log | grep -F "keystore"
+seen "keystore test: Ok(Some(true))"

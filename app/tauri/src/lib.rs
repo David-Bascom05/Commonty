@@ -77,19 +77,13 @@ fn handler() -> Handler {
 }
 
 /// Phones: mail the boxes hold is taken in after each sync, and a
-/// notification says how many arrived while the app is not in front
+/// notification says how many arrived while the app is not in front. The
+/// app stays unlocked off the screen for the idle window (the same setting
+/// as on computers), with the phone's "Commonty is unlocked" notification
+/// while it is, so these syncs run
 #[cfg(target_os = "android")]
-fn new_mail(app: &tauri::AppHandle, device: &Device) {
-    match device.take_in_mail() {
-        Ok(0) => {}
-        Ok(n) => {
-            let in_front = app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
-            if !in_front {
-                android::notify_mail(n);
-            }
-        }
-        Err(e) => eprintln!("mail, not taken in: {e}"),
-    }
+fn new_mail(_: &tauri::AppHandle, device: &Device) {
+    android::new_mail(|| device.take_in_mail());
 }
 
 #[cfg(not(target_os = "android"))]
@@ -146,10 +140,22 @@ pub fn run() {
             {
                 walk::start_android();
                 android::keystore_test();
+                android::background_test();
             }
             walk::run(app.handle().clone());
             #[cfg(any(desktop, target_os = "android"))]
             updater::start(app.handle().clone());
+            // the phone keeps the app running while it is unlocked, and no longer
+            #[cfg(target_os = "android")]
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    if !android::testing() {
+                        android::unlocked(handle.state::<Device>().is_unlocked());
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                });
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
@@ -168,8 +174,8 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } => {
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
                 let device = window.state::<Device>();
                 device.lock(Why::WindowClosed);
                 // with background on, closing hides to the tray, locked
@@ -178,10 +184,6 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
-            // a phone app off the screen is closed, as far as the lock goes
-            #[cfg(mobile)]
-            WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
-            _ => {}
         })
         .invoke_handler(handler())
         .run(context)
