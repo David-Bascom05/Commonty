@@ -12,7 +12,7 @@
 
 use crate::log::{same_key, Key};
 use crate::org;
-use crate::org::{Org, Role, Settings};
+use crate::org::{Org, Removers, Role, Settings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rung {
@@ -1032,6 +1032,20 @@ fn set_unused(set: &KeySet, gone: &[ThingReach], still: &[ThingReach]) -> bool {
     }
 }
 
+fn same_removers(x: Removers, y: Removers) -> bool {
+    matches!(
+        (x, y),
+        (Removers::Owners, Removers::Owners) | (Removers::OwnersAndAdmins, Removers::OwnersAndAdmins)
+    )
+}
+
+fn is_owner_of(a: &Access, k: &Key) -> bool {
+    match role_of(a, k) {
+        Some(Role::Owner) => true,
+        _ => false,
+    }
+}
+
 // the change itself; `act` checks, then moves key sets on
 fn change(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Result<(), Refused> {
     match op {
@@ -1045,7 +1059,14 @@ fn change(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resul
             role_op(a, actor, &org::Op::Add(*k, *r), now)
         }
         Op::SetRole(k, r) => role_op(a, actor, &org::Op::SetRole(*k, *r), now),
-        Op::Configure(s) => role_op(a, actor, &org::Op::Configure(*s), now),
+        Op::Configure(s) => {
+            // who may remove members is an owner's to change: an admin never
+            // widens its own power
+            if !same_removers(s.removers, a.org.settings.removers) && !is_owner_of(a, actor) {
+                return Err(Refused::NotAllowed);
+            }
+            role_op(a, actor, &org::Op::Configure(*s), now)
+        }
         Op::Remove(k) => {
             if same_key(k, actor) {
                 return Err(Refused::Itself);
