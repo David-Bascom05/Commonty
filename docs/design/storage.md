@@ -393,7 +393,8 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - Placement by region, home, box and disk; the ratio below the target; the
   local data piece of large files in the owner's home.
 - Device keys, generations, approving a device by code, revoke, the
-  recovery key, the account chain on the boxes.
+  recovery key, the account chain on the boxes, replacing the recovery key
+  (`Client::hand_over`, `commonty-storage devices replace-recovery`).
 - History, thinned by age and by how often a file changes; deleting for
   good; deletions that sync.
 - Sync with conflicts kept, offline first; saving while locked.
@@ -409,7 +410,7 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
-- The proofs of 1-12 in the model, and of the core's code; crash tests at
+- The proofs of 1-13 in the model, and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
   every check.
 
