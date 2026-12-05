@@ -117,9 +117,9 @@ nothing it can sign and nothing new it can open.
   a witness, which signs it as well: a vouched device of the link before,
   or any device of it when none is vouched (the recovery path, below). The
   witness says the owner, not only whoever holds the old key, made it. A
-  hand-over keeps only the vouched devices (all of them on the recovery
-  path, which vouches for them from then on); the app lists the others it
-  dropped, to approve again. It carries a new
+  hand-over keeps only the vouched devices (the witness alone on the
+  recovery path, which vouches for it from then on); the app lists the
+  others it dropped, to approve again. It carries a new
   recovery half, and a new generation sealed to the link's devices and the
   new recovery half only, with the one before sealed under it. It must
   move the generation. A hand-over never names a key that was ever the
@@ -169,11 +169,19 @@ nothing it can sign and nothing new it can open.
   adds a new device and uses the account; that device is not vouched (the
   root added it), so it cannot witness a hand-over while the lost devices
   are still vouched. The recovery key removes the lost devices (at the
-  users Worker after the week below; at the boxes at once), and with none
+  users Worker after the wait below; at the boxes at once), and with none
   vouched any listed device witnesses: the hand-over to a new key is then
-  taken, and vouches for the new device. A box holds such a hand-over
-  against the old key alone (no device of the account took part in the
-  rival's branch).
+  taken, and vouches for that device alone. Every other device is left
+  out (one an old-key holder listed meanwhile among them) and approved
+  again from it. A box takes such a hand-over over a rival branch the old
+  key made alone only if it arrives first: neither is backed by a vouched
+  device, so between them the first a box takes stays.
+- Bounds. A box decodes at most 1024 links, 64 devices and 65 seals a link
+  and 32 hand-overs a chain, checks every signature before the chain's
+  rules, and checks the chain it holds before taking the lock the other
+  owners' requests wait on. A link is what its signer signed: a copy of a
+  link signed again (its signer can always make one) is the same link,
+  never a fork.
 - The trade-offs, plainly:
   - A thief holding the old key and a device vouched for at the fork (a
     lost or stolen device not yet removed) can back a branch, and that
@@ -187,7 +195,8 @@ nothing it can sign and nothing new it can open.
   - Between two hand-overs both backed by vouched devices, the first a box
     takes stays.
   - Devices only the root or an unvouched device added are dropped at the
-    next hand-over and must be approved again from a vouched device.
+    next hand-over and must be approved again from a vouched device; on the
+    recovery path, every device but the witness.
 - Done means done everywhere: the app says the key is replaced only when
   every box the account uses, the storage Worker and the users Worker hold
   it, and otherwise what is left; every sync pushes it on.

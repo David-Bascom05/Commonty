@@ -561,9 +561,10 @@ theorem account.by_vouched_spec (v : Slice Hash) (root signer : Hash) :
     have : signer ≠ root := fun e => h (hb.mpr e)
     cases c <;> simp_all
 
-/-- `vouched_after`: the vouched devices after link `l`. -/
+/-- `vouched_after`: the vouched devices after link `l`; on the recovery path (a hand-over with
+none vouched) its witness alone. -/
 def VAfter (v : List Hash) (root : Hash) (prev l : account.Link) : List Hash :=
-  if l.hands_over = true ∧ v = [] then VStep l.devices.val [] l.devices.val false
+  if l.hands_over = true ∧ v = [] then VStep [l.witness] [] l.devices.val false
   else VStep v prev.devices.val l.devices.val (byVouched v root l.signer)
 
 @[step]
@@ -576,9 +577,10 @@ theorem account.vouched_after_spec (v : Slice Hash) (root : Hash) (prev l : acco
     split
     · rename_i hbt
       have : v.val = [] := by simpa using hb.mp hbt
+      step as ⟨ w, hw ⟩
       step as ⟨ s1, hs1 ⟩
       step as ⟨ r, hr ⟩
-      rw [hr]; simp [hh, this, Vec.deref_val, hs1]
+      rw [hr]; simp [hh, this, Vec.deref_val, hs1, hw]
     · rename_i hbt
       have : ¬ v.val = [] := fun e => hbt (hb.mpr (by simpa using e))
       step as ⟨ bd, hbd ⟩

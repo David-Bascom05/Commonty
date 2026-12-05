@@ -688,22 +688,43 @@ theorem signin.check_contest_spec (s : signin.SignIn) (a : Usize) (by_ : Key)
   · rw [WP.spec_ok]; simp only [true_iff]; exact hb.1 ‹_›
   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]; exact fun h => ‹¬ b = true› (hb.2 h)
 
+/-- `next_seq`: the step after the last, no gaps (none skips ahead and freezes the account). -/
+def NextSeq (last seq : U64) : Prop := last.val + 1 = seq.val
+
+@[step]
+theorem signin.next_seq_spec (last seq : U64) :
+    signin.next_seq last seq ⦃ b => b = true ↔ NextSeq last seq ⦄ := by
+  unfold signin.next_seq NextSeq
+  split
+  · rename_i h
+    rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff]
+    intro e; subst h; simp [core.num.U64.MAX] at e
+    rw [show U64.rMax = U64.max by simp [U64.rMax, U64.max_eq]] at e; scalar_tac
+  · rename_i h
+    have : last.val < U64.max := by
+      by_contra hc; apply h; apply UScalar.eq_of_val_eq; simp [core.num.U64.MAX]
+      rw [show U64.rMax = U64.max by simp [U64.rMax, U64.max_eq]]; scalar_tac
+    step as ⟨ i, hi ⟩
+    simp only [decide_eq_true_eq]
+    constructor
+    · intro e; subst e; scalar_tac
+    · intro e; apply UScalar.eq_of_val_eq; scalar_tac
+
 /-- `check`: per change, exactly the model's rules. -/
 def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
   st.account ∉ n.removed.val ∧
   match st.change with
   | .Register root w => RegisterOK s n st root w
   | .Add x => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
-      (s.accounts.val[i]'h.1).last.val < st.seq.val ∧
+      NextSeq (s.accounts.val[i]'h.1).last st.seq ∧
       AddRules s n (s.accounts.val[i]'h.1) x st.«by» st.proven
   | .Remove k => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
-      (s.accounts.val[i]'h.1).last.val < st.seq.val ∧
+      NextSeq (s.accounts.val[i]'h.1).last st.seq ∧
       RemoveRules (s.accounts.val[i]'h.1) k st.«by» st.«at»
   | .Root k wit => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
-      (s.accounts.val[i]'h.1).last.val < st.seq.val ∧
       RootRules s n (s.accounts.val[i]'h.1) k wit st.«by» st.proven
   | .Contest => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
-      (s.accounts.val[i]'h.1).last.val < st.seq.val ∧
+      NextSeq (s.accounts.val[i]'h.1).last st.seq ∧
       st.«by» ∈ (s.accounts.val[i]'h.1).vouched.val
 
 @[step]
@@ -727,17 +748,20 @@ theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
       intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
     · step as ⟨ w, hw ⟩
+      step as ⟨ nb, hnb ⟩
       split
-      · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
-        intro j hj hl
-        have := firstReg_unique hj ho; subst this
-        rw [← hw] at hl; scalar_tac
-      · step with signin.check_add_spec s n i x st.«by» st.proven ho.1 hcap as ⟨ r, hr ⟩
+      · rename_i hnbt
+        step with signin.check_add_spec s n i x st.«by» st.proven ho.1 hcap as ⟨ r, hr ⟩
         rw [hr]
         constructor
-        · intro h; exact ⟨i.val, ho, by rw [← hw]; scalar_tac, h⟩
+        · intro h; exact ⟨i.val, ho, by rw [← hw]; exact hnb.mp hnbt, h⟩
         · rintro ⟨j, hj, -, h⟩
           have := firstReg_unique hj ho; subst this; exact h
+      · rename_i hnbt
+        rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
+        intro j hj hl
+        have := firstReg_unique hj ho; subst this
+        rw [← hw] at hl; exact absurd (hnb.mpr hl) hnbt
   · rename_i k hc
     simp only [hc]
     step as ⟨ o, ho ⟩
@@ -745,35 +769,32 @@ theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
       intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
     · step as ⟨ w, hw ⟩
+      step as ⟨ nb, hnb ⟩
       split
-      · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
-        intro j hj hl
-        have := firstReg_unique hj ho; subst this
-        rw [← hw] at hl; scalar_tac
-      · step with signin.check_remove_spec s i k st.«by» st.«at» ho.1 as ⟨ r, hr ⟩
+      · rename_i hnbt
+        step with signin.check_remove_spec s i k st.«by» st.«at» ho.1 as ⟨ r, hr ⟩
         rw [hr]
         constructor
-        · intro h; exact ⟨i.val, ho, by rw [← hw]; scalar_tac, h⟩
+        · intro h; exact ⟨i.val, ho, by rw [← hw]; exact hnb.mp hnbt, h⟩
         · rintro ⟨j, hj, -, h⟩
           have := firstReg_unique hj ho; subst this; exact h
+      · rename_i hnbt
+        rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
+        intro j hj hl
+        have := firstReg_unique hj ho; subst this
+        rw [← hw] at hl; exact absurd (hnb.mpr hl) hnbt
   · rename_i k wit hc
     simp only [hc]
     step as ⟨ o, ho ⟩
     rcases o with _ | i
     · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
       intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
-    · step as ⟨ w, hw ⟩
-      split
-      · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
-        intro j hj hl
-        have := firstReg_unique hj ho; subst this
-        rw [← hw] at hl; scalar_tac
-      · step with signin.check_root_spec s n i k wit st.«by» st.proven ho.1 hcap as ⟨ r, hr ⟩
-        rw [hr]
-        constructor
-        · intro h; exact ⟨i.val, ho, by rw [← hw]; scalar_tac, h⟩
-        · rintro ⟨j, hj, -, h⟩
-          have := firstReg_unique hj ho; subst this; exact h
+    · step with signin.check_root_spec s n i k wit st.«by» st.proven ho.1 hcap as ⟨ r, hr ⟩
+      rw [hr]
+      constructor
+      · intro h; exact ⟨i.val, ho, h⟩
+      · rintro ⟨j, hj, h⟩
+        have := firstReg_unique hj ho; subst this; exact h
   · rename_i hc
     simp only [hc]
     step as ⟨ o, ho ⟩
@@ -781,17 +802,20 @@ theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
       intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
     · step as ⟨ w, hw ⟩
+      step as ⟨ nb, hnb ⟩
       split
-      · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
-        intro j hj hl
-        have := firstReg_unique hj ho; subst this
-        rw [← hw] at hl; scalar_tac
-      · step with signin.check_contest_spec s i st.«by» ho.1 as ⟨ r, hr ⟩
+      · rename_i hnbt
+        step with signin.check_contest_spec s i st.«by» ho.1 as ⟨ r, hr ⟩
         rw [hr]
         constructor
-        · intro h; exact ⟨i.val, ho, by rw [← hw]; scalar_tac, h⟩
+        · intro h; exact ⟨i.val, ho, by rw [← hw]; exact hnb.mp hnbt, h⟩
         · rintro ⟨j, hj, -, h⟩
           have := firstReg_unique hj ho; subst this; exact h
+      · rename_i hnbt
+        rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
+        intro j hj hl
+        have := firstReg_unique hj ho; subst this
+        rw [← hw] at hl; exact absurd (hnb.mpr hl) hnbt
 
 theorem spec_exists {α : Type} {f : Result α} {P : α → Prop} (h : f ⦃ r => P r ⦄) :
     ∃ r, f = ok r ∧ P r := by
@@ -806,7 +830,7 @@ account's size can stop it. (The root or an unvouched way removing a vouched way
 after asking; any vouched way's step cancels the ask.) -/
 theorem signin.check_remove_ok (s : signin.SignIn) (n : log.Names) (st : signin.Step) (k : Key)
     (hc : st.change = .Remove k) (i : ℕ) (hi : FirstReg s.accounts.val st.account i)
-    (hseq : (s.accounts.val[i]'hi.1).last.val < st.seq.val)
+    (hseq : NextSeq (s.accounts.val[i]'hi.1).last st.seq)
     (hb : Speaks (s.accounts.val[i]'hi.1) st.«by»)
     (hk : ∃ x ∈ (s.accounts.val[i]'hi.1).ways.val, x.key = k) (hkb : k ≠ st.«by»)
     (hv : k ∉ (s.accounts.val[i]'hi.1).vouched.val ∨ st.«by» ∈ (s.accounts.val[i]'hi.1).vouched.val)
@@ -857,7 +881,7 @@ theorem signin.check_speaker (s : signin.SignIn) (n : log.Names) (st : signin.St
   · rw [hc] at hok; exact hok.2.2.1
   · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact ⟨hnr, Or.inl ⟨i, hi, hb⟩⟩
   · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact ⟨hnr, Or.inl ⟨i, hi, hb⟩⟩
-  · rw [hc] at hok; obtain ⟨i, hi, -, hb, -⟩ := hok; exact ⟨hnr, Or.inl ⟨i, hi, Or.inl hb⟩⟩
+  · rw [hc] at hok; obtain ⟨i, hi, hb, -⟩ := hok; exact ⟨hnr, Or.inl ⟨i, hi, Or.inl hb⟩⟩
   · rw [hc] at hok; obtain ⟨i, hi, -, hb⟩ := hok; exact ⟨i, hi, hb⟩
 
 /-- A removed account's sign-in steps are all refused (`Removed`), whatever they change. -/
@@ -940,34 +964,6 @@ theorem signin.remove_way_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (k : 
     · simp [alloc.vec.Vec.set_val_eq, List.getElem_set, Ne.symm hja]
     · simp [alloc.vec.Vec.set_val_eq, List.getElem_set, ha4, ha3, hv, ha2, hrest, hw]
   · exfalso; scalar_tac
-
-@[step]
-theorem signin.move_root_loop_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (v : alloc.vec.Vec Key)
-    (i : Usize) (ha : a.val < l.length) (hi : i.val ≤ (l.val[a.val]'(by scalar_tac)).ways.length)
-    (hv : v.val = ((l.val[a.val]'(by scalar_tac)).ways.val.take i.val).map (·.key)) :
-    signin.move_root_loop l a v i ⦃ r => r.val = (l.val[a.val]'(by scalar_tac)).ways.val.map (·.key) ⦄ := by
-  unfold signin.move_root_loop
-  step as ⟨ w, hw ⟩
-  simp only [alloc.vec.Vec.len]
-  split
-  · step as ⟨ x, hx ⟩
-    have ht : w.ways.val.take (i.val + 1) = w.ways.val.take i.val ++ [x] := by
-      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
-    have hvl : v.length < Usize.max := by
-      simp only [alloc.vec.Vec.length, hv, List.length_map, List.length_take]; subst hw; scalar_tac
-    step with alloc.vec.Vec.push_spec _ _ hvl as ⟨ v1, hv1 ⟩
-    step as ⟨ i2, hi2 ⟩
-    step as ⟨ r, hr ⟩
-    all_goals (try subst hw)
-    all_goals first
-      | exact hr
-      | scalar_tac
-      | (rw [hv1, hv, hi2, ht]; simp)
-  · rw [WP.spec_ok, ← hw]
-    have : w.ways.val.take i.val = w.ways.val := by simp; scalar_tac
-    subst hw; rw [hv, this]
-termination_by (l.val[a.val]'(by scalar_tac)).ways.length - i.val
-decreasing_by all_goals (subst hw; simp_all; scalar_tac)
 
 /-- The ways a vouched way brought in (kept by a hand-over) and the others (dropped by it). -/
 def KeptWays (w : signin.Ways) : List signin.Way := w.ways.val.filter fun x => decide (x.key ∈ w.vouched.val)
@@ -1086,25 +1082,28 @@ theorem signin.drop_unvouched_spec (l : alloc.vec.Vec signin.Ways) (a : Usize)
     · rw [hrem]; simp [alloc.vec.Vec.set_val_eq, hw, hp2]
   · exfalso; scalar_tac
 
+/-- The ways vouched for after a hand-over: as before, or its witness alone when none was. -/
+def VouchedAfter (w : signin.Ways) (wit : Key) : List Key :=
+  if w.vouched.val = [] then [wit] else w.vouched.val
+
 /-- What a hand-over of the root leaves: only that registration changed; the new root in force,
 the old one kept among the removed (so it stays taken and speaks for nobody), every removal the
-old root asked dropped, the storage name as it was. With none vouched, every way listed is
-vouched from now on; otherwise the ways no vouched way brought in (the old root's, an unvouched
-way's) are dropped and kept as removed. -/
-def RootMovedAt (l l' : List signin.Ways) (a : ℕ) (k : Key) (q : U64) : Prop :=
+old root asked dropped, the storage name and the sequence number as they were. The ways vouched
+for are as before, or the witness alone when none was; the ways no vouched way brought in (the
+old root's, an unvouched way's) are dropped and kept as removed. -/
+def RootMovedAt (l l' : List signin.Ways) (a : ℕ) (k wit : Key) : Prop :=
   ∃ h : a < l.length, ∃ w' : signin.Ways, l' = l.set a w' ∧
-    w'.account = l[a].account ∧ w'.root = k ∧ w'.storage = l[a].storage ∧ w'.last = q ∧
-    w'.pending.val = [] ∧
-    (l[a].vouched.val = [] → w'.ways = l[a].ways ∧ w'.vouched.val = l[a].ways.val.map (·.key) ∧
-      w'.removed.val = l[a].removed.val ++ [l[a].root]) ∧
-    (l[a].vouched.val ≠ [] → w'.ways.val = KeptWays l[a] ∧ w'.vouched = l[a].vouched ∧
-      w'.removed.val = l[a].removed.val ++ [l[a].root] ++ GoneKeys l[a])
+    w'.account = l[a].account ∧ w'.root = k ∧ w'.storage = l[a].storage ∧ w'.last = l[a].last ∧
+    w'.pending.val = [] ∧ w'.vouched.val = VouchedAfter l[a] wit ∧
+    w'.ways.val = l[a].ways.val.filter (fun x => decide (x.key ∈ VouchedAfter l[a] wit)) ∧
+    w'.removed.val = l[a].removed.val ++ [l[a].root] ++
+      (l[a].ways.val.filter (fun x => !decide (x.key ∈ VouchedAfter l[a] wit))).map (·.key)
 
 @[step]
-theorem signin.move_root_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (k : Key) (q : U64)
+theorem signin.move_root_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (k wit : Key)
     (ha : a.val < l.length)
     (hcap : (l.val[a.val]'(by scalar_tac)).removed.length + (l.val[a.val]'(by scalar_tac)).ways.length + 1 < Usize.max) :
-    signin.move_root l a k q ⦃ r => RootMovedAt l.val r.val a.val k q ⦄ := by
+    signin.move_root l a k wit ⦃ r => RootMovedAt l.val r.val a.val k wit ⦄ := by
   unfold signin.move_root
   simp only [alloc.vec.Vec.len]
   split
@@ -1118,30 +1117,33 @@ theorem signin.move_root_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (k : K
     subst hback1
     step as ⟨ w3, back2, hw3, hback2 ⟩
     subst hback2
-    step as ⟨ w4, back3, hw4, hback3 ⟩
-    subst hback3
-    step as ⟨ w5, hw5 ⟩
+    step as ⟨ w4, hw4 ⟩
     step as ⟨ b, hb ⟩
     have hal : a.val < l.val.length := by scalar_tac
-    simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self] at hw2 hw3 hw4 hw5
+    simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self] at hw2 hw3 hw4
+    subst hw4 hw3 hw2 hw1 hw
     split
     · rename_i hbt
+      have hv0 : (l.val[a.val]'hal).vouched.val = [] := by simpa using hb.mp hbt
       step as ⟨ v1, hv1 ⟩
-      all_goals try (simp [alloc.vec.Vec.set_val_eq]; done)
-      all_goals try (simp [alloc.vec.Vec.set_val_eq]; scalar_tac)
-      step as ⟨ w6, back4, hw6, hback4 ⟩
-      subst hback4
-      simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self] at hw6 hv1
-      subst hw6 hw5 hw4 hw3 hw2 hw1 hw
-      refine ⟨hal, _, by simp [alloc.vec.Vec.set_val_eq]; rfl, ?_⟩
-      simp_all
-    · rename_i hbt
+      all_goals try (simp; done)
+      step as ⟨ p5, hp5a, hp5b ⟩
+      rcases p5 with ⟨w5, back3⟩
+      simp only at hp5a hp5b ⊢
+      subst hp5b hp5a
+      try simp only [bind_ok]
       step as ⟨ r, ws, rem, hr, hws, hrem ⟩
       all_goals try (simp_all [alloc.vec.Vec.set_val_eq, alloc.vec.Vec.length]; scalar_tac)
-      subst hw5 hw4 hw3 hw2 hw1 hw
       simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self, List.set_set] at hr hws hrem
       refine ⟨hal, _, hr, ?_⟩
-      simp_all [KeptWays, GoneKeys]
+      simp_all [KeptWays, GoneKeys, VouchedAfter]
+    · rename_i hbt
+      have hv0 : (l.val[a.val]'hal).vouched.val ≠ [] := fun h => hbt (hb.mpr (by simp [h]))
+      step as ⟨ r, ws, rem, hr, hws, hrem ⟩
+      all_goals try (simp_all [alloc.vec.Vec.set_val_eq, alloc.vec.Vec.length]; scalar_tac)
+      simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self, List.set_set] at hr hws hrem
+      refine ⟨hal, _, hr, ?_⟩
+      simp_all [KeptWays, GoneKeys, VouchedAfter]
   · exfalso; scalar_tac
 
 /-- The recovery key replaced at the users Worker (docs/design/accounts.md, Losing things): a
@@ -1154,7 +1156,7 @@ root (or an unvouched way) added is gone. -/
 theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.Step) (k wit : Key)
     (hc : st.change = .Root k wit) (hok : StepOK s n st)
     (l' : List signin.Ways) (i : ℕ) (hi : FirstReg s.accounts.val st.account i)
-    (hm : RootMovedAt s.accounts.val l' i k st.seq) :
+    (hm : RootMovedAt s.accounts.val l' i k wit) :
     (s.accounts.val[i]'hi.1).root = st.«by» ∧ k ≠ st.«by» ∧
       (∃ x ∈ (s.accounts.val[i]'hi.1).ways.val, x.key = wit) ∧
       ((s.accounts.val[i]'hi.1).vouched.val ≠ [] → wit ∈ (s.accounts.val[i]'hi.1).vouched.val) ∧
@@ -1162,9 +1164,9 @@ theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.S
         (l'[i]).pending.val = [] ∧ ∀ x ∈ (l'[i]).ways.val, x.key ∈ (l'[i]).vouched.val := by
   unfold StepOK at hok
   rw [hc] at hok
-  obtain ⟨_, j, hj, _, hby, _, hwit, hvw, hfree, _⟩ := hok
+  obtain ⟨_, j, hj, hby, _, hwit, hvw, hfree, _⟩ := hok
   have := firstReg_unique hj hi; subst this
-  obtain ⟨hal, w', hl', _, hroot, _, _, hpend, h0, h1⟩ := hm
+  obtain ⟨hal, w', hl', _, hroot, _, _, hpend, hvou, hways, hrem⟩ := hm
   refine ⟨hby, ?_, hwit, hvw, fun h => ?_⟩
   · intro he
     apply hfree.1
@@ -1172,15 +1174,10 @@ theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.S
   · have hw : l'[j] = w' := by subst hl'; simp
     rw [hw]
     refine ⟨hroot, ?_, hpend, ?_⟩
-    · by_cases hv : (s.accounts.val[j]'hi.1).vouched.val = []
-      · rw [(h0 hv).2.2, ← hby]; simp
-      · rw [(h1 hv).2.2, ← hby]; simp
+    · rw [hrem, ← hby]; simp
     · intro x hx
-      by_cases hv : (s.accounts.val[j]'hi.1).vouched.val = []
-      · obtain ⟨hws, hvs, -⟩ := h0 hv
-        rw [hvs]; rw [hws] at hx; exact List.mem_map_of_mem hx
-      · obtain ⟨hws, hvs, -⟩ := h1 hv
-        rw [hws] at hx; rw [hvs]; unfold KeptWays at hx; simpa using (List.mem_filter.mp hx).2
+      rw [hways] at hx; rw [hvou]
+      simpa using (List.mem_filter.mp hx).2
 
 /-- `apply`: `Ok` exactly when `check` allows; a refused step changes nothing. -/
 theorem signin.apply_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s)

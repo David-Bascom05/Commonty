@@ -130,8 +130,8 @@ about them. Git (git.md) and storage (storage.md) build on it.
   and the step's number. The old root joins the account's removed keys, so
   it never speaks for the account or anyone again, and signing in with it
   is refused. Whatever it asked (below) is dropped, and so are the ways no
-  vouched way brought in; with none vouched, every listed way is vouched
-  from then on. The account's storage name (the first root) is kept beside
+  vouched way brought in; with none vouched, the witness alone is vouched
+  from then on and every other way is dropped. The account's storage name (the first root) is kept beside
   it, since the root no longer names it. The app signs the users Worker's
   step first and saves it on the device, then hands over at the boxes,
   then tells the storage Worker and the users Worker, each at once. The
@@ -147,16 +147,27 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - Vouched ways. The first way in is vouched for, and so is any way a
   vouched way adds; the recovery key, or a way it added, adds unvouched
   ones. Removing a vouched way by the recovery key or an unvouched way is
-  only asked at first: it is done by the same step a week of log time
-  later. Any step of a vouched way cancels every ask (the app, on a vouched
-  device, contests one at its next unlock). A vouched way removes any way
-  at once.
+  only asked at first: it is done by the same step once the wait (`WAIT`,
+  a week of log time, David's to tune) is over. Any step of a vouched way
+  cancels every ask; the app, on a vouched device, contests one at every
+  unlock and sync. A vouched way removes any way at once.
+- The wait, plainly. Today the old recovery key needs no wait at all; with
+  it, someone holding the old key alone can still remove the owner's
+  vouched ways and replace the key at the users Worker if no vouched
+  device of the owner's unlocks or syncs for the whole wait. A longer wait
+  protects an owner away longer; a shorter one lets an owner with only the
+  recovery key replace it sooner.
+- Steps go one by one: each sign-in step but the rotation must carry the
+  number after the last, so none skips ahead and freezes the account. The
+  rotation carries none that counts: the root in force signs it and is
+  removed by it, so it never applies twice and no other step stales it.
 - Everything lost but the recovery key: it signs in, adds a device and uses
   the account at once, files included. To replace the key it asks to
-  remove the lost ways, removes them a week later, then replaces the key,
-  witnessed by the new device, which is vouched from then on. A lost device
-  someone else holds can stop that by contesting; remove it from another
-  vouched device if there is one.
+  remove the lost ways, removes them after the wait, then replaces the key,
+  witnessed by the new device, which alone is vouched from then on (it
+  approves the others again). A lost device someone else holds can stop
+  that by contesting; remove it from another vouched device if there is
+  one.
 - Everything lost, recovery key included: the account and its files are gone
   for good. There is no admin reset and no recovery contacts: nobody else can
   ever take an account over or open its files.

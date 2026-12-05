@@ -22,7 +22,7 @@ of them vouched (`Attacker`); any events, in any order, at any log times.
   way stays listed and vouched, and the root is not handed over.
 * `vouched_step_clears`: any step a vouched way takes cancels every ask.
 * `rotate_clears`: a hand-over leaves nothing the old root asked, keeps the old root among the
-  removed, and every way still listed is vouched.
+  removed, and every way still listed is vouched (with none vouched before, its witness alone).
 * `lost_all_recovers`: a holder of the recovery key alone, every device lost, recovers: it adds
   a new device, asks to remove every vouched (lost) way, removes them a week later, and hands
   the root over witnessed by the new device, which is then vouched.
@@ -83,12 +83,10 @@ def effect (s : St K) : Ev K → St K
         { s with pending := s.pending ++ [(k, t)] }
       else clearIf b (dropWay s k)
   | .contest _ => { s with pending := [] }
-  | .rotate _ n _ =>
-      if s.vouched = [] then
-        { s with root := n, removed := s.removed ++ [s.root], pending := [], vouched := s.ways }
-      else
-        { s with root := n, pending := [], ways := s.ways.filter (· ∈ s.vouched),
-                 removed := s.removed ++ [s.root] ++ s.ways.filter (· ∉ s.vouched) }
+  | .rotate _ n w =>
+      let v := if s.vouched = [] then [w] else s.vouched
+      { s with root := n, pending := [], vouched := v, ways := s.ways.filter (· ∈ v),
+               removed := s.removed ++ [s.root] ++ s.ways.filter (· ∉ v) }
 
 def step (s : St K) (e : Ev K) : St K := if Allowed s e then effect s e else s
 
@@ -200,7 +198,7 @@ theorem vouched_step_clears (s : St K) (e : Ev K) (ha : Allowed s e)
     rw [if_neg (fun h => h.2.1 hb)]
     simp [clearIf, dropWay, hb, hbk]
   | contest b => simp [effect]
-  | rotate b n w => simp only [effect]; split <;> rfl
+  | rotate b n w => simp [effect]
 
 /-- A hand-over leaves nothing the old root asked; the old root is kept among the removed (taken
 for good); and every way still listed is vouched: a way only the old root, or an unvouched way,
@@ -210,10 +208,9 @@ theorem rotate_clears (s : St K) (b n w : K) (ha : Allowed s (.rotate b n w)) :
       s.root ∈ (step s (.rotate b n w)).removed ∧
       ∀ x ∈ (step s (.rotate b n w)).ways, x ∈ (step s (.rotate b n w)).vouched := by
   unfold step; rw [if_pos ha]
-  simp only [effect]
-  split
-  · simp
-  · refine ⟨rfl, rfl, by simp, fun x hx => (by simpa using (List.mem_filter.mp hx).2)⟩
+  refine ⟨by simp [effect], by simp [effect], by simp [effect], fun x hx => ?_⟩
+  simp only [effect] at hx ⊢
+  simpa using (List.mem_filter.mp hx).2
 
 theorem run_append (s : St K) (a b : List (Ev K)) : run s (a ++ b) = run (run s a) b := by
   simp [run, List.foldl_append]
@@ -339,14 +336,14 @@ theorem lost_all_recovers (s : St K) (d n : K) (t : ℕ) (hvw : ∀ v ∈ s.vouc
     simp [run, h0]
   rw [hrun]
   have hstep : step s2 (.rotate s.root n d) =
-      { s2 with root := n, removed := s2.removed ++ [s2.root], pending := [], vouched := s2.ways } := by
-    unfold step; rw [if_pos ha3]; simp only [effect]; rw [if_pos hv2]
+      { s2 with root := n, pending := [], vouched := [d], ways := s2.ways.filter (· ∈ [d]), removed := s2.removed ++ [s2.root] ++ s2.ways.filter (· ∉ [d]) } := by
+    unfold step; rw [if_pos ha3]; simp only [effect, hv2, ite_true]
   rw [hstep]
-  refine ⟨?_, rfl, hdw2, hdw2, fun v hv => ?_⟩
+  refine ⟨?_, rfl, by simp [hdw2], by simp, fun v hv => ?_⟩
   · intro e he x hx
     simp only [es, List.mem_append, List.mem_map, List.mem_singleton] at he
     rcases he with ((rfl | ⟨k, -, rfl⟩) | ⟨k, -, rfl⟩) | rfl <;> simp [keys] at hx <;> simp [hx]
-  · simp only; rw [r2]; simp [hv]
+  · simp only [List.mem_filter, not_and]; intro h; rw [r2] at h; simp [hv] at h
 
 end
 

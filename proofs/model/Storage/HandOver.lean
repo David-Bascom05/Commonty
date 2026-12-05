@@ -98,9 +98,9 @@ noncomputable def vstep (kept prev devs : List K) (byDev : Prop) : List K :=
 
 open Classical in
 /-- `vouched_after`: the vouched devices after link `l`, `v` before it, `r` in force for it. A
-hand-over made with none vouched (the recovery path) vouches for its devices. -/
+hand-over made with none vouched (the recovery path) vouches for its witness alone. -/
 noncomputable def vouchedAfter (v : List K) (r : K) (prev l : Link K) : List K :=
-  if l.handTo.isSome ∧ v = [] then l.devices
+  if l.handTo.isSome ∧ v = [] then vstep [l.witness] [] l.devices False
   else vstep v prev.devices l.devices (l.signer ≠ r ∧ l.signer ∈ v)
 
 noncomputable def vouchedRun : List K → K → Link K → List (Link K) → List K
@@ -246,9 +246,7 @@ theorem race_at_fork (first : K) {h n : List (Link K)} {f : ℕ} (hw : RaceWins 
 theorem vouchedAfter_sub (v : List K) (r : K) (prev l : Link K) {x : K}
     (hx : x ∈ vouchedAfter v r prev l) : x ∈ l.devices := by
   unfold vouchedAfter at hx
-  split at hx
-  · exact hx
-  · unfold vstep at hx; exact (List.mem_filter.mp hx).1
+  split at hx <;> (unfold vstep at hx; exact (List.mem_filter.mp hx).1)
 
 theorem vouchedRun_sub : ∀ (v : List K) (r : K) (prev : Link K) (rest : List (Link K)) {x : K},
     x ∈ vouchedRun v r prev rest → x ∈ v ∨ ∃ p ∈ rest, x ∈ p.devices
