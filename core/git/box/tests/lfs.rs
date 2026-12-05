@@ -347,6 +347,63 @@ fn git_lfs_end_to_end() {
     let (_, v) = batch(&api, "download", &[&big_oid]);
     assert!(v["objects"][0]["actions"].is_object(), "{v}");
 
+    // a check cut short by the owner's share of a pass is left for the next
+    // pass, not counted against the object
+    let tight_state = Arc::new(Shared::new(&w.p("state4"), &site));
+    let mut tight = Scanner::new(&w.p("box1"), tight_state.clone(), Box::new(NameFile::new(names.clone()))).unwrap();
+    tight.check_bytes = 10 << 20;
+    tight.scan();
+    assert!(tight_state.entry("ann", "big").unwrap().lfs.is_empty());
+    tight.check_bytes = commonty_git_box::scan::MOST_CHECK_BYTES;
+    tight.scan();
+    assert_eq!(tight_state.entry("ann", "big").unwrap().lfs.len(), 3);
+
+    // another repository of the owner naming the same object, with made-up
+    // parts for it, scanned first: refused there, still served here
+    w.ok("desktop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "aaa"]);
+    let aaa = w.p("aaa");
+    w.ok("desktop", &aaa, &["git", "lfs", "track", "*.bin"]);
+    std::fs::write(aaa.join("small.bin"), &small).unwrap();
+    w.ok("desktop", &aaa, &["git", "add", "-A"]);
+    w.ok("desktop", &aaa, &["git", "commit", "-q", "-m", "small"]);
+    w.ok("desktop", &aaa, &["git", "remote", "add", "origin", "commonty://ann/aaa"]);
+    w.ok("desktop", &aaa, &["git", "push", "-q", "origin", "main"]);
+    w.ok("desktop", w.tmp.path(), &["commonty-git", "public", "aaa"]);
+    let junk = noise(small.len(), 99);
+    for bx in ["box1", "box2"] {
+        let d = w.p(bx).join("git/pub/aaa/lfs");
+        for f in std::fs::read_dir(&d).unwrap().flatten() {
+            std::fs::remove_file(f.path()).unwrap();
+        }
+        std::fs::write(d.join(format!("{small_oid}.1.0.{}", hex(blake3::hash(&junk).as_bytes()))), &junk).unwrap();
+    }
+    let two = Arc::new(Shared::new(&w.p("state5"), &site));
+    Scanner::new(&w.p("box1"), two.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
+    assert!(two.entry("ann", "aaa").unwrap().lfs.is_empty());
+    assert!(two.entry("ann", "big").unwrap().lfs.contains_key(&small_oid));
+
+    // sends: a few per client at once, the rest told to come back
+    let obj = format!("{site}/ann/big.git/info/lfs/objects/{big_oid}");
+    let get_as = |ip: &str| {
+        ureq::get(&obj)
+            .header("cf-connecting-ip", ip)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .unwrap()
+    };
+    let held: Vec<_> = (0..commonty_git_box::http::MOST_SENDING_CLIENT).map(|_| get_as("192.0.2.1")).collect();
+    assert!(held.iter().all(|r| r.status() == 200));
+    assert_eq!(get_as("192.0.2.1").status(), 503);
+    let other = get_as("192.0.2.2");
+    assert_eq!(other.status(), 200);
+    // let go without reading them out
+    std::mem::forget(other);
+    std::mem::forget(held);
+    assert_eq!(commonty_git_box::http::send_deadline(0).as_secs(), 60);
+    assert_eq!(commonty_git_box::http::send_deadline(5_000_000_000).as_secs(), 60 + 5_000_000_000 / (256 << 10));
+
     // private again: no box holds it in the clear, HTTP serves nothing of
     // it, and the devices still have it from storage
     w.ok("laptop", w.tmp.path(), &["commonty-git", "private", "big"]);

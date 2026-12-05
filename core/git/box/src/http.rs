@@ -380,9 +380,56 @@ const LFS_JSON: &str = "application/vnd.git-lfs+json";
 // objects in one batch, at most (git-lfs sends 100), and its body
 const MOST_BATCH: usize = 1000;
 const MOST_BATCH_BODY: usize = 256 << 10;
-// objects being sent at once, and how long a client may leave one unread
-const MOST_SENDING: usize = 32;
+// objects being sent at once: in all, for one repository, for one client
+// (Cloudflare's CF-Connecting-IP; the service listens on 127.0.0.1 behind
+// the tunnel); how long a client may leave one unread; and the slowest it
+// may read: a send ends at a minute plus its size at SEND_RATE
+pub const MOST_SENDING: usize = 32;
+pub const MOST_SENDING_REPO: usize = 16;
+pub const MOST_SENDING_CLIENT: usize = 4;
 const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+const SEND_RATE: u64 = 256 << 10;
+
+// how long sending `size` bytes may take
+pub fn send_deadline(size: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(60 + size / SEND_RATE)
+}
+
+// sends going on, by repository and by client
+static SENDS: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
+
+// a send counted under each of its keys until dropped; None past a limit
+struct Sending(Vec<String>);
+
+impl Sending {
+    fn take(keys: Vec<(String, usize)>) -> Option<Sending> {
+        let mut g = SENDS.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        if keys.iter().any(|(k, most)| m.get(k).copied().unwrap_or(0) >= *most) {
+            return None;
+        }
+        for (k, _) in &keys {
+            *m.entry(k.clone()).or_insert(0) += 1;
+        }
+        Some(Sending(keys.into_iter().map(|(k, _)| k).collect()))
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let mut g = SENDS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = g.as_mut() {
+            for k in &self.0 {
+                if let Some(n) = m.get_mut(k) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        m.remove(k);
+                    }
+                }
+            }
+        }
+    }
+}
 // what is read from the store at a time while sending
 const SEND_PIECE: u64 = 256 << 10;
 
@@ -467,21 +514,35 @@ async fn lfs_batch(State(app): State<App>, Path((o, r)): Path<(String, String)>,
 // An object's bytes, part by part from the owner's space, each part checked
 // against the hash it was served under: a part changed since cuts the
 // answer short, and git-lfs refuses what does not hash to the oid.
-async fn lfs_object(State(app): State<App>, Path((o, r, oid)): Path<(String, String, String)>) -> Response {
+async fn lfs_object(
+    State(app): State<App>,
+    Path((o, r, oid)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
     let Some(e) = app.entry(&o, repo_name(&r)) else {
         return lfs_err(StatusCode::NOT_FOUND, "no such public repository");
     };
     let Some(obj) = e.lfs.get(&oid).cloned() else {
         return lfs_err(StatusCode::NOT_FOUND, "no such object in this repository");
     };
-    // a few at once; a client that stops reading is let go
+    // a few at once, a few per repository and per client; a client that
+    // stops reading, or reads too slowly, is let go
+    let client = plain(&headers, header::HeaderName::from_static("cf-connecting-ip")).unwrap_or_default();
+    let Some(counted) = Sending::take(vec![
+        (format!("repo {}/{}", e.card.owner, e.card.name), MOST_SENDING_REPO),
+        (format!("client {client}"), MOST_SENDING_CLIENT),
+    ]) else {
+        return lfs_err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
+    };
     let Ok(slot) = SENDING.try_acquire() else {
         return lfs_err(StatusCode::SERVICE_UNAVAILABLE, "busy: try again");
     };
+    let deadline = tokio::time::Instant::now() + send_deadline(obj.size);
     let (mut w, rd) = tokio::io::duplex(SEND_PIECE as usize);
     let space = e.space.clone();
     tokio::spawn(async move {
         let _slot = slot;
+        let _counted = counted;
         for (name, hash) in obj.parts {
             // each part in pieces, its BLAKE3 over them: a part that does not
             // match ends the answer before its last piece
@@ -504,7 +565,8 @@ async fn lfs_object(State(app): State<App>, Path((o, r, oid)): Path<(String, Str
                     eprintln!("commonty-git-box: a Git LFS part changed under {oid}; the answer was cut short");
                     return;
                 }
-                match tokio::time::timeout(SEND_IDLE, w.write_all(&b)).await {
+                let until = deadline.min(tokio::time::Instant::now() + SEND_IDLE);
+                match tokio::time::timeout_at(until, w.write_all(&b)).await {
                     Ok(Ok(())) => {}
                     _ => return,
                 }

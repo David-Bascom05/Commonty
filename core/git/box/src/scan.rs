@@ -130,8 +130,10 @@ fn repos_in(space: &dyn PieceStore) -> BTreeSet<String> {
         .collect()
 }
 
-// Git LFS checking per pass, at most: what one owner's repository can make a
-// box read (a 5 GB object a few times over); the rest waits for the next
+// Git LFS checking per owner per pass, at most: what one owner's
+// repositories can make a box read (a 5 GB object a few times over); the
+// rest waits for the next pass. Owners are taken in turn, from a different
+// one each pass
 pub const MOST_CHECK_BYTES: u64 = 16_000_000_000;
 // seconds an object whose parts did not check out is left alone
 const BAD_FOR: u64 = 600;
@@ -144,8 +146,12 @@ pub struct Scanner {
     // Git LFS objects whose listed parts did not hash to their oid, not
     // read again for a while
     bad: BTreeMap<String, std::time::Instant>,
-    // bytes of Git LFS parts this pass may still read to check them
+    // bytes of Git LFS parts the owner being scanned may still have read
+    // this pass to check them; each owner's share, per pass
     budget: u64,
+    pub check_bytes: u64,
+    // passes so far: owners are taken in turn from a different one each pass
+    pass: usize,
 }
 
 impl Scanner {
@@ -158,16 +164,24 @@ impl Scanner {
             kept,
             bad: BTreeMap::new(),
             budget: 0,
+            check_bytes: MOST_CHECK_BYTES,
+            pass: 0,
         })
     }
 
     // one pass over every owner's public repositories
     pub fn scan(&mut self) {
         self.names.refresh();
-        self.budget = MOST_CHECK_BYTES;
         self.bad.retain(|_, t| t.elapsed().as_secs() < BAD_FOR);
         let mut seen = BTreeSet::new();
-        for (owner, space) in spaces(&self.data) {
+        let mut all = spaces(&self.data);
+        if !all.is_empty() {
+            let n = self.pass % all.len();
+            all.rotate_left(n);
+        }
+        self.pass = self.pass.wrapping_add(1);
+        for (owner, space) in all {
+            self.budget = self.check_bytes;
             let signers = signers_in(space.as_ref(), &owner);
             let kept: Arc<dyn PieceStore> = Arc::new(Scoped::new(self.kept.clone(), &owner));
             for repo in repos_in(space.as_ref()) {
@@ -453,23 +467,30 @@ impl Scanner {
                 }
                 // by the set listed: parts put back are read again; the
                 // pass's budget bounds what new listings can cost
-                let key = format!("{oid} {}", commonty_git::record::hex(blake3::hash(format!("{total} {have:?}").as_bytes()).as_bytes()));
+                // the repository's own (its folder names owner and repository)
+                let key = format!(
+                    "{} {oid} {}",
+                    dir.display(),
+                    commonty_git::record::hex(blake3::hash(format!("{total} {have:?}").as_bytes()).as_bytes())
+                );
                 if self.bad.contains_key(&key) {
                     continue;
                 }
-                // a whole read of the object and its checks must fit
-                if self.budget < size.saturating_mul(2) {
+                // at least one whole read of the object must fit
+                if self.budget < *size {
                     break;
                 }
                 match check_lfs(space.as_ref(), live.base(), oid, *size, *total, have, &mut self.budget) {
-                    Some(o) => {
+                    Check::Served(o) => {
                         st.served.insert(oid.clone(), o);
                         changed = true;
                         break;
                     }
-                    None => {
+                    Check::Bad => {
                         self.bad.insert(key, std::time::Instant::now());
                     }
+                    // the owner's share ran out: the next pass goes on
+                    Check::Later => break,
                 }
             }
         }
@@ -491,14 +512,16 @@ fn check_lfs(
     total: u32,
     have: &BTreeMap<u32, BTreeSet<String>>,
     budget: &mut u64,
-) -> Option<LfsObject> {
+) -> Check {
     if have.len() != total as usize {
-        return None;
+        return Check::Bad;
     }
+    let ran_out = std::cell::Cell::new(false);
     // where a part has more than one listed hash (one made up), each read
     // and kept only if its bytes match its name; each choice of those
     let read = |name: &str, budget: &mut u64| -> Option<Vec<u8>> {
         if *budget < commonty_git::area::PART as u64 {
+            ran_out.set(true);
             return None;
         }
         let b = commonty_git::area::get_part(space, name)?;
@@ -513,7 +536,7 @@ fn check_lfs(
         Ok(c) => c,
         Err(e) => {
             eprintln!("commonty-git-box: {oid}: {e}");
-            return None;
+            return Check::Bad;
         }
     };
     'choices: for choice in choices {
@@ -531,8 +554,20 @@ fn check_lfs(
             parts.push((name, ph.clone()));
         }
         if commonty_git::record::hex(&h.finalize()) == oid && n == size {
-            return Some(LfsObject { size, parts });
+            return Check::Served(LfsObject { size, parts });
         }
     }
-    None
+    if ran_out.get() {
+        Check::Later
+    } else {
+        Check::Bad
+    }
+}
+
+enum Check {
+    Served(LfsObject),
+    // the parts listed are not the object
+    Bad,
+    // not read through: the owner's share of this pass ran out
+    Later,
 }

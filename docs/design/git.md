@@ -80,12 +80,16 @@ Decided 2026-12-05 (David approved the direction).
   objects from being served by id), whose parts it read and found to hash,
   whole, to the oid and to the pointer's size. Each part is checked again
   against its BLAKE3 as it is sent, read 256 KB at a time; a part changed
-  since cuts the answer short. At most 32 objects are sent at once (503
-  past that), and a client that reads nothing for 60 seconds is let go. A
-  batch is at most 256 KB and 1,000 objects. A box reads at most 16 GB of
-  parts a pass to check them, so one repository cannot hold up the
-  others; a set that did not check out is left for 10 minutes. Uploads
-  there are refused (403): pushing needs the owner's key.
+  since cuts the answer short. At most 32 objects are sent at once, 16 for
+  one repository and 4 for one client (Cloudflare's CF-Connecting-IP), 503
+  past that; a client that reads nothing for 60 seconds, or takes longer
+  than a minute plus the object's size at 256 KB/s, is let go. A batch is
+  at most 256 KB and 1,000 objects. A box reads at most 16 GB of parts per
+  owner per pass to check them, owners taken in turn from a different one
+  each pass, so no owner holds up another's; a check that runs out is
+  taken up the next pass, and a set that did not check out is left alone
+  for 10 minutes, for that repository only. Uploads there are refused
+  (403): pushing needs the owner's key.
 - A push whose new commits hold a pointer to an object the repository does
   not have is refused, naming the file (git-lfs uploads before git pushes;
   GitHub refuses the same push).
