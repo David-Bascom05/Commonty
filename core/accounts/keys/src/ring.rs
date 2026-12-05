@@ -1,0 +1,709 @@
+// One device's key sets: its MLS state for every set it holds, the keys
+// taken from it, and the steps that keep each group equal to what the access
+// record says (docs/design/accounts.md, Keys follow grants).
+//
+// Each group's log is read in the Worker's order. For each bundle:
+// - a member reads the commit if it is for its own epoch (an older one lost
+//   a race or is its own; a newer one means something is missing, so it
+//   stops and waits). The commit's tag names the place in the record and
+//   names log it was made at; the group after it must hold only ways of
+//   accounts given the set there, each leaf's signature key its credential.
+//   A commit that fails is refused and the log read on past it: every honest
+//   device judges it alike. A place the device does not hold yet waits.
+// - the first commit for a record epoch gives that epoch's key, an MLS
+//   exporter secret, so whoever it removed never derives it.
+// - someone not in the group joins from a Welcome for one of its packages,
+//   checked the same way against the keys message's tag, and takes the older
+//   keys that message carries.
+// After reading, a member commits when the group differs from the newest
+// record (someone to add or remove) or the set has moved to a new epoch, at
+// the end of the log as it read it; the Worker takes it only there.
+
+use crate::net::{Mls, Posted};
+use crate::truth::Truth;
+use crate::wire::{Bundle, KeysMsg, Tag};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use commonty_accounts::transport::Transport;
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::access::{keys_for, Where};
+use commonty_accounts_core::log::Key;
+use commonty_accounts_worker::mls::{group_id, place_bytes, place_from};
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
+use openmls::prelude::*;
+use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::signatures::{Signer, SignerError};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+pub const KEY_LABEL: &str = "commonty key set v1";
+// packages kept published besides the last resort
+const PACKAGES: u64 = 4;
+// commits tried in one sync when others keep landing first
+const TRIES: usize = 4;
+
+struct WaySigner<'a>(&'a dyn Speaker);
+
+impl Signer for WaySigner<'_> {
+    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, SignerError> {
+        Ok(self.0.sign(payload).to_vec())
+    }
+
+    fn signature_scheme(&self) -> SignatureScheme {
+        SignatureScheme::ED25519
+    }
+}
+
+fn create_config() -> MlsGroupCreateConfig {
+    MlsGroupCreateConfig::builder()
+        .ciphersuite(CIPHERSUITE)
+        .use_ratchet_tree_extension(true)
+        .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+        .build()
+}
+
+fn join_config() -> MlsGroupJoinConfig {
+    MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(true)
+        .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+        .build()
+}
+
+fn context(record: &Key, at: &Where, epoch: u64) -> Vec<u8> {
+    let mut c = record.to_vec();
+    c.extend_from_slice(&place_bytes(at));
+    c.extend_from_slice(&epoch.to_be_bytes());
+    c
+}
+
+// the way a leaf stands for: its credential, which must be its signature key
+fn leaf_way(credential: &Credential, signature_key: &[u8]) -> Option<Key> {
+    let b = BasicCredential::try_from(credential.clone()).ok()?;
+    let id: Key = b.identity().try_into().ok()?;
+    (signature_key == id.as_slice()).then_some(id)
+}
+
+// every leaf a way given the set, each way once
+fn members_ok(group: &MlsGroup, allowed: &BTreeSet<Key>) -> bool {
+    let mut seen = BTreeSet::new();
+    group.members().all(|m| match leaf_way(&m.credential, &m.signature_key) {
+        Some(w) => allowed.contains(&w) && seen.insert(w),
+        None => false,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetState {
+    // the set's key for the record's epoch is held
+    Ready(u64),
+    // not yet: why
+    Waiting(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Synced {
+    pub sets: Vec<(Where, SetState)>,
+    // bundles refused, as (group, sequence, why)
+    pub refused: Vec<(Key, u64, String)>,
+}
+
+#[derive(Clone, Debug)]
+struct Group {
+    record: Key,
+    at: Where,
+    // the next log entry to read
+    next: u64,
+    // the last commit taken
+    tag: Option<Tag>,
+    keys: BTreeMap<u64, Zeroizing<[u8; 32]>>,
+}
+
+enum Step {
+    Next,
+    Wait(String),
+}
+
+type Snapshot = HashMap<Vec<u8>, Vec<u8>>;
+
+pub struct KeyRing {
+    owner: Key,
+    account: Key,
+    way: Arc<dyn Speaker>,
+    provider: OpenMlsRustCrypto,
+    groups: BTreeMap<Key, Group>,
+}
+
+impl KeyRing {
+    // `owner`: the fleet's key; `account` and `way`: whose device this is,
+    // and its way key, which signs everything it says in MLS
+    pub fn new(owner: Key, account: Key, way: Arc<dyn Speaker>) -> KeyRing {
+        KeyRing {
+            owner,
+            account,
+            way,
+            provider: OpenMlsRustCrypto::default(),
+            groups: BTreeMap::new(),
+        }
+    }
+
+    pub fn way(&self) -> Key {
+        self.way.public()
+    }
+
+    fn net<'a>(&'a self, t: &'a dyn Transport) -> Mls<'a> {
+        Mls {
+            t,
+            owner: self.owner,
+            account: self.account,
+            way: self.way.as_ref(),
+        }
+    }
+
+    fn credential(&self) -> CredentialWithKey {
+        let me = self.way.public();
+        CredentialWithKey {
+            credential: BasicCredential::new(me.to_vec()).into(),
+            signature_key: me.to_vec().into(),
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        self.provider.storage().values.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn restore(&self, s: Snapshot) {
+        *self.provider.storage().values.write().unwrap_or_else(|e| e.into_inner()) = s;
+    }
+
+    fn load(&self, gid: &Key) -> Option<MlsGroup> {
+        MlsGroup::load(self.provider.storage(), &GroupId::from_slice(gid)).ok().flatten()
+    }
+
+    // the set's key for a record epoch, if this device holds it
+    pub fn key(&self, record: &Key, at: &Where, epoch: u64) -> Option<[u8; 32]> {
+        self.groups.get(&group_id(record, at))?.keys.get(&epoch).map(|k| **k)
+    }
+
+    // Keeps this way's packages published: a few to be taken one each, and a
+    // last resort the Worker never gives away.
+    pub fn publish(&mut self, t: &dyn Transport) -> Result<(), String> {
+        let net = self.net(t);
+        let (count, last) = net.publish(&[], None)?;
+        let signer = WaySigner(self.way.as_ref());
+        let make = |resort: bool| -> Result<Vec<u8>, String> {
+            let mut b = KeyPackage::builder();
+            if resort {
+                b = b.mark_as_last_resort();
+            }
+            let kp = b
+                .build(CIPHERSUITE, &self.provider, &signer, self.credential())
+                .map_err(|e| format!("no key package: {e:?}"))?;
+            kp.key_package().tls_serialize_detached().map_err(|e| format!("{e:?}"))
+        };
+        let kps = (count..PACKAGES).map(|_| make(false)).collect::<Result<Vec<_>, _>>()?;
+        let resort = if last { None } else { Some(make(true)?) };
+        if !kps.is_empty() || resort.is_some() {
+            net.publish(&kps, resort.as_deref())?;
+        }
+        Ok(())
+    }
+
+    // Brings every set of `record` this device's account holds up to the
+    // record as `users` checks it now.
+    pub fn sync(&mut self, users: &Users, t: &dyn Transport, record: &Key) -> Result<Synced, String> {
+        let chain = users.access_read(record)?;
+        let names = users.records();
+        let mut truth = Truth::new(self.owner, &names, *record, &chain.changes);
+        let mut out = Synced::default();
+        for set in keys_for(&chain.access, &self.account) {
+            let state = self.sync_set(t, &mut truth, record, &set.at, set.epoch, &mut out.refused)?;
+            out.sets.push((set.at, state));
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_set(
+        &mut self,
+        t: &dyn Transport,
+        truth: &mut Truth,
+        record: &Key,
+        at: &Where,
+        epoch: u64,
+        refused: &mut Vec<(Key, u64, String)>,
+    ) -> Result<SetState, String> {
+        let gid = group_id(record, at);
+        self.groups.entry(gid).or_insert_with(|| Group {
+            record: *record,
+            at: *at,
+            next: 0,
+            tag: None,
+            keys: BTreeMap::new(),
+        });
+        for _ in 0..TRIES {
+            if let Step::Wait(why) = self.read_log(t, truth, &gid, refused)? {
+                return Ok(SetState::Waiting(why));
+            }
+            match self.commit_if_needed(t, truth, &gid, epoch, &[])? {
+                Some(true) => continue,
+                Some(false) => break,
+                None => {
+                    return Ok(SetState::Waiting("not yet added to the set's group".into()));
+                }
+            }
+        }
+        Ok(match self.key(record, at, epoch) {
+            Some(_) => SetState::Ready(epoch),
+            None => SetState::Waiting("the set's newest epoch is not committed yet".into()),
+        })
+    }
+
+    fn read_log(
+        &mut self,
+        t: &dyn Transport,
+        truth: &mut Truth,
+        gid: &Key,
+        refused: &mut Vec<(Key, u64, String)>,
+    ) -> Result<Step, String> {
+        loop {
+            let from = self.groups[gid].next;
+            let (count, page) = self.net(t).read(gid, from)?;
+            if count < from {
+                return Ok(Step::Wait("the users service's log got shorter".into()));
+            }
+            if page.is_empty() {
+                return Ok(Step::Next);
+            }
+            for (i, b) in page.iter().enumerate() {
+                let seq = from + i as u64;
+                match self.entry(truth, gid, seq, b, refused)? {
+                    Step::Next => self.group_mut(gid).next = seq + 1,
+                    Step::Wait(why) => return Ok(Step::Wait(why)),
+                }
+            }
+        }
+    }
+
+    fn group_mut(&mut self, gid: &Key) -> &mut Group {
+        self.groups.get_mut(gid).expect("a group being synced is kept")
+    }
+
+    // one log entry
+    fn entry(
+        &mut self,
+        truth: &mut Truth,
+        gid: &Key,
+        seq: u64,
+        b: &[u8],
+        refused: &mut Vec<(Key, u64, String)>,
+    ) -> Result<Step, String> {
+        let mut refuse = |why: &str| refused.push((*gid, seq, why.to_string()));
+        let Some(bundle) = Bundle::decode(b) else {
+            refuse("not a bundle");
+            return Ok(Step::Next);
+        };
+        let Some(mut group) = self.load(gid).filter(|g| g.is_active()) else {
+            return self.join(truth, gid, &bundle, &mut refuse);
+        };
+        let msg = match MlsMessageIn::tls_deserialize_exact(&bundle.commit).map(|m| m.try_into_protocol_message()) {
+            Ok(Ok(m)) if m.group_id().as_slice() == gid.as_slice() => m,
+            _ => {
+                refuse("not a message of this group");
+                return Ok(Step::Next);
+            }
+        };
+        let (theirs, mine) = (msg.epoch().as_u64(), group.epoch().as_u64());
+        if theirs < mine {
+            // lost a race, or this device's own
+            return Ok(Step::Next);
+        }
+        if theirs > mine {
+            return Ok(Step::Wait(format!("a commit before entry {seq} is missing")));
+        }
+        let snap = self.snapshot();
+        let processed = match group.process_message(&self.provider, msg) {
+            Ok(p) => p,
+            Err(_) => {
+                self.restore(snap);
+                // not a commit this device can read: perhaps it was left on a
+                // branch others refused, and the bundle welcomes it back
+                if bundle.welcome.is_some() {
+                    return self.join(truth, gid, &bundle, &mut refuse);
+                }
+                refuse("a commit that does not apply");
+                return Ok(Step::Next);
+            }
+        };
+        let aad = processed.aad().to_vec();
+        let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+            self.restore(snap);
+            refuse("not a commit");
+            return Ok(Step::Next);
+        };
+        let Some(tag) = Tag::parse(&aad) else {
+            self.restore(snap);
+            refuse("a commit without its place in the record");
+            return Ok(Step::Next);
+        };
+        let g = &self.groups[gid];
+        let (record, at) = (g.record, g.at);
+        if g.tag.is_some_and(|p| !tag.follows(&p)) {
+            self.restore(snap);
+            refuse("a commit judged at an older place than the last");
+            return Ok(Step::Next);
+        }
+        let (epoch, allowed) = match truth.holders(tag.record, tag.names, &at) {
+            Ok(Some(h)) => h,
+            Ok(None) => {
+                self.restore(snap);
+                return Ok(Step::Wait("the record or names log the commit names is not here yet".into()));
+            }
+            Err(e) => {
+                self.restore(snap);
+                refuse(&e);
+                return Ok(Step::Next);
+            }
+        };
+        if epoch != tag.epoch {
+            self.restore(snap);
+            refuse("a commit for an epoch the record does not give there");
+            return Ok(Step::Next);
+        }
+        if group.merge_staged_commit(&self.provider, *staged).is_err() {
+            self.restore(snap);
+            refuse("a commit that does not merge");
+            return Ok(Step::Next);
+        }
+        if !group.is_active() {
+            // removed: the keys held so far stay
+            self.group_mut(gid).tag = Some(tag);
+            return Ok(Step::Next);
+        }
+        if !members_ok(&group, &allowed) {
+            self.restore(snap);
+            refuse("a commit leaving someone in the group the record does not give the set to");
+            return Ok(Step::Next);
+        }
+        let g = self.group_mut(gid);
+        let first = g.tag.map(|t| t.epoch) != Some(tag.epoch);
+        g.tag = Some(tag);
+        if first || !g.keys.contains_key(&tag.epoch) {
+            let k = group
+                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&record, &at, tag.epoch), 32)
+                .map_err(|e| format!("no exporter secret: {e:?}"))?;
+            let k: [u8; 32] = k.try_into().map_err(|_| "an exporter secret of the wrong size")?;
+            self.group_mut(gid).keys.insert(tag.epoch, Zeroizing::new(k));
+        }
+        self.take_keys(&mut group, gid, &bundle.keys, &tag);
+        Ok(Step::Next)
+    }
+
+    // the keys message of a bundle whose commit this device took: only ever
+    // adds keys, and none of it if it disagrees with one already held
+    fn take_keys(&mut self, group: &mut MlsGroup, gid: &Key, keys: &[u8], tag: &Tag) -> Option<()> {
+        let m = MlsMessageIn::tls_deserialize_exact(keys).ok()?.try_into_protocol_message().ok()?;
+        let p = group.process_message(&self.provider, m).ok()?;
+        let ProcessedMessageContent::ApplicationMessage(a) = p.into_content() else {
+            return None;
+        };
+        let msg = KeysMsg::decode(&a.into_bytes())?;
+        if msg.tag != *tag {
+            return None;
+        }
+        // a key is only ever taken for an epoch before the commit's: the
+        // commit's own comes from the group, and later ones do not exist yet
+        let g = self.group_mut(gid);
+        let wrong = |(e, k): &(u64, [u8; 32])| *e > tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
+        if msg.keys.iter().any(wrong) {
+            return None;
+        }
+        for (e, k) in &msg.keys {
+            g.keys.entry(*e).or_insert_with(|| Zeroizing::new(*k));
+        }
+        Some(())
+    }
+
+    // a Welcome for one of this way's packages, if the bundle has one: the
+    // group joined is checked like a commit, at its keys message's tag
+    fn join(&mut self, truth: &mut Truth, gid: &Key, bundle: &Bundle, refuse: &mut dyn FnMut(&str)) -> Result<Step, String> {
+        let Some(w) = &bundle.welcome else {
+            return Ok(Step::Next);
+        };
+        let Some(welcome) = MlsMessageIn::tls_deserialize_exact(w).ok().and_then(|m| match m.extract() {
+            MlsMessageBodyIn::Welcome(w) => Some(w),
+            _ => None,
+        }) else {
+            refuse("a Welcome that is not one");
+            return Ok(Step::Next);
+        };
+        let snap = self.snapshot();
+        if let Some(mut old) = self.load(gid) {
+            let _ = old.delete(self.provider.storage());
+        }
+        let joined = StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, None)
+            .and_then(|s| s.into_group(&self.provider));
+        let mut group = match joined {
+            Ok(g) if g.group_id().as_slice() == gid.as_slice() => g,
+            // not for this device
+            _ => {
+                self.restore(snap);
+                return Ok(Step::Next);
+            }
+        };
+        let keys = MlsMessageIn::tls_deserialize_exact(&bundle.keys)
+            .ok()
+            .and_then(|m| m.try_into_protocol_message().ok())
+            .and_then(|m| group.process_message(&self.provider, m).ok())
+            .and_then(|p| match p.into_content() {
+                ProcessedMessageContent::ApplicationMessage(a) => KeysMsg::decode(&a.into_bytes()),
+                _ => None,
+            });
+        let Some(msg) = keys else {
+            self.restore(snap);
+            refuse("a Welcome without its keys");
+            return Ok(Step::Next);
+        };
+        let at = self.groups[gid].at;
+        if self.groups[gid].tag.is_some_and(|p| !msg.tag.follows(&p)) {
+            self.restore(snap);
+            refuse("a Welcome judged at an older place than the last");
+            return Ok(Step::Next);
+        }
+        let ok = match truth.holders(msg.tag.record, msg.tag.names, &at) {
+            Ok(Some((epoch, allowed))) => epoch == msg.tag.epoch && members_ok(&group, &allowed),
+            Ok(None) => {
+                self.restore(snap);
+                return Ok(Step::Wait("the record or names log the Welcome names is not here yet".into()));
+            }
+            Err(_) => false,
+        };
+        let g = &self.groups[gid];
+        // the Welcome's own epoch comes from its sender, a holder of it there;
+        // no key past it is ever taken
+        let wrong = |(e, k): &(u64, [u8; 32])| *e > msg.tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
+        if !ok || msg.keys.iter().any(wrong) {
+            self.restore(snap);
+            refuse("a Welcome into a group the record does not make");
+            return Ok(Step::Next);
+        }
+        let g = self.group_mut(gid);
+        g.tag = Some(msg.tag);
+        for (e, k) in &msg.keys {
+            g.keys.entry(*e).or_insert_with(|| Zeroizing::new(*k));
+        }
+        Ok(Step::Next)
+    }
+
+    // Some(true): a commit landed (or lost a race), read again; Some(false):
+    // nothing to do; None: not a member and the group already exists
+    fn commit_if_needed(
+        &mut self,
+        t: &dyn Transport,
+        truth: &mut Truth,
+        gid: &Key,
+        epoch: u64,
+        extra: &[Key],
+    ) -> Result<Option<bool>, String> {
+        let me = self.way.public();
+        let g = self.groups[gid].clone();
+        let (record_len, names_len) = truth.newest();
+        let Some((now_epoch, allowed)) = truth.holders(record_len, names_len, &g.at)? else {
+            return Ok(Some(false));
+        };
+        if now_epoch != epoch || !allowed.contains(&me) {
+            return Ok(Some(false));
+        }
+        let signer = WaySigner(self.way.as_ref());
+        let snap = self.snapshot();
+        let mut group = match self.load(gid).filter(|g| g.is_active()) {
+            Some(group) => group,
+            None if g.next == 0 => {
+                MlsGroup::new_with_group_id(&self.provider, &signer, &create_config(), GroupId::from_slice(gid), self.credential())
+                    .map_err(|e| format!("no group: {e:?}"))?
+            }
+            None => return Ok(None),
+        };
+        let mut have = BTreeSet::new();
+        let mut removes = Vec::new();
+        for m in group.members() {
+            match leaf_way(&m.credential, &m.signature_key) {
+                Some(w) if allowed.contains(&w) && have.insert(w) => {}
+                _ => removes.push(m.index),
+            }
+        }
+        let mut missing: Vec<Key> = allowed.difference(&have).copied().collect();
+        missing.extend_from_slice(extra);
+        let mut adds = Vec::new();
+        if !missing.is_empty() {
+            let mut added = BTreeSet::new();
+            for (way, kp) in self.net(t).take(&missing)? {
+                let Ok(kp) = KeyPackageIn::tls_deserialize_exact(&kp) else { continue };
+                let Ok(kp) = kp.validate(self.provider.crypto(), ProtocolVersion::Mls10) else { continue };
+                let leaf = kp.leaf_node();
+                if kp.ciphersuite() == CIPHERSUITE
+                    && leaf_way(leaf.credential(), leaf.signature_key().as_slice()) == Some(way)
+                    && missing.contains(&way)
+                    && added.insert(way)
+                {
+                    adds.push(kp);
+                }
+            }
+        }
+        let new_epoch = g.tag.map(|t| t.epoch) != Some(epoch);
+        if removes.is_empty() && adds.is_empty() && !new_epoch && g.next > 0 {
+            self.restore(snap);
+            return Ok(Some(false));
+        }
+        let tag = Tag {
+            record: record_len,
+            names: names_len,
+            epoch,
+        };
+        group.set_aad(tag.bytes());
+        let made = group
+            .commit_builder()
+            .propose_adds(adds)
+            .propose_removals(removes)
+            .force_self_update(true)
+            .load_psks(self.provider.storage())
+            .map_err(|e| format!("{e:?}"))?
+            .build(self.provider.rand(), self.provider.crypto(), &signer, |_| true)
+            .map_err(|e| format!("no commit: {e:?}"))?
+            .stage_commit(&self.provider)
+            .map_err(|e| format!("no commit: {e:?}"))?;
+        let (commit, welcome, _) = made.into_messages();
+        group.merge_pending_commit(&self.provider).map_err(|e| format!("{e:?}"))?;
+        let mut keys = g.keys.clone();
+        if new_epoch || !keys.contains_key(&epoch) {
+            let k = group
+                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&g.record, &g.at, epoch), 32)
+                .map_err(|e| format!("no exporter secret: {e:?}"))?;
+            keys.insert(epoch, Zeroizing::new(k.try_into().map_err(|_| "an exporter secret of the wrong size")?));
+        }
+        let msg = KeysMsg {
+            tag,
+            keys: keys.iter().map(|(e, k)| (*e, **k)).collect(),
+        };
+        let sealed = group
+            .create_message(&self.provider, &signer, &msg.encode())
+            .map_err(|e| format!("{e:?}"))?;
+        let ser = |m: MlsMessageOut| m.tls_serialize_detached().map_err(|e| format!("{e:?}"));
+        let bundle = Bundle {
+            commit: ser(commit)?,
+            welcome: welcome.map(ser).transpose()?,
+            keys: ser(sealed)?,
+        };
+        match self.net(t).post(&g.record, &g.at, g.next, &bundle.encode()) {
+            Ok(Posted::At(seq)) => {
+                let gm = self.group_mut(gid);
+                gm.next = seq + 1;
+                gm.tag = Some(tag);
+                gm.keys = keys;
+                Ok(Some(true))
+            }
+            Ok(Posted::Behind(_)) => {
+                self.restore(snap);
+                Ok(Some(true))
+            }
+            Err(e) => {
+                self.restore(snap);
+                Err(e)
+            }
+        }
+    }
+
+    // A member misbehaving, for tests: one commit that also adds `extra`
+    // ways, whoever's they are. Every honest device refuses it.
+    #[doc(hidden)]
+    pub fn commit_adding(&mut self, users: &Users, t: &dyn Transport, record: &Key, at: &Where, extra: &[Key]) -> Result<bool, String> {
+        let chain = users.access_read(record)?;
+        let names = users.records();
+        let mut truth = Truth::new(self.owner, &names, *record, &chain.changes);
+        let epoch = keys_for(&chain.access, &self.account)
+            .iter()
+            .find(|k| commonty_accounts_core::access::same_where(&k.at, at))
+            .ok_or("this account does not hold the set")?
+            .epoch;
+        let gid = group_id(record, at);
+        let mut refused = Vec::new();
+        if let Step::Wait(why) = self.read_log(t, &mut truth, &gid, &mut refused)? {
+            return Err(why);
+        }
+        Ok(self.commit_if_needed(t, &mut truth, &gid, epoch, extra)? == Some(true))
+    }
+
+    // A member misbehaving, for tests: a key it claims for a set's epoch,
+    // sent with its next commit. Honest devices never take one past the
+    // commit's epoch.
+    #[doc(hidden)]
+    pub fn plant(&mut self, record: &Key, at: &Where, epoch: u64, key: [u8; 32]) {
+        if let Some(g) = self.groups.get_mut(&group_id(record, at)) {
+            g.keys.insert(epoch, Zeroizing::new(key));
+        }
+    }
+
+    // Everything this device holds, for it to keep sealed at rest (the
+    // app's key store): MLS state, and each set's keys and place in its log.
+    pub fn save(&self) -> Zeroizing<Vec<u8>> {
+        let storage: Vec<Value> = self
+            .snapshot()
+            .iter()
+            .map(|(k, v)| json!([B64.encode(k), B64.encode(v)]))
+            .collect();
+        let groups: Vec<Value> = self
+            .groups
+            .values()
+            .map(|g| {
+                json!({
+                    "record": hex::encode(g.record), "place": hex::encode(place_bytes(&g.at)), "next": g.next,
+                    "tag": g.tag.map(|t| hex::encode(t.bytes())),
+                    "keys": g.keys.iter().map(|(e, k)| json!([e, hex::encode(**k)])).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Zeroizing::new(json!({ "storage": storage, "groups": groups }).to_string().into_bytes())
+    }
+
+    pub fn load_saved(owner: Key, account: Key, way: Arc<dyn Speaker>, saved: &[u8]) -> Result<KeyRing, String> {
+        let bad = || "not a saved key ring".to_string();
+        let v: Value = serde_json::from_slice(saved).map_err(|_| bad())?;
+        let ring = KeyRing::new(owner, account, way);
+        let mut storage = HashMap::new();
+        for e in v["storage"].as_array().ok_or_else(bad)? {
+            let k = B64.decode(e[0].as_str().ok_or_else(bad)?).map_err(|_| bad())?;
+            let val = B64.decode(e[1].as_str().ok_or_else(bad)?).map_err(|_| bad())?;
+            storage.insert(k, val);
+        }
+        ring.restore(storage);
+        let mut ring = ring;
+        for g in v["groups"].as_array().ok_or_else(bad)? {
+            let mut record = [0u8; 32];
+            hex::decode_to_slice(g["record"].as_str().ok_or_else(bad)?, &mut record).map_err(|_| bad())?;
+            let at = place_from(&hex::decode(g["place"].as_str().ok_or_else(bad)?).map_err(|_| bad())?).ok_or_else(bad)?;
+            let tag = match g["tag"].as_str() {
+                Some(t) => Some(Tag::parse(&hex::decode(t).map_err(|_| bad())?).ok_or_else(bad)?),
+                None => None,
+            };
+            let mut keys = BTreeMap::new();
+            for k in g["keys"].as_array().ok_or_else(bad)? {
+                let mut key = Zeroizing::new([0u8; 32]);
+                hex::decode_to_slice(k[1].as_str().ok_or_else(bad)?, key.as_mut()).map_err(|_| bad())?;
+                keys.insert(k[0].as_u64().ok_or_else(bad)?, key);
+            }
+            ring.groups.insert(
+                group_id(&record, &at),
+                Group {
+                    record,
+                    at,
+                    next: g["next"].as_u64().ok_or_else(bad)?,
+                    tag,
+                    keys,
+                },
+            );
+        }
+        Ok(ring)
+    }
+}
