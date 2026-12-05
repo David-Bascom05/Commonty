@@ -68,7 +68,9 @@ pub fn service_at(i: usize) -> Service {
 pub fn same_service(a: Service, b: Service) -> bool {
     matches!(
         (a, b),
-        (Service::Files, Service::Files) | (Service::Git, Service::Git) | (Service::Photos, Service::Photos)
+        (Service::Files, Service::Files)
+            | (Service::Git, Service::Git)
+            | (Service::Photos, Service::Photos)
     )
 }
 
@@ -747,9 +749,9 @@ fn change(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resul
                 return Err(Refused::NotPerson);
             }
             match org::succeed(&mut a.org, seen, now) {
-            Ok(_) => Ok(()),
-            Err(org::Refused::NoSuccessor) => Err(Refused::NoSuccessor),
-            Err(r) => Err(Refused::Org(r)),
+                Ok(_) => Ok(()),
+                Err(org::Refused::NoSuccessor) => Err(Refused::NoSuccessor),
+                Err(r) => Err(Refused::Org(r)),
             }
         }
         Op::Close => {

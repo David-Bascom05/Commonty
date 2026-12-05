@@ -46,6 +46,8 @@ pub enum Kind {
     Contest,
     CancelRemoval,
     DisputeRemoval,
+    // an organisation's name (docs/design/accounts.md, Organisations)
+    Found,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -67,6 +69,7 @@ pub const KINDS: &[Kind] = &[
     Kind::Contest,
     Kind::CancelRemoval,
     Kind::DisputeRemoval,
+    Kind::Found,
 ];
 
 impl Kind {
@@ -94,6 +97,7 @@ impl Kind {
             Kind::Contest => "contest",
             Kind::CancelRemoval => "cancel-removal",
             Kind::DisputeRemoval => "dispute-removal",
+            Kind::Found => "found",
         }
     }
 
@@ -117,6 +121,8 @@ impl Kind {
             Kind::Contest => 16,
             Kind::CancelRemoval => 17,
             Kind::DisputeRemoval => 18,
+            // kept clear of the sign-in kinds that come after 14
+            Kind::Found => 32,
         }
     }
 
@@ -134,6 +140,7 @@ impl Kind {
                 Action::CancelInvite(_) => Kind::CancelInvite,
                 Action::Demote(_) => Kind::Demote,
                 Action::Remove(_) => Kind::RemoveMember,
+                Action::Found(..) => Kind::Found,
             },
             Act::SignIn(s) => match s.change {
                 Change::Register(..) => Kind::Register,
@@ -306,6 +313,16 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 signer,
                 seq: s.seq,
                 action: Action::Heartbeat,
+                at,
+            })
+        }
+        Kind::Found => {
+            let raw = s.name.as_deref().ok_or(Malformed::Name)?;
+            let n = Name::stored(raw.as_bytes()).ok_or(Malformed::Name)?;
+            Act::Names(Entry {
+                signer,
+                seq: s.seq,
+                action: Action::Found(n, key(&s.key)?),
                 at,
             })
         }
@@ -513,6 +530,11 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
             | Action::Demote(k)
             | Action::Remove(k) => b.extend_from_slice(k),
             Action::Heartbeat => {}
+            Action::Found(n, k) => {
+                b.push(n.bytes().len() as u8);
+                b.extend_from_slice(n.bytes());
+                b.extend_from_slice(k);
+            }
         },
         Act::SignIn(s) => match &s.change {
             Change::Register(root, w) => {
@@ -654,6 +676,10 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             | Action::Demote(k)
             | Action::Remove(k) => s.key = Some(hex::encode(k)),
             Action::Heartbeat => {}
+            Action::Found(n, k) => {
+                s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned());
+                s.key = Some(hex::encode(k));
+            }
         },
         Act::SignIn(st) => match &st.change {
             Change::Register(root, w) => {
@@ -761,7 +787,11 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Cancel(k) | Change::Dispute(k) => vec![*k],
         },
     };
-    if named.iter().chain(p.proofs.iter().map(|(k, _, _)| k)).any(|k| k == owner) {
+    if named
+        .iter()
+        .chain(p.proofs.iter().map(|(k, _, _)| k))
+        .any(|k| k == owner)
+    {
         return false;
     }
     let invite = matches!(&p.act, Act::Names(e) if matches!(e.action, Action::Invite(_)));
@@ -814,5 +844,9 @@ pub fn invite_code_key(code: &str) -> Option<Key> {
     h.update(INVITE_KEY_DOMAIN);
     h.update(&bytes[..16]);
     let seed: [u8; 32] = h.finalize().into();
-    Some(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes())
+    Some(
+        ed25519_dalek::SigningKey::from_bytes(&seed)
+            .verifying_key()
+            .to_bytes(),
+    )
 }
