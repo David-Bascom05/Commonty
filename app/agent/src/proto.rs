@@ -151,6 +151,8 @@ pub const MOST_BODY: usize = 200 << 10;
 pub enum Risk {
     /// a branch forced to where it no longer contains `replaces` commits
     ForcePush { repo: String, branch: String, replaces: u64 },
+    /// a branch or tag deleted by a push
+    DeleteRef { repo: String, name: String },
     MakePublic { repo: String },
     DeleteRepo { repo: String },
     DeleteFile { name: String },
@@ -165,6 +167,7 @@ impl Risk {
                 "force-push {branch} in {repo}, replacing {replaces} commit{}",
                 if *replaces == 1 { "" } else { "s" }
             ),
+            Risk::DeleteRef { repo, name } => format!("delete {name} in {repo}"),
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteFile { name } => format!("delete {name}"),
@@ -492,6 +495,8 @@ mod tests {
         assert!(p(json!({ "do": "git.list", "repo": "notes" })).unwrap().risk().is_none());
         let f = Risk::ForcePush { repo: "notes".into(), branch: "main".into(), replaces: 3 };
         assert_eq!(f.words(), "force-push main in notes, replacing 3 commits");
+        let d = Risk::DeleteRef { repo: "notes".into(), name: "main".into() };
+        assert_eq!(d.words(), "delete main in notes");
         assert!(p(json!({ "do": "mail.send", "to": "x", "subject": "s", "body": "b" })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "files.delete", "name": "a" })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "git.delete", "repo": "a" })).unwrap().risk().is_some());

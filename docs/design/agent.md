@@ -41,8 +41,9 @@ terminal borrows the app's unlocked session instead:
    answer lasts until the app locks, for that program and everything it
    starts.
 4. Risky steps ask every time, saying what they do: a force-push (the branch
-   and how many commits it replaces), making a repository public, deleting
-   a repository, deleting a file, sending mail (to whom, the subject).
+   and how many commits it replaces), deleting a branch or tag with a push,
+   making a repository public, deleting a repository, deleting a file,
+   sending mail (to whom, the subject).
 5. Developer settings lists the programs that used Commonty, which services
    and when, with Stop beside each one allowed now. Stop ends its
    connections and its approval. Locking ends every one.
@@ -129,7 +130,13 @@ is not git's own plumbing or a shell:
 - Passed over: `git` and its helpers (`git-remote-*`, `git-lfs`), Commonty's
   own commands, and the shells and launchers in between (`sh`, `bash`,
   `zsh`, `fish`, `dash`, `env`, `xargs`, `nohup`, `cmd.exe`,
-  `powershell.exe`, `pwsh.exe`, `conhost.exe`, `OpenConsole.exe`, …).
+  `powershell.exe`, `pwsh.exe`, `conhost.exe`, `OpenConsole.exe`, …), but
+  only the files installed where they belong, by canonical path: those
+  names on PATH and in the usual install folders (`/usr/bin`, Homebrew,
+  Nix profiles, Git for Windows, System32), the shells `/etc/shells`
+  lists, everything in git's own `--exec-path`, and the copies the app put
+  on PATH. A program elsewhere that calls itself `git` or `bash` is a
+  program, asked about on its own.
 - The first other parent is the program: the terminal, the editor, the
   script's interpreter.
 - If the walk reaches the system or session itself (pid 1, `systemd`,
@@ -174,7 +181,7 @@ between programs of one user.
   the app listed (never thin). The app takes it into its own copy of the
   repository (`git index-pack`, which checks every object's hash), and
   decides everything there: fast-forward or forced, how many commits a
-  force replaces, the file limit, the Git LFS objects pointers name. It
+  force replaces, which refs it deletes, the file limit, the Git LFS objects pointers name. It
   then writes the pack and the signed records as before (git.md). Nothing
   the command says about the commits is believed.
 - A fetch: the app reads the repository's packs from storage or the boxes,

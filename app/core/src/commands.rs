@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "add_box",
     "git",
     "scan_code",
+    "agent",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -443,7 +444,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 20);
+        assert_eq!(COMMANDS.len(), 21);
     }
 
     #[test]

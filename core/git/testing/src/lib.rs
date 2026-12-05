@@ -104,6 +104,14 @@ impl TestAgent {
         if let Some(d) = address.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
+        // the commands as cargo built them, beside the test, count as installed
+        if let Some(deps) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+            let target = deps.parent().map(Path::to_path_buf).unwrap_or(deps.clone());
+            let built = ["git-remote-commonty", "git-lfs-commonty", "commonty-cli"]
+                .iter()
+                .flat_map(|n| [deps.join(n), target.join(n)]);
+            commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built));
+        }
         let backend = Arc::new(FileBackend {
             storage: storage.to_path_buf(),
             local: Local::new(&storage.join("agent-git"), username),

@@ -3,7 +3,7 @@
 //! in turn; git's plumbing and shells are passed over, so a terminal or an
 //! editor is asked once, not each git it starts
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One process, as the system tells it
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,14 +54,12 @@ fn base(p: &Proc) -> String {
     n.strip_suffix(".exe").map(str::to_string).unwrap_or(n)
 }
 
-/// git's own processes, Commonty's commands, and the shells and launchers
-/// between a program and the git it runs
-fn plumbing(p: &Proc) -> bool {
-    let n = base(p);
+// the names git's plumbing, Commonty's commands, shells and launchers go by
+fn plumbing_name(n: &str) -> bool {
     n == "git"
         || n.starts_with("git-")
         || matches!(
-            n.as_str(),
+            n,
             "commonty"
                 | "commonty-cli"
                 | "sh"
@@ -87,6 +85,120 @@ fn plumbing(p: &Proc) -> bool {
         )
 }
 
+/// Where the real plumbing is installed. A name alone proves nothing: a
+/// program anywhere can call itself `git` or `bash`; only a file at one of
+/// these places, by its canonical path, is passed over
+#[derive(Debug, Default, Clone)]
+pub struct Known {
+    files: std::collections::BTreeSet<PathBuf>,
+    dirs: std::collections::BTreeSet<PathBuf>,
+}
+
+fn canon(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok()
+}
+
+impl Known {
+    pub fn new(files: impl IntoIterator<Item = PathBuf>, dirs: impl IntoIterator<Item = PathBuf>) -> Known {
+        Known {
+            files: files.into_iter().filter_map(|f| canon(&f)).collect(),
+            dirs: dirs.into_iter().filter_map(|d| canon(&d)).collect(),
+        }
+    }
+
+    /// This system's: each plumbing name found on PATH and in the usual
+    /// install folders, the shells /etc/shells lists, git's own exec-path,
+    /// and Commonty's commands where the app put them
+    pub fn system() -> Known {
+        let names = [
+            "git", "git-lfs", "git-remote-commonty", "git-lfs-commonty", "commonty", "commonty-cli", "sh", "bash",
+            "dash", "zsh", "fish", "ksh", "mksh", "tcsh", "csh", "nu", "xonsh", "env", "xargs", "nohup", "setsid",
+            "cmd", "powershell", "pwsh", "conhost", "OpenConsole",
+        ];
+        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        if cfg!(windows) {
+            for v in ["ProgramFiles", "ProgramW6432", "SystemRoot", "LOCALAPPDATA"] {
+                if let Some(b) = std::env::var_os(v).map(PathBuf::from) {
+                    for sub in [
+                        "Git\\cmd", "Git\\bin", "Git\\usr\\bin", "Git\\mingw64\\bin", "Programs\\Git\\cmd",
+                        "Programs\\Git\\bin", "Programs\\Git\\usr\\bin", "PowerShell\\7", "System32",
+                        "System32\\WindowsPowerShell\\v1.0",
+                    ] {
+                        dirs.push(b.join(sub));
+                    }
+                }
+            }
+        } else {
+            for d in [
+                "/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", "/run/current-system/sw/bin",
+                "/nix/var/nix/profiles/default/bin", "/snap/bin",
+            ] {
+                dirs.push(PathBuf::from(d));
+            }
+            if let Some(h) = std::env::var_os("HOME").map(PathBuf::from) {
+                dirs.push(h.join(".nix-profile/bin"));
+            }
+        }
+        if let Ok(b) = crate::install::bin_dir() {
+            dirs.push(b);
+        }
+        if let Some(b) = crate::install::source_dir() {
+            dirs.push(b);
+        }
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        let mut files: Vec<PathBuf> = Vec::new();
+        for d in &dirs {
+            for n in names {
+                files.push(d.join(format!("{n}{ext}")));
+            }
+        }
+        if let Ok(t) = std::fs::read_to_string("/etc/shells") {
+            files.extend(t.lines().filter(|l| l.starts_with('/')).map(PathBuf::from));
+        }
+        // git's helpers: everything in its own exec-path
+        let mut exec = Vec::new();
+        let git = files.iter().find(|f| f.file_stem().is_some_and(|s| s == "git") && f.is_file()).cloned();
+        if let Some(g) = git {
+            if let Ok(o) = std::process::Command::new(&g).arg("--exec-path").output() {
+                if o.status.success() {
+                    exec.push(PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+                }
+            }
+        }
+        Known::new(files, exec)
+    }
+
+    /// Plumbing: its name says so and it is the file installed there
+    pub fn plumbing(&self, p: &Proc) -> bool {
+        if !plumbing_name(&base(p)) {
+            return false;
+        }
+        let Some(c) = canon(&p.exe) else { return false };
+        self.files.contains(&c) || c.parent().is_some_and(|d| self.dirs.contains(d))
+    }
+}
+
+static KNOWN: std::sync::OnceLock<Known> = std::sync::OnceLock::new();
+
+/// This system's plumbing, read once
+pub fn known() -> &'static Known {
+    KNOWN.get_or_init(Known::system)
+}
+
+/// Tests only: the system's plumbing and the commands of a test build's
+/// own folders, set before the first connection. False once read
+pub fn init_known(k: Known) -> bool {
+    KNOWN.set(k).is_ok()
+}
+
+impl Known {
+    /// These files too, each where it is
+    pub fn with(mut self, files: impl IntoIterator<Item = PathBuf>) -> Known {
+        self.files.extend(files.into_iter().filter_map(|f| canon(&f)));
+        self
+    }
+}
+
 /// The system or the session itself: never the program, since allowing it
 /// would allow everything the session starts
 fn root(p: &Proc) -> bool {
@@ -102,7 +214,7 @@ fn root(p: &Proc) -> bool {
 /// The program in a chain of processes, the caller first and each next one
 /// the parent of the one before: the first that is not plumbing, or, where
 /// the walk reaches the system first, the highest plumbing it passed
-pub fn choose(chain: &[Proc]) -> Option<usize> {
+pub fn choose(chain: &[Proc], plumbing: &dyn Fn(&Proc) -> bool) -> Option<usize> {
     let mut last = None;
     for (i, p) in chain.iter().enumerate() {
         if root(p) {
@@ -141,7 +253,8 @@ pub fn chain(pid: u32) -> Vec<Proc> {
 /// The program behind a caller, or None when the system will not say
 pub fn program(pid: u32) -> Option<Program> {
     let c = chain(pid);
-    let i = choose(&c)?;
+    let k = known();
+    let i = choose(&c, &|p| k.plumbing(p))?;
     let p = &c[i];
     Some(Program { pid: p.pid, start: p.start, path: p.exe.clone() })
 }
@@ -240,8 +353,13 @@ mod tests {
         Proc { pid, ppid: pid - 1, start: 1000 - pid as u64, exe: PathBuf::from(exe), mine: true }
     }
 
+    // the pure rule, every name taken as installed where it should be
+    fn by_name(p: &Proc) -> bool {
+        plumbing_name(&base(p))
+    }
+
     fn pick(chain: &[Proc]) -> Option<String> {
-        choose(chain).map(|i| chain[i].exe.display().to_string())
+        choose(chain, &by_name).map(|i| chain[i].exe.display().to_string())
     }
 
     #[test]
@@ -264,7 +382,7 @@ mod tests {
             p(91, "/usr/share/code/code"),
         ];
         assert_eq!(pick(&e).unwrap(), "/usr/share/code/code");
-        assert_eq!(choose(&e), Some(3), "the nearest editor process, which its fetches share");
+        assert_eq!(choose(&e, &by_name), Some(3), "the nearest editor process, which its fetches share");
         // a script's interpreter is a program of its own
         let s = [p(90, "/usr/bin/git"), p(80, "/usr/bin/python3.12"), p(70, "/usr/bin/zsh"), p(60, "/usr/bin/kitty")];
         assert_eq!(pick(&s).unwrap(), "/usr/bin/python3.12");
@@ -297,7 +415,34 @@ mod tests {
         // cmd from the Start menu under explorer
         let cmd = [p(90, r"C:\x\git.exe"), p(80, r"C:\Windows\System32\cmd.exe"), p(70, r"C:\Windows\explorer.exe")];
         assert!(pick(&cmd).unwrap().ends_with("cmd.exe"));
-        assert_eq!(choose(&[]), None);
+        assert_eq!(choose(&[], &by_name), None);
+    }
+
+    #[test]
+    fn a_program_that_calls_itself_git_or_bash_is_a_program() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        let real: Vec<PathBuf> = ["git", "sh"]
+            .iter()
+            .filter_map(|n| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(n)).find(|f| f.is_file()))
+            .collect();
+        let k = Known::new(real.clone(), Vec::<PathBuf>::new());
+        for name in ["git", "bash", "git-remote-commonty", if cfg!(windows) { "cmd.exe" } else { "sh" }] {
+            let fake = tmp.path().join(name);
+            std::fs::copy(&me, &fake).unwrap();
+            let p = Proc { pid: 9, ppid: 8, start: 1, exe: fake.clone(), mine: true };
+            assert!(!k.plumbing(&p), "{} is not where {name} is installed", fake.display());
+        }
+        for r in real {
+            let p = Proc { pid: 9, ppid: 8, start: 1, exe: std::fs::canonicalize(&r).unwrap(), mine: true };
+            assert!(k.plumbing(&p), "{} is", r.display());
+        }
+        // a renamed git under an approved terminal is asked about on its own
+        let chain = [
+            Proc { pid: 9, ppid: 8, start: 3, exe: tmp.path().join("git"), mine: true },
+            p(8, "/usr/libexec/gnome-terminal-server"),
+        ];
+        assert_eq!(choose(&chain, &|p| k.plumbing(p)), Some(0));
     }
 
     #[test]

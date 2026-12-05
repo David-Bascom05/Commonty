@@ -1135,6 +1135,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-agent",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",

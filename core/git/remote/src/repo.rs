@@ -332,7 +332,7 @@ pub fn push(
     listed: &BTreeMap<String, String>,
     fresh: &Fresh,
     kept: &Path,
-    allow_force: &dyn Fn(&str, u64) -> bool,
+    allow: &dyn Fn(&str, Option<u64>) -> bool,
 ) -> (Answers, Loaded) {
     let owner = c.owner();
     let signers = c.signers();
@@ -354,13 +354,20 @@ pub fn push(
     for u in updates {
         let r = check(git, &l, u, &owner, repo, time).and_then(|rec| match &rec {
             // a force-push goes only as the person allowed it, for the
-            // commits it replaces now
+            // commits it replaces now; a ref deleted only as allowed
             Some(t) if t.force => {
                 let n = replaced(git, &l, u)?;
-                if allow_force(&u.dst, n) {
+                if allow(&u.dst, Some(n)) {
                     Ok(rec)
                 } else {
                     Err("a force-push that was not allowed".into())
+                }
+            }
+            Some(_) if u.src.is_none() => {
+                if allow(&u.dst, None) {
+                    Ok(rec)
+                } else {
+                    Err("a delete that was not allowed".into())
                 }
             }
             _ => Ok(rec),
@@ -519,9 +526,9 @@ fn replaced(git: &Git, l: &Loaded, u: &Update) -> Result<u64, String> {
     git.count(&old, u.src.as_deref())
 }
 
-// The forced updates of a push and the commits each replaces, before
-// anything is written: what the person is asked about
-pub fn forced(c: &mut Client, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, u64)>, String> {
+// The forced updates of a push and the commits each replaces (None: a ref
+// deleted), before anything is written: what the person is asked about
+pub fn forced(c: &mut Client, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, Option<u64>)>, String> {
     let owner = c.owner();
     let signers = c.signers();
     let (_, public) = locate(c, repo);
@@ -530,7 +537,9 @@ pub fn forced(c: &mut Client, git: &Git, repo: &str, updates: &[Update], kept: &
     for u in updates {
         if let Ok(Some(rec)) = check(git, &l, u, &owner, repo, now()) {
             if rec.force {
-                out.push((u.dst.clone(), replaced(git, &l, u)?));
+                out.push((u.dst.clone(), Some(replaced(git, &l, u)?)));
+            } else if u.src.is_none() {
+                out.push((u.dst.clone(), None));
             }
         }
     }

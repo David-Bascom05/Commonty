@@ -1,6 +1,7 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
 mod account;
+mod agent;
 mod background;
 mod boxes;
 mod commands;
@@ -68,6 +69,7 @@ fn handler() -> Handler {
         commands::add_box,
         commands::git,
         commands::scan_code,
+        commands::agent,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -147,6 +149,8 @@ pub fn run() {
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             app.manage(device);
+            app.manage(agent::Agent::default());
+            agent::start(app.handle());
 
             #[cfg(desktop)]
             {

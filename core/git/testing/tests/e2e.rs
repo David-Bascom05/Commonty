@@ -224,6 +224,19 @@ fn stock_git_end_to_end() {
     assert_eq!(w.git("desktop", "b", &["rev-parse", "origin/main"]).trim(), mine);
     w.git("desktop", "b", &["reset", "-q", "--hard", "origin/main"]);
 
+    // deleting a branch with a push is asked too: said no to, it stays
+    w.git("laptop", "a", &["push", "-q", "origin", "main:gone"]);
+    w.agents.borrow()["laptop"].deny(true);
+    let kept = w.fails("laptop", &w.p("a"), "git", &["push", "origin", ":gone"]);
+    assert!(kept.contains("not allowed"), "{kept}");
+    assert!(w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/gone"));
+    w.agents.borrow()["laptop"].deny(false);
+    w.git("laptop", "a", &["push", "-q", "origin", ":gone"]);
+    assert!(!w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/gone"));
+    let asked = w.agents.borrow()["laptop"].asked();
+    assert_eq!(asked.iter().filter(|a| a.ends_with("wants to delete gone in demo")).count(), 2, "{asked:?}");
+
+
     // both devices push while the boxes are away: both pushes are kept
     for b in ["box1", "box2"] {
         std::fs::rename(w.p(b), w.p(&format!("{b}.away"))).unwrap();

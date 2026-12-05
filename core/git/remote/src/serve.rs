@@ -172,7 +172,7 @@ fn list(c: &mut Client, local: &Local, repo: &str) -> Result<Value, String> {
 }
 
 // A push: the command's pack taken into the app's copy, the forced updates
-// asked about with the person (the device not held meanwhile), then the
+// and deleted refs asked about with the person (the device not held meanwhile), then the
 // records written as the person allowed
 #[allow(clippy::too_many_arguments)]
 fn push(
@@ -197,14 +197,18 @@ fn push(
     })?;
     let mut allowed = BTreeSet::new();
     for (dst, n) in forced {
-        let branch = dst.strip_prefix("refs/heads/").or(dst.strip_prefix("refs/tags/")).unwrap_or(&dst).to_string();
-        if confirm(Risk::ForcePush { repo: repo.to_string(), branch, replaces: n }) {
+        let name = dst.strip_prefix("refs/heads/").or(dst.strip_prefix("refs/tags/")).unwrap_or(&dst).to_string();
+        let risk = match n {
+            Some(replaces) => Risk::ForcePush { repo: repo.to_string(), branch: name, replaces },
+            None => Risk::DeleteRef { repo: repo.to_string(), name },
+        };
+        if confirm(risk) {
             allowed.insert((dst, n));
         }
     }
     let answers = run(with, |c| {
         let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
-        let allow = |dst: &str, n: u64| allowed.contains(&(dst.to_string(), n));
+        let allow = |dst: &str, n: Option<u64>| allowed.contains(&(dst.to_string(), n));
         let (answers, l): (repo::Answers, Loaded) =
             repo::push(c, &git, repo, &local.username, &updates, listed, &fresh, &kept, &allow);
         let seen_file = kept.join("seen");

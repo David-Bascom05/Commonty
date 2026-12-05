@@ -207,3 +207,39 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
         Err("no camera to read the code with here".into())
     }
 }
+
+/// Developer settings (docs/design/agent.md): on or off, the programs that
+/// used Commonty, the question showing and its answer, Stop. Turning it on
+/// asks the PIN again, which arrives in memory that is wiped
+#[tauri::command(async)]
+pub fn agent(
+    app: tauri::AppHandle,
+    device: State<'_, Device>,
+    agent: State<'_, crate::agent::Agent>,
+    action: serde_json::Value,
+    pin: Option<Zeroizing<String>>,
+) -> Result<serde_json::Value, String> {
+    use commonty_app_core::agent::Agent as Do;
+    let action = Do::parse(action)?;
+    match action {
+        Do::State => Ok(agent.state(&device)),
+        Do::TurnOn => {
+            device.activity();
+            crate::agent::turn_on(&app, pin.as_ref().map(|p| p.as_str()))
+        }
+        Do::TurnOff => {
+            device.activity();
+            crate::agent::turn_off(&app)
+        }
+        Do::Answer { id, allow } => {
+            device.activity();
+            agent.answer(id, allow);
+            Ok(agent.state(&device))
+        }
+        Do::Stop { key } => {
+            device.activity();
+            agent.stop(&key);
+            Ok(agent.state(&device))
+        }
+    }
+}

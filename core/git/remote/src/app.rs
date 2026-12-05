@@ -439,7 +439,7 @@ impl Local {
         let git = Git::at(&self.bare(repo));
         let updates = [repo::Update { src, dst: dst.clone(), force: false }];
         // the person asked for it in the app's own window
-        let (answers, _) = repo::push(c, &git, repo, &self.username, &updates, &listed, &fresh, &kept, &|_, _| true);
+        let (answers, _) = repo::push(c, &git, repo, &self.username, &updates, &listed, &fresh, &kept, &|_, _: Option<u64>| true);
         for (_, a) in answers {
             a?;
         }

@@ -413,6 +413,27 @@ impl Device {
             .map_err(|e| e.to_string())
     }
 
+    /// The sitting while unlocked (the lock's epoch), None while locked: a
+    /// program is served only within the sitting it was allowed in
+    pub fn session(&self) -> Option<u64> {
+        let mut inner = self.inner();
+        let why = inner.lock.tick(now());
+        inner.locked(why);
+        (inner.lock.is_unlocked() && inner.client.is_some()).then(|| inner.lock.epoch())
+    }
+
+    /// Developer settings on or off, kept; only agent.rs, after the PIN
+    pub(crate) fn set_developer(&self, on: bool) -> Result<(), String> {
+        let mut inner = self.inner();
+        let mut next = inner.settings.clone();
+        next.developer = on;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next;
+        Ok(())
+    }
+
     pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();

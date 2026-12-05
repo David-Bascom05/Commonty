@@ -388,7 +388,7 @@ impl Device {
                 json!({ "ok": true })
             }
             Mail::Send { to, subject, body, confirm } => {
-                match self.send_member_mail(&account, key, to, subject, body, confirm.as_deref())? {
+                match self.send_member_mail(&account, key, to, subject, body, confirm.as_deref(), true)? {
                     Sent::Done(None) => json!({ "ok": true }),
                     Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
                     Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
@@ -411,6 +411,18 @@ impl Device {
             }
         };
         Ok(v)
+    }
+
+    /// Member mail from a program on this computer (docs/design/agent.md):
+    /// the text alone, never the window's attachments or its draft
+    pub(crate) fn send_plain(&self, to: &str, subject: &str, body: &str, confirm: Option<&str>) -> Result<Value, String> {
+        let account = self.account_key()?;
+        let key = self.with_client(|c| Ok(c.device_key()))?;
+        Ok(match self.send_member_mail(&account, key, to, subject, body, confirm, false)? {
+            Sent::Done(None) => json!({ "ok": true }),
+            Sent::Done(Some(why)) => json!({ "ok": true, "notKept": why }),
+            Sent::AliasOf(who) => json!({ "ok": false, "aliasOf": who }),
+        })
     }
 
     fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String> {
@@ -475,6 +487,7 @@ impl Device {
         subject: &str,
         body: &str,
         confirm: Option<&str>,
+        with_draft: bool,
     ) -> Result<Sent, String> {
         let to = to.trim().to_lowercase();
         let domain = format!("@{}", self.cfg.domain);
@@ -524,7 +537,7 @@ impl Device {
             .map(|b| b.username)
             .unwrap_or_default();
         let date = crate::device::now();
-        let files = self.inner().draft.clone();
+        let files = if with_draft { self.inner().draft.clone() } else { Vec::new() };
         let mut id = [0u8; 16];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
         let raw = message::compose(
@@ -566,7 +579,9 @@ impl Device {
                 a.body_mut().read_to_string().unwrap_or_default()
             ));
         }
-        self.inner().draft.clear();
+        if with_draft {
+            self.inner().draft.clear();
+        }
         // the sender's copy: sent is sent, so a copy not kept is told, not an error
         let copy = Summary { to: me.clone(), sent_to: address, ..summary };
         let kept = self.keep_sent(account, &signer, &me, &st, copy, &raw).err();

@@ -53,6 +53,24 @@ impl HeldKey {
     }
 }
 
+/// The person again, before something that needs more than an unlocked
+/// app (turning Developer settings on): the key store's own check, the PIN
+/// where it wants one, and the key it opens must be the one this device holds
+pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String> {
+    let secret = match store.get(DEVICE_KEY, pin) {
+        Ok(Some(k)) => k,
+        Ok(None) => return Err("this device has no key yet".into()),
+        Err(commonty_app_keystore::Error::Refused) => return Err("wrong PIN".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let bytes: Zeroizing<[u8; 32]> =
+        Zeroizing::new(secret.as_slice().try_into().map_err(|_| "the device key is damaged")?);
+    if FileDeviceKey::from_secret(*bytes).public() != *public {
+        return Err("the key store holds another key than this device's".into());
+    }
+    Ok(())
+}
+
 /// The device key kept under a new PIN: opened with the current one, put
 /// back under the new, and read back with it. The key itself stays the same;
 /// it is never written anywhere else. `public` is the key this device holds
