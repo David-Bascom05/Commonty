@@ -55,12 +55,26 @@ impl Program {
     /// store, Program Files. A file anywhere else may have named itself
     /// after another program, so its question says where it is
     pub fn installed(&self) -> bool {
-        let p = self.path.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
-        let unix = ["/usr/", "/bin/", "/sbin/", "/opt/", "/nix/store/", "/snap/", "/applications/", "/system/",
-            "/library/", "/run/current-system/", "/var/lib/flatpak/"];
-        let windows = ["c:/program files/", "c:/program files (x86)/", "c:/windows/"];
-        unix.iter().chain(windows.iter()).any(|d| p.starts_with(d))
-            || p.contains("/appdata/local/programs/")
+        let Some(c) = canon(&self.path) else { return false };
+        let roots: Vec<PathBuf> = if cfg!(windows) {
+            let mut r = Vec::new();
+            for v in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+                if let Some(d) = std::env::var_os(v) {
+                    r.push(PathBuf::from(d));
+                }
+            }
+            if let Some(w) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+                r.push(w.join("System32"));
+                r.push(w.join("SysWOW64"));
+            }
+            r
+        } else {
+            ["/usr", "/bin", "/sbin", "/opt", "/nix/store", "/snap", "/Applications", "/System", "/Library", "/run/current-system"]
+                .iter()
+                .map(PathBuf::from)
+                .collect()
+        };
+        roots.iter().filter_map(|r| canon(r)).any(|r| c.starts_with(&r)) && !writable(&c)
     }
 
     /// The program as a question names it: its name, and where it is when
@@ -131,6 +145,33 @@ fn plumbing_name(n: &str) -> bool {
 pub struct Known {
     files: std::collections::BTreeSet<PathBuf>,
     dirs: std::collections::BTreeSet<PathBuf>,
+    // trusted though this user can write them (tests' own builds)
+    trusted: std::collections::BTreeSet<PathBuf>,
+    // the app's own commands, byte for byte: the copies it put on PATH are
+    // in the user's own folder, and count only while they are these bytes
+    ours: Vec<Vec<u8>>,
+}
+
+/// Whether this user can change the file or any folder above it: then it
+/// can be anything, whatever it is named. Windows: its install folders are
+/// held by their paths (`installed`), which only administrators can write
+#[cfg(unix)]
+pub fn writable(p: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let mut cur = Some(p);
+    while let Some(c) = cur {
+        let Ok(z) = std::ffi::CString::new(c.as_os_str().as_bytes()) else { return true };
+        if unsafe { libc::access(z.as_ptr(), libc::W_OK) } == 0 {
+            return true;
+        }
+        cur = c.parent();
+    }
+    false
+}
+
+#[cfg(not(unix))]
+pub fn writable(_p: &Path) -> bool {
+    false
 }
 
 fn canon(p: &Path) -> Option<PathBuf> {
@@ -142,6 +183,8 @@ impl Known {
         Known {
             files: files.into_iter().filter_map(|f| canon(&f)).collect(),
             dirs: dirs.into_iter().filter_map(|d| canon(&d)).collect(),
+            trusted: Default::default(),
+            ours: Vec::new(),
         }
     }
 
@@ -204,7 +247,15 @@ impl Known {
                 }
             }
         }
-        Known::new(files, exec)
+        let mut k = Known::new(files, exec);
+        if let Some(src) = crate::install::source_dir() {
+            for (f, _) in crate::install::COMMANDS {
+                if let Ok(b) = std::fs::read(src.join(format!("{f}{ext}"))) {
+                    k.ours.push(b);
+                }
+            }
+        }
+        k
     }
 
     /// Plumbing: its name says so and it is the file installed there
@@ -213,7 +264,17 @@ impl Known {
             return false;
         }
         let Some(c) = canon(&p.exe) else { return false };
-        self.files.contains(&c) || c.parent().is_some_and(|d| self.dirs.contains(d))
+        let listed = self.files.contains(&c) || c.parent().is_some_and(|d| self.dirs.contains(d));
+        listed && (self.trusted.contains(&c) || !writable(&c) || self.is_ours(&c))
+    }
+
+    fn is_ours(&self, c: &Path) -> bool {
+        let Ok(m) = std::fs::metadata(c) else { return false };
+        let candidates: Vec<&Vec<u8>> = self.ours.iter().filter(|b| b.len() as u64 == m.len()).collect();
+        if candidates.is_empty() {
+            return false;
+        }
+        std::fs::read(c).is_ok_and(|b| candidates.iter().any(|o| **o == b))
     }
 }
 
@@ -232,8 +293,11 @@ pub fn init_known(k: Known) -> bool {
 
 impl Known {
     /// These files too, each where it is
+    /// These files too, each where it is, trusted though writable
     pub fn with(mut self, files: impl IntoIterator<Item = PathBuf>) -> Known {
-        self.files.extend(files.into_iter().filter_map(|f| canon(&f)));
+        let c: Vec<PathBuf> = files.into_iter().filter_map(|f| canon(&f)).collect();
+        self.files.extend(c.iter().cloned());
+        self.trusted.extend(c);
         self
     }
 }
@@ -465,6 +529,17 @@ mod tests {
             .iter()
             .filter_map(|n| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(n)).find(|f| f.is_file()))
             .collect();
+        // even listed where git is found, a copy in a folder this user can
+        // write is not plumbing
+        let copy = tmp.path().join("git");
+        std::fs::copy(&me, &copy).unwrap();
+        let listed = Known::new([copy.clone()], Vec::<PathBuf>::new());
+        let cp = Proc { pid: 9, ppid: 8, start: 1, exe: copy.clone(), mine: true };
+        if writable(&copy) {
+            assert!(!listed.plumbing(&cp), "a writable git is not plumbing");
+        }
+        assert!(listed.clone().with([copy.clone()]).plumbing(&cp), "unless the tests trust it");
+        let real: Vec<PathBuf> = real.into_iter().filter(|r| !writable(&std::fs::canonicalize(r).unwrap())).collect();
         let k = Known::new(real.clone(), Vec::<PathBuf>::new());
         for name in ["git", "bash", "git-remote-commonty", if cfg!(windows) { "cmd.exe" } else { "sh" }] {
             let fake = tmp.path().join(name);
@@ -490,11 +565,21 @@ mod tests {
         assert_eq!(n("/usr/bin/kitty"), "kitty");
         assert_eq!(n(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
         assert_eq!(n("/usr/bin/python3 (deleted)"), "python3");
-        let l = |s: &str| Program { pid: 1, start: 0, path: PathBuf::from(s) }.label();
-        assert_eq!(l("/usr/bin/kitty"), "kitty");
-        assert_eq!(l("/home/d/.cache/x/kitty"), "kitty (from /home/d/.cache/x)");
-        assert_eq!(l(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
-        assert_eq!(l(r"C:\Users\d\Downloads\Code.exe"), r"Code (from C:\Users\d\Downloads)");
+        // a program in a folder this user can write is named with where it is
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = tmp.path().join("kitty");
+        std::fs::write(&fake, b"x").unwrap();
+        let l = Program { pid: 1, start: 0, path: fake.clone() }.label();
+        assert!(l.starts_with("kitty (from ") && l.ends_with(")"), "{l}");
+        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|d| d.join(if cfg!(windows) { "cmd.exe" } else { "sh" }))
+            .find(|p| p.is_file() && !writable(p));
+        if let Some(r) = real {
+            let p = Program { pid: 1, start: 0, path: std::fs::canonicalize(&r).unwrap() };
+            if p.installed() {
+                assert_eq!(p.label(), p.name());
+            }
+        }
     }
 
     #[test]

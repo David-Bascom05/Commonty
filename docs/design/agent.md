@@ -134,11 +134,16 @@ is not git's own plumbing or a shell:
   `zsh`, `fish`, `dash`, `env`, `xargs`, `nohup`, `cmd.exe`,
   `powershell.exe`, `pwsh.exe`, `conhost.exe`, `OpenConsole.exe`, …), but
   only the files installed where they belong, by canonical path: those
-  names on PATH and in the usual install folders (`/usr/bin`, Homebrew,
-  Nix profiles, Git for Windows, System32), the shells `/etc/shells`
-  lists, everything in git's own `--exec-path`, and the copies the app put
-  on PATH. A program elsewhere that calls itself `git` or `bash` is a
-  program, asked about on its own.
+  names on PATH and in the usual install folders (`/usr/bin`, Nix
+  profiles, Git for Windows, System32), the shells `/etc/shells` lists,
+  everything in git's own `--exec-path`, and the copies the app put on
+  PATH. On Linux and Mac a file this user can write, or in a folder this
+  user can write, is never passed over, wherever it is listed; the app's
+  own copies in `~/.local/bin` count only while they are byte for byte the
+  app's. A program elsewhere that calls itself `git` or `bash` is a
+  program, asked about on its own. (Homebrew's folders belong to the user,
+  so a Homebrew git is asked about each time it runs; Apple's and the
+  distributions' are not.)
 - The first other parent is the program: the terminal, the editor, the
   script's interpreter.
 - If the walk reaches the system or session itself (pid 1, `systemd`,
@@ -148,7 +153,8 @@ is not git's own plumbing or a shell:
 
 A program is its process (pid and start time, so a reused pid is a new
 program) and its path. A program not installed where programs are
-(system folders, Nix's store, Program Files) is named in its question with
+(system folders, Nix's store, Program Files and System32 on Windows, none
+of them writable by this user) is named in its question with
 where it is, "kitty (from /home/d/.cache/x)", since any file can name
 itself after a program the person trusts. An approval covers that process and everything it
 starts, until the app locks, Stop, or the process ends.
