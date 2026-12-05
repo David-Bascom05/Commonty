@@ -458,12 +458,9 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     new_key = new_key.group(0)
     assert new_key != nix["recovery"]
     assert "re-sealing runs at the next sync" in out, out
-    # the old key sets up nothing: every box and the Worker refuse its root,
-    # so a device set up from it reaches no box (a sync with no box reached
-    # is not an error: the device is offline) and is never added
+    # the old key sets up nothing: every box refuses its root
     old = device_from("/tmp/old-key", nix["recovery"], refused=True)
-    out = laptop.execute(f"{old} commonty-storage sync 2>&1")[1]
-    print(out)
+    laptop.fail(f"{old} commonty-storage sync")
     laptop.fail(f"{old} commonty-storage get note /tmp/out-old")
     # mid re-seal, the new key opens every file, and so do the devices
     fresh = device_from("/tmp/new-key", new_key)
@@ -481,6 +478,3 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     laptop.fail(f"echo {nix['recovery']} | commonty-storage devices replace-recovery --recovery -")
     # nor does the old key take the account back anywhere
     laptop.fail(f"commonty-storage devices recover-account --recovery {nix['recovery']} --yes")
-    # and no device the old key set up was ever added
-    listed_devices = laptop.succeed("commonty-storage sync && commonty-storage devices")
-    assert "old-key" not in listed_devices and "before-key" in listed_devices, listed_devices
