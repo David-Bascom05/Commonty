@@ -6,7 +6,8 @@
 # Then "this box is mine": each member sees only their own boxes, renames one,
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
-# read from the others, and it comes back whole.
+# read from the others, and it comes back whole. Last, the recovery key
+# replaced.
 import json
 import time
 from typing import Any, cast
@@ -419,3 +420,67 @@ with subtest("a box's storage killed again and again: left down, files read, and
     # the same pieces, one copy each, whichever box a rebuilt one stayed on
     until("every piece held again", lambda: held_names() >= settled)
     fresh_read()
+
+with subtest("replacing the recovery key: the old one is refused, the new one and the devices open everything"):
+    import re
+
+    a1.wait_for_open_port(7480)
+    cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 5", timeout=120)
+
+    def device_from(d, key, refused=False):
+        env = f"COMMONTY_STORAGE_DIR={d}"
+        laptop.succeed(f"{env} commonty-storage init --recover {key} --account {owner} --name {d.rsplit('/', 1)[-1]}")
+        laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
+        for name, b in boxes.items():
+            add = (
+                f"{env} commonty-storage boxes add {spec(name)} "
+                f"--region {b['region']} --home {b['homeName']} --name {name}"
+            )
+            # a key the boxes refuse may not get as far as adding them
+            if refused:
+                laptop.execute(add)
+            else:
+                laptop.succeed(add)
+        return env
+
+    def reads_all(env):
+        for f in files:
+            laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}", f"cmp /tmp/{f} /tmp/out-{f}")
+
+    # a device of the account from before, set up with the old key
+    before = device_from("/tmp/before-key", nix["recovery"])
+    laptop.succeed(f"{before} commonty-storage sync")
+    # the hand-over, re-sealing left for the next sync: the state a crash
+    # right after the boxes took it leaves
+    out = laptop.succeed(f"echo {nix['recovery']} | commonty-storage devices replace-recovery --recovery - --later")
+    new_key = re.search(r"CRK1(-[0-9A-Z]{1,5})+", out)
+    assert new_key, out
+    new_key = new_key.group(0)
+    assert new_key != nix["recovery"]
+    assert "re-sealing runs at the next sync" in out, out
+    # the old key sets up nothing: every box and the Worker refuse its root,
+    # so a device set up from it reaches no box (a sync with no box reached
+    # is not an error: the device is offline) and is never added
+    old = device_from("/tmp/old-key", nix["recovery"], refused=True)
+    out = laptop.execute(f"{old} commonty-storage sync 2>&1")[1]
+    print(out)
+    laptop.fail(f"{old} commonty-storage get note /tmp/out-old")
+    # mid re-seal, the new key opens every file, and so do the devices
+    fresh = device_from("/tmp/new-key", new_key)
+    laptop.succeed(f"{fresh} commonty-storage sync")
+    reads_all(fresh)
+    laptop.succeed(f"{before} commonty-storage sync")
+    reads_all(before)
+    reads_all("COMMONTY_STORAGE_DIR=/root/.local/share/commonty-storage")
+    # the re-seal resumes at the next sync and finishes
+    laptop.succeed("test -e /root/.local/share/commonty-storage/resync")
+    laptop.succeed("commonty-storage sync")
+    laptop.fail("test -e /root/.local/share/commonty-storage/resync")
+    reads_all(fresh)
+    # a second replacement by the old key is refused
+    laptop.fail(f"echo {nix['recovery']} | commonty-storage devices replace-recovery --recovery -")
+    # nor does the old key take the account back anywhere
+    laptop.fail(f"commonty-storage devices recover-account --recovery {nix['recovery']} --yes")
+    # and no device the old key set up was ever added
+    listed_devices = laptop.succeed("commonty-storage sync && commonty-storage devices")
+    assert "old-key" not in listed_devices and "before-key" in listed_devices, listed_devices
