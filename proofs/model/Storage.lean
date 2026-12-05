@@ -19,6 +19,8 @@ import Storage.SpotCheckMerkle
 import Storage.WorkerAdversary
 import Storage.Generations
 import Storage.AccountChain
+import Storage.HandOver
+import Storage.HandOverKeys
 import Storage.Owners
 import Storage.Receipts
 import Storage.Located
