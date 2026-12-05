@@ -12,6 +12,8 @@ members = [
     "core/mail/box",
     "core/git/core",
     "core/git/remote",
+    "core/git/view",
+    "core/git/box",
     "core/cli",
     "app/core",
     "app/keystore",

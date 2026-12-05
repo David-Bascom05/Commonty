@@ -1,0 +1,419 @@
+// What the box answers on git.<domain>, read-only and anonymous: git's smart
+// HTTP for cloning and fetching (git http-backend does it), and the pages'
+// JSON API (docs/design/git.md, API). Pushing is never here: it needs the
+// owner's key, through storage.
+
+use crate::scan::{Entry, Shared};
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use commonty_git_view::search::RepoHits;
+use commonty_git_view::{Error, Repo, RefInfo};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+// a fetch's request body, at most (its wants and haves)
+const MOST_BODY: usize = 64 << 20;
+
+type App = Arc<Shared>;
+
+pub fn router(app: App) -> Router {
+    Router::new()
+        .route("/{owner}/{repo}/info/refs", get(info_refs))
+        .route("/{owner}/{repo}/git-upload-pack", post(upload_pack))
+        .route("/{owner}/{repo}/git-receive-pack", post(receive_pack))
+        .route("/api/v1/repos/{owner}/{repo}", get(repo_card))
+        .route("/api/v1/repos/{owner}/{repo}/branches", get(branches))
+        .route("/api/v1/repos/{owner}/{repo}/tags", get(tags))
+        .route("/api/v1/repos/{owner}/{repo}/tree", get(tree))
+        .route("/api/v1/repos/{owner}/{repo}/blob", get(blob))
+        .route("/api/v1/repos/{owner}/{repo}/raw", get(raw))
+        .route("/api/v1/repos/{owner}/{repo}/readme", get(readme))
+        .route("/api/v1/repos/{owner}/{repo}/commits", get(commits))
+        .route("/api/v1/repos/{owner}/{repo}/commit/{id}", get(commit))
+        .route("/api/v1/users/{owner}/repos", get(user_repos))
+        .route("/api/v1/search/repos", get(search_repos))
+        .route("/api/v1/search/code", get(search_code))
+        .fallback(|| async { err(StatusCode::NOT_FOUND, "nothing here") })
+        .layer(DefaultBodyLimit::max(MOST_BODY))
+        .with_state(app)
+}
+
+fn err(code: StatusCode, why: &str) -> Response {
+    json_out(code, json!({ "error": why }))
+}
+
+// JSON for anyone: no cookies are ever set or read, so any page may ask
+fn json_out(code: StatusCode, v: Value) -> Response {
+    let mut r = (code, Json(v)).into_response();
+    let h = r.headers_mut();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    r
+}
+
+fn from_view(e: Error) -> Response {
+    match e {
+        Error::NotFound(s) => err(StatusCode::NOT_FOUND, &s),
+        Error::Bad(s) => err(StatusCode::BAD_REQUEST, &s),
+        Error::Failed(s) => {
+            eprintln!("commonty-git-box: {s}");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "the repository could not be read")
+        }
+    }
+}
+
+fn repo_name(r: &str) -> &str {
+    r.strip_suffix(".git").unwrap_or(r)
+}
+
+fn served(app: &App, owner: &str, repo: &str) -> Result<Entry, Response> {
+    app.entry(owner, repo_name(repo))
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "no such public repository"))
+}
+
+// a read of one repository, off the async threads
+async fn read<T: serde::Serialize + Send + 'static>(
+    e: Entry,
+    f: impl FnOnce(&Repo, &Entry) -> Result<T, Error> + Send + 'static,
+) -> Response {
+    let r = tokio::task::spawn_blocking(move || {
+        let repo = Repo::open(&e.dir)?;
+        f(&repo, &e)
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => json_out(StatusCode::OK, serde_json::to_value(v).unwrap_or(Value::Null)),
+        Ok(Err(e)) => from_view(e),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "the read failed"),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct At {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    path: Option<String>,
+    limit: Option<usize>,
+    after: Option<String>,
+    q: Option<String>,
+    page: Option<usize>,
+    owner: Option<String>,
+    repo: Option<String>,
+}
+
+async fn repo_card(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => json_out(StatusCode::OK, serde_json::to_value(&e.card).unwrap_or(Value::Null)),
+        Err(x) => x,
+    }
+}
+
+fn ref_infos(repo: &Repo, e: &Entry, prefix: &str) -> Result<Vec<RefInfo>, Error> {
+    let mut out = Vec::new();
+    for (name, id) in repo.refs(prefix)? {
+        out.push(RefInfo {
+            conflict_of: e.conflicts.get(&name).cloned(),
+            commit: repo.summary(id)?,
+            name,
+        });
+    }
+    Ok(out)
+}
+
+async fn branches(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => read(e, |repo, e| ref_infos(repo, e, "refs/heads/")).await,
+        Err(x) => x,
+    }
+}
+
+async fn tags(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => read(e, |repo, e| ref_infos(repo, e, "refs/tags/")).await,
+        Err(x) => x,
+    }
+}
+
+async fn tree(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => {
+            read(e, move |repo, e| {
+                repo.tree(a.reference.as_deref(), &e.card.default_branch, a.path.as_deref().unwrap_or(""))
+            })
+            .await
+        }
+        Err(x) => x,
+    }
+}
+
+async fn blob(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => {
+            read(e, move |repo, e| {
+                repo.blob(a.reference.as_deref(), &e.card.default_branch, a.path.as_deref().unwrap_or(""))
+            })
+            .await
+        }
+        Err(x) => x,
+    }
+}
+
+async fn readme(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => {
+            read(e, move |repo, e| {
+                repo.readme(a.reference.as_deref(), &e.card.default_branch)?
+                    .ok_or_else(|| Error::NotFound("no README".into()))
+            })
+            .await
+        }
+        Err(x) => x,
+    }
+}
+
+async fn commits(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => {
+            read(e, move |repo, e| {
+                repo.commits(
+                    a.reference.as_deref(),
+                    &e.card.default_branch,
+                    a.path.as_deref().unwrap_or(""),
+                    a.limit,
+                    a.after.as_deref(),
+                )
+            })
+            .await
+        }
+        Err(x) => x,
+    }
+}
+
+async fn commit(State(app): State<App>, Path((o, r, id)): Path<(String, String, String)>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => read(e, move |repo, _| repo.commit_diff(&id)).await,
+        Err(x) => x,
+    }
+}
+
+// a file's bytes, as text or a download, never as a page: a repository
+// runs no script on this origin
+async fn raw(State(app): State<App>, Path((o, r)): Path<(String, String)>, Query(a): Query<At>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    let path = a.path.clone().unwrap_or_default();
+    let got = tokio::task::spawn_blocking(move || {
+        let repo = Repo::open(&e.dir)?;
+        repo.raw(a.reference.as_deref(), &e.card.default_branch, &path)
+    })
+    .await;
+    let bytes = match got {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => return from_view(e),
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "the read failed"),
+    };
+    let text = commonty_git_view::as_text(&bytes).is_some();
+    let mut resp = Response::new(Body::from(bytes));
+    let h = resp.headers_mut();
+    if text {
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    } else {
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+        h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    resp
+}
+
+async fn user_repos(State(app): State<App>, Path(o): Path<String>) -> Response {
+    let s = app.served.read().unwrap_or_else(|e| e.into_inner());
+    let mut cards: Vec<_> = s.repos.values().filter(|e| e.card.owner == o).map(|e| e.card.clone()).collect();
+    cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
+    json_out(StatusCode::OK, serde_json::to_value(cards).unwrap_or(Value::Null))
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+async fn search_repos(State(app): State<App>, Query(a): Query<At>) -> Response {
+    let q = a.q.unwrap_or_default();
+    if q.len() > 256 {
+        return err(StatusCode::BAD_REQUEST, "a search is at most 256 characters");
+    }
+    let hits: RepoHits = {
+        let ix = app.index.read().unwrap_or_else(|e| e.into_inner());
+        ix.repos(&q, a.page.unwrap_or(1).min(100), now())
+    };
+    json_out(StatusCode::OK, serde_json::to_value(hits).unwrap_or(Value::Null))
+}
+
+async fn search_code(State(app): State<App>, Query(a): Query<At>) -> Response {
+    let mut q = a.q.unwrap_or_default();
+    if q.len() > 256 {
+        return err(StatusCode::BAD_REQUEST, "a search is at most 256 characters");
+    }
+    // owner= and repo= narrow it as owner: and repo: do
+    for (k, v) in [("owner", &a.owner), ("repo", &a.repo)] {
+        if let Some(v) = v.as_ref().filter(|v| !v.is_empty() && !v.contains(char::is_whitespace)) {
+            q.push_str(&format!(" {k}:{v}"));
+        }
+    }
+    let page = a.page.unwrap_or(1).min(100);
+    let app2 = app.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        let open = |owner: &str, repo: &str| app2.entry(owner, repo).and_then(|e| Repo::open(&e.dir).ok());
+        let ix = app2.index.read().unwrap_or_else(|e| e.into_inner());
+        ix.code(&q, page, &open)
+    })
+    .await;
+    match r {
+        Ok(h) => json_out(StatusCode::OK, serde_json::to_value(h).unwrap_or(Value::Null)),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "the search failed"),
+    }
+}
+
+async fn receive_pack() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        "Pushing needs the owner's key: the owner pushes to commonty://<owner>/<repo>.\n",
+    )
+        .into_response()
+}
+
+async fn info_refs(
+    State(app): State<App>,
+    Path((o, r)): Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if q.get("service").map(String::as_str) != Some("git-upload-pack") {
+        return (StatusCode::FORBIDDEN, "Only cloning and fetching are served here.\n").into_response();
+    }
+    match served(&app, &o, &r) {
+        Ok(e) => backend(&e, repo_name(&r), "info/refs", Method::GET, "service=git-upload-pack", &headers, Bytes::new()).await,
+        Err(x) => x,
+    }
+}
+
+async fn upload_pack(
+    State(app): State<App>,
+    Path((o, r)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => backend(&e, repo_name(&r), "git-upload-pack", Method::POST, "", &headers, body).await,
+        Err(x) => x,
+    }
+}
+
+// a header's value as git may see it: printable ASCII only
+fn plain(h: &HeaderMap, name: header::HeaderName) -> Option<String> {
+    h.get(name)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.len() <= 256 && v.bytes().all(|b| (32..127).contains(&b)))
+        .map(str::to_string)
+}
+
+// git http-backend, as CGI, for one served repository; its answer streamed
+async fn backend(e: &Entry, repo: &str, rest: &str, method: Method, query: &str, h: &HeaderMap, body: Bytes) -> Response {
+    let root = e.dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("http-backend")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", "/nonexistent")
+        .env("GIT_PROJECT_ROOT", &root)
+        .env("GIT_HTTP_EXPORT_ALL", "1")
+        .env("PATH_INFO", format!("/{repo}.git/{rest}"))
+        .env("REQUEST_METHOD", method.as_str())
+        .env("QUERY_STRING", query)
+        .env("REMOTE_ADDR", "127.0.0.1")
+        .env("CONTENT_LENGTH", body.len().to_string())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    if let Some(v) = plain(h, header::CONTENT_TYPE) {
+        cmd.env("CONTENT_TYPE", v);
+    }
+    if let Some(v) = plain(h, header::CONTENT_ENCODING) {
+        cmd.env("HTTP_CONTENT_ENCODING", v);
+    }
+    if let Some(v) = plain(h, header::HeaderName::from_static("git-protocol")) {
+        cmd.env("GIT_PROTOCOL", v);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "git is not here"),
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "git took no input");
+    };
+    tokio::spawn(async move {
+        let _ = stdin.write_all(&body).await;
+    });
+    let Some(stdout) = child.stdout.take() else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "git gave no output");
+    };
+    let mut out = BufReader::new(stdout);
+    let mut status = StatusCode::OK;
+    let mut resp_headers = Vec::new();
+    loop {
+        let mut line = String::new();
+        match out.read_line(&mut line).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let v = v.trim();
+            if k.eq_ignore_ascii_case("status") {
+                status = v
+                    .split(' ')
+                    .next()
+                    .and_then(|c| c.parse::<u16>().ok())
+                    .and_then(|c| StatusCode::from_u16(c).ok())
+                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            } else if matches!(k.to_ascii_lowercase().as_str(), "content-type" | "cache-control" | "expires" | "pragma") {
+                resp_headers.push((k.to_ascii_lowercase(), v.to_string()));
+            }
+        }
+    }
+    // the child is reaped when it ends
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    let mut resp = Response::new(Body::from_stream(tokio_util::io::ReaderStream::new(out)));
+    *resp.status_mut() = status;
+    for (k, v) in resp_headers {
+        if let (Ok(k), Ok(v)) = (header::HeaderName::try_from(k), HeaderValue::from_str(&v)) {
+            resp.headers_mut().insert(k, v);
+        }
+    }
+    resp
+}

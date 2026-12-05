@@ -1,0 +1,31 @@
+[package]
+name = "commonty-git-box"
+description = "A box's git service: public repositories served read-only (smart HTTP and the pages' API) and searched"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-git = { path = "../remote" }
+commonty-git-core = { path = "../core" }
+commonty-git-view = { path = "../view" }
+commonty-storage = { path = "../../storage/store" }
+commonty-storage-net = { path = "../../storage/net" }
+commonty-accounts = { path = "../../accounts/client" }
+commonty-accounts-core = { path = "../../accounts/core" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time", "signal"] }
+tokio-util = { version = "0.7", features = ["io"] }
+
+[dev-dependencies]
+tempfile = "3"
+ed25519-dalek = "2"
+ureq = { version = "3", default-features = false }
+
+[[bin]]
+name = "commonty-git-box"
+path = "src/bin/commonty-git-box.rs"

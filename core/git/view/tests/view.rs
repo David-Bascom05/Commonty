@@ -1,0 +1,147 @@
+// A small repository made with git, read back as the pages see it.
+use commonty_git_view::search::{Card, Index, RepoIndex};
+use commonty_git_view::{Error, Repo};
+use std::path::Path;
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Ann")
+        .env("GIT_AUTHOR_EMAIL", "ann@example.org")
+        .env("GIT_COMMITTER_NAME", "Ann")
+        .env("GIT_COMMITTER_EMAIL", "ann@example.org")
+        .env("GIT_AUTHOR_DATE", "1700000000 +0000")
+        .env("GIT_COMMITTER_DATE", "1700000000 +0000")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn write(dir: &Path, path: &str, text: &[u8]) {
+    let p = dir.join(path);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+fn made() -> (tempfile::TempDir, Vec<String>) {
+    let t = tempfile::TempDir::new().unwrap();
+    let d = t.path();
+    git(d, &["init", "-q", "-b", "main", "."]);
+    write(d, "README.md", b"# Demo\n\nA small repository.\n");
+    write(d, "src/lib.rs", b"pub fn parse_record(x: u32) -> u32 {\n    x + 1\n}\n");
+    write(d, "logo.bin", &[0, 1, 2, 3, 0, 255]);
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "First\n\nThe start."]);
+    let a = git(d, &["rev-parse", "HEAD"]);
+    let mut text = String::new();
+    for i in 0..20 {
+        text.push_str(&format!("line {i}\n"));
+    }
+    write(d, "src/lib.rs", b"pub fn parse_record(x: u32) -> u32 {\n    x + 2\n}\n");
+    write(d, "notes.txt", text.as_bytes());
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "Second"]);
+    let b = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["mv", "notes.txt", "docs/notes.txt"]);
+    git(d, &["commit", "-q", "-m", "Move the notes"]);
+    let c = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["tag", "v1", &a]);
+    git(d, &["branch", "feature/x", &b]);
+    (t, vec![a, b, c])
+}
+
+#[test]
+fn trees_files_history_and_diffs() {
+    let (t, ids) = made();
+    let r = Repo::open(t.path()).unwrap();
+    let tree = r.tree(None, "main", "").unwrap();
+    let names: Vec<_> = tree.entries.iter().map(|e| (e.name.as_str(), e.kind)).collect();
+    assert_eq!(names, vec![("docs", "dir"), ("src", "dir"), ("README.md", "file"), ("logo.bin", "file")]);
+    assert_eq!(tree.commit, ids[2]);
+    let src = r.tree(Some("v1"), "main", "src").unwrap();
+    assert_eq!(src.entries[0].path, "src/lib.rs");
+    assert_eq!(src.entries[0].size, Some(49));
+
+    let b = r.blob(Some("feature/x"), "main", "src/lib.rs").unwrap();
+    assert_eq!(b.language, Some("rust"));
+    assert!(b.text.unwrap().contains("x + 2"));
+    let logo = r.blob(None, "main", "logo.bin").unwrap();
+    assert!(logo.binary && logo.text.is_none());
+    assert_eq!(r.raw(None, "main", "logo.bin").unwrap(), vec![0, 1, 2, 3, 0, 255]);
+    assert!(r.readme(None, "main").unwrap().unwrap().text.unwrap().starts_with("# Demo"));
+
+    // nothing outside the repository, no rev syntax
+    assert!(matches!(r.blob(None, "main", "../x"), Err(Error::Bad(_))));
+    assert!(matches!(r.tree(Some("main~1"), "main", ""), Err(Error::Bad(_))));
+    assert!(matches!(r.tree(Some("nope"), "main", ""), Err(Error::NotFound(_))));
+    assert!(matches!(r.blob(None, "main", "src"), Err(Error::NotFound(_))));
+
+    let all = r.commits(None, "main", "", None, None).unwrap();
+    let got: Vec<_> = all.commits.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(got, vec![ids[2].clone(), ids[1].clone(), ids[0].clone()]);
+    assert_eq!(all.commits[2].summary, "First");
+    assert_eq!(all.commits[0].author.time, 1_700_000_000);
+    let page = r.commits(None, "main", "", Some(1), None).unwrap();
+    assert_eq!(page.next.as_deref(), Some(ids[2].as_str()));
+    let page2 = r.commits(None, "main", "", Some(1), page.next.as_deref()).unwrap();
+    assert_eq!(page2.commits[0].id, ids[1]);
+    let lib = r.commits(None, "main", "src/lib.rs", None, None).unwrap();
+    assert_eq!(lib.commits.len(), 2);
+
+    let d = r.commit_diff(&ids[1]).unwrap();
+    assert_eq!(d.commit.message, "Second\n");
+    let lib = d.files.iter().find(|f| f.path == "src/lib.rs").unwrap();
+    assert_eq!((lib.status, lib.additions, lib.deletions), ("modified", 1, 1));
+    assert_eq!(lib.hunks[0].header, "@@ -1,3 +1,3 @@");
+    let kinds: Vec<_> = lib.hunks[0].lines.iter().map(|l| l.kind).collect();
+    assert_eq!(kinds, vec!["context", "del", "add", "context"]);
+    let notes = d.files.iter().find(|f| f.path == "notes.txt").unwrap();
+    assert_eq!((notes.status, notes.additions), ("added", 20));
+    let moved = r.commit_diff(&ids[2]).unwrap();
+    assert_eq!(moved.files.len(), 1);
+    assert_eq!(moved.files[0].status, "renamed");
+    assert_eq!(moved.files[0].old_path.as_deref(), Some("notes.txt"));
+    let first = r.commit_diff(&ids[0]).unwrap();
+    assert!(first.files.iter().any(|f| f.path == "logo.bin" && f.binary));
+
+    let heads: Vec<_> = r.refs("refs/heads/").unwrap().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(heads, vec!["feature/x", "main"]);
+    assert_eq!(r.refs("refs/tags/").unwrap()[0].0, "v1");
+}
+
+#[test]
+fn code_search_finds_words_and_phrases() {
+    let (t, ids) = made();
+    let r = Repo::open(t.path()).unwrap();
+    let card = Card {
+        owner: "ann".into(),
+        name: "demo".into(),
+        default_branch: "main".into(),
+        ..Default::default()
+    };
+    let commit = gix::ObjectId::from_hex(ids[2].as_bytes()).unwrap();
+    let ix = RepoIndex::build(&r, card, commit).unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    Index::save(&ix, dir.path()).unwrap();
+    let all = Index::load(dir.path());
+    let path = t.path().to_path_buf();
+    let open = move |_: &str, _: &str| Repo::open(&path).ok();
+    let h = all.code("record", 1, &open);
+    assert_eq!(h.total, 1);
+    assert_eq!(h.hits[0].path, "src/lib.rs");
+    assert_eq!(h.hits[0].lines[0].number, 1);
+    assert_eq!(h.hits[0].lines[0].ranges, vec![[13, 19]]);
+    // a file's name counts more than its text
+    let h = all.code("notes", 1, &open);
+    assert_eq!(h.hits[0].path, "docs/notes.txt");
+    assert_eq!(all.code("\"line 19\"", 1, &open).total, 1);
+    assert_eq!(all.code("\"line 99\"", 1, &open).total, 0);
+    assert_eq!(all.code("parse lang:python", 1, &open).total, 0);
+    assert_eq!(all.code("parse path:src", 1, &open).total, 1);
+    assert_eq!(all.code("owner:bob parse", 1, &open).total, 0);
+}

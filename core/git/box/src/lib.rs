@@ -1,0 +1,54 @@
+//! A box's git service (docs/design/git.md): public repositories, which
+//! owners' devices put in their spaces in the clear, served read-only to
+//! anyone: git's smart HTTP for cloning, the pages' JSON API, and search.
+//! Only tips the owner's devices signed are served, and never an older one
+//! than the box has served.
+
+pub mod http;
+pub mod names;
+pub mod scan;
+
+use serde::Deserialize;
+use std::path::PathBuf;
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Config {
+    // the piece store the storage server keeps
+    pub data: PathBuf,
+    // this service's own folder: records kept, repositories, the index
+    pub state: PathBuf,
+    pub listen: String,
+    // how its clone addresses start
+    #[serde(default = "default_url")]
+    pub public_url: String,
+    // seconds between looks at the piece store
+    #[serde(default = "default_every")]
+    pub every: u64,
+    // whose usernames are whose: the users Worker's log, or a file
+    pub users_url: Option<String>,
+    pub users_owner: Option<String>,
+    #[serde(default)]
+    pub admin_keys: Vec<String>,
+    pub names_file: Option<PathBuf>,
+}
+
+fn default_url() -> String {
+    "https://git.commonty.org".into()
+}
+
+fn default_every() -> u64 {
+    30
+}
+
+impl Config {
+    pub fn names(&self) -> Result<Box<dyn names::Names>, String> {
+        match (&self.users_url, &self.users_owner, &self.names_file) {
+            (Some(url), Some(owner), _) => {
+                let owner = commonty_git::record::unhex32(owner).ok_or("users_owner is a key")?;
+                Ok(Box::new(names::Log::new(url, owner, self.admin_keys.clone())))
+            }
+            (_, _, Some(f)) => Ok(Box::new(names::File::new(f.clone()))),
+            _ => Err("no names: set users_url and users_owner, or names_file".into()),
+        }
+    }
+}

@@ -1,0 +1,805 @@
+//! Reading a repository for Commonty's pages (docs/design/git.md, API):
+//! trees, files, history and diffs, in the shapes the pages take, read with
+//! gitoxide. The box serves public repositories with it; the app reads the
+//! owner's own copies with it. `search` indexes and searches them.
+
+pub mod search;
+
+use gix::objs::tree::EntryMode;
+use gix::ObjectId;
+use serde::Serialize;
+use std::collections::{BTreeMap, BinaryHeap, HashSet};
+use std::path::Path;
+
+pub const MOST_TEXT: usize = 1 << 20;
+pub const MOST_FILES: usize = 300;
+pub const MOST_LINES: usize = 3000;
+pub const MOST_LIMIT: usize = 100;
+pub const DEFAULT_LIMIT: usize = 30;
+// commits looked at for one page of history, at most
+const MOST_WALK: usize = 200_000;
+const CONTEXT: u32 = 3;
+
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    NotFound(String),
+    Bad(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NotFound(s) | Error::Bad(s) | Error::Failed(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+fn failed<E: std::fmt::Display>(e: E) -> Error {
+    Error::Failed(e.to_string())
+}
+
+type R<T> = Result<T, Error>;
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub name: String,
+    pub email: String,
+    pub time: i64,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitSummary {
+    pub id: String,
+    pub summary: String,
+    pub author: Person,
+    pub committer: Person,
+    pub parents: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    #[serde(flatten)]
+    pub summary: CommitSummary,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitList {
+    pub commits: Vec<CommitSummary>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefInfo {
+    pub name: String,
+    pub commit: CommitSummary,
+    pub conflict_of: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: &'static str,
+    pub mode: String,
+    pub id: String,
+    pub size: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Tree {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub commit: String,
+    pub path: String,
+    pub entries: Vec<TreeEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Blob {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub commit: String,
+    pub path: String,
+    pub id: String,
+    pub size: u64,
+    pub binary: bool,
+    pub truncated: bool,
+    pub text: Option<String>,
+    pub language: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Line {
+    pub kind: &'static str,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hunk {
+    pub header: String,
+    pub lines: Vec<Line>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: &'static str,
+    pub additions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+    pub truncated: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDiff {
+    pub commit: Commit,
+    pub files: Vec<FileDiff>,
+    pub truncated: bool,
+}
+
+// a file as text, if it is text: no NUL in its first 8000 bytes, and UTF-8
+pub fn as_text(bytes: &[u8]) -> Option<&str> {
+    let head = &bytes[..bytes.len().min(8000)];
+    if head.contains(&0) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()
+}
+
+// the language a file is shown in, by its name
+pub fn language(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    if name == "makefile" {
+        return Some("make");
+    }
+    if name == "dockerfile" {
+        return Some("dockerfile");
+    }
+    let ext = name.rsplit_once('.')?.1;
+    Some(match ext {
+        "rs" => "rust",
+        "py" => "python",
+        "js" | "mjs" | "cjs" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "jsx" => "javascript",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" => "cpp",
+        "go" => "go",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "swift" => "swift",
+        "rb" => "ruby",
+        "php" => "php",
+        "cs" => "csharp",
+        "sh" | "bash" | "zsh" => "shell",
+        "nix" => "nix",
+        "lean" => "lean",
+        "md" | "markdown" => "markdown",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "json" => "json",
+        "html" | "htm" => "html",
+        "css" => "css",
+        "scss" => "scss",
+        "sql" => "sql",
+        "hs" => "haskell",
+        "ml" | "mli" => "ocaml",
+        "lua" => "lua",
+        "zig" => "zig",
+        "ex" | "exs" => "elixir",
+        "erl" => "erlang",
+        "scala" => "scala",
+        "dart" => "dart",
+        "vue" => "vue",
+        "svelte" => "svelte",
+        "xml" => "xml",
+        "tex" => "tex",
+        "r" => "r",
+        "jl" => "julia",
+        "pl" | "pm" => "perl",
+        "kicad_sch" | "kicad_pcb" => "kicad",
+        "txt" => "text",
+        _ => return None,
+    })
+}
+
+// a path inside a repository: plain parts, never "." or ".."
+pub fn clean_path(path: &str) -> R<Vec<String>> {
+    let parts: Vec<String> = path
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    if parts.iter().any(|p| p == "." || p == ".." || p.contains('\0')) || path.len() > 4096 {
+        return Err(Error::Bad("not a path in a repository".into()));
+    }
+    Ok(parts)
+}
+
+fn kind_of(mode: EntryMode) -> &'static str {
+    if mode.is_tree() {
+        "dir"
+    } else if mode.is_link() {
+        "link"
+    } else if mode.is_commit() {
+        "submodule"
+    } else {
+        "file"
+    }
+}
+
+fn hex_ok(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+// a branch or tag name a page may name: what git allows, without rev syntax
+fn ref_name_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 240
+        && !s.contains("..")
+        && !s.starts_with('-')
+        && s.bytes().all(|b| {
+            b > 32 && b < 127 && !matches!(b, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\' | b'@')
+        })
+}
+
+pub struct Repo {
+    r: gix::Repository,
+}
+
+// one entry of a tree, owned
+#[derive(Clone)]
+struct Ent {
+    mode: EntryMode,
+    name: String,
+    id: ObjectId,
+}
+
+impl Repo {
+    pub fn open(path: &Path) -> R<Repo> {
+        Ok(Repo {
+            r: gix::open(path).map_err(failed)?,
+        })
+    }
+
+    // A ref as a page names it (a branch, a tag or a commit id), or the
+    // default branch: the name to show and the commit
+    pub fn resolve(&self, reference: Option<&str>, default_branch: &str) -> R<(String, ObjectId)> {
+        let name = reference.filter(|r| !r.is_empty()).unwrap_or(default_branch);
+        if hex_ok(name) {
+            let id = ObjectId::from_hex(name.as_bytes()).map_err(|e| Error::Bad(e.to_string()))?;
+            return Ok((name.to_string(), self.peel(id)?));
+        }
+        if !ref_name_ok(name) {
+            return Err(Error::Bad("not a branch, tag or commit".into()));
+        }
+        for full in [format!("refs/heads/{name}"), format!("refs/tags/{name}")] {
+            if let Ok(id) = self.r.rev_parse_single(full.as_str()) {
+                return Ok((name.to_string(), self.peel(id.detach())?));
+            }
+        }
+        Err(Error::NotFound(format!("no branch or tag {name}")))
+    }
+
+    fn peel(&self, id: ObjectId) -> R<ObjectId> {
+        let o = self
+            .r
+            .find_object(id)
+            .map_err(|_| Error::NotFound("no such commit".into()))?;
+        let c = o
+            .peel_to_commit()
+            .map_err(|_| Error::NotFound("not a commit".into()))?;
+        Ok(c.id)
+    }
+
+    // the refs under a prefix ("refs/heads/", "refs/tags/"), name and commit
+    pub fn refs(&self, prefix: &str) -> R<Vec<(String, ObjectId)>> {
+        let mut out = Vec::new();
+        let platform = self.r.references().map_err(failed)?;
+        for r in platform.all().map_err(failed)? {
+            let Ok(mut r) = r else { continue };
+            let name = r.name().as_bstr().to_string();
+            if !name.starts_with(prefix) {
+                continue;
+            }
+            if let Ok(id) = r.peel_to_id() {
+                if let Ok(c) = self.peel(id.detach()) {
+                    out.push((name[prefix.len()..].to_string(), c));
+                }
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    pub fn summary(&self, id: ObjectId) -> R<CommitSummary> {
+        Ok(self.commit(id)?.summary)
+    }
+
+    pub fn commit(&self, id: ObjectId) -> R<Commit> {
+        let c = self
+            .r
+            .find_commit(id)
+            .map_err(|_| Error::NotFound("no such commit".into()))?;
+        let d = c.decode().map_err(failed)?;
+        let person = |s: Result<gix::actor::SignatureRef<'_>, _>| -> Person {
+            match s {
+                Ok(s) => Person {
+                    name: s.name.to_string().trim().to_string(),
+                    email: s.email.to_string().trim().to_string(),
+                    time: s.seconds(),
+                },
+                Err(_) => Person {
+                    name: String::new(),
+                    email: String::new(),
+                    time: 0,
+                },
+            }
+        };
+        let message = d.message.to_string();
+        let summary = message.lines().next().unwrap_or("").trim().to_string();
+        Ok(Commit {
+            summary: CommitSummary {
+                id: id.to_string(),
+                summary,
+                author: person(d.author()),
+                committer: person(d.committer()),
+                parents: d.parents().map(|p| p.to_string()).collect(),
+            },
+            message,
+        })
+    }
+
+    fn tree_of(&self, commit: ObjectId) -> R<ObjectId> {
+        let c = self.r.find_commit(commit).map_err(failed)?;
+        let d = c.decode().map_err(failed)?;
+        Ok(d.tree())
+    }
+
+    fn parents(&self, commit: ObjectId) -> R<(i64, Vec<ObjectId>)> {
+        let c = self.r.find_commit(commit).map_err(failed)?;
+        let d = c.decode().map_err(failed)?;
+        let t = d.committer().map(|s| s.seconds()).unwrap_or(0);
+        Ok((t, d.parents().collect()))
+    }
+
+    fn entries(&self, tree: ObjectId) -> R<Vec<Ent>> {
+        let t = self.r.find_tree(tree).map_err(failed)?;
+        let d = t.decode().map_err(failed)?;
+        Ok(d
+            .entries
+            .iter()
+            .map(|e| Ent {
+                mode: e.mode,
+                name: e.filename.to_string(),
+                id: e.oid.to_owned(),
+            })
+            .collect())
+    }
+
+    // the entry at a path under a tree; the root as a tree for no path
+    fn at(&self, root: ObjectId, parts: &[String]) -> R<Option<Ent>> {
+        let mut cur = Ent {
+            mode: EntryMode::from(gix::objs::tree::EntryKind::Tree),
+            name: String::new(),
+            id: root,
+        };
+        for p in parts {
+            if !cur.mode.is_tree() {
+                return Ok(None);
+            }
+            match self.entries(cur.id)?.into_iter().find(|e| &e.name == p) {
+                Some(e) => cur = e,
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(cur))
+    }
+
+    fn size(&self, id: ObjectId) -> Option<u64> {
+        self.r.find_header(id).ok().map(|h| h.size())
+    }
+
+    fn bytes(&self, id: ObjectId) -> R<Vec<u8>> {
+        Ok(self.r.find_object(id).map_err(failed)?.detach().data)
+    }
+
+    pub fn tree(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Tree> {
+        let (name, commit) = self.resolve(reference, default_branch)?;
+        let parts = clean_path(path)?;
+        let root = self.tree_of(commit)?;
+        let e = self
+            .at(root, &parts)?
+            .ok_or_else(|| Error::NotFound(format!("no {path} here")))?;
+        if !e.mode.is_tree() {
+            return Err(Error::Bad(format!("{path} is a file")));
+        }
+        let base = parts.join("/");
+        let mut entries: Vec<TreeEntry> = self
+            .entries(e.id)?
+            .into_iter()
+            .map(|x| {
+                let kind = kind_of(x.mode);
+                TreeEntry {
+                    path: if base.is_empty() { x.name.clone() } else { format!("{base}/{}", x.name) },
+                    size: if kind == "file" { self.size(x.id) } else { None },
+                    mode: format!("{:06o}", x.mode.value()),
+                    id: x.id.to_string(),
+                    name: x.name,
+                    kind,
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| (a.kind != "dir", &a.name).cmp(&(b.kind != "dir", &b.name)));
+        Ok(Tree {
+            reference: name,
+            commit: commit.to_string(),
+            path: base,
+            entries,
+        })
+    }
+
+    // a file's bytes, whole (for raw)
+    pub fn raw(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Vec<u8>> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        let e = self
+            .at(self.tree_of(commit)?, &clean_path(path)?)?
+            .filter(|e| !e.mode.is_tree() && !e.mode.is_commit())
+            .ok_or_else(|| Error::NotFound(format!("no file {path} here")))?;
+        self.bytes(e.id)
+    }
+
+    pub fn blob(&self, reference: Option<&str>, default_branch: &str, path: &str) -> R<Blob> {
+        let (name, commit) = self.resolve(reference, default_branch)?;
+        let parts = clean_path(path)?;
+        let e = self
+            .at(self.tree_of(commit)?, &parts)?
+            .filter(|e| !e.mode.is_tree() && !e.mode.is_commit())
+            .ok_or_else(|| Error::NotFound(format!("no file {path} here")))?;
+        let bytes = self.bytes(e.id)?;
+        let path = parts.join("/");
+        let text = as_text(&bytes);
+        let truncated = text.is_some() && bytes.len() > MOST_TEXT;
+        Ok(Blob {
+            reference: name,
+            commit: commit.to_string(),
+            id: e.id.to_string(),
+            size: bytes.len() as u64,
+            binary: text.is_none(),
+            truncated,
+            text: text.map(|t| {
+                let mut end = t.len().min(MOST_TEXT);
+                while !t.is_char_boundary(end) {
+                    end -= 1;
+                }
+                t[..end].to_string()
+            }),
+            language: language(&path),
+            path,
+        })
+    }
+
+    pub fn readme(&self, reference: Option<&str>, default_branch: &str) -> R<Option<Blob>> {
+        let (_, commit) = self.resolve(reference, default_branch)?;
+        let root = self.entries(self.tree_of(commit)?)?;
+        let order = ["readme.md", "readme.markdown", "readme", "readme.txt", "readme.rst", "readme.org"];
+        for want in order {
+            if let Some(e) = root.iter().find(|e| e.name.to_ascii_lowercase() == want && e.mode.is_blob()) {
+                return self.blob(reference, default_branch, &e.name).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    // History from a ref, newest first by committer time, as git log shows
+    // it; with a path, the commits that changed it from their first parent
+    pub fn commits(
+        &self,
+        reference: Option<&str>,
+        default_branch: &str,
+        path: &str,
+        limit: Option<usize>,
+        after: Option<&str>,
+    ) -> R<CommitList> {
+        let (_, start) = self.resolve(reference, default_branch)?;
+        let parts = clean_path(path)?;
+        let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MOST_LIMIT);
+        let after = match after.filter(|a| !a.is_empty()) {
+            Some(a) if hex_ok(a) => Some(ObjectId::from_hex(a.as_bytes()).map_err(|e| Error::Bad(e.to_string()))?),
+            Some(_) => return Err(Error::Bad("after is a commit id".into())),
+            None => None,
+        };
+        let mut heap = BinaryHeap::new();
+        let mut seen = HashSet::new();
+        let (t, _) = self.parents(start)?;
+        heap.push((t, start));
+        seen.insert(start);
+        let mut passed = after.is_none();
+        let mut out = Vec::new();
+        let mut walked = 0;
+        while let Some((_, id)) = heap.pop() {
+            walked += 1;
+            if walked > MOST_WALK {
+                break;
+            }
+            let (_, parents) = self.parents(id)?;
+            for p in &parents {
+                if seen.insert(*p) {
+                    if let Ok((t, _)) = self.parents(*p) {
+                        heap.push((t, *p));
+                    }
+                }
+            }
+            if !passed {
+                passed = Some(id) == after;
+                continue;
+            }
+            if !parts.is_empty() {
+                let here = self.at(self.tree_of(id)?, &parts)?.map(|e| e.id);
+                let before = match parents.first() {
+                    Some(p) => self.at(self.tree_of(*p)?, &parts)?.map(|e| e.id),
+                    None => None,
+                };
+                if here == before {
+                    continue;
+                }
+            }
+            if out.len() == limit {
+                let next = out.last().map(|c: &CommitSummary| c.id.clone());
+                return Ok(CommitList { commits: out, next });
+            }
+            out.push(self.summary(id)?);
+        }
+        Ok(CommitList {
+            commits: out,
+            next: None,
+        })
+    }
+
+    pub fn commit_diff(&self, id: &str) -> R<CommitDiff> {
+        if !hex_ok(id) {
+            return Err(Error::Bad("a commit id".into()));
+        }
+        let id = ObjectId::from_hex(id.as_bytes()).map_err(|e| Error::Bad(e.to_string()))?;
+        let commit = self.commit(id)?;
+        let (_, parents) = self.parents(id)?;
+        let new = self.tree_of(id)?;
+        let old = match parents.first() {
+            Some(p) => Some(self.tree_of(*p)?),
+            None => None,
+        };
+        let mut changes = Vec::new();
+        self.diff_trees(old, Some(new), "", &mut changes)?;
+        // a file deleted and one added with the same bytes: a rename
+        let mut renamed = Vec::new();
+        let mut i = 0;
+        while i < changes.len() {
+            if changes[i].old.is_none() {
+                let nid = changes[i].new.as_ref().map(|e| e.id);
+                if let Some(j) = changes
+                    .iter()
+                    .position(|c| c.new.is_none() && c.old.as_ref().map(|e| e.id) == nid)
+                {
+                    let gone = changes.remove(j);
+                    if j < i {
+                        i -= 1;
+                    }
+                    let mut add = changes.remove(i);
+                    add.old_path = Some(gone.path.clone());
+                    add.old = gone.old;
+                    renamed.push(add);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        changes.extend(renamed);
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        let truncated = changes.len() > MOST_FILES;
+        changes.truncate(MOST_FILES);
+        let mut files = Vec::new();
+        for c in changes {
+            files.push(self.file_diff(c)?);
+        }
+        Ok(CommitDiff {
+            commit,
+            files,
+            truncated,
+        })
+    }
+
+    fn diff_trees(&self, a: Option<ObjectId>, b: Option<ObjectId>, prefix: &str, out: &mut Vec<Change>) -> R<()> {
+        let list = |t: Option<ObjectId>| -> R<BTreeMap<String, Ent>> {
+            Ok(match t {
+                Some(t) => self.entries(t)?.into_iter().map(|e| (e.name.clone(), e)).collect(),
+                None => BTreeMap::new(),
+            })
+        };
+        let (old, new) = (list(a)?, list(b)?);
+        let names: std::collections::BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+        for n in names {
+            let path = if prefix.is_empty() { n.clone() } else { format!("{prefix}/{n}") };
+            let (o, w) = (old.get(n), new.get(n));
+            if let (Some(o), Some(w)) = (o, w) {
+                if o.id == w.id && o.mode == w.mode {
+                    continue;
+                }
+            }
+            let ot = o.filter(|e| e.mode.is_tree()).map(|e| e.id);
+            let wt = w.filter(|e| e.mode.is_tree()).map(|e| e.id);
+            if ot.is_some() || wt.is_some() {
+                self.diff_trees(ot, wt, &path, out)?;
+            }
+            let of = o.filter(|e| !e.mode.is_tree()).cloned();
+            let wf = w.filter(|e| !e.mode.is_tree()).cloned();
+            if of.is_some() || wf.is_some() {
+                out.push(Change {
+                    path,
+                    old_path: None,
+                    old: of,
+                    new: wf,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn content(&self, e: &Option<Ent>) -> R<Option<Vec<u8>>> {
+        match e {
+            Some(e) if !e.mode.is_commit() => Ok(Some(self.bytes(e.id)?)),
+            _ => Ok(None),
+        }
+    }
+
+    fn file_diff(&self, c: Change) -> R<FileDiff> {
+        let status = match (&c.old, &c.new, &c.old_path) {
+            (_, _, Some(_)) => "renamed",
+            (None, Some(_), _) => "added",
+            (Some(_), None, _) => "deleted",
+            _ => "modified",
+        };
+        let (ob, nb) = (self.content(&c.old)?, self.content(&c.new)?);
+        let empty: Vec<u8> = Vec::new();
+        let (ot, nt) = (
+            as_text(ob.as_ref().unwrap_or(&empty)),
+            as_text(nb.as_ref().unwrap_or(&empty)),
+        );
+        let mut d = FileDiff {
+            path: c.path,
+            old_path: c.old_path,
+            status,
+            additions: 0,
+            deletions: 0,
+            binary: false,
+            truncated: false,
+            hunks: vec![],
+        };
+        let big = ob.as_ref().map_or(0, |b| b.len()) > MOST_TEXT || nb.as_ref().map_or(0, |b| b.len()) > MOST_TEXT;
+        match (ot, nt) {
+            (Some(o), Some(n)) if !big => {
+                let (hunks, adds, dels, cut) = unified(o, n);
+                d.hunks = hunks;
+                d.additions = adds;
+                d.deletions = dels;
+                d.truncated = cut;
+            }
+            (Some(_), Some(_)) => d.truncated = true,
+            _ => d.binary = true,
+        }
+        Ok(d)
+    }
+
+    // every file at a commit: path, id, size; for the search index
+    pub fn files(&self, commit: ObjectId, most: usize) -> R<Vec<(String, ObjectId, u64)>> {
+        let mut out = Vec::new();
+        let mut stack = vec![(String::new(), self.tree_of(commit)?)];
+        while let Some((base, t)) = stack.pop() {
+            for e in self.entries(t)? {
+                let path = if base.is_empty() { e.name.clone() } else { format!("{base}/{}", e.name) };
+                if e.mode.is_tree() {
+                    stack.push((path, e.id));
+                } else if e.mode.is_blob() {
+                    if out.len() >= most {
+                        return Ok(out);
+                    }
+                    out.push((path, e.id, self.size(e.id).unwrap_or(0)));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn object(&self, id: ObjectId) -> R<Vec<u8>> {
+        self.bytes(id)
+    }
+
+    pub fn path_id(&self, commit: ObjectId, path: &str) -> R<Option<ObjectId>> {
+        Ok(self.at(self.tree_of(commit)?, &clean_path(path)?)?.map(|e| e.id))
+    }
+}
+
+struct Change {
+    path: String,
+    old_path: Option<String>,
+    old: Option<Ent>,
+    new: Option<Ent>,
+}
+
+// a line diff, git's histogram with its slider heuristics, as unified hunks
+// with three lines around each change; (hunks, added, deleted, cut short)
+pub fn unified(old: &str, new: &str) -> (Vec<Hunk>, u32, u32, bool) {
+    use gix::diff::blob::{diff_with_slider_heuristics, Algorithm, InternedInput};
+    let input = InternedInput::new(old, new);
+    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    let ol: Vec<&str> = old.split_inclusive('\n').collect();
+    let nl: Vec<&str> = new.split_inclusive('\n').collect();
+    let hunks: Vec<_> = diff.hunks().collect();
+    let (mut adds, mut dels) = (0u32, 0u32);
+    let mut out: Vec<Hunk> = Vec::new();
+    let mut shown = 0usize;
+    let mut cut = false;
+    let mut g = 0;
+    let strip = |s: &str| s.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(s).to_string();
+    while g < hunks.len() {
+        let mut end = g;
+        while end + 1 < hunks.len() && hunks[end + 1].before.start - hunks[end].before.end <= 2 * CONTEXT {
+            end += 1;
+        }
+        let first = &hunks[g];
+        let last = &hunks[end];
+        let lead = first.before.start.min(CONTEXT).min(first.after.start);
+        let (mut o, mut n) = (first.before.start - lead, first.after.start - lead);
+        let (os, ns) = (o, n);
+        let trail = (ol.len() as u32 - last.before.end).min(CONTEXT).min(nl.len() as u32 - last.after.end);
+        let mut lines = Vec::new();
+        for h in &hunks[g..=end] {
+            while o < h.before.start {
+                lines.push(Line { kind: "context", old: Some(o + 1), new: Some(n + 1), text: strip(ol[o as usize]) });
+                o += 1;
+                n += 1;
+            }
+            for k in h.before.clone() {
+                lines.push(Line { kind: "del", old: Some(k + 1), new: None, text: strip(ol[k as usize]) });
+                dels += 1;
+            }
+            for k in h.after.clone() {
+                lines.push(Line { kind: "add", old: None, new: Some(k + 1), text: strip(nl[k as usize]) });
+                adds += 1;
+            }
+            o = h.before.end;
+            n = h.after.end;
+        }
+        for _ in 0..trail {
+            lines.push(Line { kind: "context", old: Some(o + 1), new: Some(n + 1), text: strip(ol[o as usize]) });
+            o += 1;
+            n += 1;
+        }
+        let header = format!("@@ -{},{} +{},{} @@", os + 1, o - os, ns + 1, n - ns);
+        if shown + lines.len() > MOST_LINES {
+            cut = true;
+        } else {
+            shown += lines.len();
+            out.push(Hunk { header, lines });
+        }
+        g = end + 1;
+    }
+    (out, adds, dels, cut)
+}
