@@ -591,6 +591,8 @@ mod tests {
         let can = Command::new("sudo").args(["-n", "-u", "nobody", "true"]).output().is_ok_and(|o| o.status.success());
         let python = Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success());
         if !can || !python {
+            // GitHub's runners have both: there it must run, never skip
+            assert!(std::env::var_os("CI").is_none(), "another user: no `sudo -n -u nobody` or python3 on CI");
             eprintln!("another user: skipped, no `sudo -n -u nobody` or python3 here");
             return;
         }
