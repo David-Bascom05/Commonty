@@ -367,6 +367,9 @@ in
   # a message into the hold, sealed, taken by a box, opened by the member
   mail-vm = vm "mail" "mail-vm" { };
 
+  # a box serving a public repository, cloned over HTTP from another machine
+  git-vm = vm "git" "git-vm" { };
+
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
   install = vm "install" "install" { helpers = [ ./lib/installed.py ]; };

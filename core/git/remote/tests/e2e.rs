@@ -3,7 +3,10 @@
 // fast-forward refused, a force-push, two devices pushing while apart, the
 // box holding ciphertext only, going public and back, a rollback refused, a
 // file over the limit refused.
-use commonty_storage::client::Client;
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
+use commonty_storage::client::{finish_join, request_join, Client};
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
@@ -103,25 +106,51 @@ fn boxes_hold(w: &World, needle: &[u8]) -> bool {
     })
 }
 
-fn device(w: &World, name: &str, recovery: Option<&str>) -> String {
-    let dir = w.p(name);
-    let (mut c, rk) = match recovery {
-        None => Client::init(&dir, name).unwrap(),
-        Some(rk) => (Client::recover(&dir, name, rk).unwrap(), rk.to_string()),
-    };
+fn place_of(path: &Path) -> u64 {
+    let p = std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
+    u64::from_le_bytes(blake3::hash(p.as_bytes()).as_bytes()[..8].try_into().unwrap())
+}
+
+// the first device, which makes the account
+fn first_device(w: &World, name: &str) {
+    let (mut c, _) = Client::init(&w.p(name), name).unwrap();
     for (i, b) in ["box1", "box2"].iter().enumerate() {
         c.add_box(&w.p(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
     }
     c.sync().unwrap();
-    rk
+}
+
+// a second device, approved by the first with a one-time code
+fn joined_device(w: &World, name: &str, by: &str) {
+    let b1 = w.p("box1");
+    let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(&b1).unwrap());
+    let rec = BoxRec {
+        place: place_of(&b1),
+        path: std::fs::canonicalize(&b1).unwrap().to_string_lossy().into_owned(),
+        region: "r0".into(),
+        home: "h0".into(),
+        name: "box1".into(),
+    };
+    let code = request_join(&w.p(name), name, store.clone(), &rec).unwrap();
+    {
+        let mut a = Client::open(&w.p(by)).unwrap();
+        a.approve(&code).unwrap();
+    }
+    let (mut c, _) = finish_join(&w.p(name), store).unwrap();
+    for (i, b) in ["box1", "box2"].iter().enumerate() {
+        c.add_box(&w.p(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
+    }
+    c.sync().unwrap();
+    // the first device learns of it
+    Client::open(&w.p(by)).unwrap().sync().unwrap();
 }
 
 #[test]
 fn stock_git_end_to_end() {
     let w = World::new();
     std::fs::create_dir_all(w.p("home")).unwrap();
-    let rk = device(&w, "laptop", None);
-    device(&w, "desktop", Some(&rk));
+    first_device(&w, "laptop");
+    joined_device(&w, "desktop", "laptop");
     for d in ["laptop", "desktop"] {
         w.ok(d, w.tmp.path(), "commonty-git", &["name", "ann"]);
     }

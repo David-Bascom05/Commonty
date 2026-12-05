@@ -122,28 +122,48 @@ impl Scanner {
                 }
             }
         }
-        // what is no longer there stops being served
-        let gone: Vec<(String, String)> = {
-            let s = self.shared.served.read().unwrap_or_else(|e| e.into_inner());
-            s.repos.keys().filter(|k| !seen.contains(*k)).cloned().collect()
+        // what is no longer there stops being served and is no longer found
+        let gone: BTreeSet<(String, String)> = {
+            let sv = self.shared.served.read().unwrap_or_else(|e| e.into_inner());
+            let ix = self.shared.index.read().unwrap_or_else(|e| e.into_inner());
+            sv.repos
+                .keys()
+                .chain(ix.repos.keys())
+                .filter(|k| !seen.contains(*k))
+                .cloned()
+                .collect()
         };
         for (u, r) in gone {
-            self.unserve(&u, &r, None);
+            self.unserve(None, &u, &r, None);
         }
     }
 
-    fn unserve(&self, username: &str, repo: &str, dir: Option<&Path>) {
-        let removed = {
+    // Stops serving username/repo. With `owner`, only if that owner's is
+    // what is served under the name: a record naming someone else's
+    // username takes down nothing of theirs. `dir`, the writer's own copy,
+    // goes either way.
+    fn unserve(&self, owner: Option<&Key>, username: &str, repo: &str, dir: Option<&Path>) {
+        let key = (username.to_string(), repo.to_string());
+        let (theirs, removed) = {
             let mut s = self.shared.served.write().unwrap_or_else(|e| e.into_inner());
-            s.repos.remove(&(username.to_string(), repo.to_string()))
+            let theirs = match (owner, s.repos.get(&key)) {
+                (Some(o), Some(e)) => e.owner == *o,
+                (Some(_), None) => false,
+                (None, _) => true,
+            };
+            let removed = if theirs { s.repos.remove(&key).map(|e| e.dir) } else { None };
+            (theirs, removed)
         };
-        {
-            let mut ix = self.shared.index.write().unwrap_or_else(|e| e.into_inner());
-            ix.remove(username, repo);
+        if theirs {
+            self.shared
+                .index
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(username, repo);
+            Index::forget(username, repo, &self.shared.state.join("index"));
         }
-        Index::forget(username, repo, &self.shared.state.join("index"));
-        // the box's own plain copy goes with it
-        if let Some(d) = dir.map(Path::to_path_buf).or(removed.map(|e| e.dir)) {
+        // the box's own plain copies go with it
+        for d in [dir.map(Path::to_path_buf), removed].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(d);
         }
     }
@@ -179,7 +199,7 @@ impl Scanner {
         let Some((_, meta)) = &l.meta else { return Ok(None) };
         if !meta.public {
             // gone private: nothing of it stays here in the clear
-            self.unserve(&meta.username, repo, Some(&dir));
+            self.unserve(Some(owner), &meta.username, repo, Some(&dir));
             let mut k = Public::new(vec![kept.clone()], repo);
             for n in k.names("tips") {
                 let _ = kept.delete(&format!("{base}tips/{n}"));
@@ -187,7 +207,7 @@ impl Scanner {
             return Ok(None);
         }
         if self.names.root_of(&meta.username) != Some(*owner) {
-            self.unserve(&meta.username, repo, Some(&dir));
+            self.unserve(Some(owner), &meta.username, repo, Some(&dir));
             return Err(format!("{} is not the name of this owner in the names log", meta.username));
         }
         let git = Git::at(&dir);
@@ -209,10 +229,12 @@ impl Scanner {
             .lines()
             .map(str::to_string)
             .collect();
+        let mut took = false;
         for p in live.packs() {
             if done.contains(&p) {
                 continue;
             }
+            took = true;
             let bytes = live.get_pack(&p)?;
             git.index_pack(&bytes)?;
             done.insert(p);
@@ -221,7 +243,17 @@ impl Scanner {
         }
         // the refs: each signed tip whose commit is here
         let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, oid)| git.has(oid)).collect();
-        set_refs(&git, &want)?;
+        // a branch forced back or deleted, or packs holding what no tip
+        // reaches: what nothing served reaches is dropped, so it is never
+        // served by id
+        if set_refs(&git, &want)? || took {
+            for args in [&["repack", "-a", "-d", "-q"][..], &["prune", "--expire=now"][..]] {
+                let o = git.cmd().args(args).output().map_err(|e| e.to_string())?;
+                if !o.status.success() {
+                    return Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim()));
+                }
+            }
+        }
         let default = l.default_branch().filter(|d| want.contains_key(d));
         if let Some(d) = &default {
             let _ = git.cmd().args(["symbolic-ref", "HEAD", d]).output();
@@ -297,8 +329,9 @@ impl Scanner {
     }
 }
 
-// the bare repository's refs made exactly `want`, by git
-fn set_refs(git: &Git, want: &BTreeMap<String, String>) -> Result<(), String> {
+// The bare repository's refs made exactly `want`, by git. Whether a ref
+// went or moved somewhere that does not contain where it was.
+fn set_refs(git: &Git, want: &BTreeMap<String, String>) -> Result<bool, String> {
     let o = git
         .cmd()
         .args(["for-each-ref", "--format=%(objectname) %(refname)"])
@@ -309,18 +342,23 @@ fn set_refs(git: &Git, want: &BTreeMap<String, String>) -> Result<(), String> {
         .filter_map(|l| l.split_once(' ').map(|(o, r)| (r.to_string(), o.to_string())))
         .collect();
     let mut cmds = String::new();
+    let mut dropped = false;
     for (r, oid) in want {
-        if have.get(r) != Some(oid) {
-            cmds.push_str(&format!("update {r} {oid}\n"));
+        match have.get(r) {
+            Some(old) if old == oid => continue,
+            Some(old) => dropped |= !git.is_ancestor(old, oid).unwrap_or(false),
+            None => {}
         }
+        cmds.push_str(&format!("update {r} {oid}\n"));
     }
     for r in have.keys() {
         if !want.contains_key(r) {
             cmds.push_str(&format!("delete {r}\n"));
+            dropped = true;
         }
     }
     if cmds.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     use std::io::Write;
     let mut child = git
@@ -340,5 +378,5 @@ fn set_refs(git: &Git, want: &BTreeMap<String, String>) -> Result<(), String> {
     if !o.status.success() {
         return Err(format!("git update-ref: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
-    Ok(())
+    Ok(dropped)
 }

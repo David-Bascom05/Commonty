@@ -109,6 +109,14 @@ fn trees_files_history_and_diffs() {
     let first = r.commit_diff(&ids[0]).unwrap();
     assert!(first.files.iter().any(|f| f.path == "logo.bin" && f.binary));
 
+    // a commit no branch or tag reaches is not shown by its id
+    git(t.path(), &["commit", "-q", "--allow-empty", "-m", "Dropped"]);
+    let dropped = git(t.path(), &["rev-parse", "HEAD"]);
+    git(t.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(matches!(r.commit_diff(&dropped), Err(Error::NotFound(_))));
+    assert!(matches!(r.tree(Some(&dropped), "main", ""), Err(Error::NotFound(_))));
+    assert!(r.commit_diff(&ids[0]).is_ok());
+
     let heads: Vec<_> = r.refs("refs/heads/").unwrap().into_iter().map(|(n, _)| n).collect();
     assert_eq!(heads, vec!["feature/x", "main"]);
     assert_eq!(r.refs("refs/tags/").unwrap()[0].0, "v1");

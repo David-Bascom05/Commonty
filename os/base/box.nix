@@ -32,6 +32,9 @@
       # and takes members' mail into it once the fleet has the mail service and
       # its secrets say whose (docs/design/email.md)
       mails = stores && fleet ? mailUrl && lib.elem "mail-accounts" secretNames;
+      # and serves public git repositories once the fleet names the site
+      # (docs/design/git.md)
+      gits = stores && fleet ? gitUrl && fleet ? usersUrl;
     in
     lib.nixosSystem {
       specialArgs = { inherit inputs; };
@@ -50,6 +53,7 @@
         ./alerts
         ../services/storage
         ../services/mail
+        ../services/git
         (
           { config, ... }:
           {
@@ -71,6 +75,7 @@
               }
               // (facts.storage or { })
             );
+            commonty.git.enable = gits;
             commonty.mail = lib.mkIf mails {
               enable = true;
               accountsFile = config.sops.secrets.mail-accounts.path;

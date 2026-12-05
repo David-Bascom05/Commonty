@@ -1,5 +1,6 @@
 // The owner's command for what git has no words for:
 //   commonty-git name <username>        who this device's account is
+//   commonty-git owner                  the owner's key, as boxes know it
 //   commonty-git list                   the owner's repositories
 //   commonty-git public <repo>          publish it, unencrypted, on the boxes
 //   commonty-git private <repo>         back into storage, encrypted
@@ -41,6 +42,11 @@ fn run(args: &[String]) -> Result<(), String> {
             s.username = Some(n.clone());
             s.write(&dir)
         }
+        Some("owner") => {
+            let c = device::open(&dir)?;
+            println!("{}", commonty_git::record::hex(&c.owner()));
+            Ok(())
+        }
         Some("list") => {
             let mut c = device::open(&dir)?;
             let _ = c.sync();
@@ -80,7 +86,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", show(&m));
             Ok(())
         }
-        _ => Err("commonty-git name <username> | list | public <repo> | private <repo> | describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]".into()),
+        _ => Err("commonty-git name <username> | owner | list | public <repo> | private <repo> | describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]".into()),
     }
 }
 

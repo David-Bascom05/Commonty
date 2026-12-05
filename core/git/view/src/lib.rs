@@ -286,7 +286,11 @@ impl Repo {
         let name = reference.filter(|r| !r.is_empty()).unwrap_or(default_branch);
         if hex_ok(name) {
             let id = ObjectId::from_hex(name.as_bytes()).map_err(|e| Error::Bad(e.to_string()))?;
-            return Ok((name.to_string(), self.peel(id)?));
+            let c = self.peel(id)?;
+            if !self.reachable(c)? {
+                return Err(Error::NotFound("no such commit".into()));
+            }
+            return Ok((name.to_string(), c));
         }
         if !ref_name_ok(name) {
             return Err(Error::Bad("not a branch, tag or commit".into()));
@@ -297,6 +301,28 @@ impl Repo {
             }
         }
         Err(Error::NotFound(format!("no branch or tag {name}")))
+    }
+
+    // Whether a branch or tag reaches this commit: an id alone shows only
+    // what is served, never what a force-push left behind
+    pub fn reachable(&self, commit: ObjectId) -> R<bool> {
+        let mut stack: Vec<ObjectId> = Vec::new();
+        for p in ["refs/heads/", "refs/tags/"] {
+            stack.extend(self.refs(p)?.into_iter().map(|(_, c)| c));
+        }
+        let mut seen = HashSet::new();
+        while let Some(c) = stack.pop() {
+            if c == commit {
+                return Ok(true);
+            }
+            if !seen.insert(c) || seen.len() > MOST_WALK {
+                continue;
+            }
+            if let Ok((_, ps)) = self.parents(c) {
+                stack.extend(ps);
+            }
+        }
+        Ok(false)
     }
 
     fn peel(&self, id: ObjectId) -> R<ObjectId> {
@@ -579,6 +605,9 @@ impl Repo {
             return Err(Error::Bad("a commit id".into()));
         }
         let id = ObjectId::from_hex(id.as_bytes()).map_err(|e| Error::Bad(e.to_string()))?;
+        if !self.reachable(id)? {
+            return Err(Error::NotFound("no such commit".into()));
+        }
         let commit = self.commit(id)?;
         let (_, parents) = self.parents(id)?;
         let new = self.tree_of(id)?;

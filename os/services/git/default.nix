@@ -1,0 +1,166 @@
+# A box's part in git (docs/design/git.md): it serves the public repositories
+# owners' devices put in their spaces of its store, read-only, to anyone:
+# cloning over smart HTTP, the pages' API and search, on 127.0.0.1 only. The
+# way in from outside is the fleet's one git tunnel, which every serving box
+# connects to with the same token (git-tunnel-token in its secrets), so the
+# site stays up while any box is. Off until the box stores and the fleet
+# names the git site.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.commonty.git;
+  storage = config.commonty.storage;
+  fleet = config.commonty.fleet or { };
+  settings = {
+    inherit (cfg) every;
+    data = storage.dataDir;
+    state = cfg.stateDir;
+    listen = "${cfg.address}:${toString cfg.port}";
+    public_url = cfg.publicUrl;
+    users_url = cfg.usersUrl;
+    users_owner = fleet.usersOwner or null;
+    admin_keys = fleet.adminKeys or [ ];
+    names_file = cfg.namesFile;
+  };
+  file = pkgs.writeText "commonty-git-box.json" (builtins.toJSON settings);
+in
+{
+  options.commonty.git = {
+    enable = lib.mkEnableOption "serving public git repositories";
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../../core/git/package.nix { forBox = true; };
+    };
+    publicUrl = lib.mkOption {
+      type = lib.types.str;
+      default = fleet.gitUrl or "https://git.commonty.org";
+      description = "Where the site is: clone addresses start with it.";
+    };
+    usersUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = fleet.usersUrl or null;
+      description = "The users service, whose names log says whose a username is.";
+    };
+    namesFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Tests only: \"username owner-key\" lines instead of the names log.";
+    };
+    address = lib.mkOption {
+      type = lib.types.str;
+      default = "127.0.0.1";
+    };
+    port = lib.mkOption {
+      type = lib.types.port;
+      default = 7490;
+    };
+    stateDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/data/git";
+      description = "Records kept, the repositories git serves, the search index: on the encrypted data dataset.";
+    };
+    every = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 30;
+      description = "Seconds between looks at the store.";
+    };
+    tunnel = lib.mkOption {
+      type = lib.types.bool;
+      default = lib.elem "git-tunnel-token" config.commonty.secretNames;
+      defaultText = lib.literalMD "whether the box's secrets hold the git tunnel's token";
+      description = "Whether this box connects to the fleet's git tunnel.";
+    };
+    tunnelPackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.cloudflared;
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = storage.enable;
+        message = "commonty.git serves what owners put in the box's store: it needs commonty.storage";
+      }
+      {
+        assertion = cfg.namesFile != null || (cfg.usersUrl != null && (fleet.usersOwner or null) != null);
+        message = "commonty.git needs the users service (fleet usersUrl and usersOwner) to know whose a username is";
+      }
+    ];
+    environment.etc."commonty-git/box.json".source = file;
+    systemd.tmpfiles.settings.commonty-git.${cfg.stateDir}.d = {
+      user = "commonty-storage";
+      group = "commonty-storage";
+      mode = "0700";
+    };
+    systemd.services.commonty-git = {
+      description = "Public git repositories, served read-only";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+        "commonty-storage.service"
+        "systemd-tmpfiles-setup.service"
+      ];
+      unitConfig.RequiresMountsFor = [
+        storage.dataDir
+        cfg.stateDir
+      ];
+      environment.COMMONTY_GIT_BOX_CONFIG = "${file}";
+      serviceConfig = {
+        ExecStart = "${lib.getExe cfg.package} serve";
+        # the storage server's user, reading its store and never writing it
+        User = "commonty-storage";
+        Group = "commonty-storage";
+        Restart = "always";
+        RestartSec = 10;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ReadOnlyPaths = [ storage.dataDir ];
+        ReadWritePaths = [ cfg.stateDir ];
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+        CapabilityBoundingSet = "";
+      };
+    };
+    sops.secrets = lib.mkIf cfg.tunnel { git-tunnel-token = { }; };
+    systemd.services.commonty-git-tunnel = lib.mkIf cfg.tunnel {
+      description = "The fleet's git tunnel: git.<domain> to this box's git service";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+        "commonty-git.service"
+      ];
+      serviceConfig = {
+        # its routes live at Cloudflare: git.<domain> to http://127.0.0.1:7490
+        ExecStart = "${lib.getExe cfg.tunnelPackage} tunnel --no-autoupdate --metrics 127.0.0.1:20242 run --token-file %d/token";
+        LoadCredential = "token:${config.sops.secrets.git-tunnel-token.path}";
+        DynamicUser = true;
+        Restart = "always";
+        RestartSec = 10;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        NoNewPrivileges = true;
+      };
+    };
+  };
+}

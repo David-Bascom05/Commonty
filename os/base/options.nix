@@ -68,6 +68,16 @@
       default = null;
       description = "The mail service's public key: devices believe sender checks only under it.";
     };
+    usersUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The users service: its names log says whose a username is.";
+    };
+    gitUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The git site, which boxes serve public repositories at (docs/design/git.md). null: no box serves git.";
+    };
     usersOwner = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = null;

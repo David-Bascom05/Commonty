@@ -102,6 +102,35 @@ fn a_public_repository_served_from_signed_tips_only() {
     s.scan();
     let url = serve(shared.clone());
 
+    // someone else's records claiming ann's name, in their own space: a
+    // repository record saying private, and one saying public; neither
+    // takes down or replaces what ann serves
+    let thief = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    let tkey = thief.verifying_key().to_bytes();
+    let tdir = p("box/o").join(hex(&tkey)).join("git/pub/demo/meta");
+    std::fs::create_dir_all(&tdir).unwrap();
+    for (seq, public) in [(50, false), (51, true)] {
+        let mut m = commonty_git::record::Meta::new(tkey, "demo", "ann");
+        m.seq = seq;
+        m.public = public;
+        let b = m.sign(&thief).encode();
+        std::fs::write(tdir.join(hex(&id_of(&b))), &b).unwrap();
+        s.scan();
+        let e = shared.entry("ann", "demo").expect("ann's repository was taken down");
+        assert_eq!(e.owner, owner);
+        assert_eq!(json(&format!("{url}/api/v1/search/repos?q=signed"))["total"], 1);
+    }
+
+    // the same store laid out as a network box keeps it, o/<owner>/
+    let net = p("netbox");
+    std::fs::create_dir_all(net.join("o").join(hex(&owner))).unwrap();
+    std::fs::copy(p("box/commonty-box"), net.join("commonty-box")).unwrap();
+    std::fs::copy(p("box/account"), net.join("o").join(hex(&owner)).join("account")).unwrap();
+    sh(t.path(), "cp", &["-r", p("box/git").to_str().unwrap(), net.join("o").join(hex(&owner)).to_str().unwrap()]);
+    let shared2 = Arc::new(Shared::new(&p("state2"), "https://git.example.org"));
+    Scanner::new(&net, shared2.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
+    assert!(shared2.entry("ann", "demo").is_some());
+
     // cloned over smart HTTP by stock git, with no account
     sh(t.path(), "git", &["clone", "-q", &format!("{url}/ann/demo.git"), "c1"]);
     assert!(std::fs::read_to_string(p("c1/src/tips.rs")).unwrap().contains("winner_of_records"));
@@ -179,8 +208,20 @@ fn a_public_repository_served_from_signed_tips_only() {
     s.scan();
     assert!(served_tip().starts_with(&second), "served an unsigned tip");
 
-    // going private: the box stops and its own copy goes
+    // a force-push back to the first commit: the second is served by id
+    // no more, through the API or git
     std::fs::rename(p("withheld"), &newest).unwrap();
+    sh(&w, "git", &["push", "-q", "--force", "origin", &format!("{first}:refs/heads/main")]);
+    s.scan();
+    assert!(served_tip().starts_with(&first));
+    assert_eq!(get(&format!("{url}/api/v1/repos/ann/demo/commit/{second}")).0, 404);
+    assert_eq!(get(&format!("{url}/api/v1/repos/ann/demo/tree?ref={second}")).0, 404);
+    assert_eq!(get(&format!("{url}/api/v1/repos/ann/demo/commit/{first}")).0, 200);
+    sh(t.path(), "git", &["init", "-q", "--bare", "probe.git"]);
+    let (ok, _) = run(&p("probe.git"), &p("home"), &storage, "git", &["fetch", &format!("{url}/ann/demo.git"), &second]);
+    assert!(!ok, "fetched a commit no tip reaches");
+
+    // going private: the box stops and its own copy goes, and search forgets it
     sh(t.path(), "commonty-git", &["private", "demo"]);
     s.scan();
     assert!(shared.entry("ann", "demo").is_none());
