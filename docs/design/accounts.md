@@ -271,8 +271,9 @@ once; each service says what its rungs mean and checks them at its edge.
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
 - Settings has one Organisations tab: every organisation the person
-  belongs to (its name, its icon, their role, Family or Work), and making a
-  new one. Opening one shows its settings: People (add a person, choosing
+  belongs to (its name, its icon, their role), in two groups, Family and
+  Organisations (work), each with its own heading and its own New; a group
+  with nothing in it is left out. Opening one shows its settings: People (add a person, choosing
   what and how much), Teams, each person's grants and role, storage (the
   owner's or shared), and what happens to a leaver's things.
 
