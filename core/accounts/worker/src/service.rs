@@ -34,6 +34,8 @@ pub enum Failure {
     Hold(HoldRefused),
     // the stored log does not replay: never expected, the object refuses to serve
     Corrupt(u64),
+    // an access record's rules refused the change (orgs.rs)
+    Access(String),
 }
 
 impl Failure {
@@ -41,7 +43,7 @@ impl Failure {
         match self {
             Failure::Malformed(_) => 400,
             Failure::BadSignature => 403,
-            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) => 409,
+            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) | Failure::Access(_) => 409,
             Failure::Corrupt(_) => 500,
         }
     }
@@ -54,6 +56,7 @@ impl Failure {
             Failure::SignIn(r) => format!("refused: {r:?}"),
             Failure::Hold(r) => format!("refused: {r:?}"),
             Failure::Corrupt(i) => format!("stored log does not replay at {i}"),
+            Failure::Access(r) => format!("refused: {r}"),
         }
     }
 }
@@ -318,6 +321,8 @@ pub struct Service {
     pub(crate) dir_next_at: u64,
     pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
+    // the access records (orgs.rs)
+    pub(crate) access: crate::orgs::Book,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -357,6 +362,7 @@ impl Service {
             dir_next_at: 0,
             dir_refused: None,
             mail: None,
+            access: crate::orgs::Book::default(),
         }
     }
 
@@ -398,7 +404,12 @@ impl Service {
     pub fn restore(owner: Key, admins: Vec<String>, stored: Vec<(String, String)>) -> Result<Service, Failure> {
         let mut s = Service::new(owner, admins);
         let mut records = Vec::new();
+        let mut access = Vec::new();
         for (k, v) in stored {
+            if k.starts_with("a:") {
+                access.push((k, v));
+                continue;
+            }
             let bad = || Failure::Corrupt(u64::MAX);
             if k.starts_with("e:") {
                 let r: Record = serde_json::from_str(&v).map_err(|_| bad())?;
@@ -468,6 +479,7 @@ impl Service {
             s.records.push(r);
             s.head = head;
         }
+        s.access = crate::orgs::Book::restore(&owner, &s.records, access)?;
         Ok(s)
     }
 
@@ -1207,7 +1219,18 @@ impl Service {
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
+            "access" if post => {
+                let len = self.len();
+                got(self.access.post(&self.owner, &self.state, len, body, now))
+            }
+            "access/mine" if post => got(self.access.mine(&self.owner, &self.state, body, now)),
             _ => {
+                if let Some(id) = rest.strip_prefix("access/") {
+                    if method != "GET" {
+                        return Reply::error(405, "method not allowed");
+                    }
+                    return self.access.get(id);
+                }
                 if let Some(account) = rest.strip_prefix("mail-key/") {
                     if method != "GET" {
                         return Reply::error(405, "method not allowed");
