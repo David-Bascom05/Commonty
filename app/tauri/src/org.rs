@@ -1,0 +1,804 @@
+//! Organisations on this device (docs/design/accounts.md, Access and
+//! Organisations): the window's `org` command. A record is read from the
+//! users Worker and checked whole against the names log (commonty_accounts'
+//! `access_read`); what the window shows, and what the signed-in person may
+//! change, is worked out here from that checked record with the access
+//! rules, every change tried on a copy of it first. Nothing about who may do
+//! what is taken on the Worker's word. Usernames are found in the checked
+//! names log, never asked of a service.
+use crate::device::{now, Device};
+use crate::signin::{Speak, Users};
+use commonty_accounts_core::access::{
+    act, allows, belongs, level, role_of, rung_level, sections, Access, Grant, Kind, Op, Refused, Rung, Service,
+    Where, Who as AWho,
+};
+use commonty_accounts_core::log::{self as names_log, Key};
+use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
+use commonty_accounts_worker::orgs::{op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
+use commonty_app_core::org::{At, Org, Who};
+use commonty_storage::keys::{DeviceKey, KeySigner};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+/// An access record as checked: the rules' fold, whose it is, and where
+/// the next change goes
+pub(crate) struct Read {
+    pub access: Access,
+    pub whose: Key,
+    pub next: u64,
+}
+
+/// Where records come from and changes go: the users Worker here, the
+/// walk's made-up organisations in walk_org.rs
+pub(crate) trait Records {
+    fn read(&self, id: &Key) -> Result<Read, String>;
+    fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String>;
+}
+
+/// The checked names log, as the views and changes need it
+pub(crate) struct Names<'a> {
+    /// an account's current name
+    pub name_of: &'a dyn Fn(&Key) -> Option<String>,
+    /// a person of the fleet by username (not an organisation, not removed)
+    pub person: &'a dyn Fn(&str) -> Option<Key>,
+}
+
+fn hex_key(s: &str) -> Result<Key, String> {
+    commonty_accounts::users::hex32(s)
+}
+
+fn at_json(a: &At) -> Value {
+    match a {
+        At::Everything => json!("everything"),
+        At::Service(s) => json!({ "service": s }),
+        At::Thing(s, t) => json!({ "thing": [s, t] }),
+    }
+}
+
+fn who_of(w: &Who) -> Value {
+    match w {
+        Who::Person(k) => json!({ "person": k }),
+        Who::Team(t) => json!({ "team": t }),
+    }
+}
+
+/// The rules' refusal, in words
+fn words(r: Refused) -> String {
+    match r {
+        Refused::Closed => "this organisation is closed".into(),
+        Refused::NotPerson => "they are not in this organisation".into(),
+        Refused::NotAllowed => "you may not do that here".into(),
+        Refused::Itself => "not for yourself: nobody raises their own rung".into(),
+        Refused::NoSuchTeam => "that team is gone".into(),
+        Refused::NoSuchGrant => "that grant is gone".into(),
+        Refused::AlreadyMember => "already in".into(),
+        Refused::LastOwner => "an organisation always keeps an owner".into(),
+        Refused::BadName => "that name is not allowed".into(),
+        Refused::Full => "this organisation is full".into(),
+        Refused::Exhausted => "this organisation can take no more changes".into(),
+        Refused::NoSuccessor => "nobody can take ownership over".into(),
+        Refused::Org(r) => match r {
+            commonty_accounts_core::org::Refused::AlreadyMember => "already in".into(),
+            commonty_accounts_core::org::Refused::LastOwner => "an organisation always keeps an owner".into(),
+            commonty_accounts_core::org::Refused::NotMember => "they are not in this organisation".into(),
+            _ => "you may not do that here".into(),
+        },
+    }
+}
+
+/// A change as the Worker will parse it, tried on a copy of the record
+fn tried(a: &Access, me: &Key, op: &Value) -> Result<Op, String> {
+    let parsed = op_from(&op.to_string()).map_err(|_| "not a change the users service takes".to_string())?;
+    let Parsed::Op(op) = parsed else {
+        return Err("not a change to a record".into());
+    };
+    let mut copy = a.clone();
+    act(&mut copy, me, &op, now(), &[]).map_err(words)?;
+    Ok(op)
+}
+
+/// Whether the rules let `me` make this change now
+fn may(a: &Access, me: &Key, op: &Op) -> bool {
+    let mut copy = a.clone();
+    act(&mut copy, me, op, now(), &[]).is_ok()
+}
+
+const ROLES: [Role; 4] = [Role::Guest, Role::Member, Role::Admin, Role::Owner];
+
+fn role_from(s: &str) -> Option<Role> {
+    ROLES.into_iter().find(|r| role_name(*r) == s)
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Family => "family",
+        Kind::Work => "work",
+        Kind::Personal => "personal",
+    }
+}
+
+fn label_of(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn service_label(s: Service) -> &'static str {
+    match s {
+        Service::Files => "Files",
+        Service::Git => "Git",
+        Service::Photos => "Photos",
+    }
+}
+
+// what one thing of a service is called
+fn thing_word(s: Service) -> &'static str {
+    match s {
+        Service::Files => "Folder",
+        Service::Git => "Repository",
+        Service::Photos => "Album",
+    }
+}
+
+fn place(at: &Where, title: &str) -> (Option<Service>, String, String) {
+    match at {
+        Where::Everything => (None, "Everything".into(), format!("All of {title}")),
+        Where::Service(s) => (Some(*s), service_label(*s).into(), format!("All of {title}'s {}", service_label(*s))),
+        // services do not name their things to the record: a short id
+        Where::Thing(s, t) => (Some(*s), format!("{} {}", thing_word(*s), &hex::encode(t)[..8]), thing_word(*s).into()),
+    }
+}
+
+fn grant_view(a: &Access, me: &Key, g: &Grant, title: &str) -> Value {
+    let (service, label, where_said) = place(&g.at, title);
+    json!({
+        "who": who_json(&g.who),
+        "rung": rung_name(g.rung),
+        "rungLabel": label_of(rung_name(g.rung)),
+        "at": where_json(&g.at),
+        "service": service.map(service_name),
+        "label": label,
+        "place": where_said,
+        "canTake": may(a, me, &Op::Ungrant(g.who, g.at)),
+    })
+}
+
+// "Git · Write", and how many more
+fn summary(grants: &[Value]) -> Option<String> {
+    let g = grants.first()?;
+    let first = format!("{} · {}", g["label"].as_str().unwrap_or_default(), g["rungLabel"].as_str().unwrap_or_default());
+    Some(if grants.len() > 1 { format!("{first} +{}", grants.len() - 1) } else { first })
+}
+
+fn title_of(kind: Kind, name: &str) -> String {
+    if kind == Kind::Family { "Family".into() } else { name.to_string() }
+}
+
+fn storage_name(s: StorageMode) -> &'static str {
+    match s {
+        StorageMode::Shared => "shared",
+        StorageMode::Owners => "owners",
+    }
+}
+
+fn leaving_name(l: Leaving) -> &'static str {
+    match l {
+        Leaving::Go => "go",
+        Leaving::Stay => "stay",
+    }
+}
+
+fn removers_name(r: Removers) -> &'static str {
+    match r {
+        Removers::Owners => "owners",
+        Removers::OwnersAndAdmins => "ownersAndAdmins",
+    }
+}
+
+const SERVICES: [Service; 3] = [Service::Files, Service::Git, Service::Photos];
+
+// someone not in the organisation, for asking the rules what a newcomer may be given
+const NEWCOMER: Key = [0xee; 32];
+
+/// One organisation in the list: its name and what the person is in it
+pub(crate) fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
+    json!({
+        "id": hex::encode(id),
+        "name": name,
+        "kind": kind_name(a.kind),
+        "title": title_of(a.kind, name),
+        "role": role_of(a, me).map(role_name),
+        "grantsOnly": role_of(a, me).is_none(),
+        "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        "manage": allows(a, me, &Where::Everything, Rung::Manage),
+    })
+}
+
+/// The spaces to switch between: the person's own (every service), then
+/// each organisation in `orgs` (summary_view's), families first, with the
+/// services they reach there; `current` is the remembered one when it is still among them, else
+/// the person's own
+pub(crate) fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
+    let own = json!({
+        "id": null, "name": username, "kind": "person", "title": username,
+        "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
+    });
+    let list: Vec<Value> = std::iter::once(own)
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"] })))
+        .collect();
+    let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
+    json!({ "current": current, "spaces": list })
+}
+
+/// One organisation as the window shows it to `me`. Someone with grants
+/// only is given what they were granted and nothing of anyone else
+pub(crate) fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value {
+    let title = title_of(a.kind, name);
+    let username = |k: &Key| (names.name_of)(k).unwrap_or_else(|| hex::encode(&k[..4]));
+    let mine_role = role_of(a, me);
+    let rungs: Vec<(String, u8)> = std::iter::once(("everything".to_string(), rung_level(a, me, &Where::Everything)))
+        .chain(SERVICES.iter().map(|s| (service_name(*s).to_string(), rung_level(a, me, &Where::Service(*s)))))
+        .collect();
+    let manage_any = rungs.iter().any(|(_, l)| *l >= level(Rung::Manage));
+    let reaches_me = |g: &Grant| match g.who {
+        AWho::Person(p) => p == *me,
+        AWho::Team(t) => a.teams.iter().any(|x| x.id == t && x.people.contains(me)),
+    };
+    let mine: Vec<Value> = a.grants.iter().filter(|g| reaches_me(g)).map(|g| grant_view(a, me, g, &title)).collect();
+    let s = a.org.settings;
+    let mut people = Vec::new();
+    let mut teams = Vec::new();
+    if mine_role.is_some() {
+        // everyone who belongs: role holders, then those with grants or teams only
+        let mut keys: Vec<Key> = a.org.members.iter().map(|m| m.key).collect();
+        for g in &a.grants {
+            if let AWho::Person(p) = g.who {
+                if !keys.contains(&p) {
+                    keys.push(p);
+                }
+            }
+        }
+        for t in &a.teams {
+            for p in &t.people {
+                if !keys.contains(p) {
+                    keys.push(*p);
+                }
+            }
+        }
+        for k in keys {
+            let role = role_of(a, &k);
+            let grants: Vec<Value> = a
+                .grants
+                .iter()
+                .filter(|g| matches!(g.who, AWho::Person(p) if p == k))
+                .map(|g| grant_view(a, me, g, &title))
+                .collect();
+            let roles: Vec<Value> = ROLES
+                .iter()
+                .map(|r| {
+                    let ok = match role {
+                        Some(now) if now == *r => true,
+                        Some(_) => may(a, me, &Op::SetRole(k, *r)),
+                        None => may(a, me, &Op::Add(k, *r)),
+                    };
+                    json!({ "role": role_name(*r), "ok": ok })
+                })
+                .collect();
+            let changes = roles.iter().filter(|r| r["ok"] == true).count() > usize::from(role.is_some())
+                || grants.iter().any(|g| g["canTake"] == true)
+                || manage_any;
+            people.push(json!({
+                "key": hex::encode(k),
+                "username": username(&k),
+                "me": k == *me,
+                "role": role.map(role_name),
+                "teams": a.teams.iter().filter(|t| t.people.contains(&k)).map(|t| String::from_utf8_lossy(&t.name).into_owned()).collect::<Vec<_>>(),
+                "summary": summary(&grants),
+                "grants": grants,
+                "roles": roles,
+                "canChange": k != *me && changes,
+                "canRemove": k != *me && may(a, me, &Op::Remove(k)),
+            }));
+        }
+        for t in &a.teams {
+            let grants: Vec<Value> = a
+                .grants
+                .iter()
+                .filter(|g| matches!(g.who, AWho::Team(x) if x == t.id))
+                .map(|g| grant_view(a, me, g, &title))
+                .collect();
+            teams.push(json!({
+                "id": t.id,
+                "name": String::from_utf8_lossy(&t.name),
+                "people": t.people.iter().map(|p| json!({ "key": hex::encode(p), "username": username(p) })).collect::<Vec<_>>(),
+                "summary": summary(&grants),
+                "grants": grants,
+                "canChange": allows(a, me, &Where::Everything, Rung::Manage),
+                "canDrop": may(a, me, &Op::DropTeam(t.id)),
+            }));
+        }
+    }
+    // the things the record knows of, for a grant on one of them
+    let mut things: Vec<Value> = Vec::new();
+    for at in a.grants.iter().map(|g| g.at).chain(a.keys.iter().map(|k| k.at)) {
+        if let Where::Thing(s, _) = at {
+            let j = where_json(&at);
+            if !things.iter().any(|t| t["at"] == j) {
+                let (_, label, _) = place(&at, &title);
+                things.push(json!({ "at": j, "service": service_name(s), "label": label }));
+            }
+        }
+    }
+    json!({
+        "id": hex::encode(id),
+        "name": name,
+        "kind": kind_name(a.kind),
+        "title": title,
+        "role": mine_role.map(role_name),
+        "grantsOnly": mine_role.is_none(),
+        "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        "rungs": rungs.into_iter().map(|(k, l)| (k, json!(l))).collect::<serde_json::Map<String, Value>>(),
+        "mine": mine,
+        "people": people,
+        "teams": teams,
+        "things": things,
+        "owners": a.org.members.iter().filter(|m| m.role == Role::Owner).map(|m| username(&m.key)).collect::<Vec<_>>(),
+        "settings": { "storage": storage_name(s.storage), "leaving": leaving_name(s.leaving), "removers": removers_name(s.removers) },
+        "can": {
+            "add": manage_any,
+            "teams": allows(a, me, &Where::Everything, Rung::Manage),
+            "configure": may(a, me, &Op::Configure(s)),
+            "leave": may(a, me, &Op::Leave),
+            "roles": ROLES.iter().filter(|r| may(a, me, &Op::Add(NEWCOMER, **r))).map(|r| role_name(*r)).collect::<Vec<_>>(),
+        },
+    })
+}
+
+/// One change: read the record as it stands, try the change on a copy,
+/// then sign and send it as the next
+fn apply(r: &dyn Records, me: &Key, id: &Key, op: &Value) -> Result<(), String> {
+    let rd = r.read(id)?;
+    tried(&rd.access, me, op)?;
+    r.change(id, rd.next, op)
+}
+
+fn person(names: &Names, username: &str) -> Result<Key, String> {
+    (names.person)(username).ok_or_else(|| format!("{username} is not a member"))
+}
+
+/// Asking again with the PIN the window sent, if any
+pub(crate) type AskAgain<'a> = dyn Fn(&Option<Zeroizing<String>>) -> Result<(), String> + 'a;
+
+/// The ops one action of the window makes, in order, applied one by one.
+/// `again` asks again before anything is sent where the action shares
+/// private data with someone new or removes someone. Returns the record's id
+pub(crate) fn change(
+    action: &Org,
+    r: &dyn Records,
+    me: &Key,
+    names: &Names,
+    again: &AskAgain,
+) -> Result<Key, String> {
+    action.check()?;
+    let id = match action {
+        Org::List | Org::Spaces | Org::Found { .. } => return Err("not a change to a record".into()),
+        Org::Read { id }
+        | Org::Add { id, .. }
+        | Org::SetRole { id, .. }
+        | Org::Grant { id, .. }
+        | Org::Ungrant { id, .. }
+        | Org::Remove { id, .. }
+        | Org::Leave { id }
+        | Org::AddTeam { id, .. }
+        | Org::DropTeam { id, .. }
+        | Org::Join { id, .. }
+        | Org::Part { id, .. }
+        | Org::Configure { id, .. } => hex_key(id)?,
+    };
+    let one = |op: Value| apply(r, me, &id, &op);
+    match action {
+        Org::List | Org::Spaces | Org::Found { .. } | Org::Read { .. } => {}
+        Org::Add { username, role, rung, at, pin, .. } => {
+            let k = person(names, username)?;
+            let a = r.read(&id)?.access;
+            if belongs(&a, &k) {
+                return Err(format!("{username} is in already"));
+            }
+            let op = match (role, rung, at) {
+                (Some(role), _, _) => json!({ "do": "add", "key": hex::encode(k), "role": role }),
+                (None, Some(rung), Some(at)) => {
+                    json!({ "do": "grant", "who": { "person": hex::encode(k) }, "rung": rung, "at": at_json(at) })
+                }
+                _ => return Err("a role, or a grant somewhere".into()),
+            };
+            tried(&a, me, &op)?;
+            again(pin)?;
+            one(op)?;
+        }
+        Org::SetRole { person: p, role, .. } => {
+            let k = hex_key(p)?;
+            let a = r.read(&id)?.access;
+            let new = role_from(role).ok_or("not a role")?;
+            // every add goes through Add, which asks again
+            if !belongs(&a, &k) {
+                return Err("not in this organisation: add them instead".into());
+            }
+            // someone with grants only is given a role; a role holder another
+            let op = match role_of(&a, &k) {
+                Some(_) => json!({ "do": "setRole", "key": p, "role": role_name(new) }),
+                None => json!({ "do": "add", "key": p, "role": role_name(new) }),
+            };
+            one(op)?;
+        }
+        Org::Grant { who, rung, at, pin, .. } => {
+            let a = r.read(&id)?.access;
+            if let Who::Person(p) = who {
+                if !belongs(&a, &hex_key(p)?) {
+                    again(pin)?;
+                }
+            }
+            one(json!({ "do": "grant", "who": who_of(who), "rung": rung, "at": at_json(at) }))?;
+        }
+        Org::Ungrant { who, at, .. } => one(json!({ "do": "ungrant", "who": who_of(who), "at": at_json(at) }))?,
+        Org::Remove { person: p, pin, .. } => {
+            let op = json!({ "do": "remove", "key": p });
+            tried(&r.read(&id)?.access, me, &op)?;
+            again(pin)?;
+            one(op)?;
+        }
+        Org::Leave { .. } => one(json!({ "do": "leave" }))?,
+        Org::AddTeam { name, people, rung, at, pin, .. } => {
+            let keys = people.iter().map(|u| person(names, u)).collect::<Result<Vec<_>, _>>()?;
+            if keys.contains(me) {
+                return Err("not for yourself: nobody puts themselves in a team".into());
+            }
+            let before = r.read(&id)?.access;
+            tried(&before, me, &json!({ "do": "addTeam", "name": name }))?;
+            again(pin)?;
+            let from = before.next_team;
+            one(json!({ "do": "addTeam", "name": name }))?;
+            // the team just made: this name, numbered from where the record
+            // stood (another device may have made one in between)
+            let a = r.read(&id)?.access;
+            let team = a
+                .teams
+                .iter()
+                .filter(|t| t.id >= from && t.name == name.as_bytes())
+                .map(|t| t.id)
+                .max()
+                .ok_or("the team was not made")?;
+            // the grant first, while nobody is in it: a team someone is in
+            // is never granted to by them
+            if let (Some(rung), Some(at)) = (rung, at) {
+                one(json!({ "do": "grant", "who": { "team": team }, "rung": rung, "at": at_json(at) }))?;
+            }
+            for k in keys {
+                one(json!({ "do": "join", "team": team, "key": hex::encode(k) }))?;
+            }
+        }
+        Org::DropTeam { team, .. } => one(json!({ "do": "dropTeam", "team": team }))?,
+        Org::Join { team, usernames, pin, .. } => {
+            let keys = usernames.iter().map(|u| person(names, u)).collect::<Result<Vec<_>, _>>()?;
+            let a = r.read(&id)?.access;
+            if let Some(k) = keys.first() {
+                tried(&a, me, &json!({ "do": "join", "team": team, "key": hex::encode(k) }))?;
+            }
+            again(pin)?;
+            for k in keys {
+                one(json!({ "do": "join", "team": team, "key": hex::encode(k) }))?;
+            }
+        }
+        Org::Part { team, person: p, .. } => one(json!({ "do": "part", "team": team, "key": p }))?,
+        Org::Configure { storage, leaving, .. } => {
+            let a = r.read(&id)?.access;
+            one(json!({ "do": "configure", "storage": storage, "leaving": leaving, "removers": removers_name(a.org.settings.removers) }))?;
+        }
+    }
+    Ok(id)
+}
+
+/// The users Worker's records, read and changed by this device
+struct Live<'a> {
+    users: &'a Users,
+    account: Key,
+    me: Arc<dyn DeviceKey>,
+}
+
+impl Records for Live<'_> {
+    fn read(&self, id: &Key) -> Result<Read, String> {
+        let ch = self.users.access_read(id)?;
+        Ok(Read { next: ch.changes.len() as u64, whose: ch.create.whose, access: ch.access })
+    }
+    fn change(&self, id: &Key, index: u64, op: &Value) -> Result<(), String> {
+        self.users.access_change(id, index, &self.account, &Speak(self.me.as_ref()), op)
+    }
+}
+
+impl Device {
+    /// Settings, an organisation: listing, reading, founding and every
+    /// change. The action was checked at the window's edge (core's org.rs)
+    pub fn org(&self, action: &Org) -> Result<Value, String> {
+        action.check()?;
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        self.load_access_seen(&users);
+        let out = self.org_with(action, &users, account, me);
+        self.save_access_seen(&users);
+        out
+    }
+
+    fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String> {
+        let st = self.fresh_state()?;
+        let name_of = |k: &Key| st.username(k);
+        let person = |u: &str| {
+            st.account_named(u).filter(|k| names_log::is_member(&st.names, k))
+        };
+        let names = Names { name_of: &name_of, person: &person };
+        let live = Live { users, account, me: me.clone() };
+        let named = |whose: &Key| st.username(whose).unwrap_or_else(|| hex::encode(&whose[..4]));
+        match action {
+            Org::List => {
+                let listed = users.access_mine(&account, &Speak(me.as_ref()), now())?;
+                // organisations only, one record each
+                let mut wanted: Vec<(Key, Key)> = Vec::new();
+                for l in listed {
+                    let org = names_log::account_of(&st.names.accounts, &l.whose)
+                        .is_some_and(|i| !names_log::is_person(&st.names.accounts[i]));
+                    if org && !wanted.iter().any(|(_, w)| *w == l.whose) {
+                        wanted.push((l.record, l.whose));
+                    }
+                }
+                // each record read and checked side by side
+                let read: Vec<Option<Read>> = std::thread::scope(|s| {
+                    let live = &live;
+                    let jobs: Vec<_> = wanted.iter().map(|(r, _)| s.spawn(move || live.read(r))).collect();
+                    jobs.into_iter()
+                        .map(|j| match j.join() {
+                            Ok(Ok(r)) => Some(r),
+                            Ok(Err(e)) => {
+                                eprintln!("an organisation's record: {e}");
+                                None
+                            }
+                            Err(_) => None,
+                        })
+                        .collect()
+                });
+                let list: Vec<Value> = wanted
+                    .iter()
+                    .zip(read)
+                    .filter_map(|((id, whose), r)| {
+                        let r = r?;
+                        (r.whose == *whose && r.access.kind != Kind::Personal && belongs(&r.access, &account) && !r.access.closed)
+                            .then(|| summary_view(id, &named(whose), &r.access, &account))
+                    })
+                    .collect();
+                Ok(json!(list))
+            }
+            Org::Spaces => {
+                let orgs = self.org_with(&Org::List, users, account, me)?;
+                let orgs = orgs.as_array().cloned().unwrap_or_default();
+                let username = st.username(&account).unwrap_or_default();
+                Ok(spaces(&username, &orgs, self.settings().space.as_deref()))
+            }
+            Org::Read { id } => {
+                let id = hex_key(id)?;
+                let r = live.read(&id)?;
+                Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
+            }
+            Org::Found { name, kind } => {
+                let kind = if kind == "family" { Kind::Family } else { Kind::Work };
+                // founded before by this account and its record never made: made now
+                let founded = st.account_named(name).filter(|k| {
+                    names_log::account_of(&st.names.accounts, k)
+                        .is_some_and(|i| matches!(st.names.accounts[i].kind, names_log::Kind::Organisation(f) if f == account))
+                });
+                let org = match founded {
+                    Some(k) => k,
+                    None => users.found(&account, &Speak(me.as_ref()), name)?,
+                };
+                let id = users.access_create(&account, &Speak(me.as_ref()), &org, kind)?;
+                let r = live.read(&id)?;
+                Ok(view(&id, name, &r.access, &account, &names))
+            }
+            _ => {
+                let again = |pin: &Option<Zeroizing<String>>| self.ask_again_org(pin);
+                let id = change(action, &live, &account, &names, &again)?;
+                let r = live.read(&id)?;
+                Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
+            }
+        }
+    }
+
+    /// The device key again, through the key store's own check: it must be
+    /// the key in use (as `manage` asks for revokes)
+    fn ask_again_org(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String> {
+        let pin = pin.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty());
+        let again = crate::devkey::HeldKey::load(self.store.as_ref(), pin)?;
+        let me = self.with_client(|c| Ok(c.device_key().public()))?;
+        if again.public() != me {
+            return Err("that is not this device's key".into());
+        }
+        Ok(())
+    }
+
+    // the newest access records seen, kept in the app's data folder, so a
+    // Worker cannot show this device an older or another history after a restart
+    fn load_access_seen(&self, users: &Users) {
+        let Ok(b) = std::fs::read(self.dir.join("access-seen.json")) else {
+            return;
+        };
+        let v: Vec<(String, u64, String)> = serde_json::from_slice(&b).unwrap_or_default();
+        let kept: Vec<(Key, u64, String)> =
+            v.into_iter().filter_map(|(k, n, h)| hex_key(&k).ok().map(|k| (k, n, h))).collect();
+        users.remember_access(&kept);
+    }
+
+    fn save_access_seen(&self, users: &Users) {
+        let v: Vec<(String, u64, String)> =
+            users.access_seen().into_iter().map(|(k, n, h)| (hex::encode(k), n, h)).collect();
+        let _ = std::fs::write(self.dir.join("access-seen.json"), serde_json::to_vec(&v).unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_accounts_core::access::new_access;
+    use std::cell::RefCell;
+
+    // records in memory, changed by the same rules the Worker runs
+    struct Mem(RefCell<Vec<(Key, Access, Key)>>);
+
+    impl Records for Mem {
+        fn read(&self, id: &Key) -> Result<Read, String> {
+            let v = self.0.borrow();
+            let (_, a, w) = v.iter().find(|(i, _, _)| i == id).ok_or("no such record")?;
+            Ok(Read { access: a.clone(), whose: *w, next: 0 })
+        }
+        fn change(&self, id: &Key, _: u64, op: &Value) -> Result<(), String> {
+            let mut v = self.0.borrow_mut();
+            let (_, a, _) = v.iter_mut().find(|(i, _, _)| i == id).ok_or("no such record")?;
+            let Ok(Parsed::Op(op)) = op_from(&op.to_string()) else { return Err("bad op".into()) };
+            act(a, &DAVID, &op, now(), &[]).map_err(words)
+        }
+    }
+
+    const DAVID: Key = [1; 32];
+    const RAVI: Key = [3; 32];
+    const SAM: Key = [4; 32];
+    const ID: Key = [9; 32];
+
+    fn name_of(k: &Key) -> Option<String> {
+        match k[0] {
+            1 => Some("david".into()),
+            3 => Some("ravi".into()),
+            4 => Some("sam".into()),
+            _ => None,
+        }
+    }
+
+    fn person(u: &str) -> Option<Key> {
+        match u {
+            "david" => Some(DAVID),
+            "ravi" => Some(RAVI),
+            "sam" => Some(SAM),
+            _ => None,
+        }
+    }
+
+    fn ok(_: &Option<Zeroizing<String>>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn act_json(j: Value) -> Org {
+        serde_json::from_value(j).unwrap()
+    }
+
+    #[test]
+    fn a_work_organisation_from_the_windows_actions() {
+        let mem = Mem(RefCell::new(vec![(ID, new_access(DAVID, Kind::Work, now()), [7; 32])]));
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let run = |j: Value| change(&act_json(j), &mem, &DAVID, &names, &ok);
+        run(json!({ "do": "add", "id": id, "username": "sam", "role": "member" })).unwrap();
+        run(json!({ "do": "add", "id": id, "username": "ravi", "rung": "write", "at": { "service": "git" } })).unwrap();
+        // in already, nobody unknown, never oneself
+        assert!(run(json!({ "do": "add", "id": id, "username": "sam", "role": "guest" })).unwrap_err().contains("in already"));
+        assert!(run(json!({ "do": "add", "id": id, "username": "nobody", "role": "guest" })).is_err());
+        run(json!({ "do": "addTeam", "id": id, "name": "Design", "people": ["sam"], "rung": "write", "at": { "service": "files" } })).unwrap();
+        assert!(run(json!({ "do": "addTeam", "id": id, "name": "Ops", "people": ["david"] })).is_err());
+
+        let a = mem.read(&ID).unwrap().access;
+        let v = view(&ID, "acme", &a, &DAVID, &names);
+        assert_eq!(v["title"], "acme");
+        assert_eq!(v["role"], "owner");
+        let people = v["people"].as_array().unwrap();
+        assert_eq!(people.iter().map(|p| p["username"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "sam", "ravi"]);
+        assert_eq!(people[0]["canRemove"], false);
+        assert_eq!(people[2]["summary"], "Git · Write");
+        assert_eq!(people[2]["grants"][0]["place"], "All of acme's Git");
+        assert_eq!(people[1]["teams"], json!(["Design"]));
+        assert_eq!(v["teams"][0]["summary"], "Files · Write");
+        assert_eq!(v["can"]["roles"], json!(["guest", "member", "admin", "owner"]));
+
+        // ravi sees his grant and nobody else
+        let r = view(&ID, "acme", &a, &RAVI, &names);
+        assert_eq!(r["grantsOnly"], true);
+        assert_eq!(r["sections"], json!(["git"]));
+        assert!(r["people"].as_array().unwrap().is_empty() && r["teams"].as_array().unwrap().is_empty());
+        assert_eq!(r["mine"][0]["label"], "Git");
+        // sam, a member: sees people, changes nothing
+        let s = view(&ID, "acme", &a, &SAM, &names);
+        assert!(s["people"].as_array().unwrap().iter().all(|p| p["canRemove"] == false && p["canChange"] == false));
+        assert_eq!(s["can"]["teams"], false);
+
+        // a role for ravi, then out
+        let ravi = hex::encode(RAVI);
+        run(json!({ "do": "setRole", "id": id, "person": ravi, "role": "guest" })).unwrap();
+        assert_eq!(role_of(&mem.read(&ID).unwrap().access, &RAVI), Some(Role::Guest));
+        run(json!({ "do": "remove", "id": id, "person": ravi })).unwrap();
+        assert!(!belongs(&mem.read(&ID).unwrap().access, &RAVI));
+        run(json!({ "do": "configure", "id": id, "storage": "shared", "leaving": "go" })).unwrap();
+        let st = mem.read(&ID).unwrap().access.org.settings;
+        assert_eq!((st.storage, st.leaving, st.removers), (StorageMode::Shared, Leaving::Go, Removers::OwnersAndAdmins));
+    }
+
+    #[test]
+    fn asking_again_comes_before_anything_is_sent() {
+        let mem = Mem(RefCell::new(vec![(ID, new_access(DAVID, Kind::Family, now()), [7; 32])]));
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let no = |_: &Option<Zeroizing<String>>| Err("wrong PIN".to_string());
+        let run = |j: Value| change(&act_json(j), &mem, &DAVID, &names, &no);
+        assert!(run(json!({ "do": "add", "id": id, "username": "sam", "role": "member" })).is_err());
+        assert!(run(json!({ "do": "grant", "id": id, "who": { "person": hex::encode(SAM) }, "rung": "read", "at": "everything" })).is_err());
+        assert!(!belongs(&mem.read(&ID).unwrap().access, &SAM));
+        // a family: titled Family, storage shared, a leaver's things go
+        let v = view(&ID, "bascoms", &mem.read(&ID).unwrap().access, &DAVID, &names);
+        assert_eq!((v["title"].as_str(), v["settings"]["storage"].as_str(), v["settings"]["leaving"].as_str()), (Some("Family"), Some("shared"), Some("go")));
+    }
+
+    #[test]
+    fn a_role_is_never_given_to_someone_not_in_it() {
+        let mem = Mem(RefCell::new(vec![(ID, new_access(DAVID, Kind::Work, now()), [7; 32])]));
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let e = change(&act_json(json!({ "do": "setRole", "id": id, "person": hex::encode(SAM), "role": "member" })), &mem, &DAVID, &names, &ok)
+            .unwrap_err();
+        assert!(e.contains("add them instead"), "{e}");
+        assert!(!belongs(&mem.read(&ID).unwrap().access, &SAM));
+    }
+
+    #[test]
+    fn spaces_are_ones_own_then_each_organisation() {
+        let a = new_access(DAVID, Kind::Work, now());
+        let acme = summary_view(&ID, "acme", &a, &DAVID);
+        let id = hex::encode(ID);
+        let s = spaces("david", &[acme], Some(&id));
+        assert_eq!(s["current"], id);
+        assert_eq!(s["spaces"][0]["kind"], "person");
+        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos"]));
+        assert_eq!(s["spaces"][1]["title"], "acme");
+        // a remembered space one no longer belongs to: one's own
+        assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
+        // families before the rest
+        let fam = summary_view(&[8; 32], "bascoms", &new_access(DAVID, Kind::Family, now()), &DAVID);
+        let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID), fam], None);
+        assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "Family", "acme"]);
+    }
+
+    #[test]
+    fn every_change_is_one_the_worker_parses() {
+        let k = hex::encode([5u8; 32]);
+        for j in [
+            json!({ "do": "add", "key": k, "role": "member" }),
+            json!({ "do": "grant", "who": { "person": k }, "rung": "write", "at": at_json(&At::Thing("git".into(), k.clone())) }),
+            json!({ "do": "ungrant", "who": who_of(&Who::Team(2)), "at": at_json(&At::Service("photos".into())) }),
+            json!({ "do": "configure", "storage": "owners", "leaving": "stay", "removers": removers_name(Removers::Owners) }),
+            json!({ "do": "join", "team": 1, "key": k }),
+        ] {
+            assert!(matches!(op_from(&j.to_string()), Ok(Parsed::Op(_))), "{j}");
+        }
+    }
+}

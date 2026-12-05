@@ -207,3 +207,12 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
         Err("no camera to read the code with here".into())
     }
 }
+
+/// Settings, an organisation (docs/design/accounts.md, Organisations): the
+/// action is checked at the window's edge (core's org.rs), and who may do
+/// what is worked out from the checked record (org.rs)
+#[tauri::command(async)]
+pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.org(&action)
+}

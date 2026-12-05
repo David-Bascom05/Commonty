@@ -5,6 +5,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, take, status, go, refresh, toast, fail, phone } from "../../app.js";
 import "../../kit/sidenav.js";
+import { orgsTab } from "./org.js";
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
@@ -245,6 +246,7 @@ export const settings = {
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
+    if (status.account) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     let tab = p.tab ?? lastTab;
     if (!tabs.some((t) => t.key === tab) || (tab === "account" && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
@@ -255,7 +257,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = { account, admin, hardware, device }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, admin, hardware, device }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));

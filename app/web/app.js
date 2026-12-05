@@ -23,6 +23,8 @@ import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
 import * as git from "./screens/git/inapp.js";
+import * as org from "./screens/settings/org.js";
+import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -47,6 +49,7 @@ const screens = {
   settings: settings.settings, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   git: git.git,
+  ...org.screens,
 };
 
 let current = null;
@@ -62,8 +65,10 @@ export function go(name, params = {}) {
   header.hidden = screen.frame !== "app";
   if (screen.frame === "app") {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
-    header.update({ service: screen.service ?? "Commonty", search: screen.search !== false, placeholder: screen.placeholder ?? "",
-      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "" });
+    const space = spaceBar(screen);
+    header.update({ service: screen.service ?? "Commonty", search: screen.search !== false,
+      placeholder: screen.placeholder ?? "",
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
   }
   renderBanner();
   renderOffline();
@@ -75,6 +80,24 @@ export function go(name, params = {}) {
 }
 
 export function here() { return current?.name; }
+
+// the header's space switcher: on every screen, once the person is in an
+// organisation (space.js; docs/design/app.md, Spaces). Held off while
+// its look is chosen: the header shows as before, the spaces scope beneath
+const SWITCHER = false;
+function spaceBar(screen) {
+  const list = spaceList();
+  if (!SWITCHER || list.length < 2) return null;
+  return { list, current: currentSpace()?.id ?? null };
+}
+
+// the spaces read: a screen that shows one space's things is drawn again in it
+const scoped = ["home", "search", "files", "file", "git"];
+onSpaces(() => {
+  if (current?.screen.frame !== "app") return;
+  if (scoped.includes(current.name)) go(current.name, current.params);
+  else header.update({ spaces: spaceBar(current.screen) });
+});
 
 // where the device's state says the person must be
 function settle() {
@@ -94,6 +117,7 @@ function settle() {
 
 export async function refresh() {
   status = await invoke("status");
+  if (status.unlocked) loadSpaces();
   settle();
   renderBanner();
   offline = Boolean(status.offline);
@@ -191,6 +215,10 @@ header.addEventListener("search", (e) => {
   else go("search", { query: e.detail });
 });
 header.addEventListener("settings", () => go("settings"));
+header.addEventListener("space", async (e) => {
+  await pickSpace(e.detail);
+  go("home");
+});
 header.addEventListener("lock", lock);
 
 // what the person does keeps the app unlocked, at most once a minute

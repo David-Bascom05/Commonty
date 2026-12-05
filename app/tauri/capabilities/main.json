@@ -23,6 +23,7 @@
     "allow-change-pin",
     "allow-add-box",
     "allow-git",
-    "allow-scan-code"
+    "allow-scan-code",
+    "allow-org"
   ]
 }

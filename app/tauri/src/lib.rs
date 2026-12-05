@@ -9,6 +9,7 @@ mod devkey;
 mod git;
 mod gitworld;
 mod mail;
+mod org;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
@@ -16,6 +17,8 @@ mod e2e;
 mod e2e_mail;
 #[cfg(all(test, unix))]
 mod e2e_git;
+#[cfg(all(test, unix))]
+mod e2e_org;
 mod net;
 mod online;
 mod oslock;
@@ -29,6 +32,7 @@ mod updater;
 #[cfg(target_os = "android")]
 mod android;
 mod walk;
+mod walk_org;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -68,6 +72,7 @@ fn handler() -> Handler {
         commands::add_box,
         commands::git,
         commands::scan_code,
+        commands::org,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
