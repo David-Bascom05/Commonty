@@ -459,7 +459,8 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     new_key = new_key.group(0)
     assert new_key != nix["recovery"]
     assert "re-sealing runs at the next sync" in out, out
-    assert "Left out of the new key: before-key" in out, out
+    left = [l for l in out.splitlines() if l.startswith("Left out of the new key:")]
+    assert left and "before-key" in left[0], out
     # the old key sets up nothing: every box and the Worker refuse its root,
     # so a device set up from it reaches no box (a sync with no box reached
     # is not an error: the device is offline) and is never added
