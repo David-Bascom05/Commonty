@@ -215,6 +215,46 @@ fn a_hand_over_needs_the_root_in_force_a_new_generation_and_a_fresh_key() {
     );
 }
 
+// The review's rollback: a held branch where a device vouched at the fork
+// took part (it approved another, which witnessed the hand-over) is never
+// rolled back, not by the old key alone, not by a stolen device with it
+#[test]
+fn a_backed_hand_over_is_never_rolled_back() {
+    let first = k(0);
+    let base = vec![link(0, 0, &[1, 2])];
+    let mut owner = base.clone_links();
+    owner.push(signed(1, 0, &[1, 2, 3]));
+    owner.push(with_witness(hand(0, 1, &[1, 2, 3], 50, 201), 3));
+    assert!(chain_ok(&first, &owner));
+    // the old key alone
+    let mut thief = base.clone_links();
+    thief.push(link(0, 1, &[7]));
+    thief.push(with_witness(hand(0, 2, &[7], 60, 202), 7));
+    assert!(!race_wins(&first, &owner, &thief, 1));
+    // the old key and stolen device 2
+    let stolen = vec![link(0, 0, &[1, 2]), with_witness(hand(0, 1, &[1, 2], 61, 203), 2)];
+    assert!(!race_wins(&first, &owner, &stolen, 1));
+}
+
+// The recovery path's hand-over (every device lost, none vouched when it was
+// made) is kept against the old key alone; against a lost device of the
+// fork in a thief's hands with the old key it is not (the documented limit)
+#[test]
+fn the_recovery_paths_hand_over_against_the_old_key_and_a_lost_device() {
+    let first = k(0);
+    let base = vec![link(0, 0, &[1])];
+    let mut recovered = base.clone_links();
+    recovered.push(link(0, 1, &[9]));
+    recovered.push(with_witness(hand(0, 2, &[9], 50, 201), 9));
+    assert!(chain_ok(&first, &recovered));
+    let mut thief = base.clone_links();
+    thief.push(link(0, 1, &[7]));
+    thief.push(with_witness(hand(0, 2, &[7], 60, 202), 7));
+    assert!(!race_wins(&first, &recovered, &thief, 1), "the old key alone never rolls it back");
+    let lost = vec![link(0, 0, &[1]), with_witness(hand(0, 1, &[1], 61, 203), 1)];
+    assert!(race_wins(&first, &recovered, &lost, 1), "a lost device of the fork with the old key does");
+}
+
 trait CloneLinks {
     fn clone_links(&self) -> Vec<Link>;
 }

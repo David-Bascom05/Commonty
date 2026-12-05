@@ -272,19 +272,24 @@ impl Device {
     /// at once. Done only when every box, the Worker and the users service
     /// hold it; otherwise `pending` says what is left, and the syncs finish it.
     fn hand_over_both(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
-        let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()))?;
+        // this device witnesses it, at the users service as at the boxes
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()), &Speak(me.as_ref()))?;
         let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
         commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
         checkpoint("saved")?;
         // the boxes: if none takes it, nothing changed and the old key still
         // works. Re-sealing runs at the syncs (the client marks it, so a crash
         // resumes it)
-        if let Err(e) = self.with_client_mut(|c| c.hand_over(old, new, true).map(|_| ()).map_err(|e| e.to_string())) {
-            if self.with_client(|c| Ok(c.account().root() != new.owner())) == Ok(true) {
-                let _ = std::fs::remove_file(self.dir.join(ROOT_STEP));
+        let dropped = match self.with_client_mut(|c| c.hand_over(old, new, true).map(|r| r.dropped).map_err(|e| e.to_string())) {
+            Ok(d) => d,
+            Err(e) => {
+                if self.with_client(|c| Ok(c.account().root() != new.owner())) == Ok(true) {
+                    let _ = std::fs::remove_file(self.dir.join(ROOT_STEP));
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
+        };
         checkpoint("handed")?;
         let _ = self.with_client(|c| {
             self.publish_mail_key(c);
@@ -294,7 +299,16 @@ impl Device {
         checkpoint("worker")?;
         let told = self.send_root_step();
         checkpoint("sent")?;
-        self.replacing_left(worker, told)
+        let mut step = self.replacing_left(worker, told)?;
+        if !dropped.is_empty() {
+            // devices only a recovery key listed get nothing new: approve them again
+            let note = format!("Approve again from this device: {} (added with a recovery key alone).", dropped.join(", "));
+            step.pending = Some(match step.pending {
+                Some(p) => format!("{p} {note}"),
+                None => note,
+            });
+        }
+        Ok(step)
     }
 
     /// What is left of a hand-over: boxes that do not hold it yet, the
@@ -346,7 +360,8 @@ impl Device {
         if st.signin.accounts[i].root != old.owner() {
             return Err("that is not the recovery key the users service still has".into());
         }
-        let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()))?;
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()), &Speak(me.as_ref()))?;
         let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
         commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
         let told = self.send_root_step();
@@ -422,6 +437,19 @@ impl Device {
             return Err("this device was removed from the account".into());
         }
         let _ = self.send_root_step();
+        // a removal of a vouched way the root or an unvouched way asked: this
+        // device, vouched, contests it (docs/design/accounts.md, Losing things)
+        if let Some(i) = rules::find(&st.signin, &account) {
+            let w = &st.signin.accounts[i];
+            if !w.pending.is_empty() && w.vouched.contains(&key.public()) {
+                if let Ok(u) = self.users() {
+                    match u.contest(&account, &Speak(key)) {
+                        Ok(()) => eprintln!("a removal of one of this account's devices was asked without one of them: cancelled"),
+                        Err(e) => eprintln!("could not contest a removal: {e}"),
+                    }
+                }
+            }
+        }
         if let Ok(u) = self.users() {
             if let Err(e) = u.heartbeat_if_due(&account, &Speak(key), now()) {
                 eprintln!("signed in today, not recorded: {e}");

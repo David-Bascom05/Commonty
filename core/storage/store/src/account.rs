@@ -232,7 +232,7 @@ impl Account {
     pub fn signers(&self) -> Signers {
         Signers {
             owner: self.owner,
-            root: self.root(),
+            root: Some(self.root()),
             devices: self.devices().iter().map(|d| d.sign).collect(),
         }
     }

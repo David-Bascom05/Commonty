@@ -339,7 +339,7 @@ pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
         Some(a) => a.signers(),
         None if store.exists(ACCOUNT_HEAD).unwrap_or(true) => Signers {
             owner: *owner,
-            root: [0; 32],
+            root: None,
             devices: vec![],
         },
         None => Signers::root(*owner),

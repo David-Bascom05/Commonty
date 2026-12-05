@@ -1,7 +1,7 @@
 use commonty_storage::codec::{Reader, Writer};
 use commonty_storage::keys::KeySigner;
 use commonty_storage::Error;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 // One request to a box and its answer, the same bytes whether they go straight
 // over the house network or through the relay. Both ends sign: the caller its
@@ -170,7 +170,7 @@ impl Request {
             return Err(Error::Tampered("request body"));
         }
         let key = VerifyingKey::from_bytes(&from).map_err(|_| Error::Tampered("key"))?;
-        key.verify(&signed(REQUEST_CONTEXT, head), &Signature::from_bytes(&sig))
+        key.verify_strict(&signed(REQUEST_CONTEXT, head), &Signature::from_bytes(&sig))
             .map_err(|_| Error::Tampered("request signature"))?;
         Ok((
             Request {
@@ -258,7 +258,7 @@ impl Answer {
             return Err(Error::Tampered("answer body"));
         }
         let key = VerifyingKey::from_bytes(box_key).map_err(|_| Error::Tampered("key"))?;
-        key.verify(&signed(ANSWER_CONTEXT, head), &Signature::from_bytes(&sig))
+        key.verify_strict(&signed(ANSWER_CONTEXT, head), &Signature::from_bytes(&sig))
             .map_err(|_| Error::Tampered("answer signature"))?;
         Ok(Answer {
             status,

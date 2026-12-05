@@ -12,7 +12,7 @@ use commonty_accounts_core::username::Name;
 use commonty_accounts_worker::password;
 use commonty_accounts_worker::service::{check_log, State, PAGE};
 use commonty_accounts_worker::wire::{
-    hold_bytes, request, root_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
+    hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
@@ -263,6 +263,7 @@ impl Users {
             seq: 1,
             change: Change::Register(root.public(), w),
             proven: true,
+            at: 0,
         });
         let mut reg = self.signed(&reg_act, invite);
         reg.proof = Some(self.proof(&account, &w, device));
@@ -295,6 +296,7 @@ impl Users {
             seq: Self::next_signin_seq(&st, account),
             change: Change::Add(w),
             proven: true,
+            at: 0,
         });
         let mut s = self.signed(&act, by);
         s.proof = Some(self.proof(account, &w, way));
@@ -320,6 +322,7 @@ impl Users {
             seq: Self::next_signin_seq(&st, account),
             change: Change::Add(w),
             proven: true,
+            at: 0,
         });
         let mut s = self.signed(&act, by);
         s.proof = Some(proof);
@@ -327,24 +330,50 @@ impl Users {
     }
 
     // The recovery key replaced (docs/design/accounts.md, Losing things): the
-    // step the root in force signs and the new root co-signs, made now and
-    // sent by `send_signed`, so it can wait on the device until taken
-    pub fn rotate_root_signed(&self, account: &Key, old: &dyn Speaker, new: &dyn Speaker) -> Result<Signed, String> {
+    // step the root in force signs, the new root and a vouched way of this
+    // account (this device) co-sign, made now and sent by `send_signed`, so
+    // it can wait on the device until taken
+    pub fn rotate_root_signed(
+        &self,
+        account: &Key,
+        old: &dyn Speaker,
+        new: &dyn Speaker,
+        witness: &dyn Speaker,
+    ) -> Result<Signed, String> {
         let st = self.state()?;
         let i = signin::find(&st.signin, account).ok_or("that account has no ways in")?;
         if st.signin.accounts[i].root != old.public() {
             return Err("that is not this account's recovery key".into());
         }
+        let seq = Self::next_signin_seq(&st, account);
         let act = Act::SignIn(Step {
             account: *account,
             by: old.public(),
-            seq: Self::next_signin_seq(&st, account),
-            change: Change::Root(new.public()),
+            seq,
+            change: Change::Root(new.public(), witness.public()),
             proven: true,
+            at: 0,
         });
         let mut s = self.signed(&act, old);
-        s.root_proof = Some(self.root_proof(account, new));
+        let msg = rotate_bytes(&self.owner, account, &old.public(), &new.public(), &witness.public(), seq);
+        s.root_proof = Some(hex::encode(new.sign(&msg)));
+        s.proof = Some(hex::encode(witness.sign(&msg)));
         Ok(s)
+    }
+
+    // a vouched way cancels every removal of a vouched way the root or an
+    // unvouched way asked for
+    pub fn contest(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        let st = self.state()?;
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(&st, account),
+            change: Change::Contest,
+            proven: true,
+            at: 0,
+        });
+        self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
     }
 
     // A record signed earlier, sent as it is; one the checked log already
@@ -380,6 +409,7 @@ impl Users {
             seq: Self::next_signin_seq(&st, account),
             change: Change::Remove(*key),
             proven: true,
+            at: 0,
         });
         self.submit(vec![self.signed(&act, by)], json!({}))
             .map(|_| ())

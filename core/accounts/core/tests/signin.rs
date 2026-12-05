@@ -179,6 +179,7 @@ fn owner_signed_in() -> (Names, SignIn) {
             seq: 1,
             change: Change::Register(OWNER, Way { key: key(50), kind: DEVICE }),
             proven: true,
+            at: 0,
         },
     )
     .unwrap();
@@ -192,6 +193,7 @@ fn step(account: Key, by: Key, seq: u64, change: Change) -> Step {
         seq,
         change,
         proven: true,
+        at: 0,
     }
 }
 
@@ -273,9 +275,14 @@ fn a_removed_way_is_refused_for_good() {
     assert_eq!(check_entry(&w, &s, &e, &key(50)), Ok(()));
 }
 
-// The recovery key replaced: only the root in force hands over, co-signed by
-// a key nobody uses; the old root speaks for nobody from then on and is never
-// anyone's again; the account's storage name stays the first root.
+fn at(st: Step, t: u64) -> Step {
+    Step { at: t, ..st }
+}
+
+// The recovery key replaced: only the root in force hands over, witnessed by
+// a vouched way and co-signed by a key nobody uses; the old root speaks for
+// nobody from then on and is never anyone's again; the account's storage
+// name stays the first root.
 #[test]
 fn only_the_root_hands_over_and_the_old_root_speaks_no_more() {
     let (mut s, mut w) = owner_signed_in();
@@ -283,42 +290,96 @@ fn only_the_root_hands_over_and_the_old_root_speaks_no_more() {
     apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
     // a device, the account's key or a stranger hands nothing over
     for by in [key(61), key(1), key(99)] {
-        assert_eq!(apply(&mut w, &s, &step(key(1), by, 2, Change::Root(key(70)))), Err(SignInRefused::NotSpeaker));
+        assert_eq!(apply(&mut w, &s, &step(key(1), by, 2, Change::Root(key(70), key(61)))), Err(SignInRefused::NotSpeaker));
     }
-    // not without the new root's own signature
-    let mut unproven = step(key(1), key(60), 2, Change::Root(key(70)));
+    // not without the co-signatures
+    let mut unproven = step(key(1), key(60), 2, Change::Root(key(70), key(61)));
     unproven.proven = false;
     assert_eq!(apply(&mut w, &s, &unproven), Err(SignInRefused::NotProven));
     // never to a key in use or waiting: a way, another account's root or way, an invitee
     for k in [key(61), key(50), key(2), OWNER] {
-        assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(k))), Err(SignInRefused::Taken));
+        assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(k, key(61)))), Err(SignInRefused::Taken));
     }
-    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70)))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70), key(61)))).unwrap();
     let i = signin::find(&w, &key(1)).unwrap();
     assert_eq!(w.accounts[i].root, key(70));
     assert_eq!(w.accounts[i].storage, key(60), "the storage name stays");
     assert!(!speaker_ok(&w, &s, &key(1), &key(60)), "the old root speaks no more");
     assert!(speaker_ok(&w, &s, &key(1), &key(70)));
     assert!(speaker_ok(&w, &s, &key(1), &key(61)), "the devices still do");
-    // the old root signs nothing more: no way, no second hand-over, no entry
     assert_eq!(
         apply(&mut w, &s, &step(key(1), key(60), 3, Change::Add(Way { key: key(62), kind: DEVICE }))),
         Err(SignInRefused::NotSpeaker)
     );
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 3, Change::Root(key(71)))), Err(SignInRefused::NotSpeaker));
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 3, Change::Root(key(71), key(61)))), Err(SignInRefused::NotSpeaker));
     let hb = entry(key(1), 2, Action::Heartbeat);
     assert_eq!(check_entry(&w, &s, &hb, &key(60)), Err(SignInRefused::NotSpeaker));
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70)))), Err(SignInRefused::Replayed));
-    // the old root stays taken: nobody's way or root again, this account's included
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 2, Change::Root(key(70), key(61)))), Err(SignInRefused::Replayed));
     assert!(signin::taken(&w, &key(60)));
     assert_eq!(
         apply(&mut w, &s, &step(key(1), key(70), 3, Change::Add(Way { key: key(60), kind: DEVICE }))),
         Err(SignInRefused::Taken)
     );
-    assert_eq!(apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(60)))), Err(SignInRefused::Taken));
-    // the new root hands over in its turn
-    apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(71)))).unwrap();
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(60), key(61)))), Err(SignInRefused::Taken));
+    apply(&mut w, &s, &step(key(1), key(70), 3, Change::Root(key(71), key(61)))).unwrap();
     assert!(!speaker_ok(&w, &s, &key(1), &key(70)));
+}
+
+// The old key alone: it adds a way of its own, which nobody vouched for; that
+// way witnesses no hand-over while a vouched one is listed. Its removal of the
+// owner's vouched device is only asked, and the device's next step cancels it.
+#[test]
+fn the_old_key_alone_hands_over_nothing_and_removes_no_vouched_way() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    let i = signin::find(&w, &key(1)).unwrap();
+    assert_eq!(w.accounts[i].vouched, vec![key(61)]);
+    // the thief's way, by the root: not vouched
+    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Add(Way { key: key(80), kind: DEVICE }))).unwrap();
+    assert_eq!(w.accounts[i].vouched, vec![key(61)]);
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(60), 3, Change::Root(key(70), key(80)))), Err(SignInRefused::NotSpeaker));
+    // the root asks to remove the owner's device: still listed, still speaks
+    apply(&mut w, &s, &at(step(key(1), key(60), 3, Change::Remove(key(61))), 1000)).unwrap();
+    assert!(speaker_ok(&w, &s, &key(1), &key(61)));
+    assert_eq!(apply(&mut w, &s, &at(step(key(1), key(80), 4, Change::Remove(key(61))), 2000)), Err(SignInRefused::Waiting));
+    // the owner's device contests: the asking is gone, and a new one starts over
+    apply(&mut w, &s, &step(key(1), key(61), 4, Change::Contest)).unwrap();
+    assert!(w.accounts[i].pending.is_empty());
+    apply(&mut w, &s, &at(step(key(1), key(60), 5, Change::Remove(key(61))), 1000 + signin::WAIT)).unwrap();
+    assert!(speaker_ok(&w, &s, &key(1), &key(61)), "asked again, not removed");
+    // a stranger or the thief's way contests nothing
+    assert_eq!(apply(&mut w, &s, &step(key(1), key(80), 6, Change::Contest)), Err(SignInRefused::NotSpeaker));
+    // a way the owner's device adds is vouched; it may remove the thief's at once
+    apply(&mut w, &s, &step(key(1), key(61), 6, Change::Add(Way { key: key(62), kind: DEVICE }))).unwrap();
+    assert!(w.accounts[i].vouched.contains(&key(62)));
+    apply(&mut w, &s, &step(key(1), key(62), 7, Change::Remove(key(80)))).unwrap();
+    assert!(!speaker_ok(&w, &s, &key(1), &key(80)));
+}
+
+// Every device lost: the recovery key alone adds a new way and uses the
+// account; it asks to remove the lost device and, a week of log time later
+// with nobody contesting, removes it; with no vouched way left the new way
+// witnesses the hand-over, which vouches for it.
+#[test]
+fn every_device_lost_the_recovery_key_waits_and_then_hands_over() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    let i = signin::find(&w, &key(1)).unwrap();
+    apply(&mut w, &s, &step(key(1), key(60), 2, Change::Add(Way { key: key(90), kind: DEVICE }))).unwrap();
+    assert!(speaker_ok(&w, &s, &key(1), &key(90)), "the new device signs in at once");
+    apply(&mut w, &s, &at(step(key(1), key(60), 3, Change::Remove(key(61))), 5000)).unwrap();
+    assert_eq!(
+        apply(&mut w, &s, &at(step(key(1), key(60), 4, Change::Remove(key(61))), 5000 + signin::WAIT - 1)),
+        Err(SignInRefused::Waiting)
+    );
+    apply(&mut w, &s, &at(step(key(1), key(90), 4, Change::Remove(key(61))), 5000 + signin::WAIT)).unwrap();
+    assert!(!speaker_ok(&w, &s, &key(1), &key(61)));
+    assert!(w.accounts[i].vouched.is_empty());
+    apply(&mut w, &s, &step(key(1), key(60), 5, Change::Root(key(70), key(90)))).unwrap();
+    assert_eq!(w.accounts[i].vouched, vec![key(90)]);
+    assert!(!speaker_ok(&w, &s, &key(1), &key(60)));
 }
 
 #[test]
@@ -457,8 +518,8 @@ fn adding_stops_at_the_limit_and_removing_never_does() {
             break;
         }
         if w.accounts[0].ways.len() >= MAX_WAYS {
-            // the root revokes one: always allowed
-            apply(&mut w, &s, &step(OWNER, OWNER, seq, Change::Remove(k(next)))).unwrap();
+            // a vouched way revokes one: always allowed, at once
+            apply(&mut w, &s, &step(OWNER, key(50), seq, Change::Remove(k(next)))).unwrap();
             seq += 1;
         }
         assert!(next < 1000);
@@ -470,7 +531,11 @@ fn adding_stops_at_the_limit_and_removing_never_does() {
         apply(&mut w, &s, &step(OWNER, key(50), seq, Change::Remove(x))).unwrap();
         seq += 1;
     }
+    // the root removes the last vouched way: asked, then done a week later
     apply(&mut w, &s, &step(OWNER, OWNER, seq, Change::Remove(key(50)))).unwrap();
+    assert!(speaker_ok(&w, &s, &OWNER, &key(50)));
+    apply(&mut w, &s, &at(step(OWNER, OWNER, seq + 1, Change::Remove(key(50))), signin::WAIT)).unwrap();
+    assert!(!speaker_ok(&w, &s, &OWNER, &key(50)));
 }
 
 proptest! {
@@ -501,7 +566,14 @@ proptest! {
             match ways.iter().find(|x| x.key != target) { Some(x) => x.key, None => OWNER }
         };
         let last = w.accounts[0].last;
-        prop_assert_eq!(apply(&mut w, &s, &step(OWNER, by, last + 1, Change::Remove(target))), Ok(()));
+        // (the steps above ran at log time 0)
+        prop_assert_eq!(apply(&mut w, &s, &at(step(OWNER, by, last + 1, Change::Remove(target)), signin::WAIT)), Ok(()));
+        // a vouched way removed by the root or an unvouched way: asked now,
+        // done once the wait is over
+        if speaker_ok(&w, &s, &OWNER, &target) {
+            let last = w.accounts[0].last;
+            prop_assert_eq!(apply(&mut w, &s, &at(step(OWNER, by, last + 1, Change::Remove(target)), 3 * signin::WAIT)), Ok(()));
+        }
         prop_assert!(!speaker_ok(&w, &s, &OWNER, &target));
     }
 }

@@ -1,5 +1,5 @@
 use crate::Error;
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 
 pub type Key = [u8; 32];
 
@@ -195,7 +195,8 @@ static EMPTY: GenKeys = GenKeys {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Signers {
     pub owner: Key,
-    pub root: Key,
+    // none: no root counts (a box that held the account and lost it)
+    pub root: Option<Key>,
     pub devices: Vec<Key>,
 }
 
@@ -204,13 +205,16 @@ impl Signers {
     pub fn root(owner: Key) -> Signers {
         Signers {
             owner,
-            root: owner,
+            root: Some(owner),
             devices: vec![],
         }
     }
 
     pub fn accepts(&self, signer: &Key) -> bool {
-        commonty_storage_core::account::may_sign(&self.root, &self.devices, signer)
+        match &self.root {
+            Some(root) => commonty_storage_core::account::may_sign(root, &self.devices, signer),
+            None => self.devices.contains(signer),
+        }
     }
 }
 
@@ -344,10 +348,11 @@ pub fn fingerprint_bytes(owner: &Key) -> [u8; 16] {
     out
 }
 
+// strict: a small-order (weak) key, or a non-canonical signature, never verifies
 pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
     match VerifyingKey::from_bytes(owner) {
         Ok(key) => key
-            .verify(message, &ed25519_dalek::Signature::from_bytes(signature))
+            .verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
             .is_ok(),
         Err(_) => false,
     }
@@ -410,6 +415,28 @@ pub(crate) fn unbase32(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The identity point as a key, with R the identity and S zero: a plain
+    // Ed25519 check takes it for any message; the strict one never does
+    #[test]
+    fn a_small_order_key_signs_nothing() {
+        use ed25519_dalek::Verifier;
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut sig = [0u8; 64];
+        sig[0] = 1;
+        let k = VerifyingKey::from_bytes(&identity).unwrap();
+        let s = ed25519_dalek::Signature::from_bytes(&sig);
+        assert!(k.verify(b"anything", &s).is_ok(), "the plain check takes it");
+        assert!(!verify(&identity, b"anything", &sig), "the strict one does not");
+        // and nobody is the root in a Signers that holds none
+        let nobody = Signers {
+            owner: identity,
+            root: None,
+            devices: vec![],
+        };
+        assert!(!nobody.accepts(&identity) && !nobody.accepts(&[0; 32]));
+    }
 
     #[test]
     fn recovery_key_round_trips_and_catches_typos() {

@@ -1,5 +1,5 @@
 use crate::wire::{Key, MOST_FRAME};
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
@@ -142,7 +142,7 @@ impl Client {
         let mut message = BINDING.to_vec();
         message.extend_from_slice(&remote);
         VerifyingKey::from_bytes(box_key)
-            .and_then(|k| k.verify(&message, &Signature::from_bytes(&sig)))
+            .and_then(|k| k.verify_strict(&message, &Signature::from_bytes(&sig)))
             .map_err(|_| err("the other end is not that box"))?;
         Ok(Client {
             stream,
@@ -219,7 +219,7 @@ mod tests {
         message.extend_from_slice(&s.public);
         assert!(k
             .verifying_key()
-            .verify(&message, &Signature::from_bytes(&s.signature))
+            .verify_strict(&message, &Signature::from_bytes(&s.signature))
             .is_ok());
         assert_eq!(s.public, Static::of(&k).public);
         assert_ne!(

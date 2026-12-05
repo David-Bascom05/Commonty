@@ -245,35 +245,27 @@ pub fn hands_over_after(links: &[Link], from: usize) -> bool {
     false
 }
 
-// whether a device of `devices` took part in the links from `from` on:
-// signed one or witnessed a hand-over
-pub fn backed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
-    witnessed_after(links, from, devices) || signed_after(links, from, devices)
-}
-
-// whether a link from `from` on hands over witnessed by one of `devices`
-pub fn witnessed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
+// Whether a device vouched for at `from` took part in the links from `from`
+// on: signed one, or witnessed a hand-over, while still listed. The set
+// starts from `v0` (vouched at `from`) and follows the branch: a device it
+// drops is gone for good, and one a vouched device adds is in at once (that
+// link is already backed). A hand-over made with none vouched (the
+// recovery path) vouches for nobody here: the old root alone makes those.
+pub fn backed_from(links: &[Link], from: usize, v0: &[Hash]) -> bool {
+    let mut v = v0.to_vec();
     let mut i = from;
     while i < links.len() {
-        if links[i].hands_over && contains_key(devices, &links[i].witness) {
+        let l = &links[i];
+        if contains_key(&v, &l.signer) || (l.hands_over && contains_key(&v, &l.witness)) {
             return true;
         }
+        v = vouched_step(&v, &[], &l.devices, false);
         i += 1;
     }
     false
 }
 
-// whether a link from `from` on is signed by one of `devices`
-pub fn signed_after(links: &[Link], from: usize, devices: &[Hash]) -> bool {
-    let mut i = from;
-    while i < links.len() {
-        if contains_key(devices, &links[i].signer) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
+
 
 // The owner's hand-over against a branch only a root key made
 // (docs/design/storage.md, Replacing the recovery key): a box holding `held`
@@ -290,7 +282,7 @@ pub fn race_wins(first: &Hash, held: &[Link], new: &[Link], common: usize) -> bo
         return false;
     }
     let v = vouched(first, held, common);
-    hands_over_after(new, common) && backed_after(new, common, &v) && !backed_after(held, common, &v)
+    hands_over_after(new, common) && backed_from(new, common, &v) && !backed_from(held, common, &v)
 }
 
 // the recovery half stays, but at a hand-over

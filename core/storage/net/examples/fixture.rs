@@ -245,7 +245,20 @@ fn race_cases() -> Vec<(&'static str, Account, Account)> {
     let stolen = hand(&two, &root, &thief, &b);
     // every device lost: the recovery key lists a new device and hands over
     let recovered = hand(&set(&base, root.signer(), vec![nm.clone()], rec), &root, &n1, &n9);
+    // a device vouched at the fork approved another, which witnessed: kept
+    let c3 = dev(33);
+    let cm = member(&c3, 33);
+    let mut approved = two.clone();
+    approved
+        .append(&a, 0, rec, vec![am.clone(), bm.clone(), cm.clone()], &any, None, &[cm.seal])
+        .unwrap();
+    let approved = hand(&approved, &root, &n1, &c3);
+    let lost = hand(&base, &root, &thief, &a);
     vec![
+        ("stolen device over an approved witness", approved.clone(), hand(&two, &root, &thief, &b)),
+        ("old key over an approved witness", approved, hand(&set(&two, root.signer(), vec![tm.clone()], rec), &root, &thief, &t)),
+        ("old key over the recovery path", recovered.clone(), rival.clone()),
+        ("a lost device and the old key over the recovery path", recovered.clone(), lost),
         ("owner over thief", rival.clone(), owner.clone()),
         ("thief over owner", owner.clone(), rival.clone()),
         ("owner over an earlier fork with two hand-overs", deep.clone(), owner2.clone()),

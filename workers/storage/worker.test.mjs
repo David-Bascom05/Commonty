@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  accountDevices, accountCheck, pinnedOf, replacesAccount, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
+  accountDevices, accountCheck, pinnedOf, replacesAccount, smallOrder, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
   peekRequest, sealRequest, stripeValid, unhex,
 } from './worker.js';
 
@@ -1274,4 +1274,15 @@ test('racing hand-overs: the same rule as the boxes', async () => {
   assert.equal(await take(c.held), 200);
   assert.equal(await take(owner), 200);
   assert.equal(await take(c.held), 409, 'the thief never takes it back');
+});
+
+// A small-order key verifies forged signatures under a plain Ed25519 check:
+// here it signs nothing (the identity point, R the identity and S zero)
+test('a small-order key signs nothing', async () => {
+  const identity = new Uint8Array(32); identity[0] = 1;
+  const sig = new Uint8Array(64); sig[0] = 1;
+  assert.equal(smallOrder(identity), true);
+  assert.equal(smallOrder(unhex(fixture.owner)), false);
+  const kp = { owner: identity, signedPart: new TextEncoder().encode('anything'), signature: sig };
+  assert.equal(await keepValid(kp, new Set([hex(identity)])), false);
 });

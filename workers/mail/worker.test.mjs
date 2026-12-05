@@ -9,7 +9,7 @@ import {
 import { local } from './local.mjs';
 import worker, {
   CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
-  makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex,
+  makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder,
 } from './worker.js';
 
 // what the Rust side made (cargo run -p commonty-mail --example fixture)
@@ -716,4 +716,13 @@ test('a forged result in a message from outside reaches the inbox as unverified'
   const parts = await messageOf(env, ANN, m.id);
   const opened = await openSealed(annMail.secret, encodeSealed(parts.head, parts.pieces));
   assert.deepEqual(JSON.parse(decoder.decode(opened.json)).checks, { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
+});
+
+// a small-order key never signs (it verifies forged signatures under a plain check)
+test('a small-order key signs nothing', () => {
+  const identity = new Uint8Array(32); identity[0] = 1;
+  assert.equal(smallOrder(identity), true);
+  const p = new Uint8Array(32).fill(0xff); p[0] = 0xec; p[31] = 0xff;
+  assert.equal(smallOrder(p), true, 'the top bit is ignored');
+  assert.equal(smallOrder(new Uint8Array(32).fill(7)), false);
 });

@@ -8,7 +8,7 @@ use commonty_accounts_core::username::Name;
 use commonty_accounts_worker::password;
 use commonty_accounts_worker::service::{check_log, record_key, Reply, Service, MAILBOX_SECS};
 use commonty_accounts_worker::wire::{
-    chain, hold_bytes, request, root_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
+    chain, hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
     SSH_NAMESPACE,
 };
 use ed25519_dalek::{Signer, SigningKey};
@@ -132,6 +132,7 @@ fn register(account: u8, seq: u64, root: u8, device: u8) -> Signed {
         seq,
         change: Change::Register(public(root), w),
         proven: true,
+        at: 0,
     });
     let mut s = signed(&act, account);
     s.proof = Some(way_proof(public(account), &w, device));
@@ -156,6 +157,7 @@ fn add_way(account: u8, by: u8, seq: u64, key: u8, kind: u8) -> Signed {
         seq,
         change: Change::Add(w),
         proven: true,
+        at: 0,
     });
     let mut s = signed(&act, by);
     s.proof = Some(way_proof(public(account), &w, key));
@@ -169,6 +171,7 @@ fn remove_way(account: u8, by: u8, seq: u64, key: u8) -> Signed {
         seq,
         change: Change::Remove(public(key)),
         proven: true,
+        at: 0,
     });
     signed(&act, by)
 }
@@ -503,16 +506,19 @@ fn a_revoked_device_is_refused_by_the_worker() {
         .unwrap();
 }
 
-fn rotate_root(account: u8, by: u8, seq: u64, new: u8, proof_by: Option<u8>) -> Signed {
+fn rotate_root(account: u8, by: u8, seq: u64, new: u8, proof_by: Option<u8>, witness: u8) -> Signed {
     let act = Act::SignIn(Step {
         account: public(account),
         by: public(by),
         seq,
-        change: Change::Root(public(new)),
+        change: Change::Root(public(new), public(witness)),
         proven: true,
+        at: 0,
     });
     let mut s = signed(&act, by);
-    s.root_proof = proof_by.map(|p| hex::encode(signing(p).sign(&root_bytes(&fleet(), &public(account), &public(new))).to_bytes()));
+    let msg = rotate_bytes(&fleet(), &public(account), &public(by), &public(new), &public(witness), seq);
+    s.root_proof = proof_by.map(|p| hex::encode(signing(p).sign(&msg).to_bytes()));
+    s.proof = Some(hex::encode(signing(witness).sign(&msg).to_bytes()));
     s
 }
 
@@ -533,24 +539,38 @@ fn the_root_hands_over_and_the_old_one_is_refused() {
     w.post("/v1/mail-key", json!({ "account": hex::encode(public(OWNER)), "gen": 0, "key": hex::encode(k),
         "by": hex::encode(public(60)), "seq": 1, "signature": hex::encode(sig.to_bytes()) }))
         .unwrap();
-    refused(w.one(rotate_root(OWNER, 50, 2, 70, Some(70))), "NotSpeaker");
-    refused(w.one(rotate_root(OWNER, 60, 2, 70, None)), "NotProven");
-    refused(w.one(rotate_root(OWNER, 60, 2, 70, Some(71))), "bad signature");
-    refused(w.one(rotate_root(OWNER, 60, 2, 50, Some(50))), "Taken");
-    w.one(rotate_root(OWNER, 60, 2, 70, Some(70))).unwrap();
+    refused(w.one(rotate_root(OWNER, 50, 2, 70, Some(70), 50)), "NotSpeaker");
+    refused(w.one(rotate_root(OWNER, 60, 2, 70, None, 50)), "NotProven");
+    refused(w.one(rotate_root(OWNER, 60, 2, 70, Some(71), 50)), "bad signature");
+    refused(w.one(rotate_root(OWNER, 60, 2, 50, Some(50), 50)), "Taken");
+    // a way the root alone added witnesses nothing while the device is vouched
+    w.one(add_way(OWNER, 60, 2, 52, DEVICE)).unwrap();
+    refused(w.one(rotate_root(OWNER, 60, 3, 70, Some(70), 52)), "NotSpeaker");
+    w.one(rotate_root(OWNER, 60, 3, 70, Some(70), 50)).unwrap();
     assert!(!w.store.0.keys().any(|k| k.starts_with("x:")), "the old root's mail key went");
     w.now += 86400;
     refused(w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 60)), "NotSpeaker");
-    refused(w.one(add_way(OWNER, 60, 3, 52, DEVICE)), "NotSpeaker");
-    refused(w.one(rotate_root(OWNER, 60, 3, 71, Some(71))), "NotSpeaker");
+    refused(w.one(add_way(OWNER, 60, 4, 53, DEVICE)), "NotSpeaker");
+    refused(w.one(rotate_root(OWNER, 60, 4, 71, Some(71), 50)), "NotSpeaker");
     w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 70)).unwrap();
-    w.one(add_way(OWNER, 70, 3, 52, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 70, 4, 54, DEVICE)).unwrap();
     let st = check_log(fleet(), &admins(), &w.records()).unwrap();
     let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
     assert_eq!(st.signin.accounts[i].root, public(70));
     assert_eq!(st.signin.accounts[i].storage, public(60));
     let again = w.restarted();
     assert_eq!(again.head(), w.s.head());
+    // the root asks to remove the vouched device: asked only, the device
+    // contests, and a removal a week later is asked again, not done
+    w.one(remove_way(OWNER, 70, 5, 50)).unwrap();
+    refused(w.one(remove_way(OWNER, 70, 6, 50)), "Waiting");
+    let contest = Act::SignIn(Step { account: public(OWNER), by: public(50), seq: 6, change: Change::Contest, proven: true, at: 0 });
+    w.one(signed(&contest, 50)).unwrap();
+    w.now += commonty_accounts_core::signin::WAIT;
+    w.one(remove_way(OWNER, 70, 7, 50)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
+    assert!(commonty_accounts_core::signin::listed(&st.signin.accounts[i].ways, &public(50)));
 }
 
 #[test]
@@ -582,6 +602,7 @@ fn the_admin_key_makes_the_first_invite_and_nothing_else() {
         seq: 1,
         change: Change::Register(fleet(), Way { key: public(50), kind: DEVICE }),
         proven: true,
+        at: 0,
     });
     let mut r = by_admin(&admin(), &fleet_in);
     r.proof = Some(way_proof(fleet(), &Way { key: public(50), kind: DEVICE }, 50));

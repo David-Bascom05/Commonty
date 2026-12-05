@@ -7,9 +7,20 @@
 // its root or a listed way: whatever key its invite named no longer counts,
 // and a removed way never comes back, so a revoked device is refused for good.
 // The root itself is replaced only by the root (`Root`, the recovery key
-// replaced: docs/design/storage.md): co-signed by the new root, a key nobody
-// uses; the old root joins the removed keys and speaks for nobody again. The
-// account's storage name, the first root, stays (`storage`).
+// replaced: docs/design/storage.md), witnessed by a vouched way and
+// co-signed by the new root, a key nobody uses; the old root joins the
+// removed keys and speaks for nobody again. The account's storage name, the
+// first root, stays (`storage`).
+//
+// Vouched ways (docs/design/accounts.md, Losing things): the first way, and
+// any a vouched way added. A way the root alone (or an unvouched way) added
+// is not vouched, so a holder of the old recovery key alone vouches for
+// nobody. The root or an unvouched way removes a vouched way only after
+// asking and waiting `WAIT` of log time, and any step a vouched way signs
+// meanwhile (`Contest`, or any other) cancels the asking: an owner with a
+// device keeps it, an owner who lost every device waits and then removes the
+// lost ones. With no vouched way left, any listed way witnesses the
+// hand-over, which vouches for every way listed then.
 // Every key speaks for at most one account. A key is added only when it
 // co-signed the step (`proven`, checked by the caller like every signature),
 // so nobody lists someone else's key, and a removal is never refused for
@@ -29,6 +40,16 @@ pub const MAX_WAYS: usize = 32;
 // and at most this many ways ever added (listed and removed), so the state
 // stays small; removing is never refused for it
 pub const MAX_KEYS: usize = 256;
+// how long the root or an unvouched way waits to remove a vouched way: a
+// week of log time, for a device of the owner's to contest it
+pub const WAIT: u64 = 7 * 24 * 3600;
+
+// a vouched way the root or an unvouched way asked to remove, and when
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pending {
+    pub key: Key,
+    pub since: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Way {
@@ -48,6 +69,9 @@ pub struct Ways {
     pub removed: Vec<Key>,
     // the highest sequence number of the account's sign-in steps
     pub last: u64,
+    // the ways a vouched way brought in, and those asked to be removed
+    pub vouched: Vec<Key>,
+    pub pending: Vec<Pending>,
 }
 
 #[derive(Clone, Debug)]
@@ -61,8 +85,11 @@ pub enum Change {
     Register(Key, Way),
     Add(Way),
     Remove(Key),
-    // the root handed over to a new key, by the root in force alone
-    Root(Key),
+    // the root handed over to a new key, by the root in force, witnessed by
+    // a vouched way (any way when none is vouched)
+    Root(Key, Key),
+    // a vouched way cancels every removal asked of a vouched way
+    Contest,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +101,8 @@ pub struct Step {
     pub change: Change,
     // every key the step adds, besides the account's own, co-signed it
     pub proven: bool,
+    // log time, the Worker's stamp (not signed)
+    pub at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +124,8 @@ pub enum SignInRefused {
     NotProven,
     // the account was removed from the names log
     Removed,
+    // a vouched way's removal asked by the root or an unvouched way: not yet
+    Waiting,
 }
 
 pub fn new_sign_in() -> SignIn {
@@ -303,6 +334,30 @@ fn check_add(
     Ok(())
 }
 
+fn pending_is(p: &Pending, k: &Key) -> bool {
+    same_key(&p.key, k)
+}
+
+// when the removal of `k` was asked, if it was
+pub fn pending_since(pending: &[Pending], k: &Key) -> Option<u64> {
+    let mut i = 0;
+    while i < pending.len() {
+        if pending_is(&pending[i], k) {
+            return Some(pending[i].since);
+        }
+        i += 1;
+    }
+    None
+}
+
+// whether a removal is only asked now: of a vouched way, by the root or an
+// unvouched way, not asked before
+fn only_asks(w: &Ways, k: &Key, by: &Key) -> bool {
+    contains_key(&w.vouched, k)
+        && !contains_key(&w.vouched, by)
+        && matches!(pending_since(&w.pending, k), None)
+}
+
 // A new root: only the root in force hands over, co-signed by the new one,
 // which must be a key nobody uses or waits for; the old one is kept among the
 // removed, bounded like an added way
@@ -311,6 +366,7 @@ fn check_root(
     names: &Names,
     a: usize,
     k: &Key,
+    witness: &Key,
     by: &Key,
     proven: bool,
 ) -> Result<(), SignInRefused> {
@@ -319,6 +375,13 @@ fn check_root(
     }
     if !proven {
         return Err(SignInRefused::NotProven);
+    }
+    // a vouched way witnesses it, or any listed way when none is vouched
+    if !listed(&s.accounts[a].ways, witness) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if !s.accounts[a].vouched.is_empty() && !contains_key(&s.accounts[a].vouched, witness) {
+        return Err(SignInRefused::NotSpeaker);
     }
     if !free_way(s, names, k) {
         return Err(SignInRefused::Taken);
@@ -333,7 +396,7 @@ fn check_root(
     Ok(())
 }
 
-fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key) -> Result<(), SignInRefused> {
+fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key, at: u64) -> Result<(), SignInRefused> {
     if !speaks(&s.accounts[a], by) {
         return Err(SignInRefused::NotSpeaker);
     }
@@ -342,6 +405,26 @@ fn check_remove(s: &SignIn, a: usize, k: &Key, by: &Key) -> Result<(), SignInRef
     }
     if same_key(k, by) {
         return Err(SignInRefused::Itself);
+    }
+    // a vouched way, by the root or an unvouched way: asked, then removed
+    // once the wait is over
+    let w = &s.accounts[a];
+    if contains_key(&w.vouched, k) && !contains_key(&w.vouched, by) {
+        match pending_since(&w.pending, k) {
+            Some(since) => {
+                if at < since.saturating_add(WAIT) {
+                    return Err(SignInRefused::Waiting);
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_contest(s: &SignIn, a: usize, by: &Key) -> Result<(), SignInRefused> {
+    if !contains_key(&s.accounts[a].vouched, by) {
+        return Err(SignInRefused::NotSpeaker);
     }
     Ok(())
 }
@@ -366,16 +449,25 @@ pub fn check(s: &SignIn, names: &Names, st: &Step) -> Result<(), SignInRefused> 
                 if st.seq <= s.accounts[a].last {
                     return Err(SignInRefused::Replayed);
                 }
-                check_remove(s, a, k, &st.by)
+                check_remove(s, a, k, &st.by, st.at)
             }
             None => Err(SignInRefused::NotRegistered),
         },
-        Change::Root(k) => match find(s, &st.account) {
+        Change::Root(k, w) => match find(s, &st.account) {
             Some(a) => {
                 if st.seq <= s.accounts[a].last {
                     return Err(SignInRefused::Replayed);
                 }
-                check_root(s, names, a, k, &st.by, st.proven)
+                check_root(s, names, a, k, w, &st.by, st.proven)
+            }
+            None => Err(SignInRefused::NotRegistered),
+        },
+        Change::Contest => match find(s, &st.account) {
+            Some(a) => {
+                if st.seq <= s.accounts[a].last {
+                    return Err(SignInRefused::Replayed);
+                }
+                check_contest(s, a, &st.by)
             }
             None => Err(SignInRefused::NotRegistered),
         },
@@ -407,6 +499,72 @@ fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
         accounts[a].removed.push(old);
         accounts[a].root = *k;
         accounts[a].last = seq;
+        // a hand-over with none vouched vouches for every way listed now
+        if accounts[a].vouched.is_empty() {
+            let mut v = Vec::new();
+            let mut i = 0;
+            while i < accounts[a].ways.len() {
+                v.push(accounts[a].ways[i].key);
+                i += 1;
+            }
+            accounts[a].vouched = v;
+        }
+    }
+}
+
+// a way a vouched way added is vouched
+fn vouch(accounts: &mut Vec<Ways>, a: usize, k: &Key, by: &Key) {
+    if a < accounts.len() && contains_key(&accounts[a].vouched, by) {
+        accounts[a].vouched.push(*k);
+    }
+}
+
+// a step a vouched way signed cancels every removal asked
+fn contest(accounts: &mut Vec<Ways>, a: usize, by: &Key, seq: u64) {
+    if a < accounts.len() && contains_key(&accounts[a].vouched, by) {
+        accounts[a].pending = Vec::new();
+        accounts[a].last = seq;
+    }
+}
+
+fn ask_removal(accounts: &mut Vec<Ways>, a: usize, k: &Key, at: u64, seq: u64) {
+    if a < accounts.len() {
+        accounts[a].pending.push(Pending { key: *k, since: at });
+        accounts[a].last = seq;
+    }
+}
+
+fn keys_without(keys: &[Key], k: &Key) -> Vec<Key> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < keys.len() {
+        if !same_key(&keys[i], k) {
+            out.push(keys[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn pending_without(pending: &[Pending], k: &Key) -> Vec<Pending> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < pending.len() {
+        if !pending_is(&pending[i], k) {
+            out.push(pending[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+// a removed way is no longer vouched nor asked about
+fn unvouch(accounts: &mut Vec<Ways>, a: usize, k: &Key) {
+    if a < accounts.len() {
+        let v = keys_without(&accounts[a].vouched, k);
+        accounts[a].vouched = v;
+        let p = pending_without(&accounts[a].pending, k);
+        accounts[a].pending = p;
     }
 }
 
@@ -424,6 +582,8 @@ fn effect(s: &mut SignIn, st: &Step) {
         Change::Register(root, w) => {
             let mut ways = Vec::new();
             ways.push(*w);
+            let mut vouched = Vec::new();
+            vouched.push(w.key);
             s.accounts.push(Ways {
                 account: st.account,
                 root: *root,
@@ -431,18 +591,36 @@ fn effect(s: &mut SignIn, st: &Step) {
                 ways,
                 removed: Vec::new(),
                 last: st.seq,
+                vouched,
+                pending: Vec::new(),
             });
         }
         Change::Add(w) => match find(s, &st.account) {
-            Some(a) => add_way(&mut s.accounts, a, w, st.seq),
+            Some(a) => {
+                add_way(&mut s.accounts, a, w, st.seq);
+                vouch(&mut s.accounts, a, &w.key, &st.by);
+                contest(&mut s.accounts, a, &st.by, st.seq);
+            }
             None => {}
         },
         Change::Remove(k) => match find(s, &st.account) {
-            Some(a) => remove_way(&mut s.accounts, a, k, st.seq),
+            Some(a) => {
+                if only_asks(&s.accounts[a], k, &st.by) {
+                    ask_removal(&mut s.accounts, a, k, st.at, st.seq);
+                } else {
+                    remove_way(&mut s.accounts, a, k, st.seq);
+                    unvouch(&mut s.accounts, a, k);
+                    contest(&mut s.accounts, a, &st.by, st.seq);
+                }
+            }
             None => {}
         },
-        Change::Root(k) => match find(s, &st.account) {
+        Change::Root(k, _) => match find(s, &st.account) {
             Some(a) => move_root(&mut s.accounts, a, k, st.seq),
+            None => {}
+        },
+        Change::Contest => match find(s, &st.account) {
+            Some(a) => contest(&mut s.accounts, a, &st.by, st.seq),
             None => {}
         },
     }

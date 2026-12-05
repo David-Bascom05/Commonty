@@ -237,8 +237,29 @@ class Reader {
 }
 
 // Ed25519 through WebCrypto, which Workers and Node both have
+// The small-order Ed25519 points (libsodium's list; the top bit ignored): a
+// key among them verifies forged signatures under a plain check, so none is
+// ever a signer here, whatever WebCrypto does
+const SMALL_ORDER = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+];
+export function smallOrder(key) {
+  if (key.length !== 32) return true;
+  const k = Uint8Array.from(key);
+  k[31] &= 0x7f;
+  const h = Array.from(k, (b) => b.toString(16).padStart(2, '0')).join('');
+  return SMALL_ORDER.includes(h);
+}
+
 async function verify(key, message, sig) {
   try {
+    if (smallOrder(key)) return false;
     const k = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
     return await crypto.subtle.verify({ name: 'Ed25519' }, k, sig, message);
   } catch {
@@ -553,8 +574,16 @@ export async function accountDevices(acc, owner) {
 // src/account.rs, race_wins): `next` hands over from the fork on and a device
 // vouched for at the fork took part in it (signed a link or witnessed the
 // hand-over); none took part in `old` from the fork on
-const backed = (acc, from, v) => acc.links.slice(from)
-  .some((l) => v.includes(hex(l.signer)) || (l.newRoot !== null && v.includes(l.witness)));
+// (storage/core/src/account.rs, backed_from): the set follows the branch,
+// a device it drops gone for good
+function backed(acc, from, v0) {
+  let v = [...v0];
+  for (const l of acc.links.slice(from)) {
+    if (v.includes(hex(l.signer)) || (l.newRoot !== null && v.includes(l.witness))) return true;
+    v = v.filter((d) => l.devices.includes(d));
+  }
+  return false;
+}
 export function raceWins(old, next, common) {
   if (common === 0 || common >= old.links.length || common >= next.links.length) return false;
   const v = vouchedAt(old, common);

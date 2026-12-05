@@ -43,6 +43,7 @@ pub enum Kind {
     Demote,
     RemoveMember,
     RotateRoot,
+    Contest,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -61,6 +62,7 @@ pub const KINDS: &[Kind] = &[
     Kind::Demote,
     Kind::RemoveMember,
     Kind::RotateRoot,
+    Kind::Contest,
 ];
 
 impl Kind {
@@ -85,6 +87,7 @@ impl Kind {
             Kind::Demote => "demote",
             Kind::RemoveMember => "remove-member",
             Kind::RotateRoot => "rotate-root",
+            Kind::Contest => "contest",
         }
     }
 
@@ -105,6 +108,7 @@ impl Kind {
             Kind::Demote => 13,
             Kind::RemoveMember => 14,
             Kind::RotateRoot => 15,
+            Kind::Contest => 16,
         }
     }
 
@@ -127,7 +131,8 @@ impl Kind {
                 Change::Register(..) => Kind::Register,
                 Change::Add(_) => Kind::AddWay,
                 Change::Remove(_) => Kind::RemoveWay,
-                Change::Root(_) => Kind::RotateRoot,
+                Change::Root(..) => Kind::RotateRoot,
+                Change::Contest => Kind::Contest,
             },
         }
     }
@@ -338,6 +343,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 seq: s.seq,
                 change: Change::Register(root, w),
                 proven,
+                at,
             })
         }
         Kind::AddWay => {
@@ -358,22 +364,43 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 seq: s.seq,
                 change: Change::Add(w),
                 proven,
+                at,
             })
         }
         Kind::RotateRoot => {
             none(&s.name)?;
-            none(&s.key)?;
+            // the new root and the witnessing way both sign rotate_bytes: bound
+            // to this rotation, its old root and its sequence number
             let root = key(&s.root)?;
+            let witness = key(&s.key)?;
+            let msg = rotate_bytes(owner, &signer, &by, &root, &witness, s.seq);
             match root_proof {
-                Some(p) => proofs.push((root, root_bytes(owner, &signer, &root), p)),
+                Some(p) => proofs.push((root, msg.clone(), p)),
+                None => proven = false,
+            }
+            match way_proof {
+                Some(p) => proofs.push((witness, msg, p)),
                 None => proven = false,
             }
             Act::SignIn(Step {
                 account: signer,
                 by,
                 seq: s.seq,
-                change: Change::Root(root),
+                change: Change::Root(root, witness),
                 proven,
+                at,
+            })
+        }
+        Kind::Contest => {
+            none(&s.name)?;
+            none(&s.key)?;
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Contest,
+                proven: true,
+                at,
             })
         }
         Kind::RemoveWay => {
@@ -385,6 +412,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 seq: s.seq,
                 change: Change::Remove(key(&s.key)?),
                 proven: true,
+                at,
             })
         }
         _ => {
@@ -415,7 +443,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
         none(&s.root)?;
         none(&s.root_proof)?;
     }
-    if !matches!(kind, Kind::Register | Kind::AddWay) {
+    if !matches!(kind, Kind::Register | Kind::AddWay | Kind::RotateRoot) {
         none(&s.proof)?;
     }
     Ok(Parsed {
@@ -463,7 +491,11 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
                 b.extend_from_slice(&w.key);
             }
             Change::Remove(k) => b.extend_from_slice(k),
-            Change::Root(k) => b.extend_from_slice(k),
+            Change::Root(k, w) => {
+                b.extend_from_slice(k);
+                b.extend_from_slice(w);
+            }
+            Change::Contest => {}
         },
     }
     b
@@ -486,6 +518,21 @@ pub fn root_bytes(owner: &Key, account: &Key, root: &Key) -> Vec<u8> {
     b.extend_from_slice(owner);
     b.extend_from_slice(account);
     b.extend_from_slice(root);
+    b
+}
+
+pub const ROTATE_DOMAIN: &[u8] = b"commonty-accounts-rotate-root/v1\0";
+
+// what the new root and the witnessing way sign to hand the root over: this
+// account, its root now, the new root, the witness and the step's number
+pub fn rotate_bytes(owner: &Key, account: &Key, by: &Key, root: &Key, witness: &Key, seq: u64) -> Vec<u8> {
+    let mut b = ROTATE_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(root);
+    b.extend_from_slice(witness);
+    b.extend_from_slice(&seq.to_be_bytes());
     b
 }
 
@@ -584,7 +631,11 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
                 s.way = Some(w.kind);
             }
             Change::Remove(k) => s.key = Some(hex::encode(k)),
-            Change::Root(k) => s.root = Some(hex::encode(k)),
+            Change::Root(k, w) => {
+                s.root = Some(hex::encode(k));
+                s.key = Some(hex::encode(w));
+            }
+            Change::Contest => {}
         },
     }
     match sig {
@@ -645,7 +696,8 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Register(root, w) => vec![*root, w.key],
             Change::Add(w) => vec![w.key],
             Change::Remove(k) => vec![*k],
-            Change::Root(k) => vec![*k],
+            Change::Root(k, w) => vec![*k, *w],
+            Change::Contest => vec![],
         },
     };
     if named.iter().chain(p.proofs.iter().map(|(k, _, _)| k)).any(|k| k == owner) {

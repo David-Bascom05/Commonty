@@ -728,13 +728,16 @@ impl Service {
         for a in &acts {
             if let Act::SignIn(st) = a {
                 if let Change::Remove(k) = st.change {
-                    if self.mail_keys.get(&st.account).is_some_and(|m| m.by == hex::encode(k)) {
+                    // only asked (a vouched way, waiting): still listed, its key stays
+                    let still = signin::find(&state.signin, &st.account)
+                        .is_some_and(|i| signin::listed(&state.signin.accounts[i].ways, &k));
+                    if !still && self.mail_keys.get(&st.account).is_some_and(|m| m.by == hex::encode(k)) {
                         self.mail_keys.remove(&st.account);
                         w.delete.push(format!("x:{}", hex::encode(st.account)));
                     }
                 }
                 // a replaced root's mail key goes with it, as a removed way's
-                if let Change::Root(_) = st.change {
+                if let Change::Root(..) = st.change {
                     let speaks = |by: &str| {
                         signin::find(&state.signin, &st.account).is_some_and(|i| {
                             let ways = &state.signin.accounts[i];
