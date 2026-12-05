@@ -218,27 +218,34 @@ impl Repo {
             args.push(p);
         }
         let mut child = self.cmd().args(&args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(not_installed)?;
-        let mut out = Vec::new();
-        let mut passed = after.is_none();
-        let mut next = None;
+        let mut out: Vec<Value> = Vec::new();
+        let mut started = after.is_none();
         if let Some(o) = child.stdout.take() {
             for rec in BufReader::new(o).split(0x1e) {
                 let Ok(rec) = rec else { break };
-                let s = String::from_utf8_lossy(&rec).trim_matches(|c| c == '\n' || c == '\0').to_string();
+                // the NUL git puts between commits, never a field's own (a root
+                // commit's empty parents end in one)
+                let s = String::from_utf8_lossy(&rec).trim_start_matches(['\n', '\0']).to_string();
                 let Some(c) = summary(&s) else { continue };
-                if !passed {
-                    passed = after.is_some_and(|a| c["id"].as_str().is_some_and(|id| id.starts_with(a)));
+                if !started {
+                    let id = c["id"].as_str().unwrap_or_default();
+                    started = after.is_some_and(|a| id.starts_with(a));
                     continue;
                 }
-                if out.len() == limit {
-                    next = out.last().map(|c: &Value| c["id"].clone());
+                out.push(c);
+                if out.len() > limit {
                     break;
                 }
-                out.push(c);
             }
         }
         let _ = child.kill();
         let _ = child.wait();
+        let next = if out.len() > limit {
+            out.truncate(limit);
+            out.last().map(|c| c["id"].clone())
+        } else {
+            None
+        };
         Ok(json!({ "commits": out, "next": next }))
     }
 

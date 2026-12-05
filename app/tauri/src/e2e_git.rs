@@ -57,8 +57,10 @@ fn a_repository_made_in_the_app_takes_a_stock_git_push_and_shows_it() {
     let log = ask(&repos, json!({ "do": "commits", "repo": "garden", "limit": 1 }));
     assert_eq!(log["commits"][0]["summary"], "Beans, and watering");
     assert_eq!(log["commits"][0]["author"]["name"], "david");
-    let older = ask(&repos, json!({ "do": "commits", "repo": "garden", "limit": 1, "after": log["next"] }));
-    assert_eq!(older["commits"][0]["summary"], "First planting");
+    assert_eq!(log["next"], log["commits"][0]["id"], "{log}");
+    let after = log["next"].clone();
+    let older = ask(&repos, json!({ "do": "commits", "repo": "garden", "limit": 1, "after": after }));
+    assert_eq!(older["commits"][0]["summary"], "First planting", "{older}");
     assert!(older["next"].is_null());
     let of_notes = ask(&repos, json!({ "do": "commits", "repo": "garden", "path": "docs/notes.md" }));
     assert_eq!(of_notes["commits"].as_array().unwrap().len(), 1);
