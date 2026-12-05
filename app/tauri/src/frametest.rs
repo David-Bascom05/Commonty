@@ -426,11 +426,15 @@ pub fn verdict(name: &str, value: &serde_json::Value) -> bool {
         bad.push(format!("the loopback listener was reached: {other:?}"));
     }
     // only the app's click script spoke: each cleaned link's place, then
-    // the forged places, and nothing from any hostile document
+    // the forged places, and nothing from any hostile document. A click
+    // here reaches the page as many times as the control click did (the
+    // pointer's press and xdotool's own click): each place that many times
+    let per = value["clicks"].as_array().map_or(0, Vec::len).max(1);
     let want: Vec<String> = ["0", "1", "2"]
         .iter()
         .map(|n| format!("cleaned: {{\"link\":{n}}}"))
         .chain(["3", "99", "-1", "1.5", "null"].iter().map(|n| format!("forged: {{\"link\":{n}}}")))
+        .flat_map(|m| std::iter::repeat_n(m, per))
         .collect();
     if value["ran"] != serde_json::json!(want) {
         bad.push(format!("the frame told the page {}, not {want:?}", value["ran"]));
