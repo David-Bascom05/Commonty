@@ -562,6 +562,8 @@ fn admins_cancel_invites_make_members_and_remove_but_never_the_owner() {
         check(&s, &entry(cy, 1, Action::Claim(name("cy")))),
         Err(Refused::NotInvited)
     );
+    // a used invite is no longer open: its key is bob's account
+    assert_eq!(check(&s, &entry(ann, 3, Action::CancelInvite(bob))), Err(Refused::HasAccount));
     // the owner is never made a member or removed, even by an admin
     assert_eq!(
         check(&s, &entry(ann, 3, Action::Demote(OWNER))),

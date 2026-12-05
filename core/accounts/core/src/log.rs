@@ -475,6 +475,10 @@ fn check_cancel(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     if !contains_key(&s.invited, k) {
         return Err(Refused::NotInvited);
     }
+    // a used invite's key is its account's: only an open invite is cancelled
+    if !matches!(account_of(&s.accounts, k), None) {
+        return Err(Refused::HasAccount);
+    }
     Ok(())
 }
 
