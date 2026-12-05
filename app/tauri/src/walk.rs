@@ -214,6 +214,14 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         }
         "storage_usage" => Ok(json!({ "used": 4_120_000_000_u64, "limit": 189_000_000_000_u64 })),
         "set_setting" => set_setting(text("name"), args["value"].clone()),
+        "change_pin" => {
+            let (now, new) = (text("pin"), text("newPin"));
+            if now.is_empty() {
+                Err("wrong PIN".into())
+            } else {
+                crate::devkey::check_new_pin(&new).map(|_| Value::Null)
+            }
+        }
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -428,6 +436,8 @@ fn desktop() -> Vec<Step> {
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsDevice", "__w.click('c-row .act', 'Keep'); __w.click('c-tabs button', 'This device')", "c-toggle"),
+        s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
+        s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-tabs button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
         s("AddKey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300)", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),

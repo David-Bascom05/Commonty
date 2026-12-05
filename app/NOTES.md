@@ -90,6 +90,14 @@ most, and its form does not submit short (`kit/pin.js`); the app refuses
 anything else when it makes the device key (`devkey::check_new_pin`). An
 existing key opens with the PIN it was made with, whatever its length.
 
+Settings, This device, Device PIN (stores that want one): `change_pin`
+takes the current PIN and a new 6-digit one, both through `take()`. The
+device key is opened with the current PIN, checked to be the key this
+device holds, kept again under the new PIN and read back with it; if that
+fails it is kept under the old PIN as before (`devkey::change_pin`). The
+device key is the only thing the PIN protects, and the key itself does not
+change, so nothing else is sealed again.
+
 ## Connections to boxes
 
 Boxes in the catalog named by network address (`net:<key>?direct=...&relay=...`,

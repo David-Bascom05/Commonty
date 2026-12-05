@@ -31,6 +31,14 @@ pub fn unlock(device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Resu
     device.unlock(pin.as_ref().map(|p| p.as_str()))
 }
 
+/// The device PIN changed: the current one, then the new; both arrive in
+/// memory that is wiped when the call ends
+#[tauri::command(async)]
+pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String> {
+    device.activity();
+    device.change_pin(&pin, &new_pin)
+}
+
 #[tauri::command]
 pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)

@@ -53,6 +53,36 @@ impl HeldKey {
     }
 }
 
+/// The device key kept under a new PIN: opened with the current one, put
+/// back under the new, and read back with it. The key itself stays the same;
+/// it is never written anywhere else. `public` is the key this device holds
+/// now, so a store that hands back another is caught before anything changes
+pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> Result<(), String> {
+    if !store.needs_pin() {
+        return Err(format!("{} keeps this device's key without a PIN", store.kind()));
+    }
+    check_new_pin(new)?;
+    let secret = match store.get(DEVICE_KEY, Some(now)) {
+        Ok(Some(k)) => k,
+        Ok(None) => return Err("this device has no key yet".into()),
+        Err(commonty_app_keystore::Error::Refused) => return Err("wrong PIN".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let bytes: Zeroizing<[u8; 32]> =
+        Zeroizing::new(secret.as_slice().try_into().map_err(|_| "the device key is damaged")?);
+    if FileDeviceKey::from_secret(*bytes).public() != *public {
+        return Err("the key store holds another key than this device's".into());
+    }
+    store.put(DEVICE_KEY, &secret, Some(new)).map_err(|e| e.to_string())?;
+    let back = store.get(DEVICE_KEY, Some(new)).ok().flatten();
+    if back.as_deref().map(|b| b.as_slice()) != Some(secret.as_slice()) {
+        // kept under the PIN it had, as before
+        store.put(DEVICE_KEY, &secret, Some(now)).map_err(|e| e.to_string())?;
+        return Err("the key store did not keep the key under the new PIN".into());
+    }
+    Ok(())
+}
+
 impl KeySigner for HeldKey {
     fn public(&self) -> Key {
         self.0.public()
@@ -110,6 +140,23 @@ mod tests {
         }
         assert!(store.get(DEVICE_KEY, Some("123456")).unwrap().is_none(), "nothing kept");
         HeldKey::load(&store, Some("123456")).unwrap();
+    }
+
+    #[test]
+    fn a_new_pin_opens_the_same_key_and_the_old_one_no_longer_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::new(dir.path().join("keys"));
+        let a = HeldKey::load(&store, Some("246802")).unwrap();
+        let me = a.public();
+        assert_eq!(change_pin(&store, "111111", "135790", &me).unwrap_err(), "wrong PIN");
+        assert_eq!(change_pin(&store, "246802", "1357", &me).unwrap_err(), "the device PIN must be exactly 6 digits");
+        assert!(change_pin(&store, "246802", "135790", &[9; 32]).is_err(), "another key is not re-kept");
+        HeldKey::load(&store, Some("246802")).unwrap();
+        change_pin(&store, "246802", "135790", &me).unwrap();
+        let b = HeldKey::load(&store, Some("135790")).unwrap();
+        assert_eq!(b.public(), me);
+        assert_eq!(b.seal_public(), a.seal_public());
+        assert!(HeldKey::load(&store, Some("246802")).is_err(), "the old PIN no longer opens it");
     }
 
     #[test]

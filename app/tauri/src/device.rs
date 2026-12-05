@@ -305,6 +305,13 @@ impl Device {
         true
     }
 
+    /// Settings, This device: the device key kept under a new PIN, while
+    /// unlocked; the key and everything it opens stay as they are
+    pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
+        let me = self.with_client(|c| Ok(c.device_key().public()))?;
+        crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
+    }
+
     pub fn lock(&self, why: Why) {
         let mut inner = self.inner();
         let why = inner.lock.lock(why);

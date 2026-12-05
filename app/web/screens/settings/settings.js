@@ -171,6 +171,13 @@ async function setting(name, value) {
   await refresh();
 }
 
+function pinRow() {
+  if (!needsPin()) return null;
+  const row = el("c-row", { icon: "key", title: "Device PIN", action: "Change" });
+  row.onaction = () => go("changePin");
+  return row;
+}
+
 function device() {
   const s = status.settings;
   const toggle = (label, on, name) => {
@@ -188,7 +195,7 @@ function device() {
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
-    section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }))),
+    section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
@@ -215,8 +222,12 @@ export const settings = {
 
 // a change on a page of its own: back to Settings, a card
 function flow(title, wide, ...children) {
+  return flowFrom("account", title, wide, ...children);
+}
+
+function flowFrom(tab, title, wide, ...children) {
   return el("div", { className: `flow${wide ? " wide" : ""}` },
-    el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("settings", { tab: "account" }) }, icon("back"), "Settings")),
+    el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("settings", { tab }) }, icon("back"), "Settings")),
     el("div", { className: "card-in" }, el("h1", { text: title }), ...children));
 }
 
@@ -315,4 +326,22 @@ export const password = {
     el("c-button", { label: "Save password", type: "submit", full: true })));
   },
   back,
+};
+
+// the device PIN: the current one, then the new; the key itself stays
+export const changePin = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    return flowFrom("device", "Change device PIN", false, form(async () => {
+      await invoke("change_pin", { pin: take("pin-now"), newPin: take("pin-new") });
+      toast("PIN changed");
+      go("settings", { tab: "device" });
+    },
+    el("c-pin", { id: "pin-now", label: "Current PIN", autofocus: true }),
+    el("c-pin", { id: "pin-new", label: "New PIN" }),
+    el("c-button", { label: "Save PIN", type: "submit", full: true })));
+  },
+  back() { go("settings", { tab: "device" }); return true; },
 };
