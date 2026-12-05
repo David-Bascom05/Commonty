@@ -659,6 +659,12 @@ pub fn run(app: tauri::AppHandle) {
     }
     let _ = APP.set(app.clone());
     std::thread::spawn(move || {
+        // the git world is made before the steps, not inside one (making
+        // its storage takes a while on a slow machine)
+        if let Err(e) = walk_git() {
+            eprintln!("walk: no git world: {e}");
+            std::process::exit(1);
+        }
         let start = std::time::Instant::now();
         while !LOADED.load(Ordering::SeqCst) {
             if start.elapsed() > Duration::from_secs(60) {
