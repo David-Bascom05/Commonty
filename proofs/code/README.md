@@ -93,15 +93,29 @@ account   same_hash               spec    true <-> equal                        
           step_ok                 proved  generation +1 (a device) or up by any (the root),  account.step_ok_spec
                                           or the same when no device left and no
                                           previous generation is sealed
-          links_ok, chain_ok      proved  first link the root's, each later one signed by   account.{links_ok,chain_ok}_spec
-                                          the root or a device of the link before and a
-                                          valid step (the model's AccountChain.ChainOk)
+          links_ok, chain_ok      proved  first link the first root's, each later one       account.{links_ok,chain_ok}_spec
+                                          signed by the root in force or a device of the
+                                          link before, a valid step, seals only to its
+                                          recovery half and devices, the recovery half
+                                          kept but at a hand-over, no root as a device
+                                          (the model's HandOver.ChainOk)
+          seals_ok, link_seals_ok proved  every recipient the recovery half or a device     account.seals_ok_spec
+          was_root, no_root_device proved the first root or one handed to before; none     account.{was_root,no_root_device}_spec
+          root_at, pinned         proved  the root in force (a fold); past every hand-over  account.{root_at,pinned}_spec
+          hand_over_ok,           proved  by the root in force, generation up and sealed,   account.{hand_over_ok,recovery_ok}_spec
+          recovery_ok                     to a key never a root nor a device before
+          (chain_ok)              proved  after a hand-over at i the old root signs no      account.old_root_refused
+                                          later link, is no device from i on and never the
+                                          root in force again (Signers refuse it)
+          (chain_ok)              proved  from a hand-over to the next, every link seals    account.sealed_after_hand_over
+                                          only to the new recovery half and its devices
           opens, needs_rewrite    spec    bundle gen <= held; bundle gen < current          account.{opens,needs_rewrite}_spec
           next_rewrite            proved  the first bundle older than current; none <->     account.next_rewrite_spec
                                           every bundle current (re-encryption done)
-          may_replace             proved  an extension, or a longer branch the root         account.may_replace_spec
-                                          signed; never shorter, never another branch      account.may_replace_never_back
-                                          but the root's
+          may_replace             proved  an extension, or a longer branch the root in      account.may_replace_spec
+                                          force signed, leaving after the last hand-over;  account.may_replace_never_back
+                                          never shorter, never another branch but the
+                                          root's; a held hand-over is never left           account.may_replace_keeps_hand_over
 durable   surviving               proved  = #distinct pieces < n held outside failed       durable.surviving_spec
           rebuildable             proved  true <-> valid ratio and >= k pieces survive      durable.rebuildable_spec
                                           k+m on distinct places, any <= m lost: true       durable.rebuildable_of_distinct
@@ -451,6 +465,9 @@ signin    speaker_ok              proved  the model's SpeakerOk: a registered ac
                                   proved  a passing step is signed by the account's key     signin.check_speaker
                                           (registering) or its root or a listed way
           check_entry             proved  Ok only when the signer speaks for the entry      signin.check_entry_speaker
+          check_root, move_root   proved  only the root in force hands over, co-signed,     signin.{check_root,move_root}_spec
+                                          to a free key; the old root joins the removed    signin.root_hand_over
+                                          (taken for good), the storage name stays
           remove_way              proved  the way off the list, kept as removed, only that  signin.remove_way_spec
                                           registration changed
           apply                   proved  Ok <-> check allows; refused changes nothing      signin.apply_spec
