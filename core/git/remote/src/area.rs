@@ -305,17 +305,42 @@ impl Public {
 }
 
 impl Public {
+    // what the boxes list of one object's set of `total` parts, whole
+    fn parts_any(&self, dir: &str, oid: &str, total: u64) -> Option<BTreeMap<u32, BTreeSet<String>>> {
+        self.parts(dir)
+            .into_iter()
+            .find(|((p, t), _)| p == oid && *t as u64 == total)
+            .map(|(_, have)| have)
+    }
+
     // An object's bytes from a reader, `size` long, in parts of PART, each
     // sent to every box before the next is read; refused, and what was sent
     // taken back, unless they hash to its oid. Nothing is skipped for what
     // a box lists: the bytes every box took are the bytes checked here.
-    pub fn lfs_put_reader(&mut self, oid: &str, size: u64, mut r: impl Read) -> Result<(), String> {
+    pub fn lfs_put_reader(&mut self, oid: &str, size: u64, r: impl Read) -> Result<(), String> {
+        self.lfs_put_while(oid, size, r, &mut || true)
+    }
+
+    // As lfs_put_reader, asking `still` before the first part and every
+    // CHECK_EVERY parts after whether to go on writing in the clear; when
+    // it says no, the parts written so far are taken back
+    pub fn lfs_put_while(
+        &mut self,
+        oid: &str,
+        size: u64,
+        mut r: impl Read,
+        still: &mut dyn FnMut() -> bool,
+    ) -> Result<(), String> {
         let total = parts_for(size);
         let mut h = Sha256::new();
         let mut n = 0u64;
         let mut ok = vec![true; self.stores.len()];
         let mut buf = vec![0u8; PART];
         for i in 0..total {
+            if i % CHECK_EVERY == 0 && !still() {
+                self.lfs_delete(oid)?;
+                return Err("the repository went private while this ran: nothing more was written in the clear".into());
+            }
             let mut filled = 0;
             while filled < PART {
                 let got = r.read(&mut buf[filled..]).map_err(|e| e.to_string())?;
@@ -350,12 +375,11 @@ impl Public {
         Ok(())
     }
 
-    // whether every box lists a whole set of the object's parts, as many as
-    // its size needs (what each lists, not read)
-    pub fn lfs_on_every_box(&self, oid: &str, size: u64) -> bool {
+    // whether a box lists a whole set of the object's parts, as many as its
+    // size needs (what it lists, not read: a box checks before it serves)
+    pub fn lfs_on_a_box(&self, oid: &str, size: u64) -> bool {
         let total = crate::area::parts_for(size);
-        !self.stores.is_empty()
-            && self.stores.iter().all(|s| {
+        self.stores.iter().any(|s| {
                 let one = Public { base: self.base.clone(), ..Public::new(vec![s.clone()], "") };
                 one.parts("lfs").keys().any(|(p, t)| p == oid && *t as u64 == total)
             })
@@ -375,21 +399,26 @@ impl Public {
         mut f: impl FnMut(PartsReader) -> Result<T, String>,
     ) -> Result<T, String> {
         let total = parts_for(size);
-        let mut groups: Vec<Vec<Arc<dyn PieceStore>>> = self.stores.iter().map(|s| vec![s.clone()]).collect();
-        if self.stores.len() > 1 {
-            groups.push(self.stores.clone());
-        }
-        let listed: Vec<Option<BTreeMap<u32, BTreeSet<String>>>> = groups
-            .iter()
-            .map(|stores| {
-                let one = Public { base: self.base.clone(), ..Public::new(stores.clone(), "") };
-                one.parts("lfs")
-                    .into_iter()
-                    .find(|((p, t), _)| p == oid && *t as u64 == total)
-                    .map(|(_, have)| have)
-            })
-            .collect();
+        let list = |stores: &[Arc<dyn PieceStore>]| {
+            let one = Public { base: self.base.clone(), ..Public::new(stores.to_vec(), "") };
+            one.parts_any("lfs", oid, total)
+        };
         let plain = |h: &BTreeMap<u32, BTreeSet<String>>| h.values().all(|x| x.len() == 1);
+        let mut groups: Vec<Vec<Arc<dyn PieceStore>>> = self.stores.iter().map(|s| vec![s.clone()]).collect();
+        let mut listed: Vec<Option<BTreeMap<u32, BTreeSet<String>>>> = groups.iter().map(|g| list(g)).collect();
+        // every box's together, for parts spread over them: only boxes that
+        // list one hash a part, so a box listing many cannot spoil the rest
+        let clean: Vec<Arc<dyn PieceStore>> = self
+            .stores
+            .iter()
+            .zip(&listed)
+            .filter(|(_, l)| l.as_ref().is_none_or(plain))
+            .map(|(s, _)| s.clone())
+            .collect();
+        if clean.len() > 1 {
+            listed.push(list(&clean));
+            groups.push(clean);
+        }
         let mut order: Vec<usize> = (0..groups.len()).filter(|&g| listed[g].as_ref().is_some_and(plain)).collect();
         order.extend((0..groups.len()).filter(|&g| listed[g].as_ref().is_some_and(|h| !plain(h))));
         let mut checked: BTreeMap<String, bool> = BTreeMap::new();
@@ -406,7 +435,11 @@ impl Public {
                 let r = stores
                     .iter()
                     .any(|s| get_part(s.as_ref(), &name, len).is_some_and(|b| hash_hex(&b) == h));
-                checked.insert(name, r);
+                // only a part found good is remembered: another box of a
+                // later group may hold the part one box spoiled
+                if r {
+                    checked.insert(name, true);
+                }
                 r
             };
             let cs = match combos(have, &mut ok) {
@@ -505,6 +538,10 @@ pub fn get_part(s: &dyn PieceStore, name: &str, len: u64) -> Option<Vec<u8>> {
     let b = s.get_range(name, 0, len + 1).ok()?;
     (b.len() as u64 == len).then_some(b)
 }
+
+// parts written in the clear between looks at whether the repository is
+// still public (16 parts, 256 MB)
+pub const CHECK_EVERY: u64 = 16;
 
 // how many parts an object of `size` bytes is kept in
 pub fn parts_for(size: u64) -> u64 {

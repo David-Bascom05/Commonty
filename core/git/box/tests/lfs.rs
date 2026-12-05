@@ -300,6 +300,22 @@ fn git_lfs_end_to_end() {
     w.ok("anon", &w.p("c"), &["git", "pull", "-q", "--no-rebase"]);
     assert_eq!(std::fs::read(w.p("c/third.bin")).unwrap(), third);
 
+    // a box that keeps none of what it is sent blocks no push: one box
+    // holding the object is enough
+    let lfs2 = w.p("box2").join("git/pub/big/lfs");
+    std::fs::rename(&lfs2, w.p("box2-lfs.aside")).unwrap();
+    std::fs::write(&lfs2, b"not a folder").unwrap();
+    let fourth = noise(4000, 17);
+    std::fs::write(b.join("fourth.bin"), &fourth).unwrap();
+    w.ok("desktop", &b, &["git", "add", "-A"]);
+    w.ok("desktop", &b, &["git", "commit", "-q", "-m", "fourth"]);
+    w.ok("desktop", &b, &["git", "push", "-q", "origin", "main"]);
+    std::fs::remove_file(&lfs2).unwrap();
+    std::fs::rename(w.p("box2-lfs.aside"), &lfs2).unwrap();
+    s.scan();
+    w.ok("anon", &w.p("c"), &["git", "pull", "-q", "--no-rebase"]);
+    assert_eq!(std::fs::read(w.p("c/fourth.bin")).unwrap(), fourth);
+
     // the batch API: download only, unknown objects not found
     let api = format!("{site}/ann/big.git/info/lfs/objects/batch");
     let (code, v) = batch(&api, "download", &[&big_oid, &sha256_hex(b"elsewhere")]);
@@ -364,7 +380,7 @@ fn git_lfs_end_to_end() {
     assert!(!e.lfs.contains_key(&big_oid) && e.lfs.contains_key(&small_oid));
     tight.check_bytes = commonty_git_box::scan::MOST_CHECK_BYTES;
     tight.scan();
-    assert_eq!(tight_state.entry("ann", "big").unwrap().lfs.len(), 3);
+    assert_eq!(tight_state.entry("ann", "big").unwrap().lfs.len(), 4);
 
     // another repository of the owner naming the same object, with made-up
     // parts for it, scanned first: refused there, still served here
@@ -389,6 +405,11 @@ fn git_lfs_end_to_end() {
     Scanner::new(&w.p("box1"), two.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
     assert!(two.entry("ann", "aaa").unwrap().lfs.is_empty());
     assert!(two.entry("ann", "big").unwrap().lfs.contains_key(&small_oid));
+    // going private never waits on the boxes: an object none gives back
+    // whole is passed over, and the repository goes private all the same
+    w.ok("desktop", w.tmp.path(), &["commonty-git", "private", "aaa"]);
+    Scanner::new(&w.p("box1"), two.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
+    assert!(two.entry("ann", "aaa").is_none());
 
     // sends: a few per client at once, the rest told to come back
     let obj = format!("{site}/ann/big.git/info/lfs/objects/{big_oid}");

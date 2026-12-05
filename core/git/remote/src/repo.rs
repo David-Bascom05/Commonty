@@ -397,11 +397,11 @@ pub fn push(
         // a check that git-lfs ran, not what keeps bytes honest (a box
         // serves an object only once its bytes hash to the oid): storage's
         // own list for a private repository; for a public one, a set of as
-        // many parts as the pointer's size needs on every box, so one box
-        // making up a listing passes nothing
+        // many parts as the pointer's size needs on a box (one box keeping
+        // nothing it is sent blocks no push)
         let missing = if public {
             let p = Public::of(c, repo);
-            pointers.iter().find(|(_, o, n)| !p.lfs_on_every_box(o, *n)).cloned()
+            pointers.iter().find(|(_, o, n)| !p.lfs_on_a_box(o, *n)).cloned()
         } else {
             let have_objects = stored.get_or_insert_with(|| area(c, repo, false).lfs_objects().into_iter().collect());
             pointers.iter().find(|(_, o, _)| !have_objects.contains(o)).cloned()
@@ -566,9 +566,8 @@ fn record(
 pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String> {
     let owner = c.owner();
     let signers = c.signers();
-    let signer = c.device_key();
     let (meta, was_public) = locate(c, repo);
-    let (_, mut m) = meta.ok_or("no such repository: push to it first")?;
+    let (_, m) = meta.ok_or("no such repository: push to it first")?;
     if public {
         fresh.may_publish(c, Some(&m))?;
     }
@@ -606,7 +605,30 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
     let named = named_lfs(c, &packs, &targets(&l))?;
-    transfer_lfs(c, &named, (repo, was_public), (repo, public))?;
+    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, m);
+    // going public failed part way: nothing of it stays in the clear
+    if r.is_err() && public && !was_public {
+        let mut p = Public::of(c, repo);
+        for oid in named.keys() {
+            let _ = p.lfs_delete(oid);
+        }
+    }
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_move(
+    c: &mut Client,
+    repo: &str,
+    was_public: bool,
+    public: bool,
+    named: &BTreeMap<String, u64>,
+    packs: &[(String, Vec<u8>)],
+    tips: &[(String, Vec<u8>)],
+    mut m: Meta,
+) -> Result<Meta, String> {
+    let signer = c.device_key();
+    transfer_lfs(c, named, (repo, was_public), (repo, public))?;
     m.public = public;
     m.seq += 1;
     m.time = now();
@@ -614,10 +636,10 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
     let meta_name = format!("meta/{}", hex(&id_of(&mb)));
     {
         let mut to = area(c, repo, public);
-        for (id, bytes) in &packs {
+        for (id, bytes) in packs {
             to.put_all(Some((id, bytes)), &[])?;
         }
-        let mut all = tips.clone();
+        let mut all = tips.to_vec();
         all.push((meta_name.clone(), mb.clone()));
         to.put_all(None, &all)?;
         to.done()?;
@@ -643,7 +665,7 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
             old.lfs_delete(oid)?;
         }
     }
-    for (name, _) in &tips {
+    for (name, _) in tips {
         old.delete(name)?;
     }
     old.done()?;
@@ -726,6 +748,15 @@ fn transfer_lfs(
         }
         let file = tmp.join(format!("{oid}-{}", std::process::id()));
         let got = area(c, from.0, from.1).lfs_get(oid, *size, &file);
+        // going private never waits on a box: an object no box gives back
+        // whole is passed over, and the public copy goes all the same
+        if let Err(e) = &got {
+            if from.1 && !to.1 {
+                eprintln!("commonty: Git LFS object {} could not be read back ({e}); passed over", &oid[..12]);
+                let _ = std::fs::remove_file(&file);
+                continue;
+            }
+        }
         let r = got.and_then(|_| area(c, to.0, to.1).lfs_put(oid, &file));
         let _ = std::fs::remove_file(&file);
         r?;

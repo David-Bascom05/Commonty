@@ -7,6 +7,7 @@
 // back, so a box cannot hand back other bytes (git.md, Large files).
 
 use crate::device::{self, Settings};
+use crate::area::{Area, Public};
 use crate::gitcli::Git;
 use crate::repo::{self, Fresh};
 use commonty_storage::client::Client;
@@ -196,11 +197,8 @@ impl Agent {
         if !self.public && self.stored().contains(oid) {
             return Ok(());
         }
-        // an upload may run for hours: before each object in the clear, the
-        // repository is looked up again, and one gone private since takes
-        // nothing more in the clear
-        if self.public && !repo::locate(&mut self.c, &self.repo).1 {
-            return Err("the repository went private while this ran: push again".into());
+        if self.public {
+            return self.upload_public(oid, path);
         }
         let mut a = repo::area(&mut self.c, &self.repo, self.public);
         a.lfs_put(oid, path)?;
@@ -208,6 +206,24 @@ impl Agent {
         drop(a);
         if let Some(s) = self.stored.as_mut() {
             s.insert(oid.to_string());
+        }
+        Ok(())
+    }
+
+    // An upload may run for hours: the repository is looked up again before
+    // the first part and every few hundred MB, and once more at the end; one
+    // gone private since takes nothing more in the clear, and what this
+    // object put in the clear is taken back.
+    fn upload_public(&mut self, oid: &str, path: &Path) -> Result<(), String> {
+        let size = crate::area::check_object(oid, path)?;
+        let mut p = Public::of(&self.c, &self.repo);
+        let (c, name) = (&mut self.c, self.repo.clone());
+        let mut still = || repo::locate(c, &name).1;
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        p.lfs_put_while(oid, size, f, &mut still)?;
+        if !still() {
+            let _ = p.lfs_delete(oid);
+            return Err("the repository went private while this ran: what it wrote in the clear was taken back".into());
         }
         Ok(())
     }

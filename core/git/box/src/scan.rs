@@ -332,18 +332,14 @@ impl Scanner {
                 }
             }
         }
-        // a Git LFS failure serves the objects served before, never less of
-        // the repository
+        // a Git LFS failure serves no objects of the repository until a
+        // pass works them out again (its refs may have moved off some), and
+        // takes nothing else of it down
         let lfs = match self.lfs(&dir, &git, &live, &want) {
             Ok(m) => Arc::new(m),
             Err(e) => {
                 eprintln!("commonty-git-box: {repo}: Git LFS: {e}");
-                let s = self.shared.served.read().unwrap_or_else(|e| e.into_inner());
-                s.repos
-                    .get(&(meta.username.clone(), repo.to_string()))
-                    .filter(|e| e.owner == *owner)
-                    .map(|e| e.lfs.clone())
-                    .unwrap_or_default()
+                Arc::default()
             }
         };
         let default = l.default_branch().filter(|d| want.contains_key(d));

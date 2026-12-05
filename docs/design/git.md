@@ -69,7 +69,8 @@ Decided 2026-12-05 (David approved the direction).
   size needs are tried. Where a box lists more than one hash for a part,
   each is read and kept only if its bytes match its name; the choices of
   what is left are tried, each box's listing on its own first (so one box
-  cannot crowd out another's), then all boxes' together, and the whole's
+  cannot crowd out another's), then together those boxes that list one hash
+  a part, and the whole's
   hash decides; it stops at the first that does, trying listings of one
   hash per part first. The work is bounded and refused, loudly, past it:
   32 hashes listed for one part, 64 parts read to check them, 4 choices;
@@ -94,10 +95,11 @@ Decided 2026-12-05 (David approved the direction).
   (403): pushing needs the owner's key.
 - A push whose new commits hold a pointer to an object the repository does
   not have is refused, naming the file (git-lfs uploads before git pushes;
-  GitHub refuses the same push). For a public repository "has" means every
-  box lists a whole set of its parts. The agent looks the repository up
-  again before each object it writes in the clear, so one made private
-  during a long upload takes nothing more in the clear.
+  GitHub refuses the same push). For a public repository "has" means a box
+  lists a whole set of its parts (one box keeping nothing blocks no push).
+  The agent looks the repository up again before an object's first part,
+  every 256 MB and at its end: one made private during a long upload takes
+  nothing more in the clear, and that object's parts are taken back.
 - Setup is automatic: `git-remote-commonty` sets, in every repository it
   runs for (clone, fetch, push), `lfs.standalonetransferagent=commonty`,
   `lfs.customtransfer.commonty.path=git-lfs-commonty`,
@@ -114,9 +116,12 @@ Decided 2026-12-05 (David approved the direction).
   objects pointers in the repository's own signed commits name (its packs
   are read for them on the device), never what a box lists, each through a
   file in the device's folder, checked against its oid and size before it
-  is written anywhere. Going private deletes the public parts from every
-  box reached; going public deletes from storage only the objects it
-  moved, so an upload whose push has not come yet is kept. Renaming copies them the same way; deleting a repository
+  is written anywhere. Going private never waits on a box: an object no box
+  gives back whole is passed over (said so), and the public parts are
+  deleted from every box reached all the same. Going public that fails part
+  way takes back the parts it wrote. Going public deletes from storage
+  only the objects it moved, so an upload whose push has not come yet is
+  kept. Renaming copies them the same way; deleting a repository
   deletes them.
 - Devices need git-lfs beside git: Linux packages, `brew install git-lfs`
   on Mac, Git for Windows includes it. Android has no git-lfs beside the
