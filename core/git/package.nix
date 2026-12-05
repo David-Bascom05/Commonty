@@ -79,6 +79,11 @@ if runTests then
       path = withGit members.commonty-git-testing [ device ];
     }
     {
+      # the agent's requests, frames, socket, program choice, limits, install
+      name = "commonty-agent";
+      path = (rust.tested members.commonty-agent).test;
+    }
+    {
       name = "commonty-git-view";
       path = withGit members.commonty-git-view [ ];
     }
