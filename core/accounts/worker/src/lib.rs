@@ -10,6 +10,7 @@
 pub mod local;
 pub mod held;
 pub mod mailside;
+pub mod orgs;
 pub mod password;
 pub mod removed;
 pub mod service;
