@@ -323,10 +323,6 @@ fn check_root(
     if !free_way(s, names, k) {
         return Err(SignInRefused::Taken);
     }
-    // never more than MAX_WAYS are listed; the check keeps the sum below in range
-    if s.accounts[a].ways.len() > MAX_WAYS {
-        return Err(SignInRefused::TooManyWays);
-    }
     if s.accounts[a].ways.len() + s.accounts[a].removed.len() >= MAX_KEYS {
         return Err(SignInRefused::TooManyWays);
     }
