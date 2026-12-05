@@ -838,9 +838,33 @@ impl Device {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
                     }
                 }
-                Step {
-                    done: true,
-                    ..Step::default()
+                // a device approved by another one, revoked from a device added with the
+                // recovery key alone: the users service only asked, for a week
+                // (accounts.md, Losing things)
+                let asked = self.fresh_state().ok().and_then(|st| {
+                    let i = rules::find(&st.signin, &account)?;
+                    let w = &st.signin.accounts[i];
+                    if rules::listed(&w.ways, &key) {
+                        rules::pending_since(&w.pending, &key)
+                    } else {
+                        None
+                    }
+                });
+                match asked {
+                    Some(since) => {
+                        let days = (since.saturating_add(rules::WAIT).saturating_sub(now()) + 86_399) / 86_400;
+                        Step {
+                            done: false,
+                            pending: Some(format!(
+                                "Its files are cut off now. Signing in with it ends when you revoke it again in {days} day(s). Any device another device approved can cancel this."
+                            )),
+                            ..Step::default()
+                        }
+                    }
+                    None => Step {
+                        done: true,
+                        ..Step::default()
+                    },
                 }
             }
             Manage::AddSecurityKey { pin, key_pin } => {

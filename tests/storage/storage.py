@@ -447,7 +447,8 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
         for f in files:
             laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}", f"cmp /tmp/{f} /tmp/out-{f}")
 
-    # a device of the account from before, set up with the old key
+    # a device of the account from before, set up with the old key alone: no
+    # device approved it, so it is not vouched for and the hand-over leaves it out
     before = device_from("/tmp/before-key", nix["recovery"])
     laptop.succeed(f"{before} commonty-storage sync")
     # the hand-over, re-sealing left for the next sync: the state a crash
@@ -458,6 +459,7 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     new_key = new_key.group(0)
     assert new_key != nix["recovery"]
     assert "re-sealing runs at the next sync" in out, out
+    assert "Left out of the new key: before-key" in out, out
     # the old key sets up nothing: every box and the Worker refuse its root,
     # so a device set up from it reaches no box (a sync with no box reached
     # is not an error: the device is offline) and is never added
@@ -469,9 +471,9 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     fresh = device_from("/tmp/new-key", new_key)
     laptop.succeed(f"{fresh} commonty-storage sync")
     reads_all(fresh)
-    laptop.succeed(f"{before} commonty-storage sync")
-    reads_all(before)
     reads_all("COMMONTY_STORAGE_DIR=/root/.local/share/commonty-storage")
+    # the device the old key alone set up gets nothing written from now on
+    laptop.execute(f"{before} commonty-storage sync")
     # the re-seal resumes at the next sync and finishes
     laptop.succeed("test -e /root/.local/share/commonty-storage/resync")
     laptop.succeed("commonty-storage sync")
@@ -483,4 +485,4 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     laptop.fail(f"commonty-storage devices recover-account --recovery {nix['recovery']} --yes")
     # and no device the old key set up was ever added
     listed_devices = laptop.succeed("commonty-storage sync && commonty-storage devices")
-    assert "old-key" not in listed_devices and "before-key" in listed_devices, listed_devices
+    assert "old-key" not in listed_devices and "before-key" not in listed_devices, listed_devices

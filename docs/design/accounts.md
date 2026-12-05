@@ -122,32 +122,48 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 - A lost device or passkey: any other one adds a replacement.
 - Passkeys all lost: a device already signed in can register new ones.
-- Everything lost but the recovery key: it restores the account and every
-  file.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:
   signed by the root in force, co-signed by the new root, which must be a
-  key nobody uses or is waiting for. The old root joins the account's
-  removed keys, so it never speaks for the account or anyone again, and
-  signing in with it is refused. The account's storage name (the first
-  root) is kept beside it, since the root no longer names it. The app
-  signs the users Worker's step first and saves it on the device, then
-  hands over at the boxes, then tells the storage Worker and the users
-  Worker, each at once. The saved step is sent at every unlock and sync,
-  only once the device's account holds the hand-over, until the users
-  Worker takes it; a stop anywhere in between resumes from it. The app
-  says done only when every box, the storage Worker and the users Worker
-  hold the new key, and what is left otherwise. If the users Worker
-  refuses the saved step (another step took its number), Settings shows
-  the replacement as unfinished and Finish asks for both keys again and
-  signs a new step. The step names no name, so the names log's rule
-  cut-over (records before `RULE_CUTOVER` meet only the first name rule)
-  does not touch it.
+  key nobody uses or is waiting for, and by a vouched way (any listed way
+  when none is vouched), all over this account, its old root, the witness
+  and the step's number. The old root joins the account's removed keys, so
+  it never speaks for the account or anyone again, and signing in with it
+  is refused. Whatever it asked (below) is dropped, and so are the ways no
+  vouched way brought in; with none vouched, every listed way is vouched
+  from then on. The account's storage name (the first root) is kept beside
+  it, since the root no longer names it. The app signs the users Worker's
+  step first and saves it on the device, then hands over at the boxes,
+  then tells the storage Worker and the users Worker, each at once. The
+  saved step is sent at every unlock and sync, only once the device's
+  account holds the hand-over, until the users Worker takes it; a stop
+  anywhere in between resumes from it. The app says done only when every
+  box, the storage Worker and the users Worker hold the new key, and what
+  is left otherwise. If the users Worker refuses the saved step (another
+  step took its number), Settings shows the replacement as unfinished and
+  Finish asks for both keys again and signs a new step. The step names no
+  name, so the names log's rule cut-over (records before `RULE_CUTOVER`
+  meet only the first name rule) does not touch it.
+- Vouched ways. The first way in is vouched for, and so is any way a
+  vouched way adds; the recovery key, or a way it added, adds unvouched
+  ones. Removing a vouched way by the recovery key or an unvouched way is
+  only asked at first: it is done by the same step a week of log time
+  later. Any step of a vouched way cancels every ask (the app, on a vouched
+  device, contests one at its next unlock). A vouched way removes any way
+  at once.
+- Everything lost but the recovery key: it signs in, adds a device and uses
+  the account at once, files included. To replace the key it asks to
+  remove the lost ways, removes them a week later, then replaces the key,
+  witnessed by the new device, which is vouched from then on. A lost device
+  someone else holds can stop that by contesting; remove it from another
+  vouched device if there is one.
 - Everything lost, recovery key included: the account and its files are gone
   for good. There is no admin reset and no recovery contacts: nobody else can
   ever take an account over or open its files.
 - A stolen device is revoked from any other device or passkey. It is cut off at
-  once: its key is removed, and boxes and the Worker refuse it. What is written
+  once: its key is removed, and boxes and the Worker refuse it. (A vouched
+  one revoked from a way the recovery key alone added is cut off from its
+  files at once and from signing in a week later, as above.) What is written
   next uses keys it never had, and older data is re-encrypted in the
   background. What it had already cached cannot be taken back, so device keys
   live in the device's secure hardware and the cache is encrypted at rest.

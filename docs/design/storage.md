@@ -107,10 +107,19 @@ nothing it can sign and nothing new it can open.
   every box's list of owners, the storage Worker and the "this box is mine"
   records know it. The root in force is a second thing: the first root
   until a hand-over, then the key the newest hand-over named.
+- Vouched devices. The devices of the first link are vouched for, and so is
+  any device a vouched device adds (a link it signs, not the root). A link
+  the root alone signs, or an unvouched device, can drop devices, vouched
+  ones included, but vouches for nobody it adds. A device is vouched for
+  only while listed.
 - The hand-over is a link signed by the root in force. It names the new
   root, which signs the same link too (proof that its holder made it), and
-  a device of the link before, which signs it as well (its witness: the
-  owner, not only whoever holds the old key, made it). It carries a new
+  a witness, which signs it as well: a vouched device of the link before,
+  or any device of it when none is vouched (the recovery path, below). The
+  witness says the owner, not only whoever holds the old key, made it. A
+  hand-over keeps only the vouched devices (all of them on the recovery
+  path, which vouches for them from then on); the app lists the others it
+  dropped, to approve again. It carries a new
   recovery half, and a new generation sealed to the link's devices and the
   new recovery half only, with the one before sealed under it. It must
   move the generation. A hand-over never names a key that was ever the
@@ -129,37 +138,56 @@ nothing it can sign and nothing new it can open.
   below; past a hand-over it takes extensions, and the new root's
   take-backs after it. Each box keeps the head it took (`account-head`), so
   a box that lost its chain still never goes back.
-- The race: two hand-overs of one old root, the owner's and a rival's
-  (someone else holds the old key), may reach a box in either order. The
-  owner's is witnessed by one of the owner's devices; a holder of the old
-  key alone has no device of the account, so it can only add a device of
-  its own with the old root and have that witness. A box holding the
-  rival's takes the owner's when, at the one link where the two chains
-  part, the owner's next link is a hand-over by the root in force witnessed
-  by a device of the last link both share, and the rival's branch hands
-  over exactly once, witnessed by no such device, and holds no link any
-  such device signed. Nothing else displaces a hand-over a box holds: not
-  an older fork from before an earlier hand-over, not a fork deeper than
-  where the chains part, not a device the owner revoked since. The owner's
-  device pushes its chain at every sync, so it takes back every box it
-  reaches; a rival can never take one back from it.
+- The race: two branches of one old root may reach a box in either order,
+  the owner's and a rival's (someone else holds the old key). A box holding
+  one takes the other only when, at the one link where the two chains part,
+  the other hands over after it, a device vouched for at that link took
+  part in it (signed a link or witnessed a hand-over on it, while still
+  listed there), and none took part in the held branch. Nothing else
+  displaces a hand-over a box holds: not an older fork from before an
+  earlier hand-over, not a fork deeper than where the chains part, not a
+  device the owner revoked since. A branch a vouched device took part in is
+  never rolled back. The owner's device pushes its chain at every sync, so
+  it takes back every box it reaches from a branch the old key made alone.
 - A box that missed the hand-over still takes the old root, until it has
   the link: then nothing the old root signs counts there, records it took
   meanwhile included. Every sync pushes the link to every box and to the
   Worker, and status lists the boxes that do not have it yet, as for a
   revoke.
-- The threat, plainly. Someone holding only the old key, during the window
-  before a box (or the Worker) has the owner's hand-over: they are the root
-  there, as before any replacement. They can sign requests that box takes,
-  add a device of their own, take the account back there, and hand over to
-  a key of theirs. After the owner's chain reaches that box, all of that is
-  undone there: the owner's hand-over wins the race, and from then on
-  nothing the old key or the devices it added sign counts. A box the
-  owner's devices never reach again stays theirs until one does. Someone
-  holding the old key and also one of the owner's devices (a stolen device
-  not yet revoked) can witness a hand-over too; between two witnessed
-  hand-overs the first a box takes stays. That is the stolen-device case:
-  revoke it, and replace the key from a device that is still the owner's.
+- The threat, plainly. Someone holding only the old key (and devices of
+  their own making), during the window before a box (or the Worker) has the
+  owner's hand-over: they are the root there, as before any replacement.
+  They can sign requests that box takes, add a device of their own, drop
+  devices, take the account back there, and hand over to a key of theirs.
+  None of that is backed by a vouched device, so after the owner's chain
+  reaches that box it is undone there: the owner's branch wins the race,
+  and from then on nothing the old key or the devices it added sign counts.
+  Removing every vouched device with the root and then handing over wins
+  nothing either: the owner's devices were vouched for at the fork. A box
+  the owner's devices never reach again stays theirs until one does.
+- Every device lost (the recovery path). The recovery key alone signs in,
+  adds a new device and uses the account; that device is not vouched (the
+  root added it), so it cannot witness a hand-over while the lost devices
+  are still vouched. The recovery key removes the lost devices (at the
+  users Worker after the week below; at the boxes at once), and with none
+  vouched any listed device witnesses: the hand-over to a new key is then
+  taken, and vouches for the new device. A box holds such a hand-over
+  against the old key alone (no device of the account took part in the
+  rival's branch).
+- The trade-offs, plainly:
+  - A thief holding the old key and a device vouched for at the fork (a
+    lost or stolen device not yet removed) can back a branch, and that
+    beats the owner's recovery-path hand-over at a box: the owner's branch
+    has no vouched device in it. Remove a lost device as soon as possible,
+    from another vouched device, and replace the key from there.
+  - A thief holding a stolen vouched device can keep contesting removals at
+    the users Worker (any step of a vouched device cancels the asks), so an
+    owner with only the recovery key cannot remove it there. Removing it
+    from another vouched device is immediate.
+  - Between two hand-overs both backed by vouched devices, the first a box
+    takes stays.
+  - Devices only the root or an unvouched device added are dropped at the
+    next hand-over and must be approved again from a vouched device.
 - Done means done everywhere: the app says the key is replaced only when
   every box the account uses, the storage Worker and the users Worker hold
   it, and otherwise what is left; every sync pushes it on.
@@ -381,11 +409,14 @@ Only the owner reads, and nothing is faked:
     probability that is provably small.
 13. Replacing the recovery key: once a box or the Worker holds a hand-over,
     no step it takes accepts anything the old root signed, against
-    everything a holder of the old key alone can offer; a hand-over a box
-    holds is displaced only by the race, at the one link where two chains
-    part, with a witness that is a device of the last link they share (no
-    two accepted successors otherwise); and every generation made after the
-    hand-over is sealed only to the new recovery half and the devices.
+    everything a holder of the old key alone (and devices of its own
+    making) can offer; a hand-over a box holds is displaced only by the
+    race, at the one link where two chains part, by a branch a device
+    vouched for there took part in, over one none took part in (no two
+    accepted successors otherwise; removing every vouched device with the
+    root wins nothing; a backed branch is never rolled back); and every
+    generation made after the hand-over is sealed only to the new recovery
+    half and the devices.
 
 Not proofs, and as important:
 
