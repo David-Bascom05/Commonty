@@ -48,10 +48,12 @@ Decided 2026-12-05 (David).
   Organisations). The header's switcher shows the current space's name and
   icon, always, so nothing lands in the wrong one; its menu lists the
   person's own space and every organisation they belong to.
-- Choosing a space scopes the whole app: Home, Files, Git, Photos and
-  Search show only that space's things, and only the services the person
-  has there (a contractor with Git in Acme sees Git alone).
-- Search looks in the current space, with a choice to look everywhere.
+- The switcher is on every screen, Home included. Choosing a space scopes
+  Home, Files, Git and Photos: only that space's things, and only the
+  services the person has there (a contractor with Git in Acme sees Git
+  alone).
+- Search looks in every space by default; each result says which space it
+  is from, and a filter narrows to one.
 - The last space is remembered per device.
 - Later: a view across spaces (notifications, recent activity), from the
   same menu.
