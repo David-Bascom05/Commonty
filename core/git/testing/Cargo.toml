@@ -1,0 +1,24 @@
+[package]
+name = "commonty-git-testing"
+description = "Tests only, never in a build for members: an agent that answers from a storage folder whose keys are in files, as the app answers from its key store (docs/design/agent.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+commonty-git = { path = "../remote" }
+commonty-agent = { path = "../../../app/agent" }
+commonty-storage = { path = "../../storage/store" }
+commonty-storage-net = { path = "../../storage/net" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+blake3 = "1"
+
+[[bin]]
+name = "commonty-test-agent"
+path = "src/bin/commonty-test-agent.rs"

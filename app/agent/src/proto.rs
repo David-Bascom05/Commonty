@@ -1,0 +1,508 @@
+//! What a program on this computer may ask the app (docs/design/agent.md,
+//! What a program may ask): a hard allow-list. A request is one of these,
+//! every name in it checked, or it is refused before anything runs. Account
+//! actions are not requests the agent can parse at all
+use commonty_git_core::{lfs::oid_ok, name};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The commands and the app speak this; a command of another version is
+/// told to update
+pub const VERSION: u32 = 1;
+
+/// What any request outside the list is answered
+pub const IN_THE_APP: &str = "Do this in the Commonty app";
+
+/// The services a program may use. Adding one: its requests below, its name
+/// here, its answers in the app (app/tauri/src/agent.rs)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    Git,
+    Files,
+    Mail,
+}
+
+impl Service {
+    pub fn name(self) -> &'static str {
+        match self {
+            Service::Git => "Git",
+            Service::Files => "Files",
+            Service::Mail => "Mail",
+        }
+    }
+}
+
+/// A connection's first message
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub version: u32,
+    pub service: Service,
+    /// the command's error output is a terminal: a person is waiting
+    #[serde(default)]
+    pub interactive: bool,
+}
+
+/// One ref git pushes: to `dst`, from `src` (None deletes it)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Update {
+    pub src: Option<String>,
+    pub dst: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Every request there is. Nothing else parses
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", deny_unknown_fields)]
+pub enum Request {
+    #[serde(rename = "git.repos")]
+    GitRepos,
+    #[serde(rename = "git.list")]
+    GitList { repo: String },
+    /// the packs this clone has not taken in; their bytes follow the answer
+    #[serde(rename = "git.fetch")]
+    GitFetch { repo: String, have: Vec<String> },
+    /// the new commits as one pack (`size` bytes) follow the request
+    #[serde(rename = "git.push")]
+    GitPush {
+        repo: String,
+        updates: Vec<Update>,
+        listed: BTreeMap<String, String>,
+        size: u64,
+    },
+    #[serde(rename = "git.lfsUpload")]
+    GitLfsUpload { repo: String, oid: String, size: u64 },
+    #[serde(rename = "git.lfsDownload")]
+    GitLfsDownload { repo: String, oid: String, size: u64 },
+    #[serde(rename = "git.public")]
+    GitPublic { repo: String },
+    #[serde(rename = "git.private", rename_all = "camelCase")]
+    GitPrivate {
+        repo: String,
+        #[serde(default)]
+        lose_missing: bool,
+    },
+    #[serde(rename = "git.describe", rename_all = "camelCase")]
+    GitDescribe {
+        repo: String,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        topics: Option<Vec<String>>,
+        #[serde(default)]
+        default_branch: Option<String>,
+    },
+    #[serde(rename = "git.delete")]
+    GitDelete { repo: String },
+    #[serde(rename = "files.list")]
+    FilesList {
+        #[serde(default)]
+        prefix: Option<String>,
+    },
+    #[serde(rename = "files.get")]
+    FilesGet { name: String },
+    /// the file's `size` bytes follow the request
+    #[serde(rename = "files.put")]
+    FilesPut { name: String, size: u64 },
+    #[serde(rename = "files.delete")]
+    FilesDelete { name: String },
+    #[serde(rename = "mail.list")]
+    MailList {
+        #[serde(default)]
+        unread: bool,
+        #[serde(default)]
+        sent: bool,
+        #[serde(default)]
+        spam: bool,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    #[serde(rename = "mail.read")]
+    MailRead { id: String },
+    #[serde(rename = "mail.send")]
+    MailSend {
+        to: String,
+        subject: String,
+        body: String,
+        /// the username an alias reaches, once the person has seen it
+        #[serde(default)]
+        confirm: Option<String>,
+    },
+}
+
+/// Limits at the edge
+pub const MOST_JSON: usize = 256 << 10;
+pub const MOST_DATA_FRAME: usize = 1 << 20;
+pub const MOST_LFS: u64 = 5_000_000_000;
+pub const MOST_PACK: u64 = 4 << 30;
+pub const MOST_FILE: u64 = 4 << 30;
+pub const MOST_BODY: usize = 200 << 10;
+
+/// What a request needs asked of the person before it runs, every time
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Risk {
+    /// a branch forced to where it no longer contains `replaces` commits
+    ForcePush { repo: String, branch: String, replaces: u64 },
+    MakePublic { repo: String },
+    DeleteRepo { repo: String },
+    DeleteFile { name: String },
+    SendMail { to: String, subject: String },
+}
+
+impl Risk {
+    /// The question's own words: what happens if the person allows it
+    pub fn words(&self) -> String {
+        match self {
+            Risk::ForcePush { repo, branch, replaces } => format!(
+                "force-push {branch} in {repo}, replacing {replaces} commit{}",
+                if *replaces == 1 { "" } else { "s" }
+            ),
+            Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
+            Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
+            Risk::DeleteFile { name } => format!("delete {name}"),
+            Risk::SendMail { to, subject } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
+        }
+    }
+}
+
+fn plain(s: &str, most: usize) -> bool {
+    !s.is_empty() && s.len() <= most && !s.chars().any(char::is_control)
+}
+
+fn text(s: &str, most: usize) -> Result<(), String> {
+    if s.len() > most || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        return Err(format!("text of at most {most} bytes, no control characters"));
+    }
+    Ok(())
+}
+
+fn repo(r: &str) -> Result<(), String> {
+    if name::repo_ok(r.as_bytes()) {
+        Ok(())
+    } else {
+        Err(format!("{r:?}: a repository is 1 to 100 of a-z 0-9 . _ -"))
+    }
+}
+
+fn hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn object_id(s: &str) -> bool {
+    hex(s, 40) || hex(s, 64)
+}
+
+/// A file's name as storage takes it, already in its clean form (no empty,
+/// `.` or `..` parts, no leading `/`), and never the inbox's or the
+/// repositories' own files
+pub fn file_name(n: &str) -> Result<(), String> {
+    let parts: Vec<&str> = n.split('/').collect();
+    if !plain(n, 1024)
+        || n.contains('\\')
+        || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..")
+    {
+        return Err(format!("{n:?}: not a file name (a/b/c, no empty, . or .. parts)"));
+    }
+    if matches!(parts[0], "mail" | "git") && parts.len() > 1 {
+        return Err(format!("{n:?}: {IN_THE_APP}"));
+    }
+    Ok(())
+}
+
+impl Request {
+    pub fn service(&self) -> Service {
+        use Request::*;
+        match self {
+            GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
+            | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
+            | GitDelete { .. } => Service::Git,
+            FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
+            MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
+        }
+    }
+
+    /// The request's name on the wire
+    pub fn name(&self) -> &'static str {
+        use Request::*;
+        match self {
+            GitRepos => "git.repos",
+            GitList { .. } => "git.list",
+            GitFetch { .. } => "git.fetch",
+            GitPush { .. } => "git.push",
+            GitLfsUpload { .. } => "git.lfsUpload",
+            GitLfsDownload { .. } => "git.lfsDownload",
+            GitPublic { .. } => "git.public",
+            GitPrivate { .. } => "git.private",
+            GitDescribe { .. } => "git.describe",
+            GitDelete { .. } => "git.delete",
+            FilesList { .. } => "files.list",
+            FilesGet { .. } => "files.get",
+            FilesPut { .. } => "files.put",
+            FilesDelete { .. } => "files.delete",
+            MailList { .. } => "mail.list",
+            MailRead { .. } => "mail.read",
+            MailSend { .. } => "mail.send",
+        }
+    }
+
+    /// The bytes that follow the request, and how many there may be
+    pub fn input(&self) -> Option<u64> {
+        match self {
+            Request::GitPush { size, .. } | Request::GitLfsUpload { size, .. } | Request::FilesPut { size, .. } => {
+                Some(*size)
+            }
+            _ => None,
+        }
+    }
+
+    /// Asked every time before it runs (a force-push is asked once the app
+    /// knows it is one)
+    pub fn risk(&self) -> Option<Risk> {
+        match self {
+            Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
+            Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
+            Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
+            Request::MailSend { to, subject, .. } => Some(Risk::SendMail { to: to.clone(), subject: subject.clone() }),
+            _ => None,
+        }
+    }
+
+    /// Every name, ref, id, path and length in it, as the services take them
+    pub fn check(&self) -> Result<(), String> {
+        use Request::*;
+        match self {
+            GitRepos => Ok(()),
+            GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. } => repo(r),
+            GitFetch { repo: r, have } => {
+                repo(r)?;
+                if have.len() > 100_000 || !have.iter().all(|p| hex(p, 64)) {
+                    return Err("packs are named by 64 hex digits".into());
+                }
+                Ok(())
+            }
+            GitPush { repo: r, updates, listed, size } => {
+                repo(r)?;
+                if updates.is_empty() || updates.len() > 10_000 || listed.len() > 100_000 {
+                    return Err("a push names 1 to 10,000 refs".into());
+                }
+                for u in updates {
+                    if !name::ref_ok(u.dst.as_bytes()) {
+                        return Err(format!(
+                            "{}: Commonty keeps branches and tags only (refs/heads/, refs/tags/), named as git allows",
+                            u.dst
+                        ));
+                    }
+                    if u.src.as_deref().is_some_and(|s| !object_id(s)) {
+                        return Err("an object id is 40 or 64 hex digits".into());
+                    }
+                }
+                for (r, o) in listed {
+                    if r.len() > 1024 || r.chars().any(char::is_control) || !object_id(o) {
+                        return Err("not a listing this app gave".into());
+                    }
+                }
+                if *size > MOST_PACK {
+                    return Err("a push of at most 4 GB at once".into());
+                }
+                Ok(())
+            }
+            GitLfsUpload { repo: r, oid, size } | GitLfsDownload { repo: r, oid, size } => {
+                repo(r)?;
+                if !oid_ok(oid.as_bytes()) {
+                    return Err(format!("{oid}: not a Git LFS object id"));
+                }
+                if *size > MOST_LFS {
+                    return Err("a Git LFS object is at most 5 GB".into());
+                }
+                Ok(())
+            }
+            GitDescribe { repo: r, description, topics, default_branch } => {
+                repo(r)?;
+                if let Some(d) = description {
+                    text(d, 1000)?;
+                }
+                if let Some(t) = topics {
+                    if t.len() > 20 || !t.iter().all(|t| name::topic_ok(t.as_bytes())) {
+                        return Err("at most 20 topics, each as git.md names them".into());
+                    }
+                }
+                if let Some(b) = default_branch {
+                    if !name::ref_ok(format!("refs/heads/{b}").as_bytes()) {
+                        return Err(format!("{b}: not a branch name git allows"));
+                    }
+                }
+                Ok(())
+            }
+            FilesList { prefix } => match prefix {
+                Some(p) if !p.is_empty() => {
+                    if !plain(p, 1024) {
+                        return Err("not a folder name".into());
+                    }
+                    Ok(())
+                }
+                _ => Ok(()),
+            },
+            FilesGet { name } | FilesDelete { name } => file_name(name),
+            FilesPut { name, size } => {
+                file_name(name)?;
+                if *size > MOST_FILE {
+                    return Err("a file of at most 4 GB".into());
+                }
+                Ok(())
+            }
+            MailList { label, text: t, limit, .. } => {
+                if let Some(l) = label {
+                    if !plain(l, 64) {
+                        return Err("a label is one short line".into());
+                    }
+                }
+                if let Some(t) = t {
+                    text(t, 1000)?;
+                }
+                if limit.is_some_and(|l| l == 0 || l > 10_000) {
+                    return Err("a limit of 1 to 10,000".into());
+                }
+                Ok(())
+            }
+            MailRead { id } => {
+                if !hex(id, 32) {
+                    return Err("a message id is 32 hex digits".into());
+                }
+                Ok(())
+            }
+            MailSend { to, subject, body, confirm } => {
+                if !plain(to, 254) || to.contains(char::is_whitespace) {
+                    return Err("one address".into());
+                }
+                if subject.len() > 300 || subject.chars().any(char::is_control) {
+                    return Err("the subject is one line".into());
+                }
+                text(body, MOST_BODY)?;
+                if confirm.as_deref().is_some_and(|c| !plain(c, 64)) {
+                    return Err("not a username".into());
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// What came in, read at the edge: a request on the list with every name
+/// checked, or why not. Anything not on the list is answered
+/// [`IN_THE_APP`], so account actions get that answer by construction
+pub fn parse(json: &[u8]) -> Result<Request, String> {
+    if json.len() > MOST_JSON {
+        return Err("a request of at most 256 KB".into());
+    }
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| "not a request".to_string())?;
+    let r: Request = match serde_json::from_value(v.clone()) {
+        Ok(r) => r,
+        Err(_) => return Err(IN_THE_APP.into()),
+    };
+    // every field it sent is one the request has: serde lets extra fields
+    // through on a request with none
+    let known = serde_json::to_value(&r).map_err(|e| e.to_string())?;
+    let (Some(sent), Some(known)) = (v.as_object(), known.as_object()) else {
+        return Err(IN_THE_APP.into());
+    };
+    if sent.keys().any(|k| !known.contains_key(k)) {
+        return Err(IN_THE_APP.into());
+    }
+    r.check()?;
+    Ok(r)
+}
+
+/// An answer: a step to wait on, the result, or why not
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Answer {
+    Wait(String),
+    Ok(serde_json::Value),
+    Error(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn p(v: serde_json::Value) -> Result<Request, String> {
+        parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn only_listed_requests_parse_and_account_actions_are_for_the_app() {
+        for action in [
+            "manage", "revoke", "addPasskey", "addSecurityKey", "setPassword", "recovery", "approve",
+            "isThisYou", "admin", "invite", "removeBox", "addBox", "changePin", "unlock", "signIn",
+            "git.shell", "files.move", "mail.alias", "",
+        ] {
+            assert_eq!(p(json!({ "do": action })).unwrap_err(), IN_THE_APP, "{action}");
+        }
+        assert_eq!(p(json!({ "do": "git.repos", "extra": 1 })).unwrap_err(), IN_THE_APP);
+        assert_eq!(p(json!({ "do": "git.list" })).unwrap_err(), IN_THE_APP);
+        assert_eq!(p(json!("git.repos")).unwrap_err(), IN_THE_APP);
+        assert!(parse(b"{").is_err());
+        assert_eq!(p(json!({ "do": "git.repos" })).unwrap(), Request::GitRepos);
+    }
+
+    #[test]
+    fn names_are_checked_at_the_edge() {
+        assert!(p(json!({ "do": "git.list", "repo": "../x" })).is_err());
+        assert!(p(json!({ "do": "git.list", "repo": "Notes" })).is_err());
+        assert!(p(json!({ "do": "git.list", "repo": "notes" })).is_ok());
+        assert!(p(json!({ "do": "git.fetch", "repo": "notes", "have": ["../a"] })).is_err());
+        let push = |dst: &str, src: Option<&str>| {
+            p(json!({ "do": "git.push", "repo": "notes", "size": 10, "listed": {},
+                      "updates": [{ "src": src, "dst": dst, "force": false }] }))
+        };
+        assert!(push("refs/heads/main", Some(&"a".repeat(40))).is_ok());
+        assert!(push("refs/heads/main", None).is_ok());
+        assert!(push("refs/notes/x", None).is_err());
+        assert!(push("refs/heads/a..b", None).is_err());
+        assert!(push("refs/heads/main", Some("HEAD")).is_err());
+        assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "ab", "size": 1 })).is_err());
+        assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": MOST_LFS + 1 })).is_err());
+        assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": 5 })).is_ok());
+        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "mail/index.json", "git/notes/tips/x", "a\\b", "a\nb"] {
+            assert!(p(json!({ "do": "files.get", "name": bad })).is_err(), "{bad:?}");
+        }
+        assert!(p(json!({ "do": "files.get", "name": "photos/2026/a.jpg" })).is_ok());
+        assert!(p(json!({ "do": "files.get", "name": "mail" })).is_ok(), "a file named mail is a file");
+        assert!(p(json!({ "do": "mail.read", "id": "zz" })).is_err());
+        assert!(p(json!({ "do": "mail.read", "id": "0123456789abcdef0123456789abcdef" })).is_ok());
+        assert!(p(json!({ "do": "mail.send", "to": "a b", "subject": "s", "body": "" })).is_err());
+        assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "two\nlines", "body": "" })).is_err());
+        assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "hi", "body": "x".repeat(MOST_BODY + 1) })).is_err());
+        assert!(p(json!({ "do": "mail.send", "to": "lingyun", "subject": "hi", "body": "two\nlines" })).is_ok());
+    }
+
+    #[test]
+    fn risky_requests_say_what_they_do() {
+        let r = p(json!({ "do": "git.public", "repo": "notes" })).unwrap();
+        assert_eq!(r.risk().unwrap().words(), "make notes public, readable by anyone");
+        assert!(p(json!({ "do": "git.list", "repo": "notes" })).unwrap().risk().is_none());
+        let f = Risk::ForcePush { repo: "notes".into(), branch: "main".into(), replaces: 3 };
+        assert_eq!(f.words(), "force-push main in notes, replacing 3 commits");
+        assert!(p(json!({ "do": "mail.send", "to": "x", "subject": "s", "body": "b" })).unwrap().risk().is_some());
+        assert!(p(json!({ "do": "files.delete", "name": "a" })).unwrap().risk().is_some());
+        assert!(p(json!({ "do": "git.delete", "repo": "a" })).unwrap().risk().is_some());
+    }
+
+    #[test]
+    fn every_request_has_one_service_and_name() {
+        let r = p(json!({ "do": "files.put", "name": "a", "size": 3 })).unwrap();
+        assert_eq!((r.service(), r.name(), r.input()), (Service::Files, "files.put", Some(3)));
+        let h: Hello = serde_json::from_str(r#"{"version":1,"service":"git"}"#).unwrap();
+        assert!(!h.interactive);
+        assert!(serde_json::from_str::<Hello>(r#"{"version":1,"service":"account"}"#).is_err());
+    }
+}

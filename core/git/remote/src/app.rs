@@ -189,13 +189,28 @@ impl Local {
         self
     }
 
-    fn bare(&self, repo: &str) -> PathBuf {
+    pub fn bare(&self, repo: &str) -> PathBuf {
         self.dir.join("repos").join(format!("{repo}.git"))
+    }
+
+    // the folder of what this device kept of a repository: its records,
+    // the packs taken in, the tips seen
+    pub fn kept(&self, repo: &str) -> PathBuf {
+        self.dir.join("kept").join(repo)
     }
 
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut Client, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
+        let (l, want) = self.fill(c, repo)?;
+        let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
+        let dir = self.bare(repo);
+        self.card(repo, &dir, &l, &want, meta)
+    }
+
+    // The copy brought up to date, a repository with no record yet
+    // included: what checked out, and the refs the copy has the commits of
+    pub fn fill(&self, c: &mut Client, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String> {
         if !commonty_git_core::name::repo_ok(repo.as_bytes()) {
             return Err("not a repository name".into());
         }
@@ -212,8 +227,9 @@ impl Local {
         }
         let mut area = repo::area(c, repo, public);
         let l = Loaded::load(area.as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);
-        let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
-        let _ = Settings::remember(&self.dir, repo, meta.seq);
+        if let Some((_, m)) = &l.meta {
+            let _ = Settings::remember(&self.dir, repo, m.seq);
+        }
         let done_file = kept.join("packs");
         let mut done: BTreeSet<String> = std::fs::read_to_string(&done_file)
             .unwrap_or_default()
@@ -238,6 +254,17 @@ impl Local {
         commonty_storage::boxes::atomic_write(&kept, "packs", text.as_bytes(), None).map_err(|e| e.to_string())?;
         let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
         git.set_refs(&want)?;
+        Ok((l, want))
+    }
+
+    fn card(
+        &self,
+        repo: &str,
+        dir: &Path,
+        l: &Loaded,
+        want: &BTreeMap<String, String>,
+        meta: crate::record::Meta,
+    ) -> Result<(Card, BTreeMap<String, String>), String> {
         let mut conflicts = BTreeMap::new();
         for r in l.refs.keys() {
             for (id, _) in l.conflicts(r) {
@@ -277,7 +304,7 @@ impl Local {
         let card = match (current, head) {
             (Some(r), Some(h)) if r.commit == h && r.card.same_base(&card) => r.card,
             (_, Some(h)) => {
-                let r = Repo::open(&dir).map_err(view)?;
+                let r = Repo::open(dir).map_err(view)?;
                 let id = gix::ObjectId::from_hex(h.as_bytes()).map_err(|e| e.to_string())?;
                 let ix = RepoIndex::build(&r, card, id).map_err(view)?;
                 Index::save(&ix, &ixdir).map_err(|e| e.to_string())?;
@@ -411,7 +438,8 @@ impl Local {
         let fresh = Fresh::sync(c, Settings::seen(&self.dir, repo));
         let git = Git::at(&self.bare(repo));
         let updates = [repo::Update { src, dst: dst.clone(), force: false }];
-        let (answers, _) = repo::push(c, &git, repo, &self.username, &updates, &listed, &fresh, &kept);
+        // the person asked for it in the app's own window
+        let (answers, _) = repo::push(c, &git, repo, &self.username, &updates, &listed, &fresh, &kept, &|_, _| true);
         for (_, a) in answers {
             a?;
         }

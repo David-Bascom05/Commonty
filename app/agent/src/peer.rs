@@ -1,0 +1,328 @@
+//! Which program is asking (docs/design/agent.md, Who is asking): read from
+//! the kernel, never from what the command says. The caller and its parents
+//! in turn; git's plumbing and shells are passed over, so a terminal or an
+//! editor is asked once, not each git it starts
+use serde::Serialize;
+use std::path::PathBuf;
+
+/// One process, as the system tells it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: u32,
+    pub ppid: u32,
+    /// when it started, in the system's own units: a reused pid is another
+    pub start: u64,
+    pub exe: PathBuf,
+    /// runs as this user
+    pub mine: bool,
+}
+
+/// A program as approvals know it: its process and its path
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Program {
+    pub pid: u32,
+    pub start: u64,
+    pub path: PathBuf,
+}
+
+impl Program {
+    /// What the question calls it: the file's name, without `.exe`
+    pub fn name(&self) -> String {
+        let n = last_part(&self.path);
+        let n = n.strip_suffix(" (deleted)").unwrap_or(&n).to_string();
+        match n.to_ascii_lowercase().strip_suffix(".exe") {
+            Some(_) => n[..n.len() - 4].to_string(),
+            None => n,
+        }
+    }
+
+    pub fn key(&self) -> String {
+        format!("{}-{}", self.pid, self.start)
+    }
+}
+
+// the file's name, by either system's separator: a path read on one system
+// is never another's, but the rules are tested on every one
+fn last_part(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    s.rsplit(['/', '\\']).next().unwrap_or_default().to_string()
+}
+
+fn base(p: &Proc) -> String {
+    let n = last_part(&p.exe).to_ascii_lowercase();
+    let n = n.strip_suffix(" (deleted)").unwrap_or(&n).to_string();
+    n.strip_suffix(".exe").map(str::to_string).unwrap_or(n)
+}
+
+/// git's own processes, Commonty's commands, and the shells and launchers
+/// between a program and the git it runs
+fn plumbing(p: &Proc) -> bool {
+    let n = base(p);
+    n == "git"
+        || n.starts_with("git-")
+        || matches!(
+            n.as_str(),
+            "commonty"
+                | "commonty-cli"
+                | "sh"
+                | "bash"
+                | "dash"
+                | "zsh"
+                | "fish"
+                | "ksh"
+                | "mksh"
+                | "tcsh"
+                | "csh"
+                | "nu"
+                | "xonsh"
+                | "env"
+                | "xargs"
+                | "nohup"
+                | "setsid"
+                | "cmd"
+                | "powershell"
+                | "pwsh"
+                | "conhost"
+                | "openconsole"
+        )
+}
+
+/// The system or the session itself: never the program, since allowing it
+/// would allow everything the session starts
+fn root(p: &Proc) -> bool {
+    p.pid <= 1
+        || !p.mine
+        || p.exe.as_os_str().is_empty()
+        || matches!(
+            base(p).as_str(),
+            "systemd" | "init" | "launchd" | "explorer" | "services" | "wininit" | "winlogon" | "svchost" | "userinit"
+        )
+}
+
+/// The program in a chain of processes, the caller first and each next one
+/// the parent of the one before: the first that is not plumbing, or, where
+/// the walk reaches the system first, the highest plumbing it passed
+pub fn choose(chain: &[Proc]) -> Option<usize> {
+    let mut last = None;
+    for (i, p) in chain.iter().enumerate() {
+        if root(p) {
+            return last;
+        }
+        if !plumbing(p) {
+            return Some(i);
+        }
+        last = Some(i);
+    }
+    last
+}
+
+/// The caller's chain, read from the system: at most 64 deep, each parent
+/// older than its child (a parent that ended and whose pid was reused is
+/// not a parent)
+pub fn chain(pid: u32) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new();
+    let mut next = Some(pid);
+    while let Some(p) = next {
+        if out.len() >= 64 || out.iter().any(|q| q.pid == p) {
+            break;
+        }
+        let Some(proc_) = read(p) else { break };
+        if let Some(child) = out.last() {
+            if proc_.start > child.start {
+                break;
+            }
+        }
+        next = (proc_.ppid != 0 && proc_.ppid != proc_.pid).then_some(proc_.ppid);
+        out.push(proc_);
+    }
+    out
+}
+
+/// The program behind a caller, or None when the system will not say
+pub fn program(pid: u32) -> Option<Program> {
+    let c = chain(pid);
+    let i = choose(&c)?;
+    let p = &c[i];
+    Some(Program { pid: p.pid, start: p.start, path: p.exe.clone() })
+}
+
+/// Whether the program's process is still the same one
+pub fn alive(p: &Program) -> bool {
+    read(p.pid).is_some_and(|q| q.start == p.start)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn read(pid: u32) -> Option<Proc> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = PathBuf::from(format!("/proc/{pid}"));
+    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    // the name may hold spaces and parentheses: the fields follow the last ')'
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let f: Vec<&str> = rest.split(' ').collect();
+    let ppid = f.get(1)?.parse().ok()?;
+    let start = f.get(19)?.parse().ok()?;
+    let uid = std::fs::metadata(&dir).ok()?.uid();
+    let mine = uid == unsafe { libc::geteuid() };
+    let exe = if mine { std::fs::read_link(dir.join("exe")).unwrap_or_default() } else { PathBuf::new() };
+    Some(Proc { pid, ppid, start, exe, mine })
+}
+
+#[cfg(target_os = "macos")]
+pub fn read(pid: u32) -> Option<Proc> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut _ as *mut libc::c_void, size)
+    };
+    if n != size {
+        return None;
+    }
+    let mine = info.pbi_uid == unsafe { libc::geteuid() };
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let len = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
+    let exe = if len > 0 && mine {
+        buf.truncate(len as usize);
+        PathBuf::from(String::from_utf8_lossy(&buf).into_owned())
+    } else {
+        PathBuf::new()
+    };
+    let start = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+    Some(Proc { pid, ppid: info.pbi_ppid, start, exe, mine })
+}
+
+#[cfg(windows)]
+pub fn read(pid: u32) -> Option<Proc> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ppid = None;
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            if e.th32ProcessID == pid {
+                ppid = Some(e.th32ParentProcessID);
+                break;
+            }
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        let ppid = ppid?;
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let times = GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u);
+        let mut buf = vec![0u16; 32768];
+        let mut len = buf.len() as u32;
+        let named = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        times.ok()?;
+        let start = ((c.dwHighDateTime as u64) << 32) | c.dwLowDateTime as u64;
+        let mine = crate::ipc::same_user(pid);
+        let exe = if named.is_ok() && mine {
+            PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]))
+        } else {
+            PathBuf::new()
+        };
+        Some(Proc { pid, ppid, start, exe, mine })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(pid: u32, exe: &str) -> Proc {
+        Proc { pid, ppid: pid - 1, start: 1000 - pid as u64, exe: PathBuf::from(exe), mine: true }
+    }
+
+    fn pick(chain: &[Proc]) -> Option<String> {
+        choose(chain).map(|i| chain[i].exe.display().to_string())
+    }
+
+    #[test]
+    fn the_program_is_the_terminal_or_editor_not_each_git() {
+        // a terminal's shell running git, which runs the helper
+        let t = [
+            p(90, "/home/d/.local/bin/git-remote-commonty"),
+            p(80, "/usr/lib/git-core/git"),
+            p(70, "/usr/bin/bash"),
+            p(60, "/usr/libexec/gnome-terminal-server"),
+            p(50, "/usr/lib/systemd/systemd"),
+        ];
+        assert_eq!(pick(&t).unwrap(), "/usr/libexec/gnome-terminal-server");
+        // an editor's background fetch, and git-lfs's agent under git-lfs
+        let e = [
+            p(95, "/home/d/.local/bin/git-lfs-commonty"),
+            p(94, "/usr/bin/git-lfs"),
+            p(93, "/usr/bin/git"),
+            p(92, "/usr/share/code/code"),
+            p(91, "/usr/share/code/code"),
+        ];
+        assert_eq!(pick(&e).unwrap(), "/usr/share/code/code");
+        assert_eq!(choose(&e), Some(3), "the nearest editor process, which its fetches share");
+        // a script's interpreter is a program of its own
+        let s = [p(90, "/usr/bin/git"), p(80, "/usr/bin/python3.12"), p(70, "/usr/bin/zsh"), p(60, "/usr/bin/kitty")];
+        assert_eq!(pick(&s).unwrap(), "/usr/bin/python3.12");
+        // Windows: Windows Terminal, PowerShell, git
+        let w = [
+            p(90, r"C:\Users\d\AppData\Local\Commonty\bin\git-remote-commonty.exe"),
+            p(80, r"C:\Program Files\Git\mingw64\bin\git.exe"),
+            p(70, r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            p(60, r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe"),
+            p(50, r"C:\Windows\explorer.exe"),
+        ];
+        assert!(pick(&w).unwrap().ends_with("WindowsTerminal.exe"));
+    }
+
+    #[test]
+    fn the_session_itself_is_never_the_program() {
+        // a user service's shell: that shell, not the service manager
+        let svc = [p(90, "/usr/bin/git"), p(80, "/bin/sh"), p(70, "/usr/lib/systemd/systemd")];
+        assert_eq!(pick(&svc).unwrap(), "/bin/sh");
+        // a cron job: cron is root's, so the job's shell
+        let mut cron = vec![p(90, "/home/d/.local/bin/commonty"), p(80, "/bin/sh"), p(70, "/usr/sbin/cron")];
+        cron[2].mine = false;
+        assert_eq!(pick(&cron).unwrap(), "/bin/sh");
+        // the command started by the system directly: the command itself
+        let bare = [p(90, "/home/d/.local/bin/commonty"), p(1, "/sbin/init")];
+        assert_eq!(pick(&bare).unwrap(), "/home/d/.local/bin/commonty");
+        // a parent that cannot be read stops the walk the same way
+        let hidden = [p(90, "/usr/bin/git"), p(80, "/usr/bin/bash"), p(70, "")];
+        assert_eq!(pick(&hidden).unwrap(), "/usr/bin/bash");
+        // cmd from the Start menu under explorer
+        let cmd = [p(90, r"C:\x\git.exe"), p(80, r"C:\Windows\System32\cmd.exe"), p(70, r"C:\Windows\explorer.exe")];
+        assert!(pick(&cmd).unwrap().ends_with("cmd.exe"));
+        assert_eq!(choose(&[]), None);
+    }
+
+    #[test]
+    fn names_shown_drop_exe_and_deleted() {
+        let n = |s: &str| Program { pid: 1, start: 0, path: PathBuf::from(s) }.name();
+        assert_eq!(n("/usr/bin/kitty"), "kitty");
+        assert_eq!(n(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
+        assert_eq!(n("/usr/bin/python3 (deleted)"), "python3");
+    }
+
+    #[test]
+    fn this_process_and_its_parents_are_read_from_the_system() {
+        let c = chain(std::process::id());
+        assert!(!c.is_empty(), "this process can be read");
+        assert_eq!(c[0].pid, std::process::id());
+        assert!(c[0].mine);
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(
+            std::fs::canonicalize(&c[0].exe).unwrap_or(c[0].exe.clone()),
+            std::fs::canonicalize(&me).unwrap(),
+            "the path the kernel gives"
+        );
+        assert!(c.windows(2).all(|w| w[1].pid == w[0].ppid && w[1].start <= w[0].start));
+        let prog = program(std::process::id()).unwrap();
+        assert!(alive(&prog));
+        assert!(!alive(&Program { start: prog.start + 1, ..prog.clone() }), "another start is another program");
+    }
+}

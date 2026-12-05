@@ -30,14 +30,18 @@ let
         "commonty-git"
         "commonty-git-view"
         "commonty-git-box"
+        "commonty-git-testing"
       ]
       (rust.workspace {
         commonty-git-core = crate ./core [ ./core/tests ];
-        commonty-git = crate ./remote [ ./remote/tests ];
+        commonty-git = crate ./remote [ ];
+        commonty-git-testing = crate ./testing [ ./testing/tests ];
         commonty-git-view = crate ./view [ ./view/tests ];
         commonty-git-box = crate ./box [ ./box/tests ];
       }).workspaceMembers;
   device = members.commonty-git.build;
+  # tests only: an agent for devices whose keys are in files
+  testAgent = members.commonty-git-testing.build;
   box = members.commonty-git-box.build;
   # tests that drive stock git and git-lfs, which run the helper and the
   # transfer agent from PATH
@@ -59,7 +63,13 @@ if runTests then
     }
     {
       name = "commonty-git";
-      path = withGit members.commonty-git [ device ];
+      path = (rust.tested members.commonty-git).test;
+    }
+    {
+      # stock git through the helper, each device answered by its own test
+      # agent (testing/, never in a build for members)
+      name = "commonty-git-testing";
+      path = withGit members.commonty-git-testing [ device ];
     }
     {
       name = "commonty-git-view";
@@ -82,10 +92,16 @@ else if forBox then
     meta.mainProgram = "commonty-git-box";
   }
 else
-  # git-remote-commonty, git-lfs-commonty (git-lfs's transfer agent) and
-  # commonty-git; git and git-lfs come from the device
+  # git-remote-commonty and git-lfs-commonty (git-lfs's transfer agent),
+  # which reach the Commonty app; git and git-lfs come from the device. With
+  # them, for the tests that drive stock git from outside Rust (the VM test,
+  # the app's walk), commonty-test-agent, which answers for a device whose
+  # keys are in files
   pkgs.symlinkJoin {
     name = "commonty-git";
-    paths = [ device ];
-    meta.mainProgram = "commonty-git";
+    paths = [
+      device
+      testAgent
+    ];
+    meta.mainProgram = "git-remote-commonty";
   }

@@ -14,11 +14,13 @@ members = [
     "core/git/remote",
     "core/git/view",
     "core/git/box",
+    "core/git/testing",
     "core/cli",
     "app/core",
     "app/keystore",
     "app/authn",
     "app/tauri",
+    "app/agent",
 ]
 # the proofs' toy crates, each its own workspace
 exclude = ["proofs/code/example", "proofs/code/probe"]

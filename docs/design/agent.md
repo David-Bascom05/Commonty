@@ -1,0 +1,270 @@
+# Developer settings: the app as a local agent
+
+Status: built (`app/agent`, `app/tauri/src/agent.rs`, `core/git/remote`),
+on Linux, Windows and Mac; Android has no terminal and no agent. What is
+and is not yet is listed at the end.
+
+This page covers how programs in a terminal on the member's own computer
+use Commonty: `git clone commonty://david/notes`, `git push`,
+`commonty files …`, `commonty mail …`. The app does it for them, as
+ssh-agent and 1Password's SSH agent do for SSH, for every service.
+
+## Why
+
+The terminal's commands once kept a device key of their own in a file, a
+second device on the same computer. The app keeps its key in the system's
+key store (TPM, keychain) and opens it with the PIN (app.md). Now the
+terminal borrows the app's unlocked session instead:
+
+- No key on disk. The key never leaves the app: the app encrypts, signs and
+  talks to the boxes itself, and hands back only results.
+- One device per computer, one PIN, one lock. Locking the app or the
+  computer stops the terminal too.
+- The member sees and stops what uses the account, program by program.
+
+## Using it
+
+1. Settings, Developer settings: "Let programs on this computer use
+   Commonty", off by default. Turning it on asks for the PIN (the key
+   store's own check on systems without one), then puts the `commonty`
+   command and git's `commonty://` support (`git-remote-commonty`,
+   `git-lfs-commonty`) where the terminal finds them. Nothing to type: no
+   page shows a command.
+2. In a terminal: `git clone commonty://david/notes`, `git push`,
+   `commonty files list`, and so on. Locked, the command waits and says
+   "Unlock Commonty to continue", the app's unlock window comes up, and the
+   command goes on after the PIN. If the app is not running, or Developer
+   settings is off, the command says so and stops; it never falls back to
+   keys on disk.
+3. The first time a program asks, the app shows "<Program> wants to use
+   <Services>", the program's path under it, with Allow and Deny. Either
+   answer lasts until the app locks, for that program and everything it
+   starts.
+4. Risky steps ask every time, saying what they do: a force-push (the branch
+   and how many commits it replaces), making a repository public, deleting
+   a repository, deleting a file, sending mail (to whom, the subject).
+5. Developer settings lists the programs that used Commonty, which services
+   and when, with Stop beside each one allowed now. Stop ends its
+   connections and its approval. Locking ends every one.
+6. Never from outside the app: devices, passkeys, security keys, the
+   password, the recovery key, removing ways in, "Is this you?", members,
+   invites, boxes, the PIN, any account action. Those answer "Do this in the
+   Commonty app".
+
+## What a program may ask
+
+A hard allow-list at the agent's edge, the way the window's `git` command
+is checked (`app/core/src/git.rs`). A request is one of these, every name
+in it checked, or it is refused before anything else runs. There is no way
+to name anything else: an account action is not a request the agent can
+parse, so no check stands between it and the app's other code.
+
+```
+git.repos                                    the member's repositories
+git.list      { repo }                       refs, as git-remote-commonty lists them
+git.fetch     { repo, have: [pack] }         the packs this clone has not taken in
+git.push      { repo, updates, listed }      + one pack: the new commits
+git.lfsUpload { repo, oid, size }            + the object's bytes
+git.lfsDownload { repo, oid, size }          the object's bytes
+git.public    { repo }                       asks every time
+git.private   { repo, loseMissing }
+git.describe  { repo, description?, topics?, defaultBranch? }
+git.delete    { repo }                       asks every time
+files.list    { prefix? }
+files.get     { name }                       the file's bytes
+files.put     { name, size }                 + the file's bytes
+files.delete  { name }                       asks every time
+mail.list     { unread?, sent?, spam?, label?, text?, limit? }
+mail.read     { id }
+mail.send     { to, subject, body }          asks every time
+```
+
+Checks at the edge: repository names as git.md has them; refs as git's
+own rules and Commonty's (branches and tags only); Git LFS oids 64
+lowercase hex and sizes at most 5 GB; pack names as storage names them;
+file names as storage takes them, never under `mail/` or `git/` (the inbox's
+and the repositories' own files, reached only through those services);
+mail ids as the inbox makes them; an address as mail.md takes one; text
+lengths bounded. Each frame is at most 1 MB, a request's JSON at most
+256 KB.
+
+Adding a service is one step in each of three places: its requests in
+`app/agent/src/proto.rs` (the enum and its checks), its name in
+`Service`, and its answers in the app (`app/tauri/src/agent.rs`). The Lean
+model's list of requests grows by the same names.
+
+## How it talks
+
+- Linux: a Unix socket, `$XDG_RUNTIME_DIR/commonty/agent.sock`, in a folder
+  the app makes 0700. The app reads the caller's uid and pid from the
+  kernel (`SO_PEERCRED`) and refuses any uid but its own before reading a
+  byte. No `XDG_RUNTIME_DIR`, no agent.
+- Mac: the same, in the user's own temporary folder
+  (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, 0700), with `getpeereid` and
+  `LOCAL_PEERPID`.
+- Windows: a named pipe, `\\.\pipe\commonty-agent-<user SID>`, made first
+  (`FILE_FLAG_FIRST_PIPE_INSTANCE`) with an ACL that grants the user's SID
+  alone, refusing remote clients. The app checks the caller's token is the
+  user's and takes its PID (`GetNamedPipeClientProcessId`). The command
+  checks the pipe's server is a process of the same user before it sends
+  anything, so another user cannot answer in the app's place.
+- Android: no terminal, no agent.
+- Frames: one byte for the kind (a JSON request or answer, a piece of data,
+  the end of data), four for the length, then the bytes. Data goes in pieces
+  of at most 1 MB, so a 5 GB Git LFS object is never whole in memory.
+- A connection starts with `hello { version, service, interactive }` and
+  then carries requests for that service only. A command from another app
+  version is told to update.
+
+## Who is asking
+
+The program is read from the kernel, never from what the command sends:
+the caller's executable (`/proc/<pid>/exe`, `proc_pidpath`,
+`QueryFullProcessImageNameW`), and its parents in turn. git starts a new
+process for each remote and each Git LFS transfer, and an editor's
+background fetch is a new git each time; 1Password's agent asks again for
+each one, which its users dislike. So the program is the first parent that
+is not git's own plumbing or a shell:
+
+- Passed over: `git` and its helpers (`git-remote-*`, `git-lfs`), Commonty's
+  own commands, and the shells and launchers in between (`sh`, `bash`,
+  `zsh`, `fish`, `dash`, `env`, `xargs`, `nohup`, `cmd.exe`,
+  `powershell.exe`, `pwsh.exe`, `conhost.exe`, `OpenConsole.exe`, …).
+- The first other parent is the program: the terminal, the editor, the
+  script's interpreter.
+- If the walk reaches the system or session itself (pid 1, `systemd`,
+  `launchd`, `explorer.exe`, a process of another user, or one it cannot
+  read), the program is the highest shell it passed: a service's own shell,
+  never every service of the session.
+
+A program is its process (pid and start time, so a reused pid is a new
+program) and its path. An approval covers that process and everything it
+starts, until the app locks, Stop, or the process ends.
+
+What this does not stop, and no local agent does: a script run inside an
+allowed terminal is the terminal; another program of the same user that
+types into the terminal or reads the app's memory through the system's
+debugger rights. The approval is a check against surprise, not a wall
+between programs of one user.
+
+## Locked, and asking
+
+- Locked: nothing is served. A command at a terminal (`interactive`: its
+  error output is a terminal) is answered "Unlock Commonty to continue",
+  the app's window comes up on its unlock screen, and the command waits, up
+  to 10 minutes. One in the background (an editor's fetch) is told at once
+  that Commonty is locked, and nothing comes up.
+- The window shows one question at a time. A program has at most one
+  waiting; at most 3 a minute said no to or left unanswered, then it is
+  refused without asking for a minute (Allow does not count, so a person
+  pushing and publishing is never held up); at most 16 waiting in all. An
+  unanswered question is Deny after 2 minutes.
+- Deny lasts until the app locks too, so a background fetch is not asked
+  again and again.
+- Locking (asked, idle, the window closed, the computer locking) ends every
+  connection, every approval and every denial; a write under way finishes
+  first, so no repository is left half-written.
+
+## Git through the app
+
+- `git-remote-commonty` and `git-lfs-commonty` do only what needs the
+  clone: run git in it (`pack-objects` for a push, `index-pack` for a fetch)
+  and read and write its Git LFS files. Everything with a key is the app's.
+- A push sends the app its new commits as one pack, made against the refs
+  the app listed (never thin). The app takes it into its own copy of the
+  repository (`git index-pack`, which checks every object's hash), and
+  decides everything there: fast-forward or forced, how many commits a
+  force replaces, the file limit, the Git LFS objects pointers name. It
+  then writes the pack and the signed records as before (git.md). Nothing
+  the command says about the commits is believed.
+- A fetch: the app reads the repository's packs from storage or the boxes,
+  checks them against the hashes their names carry, and sends those the
+  clone has not taken in.
+- The app keeps, per repository, every record that checked out and the tip
+  it last saw (git.md, Rollback), device-wide, in its own folder.
+- Git LFS: an upload is written to a file in the app's folder, checked
+  against its oid, then stored; a download is read and checked by the app,
+  then checked again by `git-lfs-commonty` against its oid and size before
+  git-lfs takes it.
+- Owner: the address's owner must be the account the app is signed in as.
+  There is no `commonty-git name` any more; the app knows.
+- Turning Developer settings on sets git-lfs's filters for the user
+  (`git lfs install --skip-repo`) when git-lfs is here and nothing sets
+  them, as `commonty-git name` did.
+
+## Where the commands go
+
+Turning it on copies the app's own `commonty`, `git-remote-commonty` and
+`git-lfs-commonty` into:
+
+- Linux: `~/.local/bin`.
+- Mac: `~/.local/bin`.
+- Windows: `%LOCALAPPDATA%\Commonty\bin`.
+
+That folder goes on the user's PATH where it is not already: on Windows the
+user's own PATH (`HKCU\Environment`, with the change announced); on Linux
+and Mac a marked line in `~/.profile`, `~/.bashrc`, `~/.zshrc` and
+`~/.zprofile` where those files are (Mac: `~/.zprofile` is made when
+missing), taken out again when it is turned off. Only files the app put
+there are ever replaced or removed: a `commonty` it did not put there is
+left alone, and turning on says so.
+
+The copies are kept in step with the app: each start with the setting on
+puts them back if they differ (an update), and turning it off removes them.
+
+## Must hold
+
+Modelled in Lean (`proofs/model/Agent/Edge.lean`):
+
+- No request from outside the app reaches an account action: every request
+  the edge admits is one of the listed services' requests, and none of
+  them is an account action.
+- Nothing is served while locked: a locked app admits no request; locking
+  leaves no approval, no denial and no connection.
+- A request is served only for a program allowed for its service, and a
+  risky one only after its own Allow.
+
+## Decided
+
+Picked while building (2026-12-05), for David to review:
+
+- The member's command is `commonty`, the name David gave it. The admin's
+  command (`core/cli`) is also `commonty`; they never meet on a member's
+  computer, but on the admin's they would. Renaming the admin's to
+  `commonty-admin` is the suggestion.
+- Deny lasts until the app locks, like Allow.
+- A background command never brings the unlock window up; only one at a
+  terminal does.
+- The programs list lives in memory: it starts empty with the app.
+- Files never reach `mail/` or `git/`: mail and repositories have their own
+  services, with their own asks.
+- A file through `files.put` is at most 4 GB; `files.get` reads it whole in
+  the app first (storage's own read), so the largest is what the app can
+  hold.
+
+## Built and not yet
+
+Built:
+
+- `app/agent` (`commonty-agent`): the requests and their checks, frames,
+  the socket and pipe on each system with the caller's identity, choosing
+  the program, approvals and asking limits, the command's side, and putting
+  the commands on PATH. The `commonty` command.
+- `core/git/remote`: `git-remote-commonty` and `git-lfs-commonty` as the
+  app's clients; the app's side of git (`serve.rs`). The file-key helper is
+  gone; its tests reach a test agent over the same socket (`testing`
+  feature, never in a build for members).
+- The app: Developer settings, the questions, the programs list, the
+  unlock window coming up, locking ending everything.
+- Tests: the edge, choosing the program, the asking limits; stock git
+  through the agent under Xvfb with the real window (`--agent-test`):
+  turning it on, clone and push, a locked app making the command wait until
+  the PIN, Allow and Deny, a force-push asked, account actions refused,
+  Stop, locking ending everything; another user refused (GitHub's Linux and
+  Mac runners, with `sudo -u nobody`); the socket and the pipe on GitHub's
+  Windows and Mac runners.
+
+Not yet:
+
+- Android: no agent.
+- Showing the program's own icon in the question.

@@ -1,0 +1,222 @@
+// The app's side of git for programs on this computer (docs/design/agent.md,
+// Git through the app): what `git-remote-commonty`, `git-lfs-commonty` and
+// `commonty git` ask, answered with the app's own storage client and its own
+// copy of each repository. Requests come here already checked at the
+// agent's edge; nothing a command says about commits is believed: its pack
+// is taken into the app's copy by git, and every decision is made there.
+
+use crate::app::Local;
+use crate::gitcli::Git;
+use crate::repo::{self, Fresh, Loaded, Update};
+use crate::device::Settings;
+use commonty_agent::proto::{Request, Risk};
+use commonty_agent::server::Reply;
+use commonty_storage::client::Client;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// How the app lends its client: the closure runs with it held, while
+/// unlocked; an error when locked
+pub type With<'a> = &'a dyn Fn(&mut dyn FnMut(&mut Client)) -> Result<(), String>;
+
+// a file of the app's that is gone once read
+struct Scratch {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl Read for Scratch {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(b)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn scratch(local: &Local, what: &str) -> Result<PathBuf, String> {
+    let dir = local.dir.join("tmp");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Ok(dir.join(format!("{what}-{}-{n}", std::process::id())))
+}
+
+fn reading(path: PathBuf) -> Result<Box<dyn Read + Send>, String> {
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    Ok(Box::new(Scratch { file, path }))
+}
+
+// the closure's answer out of `with`
+fn run<T>(with: With, mut f: impl FnMut(&mut Client) -> Result<T, String>) -> Result<T, String> {
+    let mut out = None;
+    with(&mut |c| out = Some(f(c)))?;
+    out.unwrap_or_else(|| Err("locked".into()))
+}
+
+fn card(local: &Local, m: &crate::record::Meta) -> Value {
+    json!({
+        "owner": local.username,
+        "name": m.repo,
+        "public": m.public,
+        "description": m.description,
+        "topics": m.topics,
+        "defaultBranch": m.default_branch,
+    })
+}
+
+/// One git request from a program
+pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> bool) -> Result<Reply, String> {
+    match req {
+        Request::GitRepos => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(Value::Array(repo::list(c).iter().map(|m| card(local, m)).collect())))
+        }),
+        Request::GitList { repo } => run(with, |c| list(c, local, &repo)).map(Reply::Json),
+        Request::GitFetch { repo, have } => {
+            let have: BTreeSet<String> = have.into_iter().collect();
+            let packs = run(with, |c| {
+                let (_, public) = repo::locate(c, &repo);
+                let mut area = repo::area(c, &repo, public);
+                let mut out = Vec::new();
+                for p in area.packs() {
+                    if have.contains(&p) {
+                        continue;
+                    }
+                    // checked against the hash its name carries on the way
+                    let bytes = area.get_pack(&p)?;
+                    let file = scratch(local, "pack")?;
+                    std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
+                    out.push((p, file));
+                }
+                Ok(out)
+            })?;
+            let names: Vec<&String> = packs.iter().map(|(p, _)| p).collect();
+            let v = json!({ "packs": names });
+            let streams = packs.into_iter().map(|(_, f)| reading(f)).collect::<Result<Vec<_>, _>>()?;
+            Ok(Reply::Then(v, streams))
+        }
+        Request::GitPush { repo, updates, listed, size } => push(with, local, &repo, updates, &listed, size, input, confirm),
+        Request::GitLfsUpload { repo, oid, size } => {
+            let file = input.ok_or("no bytes came")?;
+            if std::fs::metadata(file).map(|m| m.len()).ok() != Some(size) {
+                return Err("the object is not the size it said".into());
+            }
+            run(with, |c| crate::lfs::store(c, local, &repo, &oid, file)).map(|_| Reply::Json(Value::Null))
+        }
+        Request::GitLfsDownload { repo, oid, size } => {
+            let dest = scratch(local, "lfs")?;
+            let r = run(with, |c| crate::lfs::fetch(c, &repo, &oid, size, &dest));
+            if let Err(e) = r {
+                let _ = std::fs::remove_file(&dest);
+                return Err(e);
+            }
+            Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
+        }
+        Request::GitPublic { repo } => visibility(with, local, &repo, true, false),
+        Request::GitPrivate { repo, lose_missing } => visibility(with, local, &repo, false, lose_missing),
+        Request::GitDescribe { repo, description, topics, default_branch } => run(with, |c| {
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let m = repo::describe(c, &repo, description.clone(), topics.clone(), default_branch.clone(), &fresh)?;
+            Settings::remember(&local.dir, &repo, m.seq)?;
+            Ok(Reply::Json(card(local, &m)))
+        }),
+        Request::GitDelete { repo } => run(with, |c| {
+            repo::delete(c, &repo)?;
+            commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
+            Ok(Reply::Json(Value::Null))
+        }),
+        _ => Err("not a git request".into()),
+    }
+}
+
+fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {
+    run(with, |c| {
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let m = repo::move_to_with(c, repo, public, &fresh, lose)?;
+        Settings::remember(&local.dir, repo, m.seq)?;
+        Ok(Reply::Json(card(local, &m)))
+    })
+}
+
+// What git-remote-commonty lists: the refs as the records fold them, after
+// a sync, never behind what this device saw before
+fn list(c: &mut Client, local: &Local, repo: &str) -> Result<Value, String> {
+    if let Err(e) = c.sync() {
+        eprintln!("git: not synced first: {e}");
+    }
+    let (l, _) = local.fill(c, repo)?;
+    for r in l.refused.iter().filter(|r| !r.contains("pieces could be read")) {
+        eprintln!("git {repo}: left out, did not check out: {r}");
+    }
+    let seen_file = local.kept(repo).join("seen");
+    let mut marks = repo::read_marks(&seen_file);
+    let behind = l.behind(&marks);
+    if !behind.is_empty() {
+        return Err(format!(
+            "{} went back to an older push than this device saw: the boxes answered with old records. Nothing was taken.",
+            behind.join(", ")
+        ));
+    }
+    marks.extend(l.marks());
+    repo::write_marks(&seen_file, &marks)?;
+    let refs: Vec<[String; 2]> = l.listing().into_iter().map(|(r, o)| [o, r]).collect();
+    Ok(json!({ "refs": refs, "head": l.default_branch() }))
+}
+
+// A push: the command's pack taken into the app's copy, the forced updates
+// asked about with the person (the device not held meanwhile), then the
+// records written as the person allowed
+#[allow(clippy::too_many_arguments)]
+fn push(
+    with: With,
+    local: &Local,
+    repo: &str,
+    updates: Vec<commonty_agent::proto::Update>,
+    listed: &std::collections::BTreeMap<String, String>,
+    size: u64,
+    input: Option<&Path>,
+    confirm: &mut dyn FnMut(Risk) -> bool,
+) -> Result<Reply, String> {
+    let updates: Vec<Update> = updates.into_iter().map(|u| Update { src: u.src, dst: u.dst, force: u.force }).collect();
+    let git = Git::at(&local.bare(repo));
+    let kept = local.kept(repo);
+    let forced = run(with, |c| {
+        local.fill(c, repo)?;
+        if size > 0 {
+            git.index_pack_file(input.ok_or("no pack came")?)?;
+        }
+        repo::forced(c, &git, repo, &updates, &kept)
+    })?;
+    let mut allowed = BTreeSet::new();
+    for (dst, n) in forced {
+        let branch = dst.strip_prefix("refs/heads/").or(dst.strip_prefix("refs/tags/")).unwrap_or(&dst).to_string();
+        if confirm(Risk::ForcePush { repo: repo.to_string(), branch, replaces: n }) {
+            allowed.insert((dst, n));
+        }
+    }
+    let answers = run(with, |c| {
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let allow = |dst: &str, n: u64| allowed.contains(&(dst.to_string(), n));
+        let (answers, l): (repo::Answers, Loaded) =
+            repo::push(c, &git, repo, &local.username, &updates, listed, &fresh, &kept, &allow);
+        let seen_file = kept.join("seen");
+        let mut marks = repo::read_marks(&seen_file);
+        marks.extend(l.marks());
+        repo::write_marks(&seen_file, &marks)?;
+        if let Some((_, m)) = &l.meta {
+            let _ = Settings::remember(&local.dir, repo, m.seq);
+        }
+        let _ = local.fill(c, repo);
+        Ok(answers)
+    })?;
+    let a: Vec<Value> = answers.into_iter().map(|(dst, r)| json!([dst, r.err()])).collect();
+    Ok(Reply::Json(json!({ "answers": a })))
+}

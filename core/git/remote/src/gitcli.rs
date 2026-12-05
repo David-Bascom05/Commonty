@@ -89,6 +89,32 @@ impl Git {
         }
     }
 
+    // the commits `old` reaches and `new` does not (all of them, with no new)
+    pub fn count(&self, old: &str, new: Option<&str>) -> Result<u64, String> {
+        let mut args = vec!["rev-list", "--count", old];
+        if let Some(n) = new {
+            args.extend(["--not", n]);
+        }
+        self.out(&args)?.parse().map_err(|_| "git rev-list counted nothing".to_string())
+    }
+
+    // a pack in a file taken into the repository by git, which checks every object
+    pub fn index_pack_file(&self, pack: &Path) -> Result<(), String> {
+        let f = std::fs::File::open(pack).map_err(|e| e.to_string())?;
+        let o = self
+            .cmd()
+            .args(["index-pack", "--stdin", "--fix-thin"])
+            .stdin(f)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("git index-pack: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        Ok(())
+    }
+
     // A pack of what `want` reaches and `have` does not, in memory: whole,
     // never thin, so it opens on its own. With its object count.
     pub fn pack(&self, want: &[String], have: &[String]) -> Result<(Vec<u8>, u32), String> {
