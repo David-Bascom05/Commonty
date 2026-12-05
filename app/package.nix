@@ -78,7 +78,8 @@ let
     # lto, one codegen unit, stripped
     buildType = "app";
     # with the commands Developer settings puts on PATH (docs/design/agent.md),
-    # kept in libexec, not on the system's PATH
+    # kept in lib/commonty: not on the system's PATH, and not wrapped (the
+    # wrapper would wrap bin and libexec), so they are the bytes the app copies
     cargoBuildFlags = [
       "-p"
       "commonty-app"
@@ -126,9 +127,9 @@ let
       librsvg
     ];
     postInstall = ''
-      mkdir -p $out/libexec/commonty
+      mkdir -p $out/lib/commonty
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
-        mv $out/bin/$c $out/libexec/commonty/
+        mv $out/bin/$c $out/lib/commonty/
       done
     '';
     # the tray icon's library is opened at run time

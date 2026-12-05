@@ -40,11 +40,11 @@ pub fn bin_dir() -> io::Result<PathBuf> {
 }
 
 /// Where the app keeps its own copies: beside its executable, or in
-/// `../libexec/commonty` (the Nix build)
+/// `../lib/commonty` (the Nix build)
 pub fn source_dir() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
     let dir = me.parent()?;
-    [dir.to_path_buf(), dir.join("../libexec/commonty")]
+    [dir.to_path_buf(), dir.join("../lib/commonty")]
         .into_iter()
         .find(|d| COMMANDS.iter().all(|(f, _)| d.join(exe(f)).is_file()))
 }
