@@ -4,7 +4,9 @@ import { Kit, el, icon, prop } from "./dom.js";
 // "Search everything" (not on Home), and the person's initial with a menu.
 // `placeholder`: the search's own words ("Search code and repositories");
 // `me: false`: no initial and no menu, as on a public web page.
-// Fires: home, search (detail: the text), settings, lock
+// `spaces`: { list: [{ id, title, colour }], current } for the space
+// switcher (docs/design/app.md, Spaces); without it the bar is as before.
+// Fires: home, search (detail: the text), settings, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -13,6 +15,7 @@ class Header extends Kit {
     const home = el("button", { type: "button", className: "home", ariaLabel: `${service}: go home`, onclick: () => fire("home") },
       el("span", { className: "mark", ariaHidden: "true" }), icon("back", 22), el("span", { text: service }));
     home.querySelector(".i-back").classList.add("back");
+    const left = this.switcher(home, service, fire);
     const words = this.opt("placeholder") || "Search everything";
     this.searchField = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off",
       value: this._query ?? "",
@@ -34,17 +37,49 @@ class Header extends Kit {
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });
     const me = this.opt("me", true) !== false && this.opt("me") !== "false";
     this.meButton.hidden = !me;
-    this.append(home, mid, el("span", { className: "end" }, searchOpen, me ? this.meButton : null, me ? this.menu : null));
+    this.append(left, mid, el("span", { className: "end" }, searchOpen, me ? this.meButton : null, me ? this.menu : null));
     this.classList.toggle("no-search", this.opt("search", true) === false);
     mid.hidden = this.opt("search", true) === false;
     this.classList.toggle("sub", Boolean(this.opt("sub", false)));
     if (!this.listening) {
       this.listening = true;
-      document.addEventListener("pointerdown", (e) => { if (!this.contains(e.target)) this.close(); });
-      document.addEventListener("keydown", (e) => { if (e.key === "Escape") this.close(); });
+      document.addEventListener("pointerdown", (e) => { if (!this.contains(e.target)) { this.close(); this.closeSpaces(); } });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.close(); this.closeSpaces(); } });
     }
   }
+  // the space switcher: the current space, and a menu of every one
+  switcher(home, service, fire) {
+    const sp = this._spaces;
+    this.classList.toggle("spaced", Boolean(sp));
+    this.spaceMenu = null;
+    if (!sp) return home;
+    const square = (s) => el("span", { className: `sq ${s.colour}`, text: s.title.slice(0, 1).toUpperCase(), ariaHidden: "true" });
+    const at = sp.list.find((s) => s.id === sp.current) ?? sp.list[0];
+    this.spaceMenu = el("div", { role: "menu", className: "spaces", ariaLabel: "Spaces", hidden: true },
+      ...sp.list.map((s) => el("button", {
+        type: "button", role: "menuitemradio", ariaChecked: String(s === at),
+        onclick: () => { this.closeSpaces(); if (s !== at) fire("space", s.id); },
+      }, square(s), el("span", { className: "sname", text: s.title }), s === at ? icon("check", 16) : null)));
+    this.spaceButton = el("button", { type: "button", className: "space", ariaHasPopup: "menu", ariaExpanded: "false", ariaLabel: `Space: ${at.title}`,
+      onclick: () => (this.spaceMenu.hidden ? this.openSpaces() : this.closeSpaces()) },
+    square(at), el("span", { className: "sname", text: at.title }), icon("down", 14));
+    home.lastChild.hidden = true;
+    return el("span", { className: "left" }, home, this.spaceButton,
+      el("span", { className: "slash", text: "/", ariaHidden: "true" }), el("span", { className: "svc", text: service }), this.spaceMenu);
+  }
+  openSpaces() {
+    this.close();
+    this.spaceMenu.hidden = false;
+    this.spaceButton.ariaExpanded = "true";
+    this.spaceMenu.querySelector("[aria-checked=true]")?.focus();
+  }
+  closeSpaces() {
+    if (!this.spaceMenu || this.spaceMenu.hidden) return;
+    this.spaceMenu.hidden = true;
+    this.spaceButton.ariaExpanded = "false";
+  }
   open() {
+    this.closeSpaces();
     this.menu.hidden = false;
     this.meButton.ariaExpanded = "true";
     this.menu.querySelector("button").focus();
@@ -55,5 +90,5 @@ class Header extends Kit {
     this.meButton.ariaExpanded = "false";
   }
 }
-prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me");
+prop(Header, "service", "search", "name", "sub", "query", "placeholder", "me", "spaces");
 customElements.define("c-header", Header);

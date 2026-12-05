@@ -10,6 +10,9 @@ pub struct Settings {
     /// start with the computer
     pub autostart: bool,
     pub idle_minutes: u64,
+    /// the space the app was last in: an organisation's access record (hex),
+    /// or none for the person's own
+    pub space: Option<String>,
 }
 
 impl Default for Settings {
@@ -18,6 +21,7 @@ impl Default for Settings {
             background: true,
             autostart: true,
             idle_minutes: DEFAULT_IDLE_MINUTES,
+            space: None,
         }
     }
 }
@@ -41,6 +45,15 @@ impl Settings {
                     return Err(format!("between 1 and {MOST_IDLE_MINUTES} minutes"));
                 }
                 self.idle_minutes = m;
+            }
+            "space" => {
+                self.space = match value {
+                    serde_json::Value::Null => None,
+                    v => match v.as_str() {
+                        Some(k) if crate::org::key_ok(k) => Some(k.to_string()),
+                        _ => return Err("a space is an organisation's record or none".into()),
+                    },
+                };
             }
             _ => return Err(format!("no setting {name:?}")),
         }
@@ -73,5 +86,11 @@ mod tests {
         assert!(s.set("autostart", &json!("yes")).is_err());
         assert!(s.set("updates", &json!(false)).is_err());
         assert_eq!(s.idle_minutes, 5);
+        let k = "ab".repeat(32);
+        s.set("space", &json!(k)).unwrap();
+        assert_eq!(s.space.as_deref(), Some(k.as_str()));
+        assert!(s.set("space", &json!("../x")).is_err());
+        s.set("space", &json!(null)).unwrap();
+        assert_eq!(s.space, None);
     }
 }
