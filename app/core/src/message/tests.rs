@@ -34,7 +34,9 @@ fn alternative_shows_html_and_text_with_encoded_headers() {
     assert_eq!(s.links, vec!["https://example.org/tickets?a=1&b=2"]);
     // in the frame the link has no target but the placeholder, and the real one as its title
     assert_eq!(values(b, "title"), vec!["https://example.org/tickets?a=1&amp;b=2"]);
-    assert!(values(b, "href").iter().all(|h| h.starts_with("#m")));
+    // in the frame a link points nowhere but carries its place
+    assert_eq!(values(b, "href"), vec!["#"]);
+    assert_eq!(values(b, "data-link"), vec!["0"]);
     assert!(s.attachments.is_empty());
     assert_eq!(s.blocked, 0);
     assert_eq!(decode_header("=?UTF-8?B?R3LDvMOfZSBhdXMgTcO8bmNoZW4=?="), "Grüße aus München");
@@ -110,7 +112,9 @@ fn hostile_html_is_inert() {
     }
     // nothing points anywhere: no image source at all, links only placeholders
     assert!(values(&b, "src").is_empty(), "{b}");
-    assert!(values(&b, "href").iter().all(|h| h.starts_with("#m")), "{b}");
+    assert!(values(&b, "href").iter().all(|h| *h == "#"), "{b}");
+    let places = values(&b, "data-link");
+    assert_eq!(places, (0..s.links.len()).map(|i| i.to_string()).collect::<Vec<_>>(), "{b}");
     // the tracker's name appears only in the titles that show a link's real target
     let mut untitled = b.clone();
     for t in values(&b, "title") {
@@ -346,4 +350,126 @@ fn the_link_shown_is_the_link_opened() {
         assert_eq!(text, opened[i]);
     }
     assert_eq!(opened, vec!["https://bank.example/pay", "https://evil.example/x", "https://a.example/"]);
+}
+
+// SHA-256, for the script's hash the content policies name (no crate for
+// one test)
+fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+        0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+        0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+        0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut m = data.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0);
+    }
+    m.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    for block in m.chunks(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let mut v = h;
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            let t2 = s0.wrapping_add(maj);
+            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+        }
+        for (a, b) in h.iter_mut().zip(v) {
+            *a = a.wrapping_add(b);
+        }
+    }
+    let mut out = [0u8; 32];
+    for (i, x) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+    }
+    out
+}
+
+#[test]
+fn the_policies_allow_the_apps_script_by_its_hash() {
+    assert_eq!(&base64(&sha256(b"abc"))[..12], "ungWv48Bz+pB");
+    assert_eq!(FRAME_SCRIPT_HASH, format!("'sha256-{}'", base64(&sha256(FRAME_SCRIPT.as_bytes()))));
+    let script = FRAME_POLICY.split(';').map(str::trim).find(|d| d.starts_with("script-src")).unwrap();
+    assert_eq!(script, format!("script-src {FRAME_SCRIPT_HASH}"), "the frame allows that script alone");
+    assert!(FRAME_POLICY.starts_with("default-src 'none';"));
+    // the window's policy, which the frame inherits, names it too
+    assert_eq!(crate::audit::expected_csp(&serde_json::json!({})).unwrap().matches(FRAME_SCRIPT_HASH).count(), 1);
+}
+
+// the names of every attribute in cleaned HTML
+fn attribute_names(html: &str) -> Vec<String> {
+    let mut names = vec![];
+    for tag in html.split('<').skip(1) {
+        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+        let mut rest = tag.split_once(char::is_whitespace).map(|(_, r)| r).unwrap_or("");
+        while let Some(eq) = rest.find("=\"") {
+            names.push(rest[..eq].trim().to_ascii_lowercase());
+            let after = &rest[eq + 2..];
+            rest = &after[after.find('"').map(|i| i + 1).unwrap_or(after.len())..];
+        }
+    }
+    names
+}
+
+// the frame's document holds one script, the app's, in its head: whatever a
+// message writes, its own scripts, event handlers and javascript: links are
+// gone, and it cannot write a link's place
+#[test]
+fn a_message_never_brings_a_script() {
+    let payloads = [
+        "<script>parent.postMessage({link:0},'*')</script>",
+        "<SCRIPT SRC=http://x.example/x.js></SCRIPT>",
+        "<scr<script>ipt>parent.postMessage({link:0},'*')</scr</script>ipt>",
+        "<script/x>alert(1)</script>",
+        "<script>document.addEventListener(\"click\",function(e){var a=e.target instanceof Element?e.target.closest(\"a\"):null;if(!a)return;e.preventDefault();var n=a.getAttribute(\"data-link\");if(n!==null)parent.postMessage({link:Number(n)},\"*\")},true);</script>",
+        "<svg><script>alert(1)</script></svg>",
+        "<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>",
+        "<noscript><p title=\"</noscript><script>alert(1)</script>\">",
+        "<template><script>alert(1)</script></template>",
+        "<a href=\"https://ok.example/\" onclick=\"parent.postMessage({link:0},'*')\" onmouseover=\"x()\">ok</a>",
+        "<img src=x onerror=alert(1)><body onload=alert(1)><table><tr><td onmouseover=1>c</td></tr></table>",
+        "<div onpointerdown=\"1\"><p OnClIcK=\"1\">p</p></div><details open ontoggle=alert(1)><summary>s</summary></details>",
+        "<a href=\"javascript:parent.postMessage({link:0},'*')\">a</a><a href=\"  JaVaScRiPt:alert(1)\">b</a>",
+        "<a href=\"jav&#x09;ascript:alert(1)\">c</a><a href=\"&#106;avascript:alert(1)\">d</a><img src=\"javascript:alert(1)\">",
+        "<a href=\"data:text/html,<script>alert(1)</script>\">e</a><iframe srcdoc=\"<script>alert(1)</script>\"></iframe>",
+        "<object data=\"javascript:alert(1)\"></object><embed src=\"javascript:alert(1)\">",
+        "<meta http-equiv=\"refresh\" content=\"0;url=javascript:alert(1)\"><base href=\"javascript:alert(1)//\">",
+        "<form><button formaction=\"javascript:alert(1)\">b</button></form><isindex action=javascript:alert(1) type=image>",
+        "<a href=\"https://ok.example/\" data-link=\"7\" data-x=\"1\">ok</a><span data-link=\"0\">s</span>",
+    ];
+    for p in payloads {
+        let raw = format!("From: x@example.com\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>hi</p>{p}\r\n");
+        let s = show(raw.as_bytes());
+        let html = s.html.as_deref().expect("html shown");
+        let b = body(&s).to_ascii_lowercase();
+        assert_eq!(html.matches("<script").count(), 1, "{p}: {html}");
+        assert!(html.contains(&format!("<script>{FRAME_SCRIPT}</script></head><body>")), "{p}: {html}");
+        for bad in ["<script", "javascript:", "srcdoc", "<iframe", "<object", "<embed", "<meta", "<base", "<form", "<svg", "<math"] {
+            assert!(!b.contains(bad), "{p}: {bad} survived: {b}");
+        }
+        let names = attribute_names(body(&s));
+        assert!(names.iter().all(|n| !n.starts_with("on")), "{p}: an event handler survived: {names:?}");
+        // a link's place is the app's alone: one per link kept
+        assert_eq!(values(body(&s), "data-link"), (0..s.links.len()).map(|i| i.to_string()).collect::<Vec<_>>(), "{p}");
+        assert!(names.iter().filter(|n| n.starts_with("data-")).all(|n| n == "data-link"), "{p}: {names:?}");
+        assert!(s.links.iter().all(|l| l == "https://ok.example/"), "{p}: {:?}", s.links);
+    }
 }

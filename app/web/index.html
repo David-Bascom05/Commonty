@@ -20,10 +20,11 @@
   <div id="offline" class="banner offline" role="status" hidden></div>
   <main id="view"></main>
   <div id="toast" role="status" hidden></div>
-  <!-- the one frame: mail's HTML as the app cleaned it, with nothing allowed;
-       the mail screen moves it into its reading pane -->
+  <!-- the one frame: mail's HTML as the app cleaned it, scripts alone
+       allowed and its policy running the app's one click script only; the
+       mail screen moves it into its reading pane -->
   <div id="frames">
-    <iframe id="mail-html" sandbox="" referrerpolicy="no-referrer" title="The message" hidden></iframe>
+    <iframe id="mail-html" sandbox="allow-scripts" referrerpolicy="no-referrer" title="The message" hidden></iframe>
   </div>
 </body>
 </html>

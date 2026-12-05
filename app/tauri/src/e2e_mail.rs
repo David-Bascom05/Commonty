@@ -281,9 +281,13 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let hid = e["id"].as_str().unwrap().to_string();
     let m = ann.mail(&Mail::Open { id: hid.clone() }).unwrap();
     let frame = m["html"].as_str().unwrap();
+    // the message's own: none of it; the one script is the app's click script
+    let body = &frame[frame.find("<body>").unwrap()..];
     for bad in ["<script", "onclick", "javascript:", "tracker.example/p.gif", "steal()"] {
-        assert!(!frame.contains(bad), "{bad}: {frame}");
+        assert!(!body.contains(bad), "{bad}: {frame}");
     }
+    assert_eq!(frame.matches("<script").count(), 1, "{frame}");
+    assert!(frame.contains(&format!("<script>{}</script></head>", commonty_app_core::message::FRAME_SCRIPT)), "{frame}");
     assert_eq!(m["blocked"], 1);
     assert_eq!(m["links"], json!(["https://tracker.example/login"]));
     assert_eq!(ann.mail_link(&hid, 0).unwrap(), "https://tracker.example/login");

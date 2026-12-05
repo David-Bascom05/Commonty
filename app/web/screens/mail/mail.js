@@ -217,6 +217,17 @@ function askOpen(index) {
   bar.querySelector(".go").focus();
 }
 
+// a link clicked in the frame: the app's one script there says which by its
+// place in the message's links. Only from the frame, only a place in range;
+// the address opened is the app's own parse of the message, never sent here
+window.addEventListener("message", (e) => {
+  if (!e.source || e.source !== frame.contentWindow) return;
+  const m = screen?.message;
+  const n = e.data?.link;
+  if (!m || m.html === null || !Number.isInteger(n) || n < 0 || n >= m.links.length) return;
+  askOpen(n);
+});
+
 // text mail as the app split it: its links are the app's own list, each
 // asked for by its place, never found here
 function linked(m) {

@@ -103,7 +103,7 @@ fn status_now() -> Value {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn entry(id: &str, from: &str, address: &str, to: &str, subject: &str, ago: u64, member: bool, read: bool, files: u32) -> Value {
+pub(crate) fn entry(id: &str, from: &str, address: &str, to: &str, subject: &str, ago: u64, member: bool, read: bool, files: u32) -> Value {
     json!({
         "id": id, "from": from, "fromAddress": address, "to": to, "subject": subject, "date": "",
         "received": now() - ago, "size": 2048, "member": member,
@@ -191,8 +191,24 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         tauri::ipc::InvokeBody::Json(v) => v.clone(),
         _ => Value::Null,
     };
+    let answer = answer(invoke.message.command(), &args);
+    match answer {
+        Ok(v) => invoke.resolver.resolve(v),
+        Err(e) => invoke.resolver.reject(e),
+    }
+    true
+}
+
+/// The made-up account set up and open, as the frame test starts it
+pub(crate) fn signed_in() {
+    let mut w = world();
+    (w.set_up, w.unlocked, w.needs_pin) = (true, true, false);
+}
+
+/// A command answered from the made-up account
+pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
-    let answer: Result<Value, String> = match invoke.message.command() {
+    match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things()),
         "open_thing" => open_thing(text("name")),
@@ -238,12 +254,7 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
             Ok(json!({ "offline": false }))
         }
         other => Err(format!("no command {other}")),
-    };
-    match answer {
-        Ok(v) => invoke.resolver.resolve(v),
-        Err(e) => invoke.resolver.reject(e),
     }
-    true
 }
 
 fn status() -> Value {

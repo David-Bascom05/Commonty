@@ -32,9 +32,12 @@ use tauri::{Manager, WindowEvent};
 
 type Handler = Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync>;
 
-/// The window's commands; with `--walk`, the same names answered from the
-/// walk's made-up account (walk.rs)
+/// The window's commands; with `--walk` or `--frame-test`, the same names
+/// answered from the walk's made-up account (walk.rs, frametest.rs)
 fn handler() -> Handler {
+    if frametest::on() {
+        return Box::new(frametest::handle);
+    }
     if walk::on() {
         return Box::new(walk::handle);
     }

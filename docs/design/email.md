@@ -63,9 +63,11 @@ later. What is and is not yet is listed at the end.
 - Messages are read in the app: their parts, encoded headers and charsets.
   A display name that looks like another address shows the real one first.
 - HTML mail is cleaned in the app (no scripts, styles, forms or frames) and
-  shown in a frame sandboxed with nothing allowed. Nothing remote is ever
-  loaded, so no tracking pixels: images are shown only when they are part
-  of the message. Links show their real target and open in the system
+  shown in a sandboxed frame. The email's own scripts are never run: the
+  frame runs only the app's fixed click script, allowed by its hash, which
+  tells the app which link was clicked and nothing else. Nothing remote is
+  ever loaded, so no tracking pixels: images are shown only when they are
+  part of the message. Links show their real target and open in the system
   browser only from the app, after a click.
 - Attachments are listed with name, type and size, and saved where the
   person picks; never opened by the app.
@@ -166,8 +168,10 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
 - Messages in the app (`app/core/src/message.rs`): MIME parts read with
   mail-parser (mixed, alternative, related, nested messages; RFC 2047
   headers; charsets), HTML cleaned with ammonia for a frame sandboxed with
-  nothing allowed (the window's audit holds it), only the message's own
-  images, links listed and opened in the system browser, attachments saved
+  scripts alone allowed, whose policy runs only the app's fixed click
+  script (the window's audit holds it), only the message's own images,
+  links opened in the system browser by their place in the app's own parse
+  of the message, never an address from the frame, attachments saved
   through the system's save dialog, display names dressed as other
   addresses; files attached to member mail; the sender's copy as sent.
   Tested on real-world and hostile fixtures (scripts, event handlers,

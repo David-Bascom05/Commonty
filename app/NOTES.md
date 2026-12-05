@@ -219,18 +219,39 @@ page shows the banner on every screen of the app while one does not answer.
   message holds, and only http or https. HTML with more than 20,000 tags,
   more than 1,000 MIME parts or a cleaned document over 4 MB is shown as text: the HTML parser's work
   grows with the square of the nesting.
-- The page's one frame (`mail-html`) is `sandbox=""`, and its document
-  comes only through `srcdoc`, with its own content policy inside;
+- The page's one frame (`mail-html`) is `sandbox="allow-scripts"` (never
+  same origin, forms, popups or navigation), and its document comes only
+  through `srcdoc`, with its own content policy inside that allows one
+  script by hash: the app's `message::FRAME_SCRIPT`, written into the
+  frame's head. On a click on a link it keeps the frame where it is and
+  posts `{link: n}` to the page; the window's policy names the same hash,
+  as a srcdoc frame inherits it. The page takes the message only when its
+  source is the frame's window and `n` is an integer among the message's
+  links, then asks "Open <host>?" and `openLink` by index: the app parses
+  the message again (`message::link`) and never uses an address from the
+  frame. Script-free links (a `commonty-link:` navigation or an address the
+  app serves) never reached the app: the window's `default-src 'self'`
+  stops the frame's navigation before any hook sees it.
   `audit::audit_page` (run by `--audit` and `core/tests/config.rs`) fails
   on a looser frame, another frame, or page code that makes frames,
-  touches the sandbox or writes markup.
+  touches the sandbox, posts to or reaches into the frame, or writes
+  markup. Not yet checked on Windows: Tauri says WebView2 adds its
+  start-up scripts to every frame, so they may run in this one too; the
+  message's own code still cannot run there to call them.
 - The frame in the real engine: `--frame-test` (`tauri/src/frametest.rs`,
-  run by the app check under Xvfb with WebKitGTK, Mesa in software) puts
-  hostile HTML in the page's frame, raw and as the inbox cleans it, every
-  remote load, script and link pointed at loopback listeners, and clicks
-  the links with xdotool (a control click beside the frame proves the
-  clicks are real). No script runs, the page never moves, nothing asks
-  for anything. One finding, on the raw document only: clicking a
+  run by the app check under Xvfb with WebKitGTK, Mesa in software) opens
+  a hostile message in the mail screen on the walk's made-up account, then
+  puts hostile HTML in the page's frame raw, raw inside the app's frame
+  document (its policy and click script, no cleaning), and as the inbox
+  cleaned it, every remote load, script and link pointed at loopback
+  listeners, and clicks the links with xdotool (a control click beside the
+  frame proves the clicks are real). No message's script runs or posts to
+  the page, the page never moves, nothing asks for anything. Each cleaned
+  link's click reaches the page as its place only, asks "Open <host>?",
+  and openLink opens exactly that link of the app's parse (the browser
+  left out). Messages from the page itself, and places out of range or not
+  whole numbers sent from the frame by the app's own script, ask nothing
+  and open nothing. One finding, on the raw document only: clicking a
   `target="_blank"` link makes WebKit open a TCP connection to the target
   (nothing sent) before the sandbox refuses the window. A sender could see
   that click; the inbox never gives the frame a link target (placeholders

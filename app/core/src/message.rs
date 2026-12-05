@@ -8,8 +8,11 @@
 //! scripts, styles, forms, frames or event handlers survive. Nothing remote
 //! is ever loaded: an image is shown only when it is a part of the message
 //! (`cid:`), decoded here and handed over as data; any other image is left
-//! out and counted. Links lose their targets in the frame (a title shows the
-//! real one) and are listed beside it, opened by the app only after a click.
+//! out and counted. Links lose their targets in the frame: each carries its
+//! place in the message's links (`data-link`, a title shows the real
+//! target), and the app's one script in the frame (`FRAME_SCRIPT`) tells the
+//! page that place on a click; the app opens the link it parsed, after the
+//! person says yes.
 use ammonia::Builder;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde::Serialize;
@@ -32,10 +35,22 @@ const MOST_INLINE: usize = 8 << 20;
 const MOST_TEXT: usize = 1 << 20;
 const MOST_LINKS: usize = 500;
 
+/// The app's one script in the frame, never the message's: a click on a
+/// link is kept in the frame and the page told the link's place
+/// (`data-link`), nothing else. The page takes it only from the frame, and
+/// only a place among the message's links (web/screens/mail/mail.js)
+pub const FRAME_SCRIPT: &str = r#"document.addEventListener("click",function(e){var a=e.target instanceof Element?e.target.closest("a"):null;if(!a)return;e.preventDefault();var n=a.getAttribute("data-link");if(n!==null)parent.postMessage({link:Number(n)},"*")},true);"#;
+
+/// `FRAME_SCRIPT`'s hash, as content policies name it: the frame's policy
+/// allows that script alone, and the window's (which a srcdoc frame
+/// inherits, so it must allow it too) names it beside its own
+pub const FRAME_SCRIPT_HASH: &str = "'sha256-jrS9N+Jlaspn24CPqlBszmrhkkcly1ZSf1UUKrkQmWE='";
+
 /// The policy written into the frame's own document, on top of the
-/// window's (which a srcdoc frame inherits): nothing but the message's own
+/// window's: the app's one script, and nothing but the message's own
 /// images, as data
-pub const FRAME_POLICY: &str = "default-src 'none'; img-src data:; form-action 'none'";
+pub const FRAME_POLICY: &str =
+    "default-src 'none'; script-src 'sha256-jrS9N+Jlaspn24CPqlBszmrhkkcly1ZSf1UUKrkQmWE='; img-src data:; form-action 'none'; base-uri 'none'";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -345,23 +360,38 @@ fn clean_html(html: &str, images: &HashMap<String, String>) -> Cleaned {
         .clean(html)
         .to_string();
     let links = links.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // each placeholder written back with its real target as the title
+    // each placeholder written back as the link's place, with its real
+    // target as the title; the href only keeps it a link to the eye and
+    // the keyboard (FRAME_SCRIPT keeps the click in the frame)
     let mut html = cleaned;
     for (i, target) in links.iter().enumerate().rev() {
         let at = format!("href=\"{marker}{i}\"");
-        html = html.replace(&at, &format!("{at} title=\"{}\"", escape(target)));
+        html = html.replace(&at, &format!("href=\"#\" data-link=\"{i}\" title=\"{}\"", escape(target)));
     }
     let blocked = *blocked.lock().unwrap_or_else(|e| e.into_inner());
     let used = used.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Cleaned { html, links, blocked, used }
 }
 
-fn frame_document(body: &str) -> String {
+/// The frame's whole document around a cleaned body: its policy first, then
+/// the app's one script
+pub fn frame_document(body: &str) -> String {
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{FRAME_POLICY}\">\
-         <meta name=\"referrer\" content=\"no-referrer\"></head><body>{body}</body></html>"
+         <meta name=\"referrer\" content=\"no-referrer\"><script>{FRAME_SCRIPT}</script></head><body>{body}</body></html>"
     )
+}
+
+/// The link a click in the frame names, as the app opens it: from the
+/// message parsed again, its `index`th link, a web address only
+pub fn link(raw: &[u8], index: usize) -> Result<String, String> {
+    let link = show(raw).links.get(index).cloned().ok_or("no such link")?;
+    let lower = link.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) || link.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("only web links open".into());
+    }
+    Ok(link)
 }
 
 /// A text message split at its http and https links, and the links in

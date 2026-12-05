@@ -92,8 +92,9 @@ Built (`app/NOTES.md` has where it differs from this page):
   account's ways in on the home screen. The window gained one command,
   `manage`, for what an unlocked device does to its account.
 - The inbox (email.md, Reading), through one more command, `mail`:
-  attachments, HTML mail in a frame sandboxed with nothing allowed (the
-  audit holds the page to it; the content policy allows images only as
+  attachments, HTML mail in a sandboxed frame that runs only the app's
+  fixed click script, never the email's (the audit holds the page to it;
+  the content policy allows that script by its hash and images only as
   data the app decoded), sent mail. Saving an attachment, attaching files
   and opening a link go through the system's own dialogs and browser,
   called from Rust; the window names no file or address.

@@ -33,7 +33,9 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// its own isolation frame's origin (a scheme new in every build, so it
 /// cannot be written here). `frame-src 'none'` would block that frame.
 /// `img-src data:`: a message's own images, which the app decodes and hands
-/// the mail frame as data (crate::message); nothing remote
+/// the mail frame as data (crate::message); nothing remote. The mail frame's
+/// one script by its hash, as the frame inherits this policy and must be
+/// allowed it here too (crate::message::FRAME_SCRIPT)
 pub fn expected_csp(fleet: &Value) -> Result<String, String> {
     let mut connect = vec!["'self'", "ipc:", "http://ipc.localhost"]
         .into_iter()
@@ -41,7 +43,8 @@ pub fn expected_csp(fleet: &Value) -> Result<String, String> {
         .collect::<Vec<_>>();
     connect.extend(fleet_origins(fleet)?);
     Ok(format!(
-        "default-src 'self'; script-src 'self'; connect-src {}; img-src 'self' data:; object-src 'none'",
+        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data:; object-src 'none'",
+        crate::message::FRAME_SCRIPT_HASH,
         connect.join(" ")
     ))
 }
@@ -219,12 +222,18 @@ fn tags<'a>(page: &'a str, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// How the page's code checks a message is the mail frame's: the one use of
+/// the frame's window it may make
+pub const FRAME_SENDER: &str = "!e.source || e.source !== frame.contentWindow";
+
 /// The window's page held to the mail frame's rules (docs/design/email.md,
-/// Reading): one frame, `mail-html`, sandboxed with nothing allowed (no
-/// scripts, no same origin, no forms, popups or navigation), its document
-/// only what the app cleaned (srcdoc, never a source); no other frame,
-/// object or embed; and the page's code never makes a frame, loosens the
-/// sandbox, reaches into the frame or writes markup
+/// Reading): one frame, `mail-html`, sandboxed with scripts alone allowed
+/// (the app's one script, by the frame's policy; no same origin, no forms,
+/// popups or navigation), its document only what the app cleaned (srcdoc,
+/// never a source); no other frame, object or embed; and the page's code
+/// never makes a frame, loosens the sandbox, reaches into the frame (its
+/// window only compared with a message's sender), posts to it or writes
+/// markup
 pub fn audit_page(html: &str, js: &str) -> Vec<String> {
     let mut bad = Vec::new();
     let mut no = |cond: bool, why: String| {
@@ -238,11 +247,15 @@ pub fn audit_page(html: &str, js: &str) -> Vec<String> {
         let words: Vec<&str> = f.split_ascii_whitespace().collect();
         no(!words.contains(&"id=\"mail-html\""), format!("a frame other than mail-html: {f}"));
         no(
-            !words.iter().any(|w| *w == "sandbox=\"\"" || *w == "sandbox"),
-            format!("the mail frame is not sandboxed with nothing allowed: {f}"),
+            !words.contains(&"sandbox=\"allow-scripts\""),
+            format!("the mail frame is not sandboxed with scripts alone allowed: {f}"),
         );
         let lower = f.to_ascii_lowercase();
-        for attr in [" src=", " srcdoc=", " allow=", "allow-", " name="] {
+        no(
+            lower.matches("sandbox").count() != 1 || lower.matches("allow-").count() != 1,
+            format!("the mail frame's sandbox allows more than scripts: {f}"),
+        );
+        for attr in [" src=", " srcdoc=", " allow=", " name="] {
             no(lower.contains(attr), format!("the mail frame has {}: {f}", attr.trim()));
         }
     }
@@ -252,11 +265,16 @@ pub fn audit_page(html: &str, js: &str) -> Vec<String> {
     for word in [
         "createElement(\"iframe", "createElement('iframe", "createElement(\"frame", "createElement(\"object",
         "createElement(\"embed", "sandbox", "allow-", "innerHTML", "outerHTML", "insertAdjacentHTML",
-        "document.write", "DOMParser", "createContextualFragment", "contentWindow", "contentDocument",
+        "document.write", "DOMParser", "createContextualFragment", "contentDocument",
         "setAttribute", "postMessage", ".src =", ".src=", "window.open",
     ] {
         no(js.contains(word), format!("the page's code uses {word}"));
     }
+    // the frame's window, only to know a message came from it
+    no(
+        js.matches("contentWindow").count() != js.matches(FRAME_SENDER).count(),
+        "the page's code reaches into the mail frame".into(),
+    );
     let srcdoc = js.matches(".srcdoc").count();
     no(
         srcdoc != js.matches("$(\"mail-html\").srcdoc = ").count(),
@@ -276,7 +294,7 @@ mod tests {
             "app": {
                 "windows": [{ "label": "main", "url": "index.html" }],
                 "security": {
-                    "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'",
+                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
                     "freezePrototype": true,
                     "pattern": { "use": "isolation", "options": { "dir": "../isolation" } },
                     "capabilities": ["main"]
@@ -330,6 +348,12 @@ mod tests {
             let p = problems(|c, _| c["app"]["security"]["csp"] = json!(csp));
             assert!(!p.is_empty(), "{csp}");
         }
+        // the frame's script by its hash, and no other
+        let hash = crate::message::FRAME_SCRIPT_HASH;
+        for script in ["'self'".to_string(), format!("'self' {hash} 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='"), format!("'self' {hash} 'unsafe-inline'")] {
+            let csp = format!("default-src 'self'; script-src {script}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'");
+            assert!(!problems(|c, _| c["app"]["security"]["csp"] = json!(csp)).is_empty(), "{csp}");
+        }
         assert!(!problems(|c, _| c["app"]["security"]["csp"] = Value::Null).is_empty());
         let p = problems(|c, _| c["app"]["security"]["dangerousDisableAssetCspModification"] = json!(true));
         assert!(!p.is_empty());
@@ -371,28 +395,35 @@ mod tests {
         assert!(!problems(|c, _| { c["app"]["security"].as_object_mut().unwrap().remove("pattern"); }).is_empty());
     }
 
-    const PAGE: &str = r#"<main><iframe id="mail-html" sandbox="" referrerpolicy="no-referrer" title="x" hidden></iframe><pre></pre></main>"#;
-    const CODE: &str = r#"$("mail-html").srcdoc = m.html ?? "";"#;
+    const PAGE: &str = r#"<main><iframe id="mail-html" sandbox="allow-scripts" referrerpolicy="no-referrer" title="x" hidden></iframe><pre></pre></main>"#;
+    const CODE: &str = r#"$("mail-html").srcdoc = m.html ?? "";
+window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.contentWindow) return; });"#;
 
     #[test]
     fn the_mail_frame_holds() {
         assert_eq!(audit_page(PAGE, CODE), Vec::<String>::new());
-        assert_eq!(audit_page(&PAGE.replace(r#"sandbox="""#, "sandbox"), CODE), Vec::<String>::new());
     }
 
     #[test]
     fn a_looser_mail_frame_fails() {
         for page in [
-            PAGE.replace(r#"sandbox="""#, ""),
-            PAGE.replace(r#"sandbox="""#, r#"sandbox="allow-scripts""#),
-            PAGE.replace(r#"sandbox="""#, r#"sandbox="allow-same-origin""#),
-            PAGE.replace(r#"sandbox="""#, r#"sandbox="allow-popups allow-top-navigation""#),
-            PAGE.replace(r#"sandbox="""#, r#"SANDBOX="allow-forms""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, ""),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, "sandbox"),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-scripts allow-same-origin""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-same-origin allow-scripts""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-same-origin""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-scripts allow-popups""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-scripts allow-top-navigation""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-scripts allow-forms""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-scripts" sandbox="allow-same-origin""#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"sandbox="allow-scripts" allow-same-origin"#),
+            PAGE.replace(r#"sandbox="allow-scripts""#, r#"SANDBOX="allow-forms""#),
             PAGE.replace("<iframe ", r#"<iframe src="https://example.com" "#),
             PAGE.replace("<iframe ", r#"<iframe srcdoc="<script>x</script>" "#),
             PAGE.replace("<iframe ", r#"<iframe allow="camera" "#),
             PAGE.replace("mail-html", "other"),
-            format!("{PAGE}<iframe id=\"mail-html\" sandbox=\"\"></iframe>"),
+            format!("{PAGE}<iframe id=\"mail-html\" sandbox=\"allow-scripts\"></iframe>"),
             format!("{PAGE}<IFRAME src=x>"),
             format!("{PAGE}<object data=x></object>"),
             format!("{PAGE}<embed src=x>"),
@@ -414,6 +445,8 @@ mod tests {
             r#"const f = document.createElement("iframe");"#,
             r#"$("mail-text").innerHTML = m.html;"#,
             r#"$("mail-html").contentWindow.document.body.append(x);"#,
+            r#"frame.contentWindow.postMessage(x, "*");"#,
+            r#"const w = frame.contentWindow;"#,
             r#"$("other").srcdoc = m.html;"#,
             r#"x.insertAdjacentHTML("beforeend", m.html);"#,
             r#"window.open(url);"#,

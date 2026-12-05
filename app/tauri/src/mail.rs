@@ -622,12 +622,7 @@ impl Device {
 
     /// A link of a message, as listed with it, for the system browser
     pub fn mail_link(&self, id: &str, index: usize) -> Result<String, String> {
-        let link = self.with_message(id, |raw| message::show(raw).links.get(index).cloned().ok_or_else(|| "no such link".into()))?;
-        let lower = link.to_ascii_lowercase();
-        if !(lower.starts_with("https://") || lower.starts_with("http://")) || link.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err("only web links open".into());
-        }
-        Ok(link)
+        self.with_message(id, |raw| message::link(raw, index))
     }
 
     // the newest member mail keys seen, kept in the app's data folder
