@@ -21,6 +21,7 @@
     "allow-admin",
     "allow-try-now",
     "allow-change-pin",
-    "allow-add-box"
+    "allow-add-box",
+    "allow-git"
   ]
 }

@@ -30,6 +30,11 @@
   --ok-bg: #DDEEE5; --ok-ink: #164A35;
   --warn-bg: #F7E1D9; --warn-ink: #8F3215;
   --grey-bg: #ECEEEA; --grey-ink: #4A524D;
+  --link: #1D4470;
+  --bar: #F5F7FA;
+  --add-bg: #DDEEE5; --add-ink: #123D2B;
+  --del-bg: #F8E3DF; --del-ink: #6E1E15; --del: #9A2B1F;
+  --mark: #F6E2AE;
 
   --sans: "Public Sans", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -60,7 +65,7 @@ button { font: inherit; color: inherit; }
 
 /* icons are SVG files used as masks: they take the text colour */
 .icon { display: inline-block; flex-shrink: 0; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
-.icon.s14 { width: 14px; height: 14px; } .icon.s16 { width: 16px; height: 16px; } .icon.s20 { width: 20px; height: 20px; }
+.icon.s12 { width: 12px; height: 12px; } .icon.s14 { width: 14px; height: 14px; } .icon.s16 { width: 16px; height: 16px; } .icon.s20 { width: 20px; height: 20px; }
 .icon.s22 { width: 22px; height: 22px; } .icon.s34 { width: 34px; height: 34px; } .icon.s40 { width: 40px; height: 40px; }
 .i-search { --i: url(icons/search.svg); } .i-mail { --i: url(icons/mail.svg); } .i-folder { --i: url(icons/folder.svg); }
 .i-file { --i: url(icons/file.svg); } .i-menu { --i: url(icons/menu.svg); } .i-plus { --i: url(icons/plus.svg); }
@@ -74,6 +79,8 @@ button { font: inherit; color: inherit; }
 .i-power { --i: url(icons/power.svg); } .i-lock { --i: url(icons/lock.svg); } .i-info { --i: url(icons/info.svg); }
 .i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
 .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
+.i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
+.i-globe { --i: url(icons/globe.svg); } .i-code { --i: url(icons/code.svg); } .i-trash { --i: url(icons/trash.svg); }
 
 /* c-logo */
 c-logo { display: inline-flex; align-items: center; gap: 10px; font: 700 20px var(--sans); color: var(--navy); }
@@ -153,7 +160,7 @@ c-pin input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; o
 c-pin:not(.focused) .cell.at { border: 1px solid var(--edge); }
 
 /* c-badge */
-c-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--ok-bg); color: var(--ok-ink); }
+c-badge { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--ok-bg); color: var(--ok-ink); }
 c-badge.blue { background: var(--picked); color: var(--navy-2); }
 c-badge.amber { background: var(--wait-bg); color: var(--wait-ink); }
 c-badge.grey { background: var(--grey-bg); color: var(--grey-ink); }
@@ -209,8 +216,90 @@ c-header [role="menu"] { position: absolute; top: 46px; right: 0; width: 180px; 
 c-header [role="menuitem"] { display: flex; align-items: center; height: 40px; padding: 0 14px; border-radius: var(--r-sm); border: 0; background: none; color: var(--ink); font: 500 15px var(--sans); cursor: pointer; text-align: left; }
 c-header [role="menuitem"]:hover, c-header [role="menuitem"]:focus-visible { background: var(--panel); }
 
+/* c-repohead: a repository's name, what it is about, and its tabs */
+c-repohead { display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; padding: 24px 48px 0; background: var(--paper); border-bottom: 1px solid var(--line); }
+c-repohead .name { display: flex; align-items: center; gap: 10px; font-size: 20px; min-width: 0; flex-wrap: wrap; }
+c-repohead .name > .icon { width: 20px; height: 20px; color: var(--ink-3); }
+c-repohead a { text-decoration: none; }
+c-repohead .owner { color: var(--link); }
+c-repohead .slash { color: var(--ink-3); }
+c-repohead .repo { color: var(--navy); font-weight: 700; }
+c-repohead c-badge { height: 22px; padding: 0 9px; border-radius: 11px; }
+c-repohead .about { margin: 0; font-size: 15px; color: var(--ink-2); }
+c-repohead .tabs { display: flex; gap: 28px; overflow-x: auto; scrollbar-width: none; }
+c-repohead .tabs a { padding: 8px 2px 12px; margin-bottom: -1px; font-size: 15px; font-weight: 500; color: var(--ink-2); border-bottom: 2px solid transparent; white-space: nowrap; }
+c-repohead .tabs a[aria-selected="true"] { color: var(--navy); font-weight: 600; border-bottom-color: var(--green); }
+
+/* c-tree: folders and files beside a file */
+c-tree { display: flex; flex-direction: column; gap: 1px; padding: 12px 8px; font-size: 14px; }
+c-tree .find { display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 4px 8px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); color: var(--ink-3); }
+c-tree .find .icon { width: 14px; height: 14px; }
+c-tree .find input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 14px var(--sans); color: var(--ink); }
+c-tree .rows { display: flex; flex-direction: column; gap: 1px; }
+c-tree .tr { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px 0 calc(10px + var(--depth, 0) * 16px); border: 0; border-radius: 6px; background: none; color: var(--ink); text-decoration: none; font: 14px var(--sans); text-align: left; cursor: pointer; }
+c-tree .tr:hover { background: var(--ground); color: var(--ink); }
+c-tree .tr .icon { width: 16px; height: 16px; color: var(--ink-3); }
+c-tree .tr.dir .icon { color: var(--link); }
+c-tree .tr .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+c-tree .tr.on { background: var(--picked); color: var(--navy); font-weight: 600; }
+c-tree .none { padding: 8px 10px; color: var(--ink-4); }
+
+/* c-code: a file's lines, numbered */
+c-code, c-diff { display: block; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+c-code .code-head, c-diff .diff-head { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--bar); font-size: 14px; }
+c-code .count { flex: 1; font-weight: 600; }
+c-code .btn { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--edge); background: var(--paper); color: var(--navy); font: 600 14px var(--sans); text-decoration: none; cursor: pointer; }
+c-code .square { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 32px; border-radius: var(--r-sm); border: 1px solid var(--edge); background: var(--paper); color: var(--navy); cursor: pointer; }
+c-code .square.done { color: var(--green); }
+c-code .lines { padding: 10px 0; overflow-x: auto; font: 13px/21px var(--mono); }
+c-code .line { display: flex; min-width: max-content; }
+c-code .n { width: 56px; flex-shrink: 0; padding-right: 16px; text-align: right; color: var(--ink-4); user-select: none; }
+c-code .t { white-space: pre; padding-right: 16px; color: var(--ink); }
+c-code .t.c { color: var(--green); }
+c-code .t.k { color: var(--link); }
+c-code .plain { margin: 0; padding: 14px 16px; overflow-x: auto; font: 13px/21px var(--mono); white-space: pre; }
+
+/* c-diff: one file's changes */
+c-diff .path { flex: 1; min-width: 0; font: 500 14px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+c-diff c-badge { height: 22px; }
+c-diff .adds { font-weight: 700; color: var(--green); }
+c-diff .dels { font-weight: 700; color: var(--del); }
+c-diff .diff-body { overflow-x: auto; font: 13px/21px var(--mono); }
+c-diff .row { display: flex; min-width: max-content; }
+c-diff .row .n { width: 52px; flex-shrink: 0; padding-right: 10px; text-align: right; color: var(--ink-4); user-select: none; }
+c-diff .row .m { width: 20px; flex-shrink: 0; font-weight: 600; user-select: none; }
+c-diff .row .t { white-space: pre; padding-right: 16px; }
+c-diff .row.hunk { background: var(--picked); color: var(--link); }
+c-diff .row.add { background: var(--add-bg); color: var(--add-ink); }
+c-diff .row.del { background: var(--del-bg); color: var(--del-ink); }
+c-diff .note { padding: 12px 16px; font: 14px var(--sans); color: var(--ink-3); }
+
+/* .md: Markdown as kit/markdown.js draws it */
+.md { display: flex; flex-direction: column; gap: 14px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.md > *, .md li > * { margin: 0; }
+.md h1, .md h2 { font-size: 28px; font-weight: 800; letter-spacing: -0.01em; padding-bottom: 10px; border-bottom: 1px solid var(--line-soft); line-height: 1.25; }
+.md h2 { font-size: 22px; font-weight: 700; }
+.md h3 { font-size: 18px; } .md h4, .md h5, .md h6 { font-size: 15px; }
+.md ul, .md ol { padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.md li.task { list-style: none; margin-left: -22px; }
+.md li.task input { margin: 0 8px 0 0; vertical-align: -2px; }
+.md a { color: var(--link); }
+.md .nolink { color: var(--ink-2); }
+.md code { font: 14px var(--mono); background: var(--panel); border-radius: 4px; padding: 1px 5px; }
+.md pre { padding: 14px 16px; background: var(--bar); border: 1px solid var(--line-soft); border-radius: var(--r); overflow-x: auto; }
+.md pre code { background: none; padding: 0; font-size: 13px; line-height: 21px; white-space: pre; }
+.md blockquote { padding: 2px 0 2px 16px; border-left: 3px solid var(--line); color: var(--ink-3); display: flex; flex-direction: column; gap: 10px; }
+.md hr { border: 0; border-top: 1px solid var(--line); width: 100%; }
+.md .table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 14px; }
+.md th, .md td { border: 1px solid var(--line); padding: 6px 12px; text-align: left; }
+.md th { background: var(--bar); }
+.md .a-center { text-align: center; } .md .a-right { text-align: right; }
+
 @media (max-width: 720px) {
   :root { --header: 56px; }
+  c-repohead { padding: 16px 16px 0; gap: 10px; }
+  c-repohead .name { font-size: 18px; }
   c-header { gap: 12px; padding: 0 16px; }
   c-header .home { width: auto; flex: 1; font-size: 18px; }
   c-header .home .mark { width: 26px; height: 26px; }

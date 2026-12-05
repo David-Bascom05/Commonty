@@ -1,0 +1,4 @@
+/* git.commonty.org: the app's Git screens as a web page, scrolling as a page does */
+
+body.frame-app { height: auto; min-height: 100vh; overflow: visible; }
+body.frame-app #view { overflow: visible; }

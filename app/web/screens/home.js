@@ -23,7 +23,8 @@ export const home = {
         el("span", { className: `tile ${tile}` }, icon(name), ...extra), el("span", { text: label }));
     const apps = el("div", { className: "apps" },
       status.account ? app("mail", "Mail", "", "mail", count) : null,
-      app("folder", "Files", "files", "files"));
+      app("folder", "Files", "files", "files"),
+      app("branch", "Git", "git", "git"));
     if (status.account) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })

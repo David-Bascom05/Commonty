@@ -6,12 +6,16 @@ mod boxes;
 mod commands;
 mod device;
 mod devkey;
+mod git;
+mod gitread;
 mod mail;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_mail;
+#[cfg(all(test, unix))]
+mod e2e_git;
 mod net;
 mod online;
 mod oslock;
@@ -60,6 +64,7 @@ fn handler() -> Handler {
         commands::try_now,
         commands::change_pin,
         commands::add_box,
+        commands::git,
     ])
 }
 

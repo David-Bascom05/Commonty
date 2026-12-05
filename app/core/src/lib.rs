@@ -3,6 +3,7 @@
 //! holds the window's configuration to docs/design/app.md
 pub mod audit;
 pub mod commands;
+pub mod git;
 pub mod lock;
 pub mod message;
 pub mod release;

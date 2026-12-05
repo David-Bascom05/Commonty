@@ -1,0 +1,945 @@
+// Git: repositories, drawn the same in the app (the member's own, private
+// ones included, from the app's `git` command) and on git.commonty.org
+// (public ones, from the site's API). Every place is an address
+// (docs/design/git.md, Pages); `host` says where the data comes from and
+// how to move to another address. Everything a repository holds is shown as
+// text: file names, messages, code and diffs; its README through
+// kit/markdown.js, which never reads markup
+"use strict";
+
+import { el, icon, link } from "../../kit/dom.js";
+import { markdown } from "../../kit/markdown.js";
+import "../../kit/badge.js";
+import "../../kit/repohead.js";
+import "../../kit/tree.js";
+import "../../kit/code.js";
+import "../../kit/diff.js";
+
+// ---- addresses
+
+const enc = encodeURIComponent;
+const encPath = (p) => p.split("/").map(enc).join("/");
+const qs = (o) => {
+  const s = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "")).toString();
+  return s ? `?${s}` : "";
+};
+
+export const to = {
+  home: () => "/",
+  search: (q, type = "repos", more = {}) => `/search${qs({ q, type: type === "repos" ? "" : type, ...more })}`,
+  newRepo: () => "/new",
+  profile: (o) => `/${enc(o)}`,
+  repo: (o, r) => `/${enc(o)}/${enc(r)}`,
+  tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
+  blob: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/blob/${encPath(path)}${qs({ ref })}`,
+  commits: (o, r, ref, path) => `/${enc(o)}/${enc(r)}/commits${qs({ ref, path })}`,
+  commit: (o, r, id) => `/${enc(o)}/${enc(r)}/commit/${enc(id)}`,
+  branches: (o, r) => `/${enc(o)}/${enc(r)}/branches`,
+  settings: (o, r) => `/${enc(o)}/${enc(r)}/settings`,
+};
+
+// an address as the screen it names
+export function parse(href) {
+  let url;
+  try { url = new URL(href, "https://git.invalid"); } catch { return { view: "missing" }; }
+  let segs;
+  try { segs = url.pathname.split("/").filter(Boolean).map(decodeURIComponent); } catch { return { view: "missing" }; }
+  const q = url.searchParams;
+  if (!segs.length) return { view: "home" };
+  if (segs[0] === "search" && segs.length === 1) {
+    return { view: "search", q: q.get("q") ?? "", type: q.get("type") === "code" ? "code" : "repos", owner: q.get("owner") ?? "", lang: q.get("lang") ?? "" };
+  }
+  if (segs[0] === "new" && segs.length === 1) return { view: "new" };
+  const owner = segs[0];
+  if (segs.length === 1) return { view: "profile", owner };
+  const repo = segs[1];
+  const ref = q.get("ref") ?? "";
+  const rest = segs.slice(3).join("/");
+  const base = { owner, repo, ref };
+  switch (segs[2]) {
+    case undefined: return { view: "code", ...base, path: "" };
+    case "tree": return { view: "code", ...base, path: rest };
+    case "blob": return rest ? { view: "file", ...base, path: rest } : { view: "missing" };
+    case "commits": return { view: "commits", ...base, path: q.get("path") ?? "" };
+    case "commit": return segs.length === 4 ? { view: "commit", ...base, id: segs[3] } : { view: "missing" };
+    case "branches": return segs.length === 3 ? { view: "branches", ...base } : { view: "missing" };
+    case "settings": return segs.length === 3 ? { view: "settings", ...base } : { view: "missing" };
+    default: return { view: "missing" };
+  }
+}
+
+// the address one step up, for a phone's back arrow
+export function up(href) {
+  const p = parse(href);
+  switch (p.view) {
+    case "home": case "missing": return null;
+    case "search": case "new": case "profile": return to.home();
+    case "code": {
+      if (!p.path) return to.profile(p.owner);
+      const cut = p.path.lastIndexOf("/");
+      return to.tree(p.owner, p.repo, p.ref, cut > 0 ? p.path.slice(0, cut) : "");
+    }
+    case "file": {
+      const cut = p.path.lastIndexOf("/");
+      return to.tree(p.owner, p.repo, p.ref, cut > 0 ? p.path.slice(0, cut) : "");
+    }
+    case "commit": return to.commits(p.owner, p.repo);
+    default: return to.repo(p.owner, p.repo);
+  }
+}
+
+export function title(href) {
+  const p = parse(href);
+  switch (p.view) {
+    case "home": return "Git";
+    case "search": return p.q ? `${p.q}: search` : "Search";
+    case "new": return "New repository";
+    case "profile": return p.owner;
+    case "missing": return "Not found";
+    case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
+    default: return `${p.owner}/${p.repo}`;
+  }
+}
+
+// ---- small things the screens share
+
+// how long ago, as people say it
+export function ago(secs) {
+  if (!secs) return "";
+  const d = new Date(secs * 1000);
+  const now = new Date();
+  const s = (now - d) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) { const m = Math.floor(s / 60); return `${m} ${m === 1 ? "minute" : "minutes"} ago`; }
+  if (s < 86400) { const h = Math.floor(s / 3600); return `${h} ${h === 1 ? "hour" : "hours"} ago`; }
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 86400000);
+  if (days === 1) return "Yesterday";
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+}
+const dayOf = (secs) => new Date(secs * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+const timeOf = (secs) => {
+  const d = new Date(secs * 1000);
+  return `${dayOf(secs)}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase()}`;
+};
+const short = (id) => String(id ?? "").slice(0, 7);
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+const AVATAR = ["#1D5C42", "#1D4470", "#8A5A12", "#7A4E9C", "#5B7FB3", "#B5651D"];
+function avatar(name, size = 24) {
+  let h = 0;
+  for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  const a = el("span", { className: `avatar s${size}`, ariaHidden: "true", text: (String(name)[0] ?? "?").toUpperCase() });
+  a.style.setProperty("--bg", AVATAR[h % AVATAR.length]);
+  return a;
+}
+
+function lang(name) {
+  if (!name) return null;
+  return el("span", { className: "lang", dataset: { lang: name } }, el("span", { className: "dot" }), name);
+}
+
+function vis(pub) {
+  return el("c-badge", { className: "vis", text: pub ? "Public" : "Private", tone: pub ? "green" : "amber", icon: pub ? "globe" : "lock" });
+}
+
+function findField(placeholder, oninput, width) {
+  const input = el("input", { type: "search", ariaLabel: placeholder, placeholder, autocomplete: "off", oninput });
+  const l = el("label", { className: "gfind" }, icon("search", 14), input);
+  if (width) l.style.setProperty("--w", `${width}px`);
+  return [l, input];
+}
+
+const loading = () => el("div", { className: "empty", text: "Loading…" });
+const nothing = (text) => el("div", { className: "empty", text });
+
+function copyButton(text, label) {
+  return el("button", { type: "button", className: "sq", ariaLabel: label, title: label, onclick: async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(text); b.classList.add("done"); setTimeout(() => b.classList.remove("done"), 1500); } catch { /* no clipboard here */ }
+  } }, icon("copy", 14));
+}
+
+function btn(label, iconName, onclick, cls = "") {
+  return el("button", { type: "button", className: `gbtn ${cls}`, onclick }, iconName ? icon(iconName, 16) : null, label ? el("span", { text: label }) : null);
+}
+
+function linkBtn(href, label, iconName, cls = "") {
+  return link(href, { className: `gbtn ${cls}` }, iconName ? icon(iconName, 16) : null, el("span", { text: label }));
+}
+
+// a popup under a button: opens and closes with it, closes on a click
+// outside or Escape
+function popup(button, panel) {
+  const wrap = el("div", { className: "pop-wrap" }, button, panel);
+  panel.hidden = true;
+  const close = () => { panel.hidden = true; button.ariaExpanded = "false"; };
+  const open = () => {
+    for (const other of document.querySelectorAll(".pop-wrap .pop:not([hidden])")) other.dispatchEvent(new Event("close"));
+    panel.hidden = false;
+    button.ariaExpanded = "true";
+    wrap.dispatchEvent(new Event("open"));
+    panel.querySelector("input, a, button")?.focus();
+  };
+  panel.addEventListener("close", close);
+  button.addEventListener("click", () => (panel.hidden ? open() : close()));
+  button.ariaExpanded = "false";
+  const outside = (e) => { if (!wrap.isConnected) { document.removeEventListener("pointerdown", outside); return; } if (!wrap.contains(e.target)) close(); };
+  document.addEventListener("pointerdown", outside);
+  panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { close(); button.focus(); } });
+  wrap.addEventListener("go", close);
+  return wrap;
+}
+
+function problem(e, root) {
+  const text = String(e?.message ?? e);
+  root.replaceChildren(el("div", { className: "git-page narrow" }, el("div", { className: "card notfound" },
+    icon("warn", 34), el("b", { text: /not found|no such|404/i.test(text) ? "Not found" : "This did not load" }), el("span", { text }))));
+}
+
+// ---- the screens
+
+export function render(href, host) {
+  const p = parse(href);
+  const root = el("div", { className: "git" });
+  root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings };
+  const view = views[p.view];
+  if (!view || (host.web && (p.view === "new" || p.view === "settings"))) {
+    problem("Not found", root);
+    return root;
+  }
+  try { view(p, host, root); } catch (e) { problem(e, root); }
+  return root;
+}
+
+function repoRow(r, showOwner) {
+  return el("div", { className: "repo-row" },
+    el("div", { className: "top" }, link(to.repo(r.owner, r.name), { className: "rname", text: showOwner ? `${r.owner}/${r.name}` : r.name }), vis(r.public)),
+    r.description ? el("p", { text: r.description }) : null,
+    el("div", { className: "meta" }, lang(r.language), r.updated ? el("span", { text: `Updated ${ago(r.updated)}` }) : null));
+}
+
+function repoList(list, showOwner, empty) {
+  const card = el("div", { className: "card repos" });
+  card.replaceChildren(...(list.length ? list.map((r) => repoRow(r, showOwner)) : [nothing(empty)]));
+  return card;
+}
+
+const byUpdated = (a, b) => (b.updated ?? 0) - (a.updated ?? 0);
+
+function home(p, host, root) {
+  let list = [];
+  const [find, input] = findField("Find a repository", () => redraw(), 240);
+  const section = el("section", { className: "main-col" },
+    el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
+      host.web ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
+    el("div", { className: "card" }, loading()));
+  // the list redraws in place
+  const redraw = () => {
+    const q = input.value.trim().toLowerCase();
+    const shown = list.filter((r) => !q || `${r.owner}/${r.name} ${r.description ?? ""}`.toLowerCase().includes(q));
+    section.lastChild.replaceWith(repoList(shown, host.web, q ? "No repository matches" : host.web ? "No public repositories yet" : "No repositories yet"));
+  };
+  if (host.web) {
+    root.append(el("main", { className: "git-page git-home web" }, section));
+    host.data.recent().then((hits) => { list = hits.hits ?? []; redraw(); }).catch((e) => problem(e, root));
+    return;
+  }
+  const members = el("div", { className: "card members" }, loading());
+  root.append(el("main", { className: "git-page git-home" }, section,
+    el("aside", { className: "side-col" }, el("h2", { text: "From members" }), members)));
+  host.data.mine().then((l) => { list = [...l].sort(byUpdated); redraw(); }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, nothing(String(e)))); });
+  host.data.recent().then((hits) => {
+    const theirs = (hits.hits ?? []).filter((r) => r.owner !== host.me()).slice(0, 8);
+    members.replaceChildren(...(theirs.length ? theirs.map((r) => link(to.repo(r.owner, r.name), { className: "member-row" },
+      avatar(r.owner, 28),
+      el("span", { className: "what" },
+        el("span", { className: "rname", text: `${r.owner}/${r.name}` }),
+        r.description ? el("span", { className: "desc", text: r.description }) : null,
+        el("span", { className: "meta" }, lang(r.language), el("span", { text: ago(r.updated) })))))
+      : [nothing("No public repositories from members yet")]));
+  }).catch(() => members.replaceChildren(nothing("Members' repositories did not load")));
+}
+
+function search(p, host, root) {
+  const q = p.q.trim();
+  const type = p.type;
+  const filters = { owner: p.owner, lang: p.lang };
+  const full = [q, filters.owner && `owner:${filters.owner}`, filters.lang && `lang:${/\s/.test(filters.lang) ? `"${filters.lang}"` : filters.lang}`].filter(Boolean).join(" ");
+  const counts = { repos: el("span", { className: "n" }), code: el("span", { className: "n" }) };
+  const tab = (key, label, iconName) => link(to.search(q, key, filters), { className: "kind", ariaCurrent: key === type ? "page" : undefined },
+    icon(iconName, 16), el("span", { className: "label", text: label }), counts[key]);
+  const owners = el("div", { className: "facet" });
+  const langs = el("div", { className: "facet" });
+  const heading = el("h1", { text: q ? `Searching for “${q}”…` : "Search" });
+  const results = el("div", { className: "results-col" }, loading());
+  const more = el("div");
+  root.append(el("main", { className: "git-page git-search" },
+    el("aside", { className: "filters" },
+      el("nav", { className: "kinds", ariaLabel: "Result type" }, tab("repos", "Repositories", "repo"), tab("code", "Code", "code")),
+      owners, langs),
+    el("section", { className: "main-col" }, heading, results, more)));
+  if (!q) {
+    results.replaceChildren(el("div", { className: "card" }, nothing(host.web ? "Search public repositories and their code" : "Search repositories and code")));
+    return;
+  }
+  const check = (group, value, n) => {
+    const on = filters[group] === value;
+    const next = { ...filters, [group]: on ? "" : value };
+    return link(to.search(q, type, next), { className: "check", role: "checkbox", ariaChecked: String(on) },
+      el("span", { className: "box" }, on ? icon("check", 12) : null),
+      group === "lang" ? lang(value) : el("span", { text: value }),
+      el("span", { className: "n", text: String(n) }));
+  };
+  const facet = (box, group, heading, counts) => {
+    const entries = Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    if (filters[group] && !entries.some(([k]) => k === filters[group])) entries.unshift([filters[group], 0]);
+    box.replaceChildren(...(entries.length ? [el("h2", { text: heading }), ...entries.map(([k, n]) => check(group, k, n))] : []));
+  };
+  const plain = host.data.searchRepos(q, 1);
+  const plainCode = host.data.searchCode(q, 1);
+  plain.then((r) => { counts.repos.textContent = String(r.total ?? 0); }).catch(() => {});
+  plainCode.then((r) => { counts.code.textContent = String(r.total ?? 0); }).catch(() => {});
+  (type === "code" ? plainCode : plain).then((r) => {
+    facet(owners, "owner", "Owner", r.facets?.owners);
+    facet(langs, "lang", "Language", r.facets?.languages);
+  }).catch(() => {});
+  const shown = [];
+  let page = 1;
+  const draw = (r) => {
+    const total = r.total ?? 0;
+    heading.textContent = type === "code" ? `${plural(total, "code result")} for “${q}”` : `${plural(total, "repository", "repositories")} for “${q}”`;
+    shown.push(...(r.hits ?? []));
+    if (type === "code") {
+      results.replaceChildren(...(shown.length ? shown.map((h) => codeHit(h)) : [el("div", { className: "card" }, nothing("No code matches"))]));
+    } else {
+      results.replaceChildren(shown.length ? repoList(shown, true, "") : el("div", { className: "card" }, nothing("No repository matches")));
+    }
+    more.replaceChildren(shown.length < total && (r.hits ?? []).length
+      ? btn("More results", "", () => { page++; get().then(draw).catch(host.fail); }, "more") : "");
+  };
+  const get = () => (type === "code" ? host.data.searchCode(full, page) : host.data.searchRepos(full, page));
+  (full === q ? (type === "code" ? plainCode : plain) : get()).then(draw).catch((e) => {
+    heading.textContent = `Search for “${q}”`;
+    results.replaceChildren(el("div", { className: "card" }, nothing(String(e))));
+  });
+}
+
+// a line of code with the matched parts marked, as text
+function marked(text, ranges) {
+  const out = [];
+  let at = 0;
+  const chars = [...text];
+  for (const [s, e] of [...(ranges ?? [])].sort((a, b) => a[0] - b[0])) {
+    if (s < at || e <= s) continue;
+    out.push(chars.slice(at, s).join(""), el("mark", { text: chars.slice(s, e).join("") }));
+    at = e;
+  }
+  out.push(chars.slice(at).join(""));
+  return out;
+}
+
+function codeHit(h) {
+  return el("div", { className: "card hit" },
+    el("div", { className: "hit-head" }, avatar(h.owner, 20),
+      link(to.repo(h.owner, h.repo), { className: "rname", text: `${h.owner}/${h.repo}` }),
+      el("span", { className: "slash", text: "/" }),
+      link(to.blob(h.owner, h.repo, h.ref, h.path), { className: "path", text: h.path })),
+    el("div", { className: "hit-lines" }, (h.lines ?? []).map((l) => el("div", { className: "hl" },
+      el("span", { className: "n", text: String(l.number) }), el("span", { className: "t" }, ...marked(l.text, l.ranges))))));
+}
+
+function profile(p, host, root) {
+  const owner = p.owner;
+  const count = el("span", { className: "count", text: "" });
+  let list = [];
+  const [find, input] = findField("Find a repository", () => redraw(), 260);
+  const section = el("section", { className: "main-col" },
+    el("div", { className: "head" }, el("h2", { text: "Repositories" }), find), el("div", { className: "card" }, loading()));
+  const redraw = () => {
+    const q = input.value.trim().toLowerCase();
+    const shown = list.filter((r) => !q || `${r.name} ${r.description ?? ""}`.toLowerCase().includes(q));
+    section.lastChild.replaceWith(repoList(shown, false, q ? "No repository matches" : "No public repositories yet"));
+  };
+  root.append(el("main", { className: "git-page git-profile" },
+    el("aside", { className: "who" }, avatar(owner, 120), el("h1", { text: owner }), count),
+    section));
+  host.data.userRepos(owner).then((l) => {
+    list = l.filter((r) => r.public).sort(byUpdated);
+    count.textContent = plural(list.length, "public repository", "public repositories");
+    redraw();
+  }).catch((e) => problem(e, root));
+}
+
+// the repository name rule (docs/design/git.md, Decided), told before asking
+export function nameProblem(name) {
+  if (!name) return "Give it a name";
+  if (name.length > 100) return "At most 100 characters";
+  if (/[A-Z]/.test(name)) return "Lowercase letters only";
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) return "Letters, digits, '.', '_' and '-', starting with a letter or digit";
+  if (name.includes("..")) return "No '..'";
+  if (name.endsWith(".git")) return "Not ending in .git";
+  return "";
+}
+
+function newRepo(p, host, root) {
+  const me = host.me();
+  const name = el("input", { id: "repo-name", autocomplete: "off", spellcheck: false, autofocus: true });
+  const about = el("input", { id: "repo-about", autocomplete: "off" });
+  const said = el("span", { className: "said", role: "alert" });
+  let pub = false;
+  const choice = (key, label, line, iconName) => {
+    const radio = el("input", { type: "radio", name: "vis", checked: key === pub, onchange: () => { pub = key; drawChoices(); } });
+    return el("label", { className: "choice", dataset: { on: String(key === pub) } }, radio, icon(iconName, 20),
+      el("span", { className: "words" }, el("b", { text: label }), el("span", { text: line })));
+  };
+  const choices = el("fieldset", { className: "choices" });
+  const drawChoices = () => choices.replaceChildren(el("legend", { text: "Who can see it" }),
+    choice(false, "Private", "Only you. Opens in the Commonty app.", "lock"),
+    choice(true, "Public", "Anyone on the internet can browse and clone it.", "globe"));
+  drawChoices();
+  const create = el("button", { type: "submit", className: "gbtn primary big", text: "Create repository" });
+  const form = el("form", { className: "new-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const n = name.value.trim();
+    const bad = nameProblem(n);
+    said.textContent = bad;
+    if (bad) { name.focus(); return; }
+    create.disabled = true;
+    try {
+      await host.data.create(n, about.value.trim(), pub);
+      host.toast(`Created ${me}/${n}`);
+      host.go(to.repo(me, n));
+    } catch (err) { said.textContent = String(err); create.disabled = false; }
+  } },
+    el("h1", { text: "New repository" }),
+    el("div", { className: "owner-name" },
+      el("label", {}, el("span", { className: "label", text: "Owner" }), el("span", { className: "owner-box" }, avatar(me, 22), me)),
+      el("span", { className: "slash", text: "/" }),
+      el("label", {}, el("span", { className: "label", text: "Name" }), name)),
+    said,
+    el("label", {}, el("span", { className: "label", text: "Description" }), about),
+    choices,
+    el("div", { className: "buttons" }, create, linkBtn(to.home(), "Cancel", "", "big")));
+  name.addEventListener("input", () => { if (said.textContent) said.textContent = nameProblem(name.value.trim()); });
+  root.append(el("main", { className: "git-page git-new" }, form));
+}
+
+// what every repository page loads first: the repository, and its head
+function repoPage(p, host, root, active, fill) {
+  const head = el("c-repohead", { owner: p.owner, repo: p.repo, active, about: "",
+    links: { owner: to.profile(p.owner), repo: to.repo(p.owner, p.repo) },
+    tabs: [
+      { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
+      { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
+      { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
+      ...(host.web || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
+    ] });
+  const main = el("main", { className: "git-page repo-main" }, loading());
+  root.append(head, main);
+  host.data.repo(p.owner, p.repo).then((r) => {
+    head.update({ about: r.description ?? "", public: r.public });
+    const ref = p.ref || r.defaultBranch;
+    main.replaceChildren();
+    fill(main, r, ref);
+  }).catch((e) => problem(e, root));
+}
+
+function branchPicker(p, host, repo, ref, target) {
+  const label = el("span", { className: "ref", text: /^[0-9a-f]{40,64}$/.test(ref) ? short(ref) : ref });
+  const button = el("button", { type: "button", className: "gbtn", ariaHasPopup: "menu" }, icon("branch", 16), label, icon("down", 14));
+  const [find, input] = findField("Find a branch", () => draw());
+  const list = el("div", { className: "items" });
+  const panel = el("div", { className: "pop branches-pop", role: "menu" }, find, list,
+    link(to.branches(p.owner, p.repo), { className: "all", text: "All branches" }));
+  let names = null;
+  const draw = () => {
+    if (!names) { list.replaceChildren(el("span", { className: "none", text: "Loading…" })); return; }
+    const q = input.value.trim().toLowerCase();
+    const shown = names.filter((n) => n.toLowerCase().includes(q));
+    list.replaceChildren(...(shown.length ? shown.map((n) => link(target(n), { className: "item", role: "menuitemradio", ariaChecked: String(n === ref) },
+      el("span", { className: "tick" }, n === ref ? icon("check", 14) : null), el("span", { className: "bn", text: n })))
+      : [el("span", { className: "none", text: "No branch matches" })]));
+  };
+  const wrap = popup(button, panel);
+  wrap.addEventListener("open", () => {
+    draw();
+    if (names) return;
+    host.data.branches(p.owner, p.repo).then((b) => { names = b.map((x) => x.name); draw(); }).catch(() => { names = [repo.defaultBranch]; draw(); });
+  });
+  return wrap;
+}
+
+function cloneBox(p, host, repo) {
+  const button = el("button", { type: "button", className: "gbtn primary", ariaHasPopup: "dialog" }, icon("code", 16), el("span", { text: "Clone" }), icon("down", 14));
+  const https = repo.cloneUrl || `https://git.commonty.org/${p.owner}/${p.repo}.git`;
+  const ways = [];
+  if (!host.web) ways.push(["Commonty app", `commonty://${p.owner}/${p.repo}`]);
+  if (repo.public) ways.push(["HTTPS", https]);
+  const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
+    ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
+      el("div", { className: "url" }, el("span", { className: "u", text: url }), copyButton(url, `Copy ${label} address`)))));
+  return popup(button, panel);
+}
+
+function crumbs(p, ref, path, lastIsFile) {
+  const parts = path ? path.split("/") : [];
+  const out = [link(to.tree(p.owner, p.repo, p.ref, ""), { className: "seg", text: p.repo })];
+  parts.forEach((part, i) => {
+    out.push(el("span", { className: "slash", text: "/" }));
+    const at = parts.slice(0, i + 1).join("/");
+    out.push(i === parts.length - 1 ? el("span", { className: "here", text: part }) : link(to.tree(p.owner, p.repo, p.ref, at), { className: "seg", text: part }));
+  });
+  return el("nav", { className: "crumbs", ariaLabel: "Path" }, ...out);
+}
+
+function lastBar(p, c, extra) {
+  if (!c) return el("div", { className: "last-bar" }, el("span", { className: "msg", text: "No commits yet" }));
+  return el("div", { className: "last-bar" }, avatar(c.author?.name ?? "?", 24),
+    el("span", { className: "who", text: c.author?.name ?? "" }),
+    link(to.commit(p.owner, p.repo, c.id), { className: "msg", text: c.summary }),
+    el("span", { className: "id", text: short(c.id) }),
+    el("span", { className: "when", text: ago(c.committer?.time ?? c.author?.time) }),
+    extra);
+}
+
+function code(p, host, root) {
+  repoPage(p, host, root, "code", (main, repo, ref) => {
+    const path = p.path;
+    const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
+    if (path) tools.append(crumbs(p, ref, path));
+    else tools.append(link(to.branches(p.owner, p.repo), { className: "count-link" }, icon("branch", 15), el("span", { text: plural(repo.branches ?? 0, "branch", "branches") })));
+    tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), cloneBox(p, host, repo));
+    const files = el("div", { className: "card files" }, loading());
+    const readme = el("div");
+    main.append(tools, files, readme);
+    if (!repo.commits && !repo.branches) { files.replaceWith(emptyRepo(p, host, repo)); return; }
+    Promise.all([host.data.tree(p.owner, p.repo, ref, path), host.data.commits(p.owner, p.repo, ref, path, 1)]).then(([tree, log]) => {
+      const head = log.commits?.[0];
+      const lasts = new Map();
+      const rows = tree.entries.map((e) => {
+        const msg = el("span", { className: "msg" });
+        const when = el("span", { className: "when" });
+        lasts.set(e.name, [msg, when]);
+        const target = e.kind === "dir" ? to.tree(p.owner, p.repo, p.ref, e.path) : to.blob(p.owner, p.repo, p.ref, e.path);
+        return el("div", { className: "frow" },
+          link(target, { className: "fname" }, icon(e.kind === "dir" ? "folder" : "file", 16), el("span", { text: e.name })),
+          msg, when);
+      });
+      if (path) {
+        const cut = path.lastIndexOf("/");
+        rows.unshift(el("div", { className: "frow" }, link(to.tree(p.owner, p.repo, p.ref, cut > 0 ? path.slice(0, cut) : ""), { className: "fname up", ariaLabel: "Up one folder" }, icon("folder", 16), el("span", { text: ".." })), el("span"), el("span")));
+      }
+      files.replaceChildren(lastBar(p, head, link(to.commits(p.owner, p.repo, p.ref, path), { className: "count-link" }, icon("clock", 15),
+        el("span", { text: path ? "History" : plural(repo.commits ?? 0, "commit") }))), ...rows);
+      host.data.last(p.owner, p.repo, ref, path).then((last) => {
+        for (const [name, [msg, when]] of lasts) {
+          const c = last?.[name];
+          if (!c) continue;
+          msg.replaceWith(link(to.commit(p.owner, p.repo, c.id), { className: "msg", text: c.summary }));
+          when.textContent = ago(c.committer?.time ?? c.author?.time);
+        }
+      }).catch(() => {});
+      const named = tree.entries.find((e) => e.kind === "file" && /^readme(\.(md|markdown|txt))?$/i.test(e.name));
+      const getting = path ? (named ? host.data.blob(p.owner, p.repo, ref, named.path) : Promise.resolve(null)) : host.data.readme(p.owner, p.repo, ref);
+      getting.then((b) => { if (b && b.text !== null && b.text !== undefined) readme.replaceWith(readmeCard(p, host, ref, b)); }).catch(() => {});
+    }).catch((e) => files.replaceChildren(nothing(String(e))));
+  });
+}
+
+function emptyRepo(p, host, repo) {
+  const address = host.web ? (repo.cloneUrl || `https://git.commonty.org/${p.owner}/${p.repo}.git`) : `commonty://${p.owner}/${p.repo}`;
+  const lines = host.web ? [`git clone ${address}`] : [`git remote add origin ${address}`, `git push -u origin ${repo.defaultBranch || "main"}`];
+  return el("div", { className: "card empty-repo" },
+    el("b", { text: "Nothing here yet" }),
+    host.web ? el("span", { text: "Its owner has not pushed to it yet." }) : el("span", { text: "Push to it from a repository on this computer:" }),
+    host.web ? null : el("pre", { className: "push" }, el("code", { text: lines.join("\n") }), copyButton(lines.join("\n"), "Copy the commands")));
+}
+
+// where a README's links go: other files of the repository stay in these
+// pages, the web's own addresses are links on the web and text in the app
+function readmeLinks(p, host, ref, base) {
+  return (url) => {
+    const u = url.trim();
+    if (/^(https?:\/\/|mailto:)/i.test(u)) return host.web ? u : null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith("//") || u.startsWith("#") || !u) return null;
+    const [pathPart] = u.split(/[?#]/);
+    let parts = (u.startsWith("/") ? [] : base.split("/").filter(Boolean));
+    for (const s of pathPart.split("/")) {
+      if (!s || s === ".") continue;
+      if (s === "..") parts.pop(); else parts.push(s);
+    }
+    let target;
+    try { target = parts.map(decodeURIComponent).join("/"); } catch { return null; }
+    const href = pathPart.endsWith("/") || !target ? to.tree(p.owner, p.repo, p.ref, target) : to.blob(p.owner, p.repo, p.ref, target);
+    return { make: (children) => link(href, {}, ...children) };
+  };
+}
+
+function readmeCard(p, host, ref, b) {
+  const dir = b.path.includes("/") ? b.path.slice(0, b.path.lastIndexOf("/")) : "";
+  const isMd = /\.(md|markdown)$/i.test(b.path) || !/\./.test(b.path.slice(b.path.lastIndexOf("/") + 1));
+  const body = isMd ? el("div", { className: "md" }, markdown(b.text, { link: readmeLinks(p, host, ref, dir) })) : el("pre", { className: "plain", text: b.text });
+  return el("div", { className: "card readme" },
+    el("div", { className: "readme-head" }, icon("file", 16), el("span", { text: b.path.slice(b.path.lastIndexOf("/") + 1) })),
+    el("div", { className: "readme-body" }, body));
+}
+
+function goToFile(p, host, ref) {
+  const [find, input] = findField("Go to file", () => draw(), 220);
+  const list = el("div", { className: "items" });
+  const panel = el("div", { className: "pop files-pop", role: "listbox" }, list);
+  panel.hidden = true;
+  let all = null;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    panel.hidden = !q;
+    if (!q) return;
+    if (!all) {
+      list.replaceChildren(el("span", { className: "none", text: "Loading…" }));
+      all = host.data.paths(p.owner, p.repo, ref).catch(() => []);
+    }
+    all.then((paths) => {
+      if (input.value.trim().toLowerCase() !== q) return;
+      const hits = paths.filter((x) => x.toLowerCase().includes(q)).slice(0, 12);
+      list.replaceChildren(...(hits.length ? hits.map((x) => link(to.blob(p.owner, p.repo, p.ref, x), { className: "item", role: "option" }, icon("file", 14), el("span", { className: "bn", text: x })))
+        : [el("span", { className: "none", text: "No file matches" })]));
+    });
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { input.value = ""; draw(); }
+    if (e.key === "Enter") panel.querySelector("a.item")?.click();
+  });
+  const wrap = el("div", { className: "pop-wrap" }, find, panel);
+  document.addEventListener("pointerdown", function outside(e) {
+    if (!wrap.isConnected) { document.removeEventListener("pointerdown", outside); return; }
+    if (!wrap.contains(e.target)) panel.hidden = true;
+  });
+  return wrap;
+}
+
+const LANGS = { rs: "Rust", c: "C", h: "C", cc: "C++", cpp: "C++", hpp: "C++", nix: "Nix", yml: "YAML", yaml: "YAML", md: "Markdown", lean: "Lean",
+  py: "Python", js: "JavaScript", mjs: "JavaScript", ts: "TypeScript", go: "Go", sh: "Shell", bash: "Shell", toml: "TOML", json: "JSON",
+  html: "HTML", css: "CSS", rb: "Ruby", java: "Java", kt: "Kotlin", swift: "Swift", hs: "Haskell", lua: "Lua", sql: "SQL" };
+
+function file(p, host, root) {
+  root.classList.add("with-tree");
+  repoPage(p, host, root, "code", (main, repo, ref) => {
+    main.classList.add("file-main");
+    const path = p.path;
+    const parts = path.split("/");
+    const opened = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
+    let allPaths = null;
+    const tree = el("c-tree", {
+      current: path, open: opened,
+      href: (x) => to.blob(p.owner, p.repo, p.ref, x),
+      load: (dir) => host.data.tree(p.owner, p.repo, ref, dir).then((t) => t.entries.map((e) => ({ name: e.name, path: e.path, dir: e.kind === "dir" }))),
+      paths: { then: (ok, no) => (allPaths ??= host.data.paths(p.owner, p.repo, ref)).then(ok, no) },
+    });
+    host.data.tree(p.owner, p.repo, ref, "").then((t) => { tree.items = t.entries.map((e) => ({ name: e.name, path: e.path, dir: e.kind === "dir" })); }).catch(() => {});
+    const side = el("aside", { className: "tree-side" }, tree);
+    const tools = el("div", { className: "tools" },
+      branchPicker(p, host, repo, ref, (b) => to.blob(p.owner, p.repo, b, path)),
+      crumbs(p, ref, path, true),
+      linkBtn(to.commits(p.owner, p.repo, p.ref, path), "History", "clock"));
+    const bar = el("div", { className: "card last-card" }, el("div", { className: "last-bar" }, el("span", { className: "msg", text: "Loading…" })));
+    const body = el("div", { className: "card" }, loading());
+    const col = el("div", { className: "file-col" }, tools, bar, body);
+    main.append(side, col);
+    host.data.commits(p.owner, p.repo, ref, path, 1).then((l) => bar.replaceChildren(lastBar(p, l.commits?.[0]))).catch(() => bar.remove());
+    host.data.blob(p.owner, p.repo, ref, path).then((b) => {
+      if (b.text === null || b.text === undefined || b.binary) {
+        body.replaceWith(el("div", { className: "card opaque" }, icon("file", 34), el("span", { text: `${size(b.size)}, ${b.binary ? "not text" : "too big to show"}` }),
+          host.rawHref ? el("a", { className: "gbtn", href: host.rawHref(p.owner, p.repo, ref, path), rel: "noreferrer", text: "Download" }) : null));
+        return;
+      }
+      const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+      const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
+      body.replaceWith(view);
+      if (b.truncated) view.after(el("c-notice", { text: "Only the start of this file is shown." }));
+    }).catch((e) => body.replaceChildren(nothing(String(e))));
+  });
+}
+
+function size(n) {
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  n = n ?? 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return `${i ? n.toFixed(1) : n} ${units[i]}`;
+}
+
+function commits(p, host, root) {
+  repoPage(p, host, root, "commits", (main, repo, ref) => {
+    const [find, input] = findField("Search commits", () => draw(), 260);
+    main.append(el("div", { className: "tools" },
+      branchPicker(p, host, repo, ref, (b) => to.commits(p.owner, p.repo, b, p.path)),
+      p.path ? el("span", { className: "history-of" }, "History for ", link(to.blob(p.owner, p.repo, p.ref, p.path), { className: "mono", text: p.path })) : null,
+      el("span", { className: "grow" }), find));
+    const list = el("div", { className: "groups" }, el("div", { className: "card" }, loading()));
+    const more = el("div", { className: "more-row" });
+    main.append(list, more);
+    const all = [];
+    let next = null;
+    const draw = () => {
+      const q = input.value.trim().toLowerCase();
+      const shown = all.filter((c) => !q || `${c.summary} ${c.author?.name ?? ""} ${c.id}`.toLowerCase().includes(q));
+      const groups = new Map();
+      for (const c of shown) {
+        const d = dayOf(c.committer?.time ?? c.author?.time);
+        if (!groups.has(d)) groups.set(d, []);
+        groups.get(d).push(c);
+      }
+      list.replaceChildren(...(shown.length ? [...groups].map(([d, cs]) => el("section", { className: "day" },
+        el("h2", {}, icon("commit", 16), d),
+        el("div", { className: "card" }, cs.map((c) => el("div", { className: "crow" },
+          el("div", { className: "what" },
+            link(to.commit(p.owner, p.repo, c.id), { className: "msg", text: c.summary }),
+            el("span", { className: "by" }, avatar(c.author?.name ?? "?", 18), el("b", { text: c.author?.name ?? "" }), el("span", { text: ago(c.committer?.time ?? c.author?.time) }))),
+          link(to.commit(p.owner, p.repo, c.id), { className: "id", text: short(c.id) }),
+          copyButton(c.id, "Copy commit id"),
+          link(to.tree(p.owner, p.repo, c.id, ""), { className: "sq", ariaLabel: `Browse files at ${short(c.id)}`, title: "Browse files" }, icon("code", 14)))))))
+        : [el("div", { className: "card" }, nothing(all.length ? "No commit matches" : "No commits yet"))]));
+      more.replaceChildren(next ? btn("Older commits", "", load, "more") : "");
+    };
+    const load = () => host.data.commits(p.owner, p.repo, ref, p.path, 30, next ?? undefined).then((l) => {
+      all.push(...(l.commits ?? []));
+      next = l.next ?? null;
+      draw();
+    }).catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+    load();
+  });
+}
+
+function commit(p, host, root) {
+  repoPage(p, host, root, "commits", (main) => {
+    main.append(el("div", { className: "card" }, loading()));
+    host.data.commit(p.owner, p.repo, p.id).then((d) => {
+      const c = d.commit;
+      const body = (c.message ?? "").split("\n").slice(1).join("\n").trim();
+      const adds = d.files.reduce((n, f) => n + (f.additions ?? 0), 0);
+      const dels = d.files.reduce((n, f) => n + (f.deletions ?? 0), 0);
+      main.replaceChildren(
+        el("div", { className: "card commit-card" },
+          el("h1", { text: c.summary }),
+          body ? el("pre", { className: "body", text: body }) : null,
+          el("div", { className: "meta" }, avatar(c.author?.name ?? "?", 22), el("b", { text: c.author?.name ?? "" }),
+            el("span", { className: "when", text: timeOf(c.author?.time) }),
+            el("span", { className: "grow" }),
+            el("span", { className: "word", text: "commit" }), el("span", { className: "id", text: short(c.id) }), copyButton(c.id, "Copy commit id"),
+            linkBtn(to.tree(p.owner, p.repo, c.id, ""), "Browse files", "code"))),
+        el("div", { className: "stats" }, el("b", { text: plural(d.files.length, "file changed", "files changed") }),
+          el("span", { className: "adds", text: `+${adds}` }), el("span", { className: "dels", text: `−${dels}` })),
+        ...d.files.map((f) => el("c-diff", { file: f })),
+        ...(d.truncated ? [el("c-notice", { text: "More files changed than are shown here." })] : []));
+    }).catch((e) => problem(e, root));
+  });
+}
+
+function branches(p, host, root) {
+  repoPage(p, host, root, "branches", (main, repo) => {
+    const mine = !host.web && p.owner === host.me();
+    const [find, input] = findField("Find a branch", () => draw(), 260);
+    const form = el("form", { className: "card new-branch", hidden: true });
+    const head = el("div", { className: "tools" }, el("h1", { text: "Branches" }), el("span", { className: "grow" }), find,
+      mine ? btn("New branch", "plus", () => { form.hidden = !form.hidden; form.querySelector("input")?.focus(); }, "primary") : null);
+    const list = el("div", { className: "card brows" }, loading());
+    main.append(head, form, list);
+    let all = [];
+    let asking = null;
+    const draw = () => {
+      const q = input.value.trim().toLowerCase();
+      const shown = all.filter((b) => b.name.toLowerCase().includes(q));
+      list.replaceChildren(...(shown.length ? shown.map((b) => {
+        const isDefault = b.name === repo.defaultBranch;
+        const end = el("span", { className: "end" });
+        if (mine && !isDefault) {
+          if (asking === b.name) {
+            end.append(el("span", { className: "ask", text: `Delete ${b.name}?` }),
+              el("button", { type: "button", className: "gbtn", text: "Keep", onclick: () => { asking = null; draw(); } }),
+              el("button", { type: "button", className: "gbtn danger", text: "Delete", onclick: async () => {
+                try { await host.data.deleteBranch(p.repo, b.name); all = all.filter((x) => x !== b); host.toast(`Deleted ${b.name}`); }
+                catch (e) { host.fail(e); }
+                asking = null; draw();
+              } }));
+          } else {
+            end.append(el("button", { type: "button", className: "del", ariaLabel: `Delete branch ${b.name}`, title: "Delete branch", onclick: () => { asking = b.name; draw(); } }, icon("trash", 16)));
+          }
+        }
+        return el("div", { className: `brow${asking === b.name ? " asking" : ""}` },
+          el("span", { className: "bname" }, link(to.tree(p.owner, p.repo, b.name, ""), { className: "mono", text: b.name }),
+            isDefault ? el("c-badge", { text: "Default", tone: "blue" }) : null,
+            b.conflictOf ? el("c-badge", { text: `Conflict with ${b.conflictOf}`, tone: "amber" }) : null),
+          b.commit ? link(to.commit(p.owner, p.repo, b.commit.id), { className: "msg", text: b.commit.summary }) : el("span"),
+          el("span", { className: "when", text: ago(b.commit?.committer?.time ?? b.commit?.author?.time) }),
+          end);
+      }) : [nothing(all.length ? "No branch matches" : "No branches yet")]));
+    };
+    if (mine) {
+      const name = el("input", { ariaLabel: "Branch name", placeholder: "Branch name", autocomplete: "off", spellcheck: false });
+      const from = el("select", { ariaLabel: "From" });
+      const said = el("span", { className: "said", role: "alert" });
+      form.append(el("label", {}, el("span", { className: "label", text: "Name" }), name),
+        el("label", {}, el("span", { className: "label", text: "From" }), from),
+        el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Create branch" }),
+          el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const n = name.value.trim();
+        if (!n) { said.textContent = "Give it a name"; return; }
+        try {
+          const b = await host.data.newBranch(p.repo, n, from.value);
+          all.push(b);
+          all.sort((a, z) => (a.name === repo.defaultBranch ? -1 : z.name === repo.defaultBranch ? 1 : a.name.localeCompare(z.name)));
+          name.value = ""; said.textContent = ""; form.hidden = true;
+          host.toast(`Created ${n}`);
+          draw();
+        } catch (err) { said.textContent = String(err); }
+      };
+      form.fillFrom = () => from.replaceChildren(...all.map((b) => el("option", { value: b.name, text: b.name, selected: b.name === repo.defaultBranch })));
+    }
+    host.data.branches(p.owner, p.repo).then((b) => {
+      all = [...b].sort((a, z) => (a.name === repo.defaultBranch ? -1 : z.name === repo.defaultBranch ? 1 : (z.commit?.committer?.time ?? 0) - (a.commit?.committer?.time ?? 0)));
+      form.fillFrom?.();
+      draw();
+    }).catch((e) => list.replaceChildren(nothing(String(e))));
+  });
+}
+
+function settings(p, host, root) {
+  if (p.owner !== host.me()) { problem("Not found", root); return; }
+  repoPage(p, host, root, "settings", (main, repo) => {
+    main.classList.add("settings-main");
+    const name = el("input", { ariaLabel: "Repository name", value: repo.name, autocomplete: "off", spellcheck: false });
+    const nameSaid = el("span", { className: "said", role: "alert" });
+    const rename = el("button", { type: "button", className: "gbtn big", text: "Rename", onclick: async () => {
+      const n = name.value.trim();
+      if (n === repo.name) return;
+      const bad = nameProblem(n);
+      nameSaid.textContent = bad;
+      if (bad) return;
+      rename.disabled = true;
+      try { await host.data.rename(p.repo, n); host.toast(`Renamed to ${n}`); host.go(to.settings(p.owner, n)); }
+      catch (e) { nameSaid.textContent = String(e); rename.disabled = false; }
+    } });
+    const flip = el("button", { type: "button", className: "gbtn big", onclick: async () => {
+      flip.disabled = true;
+      try {
+        const r = await host.data.setPublic(p.repo, !repo.public);
+        host.toast(r.public ? "Now public" : "Now private");
+        host.go(to.settings(p.owner, p.repo));
+      } catch (e) { host.fail(e); flip.disabled = false; }
+    } }, icon(repo.public ? "lock" : "globe", 16), el("span", { text: repo.public ? "Make private" : "Make public" }));
+    const full = `${p.owner}/${p.repo}`;
+    const typed = el("input", { ariaLabel: "Type the repository name", autocomplete: "off", spellcheck: false });
+    const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: "Delete forever", disabled: true, onclick: async () => {
+      if (typed.value.trim() !== full) return;
+      gone.disabled = true;
+      try { await host.data.remove(p.repo); host.toast(`Deleted ${full}`); host.go(to.home()); }
+      catch (e) { host.fail(e); gone.disabled = false; }
+    } });
+    typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
+    const confirm = el("div", { className: "confirm", hidden: true },
+      el("label", {}, el("span", { className: "label", text: `Type ${full} to delete it and all its history` }), typed),
+      el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
+    const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
+    main.append(
+      el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
+      el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
+      el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
+  });
+}
+
+// ---- where the data comes from
+
+// The site: its own API, same origin
+export function webData() {
+  const get = async (path, query = {}) => {
+    const r = await fetch(`/api/v1/${path}${qs(query)}`, { credentials: "omit", headers: { Accept: "application/json" } });
+    let body = null;
+    try { body = await r.json(); } catch { /* not JSON */ }
+    if (!r.ok) throw new Error(body?.error ?? (r.status === 404 ? "Not found" : `The site answered ${r.status}`));
+    return body;
+  };
+  return publicData(get);
+}
+
+// read through a GET of the API, wherever it is made
+function publicData(get) {
+  const R = (o, r) => `repos/${enc(o)}/${enc(r)}`;
+  return {
+    repo: (o, r) => get(R(o, r)),
+    branches: (o, r) => get(`${R(o, r)}/branches`),
+    tree: (o, r, ref, path) => get(`${R(o, r)}/tree`, { ref, path }),
+    blob: (o, r, ref, path) => get(`${R(o, r)}/blob`, { ref, path }),
+    readme: (o, r, ref) => get(`${R(o, r)}/readme`, { ref }).catch((e) => (/not found/i.test(String(e)) ? null : Promise.reject(e))),
+    commits: (o, r, ref, path, limit, after) => get(`${R(o, r)}/commits`, { ref, path, limit, after }),
+    commit: (o, r, id) => get(`${R(o, r)}/commit/${enc(id)}`),
+    last: (o, r, ref, path) => get(`${R(o, r)}/last`, { ref, path }),
+    paths: (o, r, ref) => get(`${R(o, r)}/paths`, { ref }),
+    userRepos: (o) => get(`users/${enc(o)}/repos`),
+    recent: () => get("search/repos", { q: "" }).then(withFacets),
+    searchRepos: (q, page) => get("search/repos", { q, page }).then(withFacets),
+    searchCode: (q, page) => get("search/code", { q, page }).then(withFacets),
+  };
+}
+
+// counts by owner and language, from the hits when the answer has none
+function withFacets(r) {
+  if (r.facets) return r;
+  const owners = {};
+  const languages = {};
+  for (const h of r.hits ?? []) {
+    owners[h.owner] = (owners[h.owner] ?? 0) + 1;
+    const l = h.language ?? LANGS[(h.path ?? "").slice((h.path ?? "").lastIndexOf(".") + 1).toLowerCase()];
+    if (l) languages[l] = (languages[l] ?? 0) + 1;
+  }
+  return { ...r, facets: { owners, languages } };
+}
+
+// The app: the member's own repositories from the app's `git` command,
+// private ones included; other members' public ones from the site, which
+// the app reads for the page (the window talks to nothing else)
+export function appData(call, me) {
+  const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
+  const own = (o) => o === me();
+  const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
+  const merge = (a, b) => {
+    const seen = new Set();
+    const hits = [];
+    for (const h of [...(a.hits ?? []), ...(b.hits ?? [])]) {
+      const k = `${h.owner}/${h.repo ?? h.name}/${h.path ?? ""}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      hits.push(h);
+    }
+    const dupes = (a.hits ?? []).length + (b.hits ?? []).length - hits.length;
+    return withFacets({ total: (a.total ?? 0) + (b.total ?? 0) - dupes, page: a.page ?? 1, hits });
+  };
+  const empty = { total: 0, page: 1, hits: [] };
+  return {
+    mine: () => call({ do: "repos" }),
+    repo: (o, r) => pick(o, () => call({ do: "repo", repo: r }), () => pub.repo(o, r)),
+    branches: (o, r) => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r)),
+    tree: (o, r, ref, path) => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path)),
+    blob: (o, r, ref, path) => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path)),
+    readme: (o, r, ref) => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref)),
+    commits: (o, r, ref, path, limit, after) => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
+      () => pub.commits(o, r, ref, path, limit, after)),
+    commit: (o, r, id) => pick(o, () => call({ do: "commit", repo: r, id }), () => pub.commit(o, r, id)),
+    last: (o, r, ref, path) => pick(o, () => call({ do: "last", repo: r, ref: ref || null, path: path || null }), () => pub.last(o, r, ref, path)),
+    paths: (o, r, ref) => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref)),
+    userRepos: (o) => pick(o, () => call({ do: "repos" }), () => pub.userRepos(o)),
+    recent: () => pub.recent().catch(() => empty),
+    searchRepos: (q, page) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
+    searchCode: (q, page) => Promise.all([call({ do: "searchCode", q, page: page ?? 1 }), pub.searchCode(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
+    create: (name, description, isPublic) => call({ do: "create", repo: name, description, public: isPublic }),
+    rename: (r, toName) => call({ do: "rename", repo: r, to: toName }),
+    remove: (r) => call({ do: "delete", repo: r }),
+    setPublic: (r, isPublic) => call({ do: "visibility", repo: r, public: isPublic }),
+    newBranch: (r, name, from) => call({ do: "newBranch", repo: r, name, from }),
+    deleteBranch: (r, name) => call({ do: "deleteBranch", repo: r, name }),
+  };
+}

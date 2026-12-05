@@ -57,3 +57,17 @@ export function prop(cls, ...names) {
     });
   }
 }
+
+// A link to one of the page's own places: an ordinary click fires "go"
+// (detail: the href) for the page to draw that place itself. On the web
+// (<html class="web">) a click with a modifier key opens it as the browser
+// would; in the app nothing ever leaves the window
+export function link(href, props = {}, ...children) {
+  return el("a", { href, ...props, onclick: (e) => {
+    if (e.button !== 0) return;
+    const web = document.documentElement.classList.contains("web");
+    if (web && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
+    e.preventDefault();
+    e.currentTarget.dispatchEvent(new CustomEvent("go", { bubbles: true, detail: href }));
+  } }, ...children);
+}

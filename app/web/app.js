@@ -22,6 +22,7 @@ import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
+import * as git from "./screens/git/inapp.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -33,8 +34,9 @@ export function take(id) { const v = $(id).value; $(id).value = ""; return v; }
 // the app's last word on this device: set up, unlocked, the account
 export let status = null;
 
-// Each screen: { frame: "gate" | "locked" | "app", service, search, sub,
-// render(params) -> element, leave() }
+// Each screen: { frame: "gate" | "locked" | "app", service, search,
+// placeholder, sub (or sub(params)), render(params) -> element, leave(),
+// back(), onSearch(text) for a search of its own }
 const screens = {
   login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, devicePin: signin.devicePin, recoveryShow: signin.recoveryShow,
@@ -45,6 +47,7 @@ const screens = {
   settings: settings.settings, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   replaceRecovery: settings.replaceRecovery,
+  git: git.git,
 };
 
 let current = null;
@@ -59,8 +62,9 @@ export function go(name, params = {}) {
   const header = $("header");
   header.hidden = screen.frame !== "app";
   if (screen.frame === "app") {
-    header.update({ service: screen.service ?? "Commonty", search: screen.search !== false,
-      name: status?.username ?? "", sub: Boolean(screen.sub), query: params.query ?? "" });
+    const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
+    header.update({ service: screen.service ?? "Commonty", search: screen.search !== false, placeholder: screen.placeholder ?? "",
+      name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "" });
   }
   renderBanner();
   renderOffline();
@@ -172,6 +176,9 @@ export function isToday(secs) {
   return new Date(secs * 1000).toDateString() === new Date().toDateString();
 }
 
+// a middle click on a link would open a window of its own: the app has one
+window.addEventListener("auxclick", (e) => { if (e.target.closest?.("a[href]")) e.preventDefault(); });
+
 // the header's own wishes
 const header = $("header");
 // on a phone a screen deeper in shows a back arrow there instead
@@ -180,7 +187,10 @@ header.addEventListener("home", () => {
   if (phone.matches && current?.screen.back?.()) return;
   go("home");
 });
-header.addEventListener("search", (e) => go("search", { query: e.detail }));
+header.addEventListener("search", (e) => {
+  if (current?.screen.onSearch) current.screen.onSearch(e.detail);
+  else go("search", { query: e.detail });
+});
 header.addEventListener("settings", () => go("settings"));
 header.addEventListener("lock", lock);
 
