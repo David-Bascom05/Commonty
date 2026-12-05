@@ -334,7 +334,7 @@ mod tests {
     fn signers(owner: &SigningKey, devices: &[&SigningKey]) -> Signers {
         Signers {
             owner: owner.verifying_key().to_bytes(),
-            root: owner.verifying_key().to_bytes(),
+            root: Some(owner.verifying_key().to_bytes()),
             devices: devices.iter().map(|d| d.verifying_key().to_bytes()).collect(),
         }
     }
