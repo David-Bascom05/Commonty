@@ -95,14 +95,6 @@ impl Repo {
         self.text(&["symbolic-ref", "--short", "HEAD"]).unwrap_or_else(|_| "main".into())
     }
 
-    fn summaries(raw: &[u8]) -> Vec<Value> {
-        raw.split(|b| *b == 0x1e)
-            .map(|r| String::from_utf8_lossy(r).trim_matches('\n').to_string())
-            .filter(|r| !r.is_empty())
-            .filter_map(|r| summary(&r))
-            .collect()
-    }
-
     /// Branches (or tags), each with its commit
     pub fn refs(&self, under: &str) -> Result<Vec<Value>, String> {
         let fmt = "%(refname:short)%00%(objectname)%00%(subject)%00%(authorname)%00%(authoremail)%00%(authordate:unix)%00%(committername)%00%(committeremail)%00%(committerdate:unix)%00%(parent)%1e";
