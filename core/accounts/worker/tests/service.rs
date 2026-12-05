@@ -2062,3 +2062,52 @@ fn a_removed_devices_change_is_refused_however_old_its_place() {
         "NotSpeaker",
     );
 }
+
+#[test]
+fn a_change_dated_after_the_workers_time_is_refused() {
+    let (mut w, acme) = org_world();
+    let rec = [0x42; 32];
+    let recs = w.records();
+    let head = recs.last().unwrap().hash.clone();
+    let create = json!({"do": "create", "kind": "work", "whose": hex::encode(acme)});
+    refused(w.post("/v1/access", change_at(&rec, 0, OWNER, 50, create.clone(), recs.len() as u64, &head, w.now + 1)), "Time");
+    w.post("/v1/access", change_at(&rec, 0, OWNER, 50, create, recs.len() as u64, &head, w.now)).unwrap();
+    // what it took checks for everyone after, a later names record included
+    w.now += 10;
+    w.one(signed(&names_act(OWNER, 4, Action::Invite(public(7))), OWNER)).unwrap();
+    let r = w.call("GET", &format!("/v1/access/{}", hex::encode(rec)), None, b"");
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let changes: Vec<commonty_accounts_worker::orgs::Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &changes).is_ok());
+}
+
+#[test]
+fn a_day_of_changes_is_bounded_but_take_backs_never_are() {
+    use commonty_accounts_worker::orgs::{day_full, Change, Stored, DAY, DAY_CHANGES};
+    let at = 10 * DAY;
+    let mk = |op: Value, at: u64| Stored {
+        change: Change {
+            record: String::new(),
+            index: 0,
+            account: String::new(),
+            by: String::new(),
+            op: op.to_string(),
+            names: 0,
+            head: String::new(),
+            at,
+            signature: String::new(),
+        },
+        names_at: 0,
+        hash: String::new(),
+    };
+    let team = json!({"do": "addTeam", "name": "x"});
+    let back = json!({"do": "leave"});
+    let mut changes: Vec<Stored> = (0..DAY_CHANGES - 1).map(|_| mk(team.clone(), at)).collect();
+    assert!(!day_full(&changes, at));
+    changes.extend((0..5000).map(|_| mk(back.clone(), at)));
+    assert!(!day_full(&changes, at));
+    changes.push(mk(team.clone(), at));
+    assert!(day_full(&changes, at));
+    // a day later there is room again
+    assert!(!day_full(&changes, at + DAY + 1));
+}

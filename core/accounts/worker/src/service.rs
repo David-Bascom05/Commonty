@@ -1616,6 +1616,8 @@ impl Service {
         match rest {
             "info" if method == "GET" => Reply::json(json!({
                 "owner": hex::encode(self.owner),
+                // the Worker's time: a device dates its access changes no later
+                "now": now,
                 "count": self.len(),
                 "head": hex::encode(self.head),
             })),

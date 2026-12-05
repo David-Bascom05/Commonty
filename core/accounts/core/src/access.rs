@@ -862,11 +862,14 @@ fn may_make(a: &Access, k: &Key, now: u64) -> bool {
     true
 }
 
-// one more set made by `k`'s change at `now`, counted for it and the record;
-// counting never refuses (a take-back counts too, and is never refused)
-fn count_made(a: &mut Access, k: &Key, now: u64) {
-    roll(&mut a.made_all, now);
-    a.made_all.sets = a.made_all.sets.saturating_add(1);
+// one more set made by `k`'s change at `now`, counted for it, and for the
+// record when a grant made it (`strict`); counting never refuses. A take-back
+// counts only against its actor, so nobody's take-backs hold up others' grants.
+fn count_made(a: &mut Access, k: &Key, strict: bool, now: u64) {
+    if strict {
+        roll(&mut a.made_all, now);
+        a.made_all.sets = a.made_all.sets.saturating_add(1);
+    }
     let mut i = 0;
     while i < a.made.len() {
         if same_key(&a.made[i].by, k) {
@@ -938,7 +941,7 @@ fn make_sets(a: &mut Access, places: &[Where], actor: &Key, strict: bool, now: u
             if strict && !may_make(a, actor, now) {
                 return Err(Refused::Full);
             }
-            count_made(a, actor, now);
+            count_made(a, actor, strict, now);
             let e = fresh_epoch(a)?;
             a.keys.push(KeySet {
                 at: Where::Thing(service_at(t.svc as usize), t.id),

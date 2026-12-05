@@ -520,3 +520,20 @@ fn a_take_back_is_counted_but_never_refused() {
         act(&mut a, &o, &grant(Who::Person(c), Rung::Read, album), 24 * 60 * 60, &[]).unwrap();
     }
 }
+
+#[test]
+fn take_backs_never_fill_the_records_window() {
+    use commonty_accounts_core::access::{Made, MAX_MADE_ALL};
+    let (o, c, ad) = (key(1), key(5), key(2));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    let repo = Where::Thing(Service::Git, REPO);
+    run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Git))).unwrap();
+    run(&mut a, &o, grant(Who::Person(c), Rung::Write, repo)).unwrap();
+    a.made_all = Made { by: [0; 32], since: 0, sets: MAX_MADE_ALL - 1 };
+    // the admin's take-back makes the repository's set: counted for the admin only
+    run(&mut a, &ad, Op::Ungrant(Who::Person(c), Where::Service(Service::Git))).unwrap();
+    assert_eq!(a.made_all.sets, MAX_MADE_ALL - 1);
+    // so the owner may still grant
+    run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Thing(Service::Photos, ALBUM))).unwrap();
+}
