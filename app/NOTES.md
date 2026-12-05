@@ -265,3 +265,12 @@ palette as CSS variables and one custom element per component),
 main screens at desktop and phone size with the commands answered from a
 made-up account, and fails on any page error, console error or warning,
 or content policy refusal.
+
+`--walk` and `--frame-test` keep to themselves however they are started
+(`tauri/src/headless.rs`): before GTK starts they refuse unless `DISPLAY`
+is a local display an Xvfb process serves, drop `WAYLAND_DISPLAY` and set
+`GDK_BACKEND=x11`, and move `HOME` and the XDG data, cache, config and state
+folders (so the app's data folder and WebKit's storage and cache) to a fresh
+temporary folder. The walk check holds them to it: refused with no display
+and on a display no Xvfb serves, and the folders it was started with are
+still empty after the walk.

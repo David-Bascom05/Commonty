@@ -158,20 +158,34 @@ if runTests then
       # goes wrong in the page (tauri/src/walk.rs)
       name = "walk";
       path = pkgs.runCommand "commonty-app-walk" { nativeBuildInputs = [ xvfb-run dbus ]; } ''
+        # the person's own folders, as the walk would find them: never touched
+        # (the walk moves to folders of its own, tauri/src/headless.rs)
         export HOME=$(mktemp -d)
-        export XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config XDG_CACHE_HOME=$HOME/cache
+        export XDG_DATA_HOME=$HOME/real-data XDG_CONFIG_HOME=$HOME/real-config XDG_CACHE_HOME=$HOME/real-cache
+        mkdir -p $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_CONFIG_HOME
         export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
         export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
         # GNOME's close-only layout, as a Nix GTK on Ubuntu sees it: the app
-        # puts minimize and maximize back (tauri/src/titlebar.rs)
-        mkdir -p $XDG_CONFIG_HOME/gtk-3.0
-        printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' > $XDG_CONFIG_HOME/gtk-3.0/settings.ini
+        # puts minimize and maximize back (tauri/src/titlebar.rs). From the
+        # system's config folders, as the walk's own is fresh
+        mkdir -p $HOME/etc/gtk-3.0
+        printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' > $HOME/etc/gtk-3.0/settings.ini
+        export XDG_CONFIG_DIRS=$HOME/etc
+        # not on an Xvfb (no display, or one no Xvfb serves): refused, nothing written
+        if env -u DISPLAY ${app}/bin/commonty-app --walk 2> refused; then exit 1; fi
+        grep -q 'refused' refused
+        if DISPLAY=:7 ${app}/bin/commonty-app --frame-test 2> refused; then exit 1; fi
+        grep -q 'is not an Xvfb' refused
         timeout 400 xvfb-run -a -s "-screen 0 1400x900x24" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }
         cat stderr >&2
+        # the walk kept to a folder of its own
+        grep -q -- '--walk: on Xvfb' stderr
+        written=$(find $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_CONFIG_HOME -mindepth 1)
+        [ -z "$written" ] || { echo "the walk wrote into the real folders: $written" >&2; exit 1; }
         grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' stderr
         cat $out
       '';

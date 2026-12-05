@@ -16,6 +16,7 @@ mod net;
 mod oslock;
 mod signin;
 mod frametest;
+mod headless;
 mod smoke;
 mod titlebar;
 #[cfg(desktop)]
@@ -57,6 +58,8 @@ fn handler() -> Handler {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // --walk and --frame-test: an Xvfb and folders of their own, or no start
+    headless::isolate();
     let context = tauri::generate_context!();
     if std::env::args().any(|a| a == "--audit") {
         let problems = smoke::audit(context.config());
