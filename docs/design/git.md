@@ -201,6 +201,67 @@ above; private repositories come from the device's own copies:
 `repo` here is the repository's name (the owner is the member). Other
 members' public repositories the app shows from the HTTP API.
 
+What the pages need besides (added 2026-12-05 with the pages):
+
+```
+Repo       + { language: str|null, commits: n }   the default branch's main language
+                                                  (by bytes) and its number of commits
+RepoHits / CodeHits  + { facets: { owners: { name: n }, languages: { name: n } } }
+                                                  counts over all hits, not one page
+GET /api/v1/search/repos?q=                       an empty q lists every public
+                                                  repository, most recently changed first
+GET /api/v1/repos/<owner>/<repo>/last?ref=&path=  { "<entry name>": CommitSummary }
+                                                  the last commit to touch each entry of
+                                                  the tree at path (the Code tab's rows)
+GET /api/v1/repos/<owner>/<repo>/paths?ref=       [path]   every file, for "Go to file"
+```
+
+and in the app's command:
+
+```
+{ do: "last", repo, ref?, path? }                 as /last
+{ do: "paths", repo, ref? }                       as /paths
+{ do: "create", repo, description, public }       Repo     an empty repository
+{ do: "rename", repo, to }                        Repo
+{ do: "delete", repo }                            null     every copy the device reaches
+{ do: "newBranch", repo, name, from }             RefInfo  from: a ref
+{ do: "deleteBranch", repo, name }                null     never the default branch
+{ do: "public", path, query }                     JSON     a GET of /api/v1/<path> on the
+                                                  site, made by the app for the page
+```
+
+`public` is how the app shows other members' public repositories: the window
+talks only to the app, and the app reads the site for it. `path` must be one
+of the GETs above.
+
+## Pages
+
+The pages are one set of screens (`app/web/screens/git/`), drawn in the app
+from the `git` command and on `git.commonty.org` from the HTTP API. The kit
+pieces they add (repository header, file tree, code with line numbers, diff,
+Markdown) are in `app/web/kit/` for any service.
+
+The site: every GET that is not `/api/`, `/_/` or a `.git` address answers
+the page (`app/web/site/git.html`), which draws the screen its address names:
+
+```
+/                                   public repositories, newest first
+/search?q=&type=repos|code          search
+/<owner>                            a member's public repositories
+/<owner>/<repo>                     Code: the default branch
+/<owner>/<repo>/tree/<path>?ref=    a folder        /<owner>/<repo>/blob/<path>?ref=   a file
+/<owner>/<repo>/commits?ref=&path=  history         /<owner>/<repo>/commit/<id>        one commit
+/<owner>/<repo>/branches            branches
+```
+
+`/_/` serves the page's files (`packages.git-site`: the kit, the fonts, the git
+screens and `site/`); a username never has `_`. The page is sent with
+`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src
+'self'; img-src 'self' data:; connect-src 'self'; object-src 'none';
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, and
+`Referrer-Policy: no-referrer`. It loads nothing from anywhere else, has no
+cookies and no sign-in, and offers only the HTTPS clone address.
+
 ## Built and not yet
 
 Built: nothing; repositories can already be stored as files (storage.md).
