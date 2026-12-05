@@ -66,25 +66,32 @@ pub fn run(args: &Update) -> Result<()> {
     // a connection that ended before the update did: the box is restarting,
     // and its last words may not have come through
     let restarting = match started.result {
-        Some(_) => started.restarting,
-        None => started.restarting.or(started.last),
+        Some(_) => started.restarting.map(Some),
+        // the connection ended before the update did: the box is restarting,
+        // and its last words may not have come through
+        None => Some(started.restarting.or(started.last)),
     };
     let Some(counter) = restarting else {
         return finish(args, &started, &remote.status()?);
     };
-    println!("{}: restarting into release {counter}", args.name);
+    match counter {
+        Some(counter) => println!("{}: restarting into release {counter}", args.name),
+        None => println!("{}: the connection ended: it is restarting", args.name),
+    }
     let status = remote.back(&started.boot, counter, started.restarting.is_some())?;
     let state = &status.state;
-    if state.counter == Some(counter) {
-        println!("{}: back up on release {counter}", args.name);
-        return Ok(());
-    }
-    if state.failed.contains(&counter) {
-        bail!(
-            "{}: release {counter} failed and was rolled back; it keeps {}",
-            args.name,
-            kept(state)
-        );
+    if let Some(counter) = counter {
+        if state.counter == Some(counter) {
+            println!("{}: back up on release {counter}", args.name);
+            return Ok(());
+        }
+        if state.failed.contains(&counter) {
+            bail!(
+                "{}: release {counter} failed and was rolled back; it keeps {}",
+                args.name,
+                kept(state)
+            );
+        }
     }
     println!("{}: back up; it keeps {}", args.name, kept(state));
     Ok(())
@@ -273,12 +280,6 @@ impl<'a> Remote<'a> {
                 self.args.name
             );
         }
-        if started.last.is_none() && started.result.is_none() {
-            bail!(
-                "{}: the connection ended before the update did ({status})",
-                self.args.name
-            );
-        }
         Ok(started)
     }
 
@@ -306,7 +307,7 @@ impl<'a> Remote<'a> {
     /// Wait until the box is up on another boot, with nothing on trial and
     /// its boot check done
     /// `sure`: the box said it is restarting, rather than going quiet
-    fn back(&self, boot: &str, counter: u64, sure: bool) -> Result<Status> {
+    fn back(&self, boot: &str, counter: Option<u64>, sure: bool) -> Result<Status> {
         let name = &self.args.name;
         let until = Instant::now() + Duration::from_secs(self.args.wait * 60);
         let mut away = false;
@@ -315,8 +316,9 @@ impl<'a> Remote<'a> {
         let mut idle = 0;
         loop {
             if Instant::now() >= until {
+                let on = counter.map_or("a release".into(), |c| format!("release {c}"));
                 bail!(
-                    "{name} did not settle on release {counter} within {} minutes: \
+                    "{name} did not settle on {on} within {} minutes: \
                      look with `commonty ssh {name}`",
                     self.args.wait
                 );
