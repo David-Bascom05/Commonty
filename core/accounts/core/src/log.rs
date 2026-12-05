@@ -9,6 +9,11 @@
 // once per 30 days of log time and keeps at most 5 earlier names (then renames
 // are refused, never freed: a freed name could be taken to impersonate), and a
 // member has at most 5 invite requests open.
+//
+// Admins cancel open invites, make an admin a member again and remove members;
+// the owner is never made a member or removed. A removed account keeps its
+// names (never freed, as above) but speaks no more: it renames, asks, signs
+// in and is made an admin no more, and its key is never invited again.
 
 use crate::username::{same, standing, valid, Name};
 
@@ -57,6 +62,8 @@ pub struct Names {
     pub invited: Vec<Key>,
     pub requests: Vec<Request>,
     pub proposed: Vec<Key>,
+    // accounts an admin removed: their names stay held, they act no more
+    pub removed: Vec<Key>,
     // the highest sequence number each key has used
     pub counters: Vec<Counter>,
     // log time of the latest entry
@@ -82,6 +89,12 @@ pub enum Action {
     DeclineRequest(Key),
     // the signer's account signed in: what organisations count as active
     Heartbeat,
+    // an admin takes back an open invite of this key
+    CancelInvite(Key),
+    // an admin makes this admin a member again (never the owner)
+    Demote(Key),
+    // an admin removes this account from the fleet (never the owner)
+    Remove(Key),
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +134,12 @@ pub enum Refused {
     // already MAX_OPEN_REQUESTS open requests
     TooManyRequests,
     NotRequested,
+    // the owner is never made a member or removed
+    IsOwner,
+    // the account is not an admin
+    NotAnAdmin,
+    // the account was removed
+    Removed,
 }
 
 pub fn new_names(owner: Key) -> Names {
@@ -130,6 +149,7 @@ pub fn new_names(owner: Key) -> Names {
         invited: Vec::new(),
         requests: Vec::new(),
         proposed: Vec::new(),
+        removed: Vec::new(),
         counters: Vec::new(),
         now: 0,
     }
@@ -253,6 +273,11 @@ fn requested(v: &[Request], k: &Key) -> bool {
     false
 }
 
+// whether an admin removed the account
+pub fn is_removed(s: &Names, k: &Key) -> bool {
+    contains_key(&s.removed, k)
+}
+
 // the owner's key, or an admin's account
 pub fn is_admin(s: &Names, k: &Key) -> bool {
     if same_key(&s.owner, k) {
@@ -311,6 +336,9 @@ fn check_rename(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refuse
         Some(a) => a,
         None => return Err(Refused::NoAccount),
     };
+    if is_removed(s, signer) {
+        return Err(Refused::Removed);
+    }
     if same(s.accounts[a].name.bytes(), n.bytes()) {
         return Err(Refused::SameName);
     }
@@ -342,6 +370,9 @@ fn check_invite(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
 fn check_request(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     if matches!(account_of(&s.accounts, signer), None) {
         return Err(Refused::NoAccount);
+    }
+    if is_removed(s, signer) {
+        return Err(Refused::Removed);
     }
     if !matches!(account_of(&s.accounts, k), None) {
         return Err(Refused::HasAccount);
@@ -375,6 +406,9 @@ fn check_heartbeat(s: &Names, signer: &Key, at: u64) -> Result<(), Refused> {
         Some(a) => a,
         None => return Err(Refused::NoAccount),
     };
+    if is_removed(s, signer) {
+        return Err(Refused::Removed);
+    }
     heartbeat_allowed(&s.accounts[a], at)
 }
 
@@ -399,6 +433,9 @@ fn check_propose(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     if s.accounts[a].admin {
         return Err(Refused::AlreadyAdmin);
     }
+    if is_removed(s, k) {
+        return Err(Refused::Removed);
+    }
     if contains_key(&s.proposed, k) {
         return Err(Refused::AlreadyRequested);
     }
@@ -416,8 +453,54 @@ fn check_approve(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     if s.accounts[a].admin {
         return Err(Refused::AlreadyAdmin);
     }
+    if is_removed(s, k) {
+        return Err(Refused::Removed);
+    }
     if !contains_key(&s.proposed, k) {
         return Err(Refused::NotProposed);
+    }
+    Ok(())
+}
+
+fn check_cancel(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
+    if !is_admin(s, signer) {
+        return Err(Refused::NotAdmin);
+    }
+    if !contains_key(&s.invited, k) {
+        return Err(Refused::NotInvited);
+    }
+    Ok(())
+}
+
+fn check_demote(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
+    if !is_admin(s, signer) {
+        return Err(Refused::NotAdmin);
+    }
+    let a = match account_of(&s.accounts, k) {
+        Some(a) => a,
+        None => return Err(Refused::NoAccount),
+    };
+    if same_key(&s.owner, k) {
+        return Err(Refused::IsOwner);
+    }
+    if !s.accounts[a].admin {
+        return Err(Refused::NotAnAdmin);
+    }
+    Ok(())
+}
+
+fn check_remove(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
+    if !is_admin(s, signer) {
+        return Err(Refused::NotAdmin);
+    }
+    if matches!(account_of(&s.accounts, k), None) {
+        return Err(Refused::NoAccount);
+    }
+    if same_key(&s.owner, k) {
+        return Err(Refused::IsOwner);
+    }
+    if is_removed(s, k) {
+        return Err(Refused::Removed);
     }
     Ok(())
 }
@@ -439,6 +522,9 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         Action::ApproveAdmin(k) => check_approve(s, &e.signer, k),
         Action::DeclineRequest(k) => check_decline(s, &e.signer, k),
         Action::Heartbeat => check_heartbeat(s, &e.signer, e.at),
+        Action::CancelInvite(k) => check_cancel(s, &e.signer, k),
+        Action::Demote(k) => check_demote(s, &e.signer, k),
+        Action::Remove(k) => check_remove(s, &e.signer, k),
     }
 }
 
@@ -514,6 +600,25 @@ fn make_admin(accounts: &mut Vec<Account>, a: usize) {
     }
 }
 
+fn make_member(accounts: &mut Vec<Account>, a: usize) {
+    if a < accounts.len() {
+        accounts[a].admin = false;
+    }
+}
+
+// the keys of `v` but `k`, in order
+fn without_key(v: &[Key], k: &Key) -> Vec<Key> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        if !same_key(&v[i], k) {
+            out.push(v[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
 // what an entry `check` allowed does; it changes nothing outside the action
 fn effect(s: &mut Names, e: &Entry) {
     match &e.action {
@@ -562,6 +667,23 @@ fn effect(s: &mut Names, e: &Entry) {
             Some(a) => mark_seen(&mut s.accounts, a, e.at),
             None => {}
         },
+        Action::CancelInvite(k) => s.invited = without_key(&s.invited, k),
+        // made a member again: proposed again from scratch, if at all
+        Action::Demote(k) => {
+            match account_of(&s.accounts, k) {
+                Some(a) => make_member(&mut s.accounts, a),
+                None => {}
+            }
+            s.proposed = without_key(&s.proposed, k);
+        }
+        Action::Remove(k) => {
+            match account_of(&s.accounts, k) {
+                Some(a) => make_member(&mut s.accounts, a),
+                None => {}
+            }
+            s.proposed = without_key(&s.proposed, k);
+            s.removed.push(*k);
+        }
     }
 }
 

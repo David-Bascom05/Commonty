@@ -352,7 +352,7 @@ fn step() -> impl Strategy<Value = Step> {
     (
         0u8..5,
         prop::option::weighted(0.2, 0u64..6),
-        0u8..8,
+        0u8..11,
         0..POOL.len(),
         0u8..5,
         prop_oneof![4 => 0i64..1000, 4 => Just(RENAME_GAP as i64), 1 => -1000i64..0],
@@ -380,6 +380,9 @@ fn to_entry(s: &Names, st: &Step) -> Entry {
         4 => Action::ProposeAdmin(t),
         5 => Action::ApproveAdmin(t),
         6 => Action::DeclineRequest(t),
+        7 => Action::CancelInvite(t),
+        8 => Action::Demote(t),
+        9 => Action::Remove(t),
         _ => Action::Heartbeat,
     };
     let at = (s.now as i64 + st.dt).max(0) as u64;
@@ -448,10 +451,25 @@ proptest! {
                         for n in &b.1 {
                             prop_assert!(a.1.contains(n));
                         }
-                        // only the owner makes admins, and never undoes one
+                        // only the owner makes admins; an admin makes one a
+                        // member again or removes them, never the owner
                         if a.2 != b.2 {
-                            prop_assert!(a.2 && e.signer == owner);
+                            if a.2 {
+                                prop_assert!(e.signer == owner);
+                            } else {
+                                prop_assert!(matches!(e.action, Action::Demote(k) | Action::Remove(k) if k == b.0));
+                                prop_assert!(b.0 != owner);
+                            }
                         }
+                    }
+                    // the owner is never removed, the removed stay removed and speak no more
+                    prop_assert!(!s.removed.contains(&s.owner));
+                    for r in &s.removed {
+                        prop_assert!(s.accounts.iter().any(|a| a.key == *r && !a.admin));
+                    }
+                    let removed_before = replay(OWNER, &accepted[..accepted.len() - 1]).unwrap().removed;
+                    if removed_before.contains(&e.signer) {
+                        prop_assert!(!matches!(e.action, Action::Rename(_) | Action::RequestInvite(_) | Action::Heartbeat));
                     }
                     // a new account is the signer's own
                     for a in &after[before.len()..] {
@@ -511,4 +529,96 @@ proptest! {
         prop_assert_eq!(b, Err(Refused::NameHeld));
         prop_assert_eq!(holder(&s.accounts, POOL[n].as_bytes()), Some(1));
     }
+}
+
+#[test]
+fn admins_cancel_invites_make_members_and_remove_but_never_the_owner() {
+    let (ann, bob, cy, dee) = (key(1), key(2), key(3), key(4));
+    let mut s = new_names(OWNER);
+    for e in [
+        entry(OWNER, 1, Action::Claim(name("david"))),
+        entry(OWNER, 2, Action::Invite(ann)),
+        entry(OWNER, 3, Action::Invite(bob)),
+        entry(OWNER, 4, Action::Invite(cy)),
+        entry(ann, 1, Action::Claim(name("ann"))),
+        entry(bob, 1, Action::Claim(name("bob"))),
+        entry(OWNER, 5, Action::ProposeAdmin(ann)),
+        entry(OWNER, 6, Action::ApproveAdmin(ann)),
+    ] {
+        apply(&mut s, &e).unwrap();
+    }
+    // a member cancels nothing; an admin cancels an open invite, once
+    assert_eq!(
+        check(&s, &entry(bob, 2, Action::CancelInvite(cy))),
+        Err(Refused::NotAdmin)
+    );
+    apply(&mut s, &entry(ann, 2, Action::CancelInvite(cy))).unwrap();
+    assert!(!s.invited.contains(&cy));
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::CancelInvite(cy))),
+        Err(Refused::NotInvited)
+    );
+    assert_eq!(
+        check(&s, &entry(cy, 1, Action::Claim(name("cy")))),
+        Err(Refused::NotInvited)
+    );
+    // the owner is never made a member or removed, even by an admin
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::Demote(OWNER))),
+        Err(Refused::IsOwner)
+    );
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::Remove(OWNER))),
+        Err(Refused::IsOwner)
+    );
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::Demote(bob))),
+        Err(Refused::NotAnAdmin)
+    );
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::Demote(dee))),
+        Err(Refused::NoAccount)
+    );
+    // ann made a member again: she may be proposed again
+    apply(&mut s, &entry(OWNER, 7, Action::Demote(ann))).unwrap();
+    assert!(!s.accounts[1].admin && !s.proposed.contains(&ann));
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::Invite(dee))),
+        Err(Refused::NotAdmin)
+    );
+    apply(&mut s, &entry(OWNER, 8, Action::ProposeAdmin(ann))).unwrap();
+    // removed: her names stay held, she acts no more and is made an admin no more
+    apply(&mut s, &entry(OWNER, 9, Action::Remove(ann))).unwrap();
+    assert!(s.removed.contains(&ann) && !s.proposed.contains(&ann));
+    assert_eq!(holder(&s.accounts, b"ann"), Some(1));
+    assert_eq!(
+        check(&s, &entry(OWNER, 10, Action::Remove(ann))),
+        Err(Refused::Removed)
+    );
+    assert_eq!(
+        check(&s, &entry(OWNER, 10, Action::ApproveAdmin(ann))),
+        Err(Refused::Removed)
+    );
+    assert_eq!(
+        check(&s, &entry(OWNER, 10, Action::ProposeAdmin(ann))),
+        Err(Refused::Removed)
+    );
+    assert_eq!(
+        check(&s, &later(ann, 3, Action::Rename(name("ann-two")))),
+        Err(Refused::Removed)
+    );
+    assert_eq!(
+        check(&s, &later(ann, 3, Action::Heartbeat)),
+        Err(Refused::Removed)
+    );
+    assert_eq!(
+        check(&s, &entry(ann, 3, Action::RequestInvite(dee))),
+        Err(Refused::Removed)
+    );
+    assert_eq!(
+        check(&s, &entry(OWNER, 10, Action::Invite(ann))),
+        Err(Refused::HasAccount)
+    );
+    // the owner's account stays an admin throughout
+    assert!(s.accounts[0].admin);
 }
