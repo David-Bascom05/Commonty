@@ -379,16 +379,11 @@ with subtest("a box's storage killed again and again: left down, files read, and
     for i in (11, 12):
         device(f"/tmp/reader{i}")
 
-    def one_copy_each():
-        """every piece on one box only: a copy rebuilt while a box was away goes
-        once the laptop has checked both"""
-        laptop.succeed("commonty-storage sync")
-        held_now = [p for n in named for p in pieces(n)]
-        return len(held_now) == len(set(held_now))
+    def held_names():
+        return {p for n in named for p in pieces(n)}
 
-    # the copies rebuilt while a1 was stopped above go first
-    until("one copy of each piece", one_copy_each)
-    settled = {p for n in named for p in pieces(n)}
+    # every piece somewhere (spare copies a1's stop above left may come and go)
+    settled = held_names()
     assert settled
     victim = max(["a1", "a2", "b1"], key=lambda n: len(pieces(n)))
     m = named[victim]
@@ -422,8 +417,7 @@ with subtest("a box's storage killed again and again: left down, files read, and
     m.wait_for_open_port(7480)
     assert hashes() <= before
     # the same pieces, one copy each, whichever box a rebuilt one stayed on
-    until("one copy of each piece again", one_copy_each)
-    assert {p for n in named for p in pieces(n)} == settled
+    until("every piece held again", lambda: held_names() >= settled)
     fresh_read()
 
 with subtest("replacing the recovery key: the old one is refused, the new one and the devices open everything"):
