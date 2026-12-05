@@ -229,41 +229,39 @@ inductive org.Refused where
 | NoSuccessor : org.Refused
 
 /-- [commonty_accounts_core::signin::Way]
-    Source: 'core/accounts/core/src/signin.rs', lines 34:0-37:1
+    Source: 'core/accounts/core/src/signin.rs', lines 30:0-33:1
     Visibility: public -/
 structure signin.Way where
   key : Array Std.U8 32#usize
   kind : Std.U8
 
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 40:0-51:1
+    Source: 'core/accounts/core/src/signin.rs', lines 36:0-45:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
   root : Array Std.U8 32#usize
-  storage : Array Std.U8 32#usize
   ways : alloc.vec.Vec signin.Way
   removed : alloc.vec.Vec (Array Std.U8 32#usize)
   last : Std.U64
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 54:0-56:1
+    Source: 'core/accounts/core/src/signin.rs', lines 48:0-50:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 59:0-66:1
+    Source: 'core/accounts/core/src/signin.rs', lines 53:0-58:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
 | Register : Array Std.U8 32#usize → signin.Way → signin.Change
 | Add : signin.Way → signin.Change
 | Remove : Array Std.U8 32#usize → signin.Change
-| Root : Array Std.U8 32#usize → signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 69:0-77:1
+    Source: 'core/accounts/core/src/signin.rs', lines 61:0-69:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -273,7 +271,7 @@ structure signin.Step where
   proven : Bool
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 80:0-98:1
+    Source: 'core/accounts/core/src/signin.rs', lines 72:0-90:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where
