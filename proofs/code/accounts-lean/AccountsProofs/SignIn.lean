@@ -444,7 +444,8 @@ def WaysCaps (s : signin.SignIn) : Prop := ∀ w ∈ s.accounts.val, w.removed.v
 def AddRules (s : signin.SignIn) (n : log.Names) (w : signin.Ways) (x : signin.Way) (by_ : Key)
     (proven : Bool) : Prop :=
   Speaks w by_ ∧ x.kind.val ≤ 3 ∧ proven = true ∧ FreeWay s n x.key ∧
-    w.ways.val.length < 32 ∧ w.ways.val.length + w.removed.val.length < 256
+    w.ways.val.length < 32 ∧
+    (if by_ ∈ w.vouched.val then w.vouched_adds.val else w.other_adds.val) < 256
 
 @[step]
 theorem signin.check_add_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (x : signin.Way)
@@ -463,16 +464,27 @@ theorem signin.check_add_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (x
     · split
       · step as ⟨ b2, hb2 ⟩
         split
-        · simp only [alloc.vec.Vec.len, signin.MAX_WAYS, signin.MAX_KEYS]
+        · simp only [alloc.vec.Vec.len, signin.MAX_WAYS, signin.MAX_ADDS]
           split
           · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
             intro _ _ _ _ h; scalar_tac
-          · step as ⟨ i3, hi3 ⟩
-            split
-            · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-              intro _ _ _ _ _ h; scalar_tac
-            · rw [WP.spec_ok]; simp only [true_iff]
-              exact ⟨hb.1 ‹_›, by scalar_tac, by assumption, hb2.1 ‹_›, by scalar_tac, by scalar_tac⟩
+          · step as ⟨ b3, hb3 ⟩
+            simp only [Vec.deref_val] at hb3
+            have hadds : (if b3 = true then ok w.vouched_adds else ok w.other_adds) =
+                ok (if k ∈ w.vouched.val then w.vouched_adds else w.other_adds) := by
+              by_cases h : b3 = true
+              · simp [h, hb3.mp h]
+              · have : k ∉ w.vouched.val := fun e => h (hb3.mpr e)
+                simp [h, this]
+            rw [hadds]; simp only [bind_ok]
+            by_cases hk : k ∈ w.vouched.val
+            all_goals simp only [hk, ↓reduceIte]
+            all_goals split
+            all_goals first
+              | (rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+                 intro _ _ _ _ _ h; scalar_tac)
+              | (rw [WP.spec_ok]; simp only [true_iff]
+                 exact ⟨hb.1 ‹_›, by scalar_tac, by assumption, hb2.1 ‹_›, by scalar_tac, by scalar_tac⟩)
         · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
           exact fun _ _ _ h => absurd (hb2.2 h) ‹_›
       · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
@@ -603,8 +615,7 @@ is), to a key nobody uses or waits for, with room for the old root among the rem
 def RootRules (s : signin.SignIn) (n : log.Names) (w : signin.Ways) (k wit by_ : Key)
     (proven : Bool) : Prop :=
   w.root = by_ ∧ proven = true ∧ (∃ x ∈ w.ways.val, x.key = wit) ∧
-    (w.vouched.val ≠ [] → wit ∈ w.vouched.val) ∧ FreeWay s n k ∧ w.ways.val.length ≤ 32 ∧
-    w.ways.val.length + w.removed.val.length < 256
+    (w.vouched.val ≠ [] → wit ∈ w.vouched.val) ∧ FreeWay s n k
 
 @[step]
 theorem signin.check_root_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (k wit by_ : Key)
@@ -629,17 +640,8 @@ theorem signin.check_root_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (
           have hv0 : w.vouched.val = [] := by simpa using he.mp het
           step as ⟨ b1, hb1 ⟩
           split
-          · simp only [alloc.vec.Vec.len, signin.MAX_WAYS, signin.MAX_KEYS]
-            split
-            · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-              intro _ _ _ _ _ h; scalar_tac
-            · step as ⟨ i2, hi2 ⟩
-              split
-              · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                intro _ _ _ _ _ _ h; scalar_tac
-              · rw [WP.spec_ok]; simp only [true_iff]
-                exact ⟨hb.1 ‹_›, by assumption, hl.1 hlt, fun h => absurd hv0 h, hb1.1 ‹_›,
-                  by scalar_tac, by scalar_tac⟩
+          · rw [WP.spec_ok]; simp only [true_iff]
+            exact ⟨hb.1 ‹_›, by assumption, hl.1 hlt, fun h => absurd hv0 h, hb1.1 ‹_›⟩
           · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
             exact fun _ _ _ _ h => absurd (hb1.2 h) ‹_›
         · rename_i het
@@ -650,17 +652,8 @@ theorem signin.check_root_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (
             have hwv : wit ∈ w.vouched.val := by simpa [Vec.deref_val] using hcw.mp hct
             step as ⟨ b1, hb1 ⟩
             split
-            · simp only [alloc.vec.Vec.len, signin.MAX_WAYS, signin.MAX_KEYS]
-              split
-              · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                intro _ _ _ _ _ h; scalar_tac
-              · step as ⟨ i2, hi2 ⟩
-                split
-                · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                  intro _ _ _ _ _ _ h; scalar_tac
-                · rw [WP.spec_ok]; simp only [true_iff]
-                  exact ⟨hb.1 ‹_›, by assumption, hl.1 hlt, fun _ => hwv, hb1.1 ‹_›,
-                    by scalar_tac, by scalar_tac⟩
+            · rw [WP.spec_ok]; simp only [true_iff]
+              exact ⟨hb.1 ‹_›, by assumption, hl.1 hlt, fun _ => hwv, hb1.1 ‹_›⟩
             · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
               exact fun _ _ _ _ h => absurd (hb1.2 h) ‹_›
           · rename_i hct
@@ -710,6 +703,13 @@ theorem signin.next_seq_spec (last seq : U64) :
     · intro e; subst e; scalar_tac
     · intro e; apply UScalar.eq_of_val_eq; scalar_tac
 
+@[step]
+theorem signin.seq_ok_today_spec (last seq : U64) :
+    signin.seq_ok last seq false ⦃ b => b = true ↔ NextSeq last seq ⦄ := by
+  unfold signin.seq_ok
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact signin.next_seq_spec last seq
+
 /-- `check`: per change, exactly the model's rules. -/
 def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
   st.account ∉ n.removed.val ∧
@@ -730,7 +730,7 @@ def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
 @[step]
 theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s) :
     signin.check s n st ⦃ r => r = .Ok () ↔ StepOK s n st ⦄ := by
-  unfold signin.check StepOK
+  unfold signin.check signin.check_rules StepOK
   step as ⟨ b, hb ⟩
   split
   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
@@ -772,6 +772,7 @@ theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step)
       step as ⟨ nb, hnb ⟩
       split
       · rename_i hnbt
+        simp only [Bool.false_eq_true, ↓reduceIte]
         step with signin.check_remove_spec s i k st.«by» st.«at» ho.1 as ⟨ r, hr ⟩
         rw [hr]
         constructor
@@ -888,7 +889,7 @@ theorem signin.check_speaker (s : signin.SignIn) (n : log.Names) (st : signin.St
 theorem signin.check_removed (s : signin.SignIn) (n : log.Names) (st : signin.Step)
     (h : st.account ∈ n.removed.val) :
     signin.check s n st ⦃ r => r = .Err .Removed ⦄ := by
-  unfold signin.check
+  unfold signin.check signin.check_rules
   step as ⟨ b, hb ⟩
   rw [if_pos (hb.2 h), WP.spec_ok]
 
@@ -1094,7 +1095,7 @@ old root's, an unvouched way's) are dropped and kept as removed. -/
 def RootMovedAt (l l' : List signin.Ways) (a : ℕ) (k wit : Key) : Prop :=
   ∃ h : a < l.length, ∃ w' : signin.Ways, l' = l.set a w' ∧
     w'.account = l[a].account ∧ w'.root = k ∧ w'.storage = l[a].storage ∧ w'.last = l[a].last ∧
-    w'.pending.val = [] ∧ w'.vouched.val = VouchedAfter l[a] wit ∧
+    w'.pending.val = [] ∧ w'.other_adds = 0#u64 ∧ w'.vouched_adds = l[a].vouched_adds ∧ w'.vouched.val = VouchedAfter l[a] wit ∧
     w'.ways.val = l[a].ways.val.filter (fun x => decide (x.key ∈ VouchedAfter l[a] wit)) ∧
     w'.removed.val = l[a].removed.val ++ [l[a].root] ++
       (l[a].ways.val.filter (fun x => !decide (x.key ∈ VouchedAfter l[a] wit))).map (·.key)
@@ -1117,13 +1118,15 @@ theorem signin.move_root_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (k wit
     subst hback1
     step as ⟨ w3, back2, hw3, hback2 ⟩
     subst hback2
+    step as ⟨ w3b, back2b, hw3b, hback2b ⟩
+    subst hback2b
     step as ⟨ w4, hw4 ⟩
     step as ⟨ b, hb ⟩
     have hal : a.val < l.val.length := by scalar_tac
-    simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self] at hw2 hw3 hw4
-    subst hw4 hw3 hw2 hw1 hw
-    split
-    · rename_i hbt
+    simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self] at hw2 hw3 hw3b hw4
+    subst hw4 hw3b hw3 hw2 hw1 hw
+    by_cases hbt : b = true
+    · simp only [hbt, ↓reduceIte]
       have hv0 : (l.val[a.val]'hal).vouched.val = [] := by simpa using hb.mp hbt
       step as ⟨ v1, hv1 ⟩
       all_goals try (simp; done)
@@ -1137,7 +1140,7 @@ theorem signin.move_root_spec (l : alloc.vec.Vec signin.Ways) (a : Usize) (k wit
       simp only [alloc.vec.Vec.set_val_eq, List.getElem_set_self, List.set_set] at hr hws hrem
       refine ⟨hal, _, hr, ?_⟩
       simp_all [KeptWays, GoneKeys, VouchedAfter]
-    · rename_i hbt
+    · simp only [hbt, Bool.false_eq_true, ↓reduceIte]
       have hv0 : (l.val[a.val]'hal).vouched.val ≠ [] := fun h => hbt (hb.mpr (by simp [h]))
       step as ⟨ r, ws, rem, hr, hws, hrem ⟩
       all_goals try (simp_all [alloc.vec.Vec.set_val_eq, alloc.vec.Vec.length]; scalar_tac)
@@ -1164,9 +1167,9 @@ theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.S
         (l'[i]).pending.val = [] ∧ ∀ x ∈ (l'[i]).ways.val, x.key ∈ (l'[i]).vouched.val := by
   unfold StepOK at hok
   rw [hc] at hok
-  obtain ⟨_, j, hj, hby, _, hwit, hvw, hfree, _⟩ := hok
+  obtain ⟨_, j, hj, hby, _, hwit, hvw, hfree⟩ := hok
   have := firstReg_unique hj hi; subst this
-  obtain ⟨hal, w', hl', _, hroot, _, _, hpend, hvou, hways, hrem⟩ := hm
+  obtain ⟨hal, w', hl', _, hroot, _, _, hpend, _, _, hvou, hways, hrem⟩ := hm
   refine ⟨hby, ?_, hwit, hvw, fun h => ?_⟩
   · intro he
     apply hfree.1
@@ -1181,10 +1184,12 @@ theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.S
 
 /-- `apply`: `Ok` exactly when `check` allows; a refused step changes nothing. -/
 theorem signin.apply_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s)
-    (he : ∃ s', signin.effect s st = ok s') :
+    (he : ∃ s', signin.effect s st false = ok s') :
     signin.apply s n st ⦃ p => (p.1 = .Ok () ↔ StepOK s n st) ∧ (p.1 ≠ .Ok () → p.2 = s) ⦄ := by
-  unfold signin.apply
-  step with signin.check_spec s n st hcap as ⟨ r, hr ⟩
+  unfold signin.apply signin.apply_rules
+  have hc := signin.check_spec s n st hcap
+  unfold signin.check at hc
+  step with hc as ⟨ r, hr ⟩
   rcases r with ⟨⟩ | e
   · step as ⟨ cf, hcf ⟩
     rw [hcf]; dsimp only
