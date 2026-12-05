@@ -178,7 +178,9 @@ impl Repo {
         let size = entry["size"].as_u64().unwrap_or(0);
         let mut child = self.cmd().args(["cat-file", "blob", &id]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(not_installed)?;
         let mut bytes = Vec::new();
-        child.stdout.take().map(|o| o.take(MOST_TEXT).read_to_end(&mut bytes));
+        if let Some(o) = child.stdout.take() {
+            let _ = o.take(MOST_TEXT).read_to_end(&mut bytes);
+        }
         let _ = child.kill();
         let _ = child.wait();
         let truncated = size > MOST_TEXT;

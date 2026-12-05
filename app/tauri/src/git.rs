@@ -208,8 +208,10 @@ impl Repos {
             Git::Tags { repo } => json!(self.open(repo)?.refs("refs/tags/")?),
             Git::Tree { repo, at, path } => self.open(repo)?.tree(ref_or_id(at)?, path_of(path)?)?,
             Git::Blob { repo, at, path } => {
-                let p = path_of(&Some(path.clone()))?.ok_or("which file?")?;
-                self.open(repo)?.blob(ref_or_id(at)?, p)?
+                if !rules::path_ok(path) {
+                    return Err(format!("{path} is not a path in a repository"));
+                }
+                self.open(repo)?.blob(ref_or_id(at)?, path)?
             }
             Git::Readme { repo, at } => self.open(repo)?.readme(ref_or_id(at)?)?,
             Git::Commits { repo, at, path, limit, after } => {
@@ -280,8 +282,10 @@ impl Repos {
                 if !ok {
                     return Err(format!("{name} is not a branch name"));
                 }
-                let base = ref_or_id(&Some(from.clone()))?;
-                let commit = r.resolve(base)?;
+                if !rules::ref_ok(from) {
+                    return Err(format!("{from} is not a branch, tag or commit"));
+                }
+                let commit = r.resolve(Some(from))?;
                 let none = "0".repeat(commit.len());
                 r.out(&["update-ref", &format!("refs/heads/{name}"), &commit, &none]).map_err(|_| format!("there is a branch {name} already"))?;
                 r.refs(&format!("refs/heads/{name}"))?.into_iter().find(|b| b["name"] == name.as_str()).ok_or("the branch was not made")?
