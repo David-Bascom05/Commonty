@@ -405,9 +405,13 @@ fn git_lfs_end_to_end() {
     Scanner::new(&w.p("box1"), two.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
     assert!(two.entry("ann", "aaa").unwrap().lfs.is_empty());
     assert!(two.entry("ann", "big").unwrap().lfs.contains_key(&small_oid));
-    // going private never waits on the boxes: an object none gives back
-    // whole is passed over, and the repository goes private all the same
-    w.ok("desktop", w.tmp.path(), &["commonty-git", "private", "aaa"]);
+    // going private with an object no box gives back whole: refused, naming
+    // it, the repository still public; with --lose-missing it goes private
+    // without it, nothing left in the clear
+    let lost = w.fails("desktop", w.tmp.path(), &["commonty-git", "private", "aaa"]);
+    assert!(lost.contains(&small_oid[..12]) && lost.contains("--lose-missing"), "{lost}");
+    w.ok("desktop", w.tmp.path(), &["commonty-git", "private", "aaa", "--lose-missing"]);
+    assert!(!w.p("box1/git/pub/aaa/lfs").exists() || std::fs::read_dir(w.p("box1/git/pub/aaa/lfs")).unwrap().next().is_none());
     Scanner::new(&w.p("box1"), two.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
     assert!(two.entry("ann", "aaa").is_none());
 
@@ -432,14 +436,14 @@ fn git_lfs_end_to_end() {
     std::mem::forget(held);
     // too slow a reader is let go: after a minute, 256 KB/s all along
     use commonty_git_box::http::{client_key, keeps_up};
-    assert!(keeps_up(60, 0) && keeps_up(70, 10 * (256 << 10)));
-    assert!(!keeps_up(70, 10 * (256 << 10) - 1) && !keeps_up(3600, 1 << 20));
-    // one IPv6 /64 is one client
-    assert_eq!(client_key("2001:db8:1:2:aaaa::1"), client_key("2001:db8:1:2:bbbb::9"));
-    assert_ne!(client_key("2001:db8:1:2::1"), client_key("2001:db8:1:3::1"));
+    assert!(keeps_up(60, 0) && keeps_up(70, 10 << 20));
+    assert!(!keeps_up(70, (10 << 20) - 1) && !keeps_up(3600, 1 << 20));
+    // one IPv6 /48 is one client
+    assert_eq!(client_key("2001:db8:1:2:aaaa::1"), client_key("2001:db8:1:7:bbbb::9"));
+    assert_ne!(client_key("2001:db8:1::1"), client_key("2001:db8:2::1"));
     assert_eq!(client_key("192.0.2.1"), "192.0.2.1");
     assert_eq!(commonty_git_box::http::send_deadline(0).as_secs(), 60);
-    assert_eq!(commonty_git_box::http::send_deadline(5_000_000_000).as_secs(), 60 + 5_000_000_000 / (256 << 10));
+    assert_eq!(commonty_git_box::http::send_deadline(5_000_000_000).as_secs(), 60 + 5_000_000_000 / (1 << 20));
 
     // private again: no box holds it in the clear, HTTP serves nothing of
     // it, and the devices still have it from storage

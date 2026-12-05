@@ -563,7 +563,22 @@ fn record(
 // a newer repository record there saying which it is (going public, going
 // private). The old place is emptied after; a public copy left on a box
 // that was away is cleaned on a later run.
+//
+// Going private, a Git LFS object no box gives back whole (nor this
+// repository's own .git/lfs, when run in one) stops it, naming the objects,
+// unless `lose_missing`: then it goes private without them, and they are
+// gone. A copy left in the clear is never the way out.
 pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String> {
+    move_to_with(c, repo, public, fresh, false)
+}
+
+pub fn move_to_with(
+    c: &mut Client,
+    repo: &str,
+    public: bool,
+    fresh: &Fresh,
+    lose_missing: bool,
+) -> Result<Meta, String> {
     let owner = c.owner();
     let signers = c.signers();
     let (meta, was_public) = locate(c, repo);
@@ -605,7 +620,7 @@ pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Resul
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
     let named = named_lfs(c, &packs, &targets(&l))?;
-    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, m);
+    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, m, lose_missing);
     // going public failed part way: nothing of it stays in the clear
     if r.is_err() && public && !was_public {
         let mut p = Public::of(c, repo);
@@ -626,9 +641,10 @@ fn finish_move(
     packs: &[(String, Vec<u8>)],
     tips: &[(String, Vec<u8>)],
     mut m: Meta,
+    lose_missing: bool,
 ) -> Result<Meta, String> {
     let signer = c.device_key();
-    transfer_lfs(c, named, (repo, was_public), (repo, public))?;
+    transfer_lfs(c, named, (repo, was_public), (repo, public), lose_missing)?;
     m.public = public;
     m.seq += 1;
     m.time = now();
@@ -721,6 +737,7 @@ fn transfer_lfs(
     named: &BTreeMap<String, u64>,
     from: (&str, bool),
     to: (&str, bool),
+    lose_missing: bool,
 ) -> Result<(), String> {
     if named.is_empty() || from == to {
         return Ok(());
@@ -738,6 +755,7 @@ fn transfer_lfs(
     } else {
         area(c, to.0, false).lfs_objects().into_iter().collect()
     };
+    let mut missing = Vec::new();
     for (oid, size) in named {
         if there.contains(oid) {
             continue;
@@ -747,13 +765,21 @@ fn transfer_lfs(
             continue;
         }
         let file = tmp.join(format!("{oid}-{}", std::process::id()));
-        let got = area(c, from.0, from.1).lfs_get(oid, *size, &file);
-        // going private never waits on a box: an object no box gives back
-        // whole is passed over, and the public copy goes all the same
+        let mut got = area(c, from.0, from.1).lfs_get(oid, *size, &file);
+        // from the boxes, this repository's own copy when they fail
+        if got.is_err() && from.1 {
+            if let Some(local) = local_object(oid) {
+                got = std::fs::copy(&local, &file).map_err(|e| e.to_string()).map(|_| *size);
+            }
+        }
         if let Err(e) = &got {
             if from.1 && !to.1 {
-                eprintln!("commonty: Git LFS object {} could not be read back ({e}); passed over", &oid[..12]);
                 let _ = std::fs::remove_file(&file);
+                if lose_missing {
+                    eprintln!("commonty: Git LFS object {} lost: no box gave it back ({e})", &oid[..12]);
+                    continue;
+                }
+                missing.push(format!("{} ({e})", &oid[..12]));
                 continue;
             }
         }
@@ -761,7 +787,25 @@ fn transfer_lfs(
         let _ = std::fs::remove_file(&file);
         r?;
     }
+    if !missing.is_empty() {
+        return Err(format!(
+            "no box gives back {} Git LFS object(s): {}. The repository stays public; run it in a clone that has them (git lfs fetch --all), or with --lose-missing to go private without them",
+            missing.len(),
+            missing.join(", ")
+        ));
+    }
     Ok(())
+}
+
+// this repository's own copy of an object, when run in one, checked
+fn local_object(oid: &str) -> Option<std::path::PathBuf> {
+    let o = Git::default().cmd().args(["rev-parse", "--git-common-dir"]).output().ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    let dir = std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    let p = dir.join("lfs").join("objects").join(&oid[..2]).join(&oid[2..4]).join(oid);
+    crate::area::check_object(oid, &p).ok().map(|_| p)
 }
 
 // a newer repository record with what changed
@@ -924,7 +968,7 @@ pub fn rename(c: &mut Client, repo: &str, to: &str, fresh: &Fresh) -> Result<Met
     let mb = m.clone().sign(signer.as_ref()).encode();
     out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
     let named = named_lfs(c, &packs, &targets(&l))?;
-    transfer_lfs(c, &named, (repo, public), (to, public))?;
+    transfer_lfs(c, &named, (repo, public), (to, public), false)?;
     {
         let mut a = area(c, to, public);
         for (id, bytes) in &packs {

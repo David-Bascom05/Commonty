@@ -4,7 +4,8 @@
 //   commonty-git owner                  the owner's key, as boxes know it
 //   commonty-git list                   the owner's repositories
 //   commonty-git public <repo>          publish it, unencrypted, on the boxes
-//   commonty-git private <repo>         back into storage, encrypted
+//   commonty-git private <repo> [--lose-missing]   back into storage, encrypted
+//                                       (--lose-missing: without large files no box gives back)
 //   commonty-git describe <repo> [--description <text>] [--topics a,b] [--default-branch <b>]
 use commonty_git::device::{self, Settings};
 use commonty_git::record::{username_shape, Meta};
@@ -62,7 +63,8 @@ fn run(args: &[String]) -> Result<(), String> {
             let r = repo_arg(1)?;
             let mut c = device::open(&dir)?;
             let fresh = repo::Fresh::sync(&mut c, Settings::seen(&dir, &r));
-            let m = repo::move_to(&mut c, &r, v == "public", &fresh)?;
+            let lose = args.iter().skip(2).any(|a| a == "--lose-missing");
+            let m = repo::move_to_with(&mut c, &r, v == "public", &fresh, lose)?;
             Settings::remember(&dir, &r, m.seq)?;
             println!("{}", show(&m));
             Ok(())
@@ -89,7 +91,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", show(&m));
             Ok(())
         }
-        _ => Err("commonty-git name <username> | owner | list | public <repo> | private <repo> | describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]".into()),
+        _ => Err("commonty-git name <username> | owner | list | public <repo> | private <repo> [--lose-missing] | describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]".into()),
     }
 }
 

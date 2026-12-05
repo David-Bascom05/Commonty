@@ -388,7 +388,7 @@ pub const MOST_SENDING: usize = 32;
 pub const MOST_SENDING_REPO: usize = 16;
 pub const MOST_SENDING_CLIENT: usize = 4;
 const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
-const SEND_RATE: u64 = 256 << 10;
+const SEND_RATE: u64 = 1 << 20;
 
 // how long sending `size` bytes may take
 pub fn send_deadline(size: u64) -> std::time::Duration {
@@ -401,12 +401,13 @@ pub fn keeps_up(secs: u64, sent: u64) -> bool {
     secs <= 60 || sent >= (secs - 60).saturating_mul(SEND_RATE)
 }
 
-// a client as limits count it: an IPv4 address, or an IPv6 /64
+// a client as limits count it: an IPv4 address, or an IPv6 /48 (what one
+// site is given)
 pub fn client_key(ip: &str) -> String {
     match ip.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V6(a)) => {
             let s = a.segments();
-            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            format!("{:x}:{:x}:{:x}::/48", s[0], s[1], s[2])
         }
         Ok(a) => a.to_string(),
         Err(_) => String::new(),

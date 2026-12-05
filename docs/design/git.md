@@ -85,8 +85,8 @@ Decided 2026-12-05 (David approved the direction).
   against its BLAKE3 as it is sent, read 256 KB at a time; a part changed
   since cuts the answer short. At most 32 objects are sent at once, 16 for
   one repository and 4 for one client (Cloudflare's CF-Connecting-IP, an
-  IPv6 /64 counting as one), 503 past that; a client that reads nothing for
-  60 seconds, or falls behind 256 KB/s after its first minute, is let go. A batch is
+  IPv6 /48 counting as one), 503 past that; a client that reads nothing for
+  60 seconds, or falls behind 1 MB/s after its first minute, is let go. A batch is
   at most 256 KB and 1,000 objects. A box reads at most 16 GB of parts per
   owner per pass to check them, and 32 GB in all, owners taken in turn from
   a different one each pass, so no owner holds up another's; a check that runs out is
@@ -116,9 +116,13 @@ Decided 2026-12-05 (David approved the direction).
   objects pointers in the repository's own signed commits name (its packs
   are read for them on the device), never what a box lists, each through a
   file in the device's folder, checked against its oid and size before it
-  is written anywhere. Going private never waits on a box: an object no box
-  gives back whole is passed over (said so), and the public parts are
-  deleted from every box reached all the same. Going public that fails part
+  is written anywhere. Going private, an object no box gives back whole is
+  taken from the repository's own `.git/lfs` when the command runs in a
+  clone; failing that, going private stops, naming the objects, and the
+  repository stays public. `commonty-git private <repo> --lose-missing`
+  goes private without them (they are gone): a box can then hold
+  going private up only until the owner says so, and nothing is ever left
+  in the clear to get there. Going public that fails part
   way takes back the parts it wrote. Going public deletes from storage
   only the objects it moved, so an upload whose push has not come yet is
   kept. Renaming copies them the same way; deleting a repository
