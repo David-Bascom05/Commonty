@@ -98,8 +98,8 @@ impl Helper {
             }
         }
         let l = Loaded::load(repo::area(&mut self.c, &self.repo, public).as_mut(), &owner, &self.repo, &signers);
-        if l.refused > 0 {
-            eprintln!("commonty: {} record(s) did not check out and were left out", l.refused);
+        for r in &l.refused {
+            eprintln!("commonty: left out, did not check out: {r}");
         }
         l
     }

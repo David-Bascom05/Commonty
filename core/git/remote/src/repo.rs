@@ -45,7 +45,7 @@ pub struct Loaded {
     pub meta: Option<(Id, Meta)>,
     pub refs: BTreeMap<String, Vec<(Id, TipRecord)>>,
     // records that did not check out (another owner's, unsigned, revoked)
-    pub refused: usize,
+    pub refused: Vec<String>,
 }
 
 impl Loaded {
@@ -57,9 +57,11 @@ impl Loaded {
             match area.get(&format!("meta/{n}")) {
                 Ok(b) if id_of(&b) == id => match Meta::decode(&b) {
                     Some(m) if m.valid(owner, repo, signers) => metas.push((id, m)),
-                    _ => l.refused += 1,
+                    Some(m) => l.refused.push(format!("meta/{n}: not valid here (signer {})", &hex(&m.signer)[..8])),
+                    None => l.refused.push(format!("meta/{n}: not a repository record")),
                 },
-                _ => l.refused += 1,
+                Ok(_) => l.refused.push(format!("meta/{n}: bytes that are not its name")),
+                Err(e) => l.refused.push(format!("meta/{n}: {e}")),
             }
         }
         l.meta = newest_meta(metas);
@@ -70,9 +72,11 @@ impl Loaded {
                     Some(r) if r.valid(owner, repo, signers) => {
                         l.refs.entry(r.refname.clone()).or_default().push((id, r))
                     }
-                    _ => l.refused += 1,
+                    Some(r) => l.refused.push(format!("tips/{n}: not valid here (signer {})", &hex(&r.signer)[..8])),
+                    None => l.refused.push(format!("tips/{n}: not a tip record")),
                 },
-                _ => l.refused += 1,
+                Ok(_) => l.refused.push(format!("tips/{n}: bytes that are not its name")),
+                Err(e) => l.refused.push(format!("tips/{n}: {e}")),
             }
         }
         l

@@ -33,6 +33,7 @@ impl World {
         self.tmp.path().join(s)
     }
     fn run(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> Output {
+        println!("{device}: {prog} {args:?}");
         Command::new(prog)
             .args(args)
             .current_dir(cwd)
