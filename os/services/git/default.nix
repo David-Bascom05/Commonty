@@ -25,6 +25,7 @@ let
     users_owner = fleet.usersOwner or null;
     admin_keys = fleet.adminKeys or [ ];
     names_file = cfg.namesFile;
+    site = cfg.site;
   };
   file = pkgs.writeText "commonty-git-box.json" (builtins.toJSON settings);
 in
@@ -49,6 +50,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "Tests only: \"username owner-key\" lines instead of the names log.";
+    };
+    site = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "The site's page and files (packages.git-site): site/git.html answers every page address, the rest is served under /_/. null: the API and cloning only.";
     };
     address = lib.mkOption {
       type = lib.types.str;

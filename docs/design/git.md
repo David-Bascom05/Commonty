@@ -287,7 +287,8 @@ Built (`core/git/`):
 - `commonty-git-box` (`os/services/git`): the box's service, on 127.0.0.1:
   every record checked against the owner's account and kept, the refs set to
   the signed tips, packs taken in by git, git http-backend for cloning,
-  the API and search. A username is served only for the owner the names log
+  the API and search, `last` and `paths`, and the site's page and files when
+  `commonty.git.site` names them. A username is served only for the owner the names log
   gives it; a record naming someone else's username takes nothing of theirs
   down. What no served tip reaches is pruned. On when fleet.json has
   `gitUrl` and `usersUrl` (neither is set yet).
@@ -303,8 +304,13 @@ Built (`core/git/`):
 Not yet:
 
 - The tunnel and DNS for git.commonty.org (proposed below, not made).
-- The app's `git` command and pages: the API is settled above; the pages are
-  being built.
+- The app's side is a library, `commonty_git::app` (`Local::run` takes the
+  `{ do: ... }` actions above and answers their shapes, every one including
+  `last`, `paths`, `create`, `rename`, `delete`, `newBranch`, `deleteBranch`
+  and `public`); the window's `git` command that calls it, and the pages,
+  come with the pages. It mirrors with the git command, so Windows and
+  Android need git beside the app for now.
+- `packages.git-site` set as the box's `commonty.git.site`: with the pages.
 - Boxes telling each other of a push: a box that missed one serves the older
   tip until the owner's device reaches it.
 - A packed history in a public repository's old packs stays on the boxes'
