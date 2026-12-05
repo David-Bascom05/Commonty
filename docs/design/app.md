@@ -55,6 +55,8 @@ Decided 2026-12-05 (David).
 - Search looks in every space by default; each result says which space it
   is from, and a filter narrows to one.
 - The last space is remembered per device.
+- Settings is the person's own, outside spaces: organisations are managed
+  from its Organisations tab (accounts.md, Organisations).
 - Later: a view across spaces (notifications, recent activity), from the
   same menu.
 

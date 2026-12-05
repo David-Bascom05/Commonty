@@ -270,10 +270,11 @@ once; each service says what its rungs mean and checks them at its edge.
   to, and the whole app shows that space's things and the services they
   have there. Someone with grants only sees what they were granted, and only
   those services: a contractor with Git sees Acme as Git alone.
-- Settings gains an Organisation section, titled Family for a family, for
-  each organisation the person belongs to or created: People (add a person,
-  choosing what and how much), Teams, each person's grants and role, storage
-  (the owner's or shared), and what happens to a leaver's things.
+- Settings has one Organisations tab: every organisation the person
+  belongs to (its name, its icon, their role, Family or Work), and making a
+  new one. Opening one shows its settings: People (add a person, choosing
+  what and how much), Teams, each person's grants and role, storage (the
+  owner's or shared), and what happens to a leaver's things.
 
 ## Closing an account
 
