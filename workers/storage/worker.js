@@ -400,9 +400,12 @@ export async function keepValid(kp, signers) {
 
 // The owner's account (storage/store/src/account.rs): a chain of links, each
 // naming the devices after it and their key generation. The first is signed
-// by the owner's root key, each later one by the root or a device of the link
-// before (storage/core/src/account.rs, chain_ok); a device leaving moves the
-// generation on. Its devices sign the owner's records and requests.
+// by the owner's first root key, which names the account; each later one by
+// the root in force or a device of the link before (storage/core/src/
+// account.rs, chain_ok); a device leaving moves the generation on, and a
+// hand-over moves the root to a new key (docs/design/storage.md, Replacing
+// the recovery key). Its devices and the root in force sign the owner's
+// records and requests.
 export function decodeAccount(bytes) {
   const r = new Reader(bytes);
   if (decoder.decode(r.raw(8)) !== 'CTYACCT1') throw new Error('not an account');
@@ -418,67 +421,113 @@ export function decodeAccount(bytes) {
     const nd = l.u64();
     if (nd * 80 > raw.length) throw new Error('count beyond the data');
     const devices = [];
+    const deviceSeals = [];
     for (let j = 0; j < nd; j += 1) {
       l.big();
       l.bytes();
       devices.push(hex(l.raw(32)));
-      l.raw(32);
+      deviceSeals.push(hex(l.raw(32)));
     }
     const ns = l.u64();
     if (ns * 40 > raw.length) throw new Error('count beyond the data');
+    const sealedTo = [];
     for (let j = 0; j < ns; j += 1) {
-      l.raw(32);
+      sealedTo.push(hex(l.raw(32)));
       l.bytes();
     }
     const prev = l.bytes();
     const signer = l.raw(32);
+    // after the signer: the signature alone, or a hand-over's new root, its
+    // proof and the signature
+    let newRoot = null;
+    let proof = null;
+    const left = raw.length - l.at;
+    if (left === 160) newRoot = hex(l.raw(32));
+    else if (left !== 64) throw new Error('account link');
     const body = raw.subarray(0, l.at);
+    if (newRoot !== null) proof = l.raw(64);
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, signer, signature, sealsPrev: prev.length > 0 });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, proof, sealsPrev: prev.length > 0 });
   }
   if (r.at !== bytes.length) throw new Error('account');
   return { owner, links };
 }
 
-// the devices after the last link, if every link is signed as the rules say
-export async function accountDevices(acc, owner) {
+// the root in force for link `upto`: the last one handed over to before it
+export function rootAt(acc, upto) {
+  let root = hex(acc.owner);
+  for (let i = 0; i < upto && i < acc.links.length; i += 1) if (acc.links[i].newRoot !== null) root = acc.links[i].newRoot;
+  return root;
+}
+
+// links up to and including the last hand-over: a branch off before it is never taken
+export function pinnedOf(acc) {
+  let n = 0;
+  acc.links.forEach((l, i) => { if (l.newRoot !== null) n = i + 1; });
+  return n;
+}
+
+// The devices after the last link and the root in force, if every link is
+// signed as the rules say (storage/core/src/account.rs, chain_ok): who signs,
+// generations, recovery halves, seals only to a link's recovery half and
+// devices, hand-overs signed by both roots and never back to a root, no root
+// ever a device.
+export async function accountCheck(acc, owner) {
   if (hex(acc.owner) !== owner || !acc.links.length) return null;
   let prev = null;
+  let root = owner;
+  const roots = new Set([owner]);
   for (let i = 0; i < acc.links.length; i += 1) {
     const l = acc.links[i];
     const signer = hex(l.signer);
-    if (l.recovery !== acc.links[0].recovery) return null;
+    if (!l.sealedTo.every((t) => t === l.recovery || l.deviceSeals.includes(t))) return null;
     if (prev === null) {
-      if (signer !== owner) return null;
+      if (signer !== owner || l.newRoot !== null) return null;
     } else {
-      if (signer !== owner && !prev.devices.includes(signer)) return null;
+      const byRoot = signer === root;
+      if (!byRoot && !prev.devices.includes(signer)) return null;
       const removed = prev.devices.some((d) => !l.devices.includes(d));
       // a device moves the generation to the next; the root past any
-      const up = signer === owner ? l.gen > prev.gen : l.gen === prev.gen + 1n;
+      const up = byRoot ? l.gen > prev.gen : l.gen === prev.gen + 1n;
       // only a link that moves the generation seals the one before
       if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
+      if (l.newRoot !== null) {
+        // by the root in force, a new generation sealing the one before, to
+        // a key never a root nor a device of the link before
+        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || roots.has(l.newRoot) || prev.devices.includes(l.newRoot)) return null;
+      } else if (l.recovery !== prev.recovery) return null;
     }
+    if (l.newRoot !== null) roots.add(l.newRoot);
+    if (l.devices.some((d) => roots.has(d))) return null;
     const before = prev ? blake3(prev.raw) : new Uint8Array(32);
     const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(i)
       .raw(before).raw(l.body).done();
     if (!(await verify(l.signer, message, l.signature))) return null;
+    if (l.newRoot !== null && !(await verify(unhex(l.newRoot), message, l.proof))) return null;
+    if (l.newRoot !== null) root = l.newRoot;
     prev = l;
   }
-  return prev.devices;
+  return { devices: prev.devices, root };
+}
+
+export async function accountDevices(acc, owner) {
+  return (await accountCheck(acc, owner))?.devices ?? null;
 }
 
 // whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
-// an extension always; another branch only when longer and its first link
-// off `old` is the root's, the owner taking its account back
+// an extension always; another branch only when longer, its first link off
+// `old` is the root's in force there (the owner taking its account back), and
+// it leaves `old` after the last hand-over `old` holds
 export function replacesAccount(next, old) {
   if (hex(next.owner) !== hex(old.owner)) return false;
   let common = 0;
   while (common < old.links.length && common < next.links.length
     && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
   if (common >= old.links.length) return next.links.length >= old.links.length;
-  const byRoot = hex(next.links[common]?.signer ?? new Uint8Array(0)) === hex(next.owner);
-  return byRoot && common < next.links.length && next.links.length > old.links.length;
+  const at = next.links[common];
+  const byRoot = at !== undefined && hex(at.signer) === rootAt(next, common);
+  return byRoot && common >= pinnedOf(old) && common < next.links.length && next.links.length > old.links.length;
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
@@ -749,12 +798,12 @@ export class Storage {
     return [...new Set([this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].filter((o) => HEX64.test(o)))];
   }
 
-  // who signs for an owner (OWNER by default): its root, and the devices of
-  // the newest account taken for it; a revoked device is refused once the
-  // link is taken
+  // who signs for an owner (OWNER by default): its root in force, and the
+  // devices of the newest account taken for it; a revoked device, and a root
+  // handed over from, are refused once the link is taken
   async signers(owner = this.env.OWNER) {
-    const out = new Set([owner]);
     const stored = await this.storage.get(owner === this.env.OWNER ? 'account' : `account:${owner}`);
+    const out = new Set([stored?.root ?? owner]);
     if (stored) for (const d of stored.devices) out.add(d);
     return out;
   }
@@ -786,8 +835,8 @@ export class Storage {
     }
     const owner = hex(acc.owner);
     if (!this.owners().includes(owner)) return text(403, 'not an owner this service serves');
-    const devices = await accountDevices(acc, owner);
-    if (!devices) return text(403, 'not the owner\'s account');
+    const checked = await accountCheck(acc, owner);
+    if (!checked) return text(403, 'not the owner\'s account');
     const row = owner === this.env.OWNER ? 'account' : `account:${owner}`;
     const stored = await this.storage.get(row);
     if (stored) {
@@ -795,7 +844,7 @@ export class Storage {
       if (!replacesAccount(acc, old)) return text(409, 'not newer than the account here');
       if (acc.links.length === old.links.length) return json({ ok: true });
     }
-    await this.storage.put(row, { bytes: hex(unhex(String(h))), devices });
+    await this.storage.put(row, { bytes: hex(unhex(String(h))), devices: checked.devices, root: checked.root });
     return json({ ok: true });
   }
 

@@ -49,6 +49,10 @@ enum Command {
         name: String,
         #[arg(long)]
         recover: Option<String>,
+        /// the account's name (hex): needed with a recovery key that replaced
+        /// an earlier one, which no longer names the account
+        #[arg(long)]
+        account: Option<String>,
     },
     /// Save a local file (or stdin with "-") under a path
     Put {
@@ -163,6 +167,16 @@ enum DeviceCommand {
         /// do it: without this, only show which devices would stay
         #[arg(long)]
         yes: bool,
+    },
+    /// Replace the recovery key: the current one (or "-" to read it from
+    /// stdin) signs a hand-over to a new one, printed once; from then on the
+    /// old one opens nothing new and signs nothing that counts
+    ReplaceRecovery {
+        #[arg(long)]
+        recovery: String,
+        /// leave re-sealing to the next sync
+        #[arg(long)]
+        later: bool,
     },
 }
 
@@ -319,10 +333,24 @@ pub fn run(
         w(&mut out, format!("Joined. Owner fingerprint {fingerprint}: it must match the one the approving device showed."))?;
         return Ok(());
     }
-    if let Command::Init { name, recover } = &cli.command {
+    if let Command::Init {
+        name,
+        recover,
+        account,
+    } = &cli.command
+    {
         match recover {
             Some(key) => {
-                Client::recover(&dir, name, key)?;
+                match account {
+                    Some(a) => {
+                        let owner = crate::stripe::unhex(a.trim())
+                            .ok_or(Error::Refused("--account takes 64 hex digits".into()))?;
+                        Client::recover_account(&dir, name, key, owner)?;
+                    }
+                    None => {
+                        Client::recover(&dir, name, key)?;
+                    }
+                }
                 w(
                     &mut out,
                     format!(
@@ -541,6 +569,45 @@ pub fn run(
                 }
                 if !t.pending.is_empty() {
                     w(&mut out, format!("warning: {} box(es) have not taken it yet; every sync tries again (see status)", t.pending.len()))?;
+                }
+            }
+            Some(DeviceCommand::ReplaceRecovery { recovery, later }) => {
+                let text = if recovery == "-" {
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line)?;
+                    line
+                } else {
+                    recovery
+                };
+                let old = Keys::from_recovery(&text)?;
+                let new = Keys::generate()?;
+                let r = c.hand_over(&old, &new, later)?;
+                w(
+                    &mut out,
+                    "New recovery key (keep it somewhere safe; the old one stops working now):"
+                        .into(),
+                )?;
+                w(&mut out, format!("  {}", new.recovery_key()))?;
+                w(
+                    &mut out,
+                    format!(
+                        "Account {} (give it with --account when setting up from this key).",
+                        crate::stripe::hex(&c.owner())
+                    ),
+                )?;
+                if r.later {
+                    w(
+                        &mut out,
+                        format!(
+                            "Key generation {}; re-sealing runs at the next sync.",
+                            r.gen
+                        ),
+                    )?;
+                } else {
+                    w(&mut out, format!("Key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.gen, r.resigned, r.rewritten))?;
+                }
+                if !r.pending.is_empty() {
+                    w(&mut out, format!("warning: {} box(es) have not taken the new key yet and still take the old one; every sync tries again (see status)", r.pending.len()))?;
                 }
             }
             Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}

@@ -1,0 +1,466 @@
+// Replacing the recovery key (docs/design/storage.md, Replacing the recovery
+// key): the hand-over, the old key refused, files open with the new key and
+// the devices, a box that missed it, races, and a crash at every write step.
+use commonty_storage::account::{Account, ACCOUNT};
+use commonty_storage::boxes::{DirStore, Faults, MemStore, PieceStore};
+use commonty_storage::catalog::{BoxRec, BundleState};
+use commonty_storage::client::{finish_join, request_join, Client};
+use commonty_storage::keys::{GenKeys, Keys};
+use std::path::Path;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+fn data(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn rec(i: usize) -> BoxRec {
+    BoxRec {
+        place: i as u64 + 1,
+        path: format!("mem:{}", i + 1),
+        region: format!("r{i}"),
+        home: format!("h{i}"),
+        name: format!("b{i}"),
+    }
+}
+
+fn attach<S: PieceStore + 'static>(c: &mut Client, bs: &[Arc<S>]) {
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        c.attach(r.place, &r.region, &r.home, &r.name, b.clone());
+    }
+}
+
+fn mem(n: usize) -> Vec<Arc<MemStore>> {
+    (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect()
+}
+
+fn held(b: &dyn PieceStore) -> Account {
+    Account::decode(&b.get(ACCOUNT).unwrap()).unwrap()
+}
+
+// The owner replaces the key: the old one opens and signs nothing new, the
+// new one and every device read everything, and nothing after the hand-over
+// is sealed to anything but the new recovery half and the devices.
+#[test]
+fn the_new_key_opens_everything_and_the_old_one_nothing_new() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, old_text) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach(&mut a, &bs);
+    let old = Keys::from_recovery(&old_text).unwrap();
+    let files: Vec<Vec<u8>> = (0..3).map(|i| data(200_000, 10 + i)).collect();
+    for (i, f) in files.iter().enumerate() {
+        a.put(&format!("f{i}"), f).unwrap();
+    }
+    a.sync().unwrap();
+    // a second device, approved by the first
+    let pd = dir.path().join("phone");
+    let code = request_join(&pd, "phone", bs[0].clone(), &rec(0)).unwrap();
+    a.approve(&code).unwrap();
+    let (mut phone, _) = finish_join(&pd, bs[0].clone()).unwrap();
+    attach(&mut phone, &bs);
+    phone.sync().unwrap();
+    let owner = a.owner();
+    let before_gen = a.account().gen();
+
+    let new = Keys::generate().unwrap();
+    // a key that is not the root in force hands nothing over
+    assert!(a
+        .hand_over(&Keys::generate().unwrap(), &new, false)
+        .is_err());
+    let r = a.hand_over(&old, &new, false).unwrap();
+    assert!(
+        r.pending.is_empty() && !r.later && r.rewritten >= 1,
+        "{r:?}"
+    );
+    assert_eq!(r.gen, before_gen + 1);
+    // the account keeps its name; the root in force is the new key
+    for b in &bs {
+        let acc = held(b.as_ref());
+        assert!(acc.valid());
+        assert_eq!(acc.owner, owner);
+        assert_eq!(acc.root(), new.owner());
+        assert!(!acc.signers().accepts(&old.owner()));
+        assert!(acc.signers().accepts(&new.owner()));
+    }
+    assert_eq!(a.owner(), owner, "the account's name never changes");
+    // every generation from the hand-over on is sealed to the new recovery
+    // half and the devices only
+    let acc = a.account().clone();
+    let device_seals: Vec<[u8; 32]> = acc.devices().iter().map(|d| d.seal).collect();
+    for l in acc.links.iter().filter(|l| l.gen >= r.gen) {
+        assert_eq!(l.recovery, new.recovery_public());
+        for s in &l.seals {
+            assert!(s.to == new.recovery_public() || device_seals.contains(&s.to));
+            assert_ne!(s.to, old.recovery_public());
+        }
+    }
+    // the old key opens only what came before
+    let old_ring = acc.ring(&old.recovery_public(), &|b| old.unseal(b));
+    assert!(
+        old_ring.gens.keys().all(|g| *g < r.gen),
+        "{:?}",
+        old_ring.gens.keys()
+    );
+    let new_ring = acc.ring(&new.recovery_public(), &|b| new.unseal(b));
+    assert!(new_ring.gens.contains_key(&r.gen) && new_ring.gens.contains_key(&0));
+    // every live bundle is under the new generation, which the old key never had
+    for b in a.cat.bundles.values() {
+        if b.state == BundleState::Stored && !a.cat.condemned.contains_key(&b.id) {
+            assert!(b.gen >= r.gen && !old_ring.gens.contains_key(&b.gen));
+        }
+    }
+    // the old key sets up no device any more
+    let mut thief = Client::recover(&dir.path().join("thief"), "thief", &old_text).unwrap();
+    attach(&mut thief, &bs);
+    let e = thief.sync().unwrap_err().to_string();
+    assert!(e.contains("replaced"), "{e}");
+    // nor for the account by name
+    let mut thief2 =
+        Client::recover_account(&dir.path().join("thief2"), "thief2", &old_text, owner).unwrap();
+    attach(&mut thief2, &bs);
+    assert!(thief2.sync().is_err());
+    assert_eq!(
+        held(bs[0].as_ref()),
+        acc,
+        "the boxes kept the owner's chain"
+    );
+    // the new key does, by the account's name
+    let mut rescued = Client::recover_account(
+        &dir.path().join("rescue"),
+        "rescue",
+        &new.recovery_key(),
+        owner,
+    )
+    .unwrap();
+    attach(&mut rescued, &bs);
+    rescued.sync().unwrap();
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(rescued.get(&format!("f{i}")).unwrap(), *f);
+    }
+    // the other device follows and reads everything
+    phone.sync().unwrap();
+    assert!(phone.ring().gens.contains_key(&r.gen));
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(phone.get(&format!("f{i}")).unwrap(), *f);
+    }
+    // the new key takes the account back, as the old one could
+    let plan = a.plan_take_back().unwrap();
+    assert!(a.take_back(&old, &plan).is_err());
+    assert!(a.take_back(&new, &plan).is_ok());
+    // stripe records count only from the new root and the devices
+    let signers = a.signers();
+    for b in a.cat.bundles.values() {
+        if let Some(st) = &b.stripe {
+            let st = a.freshest_stripe(st);
+            assert!(st.valid(&signers));
+            assert_ne!(st.signer, old.owner());
+        }
+    }
+}
+
+// What the old root signs after the hand-over is refused, whatever order it
+// arrives in: an extension, a branch, a second hand-over (the first wins).
+#[test]
+fn the_old_root_signs_nothing_that_counts_and_hands_over_once() {
+    let old = Keys::generate().unwrap();
+    let (new, other) = (Keys::generate().unwrap(), Keys::generate().unwrap());
+    let dev = commonty_storage::keys::FileDeviceKey::from_secret([7; 32]);
+    let me = commonty_storage::account::Member {
+        id: 7,
+        name: "laptop".into(),
+        sign: commonty_storage::keys::KeySigner::public(&dev),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&dev),
+    };
+    let g0 = old.gen0();
+    let mut base = Account::new(old.owner());
+    base.append(
+        old.signer(),
+        0,
+        old.recovery_public(),
+        vec![me.clone()],
+        &g0,
+        None,
+        &[],
+    )
+    .unwrap();
+    let g1 = GenKeys::from_secret(g0.naming, &[1; 32]);
+    let mut handed = base.clone();
+    handed
+        .hand_over(old.signer(), new.signer(), new.recovery_public(), &g1, &g0)
+        .unwrap();
+    assert!(handed.replaces(&base));
+    // the old root signs no link after it, of any kind
+    let mut after = handed.clone();
+    assert!(after
+        .append(
+            old.signer(),
+            2,
+            new.recovery_public(),
+            vec![me.clone()],
+            &g1,
+            None,
+            &[]
+        )
+        .is_err());
+    assert!(after
+        .append(
+            old.signer(),
+            1,
+            new.recovery_public(),
+            vec![me.clone()],
+            &g1,
+            None,
+            &[]
+        )
+        .is_err());
+    assert!(after
+        .hand_over(
+            old.signer(),
+            other.signer(),
+            other.recovery_public(),
+            &g1,
+            &g1
+        )
+        .is_err());
+    // a second hand-over by the old root off the same chain: a branch the box
+    // never takes, however long the thief makes it
+    let mut race = base.clone();
+    race.hand_over(
+        old.signer(),
+        other.signer(),
+        other.recovery_public(),
+        &g1,
+        &g0,
+    )
+    .unwrap();
+    for _ in 0..5 {
+        let d = race.devices().to_vec();
+        race.append(
+            other.signer(),
+            1,
+            other.recovery_public(),
+            d,
+            &g1,
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(
+            !race.replaces(&handed),
+            "the first hand-over a box took wins"
+        );
+    }
+    // an old-root take-back off the base, longer: refused too
+    let mut back = base.clone();
+    for g in 1..8 {
+        back.append(
+            old.signer(),
+            g,
+            old.recovery_public(),
+            vec![me.clone()],
+            &g1,
+            None,
+            &[],
+        )
+        .unwrap();
+    }
+    assert!(back.replaces(&base) && !back.replaces(&handed));
+    // the new root's own links and take-backs after it are taken
+    let mut on = handed.clone();
+    on.append(
+        new.signer(),
+        5,
+        new.recovery_public(),
+        vec![me.clone()],
+        &g1,
+        None,
+        &[],
+    )
+    .unwrap();
+    assert!(on.replaces(&handed));
+    // a hand-over to a key that was a root, or that names a device, is refused
+    let mut again = handed.clone();
+    assert!(again
+        .hand_over(new.signer(), old.signer(), old.recovery_public(), &g1, &g1)
+        .is_err());
+    let devkey = dev.signing_key();
+    assert!(base
+        .clone()
+        .hand_over(old.signer(), &devkey, new.recovery_public(), &g1, &g0)
+        .is_err());
+    // the chain round-trips with its hand-over
+    assert_eq!(Account::decode(&handed.encode()).unwrap(), handed);
+    // a hand-over's new root must have signed it too
+    let mut forged = handed.clone();
+    if let Some(h) = forged.links[1].hand_over.as_mut() {
+        h.proof = [0; 64];
+    }
+    assert!(!forged.valid());
+}
+
+// A box that missed the hand-over: the old key still works there until it
+// has the link; then nothing the old root signed counts, and a branch the old
+// root made there meanwhile is taken back by the owner with the new key.
+#[test]
+fn a_box_that_missed_the_hand_over_refuses_the_old_root_once_it_has_it() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, old_text) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach(&mut a, &bs);
+    a.put("f", &data(100_000, 3)).unwrap();
+    a.sync().unwrap();
+    let old = Keys::from_recovery(&old_text).unwrap();
+    let new = Keys::generate().unwrap();
+    // the third box is away
+    let mut near = Client::open(&dir.path().join("laptop")).unwrap();
+    drop(a);
+    attach(&mut near, &bs[..2]);
+    near.hand_over(&old, &new, false).unwrap();
+    assert!(!held(bs[2].as_ref()).signers().accepts(&new.owner()));
+    // meanwhile a thief with the old key adds a device of theirs there
+    let mut thief = Client::recover(&dir.path().join("thief"), "thief", &old_text).unwrap();
+    attach(&mut thief, &bs[2..]);
+    thief.sync().unwrap();
+    let theirs = held(bs[2].as_ref());
+    assert!(theirs.member(&thief.device_key().public()).is_some());
+    // the box comes back: the owner's chain is a root branch there, taken
+    // back with the new key; from then the old root and the thief are out
+    let mut a = Client::open(&dir.path().join("laptop")).unwrap();
+    attach(&mut a, &bs);
+    a.sync().unwrap();
+    assert!(
+        !a.account_pending().is_empty(),
+        "the box holds the thief's branch"
+    );
+    let plan = a.plan_take_back().unwrap();
+    assert_eq!(plan.forks, 1);
+    a.take_back(&new, &plan).unwrap();
+    assert!(a.account_pending().is_empty());
+    let now = held(bs[2].as_ref());
+    assert_eq!(now.root(), new.owner());
+    assert!(!now.signers().accepts(&old.owner()));
+    assert!(!now.signers().accepts(&thief.device_key().public()));
+    assert!(thief.sync().is_err());
+    // and the old root's chain is never taken again by it
+    assert!(!theirs.replaces(&now));
+}
+
+fn dirs(root: &Path, faults: Option<&Arc<Faults>>) -> Vec<Arc<DirStore>> {
+    (0..3)
+        .map(|i| {
+            let s = DirStore::create(&root.join(format!("box{i}"))).unwrap();
+            Arc::new(match faults {
+                Some(f) => s.with_faults(f.clone()),
+                None => s,
+            })
+        })
+        .collect()
+}
+
+// one run of the hand-over crashing after `steps` write steps; true if it crashed
+fn crash_run(steps: u64) -> bool {
+    let tmp = TempDir::new().unwrap();
+    let faults = Arc::new(Faults::default());
+    let bs = dirs(tmp.path(), Some(&faults));
+    let dev = tmp.path().join("dev");
+    let (mut c, old_text) = Client::init(&dev, "laptop").unwrap();
+    attach(&mut c, &bs);
+    let files: Vec<Vec<u8>> = (0..2).map(|i| data(150_000, 20 + i)).collect();
+    for (i, f) in files.iter().enumerate() {
+        c.put(&format!("f{i}"), f).unwrap();
+        c.flush().unwrap();
+    }
+    c.sync().unwrap();
+    let owner = c.owner();
+    let old = Keys::from_recovery(&old_text).unwrap();
+    let new = Keys::generate().unwrap();
+    c.faults = Some(faults.clone());
+    faults.crash_after(steps);
+    let result = c.hand_over(&old, &new, false);
+    let crashed = faults.crashed();
+    assert!(
+        result.is_ok() || crashed,
+        "an error without a crash: {result:?}"
+    );
+    drop(c);
+
+    // the machine comes back
+    faults.disarm();
+    let bs = dirs(tmp.path(), None);
+    let handed = bs.iter().any(|b| {
+        b.get(ACCOUNT)
+            .ok()
+            .and_then(|x| Account::decode(&x).ok())
+            .is_some_and(|a| a.root() == new.owner())
+    });
+    let mut c = Client::open(&dev).unwrap();
+    attach(&mut c, &bs);
+    c.sync().unwrap();
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(c.get(&format!("f{i}")).unwrap(), *f);
+    }
+    if std::env::var("CRASH_DEBUG").is_ok() {
+        eprintln!(
+            "steps {steps}: crashed {crashed} handed {handed} result {:?}",
+            result.as_ref().map(|_| ())
+        );
+    }
+    let (good, gone) = if handed { (&new, &old) } else { (&old, &new) };
+    if handed {
+        // re-sealing finished at that sync: nothing live under the old key
+        assert!(!tmp.path().join("dev/resync").exists());
+        let old_ring = c.account().ring(&old.recovery_public(), &|b| old.unseal(b));
+        for b in c.cat.bundles.values() {
+            if b.state == BundleState::Stored && !c.cat.condemned.contains_key(&b.id) {
+                assert!(
+                    !old_ring.gens.contains_key(&b.gen),
+                    "bundle under gen {}",
+                    b.gen
+                );
+            }
+        }
+        let signers = c.signers();
+        for b in c.cat.bundles.values() {
+            if let Some(st) = &b.stripe {
+                assert!(c.freshest_stripe(st).valid(&signers));
+            }
+        }
+    }
+    // the key in force reads everything; the other sets up nothing
+    let mut r = Client::recover_account(&tmp.path().join("good"), "r", &good.recovery_key(), owner)
+        .unwrap();
+    attach(&mut r, &bs);
+    r.sync().unwrap();
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(r.get(&format!("f{i}")).unwrap(), *f);
+    }
+    let mut w = Client::recover_account(&tmp.path().join("gone"), "w", &gone.recovery_key(), owner)
+        .unwrap();
+    attach(&mut w, &bs);
+    assert!(w.sync().is_err());
+    crashed
+}
+
+#[test]
+fn a_crash_at_any_step_of_the_hand_over_leaves_one_key_that_opens_everything() {
+    let mut steps = 0;
+    while crash_run(steps) {
+        steps += 1;
+        assert!(steps < 2000, "the hand-over never finished");
+    }
+    assert!(
+        steps > 20,
+        "only {steps} write steps: the faults are not wired in"
+    );
+}

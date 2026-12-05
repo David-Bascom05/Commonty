@@ -345,6 +345,18 @@ pub struct RevokeReport {
     pub rewritten: usize,
 }
 
+// What replacing the recovery key did: the generation it moved to, the boxes
+// still to take the hand-over (pushed again at every sync), and the
+// re-sealing done so far; `later` when it was left to the next sync
+#[derive(Clone, Debug, Default)]
+pub struct HandOverReport {
+    pub gen: u64,
+    pub pending: Vec<u64>,
+    pub resigned: usize,
+    pub rewritten: usize,
+    pub later: bool,
+}
+
 // What taking the account back will do; shown to the owner before it is done
 #[derive(Clone, Debug)]
 pub struct TakeBackPlan {
@@ -397,12 +409,37 @@ impl Client {
         Client::create(dir, device_name, Keys::from_recovery(recovery)?)
     }
 
+    // The same for an account whose recovery key was replaced: the key no
+    // longer names the account, so its name (the first root) is given too
+    pub fn recover_account(
+        dir: &Path,
+        device_name: &str,
+        recovery: &str,
+        account: Key,
+    ) -> Result<Client, Error> {
+        Client::create_for(dir, device_name, Keys::from_recovery(recovery)?, account)
+    }
+
     // A device set up with the recovery key: it adds itself to the account,
     // signed by the root, the first time it reaches a box, and then forgets
     // the recovery key. Until then the key waits in `recovery-pending`.
     pub fn create(dir: &Path, device_name: &str, keys: Keys) -> Result<Client, Error> {
-        let mut c = Client::make(dir, device_name, keys.owner())?;
-        c.ring.gens.insert(0, keys.gen0());
+        let owner = keys.owner();
+        Client::create_for(dir, device_name, keys, owner)
+    }
+
+    // ... of the account named `owner`: the key's own for an account that never
+    // replaced its recovery key; generation 0 comes from the first root alone
+    pub fn create_for(
+        dir: &Path,
+        device_name: &str,
+        keys: Keys,
+        owner: Key,
+    ) -> Result<Client, Error> {
+        let mut c = Client::make(dir, device_name, owner)?;
+        if owner == keys.owner() {
+            c.ring.gens.insert(0, keys.gen0());
+        }
         atomic_write(dir, "recovery-pending", keys.master(), None)?;
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
@@ -421,7 +458,10 @@ impl Client {
     ) -> Result<(Client, String), Error> {
         let keys = Keys::generate()?;
         let recovery = keys.recovery_key();
-        Ok((Client::init_keys_with(dir, device_name, &keys, device)?, recovery))
+        Ok((
+            Client::init_keys_with(dir, device_name, &keys, device)?,
+            recovery,
+        ))
     }
 
     // the same with the root made by the caller (who signs with it first)
@@ -458,8 +498,22 @@ impl Client {
         keys: Keys,
         device: Arc<dyn DeviceKey>,
     ) -> Result<Client, Error> {
-        let mut c = Client::make_held(dir, device_name, keys.owner(), device)?;
-        c.ring.gens.insert(0, keys.gen0());
+        let owner = keys.owner();
+        Client::create_with_for(dir, device_name, keys, device, owner)
+    }
+
+    // ... of the account named `owner` (create_for)
+    pub fn create_with_for(
+        dir: &Path,
+        device_name: &str,
+        keys: Keys,
+        device: Arc<dyn DeviceKey>,
+        owner: Key,
+    ) -> Result<Client, Error> {
+        let mut c = Client::make_held(dir, device_name, owner, device)?;
+        if owner == keys.owner() {
+            c.ring.gens.insert(0, keys.gen0());
+        }
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save()?;
@@ -546,9 +600,19 @@ impl Client {
     // the ring and the account beside the catalog, readable by this device alone
     fn save_keys(&self) -> Result<(), Error> {
         if !self.held {
-            atomic_write(&self.dir, "ring", &self.ring.encode(), None)?;
+            atomic_write(
+                &self.dir,
+                "ring",
+                &self.ring.encode(),
+                self.faults.as_deref(),
+            )?;
         }
-        atomic_write(&self.dir, "account", &self.account.encode(), None)?;
+        atomic_write(
+            &self.dir,
+            "account",
+            &self.account.encode(),
+            self.faults.as_deref(),
+        )?;
         self.note_inbox_key()
     }
 
@@ -677,13 +741,15 @@ impl Client {
             }
             (a, Some(root)) => {
                 let a = a.unwrap_or_else(|| Account::new(root.owner()));
-                if a.owner != root.owner() {
+                if a.root() != root.owner() {
                     return Err(Error::Refused(
-                        "the master key file here is another owner's".into(),
+                        "the master key file here is another owner's, or was replaced".into(),
                     ));
                 }
                 let mut ring = a.ring(&root.recovery_public(), &|b| root.unseal(b));
-                ring.gens.entry(0).or_insert_with(|| root.gen0());
+                if a.owner == root.owner() {
+                    ring.gens.entry(0).or_insert_with(|| root.gen0());
+                }
                 (a, ring)
             }
             _ => return Err(Error::Refused(
@@ -726,7 +792,10 @@ impl Client {
             .lines()
             .filter_map(|l| {
                 let mut f = l.split_whitespace();
-                Some((f.next()?.parse().ok()?, f.next().and_then(|t| t.parse().ok()).unwrap_or(0)))
+                Some((
+                    f.next()?.parse().ok()?,
+                    f.next().and_then(|t| t.parse().ok()).unwrap_or(0),
+                ))
             })
             .collect();
         if let Some((seen, named)) = fs::read(dir.join("where"))
@@ -892,11 +961,11 @@ impl Client {
                     &[],
                 )?;
             } else if self.account.member(&self.device.public()).is_none() {
-                if self.account.owner != root.owner()
-                    || self.account.links[0].signer != root.owner()
-                {
+                // only the root in force: a recovery key that was replaced
+                // signs nothing that counts
+                if self.account.root() != root.owner() {
                     return Err(Error::Refused(
-                        "the account on the boxes is not this recovery key's".into(),
+                        "the account on the boxes is not this recovery key's: it may have been replaced".into(),
                     ));
                 }
                 let ring = self
@@ -929,6 +998,12 @@ impl Client {
             self.resync = true;
             // kept until a sync has done it, across restarts
             atomic_write(&self.dir, "resync", b"take-back", None)?;
+        }
+        // a hand-over this device had not seen: records the old root signed
+        // count no more, so they are signed again (and bundles rewritten below)
+        if !before.links.is_empty() && self.account.pinned() > before.pinned() {
+            self.resync = true;
+            atomic_write(&self.dir, "resync", b"hand-over", None)?;
         }
         if self.account != before || !self.ring.gens.contains_key(&self.account.gen()) {
             let dev = self.device.clone();
@@ -1117,6 +1192,85 @@ impl Client {
         })
     }
 
+    // Replacing the recovery key (docs/design/storage.md, Replacing the
+    // recovery key): `old` must be the root in force and `new` a key that was
+    // never a root here. A hand-over link both sign, at a new generation sealed
+    // to every device and the new recovery half alone, pushed to the boxes and
+    // the Worker; refused, changing nothing, if no box takes it. Then, as for a
+    // revoke, records are signed again and every bundle rewritten under the new
+    // generation; `resync` marks it until done, so a crash resumes it at the
+    // next sync (`later` leaves it to that sync).
+    pub fn hand_over(
+        &mut self,
+        old: &Keys,
+        new: &Keys,
+        later: bool,
+    ) -> Result<HandOverReport, Error> {
+        self.refresh_account()?;
+        if self.account.links.is_empty() || self.account.member(&self.device.public()).is_none() {
+            return Err(Error::Refused(
+                "this device is not in the account yet".into(),
+            ));
+        }
+        if old.owner() != self.account.root() {
+            return Err(Error::Refused(
+                "that is not this account's recovery key".into(),
+            ));
+        }
+        let cur = self.ring.gen(self.account.gen())?.clone();
+        let secret: Key = random_bytes()?;
+        let keys = GenKeys::from_secret(cur.naming, &secret);
+        let before = self.account.clone();
+        self.account.hand_over(
+            old.signer(),
+            new.signer(),
+            new.recovery_public(),
+            &keys,
+            &cur,
+        )?;
+        if self.push_account() == 0 {
+            self.account = before;
+            return Err(Error::Refused(
+                "no box took the new recovery key, so nothing changed and the old one still works: try again when a box can be reached".into(),
+            ));
+        }
+        if let Some(svc) = &self.account_service {
+            svc.tell(&self.account.encode());
+        }
+        let gen = self.account.gen();
+        self.ring.gens.insert(gen, keys);
+        // marked before anything else is written: a crash from here resumes
+        // re-sealing at the next sync
+        atomic_write(&self.dir, "resync", b"hand-over", self.faults.as_deref())?;
+        self.save_keys()?;
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+            }
+        }
+        if later {
+            self.save()?;
+            return Ok(HandOverReport {
+                gen,
+                pending: self.account_pending(),
+                later: true,
+                ..HandOverReport::default()
+            });
+        }
+        let resigned = self.resign_records();
+        self.save()?;
+        let rewritten = self.reencrypt()?;
+        fs::remove_file(self.dir.join("resync"))?;
+        self.resync = false;
+        Ok(HandOverReport {
+            gen,
+            pending: self.account_pending(),
+            resigned,
+            rewritten,
+            later: false,
+        })
+    }
+
     // What taking the account back with the recovery key would do, from the
     // chain this device holds and has checked itself, never from one a box
     // serves: the branches boxes hold off it, the devices kept, and those
@@ -1156,13 +1310,41 @@ impl Client {
             forks += 1;
             from = from.min(common);
             longest = longest.max(theirs.links.len());
-            for l in &theirs.links[common..] {
+            for (i, l) in theirs.links.iter().enumerate().skip(common) {
                 top = top.max(l.gen);
-                if l.signer != mine.owner {
+                if l.signer != theirs.root_at(i) {
                     forkers.insert(l.signer);
                 }
             }
         }
+        // Links up to this device's last hand-over cannot be signed again
+        // without the old key: a branch that leaves before it is taken back
+        // only where this chain's link at the fork is the root's already (the
+        // hand-over itself, say). A box that took a hand-over of its own in a
+        // branch never leaves it (core::account::may_replace).
+        let pinned = mine.pinned();
+        for theirs in &chains {
+            if mine.extends(theirs) {
+                continue;
+            }
+            let common = mine.common(theirs);
+            if theirs.pinned() > common {
+                return Err(Error::Refused(
+                    "a box took another hand-over of this account's recovery key: it cannot be taken back there".into(),
+                ));
+            }
+            if common < pinned
+                && mine
+                    .links
+                    .get(common)
+                    .is_none_or(|l| l.signer != mine.root_at(common))
+            {
+                return Err(Error::Refused(
+                    "a box holds a branch from before the recovery key was replaced: taking it back there needs the old key".into(),
+                ));
+            }
+        }
+        let from = from.max(pinned);
         let (keep, removed): (Vec<Member>, Vec<Member>) = mine
             .devices()
             .iter()
@@ -1194,9 +1376,9 @@ impl Client {
     // generation; boxes that did not take it are reported and pushed again at
     // every sync.
     pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error> {
-        if root.owner() != self.account.owner {
+        if root.owner() != self.account.root() {
             return Err(Error::Refused(
-                "that is another owner's recovery key".into(),
+                "that is not this account's recovery key".into(),
             ));
         }
         if plan.base != self.account {
@@ -1378,14 +1560,15 @@ impl Client {
                 // a key once removed from the account never comes back: an
                 // old request seen again cannot re-admit a revoked device
                 if self.account.member(&req.sign).is_some()
-                    || self
-                        .account
-                        .links
-                        .iter()
-                        .any(|l| l.devices.iter().any(|m| m.sign == req.sign || m.seal == req.public))
+                    || self.account.links.iter().any(|l| {
+                        l.devices
+                            .iter()
+                            .any(|m| m.sign == req.sign || m.seal == req.public)
+                    })
                 {
                     return Err(Error::Refused(
-                        "that device was in this account before: it joins again with a new key".into(),
+                        "that device was in this account before: it joins again with a new key"
+                            .into(),
                     ));
                 }
                 let (g, keys) = self.ring.current();
@@ -1472,8 +1655,15 @@ impl Client {
             seal,
         });
         let before = self.account.clone();
-        self.account
-            .append(self.device.as_ref(), g, recovery, devices, &keys, None, &[seal])?;
+        self.account.append(
+            self.device.as_ref(),
+            g,
+            recovery,
+            devices,
+            &keys,
+            None,
+            &[seal],
+        )?;
         if self.push_account() == 0 {
             self.account = before;
             return Err(Error::Refused("no box took the new way in".into()));
@@ -1752,7 +1942,12 @@ impl Client {
 
     pub fn set_mine_known(&self, known: &BTreeSet<Hash>) -> Result<(), Error> {
         let text: String = known.iter().map(|h| format!("{}\n", hex(h))).collect();
-        Ok(atomic_write(&self.dir, "mine-known", text.as_bytes(), None)?)
+        Ok(atomic_write(
+            &self.dir,
+            "mine-known",
+            text.as_bytes(),
+            None,
+        )?)
     }
 
     // the records this device last had, each with its slot and when this
@@ -1963,7 +2158,8 @@ impl Client {
             .iter()
             .zip(totals)
             .filter(|(p, &t)| {
-                p.up && p.home == home && !self.drained.contains_key(&p.id)
+                p.up && p.home == home
+                    && !self.drained.contains_key(&p.id)
                     && may_take_local(t.saturating_sub(p.free), t, used, total)
             })
             .map(|(p, _)| p.id)
@@ -4425,7 +4621,10 @@ pub fn join_mailbox_name(dir: &Path) -> Result<String, Error> {
     let mut r = crate::codec::Reader::new(&state);
     r.u64()?;
     r.string()?;
-    let secret: [u8; 16] = r.raw(16)?.try_into().map_err(|_| Error::Corrupt("join secret"))?;
+    let secret: [u8; 16] = r
+        .raw(16)?
+        .try_into()
+        .map_err(|_| Error::Corrupt("join secret"))?;
     Ok(join_name(&join_key(&secret, JOIN_TAG)))
 }
 
@@ -4458,8 +4657,12 @@ pub fn finish_join_in(
     if answer.len() < 64 || boxes.len() < 32 {
         return Err(Error::Tampered("the approval is cut short"));
     }
-    let mac: [u8; 32] = answer[..32].try_into().map_err(|_| Error::Corrupt("join answer"))?;
-    let owner: Key = answer[32..64].try_into().map_err(|_| Error::Corrupt("join answer"))?;
+    let mac: [u8; 32] = answer[..32]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join answer"))?;
+    let owner: Key = answer[32..64]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join answer"))?;
     let sealed = &answer[64..];
     let req = JoinRequest {
         device,
@@ -4474,9 +4677,13 @@ pub fn finish_join_in(
             "the approval did not come from a device that saw this code: refused",
         ));
     }
-    let bmac: [u8; 32] = boxes[..32].try_into().map_err(|_| Error::Corrupt("join boxes"))?;
+    let bmac: [u8; 32] = boxes[..32]
+        .try_into()
+        .map_err(|_| Error::Corrupt("join boxes"))?;
     if blake3::Hash::from(boxes_mac(&secret, &req, &boxes[32..])) != blake3::Hash::from(bmac) {
-        return Err(Error::Tampered("the box list was changed on its way: refused"));
+        return Err(Error::Tampered(
+            "the box list was changed on its way: refused",
+        ));
     }
     let payload = key
         .unseal(sealed)
@@ -4544,7 +4751,11 @@ pub fn finish_join_in(
     }
     c.save()?;
     // the one-time request and answer are spent: cleared from the mailbox
-    for n in [format!("{jname}.answer"), format!("{jname}.boxes"), jname.clone()] {
+    for n in [
+        format!("{jname}.answer"),
+        format!("{jname}.boxes"),
+        jname.clone(),
+    ] {
         let _ = mailbox.delete(&n);
     }
     let _ = fs::remove_file(dir.join("joining"));

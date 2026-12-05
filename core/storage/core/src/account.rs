@@ -1,8 +1,12 @@
 // The owner's account as a chain of links (Keybase-style): each link names the
 // devices after it and the owner key generation they share. The first link is
-// signed by the owner's root key (the recovery key's); each later one by the
-// root or by a device of the link before. A revoke is a link without the
-// device, at a new generation, so what is written next uses keys it never had.
+// signed by the owner's first root key (the recovery key's), whose public key
+// names the account for good; each later one by the root in force or by a
+// device of the link before. A revoke is a link without the device, at a new
+// generation, so what is written next uses keys it never had. A hand-over is a
+// link the root in force signs naming a new root (a new recovery key): from it
+// on the old root signs nothing that counts (docs/design/storage.md,
+// Replacing the recovery key).
 use crate::order::{compare_hash, Hash};
 use core::cmp::Ordering;
 
@@ -71,36 +75,162 @@ pub struct Link {
     pub devices: Vec<Hash>,
     // whether it seals the generation before
     pub sealed_prev: bool,
+    // whether it hands the root over, and to which key
+    pub hands_over: bool,
+    pub new_root: Hash,
+    // the recovery half its generation is sealed to, its devices' seal keys,
+    // and every key its generation is sealed to
+    pub recovery: Hash,
+    pub device_seals: Vec<Hash>,
+    pub sealed_to: Vec<Hash>,
 }
 
-fn links_ok(root: &Hash, links: &[Link], i: usize) -> bool {
+// every key a link seals its generation to is its recovery half or one of
+// its devices
+pub fn seals_ok(recovery: &Hash, device_seals: &[Hash], sealed_to: &[Hash]) -> bool {
+    let mut i = 0;
+    while i < sealed_to.len() {
+        if !same_hash(&sealed_to[i], recovery) && !contains_key(device_seals, &sealed_to[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn link_seals_ok(l: &Link) -> bool {
+    seals_ok(&l.recovery, &l.device_seals, &l.sealed_to)
+}
+
+// whether link `i` names `k` as the new root
+fn hands_to(links: &[Link], i: usize, k: &Hash) -> bool {
+    links[i].hands_over && same_hash(&links[i].new_root, k)
+}
+
+// whether `k` was the account's root before link `upto`: its first root, or
+// one a link before `upto` handed over to
+pub fn was_root(first: &Hash, links: &[Link], upto: usize, k: &Hash) -> bool {
+    if same_hash(first, k) {
+        return true;
+    }
+    let mut i = 0;
+    while i < upto && i < links.len() {
+        if hands_to(links, i, k) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// no key of `devices` is or was a root up to link `upto`
+pub fn no_root_device(first: &Hash, links: &[Link], upto: usize, devices: &[Hash]) -> bool {
+    let mut i = 0;
+    while i < devices.len() {
+        if was_root(first, links, upto, &devices[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// the root in force after the links before `upto`: the last one handed over
+// to, or the first
+pub fn root_at(first: &Hash, links: &[Link], upto: usize) -> Hash {
+    let mut root = *first;
+    let mut i = 0;
+    while i < upto && i < links.len() {
+        if links[i].hands_over {
+            root = links[i].new_root;
+        }
+        i += 1;
+    }
+    root
+}
+
+// how many links up to and including the last hand-over (0 with none): a box
+// never takes a branch that leaves its chain before this
+pub fn pinned(links: &[Link]) -> u64 {
+    let mut n = 0;
+    let mut i = 0;
+    while i < links.len() {
+        if links[i].hands_over {
+            n = i as u64 + 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// A hand-over at link `i`: by the root in force, moving the generation and
+// sealing the one before, to a key that was never a root nor a device of the
+// link before
+fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
+    let prev = &links[i - 1];
+    let next = &links[i];
+    by_root
+        && next.gen > prev.gen
+        && next.sealed_prev
+        && !was_root(first, links, i, &next.new_root)
+        && !contains_key(&prev.devices, &next.new_root)
+}
+
+// the recovery half stays, but at a hand-over
+fn recovery_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
+    if links[i].hands_over {
+        hand_over_ok(first, links, i, by_root)
+    } else {
+        same_hash(&links[i].recovery, &links[i - 1].recovery)
+    }
+}
+
+fn links_ok(first: &Hash, root: &Hash, links: &[Link], i: usize) -> bool {
     if i >= links.len() {
         return true;
     }
     let prev = &links[i - 1];
     let next = &links[i];
+    let by_root = same_hash(&next.signer, root);
     if !may_sign(root, &prev.devices, &next.signer)
         || !step_ok(
             prev.gen,
             &prev.devices,
             next.gen,
             &next.devices,
-            same_hash(&next.signer, root),
+            by_root,
             next.sealed_prev,
         )
+        || !link_seals_ok(next)
+        || !recovery_ok(first, links, i, by_root)
+        || !no_root_device(first, links, i + 1, &next.devices)
     {
         return false;
     }
-    links_ok(root, links, i + 1)
+    if next.hands_over {
+        links_ok(first, &next.new_root, links, i + 1)
+    } else {
+        links_ok(first, root, links, i + 1)
+    }
 }
 
-// the chain is the owner's: the first link signed by the root, every later
-// one by someone the link before allows, each step a valid one
-pub fn chain_ok(root: &Hash, links: &[Link]) -> bool {
-    if links.is_empty() || !same_hash(&links[0].signer, root) {
+// the chain is the owner's: the first link signed by its first root, handing
+// nothing over, every later one by someone the root in force and the link
+// before allow, each step a valid one; seals only to a link's recovery half
+// and devices, and no root ever listed as a device
+pub fn chain_ok(first: &Hash, links: &[Link]) -> bool {
+    if links.is_empty() {
         return false;
     }
-    links_ok(root, links, 1)
+    let l = &links[0];
+    if !same_hash(&l.signer, first)
+        || l.hands_over
+        || !link_seals_ok(l)
+        || !no_root_device(first, links, 1, &l.devices)
+    {
+        return false;
+    }
+    links_ok(first, first, links, 1)
 }
 
 // A bundle sealed under generation `bundle_gen` opens with the keys of any
@@ -129,14 +259,16 @@ pub fn next_rewrite(gens: &[u64], current: u64) -> Option<usize> {
 
 // Whether a box that holds a chain of `stored` links takes a valid chain of
 // `new` links whose first `common` links are the same: an extension (the
-// same chain with links added) always; another branch only when it is longer
-// and its first link off the held one is signed by the root, the owner
-// taking the account back with the recovery key. So a device a held chain
-// has revoked cannot come back by a branch of its own, and nothing older
-// replaces anything newer, in whatever order chains arrive.
-pub fn may_replace(stored: u64, new: u64, common: u64, fork_by_root: bool) -> bool {
+// same chain with links added) always; another branch only when it is longer,
+// its first link off the held one is signed by the root in force there (the
+// owner taking the account back with the recovery key), and it leaves the
+// held chain after the last hand-over the box holds (`pinned` links up to and
+// including it). So a device a held chain has revoked cannot come back by a
+// branch of its own, a hand-over a box took is never undone, and nothing
+// older replaces anything newer, in whatever order chains arrive.
+pub fn may_replace(stored: u64, new: u64, common: u64, fork_by_root: bool, pinned: u64) -> bool {
     if common >= stored {
         return new >= stored;
     }
-    fork_by_root && common < new && new > stored
+    fork_by_root && common >= pinned && common < new && new > stored
 }
