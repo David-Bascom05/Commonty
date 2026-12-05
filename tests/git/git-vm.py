@@ -43,7 +43,7 @@ second = box.succeed("cd /root/w && git rev-parse HEAD").strip()
 client.wait_until_succeeds(f"git ls-remote http://box:7490/ann/demo.git refs/heads/main | grep -q {second}", timeout=60)
 newest = box.succeed(
     "for f in /var/lib/store/git/pub/demo/tips/*; do"
-    f" grep -aq {second} $f && echo $f; done"
+    f" grep -aq {second} $f && echo $f; done; true"
 ).strip()
 assert newest, "no record of the second push"
 box.succeed(f"mv {newest} /root/withheld")

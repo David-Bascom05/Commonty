@@ -19,6 +19,11 @@ Code, tests and OS use the same areas.
     `proofs/model/Mail`), `seal` (`commonty-mail`: the sealed format, opening,
     mail between members, the inbox index) and `box` (`commonty-mail-box`, a
     box's fetcher). [Mail](mail.md).
+  - `git/`: four crates: `core` (pure: names, the fold of signed tips;
+    modelled in `proofs/model/Git`), `remote` (`commonty-git`:
+    `git-remote-commonty`, `commonty-git`, the records, the app's side),
+    `view` (reading repositories with gitoxide, and search) and `box`
+    (`commonty-git-box`, a box's git service). [Git](../design/git.md).
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), three crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
@@ -34,7 +39,7 @@ Code, tests and OS use the same areas.
     (the machine and how it boots), `access/` (logins, secrets, the tunnel),
     `disks/` (layout, and `unlock/`), `updates/` (taking releases), `alerts/`.
   - `services/`: what a box runs when the fleet turns it on: `storage/`,
-    `mail/`.
+    `mail/`, `git/`.
   - `installer/`: the stick.
 - `workers/`: the Cloudflare Workers, JavaScript. `unlock/`: the unlock
   service, one file with no libraries; `serve.mjs` runs the same code on an
@@ -83,6 +88,8 @@ Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 | `mail`             | Mail: the rules' property tests, sealing and opening, the box's fetcher |
 | `mail-config`      | A box takes mail only when it stores, the fleet and its secrets say so |
 | `mail-vm`          | A message sealed in the hold, taken by a box, opened by the member |
+| `git`              | Git: the rules' property tests, stock git end to end, the box serving signed tips |
+| `git-vm`           | A box serving a public repository, cloned over HTTP from another machine |
 | `app`              | The app's crates' tests, and its config audit |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
