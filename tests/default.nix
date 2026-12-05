@@ -172,11 +172,28 @@ in
     python3 ${./docs-links.py} ${self} > $out
   '';
 
+  # git.commonty.org's page, for an anonymous visitor in a real browser
+  # (tests/git/site-test.sh)
+  git-site =
+    pkgs.runCommand "git-site"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
+      '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
+    shellcheck --shell=bash ${./git/site-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     touch $out
   '';

@@ -64,6 +64,8 @@
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub
         commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };
+        # git.commonty.org's page, which boxes serve (docs/design/git.md, Pages)
+        git-site = nixpkgs.legacyPackages.${system}.callPackage ./app/git-site.nix { };
         default = commonty;
         # the stick `commonty stick` writes
         installer =

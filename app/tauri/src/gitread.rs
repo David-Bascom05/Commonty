@@ -34,6 +34,8 @@ pub fn git() -> Command {
     let mut c = Command::new("git");
     c.args(["-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "log.showSignature=false"]);
     c.env("GIT_TERMINAL_PROMPT", "0").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", null_file());
+    // a path is a path, never pathspec magic
+    c.env("GIT_LITERAL_PATHSPECS", "1");
     c.env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     c.stdin(Stdio::null());
     c

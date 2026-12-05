@@ -17,7 +17,8 @@ import "../../kit/diff.js";
 
 // ---- addresses
 
-const enc = encodeURIComponent;
+// one part of an address: never empty, so an address never starts "//"
+const enc = (s) => encodeURIComponent(s || "-");
 const encPath = (p) => p.split("/").map(enc).join("/");
 const qs = (o) => {
   const s = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "")).toString();

@@ -326,3 +326,13 @@ folders (so the app's data folder and WebKit's storage and cache) to a fresh
 temporary folder. The walk check holds them to it: refused with no display
 and on a display no Xvfb serves, and the folders it was started with are
 still empty after the walk.
+
+## Git
+
+The member's repositories are bare git repositories in the app's data
+folder, `git/<username>/<repo>.git`, read by running git (so git must be
+installed; the app says so when it is not). They are in the clear on the
+device, as any clone is, and not yet taken from or kept in storage
+(docs/design/git.md, Decided, and Built and not yet). Other members' public
+repositories are read from the site by the app (`git` with `do: "public"`,
+only the site's own GETs), never by the window.

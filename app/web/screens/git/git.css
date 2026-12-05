@@ -252,6 +252,7 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .set input { width: 360px; max-width: 100%; }
 .git .set .grow-row { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .git .danger-zone { border-color: #E2B8B0; gap: 14px; }
+.git .danger-zone .grow-row h2 { flex: 1; }
 .git .confirm { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--r); background: #FBEFEC; }
 
 .git .notfound { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px; text-align: center; color: var(--ink-3); }

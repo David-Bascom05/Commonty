@@ -123,6 +123,38 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   most 50,000 files and 100 MB of text per repository. Private repositories
   are searched on the owner's device, in the app, by the same library.
 
+Picked while building the pages (2026-12-05), for David to review:
+
+- One set of screens for the app and the site; the site leaves out New
+  repository and Settings, and offers only the HTTPS clone address. In the
+  app, the `commonty://` address is shown for the member's own repositories
+  only, and HTTPS beside it once a repository is public.
+- The app's own copy of a repository is a bare git repository in its data
+  folder (`git/<owner>/<repo>.git`), in the clear on the device as any clone
+  is. Until the app takes its copies from storage through
+  `git-remote-commonty`'s library, a repository made in the app is pushed to
+  by path (`git push <that folder>`), and the empty repository's page shows
+  the `commonty://` commands that will push there once it does.
+- The app reads its copies by asking git, as `git-remote-commonty` does:
+  the app needs git installed, and says so when it is not.
+- A README is drawn by the kit's own Markdown reader: elements made one by
+  one with their text as text. HTML in it is dropped (its tags removed, the
+  words between kept). Links to other files of the repository stay in the
+  pages; links to the web are links on the site and plain text in the app
+  (the window never opens an address); `javascript:` and every other scheme
+  are text. Images show as their alt text.
+- Code and diffs are text, never markup; the code's colours are by line as
+  the design has them (comments green, lines opening with a keyword blue).
+- Search filters are one owner and one language at a time, sent as `owner:`
+  and `lang:` words. The Commits tab's search filters the commits shown (the
+  API has no commit search). "Raw" is the raw address on the site, and in the
+  app the file's text without line numbers.
+- New branch asks a name and the branch it starts from. A branch is deleted
+  after a Keep or Delete in its row, never the default branch. A repository
+  is deleted only once its full name is typed.
+- The Code tab's rows get their last commits from `last` after the folder
+  shows, so a folder opens at once.
+
 ## API
 
 What the pages use. Public pages call the box's HTTP API; the app calls the
