@@ -370,7 +370,7 @@ impl Device {
     }
 
     /// Unlocked now, without locking for idleness first (the idle tick does)
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg(target_os = "android")]
     pub fn is_unlocked(&self) -> bool {
         self.inner().lock.is_unlocked()
     }
