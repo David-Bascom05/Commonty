@@ -26,8 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub trait Transport: Send + Sync {
     fn call(&self, origin: &str, method: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, String>;
 }
-#[cfg(feature = "privacy-transport")]
-impl Transport for commonty_accounts::anonymous::Anonymous {
+impl<T: commonty_accounts::transport::Transport + ?Sized> Transport for T {
     fn call(&self, origin: &str, method: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, String> {
         let reply = self.ci_request(origin, method, path, body)?;
         if reply.status != 200 {
@@ -61,6 +60,8 @@ struct Saved {
     manifest: Vec<u8>,
     source_length: u64,
     enrollment: Option<Vec<u8>>,
+    #[serde(default)]
+    quota: Option<commonty_accounts::quota::Reservation>,
     sequence: u64,
     controller_epoch: u64,
     policy_revision: u64,
@@ -153,6 +154,7 @@ impl Job {
                 manifest,
                 source_length: output.length,
                 enrollment: None,
+                quota: None,
                 sequence: 0,
                 controller_epoch: 0,
                 policy_revision: 0,
@@ -217,6 +219,47 @@ impl Job {
             authorization: vec![],
         }
     }
+    /// The caller first persists the reduced sealed wallet, then attaches this
+    /// reservation before any network request. A lost reply reuses this bucket.
+    pub fn reserve_foreign(
+        &mut self,
+        reservation: commonty_accounts::quota::Reservation,
+    ) -> Result<(), String> {
+        if self.input().private
+            || self.input().deployment
+            || !self.input().secrets.is_empty()
+            || reservation.minutes != self.input().timeout_seconds.div_ceil(60)
+        {
+            return Err("foreign reservation does not match a public, material-free job".into());
+        }
+        if self
+            .saved
+            .quota
+            .as_ref()
+            .is_some_and(|q| q.bucket != reservation.bucket)
+        {
+            return Err("finalize the existing foreign reservation before replacing it".into());
+        }
+        self.saved.quota = Some(reservation);
+        Ok(())
+    }
+    /// Authenticated output is written to private staging; callers publish only
+    /// after this returns, since a truncated stream may have emitted a prefix.
+    pub fn open_output(
+        &self,
+        purpose: &str,
+        encrypted: impl Read,
+        output: impl Write,
+    ) -> Result<(), String> {
+        if !matches!(purpose, "log" | "artifacts") {
+            return Err("invalid CI output purpose".into());
+        }
+        let scope = sha2::Sha256::digest(
+            format!("commonty-ci-output/v1\0{}\0{purpose}", self.id()).as_bytes(),
+        )
+        .into();
+        blob::open(encrypted, output, &self.saved.output_key, &scope)
+    }
     fn prepared(&self) -> Result<Prepared, String> {
         Prepared::from_protected(
             self.saved
@@ -239,6 +282,10 @@ pub struct Target {
     pub assignment: JobAssignment,
     pub box_key: String,
     pub endpoint: Option<String>,
+}
+pub enum Placement<'a> {
+    Owned(&'a [&'a Prepared]),
+    Public(&'a [[u8; 32]]),
 }
 impl Session<'_> {
     fn save(&self, job: &Job) -> Result<(), String> {
@@ -354,26 +401,70 @@ impl Session<'_> {
         authority.submit(&prepared)?;
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
+    fn authorize(
+        &self,
+        job: &Job,
+        authority: &Enrollment,
+        snapshot: &commonty_accounts::enrollment::Snapshot,
+        placement: Placement<'_>,
+        scope: [u8; 32],
+        nonce: [u8; 32],
+        minutes: u64,
+    ) -> Result<commonty_accounts_worker::fleet::Authorization, String> {
+        match placement {
+            Placement::Owned(targets) => authority.authorize_owner(
+                snapshot,
+                &job.prepared()?,
+                &job.signer(),
+                targets,
+                scope,
+                nonce,
+                minutes,
+            ),
+            Placement::Public(targets) => {
+                if job.input().private || job.input().deployment || !job.input().secrets.is_empty()
+                {
+                    return Err("private code and protected material require owned hardware".into());
+                }
+                let quota = job
+                    .saved
+                    .quota
+                    .as_ref()
+                    .ok_or("foreign quota unavailable; waiting for owned hardware")?;
+                if quota.minutes != minutes {
+                    return Err("foreign runtime reservation differs".into());
+                }
+                authority.authorize_foreign(
+                    snapshot,
+                    &job.prepared()?,
+                    &job.signer(),
+                    targets,
+                    scope,
+                    nonce,
+                    quota,
+                )
+            }
+        }
+    }
     pub fn submit(
         &self,
         job: &mut Job,
         authority: &mut Enrollment,
-        targets: &[&Prepared],
+        placement: Placement<'_>,
         renew: bool,
     ) -> Result<(), String> {
-        if targets.is_empty() {
-            return Err("waiting for eligible owned hardware".into());
-        }
+        self.save(job)?;
         let challenge = self.challenge(job)?;
         let snapshot = authority.snapshot()?;
         job.saved.accounts_pin = authority.pin();
         self.save(job)?;
         let mut submission = job.submission();
-        let grant = authority.authorize_owner(
+        let grant = self.authorize(
+            job,
+            authority,
             &snapshot,
-            &job.prepared()?,
-            &job.signer(),
-            targets,
+            placement,
             key(&submission.scope_digest()?)?,
             key(&challenge.nonce)?,
             job.input().timeout_seconds.div_ceil(60),
@@ -432,7 +523,7 @@ impl Session<'_> {
         &self,
         job: &mut Job,
         authority: &mut Enrollment,
-        owned: &Prepared,
+        owned: Option<&Prepared>,
         target: &Target,
         execute: bool,
         materials: Vec<Material>,
@@ -456,11 +547,18 @@ impl Session<'_> {
         let snapshot = authority.snapshot()?;
         job.saved.accounts_pin = authority.pin();
         self.save(job)?;
-        let receipt = authority.authorize_owner(
+        let own = owned.into_iter().collect::<Vec<_>>();
+        let public = [key(&target.box_key)?];
+        let placement = if owned.is_some() {
+            Placement::Owned(&own)
+        } else {
+            Placement::Public(&public)
+        };
+        let receipt = self.authorize(
+            job,
+            authority,
             &snapshot,
-            &job.prepared()?,
-            &job.signer(),
-            &[owned],
+            placement,
             key(&commonty_control_worker::protocol::start_scope(
                 &target.assignment,
                 &input_hash,
@@ -669,7 +767,7 @@ impl Session<'_> {
         &self,
         job: &mut Job,
         authority: &mut Enrollment,
-        owned: &Prepared,
+        owned: Option<&Prepared>,
         target: &Target,
         output: &Output,
         mut candidate: AttemptResult,
@@ -696,11 +794,18 @@ impl Session<'_> {
         let snapshot = authority.snapshot()?;
         job.saved.accounts_pin = authority.pin();
         self.save(job)?;
-        let auth = authority.authorize_owner(
+        let own = owned.into_iter().collect::<Vec<_>>();
+        let public = [key(&target.box_key)?];
+        let placement = if owned.is_some() {
+            Placement::Owned(&own)
+        } else {
+            Placement::Public(&public)
+        };
+        let auth = self.authorize(
+            job,
+            authority,
             &snapshot,
-            &job.prepared()?,
-            &job.signer(),
-            &[owned],
+            placement,
             key(&commonty_control_worker::authority::approval_scope(
                 &candidate,
             )?)?,
@@ -733,4 +838,183 @@ pub fn attempt_id(a: &JobAssignment) -> String {
         )
         .as_bytes(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_control_worker::protocol::{EffectClass, ResourceRequest};
+    use std::sync::Mutex;
+    struct SavedVault(Mutex<Vec<u8>>);
+    impl Vault for SavedVault {
+        fn save(&self, _: &str, bytes: &[u8]) -> Result<(), String> {
+            *self.0.lock().unwrap() = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct Offline;
+    impl Transport for Offline {
+        fn call(&self, _: &str, _: &str, _: &str, _: &[u8]) -> Result<Vec<u8>, String> {
+            Err("offline".into())
+        }
+    }
+    fn input() -> Input {
+        Input {
+            version: 1,
+            job: "00".repeat(32),
+            source: "00".repeat(32),
+            revision: "33".repeat(20),
+            workflow: ".commonty/workflows/test.yml".into(),
+            workflow_digest: "44".repeat(32),
+            job_name: "test".into(),
+            engine_revision: ENGINE_REV.into(),
+            target: crate::Target {
+                os: Os::Linux,
+                architecture: Architecture::X86_64,
+                image: "55".repeat(32),
+                entitlements: vec![],
+            },
+            requirements: ResourceRequest {
+                cpu_millis: 1000,
+                memory_bytes: 512 << 20,
+                scratch_bytes: 1 << 30,
+                named: vec![],
+            },
+            timeout_seconds: 60,
+            private: true,
+            deployment: false,
+            fork: false,
+            network: Network::None,
+            effect: EffectClass::Pure,
+            event: "push".into(),
+            branch: "main".into(),
+            secrets: vec![],
+        }
+    }
+    #[test]
+    fn persisted_owner_job_restores_exact_keys_and_manifest_without_plaintext_source() {
+        let mut ciphertext = Vec::new();
+        let job = Job::create(input(), &b"sensitive git bundle"[..], &mut ciphertext).unwrap();
+        let private = crypto_box::SecretKey::from([9; 32]);
+        let vault = SavedVault(Mutex::new(vec![]));
+        job.persist(private.public_key().as_bytes(), &vault)
+            .unwrap();
+        let saved = vault.0.lock().unwrap();
+        assert!(!saved.windows(20).any(|s| s == b"sensitive git bundle"));
+        assert!(crypto_box::SecretKey::from([8; 32]).unseal(&saved).is_err());
+        let plain = Zeroizing::new(private.unseal(&saved).unwrap());
+        let recovered = Job::from_protected(&plain).unwrap();
+        assert_eq!(recovered.id(), job.id());
+        assert_eq!(recovered.submission(), job.submission());
+        let mut source = Vec::new();
+        blob::open(
+            ciphertext.as_slice(),
+            &mut source,
+            &recovered.saved.source_key,
+            &key(recovered.id()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(source, b"sensitive git bundle");
+        let mut altered: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        altered["input"]["revision"] = serde_json::json!("99".repeat(20));
+        assert!(Job::from_protected(&serde_json::to_vec(&altered).unwrap()).is_err());
+    }
+    #[test]
+    fn controller_reply_pin_survives_restart_and_rejects_old_epoch_and_other_subject() {
+        let mut job = Job::create(input(), &b"bundle"[..], Vec::new()).unwrap();
+        let signer = SigningKey::from_bytes(&[5; 32]);
+        let controller = Controller {
+            origin: "https://control.invalid".into(),
+            fleet: "66".repeat(32),
+            key: hex::encode(signer.verifying_key().as_bytes()),
+            epoch: 2,
+            authority: "77".repeat(32),
+        };
+        let secret = crypto_box::SecretKey::from([9; 32]);
+        let vault = SavedVault(Mutex::new(vec![]));
+        let session = Session {
+            controller: &controller,
+            transport: &Offline,
+            recipient: *secret.public_key().as_bytes(),
+            vault: &vault,
+        };
+        let unsigned = Envelope {
+            fleet: controller.fleet.clone(),
+            audience: job.subject(),
+            sender: 0,
+            epoch: 2,
+            sequence: 7,
+            expires: now().unwrap() + 30,
+            operation: "client-v2".into(),
+            payload: "null".into(),
+            signature: String::new(),
+        };
+        let reply = unsigned.clone().sign(&signer).unwrap();
+        session.check_reply(&mut job, &reply).unwrap();
+        let plain = Zeroizing::new(secret.unseal(&vault.0.lock().unwrap()).unwrap());
+        let mut restored = Job::from_protected(&plain).unwrap();
+        assert!(session.check_reply(&mut restored, &reply).is_err());
+        let mut old = unsigned.clone();
+        old.epoch = 1;
+        old.sequence = 100;
+        assert!(session
+            .check_reply(&mut restored, &old.sign(&signer).unwrap())
+            .is_err());
+        let mut wrong = unsigned.clone();
+        wrong.sequence = 8;
+        wrong.audience = "88".repeat(32);
+        assert!(session
+            .check_reply(&mut restored, &wrong.sign(&signer).unwrap())
+            .is_err());
+        let mut next = unsigned;
+        next.sequence = 8;
+        session
+            .check_reply(&mut restored, &next.sign(&signer).unwrap())
+            .unwrap();
+        assert_eq!(restored.saved.sequence, 8);
+    }
+    #[test]
+    fn private_job_cannot_attach_foreign_quota_and_output_purposes_do_not_mix() {
+        let mut job = Job::create(input(), &b"bundle"[..], Vec::new()).unwrap();
+        let quota = commonty_accounts::quota::Reservation {
+            bucket: [7; 32],
+            period: 1,
+            minutes: 1,
+            tokens: vec![],
+        };
+        assert!(job.reserve_foreign(quota).is_err());
+        let scope =
+            sha2::Sha256::digest(format!("commonty-ci-output/v1\0{}\0log", job.id()).as_bytes())
+                .into();
+        let mut encrypted = Vec::new();
+        blob::seal(
+            &b"retained log"[..],
+            &mut encrypted,
+            &job.saved.output_key,
+            &scope,
+        )
+        .unwrap();
+        let mut log = Vec::new();
+        job.open_output("log", encrypted.as_slice(), &mut log)
+            .unwrap();
+        assert_eq!(log, b"retained log");
+        assert!(job
+            .open_output("artifacts", encrypted.as_slice(), Vec::new())
+            .is_err());
+        assert!(job
+            .open_output("log", &encrypted[..encrypted.len() - 1], Vec::new())
+            .is_err());
+    }
+    #[test]
+    fn a_direct_http_transport_cannot_be_used_as_an_anonymous_ci_route() {
+        let direct = commonty_accounts::transport::Http::new("https://users.invalid");
+        assert!(Transport::call(
+            &direct,
+            "https://control.invalid",
+            "POST",
+            "/v2/client",
+            b"{}"
+        )
+        .is_err());
+    }
 }

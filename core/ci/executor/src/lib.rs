@@ -2,6 +2,7 @@
 
 pub mod adapter;
 pub mod engine;
+mod redact;
 pub mod guest;
 #[cfg(unix)]
 pub mod host;

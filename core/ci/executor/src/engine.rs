@@ -231,7 +231,7 @@ pub fn run(
     )
     .map_err(|e| e.to_string())?;
     let file = fs::File::create(log).map_err(|e| e.to_string())?;
-    let stderr = file.try_clone().map_err(|e| e.to_string())?;
+    let stderr_file = file.try_clone().map_err(|e| e.to_string())?;
     let mut command = base(tools, workspace, secrets);
     command
         .args([
@@ -247,13 +247,25 @@ pub fn run(
         .args(["--event", &input.event, "--branch", &input.branch])
         .arg(&derived)
         .stdout(Stdio::piped())
-        .stderr(stderr);
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().ok_or("missing engine stdout")?;
+        .stderr(Stdio::piped());
+    // Every error path terminates the engine before guest shutdown. An invalid
+    // event never leaves the engine executing after result handling aborts.
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut child = Child(command.spawn().map_err(|e| e.to_string())?);
+    let stderr = child.0.stderr.take().ok_or("missing engine stderr")?;
+    let mut stderr_mask = crate::redact::Redactor::new(secrets.values().map(String::as_str));
+    let stderr_worker = std::thread::spawn(move || stderr_mask.copy(stderr, stderr_file));
+    let mut mask = crate::redact::Redactor::new(secrets.values().map(String::as_str));
+    let stdout = child.0.stdout.take().ok_or("missing engine stdout")?;
     let mut reader = BufReader::new(stdout);
     let mut file = file;
     let mut terminal = None;
-    use std::io::Write;
     loop {
         let mut line = Vec::new();
         // Each machine event has a bounded metadata size. Logs/artifacts are
@@ -267,16 +279,17 @@ pub fn run(
             break;
         }
         if line.len() > MAX_MANIFEST {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.0.kill();
+            let _ = child.0.wait();
             return Err("oversized engine event".into());
         }
-        file.write_all(&line).map_err(|e| e.to_string())?;
+        mask.push(&line, false, &mut file)
+            .map_err(|e| e.to_string())?;
         let event: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
         if event["type"] == "run_finished" {
             if terminal.is_some() {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = child.0.kill();
+                let _ = child.0.wait();
                 return Err("multiple engine terminal events".into());
             }
             terminal = Some(match event["verdict"].as_str() {
@@ -288,7 +301,12 @@ pub fn run(
             });
         }
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = child.0.wait().map_err(|e| e.to_string())?;
+    stderr_worker
+        .join()
+        .map_err(|_| "CI stderr reader stopped")?
+        .map_err(|e| e.to_string())?;
+    mask.push(&[], true, &mut file).map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     let verdict = terminal.ok_or("engine did not report completed execution")?;
     if verdict == Verdict::Verified && !status.success() {

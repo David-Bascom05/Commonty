@@ -1373,8 +1373,8 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
- "blind-rsa-signatures",
  "blake3",
+ "blind-rsa-signatures",
  "commonty-accounts-core",
  "commonty-mail-core",
  "curve25519-dalek 4.1.3",
