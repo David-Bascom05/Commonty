@@ -45,7 +45,7 @@ fn path_allowed(method: &str, path: &str) -> bool {
     // transport. No caller-supplied absolute URL can escape the pinned host.
     if method == "GET" { return path.starts_with("/v1/log?") && !path.contains('#'); }
     method == "POST" && matches!(path, "/v1/fleet/parameters" | "/v1/fleet/checkpoint" | "/v1/fleet/challenge" |
-        "/v1/fleet/apply" | "/v1/fleet/authorize" | "/v1/fleet/box-authorize" | "/v1/fleet/lifecycle" | "/v1/fleet/quota/redeem" | "/v1/fleet/quota/refund")
+        "/v1/fleet/apply" | "/v1/fleet/authorize" | "/v1/fleet/box-authorize" | "/v1/fleet/lifecycle" | "/v1/fleet/quota/keys" | "/v1/fleet/quota/redeem" | "/v1/fleet/quota/refund")
 }
 
 fn ci_body(method: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, String> {
@@ -66,7 +66,8 @@ fn ci_body(method: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, String> {
 
 fn padded(path: &str, body: &[u8]) -> Result<Vec<u8>, String> {
     let size = if matches!(path, "/v1/fleet/apply" | "/v1/enroll") { ENROLLMENT_PAD } else { body.len().max(1).div_ceil(4096) * 4096 };
-    if body.len() > ENROLLMENT_PAD || size > ENROLLMENT_PAD { return Err("anonymous request exceeds its fixed capacity".into()); }
+    let cap = if path.starts_with("/v1/fleet/quota/") { commonty_accounts_worker::quota::REQUEST_MAX } else { ENROLLMENT_PAD };
+    if body.len() > cap || size > cap { return Err("anonymous request exceeds its fixed capacity".into()); }
     let mut out = body.to_vec(); out.resize(size, b' '); Ok(out)
 }
 
@@ -140,6 +141,9 @@ async fn request(client: &TorClient<PreferredRuntime>, host: &str, work: &Work) 
 }
 
 impl Transport for Anonymous {
+    fn ci_request(&self, origin: &str, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        Anonymous::ci_request(self, origin, method, path, body)
+    }
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
         if !path_allowed(method, path) { return Err("named or unknown operation cannot use ownership transport".into()); }
         let body = if method == "GET" { Vec::new() } else { padded(path, body)? };

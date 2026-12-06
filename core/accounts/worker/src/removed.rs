@@ -13,6 +13,7 @@ use serde_json::json;
 
 pub const REMOVED_CONTEXT: &str = "commonty users removed v1\n";
 pub const ROOTS_CONTEXT: &str = "commonty users roots v1\n";
+pub const POLICY_CONTEXT: &str = "commonty users storage policy v1\n";
 
 // Each registered account's root in force, by its storage name (its first
 // root): boxes and the storage Worker take a storage chain only when its root
@@ -48,6 +49,30 @@ pub fn removed_roots(st: &State) -> Vec<Key> {
 }
 
 impl Service {
+    /// Current serialized policy with a consumer nonce. Workers may use this
+    /// for their own metadata; piece-holding servers still replay the client-
+    /// signed log before destructive purge decisions.
+    pub fn storage_policy(&self, body: &[u8], now: u64) -> Reply {
+        #[derive(serde::Deserialize)] struct Ask { nonce: String }
+        let Ok(ask) = serde_json::from_slice::<Ask>(body) else { return Reply::error(400, "invalid policy challenge") };
+        if ask.nonce.len() != 64 || !ask.nonce.bytes().all(|b| b.is_ascii_hexdigit()) { return Reply::error(400, "invalid policy nonce"); }
+        let Some(key) = &self.access.attester else { return Reply::error(503, "no names key") };
+        let Some(expires) = now.checked_add(crate::fleet::FRESH_SECONDS) else { return Reply::error(503, "clock overflow") };
+        use commonty_accounts_core::policy::{self, Status};
+        let mut policies = serde_json::Map::new();
+        for account in &self.state().signin.accounts {
+            let p = policy::current(&self.state().policies, &account.account);
+            let (state, since, deadline) = match p.status {
+                Status::Active => (if is_removed(&self.state().names, &account.account) { "legacy-removed" } else { "active" }, 0, 0),
+                Status::Export { since, deadline } => ("export", since, deadline),
+                Status::Purged { since, deadline } => ("purged", since, deadline),
+            };
+            policies.insert(hex::encode(account.storage), json!({ "state": state, "revision": p.revision, "since": since, "deadline": deadline }));
+        }
+        let table = json!({ "policies": policies, "count": self.len(), "issued": now, "expires": expires, "nonce": ask.nonce }).to_string();
+        let signature = hex::encode(key.sign(format!("{POLICY_CONTEXT}{table}").as_bytes()).to_bytes());
+        Reply::json(json!({ "table": table, "signature": signature }))
+    }
     // GET /v1/removed: {"table": text, "signature": hex}, the text
     // {"removed": [root hex...], "count": log length} signed under
     // REMOVED_CONTEXT with the names key. It only grows: the log never

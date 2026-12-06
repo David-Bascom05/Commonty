@@ -14,6 +14,7 @@ pub mod authorization;
 pub mod fleet;
 pub mod ownership;
 pub mod privacy;
+pub mod quota;
 pub mod mailside;
 pub mod mls;
 pub mod orgs;

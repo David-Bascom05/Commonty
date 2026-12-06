@@ -115,6 +115,41 @@ impl Enrollment {
         if admitted != expected || !receipt.quota.as_ref().is_some_and(|q| q.owner_only && q.reserved_minutes == minutes) { return Err("authority changed the requested targets or runtime".into()); }
         Ok(receipt)
     }
+    /// Foreign-runner admission spends a previously sealed random reservation;
+    /// it never includes the account or device key used for monthly minting.
+    #[allow(clippy::too_many_arguments)]
+    pub fn authorize_foreign(&self, snapshot: &Snapshot, job: &Prepared, signer: &dyn Speaker, targets: &[Key], scope: Key, nonce: Key, reservation: &crate::quota::Reservation) -> Result<commonty_accounts_worker::fleet::Authorization, String> {
+        use commonty_accounts_worker::{authorization as a, fleet, quota as q};
+        if signer.public() != job.submission.action.subject || (snapshot.checkpoint.count, snapshot.checkpoint.head) != self.pin { return Err("quota job key or pinned snapshot differs".into()); }
+        let mut challenge = [0;32]; OsRng.fill_bytes(&mut challenge);
+        let current: a::LifecycleSnapshot = self.call("POST", "/v1/fleet/lifecycle", json!({"nonce":challenge}))?;
+        let clock = now()?;
+        a::verify_lifecycle(&current, &self.fleet, &self.names_key, &challenge, clock, 0, self.pin.0)?;
+        if current.names_count != snapshot.checkpoint.count {return Err("accounts changed; refresh quota snapshot".into());}
+        let enrolled = current.subjects.iter().find(|s| s.key == signer.public()).ok_or("quota job is absent")?;
+        let record = job.record_at(enrolled)?;
+        if record.kind != admission::Kind::Job {return Err("quota subject is not a job".into());}
+        let mut targets=targets.to_vec();targets.sort();
+        if targets.is_empty() || targets.len()>32 || targets.windows(2).any(|w|w[0]==w[1]) {return Err("quota target set is invalid".into());}
+        let mut expected=Vec::new();
+        for key in &targets {
+            let item=current.subjects.iter().find(|s|s.key==*key && s.kind==admission::Kind::Box && s.lifecycle==admission::Lifecycle::Active).ok_or("quota target is unavailable")?;
+            expected.push(fleet::Target {box_key:item.key,epoch:item.revision,grant_digest:item.grant_digest});
+        }
+        let mut request=q::Redeem {subject:signer.public(),enrollment_scope:record.scope,scope,bucket:reservation.bucket,period:reservation.period,minutes:reservation.minutes,
+            targets,tokens:reservation.tokens.clone(),names_count:current.names_count,registry_revision:current.revision,nonce,issued_at:clock,expires_at:clock.checked_add(30).ok_or("clock overflow")?,signature:String::new()};
+        request.signature=hex::encode(signer.sign(&q::redeem_bytes(&self.fleet,&request)));
+        let result:fleet::Authorization=self.call("POST","/v1/fleet/quota/redeem",serde_json::to_value(request).map_err(|e|e.to_string())?)?;
+        let admitted=fleet::verify_authorization(&result,&self.names_key,&self.fleet,&signer.public(),&scope,&nonce,now()?,current.revision)?;
+        if admitted!=expected || !result.quota.as_ref().is_some_and(|q|!q.owner_only && q.bucket==reservation.bucket && q.period==reservation.period && q.reserved_minutes==reservation.minutes && q.limit_minutes==reservation.minutes) {
+            return Err("quota authority changed the reservation".into());
+        }
+        Ok(result)
+    }
+    pub fn refund_quota(&self, prepared: &crate::quota::PreparedRefund, signer: &dyn Speaker) -> Result<commonty_accounts_worker::quota::MintReply, String> {
+        let request=prepared.request(&self.fleet,signer,now()?)?;
+        self.call("POST","/v1/fleet/quota/refund",serde_json::to_value(request).map_err(|e|e.to_string())?)
+    }
     fn call<T: serde::de::DeserializeOwned>(&self, method: &str, path: &str, value: serde_json::Value) -> Result<T, String> {
         let body = if method == "GET" { Vec::new() } else { serde_json::to_vec(&value).map_err(|e| e.to_string())? };
         let r = self.transport.call(method, path, &body)?;

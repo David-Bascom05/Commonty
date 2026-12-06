@@ -17,7 +17,10 @@ workers_dev = false
 routes = [{ pattern = "users.commonty.org", custom_domain = true }]
 
 [durable_objects]
-bindings = [{ name = "USERS", class_name = "Users" }]
+bindings = [
+  { name = "USERS", class_name = "Users" },
+  { name = "CONTROL_V2", class_name = "ControllerV2", script_name = "commonty-control" },
+]
 
 [[migrations]]
 tag = "v1"

@@ -431,6 +431,7 @@ struct Batch {
 }
 
 pub struct Service {
+    pub(crate) quota: crate::quota::Book,
     pub(crate) fleet: crate::admission::Book,
     owner: Key,
     admins: Vec<String>,
@@ -502,6 +503,7 @@ impl Service {
     pub fn new(owner: Key, admins: Vec<String>) -> Service {
         Service {
             fleet: crate::admission::Book::default(),
+            quota: crate::quota::Book::default(),
             owner,
             admins,
             state: State::new(owner),
@@ -653,6 +655,7 @@ impl Service {
 
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
+        if key.starts_with(crate::quota::COLD) { self.quota.supply(key, value); return; }
         if key.starts_with(crate::admission::EVIDENCE) {
             // At most one requested proof kept between the two halves of a
             // Durable Object request; never cache the full fleet's proofs.
@@ -674,6 +677,9 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
+            if k == crate::quota::STORED {
+                s.quota = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?; continue;
+            }
             if k == crate::admission::STORED {
                 s.fleet = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?;
                 continue;
@@ -1763,6 +1769,10 @@ impl Service {
             return Reply::error(404, "not found");
         };
         let post = method == "POST";
+        if let Some(route) = rest.strip_prefix("fleet/quota/") {
+            if !post { return Reply::error(405, "quota requests use POST"); }
+            return self.quota_route(route, body, now).unwrap_or_else(|e| Reply::error(409, &e));
+        }
         if let Some(route) = rest.strip_prefix("fleet/") {
             if !post { return Reply::error(405, "fleet authority requests use POST"); }
             return self.fleet_route(route, body, now, rng).unwrap_or_else(|e| Reply::error(409, &e));
@@ -1790,6 +1800,7 @@ impl Service {
             }
             "removed" if method == "GET" => self.removed_table(),
             "roots" if method == "GET" => self.roots_table(),
+            "storage-policy" if method == "POST" => self.storage_policy(body, now),
             "batch" if post => got(self.batch(body, now)),
             "hold" if post => got(self.hold(body, now)),
             "is-this-you" if method == "GET" => self.hold_page(query, now),

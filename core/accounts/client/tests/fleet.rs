@@ -102,6 +102,33 @@ fn protected_admin_epoch_opens_only_for_its_recipient_and_backend_key_substituti
     assert_eq!(start.quota.unwrap().reserved_minutes, 60);
     next.minutes = 0; next.signature = hex::encode(key(32).sign(&authorization::request_bytes(&fleet, &next)));
     assert!(book.authorize_owner(&fleet, &next, &key(77), clock).is_err());
+    // End-to-end common-key provisioning, sealed mint retry, and anonymous
+    // spend use the real lazy Users routes rather than a fake quota oracle.
+    let schedule = users.prepare_quota_schedule(&account, &key(2)).unwrap().unwrap();
+    let schedule = commonty_accounts::quota::PreparedSchedule::from_protected(&schedule.protected_bytes().unwrap()).unwrap();
+    users.install_quota_schedule(&schedule).unwrap();
+    users.install_quota_schedule(&schedule).unwrap();
+    assert!(users.prepare_quota_schedule(&account, &key(2)).unwrap().is_none());
+    let mut wallet = users.quota_wallet().unwrap();
+    let mint = users.prepare_quota_mint(&account, &key(2), &wallet, 2).unwrap();
+    let mint = commonty_accounts::quota::PreparedMint::from_protected(&mint.protected_bytes().unwrap()).unwrap();
+    let answer = users.mint_quota(&account, &key(2), &mint).unwrap();
+    wallet.finish(&fleet, &mint, &answer).unwrap();
+    let reservation = wallet.reserve(2).unwrap();
+    wallet.finish(&fleet, &mint, &users.mint_quota(&account, &key(2), &mint).unwrap()).unwrap();
+    assert_eq!(wallet.available(), 0, "retrying an old mint cannot resurrect reserved wallet tokens");
+    // RSA generation advances real client time; advance the deterministic
+    // authority clock too before checking fresh action receipts.
+    let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    *local.now.lock().unwrap() = clock;
+    let snapshot = anonymous.snapshot_at(clock).unwrap();
+    let foreign = anonymous.authorize_foreign(&snapshot, &job, &key(32), &[enrolled.key], [44;32], [45;32], &reservation).unwrap();
+    assert_eq!(foreign.quota.as_ref().unwrap().bucket, reservation.bucket);
+    assert!(!foreign.quota.unwrap().owner_only);
+    let refreshed = anonymous.authorize_foreign(&snapshot, &job, &key(32), &[enrolled.key], [46;32], [47;32], &reservation).unwrap();
+    assert_eq!(refreshed.scope, [46;32]);
+    let mut stolen = reservation.clone(); stolen.bucket = [48;32];
+    assert!(anonymous.authorize_foreign(&snapshot, &job, &key(32), &[enrolled.key], [44;32], [49;32], &stolen).is_err());
     let snapshot = anonymous.snapshot_at(clock).unwrap();
     assert_eq!(anonymous.lifecycle(&restored, &snapshot, &device, admission::Operation::Pause).unwrap().lifecycle, admission::Lifecycle::Paused);
     assert!(anonymous.is_enrolled(&snapshot, &restored).is_err());
