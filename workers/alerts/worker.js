@@ -94,14 +94,35 @@ export class Box {
   constructor(ctx, env) {
     this.storage = ctx.storage;
     this.env = env;
+    this.pending = Promise.resolve();
+  }
+
+  serial(operation) {
+    const run = this.pending.then(operation);
+    this.pending = run.catch(() => {});
+    return run;
+  }
+
+  async complete(result) {
+    for (const [path, body] of result?.notifications ?? []) await tell(this.env.FLEET, 'fleet', path, body);
+    if (result?.later) return result.later();
+    return result?.response ?? result;
   }
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    // Read-only views never wait on a report notifying Fleet. Mutations are
+    // serialized, and cross-object calls happen afterwards to avoid cycles
+    // with a fleet list update waiting for /expect or /forget.
+    if (path === '/rollout') return text(200, JSON.stringify(await this.view()));
+    if (!['/report', '/expect', '/question', '/forget'].includes(path)) return text(200, JSON.stringify(await this.status()));
+    return this.complete(await this.serial(() => this.handle(request, path)));
+  }
+
+  async handle(request, path) {
     const body = await request.json();
     if (path === '/report') return this.report(body);
     if (path === '/expect') return this.expect(body);
-    if (path === '/rollout') return text(200, JSON.stringify(await this.view()));
     if (path === '/question') return this.question(body);
     if (path === '/forget') {
       await this.storage.deleteAlarm();
@@ -176,15 +197,16 @@ export class Box {
         console.error(`not mailed: ${error.message}`);
       }
     }
-    if (release) await this.kept(release, checks, open, before, seen);
+    const notifications = release ? await this.kept(release, checks, open, before, seen) : [];
     await this.storage.put('seen', { at, when: now(), silent });
     await this.watch(now());
-    return text(200);
+    return { response: text(200), notifications };
   }
 
   // Which release the box keeps, and since when it has been healthy on it:
   // nothing on trial, what it keeps booted, and nothing wrong that counts
   async kept(release, checks, open, before, seen) {
+    const notifications = [];
     const previous = await this.storage.get('release');
     await this.storage.put('release', release);
     const wrong = [...new Set([...checks.filter((c) => !c.ok).map((c) => c.name), ...Object.keys(open)])]
@@ -219,7 +241,7 @@ export class Box {
     const recorded = await this.storage.get('failure');
     if (recorded) {
       const box = await this.storage.get('box');
-      await tell(this.env.FLEET, 'fleet', '/observed', { box: box.name, failure: recorded });
+      notifications.push(['/observed', { box: box.name, failure: recorded }]);
     }
     if (release.rollback) {
       const box = await this.storage.get('box');
@@ -228,8 +250,9 @@ export class Box {
         : release.failed === counter ? 'failed'
           : release.trial === counter ? 'on trial'
             : release.kept === counter && release.booted ? 'kept' : 'pending';
-      await tell(this.env.FLEET, 'fleet', '/outcome', { box: box.name, counter, target, withdrawn, outcome });
+      notifications.push(['/outcome', { box: box.name, counter, target, withdrawn, outcome }]);
     }
+    return notifications;
   }
 
   async recordFailure(failure) {
@@ -270,7 +293,7 @@ export class Box {
     }
     await this.storage.put('asked', at);
     const before = release.urgent ? [] : order.slice(0, place);
-    return tell(this.env.FLEET, 'fleet', '/rollout', { box: box.name, counter: release.counter, before });
+    return { later: () => tell(this.env.FLEET, 'fleet', '/rollout', { box: box.name, counter: release.counter, before }) };
   }
 
   // what the rollout needs to know of this box
@@ -287,6 +310,11 @@ export class Box {
   }
 
   async alarm() {
+    return this.complete(await this.serial(() => this.handleAlarm()));
+  }
+
+  async handleAlarm() {
+    const notifications = [];
     const box = await this.storage.get('box');
     const seen = await this.storage.get('seen');
     if (!box) return;
@@ -303,11 +331,11 @@ export class Box {
       if (!seen.silent || failure?.counter !== candidate) {
         failure = await this.recordFailure({ counter: candidate, why: 'went silent during the rollout' });
       }
-      await tell(this.env.FLEET, 'fleet', '/observed', { box: box.name, failure });
+      notifications.push(['/observed', { box: box.name, failure }]);
     }
     if (seen.silent && now() - seen.reminded < remind) {
       await this.storage.setAlarm((seen.reminded + remind) * 1000);
-      return;
+      return { notifications };
     }
     const hours = Math.round((now() - seen.when) / 3600);
     try {
@@ -323,6 +351,7 @@ export class Box {
       console.error(`not mailed: ${error.message}`);
       await this.storage.setAlarm((now() + RETRY) * 1000);
     }
+    return { notifications };
   }
 
   async status() {
@@ -444,7 +473,9 @@ export class Fleet {
         continue;
       }
       const v = await (await tell(this.env.BOX, name, '/rollout')).json();
-      const on = v.healthy && v.healthy.counter >= counter;
+      const on = v.healthy && v.release?.booted && v.release.trial === null &&
+        v.healthy.counter === v.release.kept && v.healthy.bootId === v.release.bootId &&
+        v.healthy.counter >= counter;
       if (on && now() - v.when < silence && now() - v.healthy.since >= settle) continue;
       if (now() - v.when >= silence) {
         // offline before it began, and it never said it started: skipped.

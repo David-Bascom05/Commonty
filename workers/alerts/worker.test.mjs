@@ -529,3 +529,33 @@ test('a new failure in the resume second is not hidden by clock granularity', as
   await s.report('a', k.a, [...sick, release(5)], sameSecond);
   assert.equal((await may('a', 5, [])).go, false);
 });
+
+test('concurrent duplicate reports are accepted only once', async () => {
+  const [s, k] = await fleet('a');
+  later(1);
+  const at = now();
+  const answers = await Promise.all([
+    s.report('a', k.a, [...well, release(5)], at),
+    s.report('a', k.a, [...well, release(5)], at),
+  ]);
+  assert.deepEqual(answers.map(([code]) => code).sort(), [200, 403]);
+});
+
+test('a report and a fleet list update cannot deadlock each other', { timeout: 2000 }, async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(5)]);
+  const send = s.env.MAIL.send;
+  let entered;
+  const waiting = new Promise((resolve) => { entered = resolve; });
+  let releaseMail;
+  const gate = new Promise((resolve) => { releaseMail = resolve; });
+  s.env.MAIL.send = async (m) => { entered(); await gate; return send(m); };
+  const report = s.report('a', k.a, [...sick, release(5)]);
+  await waiting;
+  const publish = s.publish({ a: { key: k.a.public, owner: 'admin' } });
+  releaseMail();
+  assert.deepEqual((await Promise.all([report, publish])).map(([code]) => code), [200, 200]);
+  assert.equal((await may('a', 5, [])).go, false);
+});

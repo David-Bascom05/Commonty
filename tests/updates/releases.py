@@ -98,7 +98,10 @@ worker.wait_for_open_port(5000)
 worker.wait_for_unit("alerts.service")
 worker.wait_for_open_port(8001)
 # The enrolled fixture's laptop config predates the local alerts service.
-fleet = json.loads(laptop.succeed("cat /tmp/fleet/fleet/fleet.json"))
+fleet = json.loads(laptop.succeed(
+    "if test -f /tmp/fleet/fleet/fleet.json; then cat /tmp/fleet/fleet/fleet.json; else echo '{}'; fi"
+))
+fleet["adminKeys"] = [str(nix["adminPublicKey"])]
 fleet["alertsUrl"] = "http://192.168.1.250:8001"
 laptop.succeed(f"echo {shlex.quote(json.dumps(fleet))} > /tmp/fleet/fleet/fleet.json")
 laptop.succeed("commonty alerts publish --repo /tmp/fleet --key /etc/admin-key")
