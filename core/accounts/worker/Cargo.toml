@@ -9,6 +9,11 @@ rust-version.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Other Workers reuse the checked protocol without exporting this Worker's
+# Cloudflare fetch handler and Durable Object.
+library = []
+
 [dependencies]
 commonty-accounts-core = { path = "../core" }
 ed25519-dalek = "2"
