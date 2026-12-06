@@ -85,18 +85,32 @@ impl Helper {
         let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.iter().cloned().collect() })?;
         let names: Vec<String> =
             v["packs"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
-        for p in names {
+        let mut imported = Vec::new();
+        for _ in &names {
             let mut bytes = Vec::new();
             self.agent.take(&mut bytes, commonty_agent::proto::MOST_PACK)?;
-            // Protect unreferenced objects from concurrent repacking until
-            // the Git process that called us installs its fetched refs.
-            if let Some(keep) = self.git.index_pack_kept(&bytes)? {
-                writeln!(out, "lock {}", keep.display()).map_err(|e| e.to_string())?;
-                out.flush().map_err(|e| e.to_string())?;
-            }
-            done.insert(p);
-            let text: String = done.iter().map(|p| format!("{p}\n")).collect();
-            save(&file, text.as_bytes())?;
+            imported.push(self.git.index_pack_kept(&bytes)?);
+        }
+        if imported.is_empty() { return Ok(()); }
+        let mut combined = if imported.len() == 1 {
+            imported.pop().ok_or("no imported pack")?
+        } else {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let scratch = self.state.join(format!("fetch-{}-{n}.pack", std::process::id()));
+            self.git.combine_packs(&mut imported, &scratch)?
+        };
+        // Only now may intermediate keeps go: every imported object has a
+        // protected copy. An error before this point leaves the cache unchanged.
+        drop(imported);
+        done.extend(names);
+        let text: String = done.iter().map(|p| format!("{p}\n")).collect();
+        save(&file, text.as_bytes())?;
+        if let Some(keep) = &combined.keep {
+            writeln!(out, "lock {}", keep.display()).map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
+            // Git accepts one keep and removes it after installing the refs.
+            let _ = combined.keep.take();
         }
         Ok(())
     }

@@ -2,7 +2,7 @@
 // never by code of ours. Every call runs in the repository git started the
 // helper for (GIT_DIR is in the environment), or in `dir` when given.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -10,6 +10,28 @@ use std::process::{Command, Stdio};
 pub struct Git {
     // a repository to run in; None for the one in the environment
     pub dir: Option<PathBuf>,
+}
+
+/// An imported pack and only the keep created by this import. Temporary
+/// keeps are released on errors; the remote helper transfers one to Git.
+pub struct KeptPack {
+    id: String,
+    pub keep: Option<PathBuf>,
+}
+
+impl Drop for KeptPack {
+    fn drop(&mut self) {
+        if let Some(path) = &self.keep {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+struct ScratchPack(PathBuf);
+impl Drop for ScratchPack {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl Git {
@@ -155,17 +177,17 @@ impl Git {
 
     // a pack taken into the repository by git, which checks every object
     pub fn index_pack(&self, pack: &[u8]) -> Result<(), String> {
-        self.index_pack_inner(pack, false).map(|_| ())
+        self.index_pack_inner(&mut &pack[..], false).map(|_| ())
     }
 
     /// Keep a fetched pack until the caller has installed refs. The remote
     /// helper hands the returned file to Git with its `lock` protocol line;
     /// Git removes it after completing the fetch. An existing keep is not ours.
-    pub fn index_pack_kept(&self, pack: &[u8]) -> Result<Option<PathBuf>, String> {
-        self.index_pack_inner(pack, true)
+    pub fn index_pack_kept(&self, pack: &[u8]) -> Result<KeptPack, String> {
+        self.index_pack_inner(&mut &pack[..], true)
     }
 
-    fn index_pack_inner(&self, pack: &[u8], keep: bool) -> Result<Option<PathBuf>, String> {
+    fn index_pack_inner(&self, pack: &mut dyn Read, keep: bool) -> Result<KeptPack, String> {
         let mut command = self.cmd();
         command.args(["index-pack", "--stdin", "--fix-thin"]);
         if keep {
@@ -178,7 +200,7 @@ impl Git {
             .spawn()
             .map_err(|e| format!("git: {e}"))?;
         let mut i = child.stdin.take().ok_or("git index-pack: no input")?;
-        let wrote = i.write_all(pack);
+        let wrote = std::io::copy(pack, &mut i);
         drop(i);
         let o = child.wait_with_output().map_err(|e| e.to_string())?;
         if !o.status.success() || wrote.is_err() {
@@ -188,18 +210,79 @@ impl Git {
             ));
         }
         let output = String::from_utf8(o.stdout).map_err(|_| "git index-pack: invalid output")?;
-        match output.trim().strip_prefix("keep\t") {
-            Some(hash) if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                let path = self.out(&["rev-parse", "--path-format=absolute", "--git-path",
-                    &format!("objects/pack/pack-{hash}.keep")])?;
-                if path.contains(['\n', '\r']) {
-                    return Err("the repository path cannot be represented in Git's lock protocol".into());
-                }
-                Ok(Some(PathBuf::from(path)))
-            }
-            Some(_) => Err("git index-pack: invalid pack identity".into()),
-            None => Ok(None),
+        let (kind, hash) = output.trim().split_once('\t').ok_or("git index-pack: invalid output")?;
+        if !matches!(kind, "keep" | "pack") || hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("git index-pack: invalid pack identity".into());
         }
+        let keep = if kind == "keep" { Some(self.pack_path(hash, "keep")?) } else { None };
+        Ok(KeptPack { id: hash.to_string(), keep })
+    }
+
+    fn pack_path(&self, hash: &str, extension: &str) -> Result<PathBuf, String> {
+        let path = self.out(&[
+            "rev-parse", "--path-format=absolute", "--git-path",
+            &format!("objects/pack/pack-{hash}.{extension}"),
+        ])?;
+        if path.contains(['\n', '\r']) {
+            return Err("the repository path cannot be represented in Git's lock protocol".into());
+        }
+        Ok(PathBuf::from(path))
+    }
+
+    /// Git's fetch helper protocol accepts just one keep. Repack every
+    /// incoming object (including objects not reached by the requested refs)
+    /// into one pack, through a private file rather than a second large buffer.
+    /// Intermediate keeps remain live until the combined pack is protected.
+    pub fn combine_packs(&self, packs: &mut [KeptPack], path: &Path) -> Result<KeptPack, String> {
+        let output = commonty_agent::server::private_file(path).map_err(|e| e.to_string())?;
+        let scratch = ScratchPack(path.to_path_buf());
+        let mut child = self.cmd().args(["pack-objects", "--stdout", "--delta-base-offset"])
+            .stdin(Stdio::piped()).stdout(output).stderr(Stdio::piped()).spawn()
+            .map_err(|e| format!("git pack-objects: {e}"))?;
+        let mut input = child.stdin.take().ok_or("git pack-objects: no input")?;
+        let feed = (|| {
+            for pack in packs.iter() {
+                let index = std::fs::File::open(self.pack_path(&pack.id, "idx")?).map_err(|e| e.to_string())?;
+                let mut listed = self.cmd().arg("show-index").stdin(index)
+                    .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+                let objects = listed.stdout.take().ok_or("git show-index: no output")?;
+                let copied = (|| {
+                    for line in BufReader::new(objects).lines() {
+                        let line = line.map_err(|e| e.to_string())?;
+                        let object = line.split_whitespace().nth(1).ok_or("git show-index: missing object")?;
+                        if object.len() != 40 || !object.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return Err("git show-index: invalid object".to_string());
+                        }
+                        writeln!(input, "{object}").map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                })();
+                if copied.is_err() { let _ = listed.kill(); }
+                let listed = listed.wait_with_output().map_err(|e| e.to_string())?;
+                copied?;
+                if !listed.status.success() {
+                    return Err(format!("git show-index: {}", String::from_utf8_lossy(&listed.stderr).trim()));
+                }
+            }
+            Ok::<(), String>(())
+        })();
+        drop(input);
+        if feed.is_err() { let _ = child.kill(); }
+        let result = child.wait_with_output().map_err(|e| e.to_string())?;
+        feed?;
+        if !result.status.success() {
+            return Err(format!("git pack-objects: {}", String::from_utf8_lossy(&result.stderr).trim()));
+        }
+        let mut file = std::fs::File::open(&scratch.0).map_err(|e| e.to_string())?;
+        let mut combined = self.index_pack_inner(&mut file, true)?;
+        // Repacking identical object sets may reproduce an input pack. Its
+        // existing keep belongs to us, so transfer it instead of deleting it.
+        if let Some(original) = packs.iter_mut().find(|p| {
+            combined.keep.is_none() && p.id == combined.id && p.keep.is_some()
+        }) {
+            combined.keep = original.keep.take();
+        }
+        Ok(combined)
     }
 
     // Every blob `want` brings and `have` lacks: (id, size, path)
@@ -380,6 +463,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn combined_fetch_keeps_every_incoming_object_with_one_lock() {
+        let source = tempfile::tempdir().unwrap();
+        let from = Git::at(source.path());
+        from.out(&["init", "-q", "--bare"]).unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let fetched = Git::at(destination.path());
+        fetched.out(&["init", "-q", "--bare"]).unwrap();
+        let mut ids = Vec::new();
+        let mut imported = Vec::new();
+        for bytes in [b"first object's bytes".as_slice(), b"second object's different bytes".as_slice()] {
+            let mut hash = from.cmd().args(["hash-object", "-w", "--stdin"])
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            hash.stdin.take().unwrap().write_all(bytes).unwrap();
+            let object = hash.wait_with_output().unwrap();
+            assert!(object.status.success());
+            let id = String::from_utf8(object.stdout).unwrap().trim().to_string();
+            let (pack, _) = from.pack(std::slice::from_ref(&id), &[]).unwrap();
+            imported.push(fetched.index_pack_kept(&pack).unwrap());
+            ids.push(id);
+        }
+        let scratch = destination.path().join("incoming.pack");
+        let mut combined = fetched.combine_packs(&mut imported, &scratch).unwrap();
+        assert!(!scratch.exists());
+        drop(imported);
+        let keeps = || std::fs::read_dir(destination.path().join("objects/pack")).unwrap()
+            .filter_map(Result::ok).filter(|e| e.path().extension().is_some_and(|e| e == "keep")).count();
+        assert_eq!(keeps(), 1, "only the one Git can release remains");
+        fetched.out(&["gc", "--prune=now"]).unwrap();
+        for id in &ids { assert!(fetched.has(id), "every incoming object must survive"); }
+        fetched.out(&["update-ref", "refs/tags/fetched", &ids[0]]).unwrap();
+        std::fs::remove_file(combined.keep.take().unwrap()).unwrap();
+        assert_eq!(keeps(), 0);
+        fetched.out(&["gc", "--prune=now"]).unwrap();
+        fetched.out(&["fsck", "--full"]).unwrap();
+        assert!(fetched.has(&ids[0]));
+    }
+
+    #[test]
     fn fetched_pack_survives_gc_until_refs_are_installed() {
         let source = tempfile::tempdir().unwrap();
         let from = Git::at(source.path());
@@ -403,14 +524,15 @@ mod tests {
         let destination = tempfile::tempdir().unwrap();
         let fetched = Git::at(destination.path());
         fetched.out(&["init", "-q", "--bare"]).unwrap();
-        let keep = fetched.index_pack_kept(&pack).unwrap().expect("new keep");
+        let mut imported = fetched.index_pack_kept(&pack).unwrap();
+        let keep = imported.keep.as_ref().expect("new keep");
         assert!(keep.is_absolute() && keep.is_file());
         // A duplicate import must not claim another fetch's keep for cleanup.
-        assert!(fetched.index_pack_kept(&pack).unwrap().is_none());
+        assert!(fetched.index_pack_kept(&pack).unwrap().keep.is_none());
         fetched.out(&["gc", "--prune=now"]).unwrap();
         assert!(fetched.has(&oid), "unreferenced fetch data must survive maintenance");
         fetched.out(&["update-ref", "refs/tags/fetched", &oid]).unwrap();
-        std::fs::remove_file(keep).unwrap();
+        std::fs::remove_file(imported.keep.take().unwrap()).unwrap();
         fetched.out(&["gc", "--prune=now"]).unwrap();
         fetched.out(&["fsck", "--full"]).unwrap();
         assert!(fetched.has(&oid), "the ref retains the object after the keep is released");
