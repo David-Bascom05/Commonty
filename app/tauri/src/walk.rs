@@ -763,16 +763,19 @@ fn android() -> Vec<Step> {
 }
 
 // the organisation steps (walk_org.rs), before the step named `at`
+#[cfg(not(target_os = "android"))]
 fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str, &'static str)]) -> Vec<Step> {
     let i = steps.iter().position(|st| st.name == at).unwrap_or(steps.len());
     steps.splice(i..i, more.iter().map(|(n, a, e)| s(n, a, e)));
     steps
 }
 
+#[cfg(not(target_os = "android"))]
 fn desktop_all() -> Vec<Step> {
     with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP)
 }
 
+#[cfg(not(target_os = "android"))]
 fn phone_all() -> Vec<Step> {
     with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE)
 }

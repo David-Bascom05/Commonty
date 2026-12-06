@@ -177,6 +177,7 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
 /// The walk's steps through the Organisations tab, an organisation's page, a person's page, adding
 /// a person and a grant, a team made and removed, the settings, a family,
 /// grants only, founding one, and the spaces (walk.rs puts them before Locked)
+#[cfg(not(target_os = "android"))]
 pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
      "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'Family,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
@@ -235,6 +236,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 ];
 
 /// At phone width: an organisation's page, one column (before PhoneLocked)
+#[cfg(not(target_os = "android"))]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
     "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
