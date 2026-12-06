@@ -18,6 +18,7 @@ pub struct Mls<'a> {
     pub way: &'a dyn Speaker,
 }
 
+#[derive(Debug)]
 pub enum Posted {
     At(u64),
     // the log has `count` entries: read them first

@@ -759,8 +759,12 @@ impl Book {
         let text = serde_json::to_string(&s).map_err(|_| bad())?;
         let back = matches!(op_from(&s.change.op), Ok(Parsed::Op(op)) if takes_back(&op));
         let headroom = snapshot_headroom(&a);
-        let before = match self.chains.get(&id) {
-            Some(h) => people(&h.access, &h.create.whose),
+        // who the record reached before: (everyone it names, who belongs)
+        let before: std::collections::BTreeMap<Key, bool> = match self.chains.get(&id) {
+            Some(h) => people(&h.access, &h.create.whose)
+                .into_iter()
+                .map(|k| (k, belongs(&h.access, &k) || k == h.create.whose))
+                .collect(),
             None => Default::default(),
         };
         let mut held = match self.chains.get(&id) {
@@ -776,14 +780,21 @@ impl Book {
         w.put.insert(stored_key(&id, index), text.clone());
         // who belongs to it, for `mine`, changed only where it changed
         let after = people(&held.access, &cr.whose);
-        for k in before.union(&after) {
-            let mark = format!("{}{}", mark_prefix(k), hex::encode(id));
-            if belongs(&held.access, k) || *k == cr.whose {
-                if !before.contains(k) || !self.cold.contains_key(&mark) {
-                    w.put.insert(mark.clone(), "1".into());
-                    if cfg!(not(target_arch = "wasm32")) {
-                        self.cold.insert(mark, "1".into());
-                    }
+        let mut all: Vec<Key> = before.keys().copied().collect();
+        all.extend(after.iter().copied());
+        all.sort();
+        all.dedup();
+        for k in all {
+            let was = before.get(&k).copied().unwrap_or(false);
+            let is = belongs(&held.access, &k) || k == cr.whose;
+            if was == is {
+                continue;
+            }
+            let mark = format!("{}{}", mark_prefix(&k), hex::encode(id));
+            if is {
+                w.put.insert(mark.clone(), "1".into());
+                if cfg!(not(target_arch = "wasm32")) {
+                    self.cold.insert(mark, "1".into());
                 }
             } else {
                 w.delete.push(mark.clone());

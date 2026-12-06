@@ -16,21 +16,22 @@ use commonty_storage::keys::Signers;
 // access record the pushing devices keep beside it (`access/<hash>`, each
 // change as the users Worker stores it), checked here against the names log,
 // in order, each change chained by hash to the one before. What the box kept
-// is the record's start and is never replaced; a device's change is taken
-// only at the next index. Two changes at one index that both check are two
-// histories: the record fails closed (as a device refuses another history
-// than the one it saw) until a device puts the box right. A kept or brought
-// change that never checks is set aside. The record must be the space
-// owner's (the account whose root that is) or an organisation that account
-// founded.
+// is the record's start and wins at its indexes: a brought change at one is
+// passed over. A brought change is taken only past what is kept, one that
+// checks at the next index; two that both check there are two histories and
+// neither is taken (a device puts the box right by bringing the one the
+// Worker serves next). A kept change that cannot be checked yet (a names log
+// or clock behind it) stops the record: nothing is served from a shorter
+// one. A kept change that fails for good beside one that checks at its index
+// is set aside. The record must be the space owner's (the account whose root
+// that is) or an organisation that account founded.
 #[derive(Debug)]
 pub enum Record {
     // no record, or not this space's
     None,
-    // two histories
-    Fork(u64),
-    // the record, the brought changes newly taken, and the kept ones that
-    // never checked
+    // what is kept does not check, or not yet: serve nothing
+    Stopped(u64),
+    // the record, the brought changes newly taken, and the kept ones set aside
     Checked { access: Access, taken: Vec<Stored>, aside: Vec<Stored> },
 }
 
@@ -41,42 +42,84 @@ pub fn extend_record(
     space_owner: &Key,
     now: u64,
 ) -> Record {
-    let Some(first) = kept.iter().chain(live).find(|s| s.change.index == 0) else {
+    use std::collections::BTreeMap;
+    let mut kept_at: BTreeMap<u64, Vec<&Stored>> = BTreeMap::new();
+    for s in kept {
+        let v = kept_at.entry(s.change.index).or_default();
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    }
+    let mut live_at: BTreeMap<u64, Vec<&Stored>> = BTreeMap::new();
+    for s in live {
+        let v = live_at.entry(s.change.index).or_default();
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    }
+    let Some(first) = kept_at.get(&0).or_else(|| live_at.get(&0)).and_then(|v| v.first()) else {
         return Record::None;
     };
     let Ok(id) = commonty_accounts::users::hex32(&first.change.record) else {
         return Record::None;
     };
+    // a change that only cannot be checked yet
+    let not_yet = |s: &Stored| s.names_at > log.records.len() as u64 || s.change.at > now.saturating_add(300);
     let mut ck = Checker::new(&log.fleet, Some(&log.admins), &id);
-    let mut taken = Vec::new();
-    let mut used: Vec<&Stored> = Vec::new();
-    loop {
-        let next = ck.len();
-        // the kept first, then the brought; every distinct one that checks
-        let mut passing: Vec<(Checker, &Stored, bool)> = Vec::new();
-        for (s, brought) in kept.iter().map(|s| (s, false)).chain(live.iter().map(|s| (s, true))) {
-            if s.change.index != next || passing.iter().any(|(_, p, _)| *p == s) {
-                continue;
+    let mut aside = Vec::new();
+    let last_kept = kept_at.keys().next_back().copied();
+    // what is kept, every index of it
+    while let Some(cands) = kept_at.get(&ck.len()) {
+        let at = ck.len();
+        if cands.iter().any(|s| not_yet(s)) {
+            return Record::Stopped(at);
+        }
+        if cands.len() == 1 {
+            // the usual case, checked in place (a failure stops it anyway)
+            if ck.feed(&log.records, cands[0], now).is_err() {
+                return Record::Stopped(at);
             }
+            continue;
+        }
+        let mut passing = None;
+        for s in cands {
             let mut c = ck.clone();
             if c.feed(&log.records, s, now).is_ok() {
-                passing.push((c, s, brought));
+                if passing.is_some() {
+                    // two kept histories: what this box took before was wrong
+                    return Record::Stopped(at);
+                }
+                passing = Some(c);
+            } else {
+                aside.push((*s).clone());
             }
         }
-        match passing.len() {
-            0 => break,
-            1 => {
-                let (c, s, brought) = passing.pop().unwrap_or_else(|| unreachable!());
-                ck = c;
-                used.push(s);
-                if brought && !kept.contains(s) {
-                    taken.push(s.clone());
-                }
-            }
-            _ => return Record::Fork(next),
+        match passing {
+            Some(c) => ck = c,
+            None => return Record::Stopped(at),
         }
     }
-    let aside: Vec<Stored> = kept.iter().filter(|s| !used.contains(s)).cloned().collect();
+    if last_kept.is_some_and(|l| l >= ck.len()) {
+        // a gap in what is kept
+        return Record::Stopped(ck.len());
+    }
+    // what devices bring, past it
+    let mut taken = Vec::new();
+    while let Some(cands) = live_at.get(&ck.len()) {
+        let mut passing: Vec<(Checker, &Stored)> = Vec::new();
+        for s in cands {
+            let mut c = ck.clone();
+            if c.feed(&log.records, s, now).is_ok() {
+                passing.push((c, s));
+            }
+        }
+        if passing.len() != 1 {
+            break;
+        }
+        let (c, s) = passing.pop().unwrap_or_else(|| unreachable!());
+        ck = c;
+        taken.push(s.clone());
+    }
     let Ok(ch) = ck.chain() else {
         return Record::None;
     };

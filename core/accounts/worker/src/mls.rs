@@ -58,8 +58,8 @@ pub const GROUP_KEEP: usize = 1024;
 pub const SMALL: usize = 256 << 10;
 // packages one account takes an hour
 pub const TAKES_AN_HOUR: u32 = 512;
-// every group's bytes together: only a guard on the object's memory
-pub const ALL_BYTES: usize = 512 << 20;
+// every group's bytes together, well inside a Durable Object's 128 MB
+pub const ALL_BYTES: usize = 48 << 20;
 
 // The bounds on what the logs keep, Limits::default() on Cloudflare; tests
 // make them small.
@@ -85,12 +85,12 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Limits {
         Limits {
-            way_bytes: 4 << 20,
-            account_bytes: 16 << 20,
-            small_way: 8 << 20,
-            small_account: 32 << 20,
+            way_bytes: 2 << 20,
+            account_bytes: 4 << 20,
+            small_way: 2 << 20,
+            small_account: 4 << 20,
             all: ALL_BYTES,
-            reserve: 32 << 20,
+            reserve: 12 << 20,
             posts_way: 120,
             posts_account: 480,
             need_keep: 64,
@@ -315,8 +315,9 @@ pub fn private_head(b: &[u8]) -> Option<(u64, &[u8])> {
 
 pub const TAG_LEN: usize = 41;
 
-// the claimed epoch, record place and log position of a bundle's commit
-fn commit_header(bundle: &str) -> Option<(u64, u64, u64)> {
+// the claimed epoch, record place, names log place and log position of a
+// bundle's commit
+fn commit_header(bundle: &str) -> Option<(u64, u64, u64, u64)> {
     let raw = B64.decode(bundle).ok()?;
     let s = serde_json::from_slice::<BundleShape>(&raw).ok()?;
     let c = B64.decode(&s.c).ok()?;
@@ -325,7 +326,7 @@ fn commit_header(bundle: &str) -> Option<(u64, u64, u64)> {
         return None;
     }
     let n = |i: usize| aad.get(i..i + 8).and_then(|x| x.try_into().ok()).map(u64::from_be_bytes);
-    Some((epoch, n(0)?, n(32)?))
+    Some((epoch, n(0)?, n(8)?, n(32)?))
 }
 
 // an MLS PrivateMessage of the group `g`
@@ -400,8 +401,9 @@ struct Log {
     entries: std::collections::VecDeque<Entry>,
     // per way: bytes kept
     bytes: BTreeMap<String, usize>,
-    // ways that said they are too far behind, to be removed and added again
-    behind: std::collections::BTreeSet<Key>,
+    // ways that said they are too far behind, to be removed and added
+    // again, each with the accounts that took a package of it since
+    behind: BTreeMap<Key, std::collections::BTreeSet<Key>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -489,7 +491,7 @@ impl Store {
         }
         if let Some((g, way)) = k.strip_prefix("b:").and_then(|r| r.split_once(':')) {
             let (g, way) = (hex32(g).map_err(|_| corrupt())?, hex32(way).map_err(|_| corrupt())?);
-            self.logs.entry(g).or_default().behind.insert(way);
+            self.logs.entry(g).or_default().behind.entry(way).or_default();
             return Ok(true);
         }
         if !k.starts_with("l:") {
@@ -548,37 +550,11 @@ impl Store {
     // needed one asks to be added again (keys::ring). False when nothing is
     // left to evict.
     fn evict_for(&mut self, need: usize, ceiling: usize, need_keep: usize, w: &mut Writes) -> bool {
-        while self.all + need > ceiling {
-            let mut usage: BTreeMap<&String, usize> = BTreeMap::new();
-            for (o, n) in self.acct_all.iter().chain(self.acct_small.iter()) {
-                *usage.entry(o).or_default() += n;
-            }
-            let mut by_use: Vec<(&String, usize)> = usage.into_iter().collect();
-            by_use.sort_by(|x, y| y.1.cmp(&x.1));
-            // the first account, by use, with an entry that is not its group's newest
-            let mut found = None;
-            'accounts: for (o, _) in &by_use {
-                for (g, log) in &self.logs {
-                    // a group's newest entries, and its newest Welcome, are
-                    // what members and joiners most likely still need
-                    let last = log.entries.len().saturating_sub(need_keep.max(1));
-                    let welcome = log.entries.iter().rposition(|e| bundle_welcomes_b64(&e.b));
-                    if let Some(i) = log
-                        .entries
-                        .iter()
-                        .take(last)
-                        .enumerate()
-                        .position(|(j, e)| &e.o == *o && !e.b.is_empty() && Some(j) != welcome)
-                    {
-                        found = Some((*g, i));
-                        break 'accounts;
-                    }
-                }
-            }
-            let Some((g, i)) = found else {
-                return false;
-            };
-            let Some(log) = self.logs.get_mut(&g) else { return false };
+        let Some(plan) = self.eviction_plan(need, ceiling, need_keep) else {
+            return false;
+        };
+        for (g, i) in plan {
+            let Some(log) = self.logs.get_mut(&g) else { continue };
             let seq = log.base + i as u64;
             let old = log.entries[i].clone();
             let n = serde_json::to_string(&old).map_or(1, |t| parts(t.len()));
@@ -596,6 +572,47 @@ impl Store {
             self.count(&old, false);
         }
         true
+    }
+
+    // the entries to evict for `need` more bytes under `ceiling`, worked out
+    // before anything changes: None when not enough can go
+    fn eviction_plan(&self, need: usize, ceiling: usize, need_keep: usize) -> Option<Vec<(Key, usize)>> {
+        let mut usage: BTreeMap<String, usize> = BTreeMap::new();
+        for (o, n) in self.acct_all.iter().chain(self.acct_small.iter()) {
+            *usage.entry(o.clone()).or_default() += n;
+        }
+        let mut all = self.all;
+        let mut plan: Vec<(Key, usize)> = Vec::new();
+        let chosen: std::collections::BTreeSet<(Key, usize)> = std::collections::BTreeSet::new();
+        let mut chosen = chosen;
+        while all + need > ceiling {
+            let mut by_use: Vec<(&String, &usize)> = usage.iter().collect();
+            by_use.sort_by(|x, y| y.1.cmp(x.1));
+            // the first account, by use, with an entry that is not its group's
+            // newest `need_keep` or its newest Welcome
+            let mut found = None;
+            'accounts: for (o, _) in &by_use {
+                for (g, log) in &self.logs {
+                    let last = log.entries.len().saturating_sub(need_keep.max(1));
+                    let welcome = log.entries.iter().rposition(|e| bundle_welcomes_b64(&e.b));
+                    let hit = log.entries.iter().take(last).enumerate().position(|(j, e)| {
+                        &e.o == *o && !e.b.is_empty() && Some(j) != welcome && !chosen.contains(&(*g, j))
+                    });
+                    if let Some(j) = hit {
+                        found = Some((*g, j, entry_size(&log.entries[j]), (*o).clone()));
+                        break 'accounts;
+                    }
+                }
+            }
+            let (g, j, n, o) = found?;
+            chosen.insert((g, j));
+            plan.push((g, j));
+            all = all.saturating_sub(n);
+            if let Some(u) = usage.get_mut(&o) {
+                *u = u.saturating_sub(n);
+            }
+        }
+        Some(plan)
     }
 
     // one more post to group `g` by `way` and its `account` this hour, if
@@ -630,6 +647,7 @@ impl Store {
         owner: &Key,
         st: &State,
         book: &Book,
+        names_len: u64,
         method: &str,
         rest: &str,
         query: Option<&str>,
@@ -643,7 +661,7 @@ impl Store {
         match (method, rest) {
             ("POST", "keypackages") => got(self.publish(owner, st, body, now)),
             ("POST", "keypackages/take") => got(self.take(owner, st, book, body, now)),
-            ("POST", "post") => got(self.post(owner, st, book, body, now)),
+            ("POST", "post") => got(self.post(owner, st, book, names_len, body, now)),
             ("POST", "behind") => got(self.behind(owner, st, book, body, now)),
             ("GET", _) if rest.starts_with("log/") => self.read(&rest[4..], query),
             _ => Reply::error(404, "not found"),
@@ -718,11 +736,12 @@ impl Store {
             if let Some(kp) = kp {
                 out.push(json!({ "way": hex::encode(way), "kp": kp }));
                 w.put.insert(format!("k:{}", hex::encode(way)), serde_json::to_string(&p).map_err(|_| bad())?);
-                // the taker adds it again: it is behind no more (if that
-                // commit loses a race, the device says so again)
+                // the taker means to add it again: its mark goes once a
+                // commit of the taker's lands (`post`); the device asks
+                // again at every sync until then
                 if let Some(log) = self.logs.get_mut(&g) {
-                    if log.behind.remove(&way) {
-                        w.delete.push(behind_key(&g, &way));
+                    if let Some(takers) = log.behind.get_mut(&way) {
+                        takers.insert(account);
                     }
                 }
             }
@@ -734,7 +753,7 @@ impl Store {
 
     // one bundle appended to a set's group, by a way of an account holding
     // the set in the newest record, at the place its sender expects
-    fn post(&mut self, owner: &Key, st: &State, book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    fn post(&mut self, owner: &Key, st: &State, book: &Book, names_len: u64, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let r: Signed<Post> = serde_json::from_slice(body).map_err(|_| bad())?;
         let bundle = unb64(&r.body.bundle, BUNDLE_MAX)?;
         let record = hex32(&r.body.record).map_err(Failure::Malformed)?;
@@ -753,8 +772,9 @@ impl Store {
         // posted at; its MLS epoch is at most one a commit for every entry
         // before it (the header is not authenticated: ordering and validity
         // are the devices' to check, and they refuse a commit out of place)
-        let (epoch, place_at, after) = commit_header(&r.body.bundle).ok_or_else(bad)?;
-        if place_at > ch.len {
+        let (epoch, place_at, names_at, after) = commit_header(&r.body.bundle).ok_or_else(bad)?;
+        // no place past the record or the names log: a device would wait for it
+        if place_at > ch.len || names_at > names_len {
             return Err(Failure::Access("Place".into()));
         }
         let log = self.logs.entry(g).or_default();
@@ -788,14 +808,18 @@ impl Store {
         if full {
             return Err(Failure::Access("Full".into()));
         }
+        // a small bundle within its budgets is never refused: past the
+        // ceiling, room is made from the accounts using the most (checked
+        // before anything is spent or evicted)
+        if e.s && self.eviction_plan(size, l.all, l.need_keep).is_none() {
+            return Err(Failure::Access("Full".into()));
+        }
         if !self.spend_both(&way, &account, &g, l, now) {
             return Err(Failure::Access("TooMany".into()));
         }
         let mut w = Writes::default();
-        // a small bundle within its budgets is never refused: past the
-        // ceiling, room is made from the accounts using the most
-        if e.s && !self.evict_for(size, l.all, l.need_keep, &mut w) {
-            return Err(Failure::Access("Full".into()));
+        if e.s {
+            self.evict_for(size, l.all, l.need_keep, &mut w);
         }
         let log = self.logs.entry(g).or_default();
         let text = serde_json::to_string(&e).map_err(|_| bad())?;
@@ -807,6 +831,12 @@ impl Store {
             *log.bytes.entry(e.a.clone()).or_default() += size;
         }
         log.entries.push_back(e.clone());
+        // the ways this account took packages of to add again: added now
+        let done: Vec<Key> = log.behind.iter().filter(|(_, t)| t.contains(&account)).map(|(w, _)| *w).collect();
+        for d in done {
+            log.behind.remove(&d);
+            w.delete.push(behind_key(&g, &d));
+        }
         // the oldest go once the group keeps more than its window
         let keep = self.keep.unwrap_or(GROUP_KEEP);
         let mut gone = Vec::new();
@@ -850,7 +880,9 @@ impl Store {
         let way = hex32(&r.by).map_err(Failure::Malformed)?;
         let g = group_id(&record, &at);
         let mut reply = Reply::json(json!({ "ok": true }));
-        if self.logs.entry(g).or_default().behind.insert(way) {
+        let marks = &mut self.logs.entry(g).or_default().behind;
+        if !marks.contains_key(&way) {
+            marks.insert(way, Default::default());
             reply.writes.put.insert(behind_key(&g, &way), "1".into());
         }
         Ok(reply)
@@ -873,7 +905,7 @@ impl Store {
         let count = log.base + log.entries.len() as u64;
         let skip = from.saturating_sub(log.base) as usize;
         let page: Vec<&String> = log.entries.iter().skip(skip).take(PAGE).map(|e| &e.b).collect();
-        let behind: Vec<String> = log.behind.iter().map(hex::encode).collect();
+        let behind: Vec<String> = log.behind.keys().map(hex::encode).collect();
         let v: Value = json!({ "count": count, "base": log.base, "from": from.max(log.base), "bundles": page, "behind": behind });
         Reply::json(v)
     }

@@ -91,17 +91,19 @@ fn a_record_brought_by_a_device_is_checked_and_kept_for_good() {
     junk.change.index = 2;
     let (_, taken, _) = checked_ok(extend_record(&log, &changes[..1], &[junk.clone(), changes[1].clone()], &space, now()));
     assert_eq!(taken, vec![changes[1].clone()]);
-    // a kept change that never checked does not roll the record back: the
-    // real one beside it is taken, and the bad one set aside
+    // a kept change that never checked beside the real one is set aside
     let (a, _, aside) = checked_ok(extend_record(&log, &[changes[0].clone(), forged.clone(), changes[1].clone()], &[], &space, now()));
     assert!(allows(&a, &carol, &repo, Rung::Write));
     assert_eq!(aside, vec![forged.clone()]);
-    let (_, _, aside) = checked_ok(extend_record(&log, &[changes[0].clone(), changes[1].clone(), junk.clone()], &[], &space, now()));
-    assert_eq!(aside, vec![junk]);
+    // alone at its index it stops the record: nothing served from less
+    assert!(matches!(extend_record(&log, &[changes[0].clone(), forged], &[], &space, now()), Record::Stopped(1)));
+    // and a kept change the names log does not reach yet stops it too
+    let short = Checked { records: log.records[..changes[1].names_at as usize - 1].to_vec(), ..checked(&u) };
+    assert!(matches!(extend_record(&short, &changes, &[], &space, now()), Record::Stopped(_)));
 }
 
 #[test]
-fn two_histories_at_one_index_fail_closed() {
+fn two_histories_never_move_what_the_box_kept() {
     // two Workers with the same names log, each taking another change at
     // index 1 of david's own record: both check
     let fleet = Speaker::public(&key(200));
@@ -130,10 +132,15 @@ fn two_histories_at_one_index_fail_closed() {
     assert_ne!(a[1], b[1]);
     let log = checked(&ua);
     let space = Speaker::public(&key(5));
-    // one history alone checks; both at once fail closed, kept or brought
-    assert!(matches!(extend_record(&log, &a, &[], &space, now()), Record::Checked { .. }));
-    assert!(matches!(extend_record(&log, &a, &b[1..], &space, now()), Record::Fork(1)));
-    assert!(matches!(extend_record(&log, &[], &[a[0].clone(), a[1].clone(), b[1].clone()], &space, now()), Record::Fork(1)));
+    // what the box kept wins over another history a device brings
+    let teams = |r: Record| match r {
+        Record::Checked { access, taken, .. } => (access.teams.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), taken.len()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(teams(extend_record(&log, &a, &b[1..], &space, now())), (vec![b"one".to_vec()], 0));
+    // two brought at the next index: neither is taken, and the box serves
+    // what it has
+    assert_eq!(teams(extend_record(&log, &a[..1], &[a[1].clone(), b[1].clone()], &space, now())), (vec![], 0));
 }
 
 #[test]
