@@ -5,7 +5,7 @@ import Git
 import Fleet
 
 -- The strict CI allow-list reads one theorem per line, including long names.
-set_option pp.width 1000
+set_option format.width 1000
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
