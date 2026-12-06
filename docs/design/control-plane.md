@@ -33,6 +33,38 @@ signed software.
 - Departure notices and bans immediately exclude boxes from new placement
   and trigger recovery. Continued availability of the departing box is
   never a prerequisite ([os.md](os.md), Removing a box).
+- Interrupting a running CI job for resource pressure is an emergency
+  measure only. David explicitly requires that this not become a frequent
+  cost of normal operation. Ordinary load changes, scaling, rebalancing or
+  making room for another job do not justify killing a running job.
+
+## Capacity and running jobs
+
+Decided with David 2026-12-06: preserve running CI jobs unless interruption
+is genuinely necessary to protect the box or essential services.
+
+- Prevent overload at admission: account for already committed work,
+  realistic job needs and headroom for the OS, storage and interactive
+  services. Learn from observed peaks and estimation errors. These are
+  placement/admission decisions, not new user quotas or blanket hard
+  per-service memory caps.
+- When capacity tightens, stop admitting new jobs to the affected box;
+  queue or place them on other eligible hardware. Scale or route interactive
+  work to healthy ready instances where that can relieve pressure safely.
+  Allow running jobs to finish rather than moving them for balance alone.
+- Interrupt only when the remaining alternatives cannot protect the box or
+  essential services in time. The existing OS emergency memory protections
+  remain available and are not disabled while the scheduler deliberates.
+  A high utilization reading alone is not an emergency.
+- If interruption is unavoidable, minimize lost work using available
+  checkpoint/retry information. Record the reason and progress lost, show
+  the interruption to the member, and retry only as the job's side effects
+  permit; never silently duplicate a deploy or other external operation.
+- Track interruptions by cause and box. Repeated resource-pressure
+  interruptions are a capacity/admission failure to investigate and alert
+  admins about, not evidence that routine preemption works as intended.
+- Abuse bans, explicit cancellation and physical disappearance are separate
+  causes; emergency-only resource preemption does not weaken those rules.
 
 ## Requirement model to implement
 
@@ -110,8 +142,8 @@ These are implementation constraints, not a universal replica policy:
 
 - Where the controller's authoritative state lives and how it remains
   available; which operations continue when it cannot be reached.
-- How interactive services, storage/repair and CI compete for resources,
-  including whether running jobs may be interrupted.
+- Exact admission estimates, headroom, pressure thresholds and emergency
+  selection policy implementing the emergency-only CI interruption rule.
 - Demand signals, readiness tests, minimum capacities and scale-up/down
   timing for each service; how to restore redundancy without churn.
 - Routing and failover through per-box tunnels without shared credentials,
@@ -126,5 +158,8 @@ credentials/devices/entitlements, constrained-resource contention and
 revocation. Simulate partitions, stale plans, duplicate job attempts,
 departing boxes, return after replacement and a controller outage. Verify
 service data/readiness and side-effect behavior, not just process counts.
+Test sustained normal load and ordinary scaling without CI interruption,
+underestimated jobs and sudden pressure handled by admission backoff, and
+the emergency path when interruption is unavoidable.
 No test or proof should claim guarantees beyond its stated trust and
 availability assumptions.

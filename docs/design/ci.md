@@ -231,6 +231,11 @@ gollum, discussion, discussion_comment, merge_group, page_build
   references, such as an authorized Windows runner and its product key;
   never the key itself. The extensible requirement model and placement
   design are in [control-plane.md](control-plane.md).
+- Preserve running jobs during ordinary load changes and rebalancing.
+  Control admission and queue/place new jobs elsewhere before interrupting
+  any work. Resource-pressure interruption is an emergency measure only;
+  frequent interruptions are a capacity-planning failure (control-plane.md,
+  Capacity and running jobs). Explicit cancellation and bans are separate.
 - Picked for the build, for David to review: each event gets an id from
   what triggered it and the workflow file, and a machine takes a job with a
   lease, as storage's repair does. Leases alone do not guarantee one physical
