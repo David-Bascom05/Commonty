@@ -102,9 +102,16 @@ Built (`app/NOTES.md` has where it differs from this page):
   reads repositories without git (gitoxide; phones only read).
 - On Android the app locks when the phone locks. With the phone unlocked
   and the app off the screen it stays unlocked for the idle window (at most
-  30 minutes), so it syncs and says "new mail" meanwhile, then locks; mail
-  that comes while the phone is locked is said after the next unlock. Its
-  screen is kept out of the recent apps while it is unlocked.
+  30 minutes), so it syncs meanwhile, then locks. Its screen is kept out of
+  the recent apps while it is unlocked.
+- "New mail" on Android at any time, the phone locked or the app not
+  running: the mail service wakes the phone through UnifiedPush with a
+  message that says nothing but that mail came (email.md, "You have mail" on
+  phones), and the phone shows "New mail". It needs a UnifiedPush
+  distributor app on the phone (ntfy, or any other).
+- Before revoking a device or way in, adding one, or changing the password,
+  a phone checks the person with its own prompt (fingerprint, face or PIN),
+  bound to a keystore key that works for one use after it.
 - Signing in (accounts.md, Signing in): sign-up with an invite, joining by
   code with the approval on a device already in, security keys, passkeys
   (Windows, Android), a password, the recovery key, revoking, and the

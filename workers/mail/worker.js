@@ -28,9 +28,17 @@
 // WORKER_SEED and WORKER_KEY (hex: the hold's own Ed25519 key; devices
 // believe sender checks only under it), NOTICE_FROM, LINK_ORIGIN (invite
 // links must start with it), CF_ACCOUNT and CF_API_TOKEN (Email Routing
-// destination addresses: read and write), CF_API (tests).
+// destination addresses: read and write), CF_API (tests), PUSH_VAPID (JWK:
+// the VAPID key wakes are signed with) and PUSH_SUBJECT (its contact).
+//
+// Wakes: a member's device may leave a push address (op "push", signed by
+// the device, one per device). When a message is whole in the hold, each of
+// the account's current devices that left one is woken with a content-free
+// Web Push message (push.js); a device the names table no longer lists
+// (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
+import { checkSubscription, wake } from './push.js';
 
 const SKEW = 120;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -43,6 +51,9 @@ const DAY = 24 * 60 * 60;
 // a message that never finished arriving is swept after this long
 const SWEEP = 60 * 60;
 const MOST_FETCHERS = 16;
+// a device is woken at most once a minute, and forgotten after five wakes failed running
+export const WAKE_EVERY = 60;
+export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
 const MOST_SUMMARY_FIELD = 998;
@@ -725,7 +736,7 @@ export class Hold {
     const fetchers = (await this.storage.get('fetchers')) ?? [];
     const [msg, refused] = await checkSigned(this.storage, body, async (key, m) => {
       if (m.account !== account.id) return false;
-      if (m.op === 'fetchers') return account.devices.includes(key);
+      if (m.op === 'fetchers' || m.op === 'push') return account.devices.includes(key);
       return account.devices.includes(key) || fetchers.includes(key);
     });
     if (refused) return refused;
@@ -734,7 +745,58 @@ export class Hold {
     if (msg.op === 'get') return this.get(msg);
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
     if (msg.op === 'fetchers') return this.setFetchers(msg);
+    if (msg.op === 'push') return this.setPush(msg);
     return text(404, 'no such action');
+  }
+
+  // A device's push address, or null to stop: the device's own, kept by its key
+  async setPush({ key, subscription }) {
+    if (subscription === null) {
+      await this.storage.delete(`push:${key}`);
+      return json({ push: false });
+    }
+    let sub;
+    try {
+      sub = checkSubscription(subscription, this.env);
+    } catch (e) {
+      return text(400, e.message);
+    }
+    await this.storage.put(`push:${key}`, sub);
+    return json({ push: true });
+  }
+
+  // "You have mail" to each listed device that left a push address, at most
+  // once a minute each (a wake already said new mail); one no longer listed,
+  // whose address is gone, or that failed WAKE_FAILURES times running, is
+  // forgotten. Never fails the mail
+  async wakeDevices(devices) {
+    const kept = await this.storage.list({ prefix: 'push:' });
+    for (const [name, sub] of kept) {
+      const key = name.slice('push:'.length);
+      if (!Array.isArray(devices) || !devices.includes(key)) {
+        await this.storage.delete(name);
+        continue;
+      }
+      if (sub.woken && now() - sub.woken < WAKE_EVERY) continue;
+      let status = 0;
+      try {
+        status = await wake(sub, this.env);
+      } catch {
+        status = 0;
+      }
+      if (status === 404 || status === 410) {
+        await this.storage.delete(name);
+        continue;
+      }
+      const failed = status >= 200 && status < 300 ? 0 : (sub.failed ?? 0) + 1;
+      if (failed >= WAKE_FAILURES) await this.storage.delete(name);
+      else await this.storage.put(name, { ...sub, woken: now(), failed });
+    }
+  }
+
+  later(work) {
+    if (this.ctx.waitUntil) this.ctx.waitUntil(work);
+    else return work;
   }
 
   // ARC_DOMAIN's key, kept a day
@@ -830,6 +892,7 @@ export class Hold {
     meta.size = s.size;
     meta.complete = true;
     await this.storage.put(`m:${id}`, meta);
+    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices));
     return json({ id });
   }
 
@@ -867,6 +930,7 @@ export class Hold {
     await this.storage.put(`m:${id}`, {
       id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member',
     });
+    await this.later(this.wakeDevices(account.devices));
     return json({ id });
   }
 
@@ -951,7 +1015,11 @@ export async function receive(message, env) {
     method: 'POST',
     body: message.raw,
     duplex: 'half',
-    headers: { 'x-mail': JSON.stringify({ gen: found.mail.gen, key: found.mail.key, summary }) },
+    headers: {
+      'x-mail': JSON.stringify({ gen: found.mail.gen, key: found.mail.key, summary }),
+      // the devices a wake may go to
+      'x-account': JSON.stringify({ id: found.account, devices: found.devices }),
+    },
   });
   if (answer.status === 413) {
     message.setReject('Message too large: 25 MB at most');
@@ -961,7 +1029,7 @@ export async function receive(message, env) {
   if (!answer.ok) throw new Error(`the hold refused: ${answer.status}`);
 }
 
-const HOLD_OPS = ['list', 'get', 'ack', 'fetchers'];
+const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push'];
 const DIRECTORY_OPS = ['lookup', 'aliases', 'alias-make', 'alias-switch'];
 
 export default {

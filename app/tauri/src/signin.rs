@@ -23,6 +23,13 @@ pub use commonty_accounts::Users;
 /// keys whose SSH signatures (the first invite) the log may carry
 pub const FLEET: &str = include_str!("../../../fleet/fleet.json");
 
+/// One text setting of fleet.json
+#[cfg(target_os = "android")]
+pub fn fleet_str(name: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(FLEET).ok()?;
+    v[name].as_str().map(str::to_string)
+}
+
 pub const DEFAULT_URL: &str = "https://users.commonty.org";
 
 pub struct Config {

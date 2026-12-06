@@ -42,6 +42,12 @@
             android:name=".UnlockedService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- "you have mail" from the push distributor (Push.kt) -->
+        <service android:name=".PushServiceImpl" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->

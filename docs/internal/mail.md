@@ -5,7 +5,7 @@ see Deployed below.
 
 ## The pieces
 
-- `workers/mail/worker.js` (with `arc.js`): the mail Worker. `email()` takes
+- `workers/mail/worker.js` (with `arc.js` and `push.js`): the mail Worker. `email()` takes
   Email Routing's messages; `fetch()` serves the hold, the directory and
   notices. Two Durable Object classes: `Directory` (one object, `directory`)
   and `Hold` (one object per account, named by its account key).
@@ -18,7 +18,9 @@ see Deployed below.
 ## Cloudflare
 
 Worker `commonty-mail-v2` (the old system's `commonty-mail` was deleted; the
-name stays), main `workers/mail/worker.js` (it imports `arc.js`). Its
+name stays), main `workers/mail/worker.js` (it imports `arc.js` and
+`push.js`). `workers/mail/deploy.sh` uploads the three as they are in the
+repository and keeps every binding and secret the Worker has. Its
 settings, as a `wrangler.toml`:
 
 ```toml
@@ -56,7 +58,13 @@ CF_ACCOUNT = "dc8a3af40ebd4827dc8f7f77afe1d23e"
 
 Secrets (`wrangler secret put`): `WORKER_SEED` (32 random bytes, hex: the
 hold signs summaries with it), `CF_API_TOKEN` (Email Routing Addresses: Read
-and Edit, this account only).
+and Edit, this account only), `PUSH_VAPID` (the VAPID key phones' wakes are
+signed with: a P-256 private key as a JWK, made on the admin laptop
+2026-12-05 and kept in `~/.config/commonty-os/keys/mail-push-vapid.jwk`;
+its public half is fleet.json `mailPushVapid`, which the app gives its
+push distributor). Optional vars: `PUSH_SUBJECT` (the VAPID contact,
+default https://commonty.org), `PUSH_HOSTS` (the push services wakes may
+go to, comma separated; default `fcm.googleapis.com,ntfy.sh`).
 
 Email Routing on `commonty.org`: enable it, then one catch-all rule, action
 "Send to a Worker", `commonty-mail-v2`. No per-address rules: the Worker decides

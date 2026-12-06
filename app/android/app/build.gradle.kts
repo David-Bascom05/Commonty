@@ -73,6 +73,10 @@ dependencies {
     // passkeys (Passkeys.kt): Credential Manager, through Google Play services before Android 14
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    // "you have mail" through the phone's push distributor (Push.kt)
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    // the person checked before what asks again (Presence.kt)
+    implementation("androidx.biometric:biometric:1.4.0")
     // the add-a-device QR code read with the camera, on the phone (Scanner.kt)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

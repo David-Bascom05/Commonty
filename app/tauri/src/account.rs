@@ -571,6 +571,9 @@ impl Device {
     /// The device key again, through the key store's own check, for what
     /// asks again even while unlocked; it must be the key in use
     fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String> {
+        // a phone's key store asks no PIN: the phone checks the person itself
+        #[cfg(target_os = "android")]
+        crate::android::confirm_presence("Confirm it is you")?;
         let again = self.device_key(p)?;
         let me = self.with_client(|c| Ok(c.device_key().public()))?;
         if again.public() != me {

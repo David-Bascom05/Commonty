@@ -2,3 +2,4 @@
 -keep class org.commonty.app.Passkeys { public static *; }
 -keep class org.commonty.app.Phone { public static *; }
 -keep class org.commonty.app.MainActivity { *; }
+-keep class org.commonty.app.PushServiceImpl { *; }

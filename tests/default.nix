@@ -300,6 +300,7 @@ in
         mkdir unlock alerts storage mail
         cp ${../workers/mail/worker.js} mail/worker.js
         cp ${../workers/mail/arc.js} mail/arc.js
+        cp ${../workers/mail/push.js} mail/push.js
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
@@ -353,9 +354,16 @@ in
   android-apk = android.release;
   # installed and started on an Android 13 emulator, then walked through
   # signing in and the phone's screens (tests/android/walk.sh)
-  android-vm = pkgs.runCommand "commonty-android-walk" { requiredSystemFeatures = [ "kvm" ]; } ''
-    bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} > $out
-  '';
+  android-vm =
+    pkgs.runCommand "commonty-android-walk"
+      {
+        requiredSystemFeatures = [ "kvm" ];
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
+          ${android.testDistributor}/distributor.apk ${../workers/mail} ${./android/push.mjs} > $out
+      '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
   # the emulator test's build for a real phone (arm64), for what the emulator

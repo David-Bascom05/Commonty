@@ -75,6 +75,33 @@ later. What is and is not yet is listed at the end.
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
 
+## "You have mail" on phones
+
+- A phone is locked whenever the phone is (app.md), so it cannot ask the
+  boxes for mail. Instead the mail service wakes it: when a message is whole
+  in a member's hold, each of their phones that left a push address gets a
+  Web Push message (RFC 8030) with the same four bytes every time, encrypted
+  to the phone's own push key (RFC 8291) and signed with the service's VAPID
+  key (RFC 8292). No sender, subject, size or key; the phone says "New mail"
+  and nothing else, and unlocks nothing. The mail is taken in at the next
+  unlock.
+- A phone leaves its push address signed with its device key, one per
+  device; the service forgets it when the names table no longer lists the
+  device (revoked) or when the push service says the address is gone.
+- The transport is UnifiedPush: the phone's distributor app (ntfy, which can
+  be self-hosted, or any other) gives the address, and the service pushes to
+  it. Chosen over Firebase Cloud Messaging because UnifiedPush needs no
+  Google account, project or server key, works with any distributor
+  including one on our own boxes later, and the payload is encrypted end to
+  end whichever carries it. FCM would wake a stock Android phone with no
+  distributor installed, but needs a Firebase project and Google's service
+  account key in the Worker, and Google sees every wake; it can be added
+  later as one more distributor (UnifiedPush's FCM distributor) without
+  changing the service. Without a distributor the phone still says new mail
+  after its next sync while unlocked.
+- What the push service and the distributor learn: that a phone was woken,
+  when. Nothing else.
+
 ## Between members
 
 - No mail servers. The sender's app seals the message to the recipient's key
@@ -147,6 +174,11 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
 - The hold: signed list, fetch and acknowledge by the member's devices and
   the boxes they name; the box's fetcher keeping sealed mail in the member's
   space within its budget.
+- "You have mail" on phones: push addresses left signed by devices,
+  content-free Web Push wakes with VAPID (`workers/mail/push.js`), forgotten
+  for revoked devices and gone addresses; the phone's UnifiedPush side in
+  the app (`app/android/.../Push.kt`). Tested in the Worker's tests and from
+  end to end on the Android emulator (tests/android).
 - Mail between members: sealed and signed by the sender's app
   (`commonty-mail`), delivered through the hold.
 - Notices: invites, new devices and address changes, to addresses

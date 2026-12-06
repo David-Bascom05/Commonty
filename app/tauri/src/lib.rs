@@ -84,6 +84,13 @@ fn handler() -> Handler {
 #[cfg(target_os = "android")]
 fn new_mail(_: &tauri::AppHandle, device: &Device) {
     android::new_mail(|| device.take_in_mail());
+    // while the phone is locked the app is too: the mail service wakes the
+    // phone through its push distributor instead, and the phone says "New mail"
+    let vapid = signin::fleet_str("mailPushVapid");
+    let address = android::push_address(vapid.as_deref());
+    if let Err(e) = device.leave_push_address(address) {
+        eprintln!("push: address not left with the mail service: {e}");
+    }
 }
 
 #[cfg(not(target_os = "android"))]

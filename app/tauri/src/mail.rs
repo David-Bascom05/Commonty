@@ -187,6 +187,26 @@ impl Device {
         }
     }
 
+    /// This device's push address (or none) left with the mail service, signed
+    /// by the device key, when it differs from what was left last; the
+    /// service then wakes the device when mail comes ("you have mail", nothing
+    /// more). Kept in `push.json`: what was left, for which account
+    #[cfg(target_os = "android")]
+    pub(crate) fn leave_push_address(&self, subscription: Option<Value>) -> Result<(), String> {
+        let account = self.account_key()?;
+        let key = self.with_client(|c| Ok(c.device_key()))?;
+        let want = json!({ "account": hex::encode(account), "subscription": subscription });
+        let file = self.dir.join("push.json");
+        if std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).as_ref() == Some(&want) {
+            return Ok(());
+        }
+        match self.mail_hold(key)?.call("push", want.clone(), 1 << 12)? {
+            Answer::Json(_) => {}
+            Answer::Bytes(_) => return Err("the mail service answered something else".into()),
+        }
+        std::fs::write(&file, serde_json::to_vec(&want).unwrap_or_default()).map_err(|e| e.to_string())
+    }
+
     fn addresses(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(st) = self.seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {

@@ -2,10 +2,12 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk>   (tests/default.nix, android-vm)
+#   walk.sh <apk> <sdk> <distributor apk> <workers/mail> <push.mjs>
+#   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
 sdk=$2/libexec/android-sdk
+distributor=$3 mailworker=$4 pushmjs=$5
 export HOME=$TMPDIR/home ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
 export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
 mkdir -p "$ANDROID_AVD_HOME/walk.avd"
@@ -140,6 +142,47 @@ $adb shell am start -W -n $pkg/.MainActivity >&2
 most=30 until_ok "back in recents once locked" not_secure
 say "off the screen: unlocked and out of recents, new mail said, locked with the phone and when idle"
 
+# "You have mail" with the phone locked and the app not running: the app
+# gets an address from the phone's push distributor (a test one, as a real
+# one would), the mail Worker as it runs (push.mjs) is told it as signed by
+# the device and receives a message for the member, and what it pushes is
+# handed to the distributor: the phone says "New mail", and nothing else
+$adb install -r "$distributor" >&2
+# a newly installed app gets no broadcasts until something starts it (a
+# person opens a real distributor once): started here with a broadcast that
+# carries nothing
+$adb shell am broadcast -f 32 -n org.commonty.testdistributor/.Forward -a org.commonty.testdistributor.FORWARD >&2
+$adb shell am force-stop $pkg
+$adb shell run-as $pkg touch files/push-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=60 until_ok "a push address" seen "push test: address " || {
+  $adb logcat -d -v brief | grep -iE "UnifiedPush|TestDistributor|push|BroadcastQueue" | tail -60 >&2
+  exit 1
+}
+address=$(log | sed -n 's/^.*push test: address //p' | tail -1)
+endpoint=$(printf '%s' "$address" | sed -n 's/.*"endpoint":"\([^"]*\)".*/\1/p')
+token=${endpoint##*/}
+body=$(node "$pushmjs" "$mailworker" "$address")
+[ -n "$token" ] && [ -n "$body" ]
+$adb shell input keyevent KEYCODE_HOME
+# the app's process ended, as the phone ends it in the background (am kill
+# leaves a process the phone still counts as recent)
+$adb shell run-as $pkg kill "$($adb shell pidof $pkg | tr -d '\r')"
+gone_now() { ! $adb shell pidof $pkg; }
+most=30 until_ok "the app stopped" gone_now
+$adb shell input keyevent KEYCODE_SLEEP
+$adb shell am broadcast -n org.commonty.testdistributor/.Forward -a org.commonty.testdistributor.FORWARD \
+  --es token "$token" --es body "$body" >&2
+new_mail() { $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg" | grep -qF "New mail"; }
+most=60 until_ok "New mail, with the phone locked" new_mail
+# the words are all it says
+if $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg" | grep -qF "Your order"; then say "the notice said what the mail was"; exit 1; fi
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell wm dismiss-keyguard
+most=30 until_ok "the emulator awake" awake
+say "you have mail: New mail said with the phone locked and the app not running"
+
 # The device key's store: a secret kept and read back with the keystore,
 # which needs a lock screen and the person to have unlocked the phone
 # lately: the emulator gets a PIN and is unlocked with it
@@ -158,3 +201,24 @@ $adb shell am start -W -n $pkg/.MainActivity >&2
 most=60 until_ok "the keystore test" seen "keystore test:"
 log | grep -F "keystore"
 seen "keystore test: Ok(Some(true))"
+
+# Before what asks again (revoking, a new way in), the phone checks the
+# person: the PIN typed into the phone's own prompt passes; backing out does not
+presence() {
+  $adb shell am force-stop $pkg
+  $adb shell run-as $pkg touch files/presence-test
+  $adb logcat -c
+  $adb shell am start -W -n $pkg/.MainActivity >&2
+  asking() { $adb shell dumpsys window | grep -m1 mCurrentFocus | grep -qiE "Biometric|Credential|ConfirmLock"; }
+  most=60 until_ok "the phone asking" asking
+}
+presence
+$adb shell input text 1111
+$adb shell input keyevent KEYCODE_ENTER
+most=60 until_ok "confirmed" seen "presence test: Ok(())"
+presence
+# back, until the prompt is gone (the first may only close the keyboard)
+back_out() { seen "presence test: Err(" || { $adb shell input keyevent KEYCODE_BACK; false; }; }
+most=60 until_ok "turned away" back_out
+log | grep -F "presence test"
+say "the person checked by the phone: confirmed with the PIN, refused when backed out"

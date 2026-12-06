@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# The mail Worker's code uploaded to commonty-mail-v2 as it is here, keeping
+# every binding and secret it has (docs/internal/mail.md); with a VAPID key
+# file, its secret PUSH_VAPID set first.
+#   workers/mail/deploy.sh <account id> <token file> [vapid jwk file]
+set -euo pipefail
+account=$1 token=$2 vapid=${3:-}
+name=commonty-mail-v2
+here=$(dirname "$0")
+api=https://api.cloudflare.com/client/v4/accounts/$account/workers/scripts/$name
+# the token goes to curl on its input, never on a command line
+cf() { printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' < "$token")" | curl --silent --show-error --max-time 120 --config - "$@"; }
+ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else "Cloudflare refused: %s" % d.get("errors"))'; }
+
+if [ -n "$vapid" ]; then
+  # the secret on curl's input too
+  python3 -c 'import json,sys; print(json.dumps({"name": "PUSH_VAPID", "text": open(sys.argv[1]).read().strip(), "type": "secret_text"}))' "$vapid" \
+    | cf --request PUT "$api/secrets" --header 'Content-Type: application/json' --data @- | ok
+fi
+
+# what it has now, secrets kept by name
+settings=$(cf "$api/settings")
+metadata=$(printf '%s' "$settings" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["result"]
+bindings = [b for b in s["bindings"] if b["type"] != "secret_text"]
+print(json.dumps({
+  "main_module": "worker.js",
+  "compatibility_date": s.get("compatibility_date") or "2026-12-01",
+  "bindings": bindings,
+  "keep_bindings": ["secret_text"],
+}))')
+cf --request PUT "$api" --form "metadata=$metadata;type=application/json" \
+  --form "worker.js=@$here/worker.js;filename=worker.js;type=application/javascript+module" \
+  --form "arc.js=@$here/arc.js;filename=arc.js;type=application/javascript+module" \
+  --form "push.js=@$here/push.js;filename=push.js;type=application/javascript+module" | ok
+echo "deployed $name"

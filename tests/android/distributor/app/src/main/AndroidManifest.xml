@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the apps it serves, which Android otherwise hides from it -->
+    <queries>
+        <intent>
+            <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+        </intent>
+    </queries>
+    <application android:label="Test distributor">
+        <receiver android:name=".Register" android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+                <action android:name="org.unifiedpush.android.distributor.UNREGISTER" />
+                <action android:name="org.unifiedpush.android.distributor.MESSAGE_ACK" />
+            </intent-filter>
+        </receiver>
+        <!-- the test, through adb, hands a pushed body on -->
+        <receiver android:name=".Forward" android:exported="true">
+            <intent-filter>
+                <action android:name="org.commonty.testdistributor.FORWARD" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

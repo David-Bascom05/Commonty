@@ -717,3 +717,214 @@ test('a forged result in a message from outside reaches the inbox as unverified'
   const opened = await openSealed(annMail.secret, encodeSealed(parts.head, parts.pieces));
   assert.deepEqual(JSON.parse(decoder.decode(opened.json)).checks, { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' });
 });
+
+// ---- wakes: "you have mail", and nothing else
+
+import { WAKE, checkSubscription, encrypt, hostRefused, privateAddress, unb64url, vapid } from './push.js';
+import { WAKE_EVERY, WAKE_FAILURES } from './worker.js';
+const PUSHING = { PUSH_HOSTS: 'up.push.test' };
+
+// a phone's push keys, and how it opens what is pushed to it (RFC 8291)
+async function pushDevice(endpoint) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  const b64 = (b) => Buffer.from(b).toString('base64url');
+  const sub = { endpoint, p256dh: b64(pub), auth: b64(auth) };
+  const open = async (body) => {
+    const salt = body.subarray(0, 16);
+    const idlen = body[20];
+    const asPublic = body.subarray(21, 21 + idlen);
+    const as = await crypto.subtle.importKey('raw', asPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: as }, pair.privateKey, 256));
+    const h = async (s, ikm, info, n) => new Uint8Array(await crypto.subtle.deriveBits(
+      { name: 'HKDF', hash: 'SHA-256', salt: s, info }, await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), n * 8));
+    const ikm = await h(auth, shared, join(encoder.encode('WebPush: info\0'), pub, asPublic), 32);
+    const cek = await h(salt, ikm, encoder.encode('Content-Encoding: aes128gcm\0'), 16);
+    const iv = await h(salt, ikm, encoder.encode('Content-Encoding: nonce\0'), 12);
+    const k = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['decrypt']);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, k, body.subarray(21 + idlen)));
+    assert.equal(plain[plain.length - 1], 2, 'the last record');
+    return plain.subarray(0, plain.length - 1);
+  };
+  return { sub, open };
+}
+
+// what the push services were sent; `status` answers each
+function fakePush(status = () => 201, ip = '203.0.113.9') {
+  const sent = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === 'cloudflare-dns.com') {
+      const type = u.searchParams.get('type');
+      return new Response(JSON.stringify({ Status: 0, Answer: type === 'A' ? [{ type: 1, data: ip }] : [] }));
+    }
+    if (u.hostname.endsWith('push.test')) {
+      sent.push({ url: u.href, headers: init.headers, body: new Uint8Array(init.body) });
+      return new Response(null, { status: status(u.href) });
+    }
+    // DNS for the sender checks: not answered, so they stay unverified
+    return new Response('{}', { status: 500 });
+  };
+  return sent;
+}
+
+test('a device leaves its push address signed; only the account\'s own devices may', async () => {
+  const { env } = service(PUSHING);
+  await publish(env, ANN_AND_BOB());
+  const phone = await pushDevice('https://up.push.test/u/abc');
+  assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub }))[0], 200);
+  assert.deepEqual(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), phone.sub);
+  // a box the member named fetches mail but leaves no push address; strangers nothing
+  await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub] });
+  assert.equal((await call(env, annBox, 'push', { account: ANN, subscription: phone.sub }))[0], 403);
+  assert.equal((await call(env, bobPhone, 'push', { account: ANN, subscription: phone.sub }))[0], 403);
+  assert.equal((await call(env, stranger, 'push', { account: ANN, subscription: phone.sub }))[0], 403);
+  // not https, odd keys
+  for (const bad of [
+    { ...phone.sub, endpoint: 'http://up.push.test/u/abc' },
+    { ...phone.sub, endpoint: 'https://user:pw@up.push.test/u' },
+    { ...phone.sub, endpoint: `https://up.push.test/${'a'.repeat(1000)}` },
+    { ...phone.sub, p256dh: phone.sub.auth },
+    { ...phone.sub, auth: phone.sub.p256dh },
+    { ...phone.sub, auth: 'not base64!' },
+  ]) {
+    assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: bad }))[0], 400, JSON.stringify(bad));
+    assert.throws(() => checkSubscription(bad));
+  }
+  // and taken back
+  assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: null }))[0], 200);
+  assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
+});
+
+test('mail arriving wakes the member\'s devices with the same few bytes, whatever the mail', async () => {
+  const vapidKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', vapidKey.privateKey);
+  const { env } = service({ ...PUSHING, PUSH_VAPID: JSON.stringify(jwk), PUSH_SUBJECT: 'https://commonty.org' });
+  await publish(env, ANN_AND_BOB());
+  const phone = await pushDevice('https://up.push.test/u/ann-phone');
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  const sent = fakePush();
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: a@shop.example\r\nSubject: Your order\r\n\r\nsecret body\r\n')), env);
+  later(WAKE_EVERY);
+  await worker.email(incoming('ann@commonty.org', bytes(PIECE + 5)), env);
+  // mail for bob wakes no one of ann's
+  await worker.email(incoming('bob@commonty.org', bytes(10)), env);
+  assert.equal(sent.length, 2);
+  for (const s of sent) {
+    assert.equal(s.url, phone.sub.endpoint);
+    assert.equal(s.headers['content-encoding'], 'aes128gcm');
+    assert.equal(s.headers.urgency, 'high');
+    // the same plaintext for every message: no sender, subject or size
+    assert.deepEqual(await phone.open(s.body), WAKE);
+    assert.ok(!contains(s.body, 'Your order') && !contains(s.body, 'shop'));
+    // signed for that push service with the service's VAPID key
+    const [, t, k] = s.headers.authorization.match(/^vapid t=([^,]+), k=(.+)$/);
+    const [head, claims, sig] = t.split('.');
+    assert.equal(JSON.parse(Buffer.from(claims, 'base64url')).aud, 'https://up.push.test');
+    const pub = await crypto.subtle.importKey('raw', unb64url(k), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, unb64url(sig), encoder.encode(`${head}.${claims}`)));
+  }
+  // two wakes differ as bytes (a fresh key and salt each), so neither shows it is the same
+  assert.notDeepEqual(sent[0].body, sent[1].body);
+});
+
+test('a revoked device, or one whose address is gone, is not woken again', async () => {
+  const { env } = service(PUSHING);
+  await publish(env, ANN_AND_BOB());
+  const phone = await pushDevice('https://up.push.test/u/gone');
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  // the push service says the address is gone: forgotten
+  let sent = fakePush(() => 410);
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  assert.equal(sent.length, 1);
+  assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
+  // registered again, then the phone revoked: the names table no longer lists it
+  later(WAKE_EVERY);
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  await publish(env, table(2, [account(ANN, ['ann'], [annBox], { gen: 2, key: annMail.public }), account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public })]));
+  sent = fakePush();
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  assert.equal(sent.length, 0);
+  assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
+  // a push service that is down does not keep the mail out
+  await publish(env, table(3, [account(ANN, ['ann'], [annPhone], { gen: 2, key: annMail.public }), account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public })]));
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  later(WAKE_EVERY);
+  const before = (await call(env, annPhone, 'list', { account: ANN }))[1].length;
+  globalThis.fetch = async () => {
+    throw new Error('down');
+  };
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  globalThis.fetch = async () => new Response('{}', { status: 500 });
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, before + 1);
+  assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`).failed, 1, 'kept for the next message');
+});
+
+test('one record, as RFC 8291 lays it out', async () => {
+  const phone = await pushDevice('https://up.push.test/x');
+  const body = await encrypt(WAKE, phone.sub);
+  assert.equal(new DataView(body.buffer, body.byteOffset).getUint32(16), 4096);
+  assert.equal(body[20], 65);
+  assert.deepEqual(await phone.open(body), WAKE);
+  assert.ok(body.length < 4096);
+  assert.match(await vapid('https://a.push.test/x', await crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'])).privateKey), 'https://commonty.org'), /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/);
+});
+
+test('the Worker wakes only listed push services, never an address, ourselves or a private network', async () => {
+  const { env } = service(PUSHING);
+  await publish(env, ANN_AND_BOB());
+  const phone = await pushDevice('https://up.push.test/u/a');
+  for (const endpoint of [
+    'https://127.0.0.1/u', 'https://[::1]/u', 'https://10.0.0.5/u', 'https://localhost/u', 'https://x.localhost/u', 'https://intranet/u',
+    'https://mail.commonty.org/u', 'https://commonty.org/u', 'https://up.push.test:8443/u', 'https://elsewhere.example/u', 'https://up.push.test.evil.example/u',
+  ]) {
+    assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: { ...phone.sub, endpoint } }))[0], 400, endpoint);
+  }
+  assert.equal(checkSubscription(phone.sub, PUSHING).endpoint, 'https://up.push.test/u/a');
+  // by default: FCM and ntfy's server
+  assert.ok(checkSubscription({ ...phone.sub, endpoint: 'https://fcm.googleapis.com/fcm/send/x' }, {}));
+  assert.ok(checkSubscription({ ...phone.sub, endpoint: 'https://ntfy.sh/upX' }, {}));
+  assert.throws(() => checkSubscription(phone.sub, {}));
+  for (const h of ['1.2.3.4', 'localhost', 'a.commonty.org', 'single']) assert.ok(hostRefused(h), h);
+  for (const ip of ['10.1.2.3', '127.0.0.1', '172.20.0.1', '192.168.1.20', '169.254.1.1', '100.64.0.1', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) {
+    assert.ok(privateAddress(ip), ip);
+  }
+  for (const ip of ['203.0.113.9', '142.250.80.10', '2a00:1450::1']) assert.ok(!privateAddress(ip), ip);
+  // a listed name that resolves to a private address is not sent to, and counts as failing
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  const sent = fakePush(() => 201, '192.168.1.20');
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  assert.equal(sent.length, 0);
+  assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`).failed, 1);
+});
+
+test('at most one wake a minute per device, and one failing again and again is forgotten', async () => {
+  const { env } = service(PUSHING);
+  await publish(env, ANN_AND_BOB());
+  const phone = await pushDevice('https://up.push.test/u/b');
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  let sent = fakePush();
+  for (let i = 0; i < 5; i += 1) await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  assert.equal(sent.length, 1, 'five messages in a minute: one wake');
+  later(WAKE_EVERY);
+  await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  assert.equal(sent.length, 2);
+  // the push service failing every time
+  sent = fakePush(() => 500);
+  for (let i = 0; i < WAKE_FAILURES; i += 1) {
+    later(WAKE_EVERY);
+    assert.ok(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), `still kept after ${i}`);
+    await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  }
+  assert.equal(sent.length, WAKE_FAILURES);
+  assert.equal(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`), undefined);
+  // a success in between starts the count again
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  sent = fakePush((u) => (sent.length % 2 ? 500 : 201));
+  for (let i = 0; i < WAKE_FAILURES * 2; i += 1) {
+    later(WAKE_EVERY);
+    await worker.email(incoming('ann@commonty.org', bytes(10)), env);
+  }
+  assert.ok(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`));
+});

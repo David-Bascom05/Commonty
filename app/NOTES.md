@@ -116,6 +116,24 @@ unlocked the window is kept out of recents' snapshots and screenshots
 (FLAG_SECURE). The "unlocked" notice is not shown on the lock screen.
 Dialogs over the app (scanner, passkeys, save) do not lock it.
 
+New mail while locked: `Push.kt` asks the phone's UnifiedPush distributor
+for an address when the app is unlocked and leaves it with the mail service
+signed by the device key (`push.json` keeps what was left, so it is sent
+again only when it changes); the service wakes it with four encrypted bytes
+and `PushServiceImpl` shows "New mail", without Rust or any key. VAPID: the
+service's key, public half in fleet.json `mailPushVapid`. No distributor
+installed, or one never opened (Android sends a newly installed app no
+broadcasts until it is first started): no wakes. Tested on the test phone
+2026-12-05 with ntfy from Google Play and ntfy.sh: the mail Worker's code
+woke the phone asleep at its lock screen, the app not running, and it
+showed "New mail" within two seconds.
+
+Asking again (`ask_again`: revoke, adding a security key or passkey, the
+password): on Android the phone's own prompt first (`Presence.kt`:
+BiometricPrompt with strong biometrics or the device credential, bound to
+the AES key `commonty-presence` that needs the person for every use,
+StrongBox where there is one); then the device key as before.
+
 Passkeys: commonty.org's `/.well-known/assetlinks.json` names the release
 APK key (`workers/assetlinks`, a Worker on that one path; the rest of
 commonty.org is not its). Builds signed with other keys cannot use

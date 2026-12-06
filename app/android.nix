@@ -308,6 +308,33 @@ in
     buildType = "check";
     after = emulatorSdk;
   };
+  # a UnifiedPush distributor for the emulator test only (tests/android/distributor)
+  testDistributor = pkgs.stdenv.mkDerivation {
+    pname = "commonty-test-distributor";
+    version = "1";
+    src = ../tests/android/distributor;
+    nativeBuildInputs = [
+      gradle
+      apkgs.jdk17
+    ];
+    # the app's pinned Maven files hold all it uses
+    inherit ((apk { abis = [ ]; })) mitmCache;
+    env = {
+      ANDROID_HOME = sdkRoot;
+      ANDROID_SDK_ROOT = sdkRoot;
+      JAVA_HOME = apkgs.jdk17.home;
+    };
+    gradleFlags = [
+      "-Dorg.gradle.java.home=${apkgs.jdk17.home}"
+      "-Pandroid.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildTools}/aapt2"
+    ];
+    gradleBuildTask = "assembleDebug";
+    preBuild = "export HOME=$TMPDIR";
+    installPhase = ''
+      mkdir -p $out
+      cp app/build/outputs/apk/debug/app-debug.apk $out/distributor.apk
+    '';
+  };
   # the same, for a real phone (the test phone; arm64)
   phone = apk {
     abis = [ "arm64-v8a" ];

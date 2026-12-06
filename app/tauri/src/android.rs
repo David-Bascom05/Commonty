@@ -127,6 +127,12 @@ pub fn in_front() -> bool {
     commonty_app_core::lock::in_front(answer.as_ref().map_err(String::as_str))
 }
 
+/// The person, now: the phone's own check (fingerprint, face or PIN), bound
+/// to a keystore key that works for one use after it (Presence.kt)
+pub fn confirm_presence(reason: &str) -> Result<(), String> {
+    call("confirmPresence", reason).map(|_| ())
+}
+
 /// The phone is locked or its screen is off; locked, when the phone cannot say
 pub fn phone_locked() -> bool {
     let answer = call("phoneLocked", "");
@@ -159,6 +165,21 @@ pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>) {
         Ok(_) => {}
         Err(e) => eprintln!("mail, not taken in: {e}"),
     }
+}
+
+/// Asks the phone's push distributor for an address (UnifiedPush), once a
+/// run, while unlocked; and the address it gave, if any:
+/// {endpoint, p256dh, auth}
+pub fn push_address(vapid: Option<&str>) -> Option<Value> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if !ASKED.swap(true, Ordering::SeqCst) {
+        if let Err(e) = call("pushRegister", vapid.unwrap_or("")) {
+            eprintln!("push: no distributor: {e}");
+        }
+    }
+    let v = call("pushAddress", "").ok()?;
+    v["endpoint"].is_string().then_some(v)
 }
 
 /// "N new messages", nothing more: the lock screen may show it
@@ -202,6 +223,32 @@ pub fn files_dir() -> Option<std::path::PathBuf> {
 /// 30 minutes, or the phone asks them to confirm
 pub fn keystore_test() {
     let Some(dir) = files_dir() else { return };
+    // the push address the phone's distributor gives, for the test's mail
+    // service to wake (the app itself leaves it with the mail service signed)
+    let push = dir.join("push-test");
+    if push.exists() {
+        let _ = std::fs::remove_file(&push);
+        if debuggable() {
+            std::thread::spawn(|| {
+                for _ in 0..120 {
+                    if let Some(a) = push_address(None) {
+                        eprintln!("push test: address {a}");
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                eprintln!("push test: no address");
+            });
+        }
+    }
+    // the person checked by the phone, as before revoking: confirmed or not
+    let presence = dir.join("presence-test");
+    if presence.exists() {
+        let _ = std::fs::remove_file(&presence);
+        if debuggable() {
+            std::thread::spawn(|| eprintln!("presence test: {:?}", confirm_presence("Confirm it is you")));
+        }
+    }
     // the same for the camera's code scanner: what it read, or that nothing was
     let scan = dir.join("scan-test");
     if scan.exists() {

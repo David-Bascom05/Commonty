@@ -194,6 +194,25 @@ object Phone {
         Thread { ask(ActivityResultContracts.RequestPermission(), Manifest.permission.POST_NOTIFICATIONS) }.start()
     }
 
+    // The person, checked by the phone itself (Presence.kt)
+    @JvmStatic
+    fun confirmPresence(context: Context, reason: String): String =
+        Presence.confirm(context, reason).fold({ ok() }, { failure(it.message ?: "not confirmed") })
+
+    // The push distributor asked for an address (Push.kt), and the address it gave
+    @JvmStatic
+    fun pushRegister(context: Context, vapid: String): String {
+        return try {
+            Push.register(context, vapid)
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    @JvmStatic
+    fun pushAddress(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = Push.address(context).toString()
+
     // Whether the app's activity is on the screen (MainActivity tells)
     @Volatile
     var front = false

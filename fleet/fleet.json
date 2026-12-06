@@ -21,6 +21,7 @@
   "storageUrl": "https://storage.commonty.org",
   "mailUrl": "https://mail.commonty.org",
   "mailWorkerKey": "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d",
+  "mailPushVapid": "BG6GnjVq7CqeF3-VxvDv1t1kZUJQgLaZPJDEF4qo6VCMsg0KditsasGjPD579MHq07IuDxdCxkHK7kDa52dwg_Q",
   "usersUrl": "https://users.commonty.org",
   "gitUrl": "https://git.commonty.org",
   "usersOwner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
