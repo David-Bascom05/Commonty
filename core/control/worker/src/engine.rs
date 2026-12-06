@@ -305,9 +305,7 @@ impl Engine {
                             );
                         }
                         permit.execute=req.operation=="start";
-                        if permit.execute {
-                            if engine.quota.start(&quota::hold_id(&job.job,job.attempt),now)? != job.budget_minutes {return Err("execution budget differs from quota hold".into())}
-                        }
+                        if permit.execute && engine.quota.start(&quota::hold_id(&job.job,job.attempt),now)? != job.budget_minutes {return Err("execution budget differs from quota hold".into())}
                         engine.state.authority_revision = engine
                             .state
                             .authority_revision
