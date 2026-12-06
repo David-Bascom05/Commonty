@@ -281,18 +281,27 @@
 ## Key sets (keys/, worker/src/mls.rs; 2026-12-05)
 
 - A commit's tag names the log position it was posted at; the Worker takes
-  a bundle only there (and no MLS epoch past one a commit per entry), so a
-  device that sees one elsewhere knows the Worker moved it and waits. A
-  device never forks on a reordered log.
+  a bundle only there (and no MLS epoch past one a commit per entry, and no
+  place past its record or names log), so a device that sees one elsewhere
+  knows the Worker moved it and waits: a reordered log forks no device. A
+  Worker showing different bundles at one position to different devices
+  can still split them into two groups: availability only, since every
+  commit's membership is checked against the record.
 - Keys are named (record epoch, generation): a new epoch starts generation
   0, a commit removing a leaf starts the next, so a revoked device or a
   removed account never derives the key new data is sealed under. `key`
   gives the newest, `key_at` one generation.
 - A commit past the device's epoch, read with every entry before it, is
   junk and refused; the log reads on.
-- A device too far behind (its entries left the window, or a joiner whose
-  Welcome did) says so (`POST /v1/mls/behind`); the next holder to commit
-  removes its leaf and adds it again. An entry evicted for room is read
+- A device too far behind (its entries left the window, a joiner whose
+  Welcome did, a Welcome that did not check, or its own commit lost before
+  it saved) says so (`POST /v1/mls/behind`) at every sync until a Welcome
+  comes; the next holder to commit removes its leaf and adds it again (only
+  when it can put it back), and the mark goes when a commit lands from an
+  account that took one of its packages. A commit or Welcome whose keys
+  message does not open or agree is refused whole; a joiner derives the key
+  a commit started itself. Last-resort packages declare their extension in
+  the leaf's capabilities, or nobody could add them. An entry evicted for room is read
   past; the device asks to be added again only when the next commit shows
   it missed a real one. When every holder has fallen behind, the first of
   them by way starts the group anew at the log's end and adds the others.
