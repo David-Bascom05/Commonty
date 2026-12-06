@@ -208,6 +208,9 @@ impl Agent {
     /// The door opened (the setting is on): at the app's start, and when
     /// turned on
     fn open(&self, app: &AppHandle) -> Result<(), String> {
+        if !cfg!(desktop) {
+            return Err("programs on a phone cannot use Commonty".into());
+        }
         let mut s = guard(&self.server);
         if s.is_some() {
             return Ok(());
@@ -275,6 +278,10 @@ impl Agent {
 /// At the app's start: with the setting on, the commands put back as this
 /// version has them (an update) and the door opened
 pub fn start(app: &AppHandle) {
+    // A restored settings file must not enable the desktop agent on a phone.
+    if !cfg!(desktop) {
+        return;
+    }
     let device = app.state::<Device>();
     if !device.settings().developer {
         return;
