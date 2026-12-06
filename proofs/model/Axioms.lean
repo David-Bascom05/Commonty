@@ -4,9 +4,6 @@ import Mail
 import Git
 import Fleet
 
--- The strict CI allow-list reads one theorem per line, including long names.
-set_option format.width 1000
-
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
 
@@ -311,7 +308,7 @@ set_option format.width 1000
 #print axioms Fleet.RolloutIdentity.newer_failure_not_acknowledged
 #print axioms Fleet.RolloutIdentity.legacy_acknowledges_nothing
 #print axioms Fleet.RolloutIdentity.fresh_identity_not_acknowledged
-#print axioms Fleet.RolloutIdentity.interrupted_reenrollment_not_acknowledged
+#print axioms Fleet.RolloutIdentity.reenrollment_rejects_old_ack
 
 #print axioms Fleet.RolloutIdentity.same_event_not_renotified
 #print axioms Fleet.RolloutIdentity.fresh_identity_not_suppressed

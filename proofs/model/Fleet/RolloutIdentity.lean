@@ -61,7 +61,7 @@ theorem fresh_identity_not_acknowledged (s : State) (old : Failure) (sequence : 
 
 /-- Losing the Box or crashing before list publication does not roll back the
     separately persisted Fleet counter. Retrying consumes another identity. -/
-theorem interrupted_reenrollment_not_acknowledged (s : State) (sequence oldSequence : Nat) :
+theorem reenrollment_rejects_old_ack (s : State) (sequence oldSequence : Nat) :
     let first := reserveEpoch s
     let retry := reserveEpoch (restart (forget (install first)))
     acknowledged (some { identity := first.epoch, sequence := oldSequence })
