@@ -24,6 +24,25 @@ pub fn successor(current: u64) -> Option<u64> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Issued {
+    pub remaining: Capacity,
+    pub generation: u64,
+}
+
+/// The actual assignment admission transition, used by the Worker immediately
+/// before appending the durable reservation. No mutation is returned on denial.
+pub fn issue(free: Capacity, request: Capacity, generation: u64, allowed: bool) -> Option<Issued> {
+    if !allowed { return None; }
+    match reserve(free, request) {
+        None => None,
+        Some(remaining) => match successor(generation) {
+            None => None,
+            Some(next) => Some(Issued { remaining, generation: next }),
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Pure,
     ReceiverIdempotent,
