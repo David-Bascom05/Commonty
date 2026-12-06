@@ -227,8 +227,8 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Git'"),
     // the header's switcher (header A): a pill beside the initial, its menu
     // the person's own space, then Family, then Organisations
-    ("SpaceSwitcher", "__w.click('c-header .space')", "=!document.querySelector('c-header .spaces').hidden && [...document.querySelectorAll('c-header .spaces .group')].map((g) => g.textContent).join() === 'Family,Organisations' && document.querySelector('c-header .spaces [role=menuitemradio]').textContent === 'david'"),
-    ("SpaceSwitched", "[...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.textContent === 'acme').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'acme' && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
+    ("SpaceSwitcher", "__w.click('c-header .space')", "=!document.querySelector('c-header .spaces').hidden && [...document.querySelectorAll('c-header .spaces .group')].map((g) => g.textContent).join() === 'Family,Organisations' && document.querySelector('c-header .spaces [role=menuitemradio] .sname').textContent === 'david'"),
+    ("SpaceSwitched", "[...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'acme').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'acme' && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
 ];
 
 /// At phone width: an organisation's page, one column (before PhoneLocked)

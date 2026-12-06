@@ -58,9 +58,11 @@ class Row extends Kit {
     this.rebuild();
   }
   async run(fn) {
-    if (!fn) return;
+    if (!fn || this.busy) return;
     this.busy = true;
-    this.rebuild();
+    // Keep the confirmation's PIN until its handler takes it. Rebuilding
+    // here replaces the input with an empty one before the action runs.
+    for (const button of this.querySelectorAll("button")) button.disabled = true;
     try { await fn(); } finally {
       this.busy = false;
       if (this.isConnected) this.set("normal");
