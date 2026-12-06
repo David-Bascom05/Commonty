@@ -82,6 +82,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
                 names_key: Some(names_key),
                 users_url: None,
                 storage_url: None,
+                storage_key: None,
                 domain: "commonty.org".into(),
             },
             None,
