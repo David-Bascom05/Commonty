@@ -2,7 +2,7 @@
 // other providers) with the PRF extension. Rust cannot implement Java's
 // callbacks, so the calls go through org.commonty.app.Passkeys
 // (android/org/commonty/app/Passkeys.kt), which blocks until the system
-// answers and returns the WebAuthn JSON. Compiled only: never run yet.
+// answers and returns the WebAuthn JSON.
 
 use crate::{challenge, require_uv, Authenticator, Unlocked, RP_ID, RP_NAME};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -85,7 +85,9 @@ fn prf_output(answer: &str) -> Result<Unlocked, String> {
     require_uv(&data, Unlocked { credential, secret })
 }
 
-fn get(salt: &[u8; 32], allow: Option<&[u8]>) -> Result<Unlocked, String> {
+// `method` "get" may offer another device; "getNow" answers at once, with
+// NONE_YET when the phone has no such passkey yet
+fn get(method: &str, salt: &[u8; 32], allow: Option<&[u8]>) -> Result<Unlocked, String> {
     let allow: Vec<Value> = allow
         .map(|id| vec![json!({ "type": "public-key", "id": B64.encode(id) })])
         .unwrap_or_default();
@@ -97,8 +99,10 @@ fn get(salt: &[u8; 32], allow: Option<&[u8]>) -> Result<Unlocked, String> {
         "timeout": 120000,
         "extensions": { "prf": { "eval": { "first": B64.encode(salt) } } },
     });
-    prf_output(&call("get", &request.to_string())?)
+    prf_output(&call(method, &request.to_string())?)
 }
+
+const NONE_YET: &str = "no passkey for this request on the phone";
 
 impl Authenticator for CredentialManager {
     fn way(&self) -> &'static str {
@@ -129,7 +133,7 @@ impl Authenticator for CredentialManager {
             },
             "timeout": 120000,
             "attestation": "none",
-            "extensions": { "prf": {} },
+            "extensions": { "prf": { "eval": { "first": B64.encode(salt) } } },
         });
         let made: Value = serde_json::from_str(&call("create", &request.to_string())?)
             .map_err(|_| "an odd answer from the passkey")?;
@@ -139,13 +143,28 @@ impl Authenticator for CredentialManager {
         if made["clientExtensionResults"]["prf"]["enabled"].as_bool() == Some(false) {
             return Err("this passkey does not support PRF: it cannot unlock an account".into());
         }
+        // a provider that evaluates PRF when it makes the passkey needs no second prompt
+        if made["clientExtensionResults"]["prf"]["results"]["first"].is_string()
+            && made["response"]["authenticatorData"].is_string()
+        {
+            return prf_output(&made.to_string());
+        }
         let id = B64
             .decode(made["rawId"].as_str().unwrap_or_default())
             .map_err(|_| "an odd credential id")?;
-        get(salt, Some(&id))
+        // Google Password Manager lists a new passkey a moment after it says it
+        // made it: ask without offering another device, and wait a little between
+        for wait in [0u64, 500, 1000, 2000, 4000] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            match get("getNow", salt, Some(&id)) {
+                Err(e) if e == NONE_YET => continue,
+                r => return r,
+            }
+        }
+        get("get", salt, Some(&id))
     }
 
     fn unlock(&self, salt: &[u8; 32], _pin: Option<&str>) -> Result<Unlocked, String> {
-        get(salt, None)
+        get("get", salt, None)
     }
 }

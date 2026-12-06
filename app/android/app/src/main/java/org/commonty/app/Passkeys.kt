@@ -18,6 +18,7 @@ import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit
 
 object Passkeys {
     private const val WAIT_SECONDS = 180L
+    private const val NONE_YET = "no passkey for this request on the phone"
 
     private fun failure(why: String?): String =
         JSONObject().put("error", why ?: "the passkey was not used").toString()
@@ -57,11 +59,21 @@ object Passkeys {
     }
 
     @JvmStatic
-    fun get(context: Context, requestJson: String): String {
+    fun get(context: Context, requestJson: String): String = get(requestJson, false)
+
+    // only passkeys on this phone now, no offer of another device: NoCredential
+    // comes back at once (as android.rs's NONE_YET) for the caller to ask again
+    @JvmStatic
+    fun getNow(context: Context, requestJson: String): String = get(requestJson, true)
+
+    private fun get(requestJson: String, now: Boolean): String {
         val activity = MainActivity.activity() ?: return failure("no window to ask in")
         val done = CountDownLatch(1)
         var out = failure(null)
-        val request = GetCredentialRequest(listOf(GetPublicKeyCredentialOption(requestJson)))
+        val request = GetCredentialRequest(
+            listOf(GetPublicKeyCredentialOption(requestJson)),
+            preferImmediatelyAvailableCredentials = now,
+        )
         CredentialManager.create(activity).getCredentialAsync(
             activity,
             request,
@@ -75,7 +87,7 @@ object Passkeys {
                 }
 
                 override fun onError(e: GetCredentialException) {
-                    out = failure(e.message)
+                    out = failure(if (now && e is NoCredentialException) NONE_YET else e.message)
                     done.countDown()
                 }
             },

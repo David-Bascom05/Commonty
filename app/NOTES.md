@@ -138,6 +138,11 @@ Passkeys: commonty.org's `/.well-known/assetlinks.json` names the release
 APK key (`workers/assetlinks`, a Worker on that one path; the rest of
 commonty.org is not its). Builds signed with other keys cannot use
 passkeys for commonty.org.
+Adding one asks for the PRF output when the passkey is made; when a provider
+gives none then, the app asks for the new passkey on the phone only
+(`getNow`) a few times over about 7 seconds, since the manager lists it a
+moment after it says it made it (Google Password Manager on the test phone,
+2026-12-05), then once more as usual.
 
 Git: no git binary on a phone. The mirror takes packs in, checks objects
 and sets refs with gitoxide (`core/git/remote/src/gixops.rs`, tested
