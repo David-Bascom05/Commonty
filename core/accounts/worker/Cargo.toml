@@ -22,6 +22,8 @@ opaque-ke = { version = "4", default-features = false, features = ["ristretto255
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 argon2 = "0.5"
+curve25519-dalek = { version = "4", features = ["rand_core", "digest"] }
+zeroize = "1"
 
 # the local service's way to the mail Worker (tests, a service not deployed)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
