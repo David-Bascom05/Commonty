@@ -294,6 +294,19 @@ that a copy goes" has one exception, an admin's removal, and it reaches the remo
 Assumption: the log check (signatures, and an admin signed the removal), as in the accounts
 proofs.
 
+## Whom a box serves (`Storage/Membership.lean`; storage.md, What is proved 15)
+
+A box serves the storage names the last read of the users log holds with a root in force (the
+log checked whole on the box; a removed account's root is no key), and the owners its own sealed
+settings list, never one a read named removed. `Storage.Membership.serves_iff`: after any run of
+reads and writes, the box serves `o` exactly when the last read held `o` or its list names `o`,
+and no read ever named `o` removed; `unread_serves_list`: a box that has read nothing serves its
+list alone. `write_needs_member`: a write changes an owner's space only when the box serves that
+owner and one of its signers signed it; `member_write_taken`: and every such write is taken.
+`removed_never_served`: a removal once seen stays, whatever later reads hold. Assumption: the log
+check, as in the accounts proofs. Not modelled: the roots kept on disk across a restart, which
+stand alone only for members they named and for ten minutes.
+
 ## Receipts name the owner (`Storage/Receipts.lean`)
 
 `Storage.Receipts.receipt_counts_only_for_its_owner`: when the arbiter signed receipts only for

@@ -588,6 +588,7 @@ impl Device {
     fn signed_in(&self, client: Client, b: Bound) -> Result<(), String> {
         write_bound(&self.dir, &b)?;
         let mut client = client;
+        self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.publish_mail_key(&client);
         let ticket = self.inner().lock.begin_unlock();
@@ -602,12 +603,27 @@ impl Device {
         Ok(())
     }
 
+    // the boxes a device signing in starts from: those it was built with
+    // (tests) and the fleet's, as the storage Worker signed them
     fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
-        self.cfg
-            .boxes
-            .iter()
+        let mut all = self.cfg.boxes.clone();
+        if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
+            match crate::net::fleet_records(url, key) {
+                Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
+                Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
+            }
+        }
+        all.iter()
             .filter_map(|b| reach(b, access).map(|s| (b.clone(), s)))
             .collect()
+    }
+
+    /// The fleet's boxes into this device's catalog (net.rs, Net::learn)
+    pub(crate) fn learn_boxes(&self, c: &mut Client) {
+        let n = self.net.learn(c, self.cfg.storage_url.as_deref(), self.cfg.storage_key.as_ref());
+        if n > 0 {
+            eprintln!("{n} of the fleet's boxes new to this device");
+        }
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
@@ -978,7 +994,7 @@ impl Device {
                 match asked {
                     Some(p) => {
                         let until = p.since.saturating_add(p.wait);
-                        let hours = (until.saturating_sub(now()) + 3599) / 3600;
+                        let hours = until.saturating_sub(now()).div_ceil(3600);
                         Step {
                             done: false,
                             pending: Some(if p.by == me.public() && p.contestable {
@@ -999,12 +1015,14 @@ impl Device {
             }
             Manage::AddSecurityKey { pin, key_pin } => {
                 self.ask_again(pin)?;
+                self.boxes_first()?;
                 let a = self.security.as_ref().ok_or("no security key here")?;
                 let out = a.enroll(&account, &b.username, &salt(&users.owner(), SECURITY_KEY), key_pin.as_ref().map(|p| p.as_str()))?;
                 self.add_way(&users, &account, me.as_ref(), SECURITY_KEY, way_secret(SECURITY_KEY, out.secret.as_ref()), None)?
             }
             Manage::AddPasskey { pin } => {
                 self.ask_again(pin)?;
+                self.boxes_first()?;
                 let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
                 let out = a.enroll(&account, &b.username, &salt(&users.owner(), PASSKEY), None)?;
                 self.add_way(&users, &account, me.as_ref(), PASSKEY, way_secret(PASSKEY, out.secret.as_ref()), None)?
@@ -1087,6 +1105,7 @@ impl Device {
             }
             Manage::SetPassword { password, pin } => {
                 self.ask_again(pin)?;
+                self.boxes_first()?;
                 strength::check(password, &[&b.username]).map_err(|w| w.say().to_string())?;
                 // one password at a time: the old one goes
                 let st = self.fresh_state()?;
@@ -1108,6 +1127,16 @@ impl Device {
         };
         let _ = self.fresh_state();
         Ok(step)
+    }
+
+    // a way in is a member at the boxes: none known, refused before a passkey,
+    // security key or password is made for it
+    fn boxes_first(&self) -> Result<(), String> {
+        if self.with_client(|c| Ok(c.knows_boxes()))? {
+            Ok(())
+        } else {
+            Err("this device knows no boxes to keep the new way in: none of the fleet's boxes stores this account yet".into())
+        }
     }
 
     // a way that is not a device: a member at the boxes, then a way at the users service

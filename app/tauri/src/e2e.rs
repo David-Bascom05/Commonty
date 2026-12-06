@@ -72,6 +72,7 @@ impl World {
                 mail_keys: vec![],
                 users_url: None,
                 storage_url: None,
+                storage_key: None,
                 domain: "commonty.org".into(),
             },
             Some(Box::new(Plugged(self.key.clone()))),

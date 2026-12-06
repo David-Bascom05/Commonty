@@ -24,11 +24,14 @@
             in
             if m == null || builtins.head m == "sops" then [ ] else m
           ) (lib.splitString "\n" (builtins.readFile secrets));
-      # a box keeps the owner's files once its facts have "storage" (where it
+      # a box keeps members' files once its facts have "storage" (where it
       # is the storage Worker says: region and home there are offline and test
-      # fallbacks only), the fleet has the service, and its own secrets hold
-      # the owner's key (commonty storage deploy)
-      stores = facts ? storage && fleet ? storageUrl && lib.elem "storage-owner" secretNames;
+      # fallbacks only), the fleet has the service, and it knows whom to
+      # serve: the users log's members (usersOwner), and the owners its own
+      # secrets list besides (commonty storage deploy, before the service)
+      ownersSecret = lib.elem "storage-owner" secretNames;
+      readsUsers = (fleet.usersOwner or null) != null;
+      stores = facts ? storage && fleet ? storageUrl && (readsUsers || ownersSecret);
       # and takes members' mail into it once the fleet has the mail service and
       # its secrets say whose (docs/design/email.md)
       mails = stores && fleet ? mailUrl && lib.elem "mail-accounts" secretNames;
@@ -73,6 +76,8 @@
             commonty.storage = lib.mkIf stores (
               {
                 enable = true;
+              }
+              // lib.optionalAttrs ownersSecret {
                 ownersFile = config.sops.secrets.storage-owner.path;
               }
               // (facts.storage or { })
@@ -83,7 +88,7 @@
               accountsFile = config.sops.secrets.mail-accounts.path;
             };
             sops.secrets = lib.mkMerge [
-              (lib.mkIf stores {
+              (lib.mkIf (stores && ownersSecret) {
                 storage-owner = {
                   owner = "commonty-storage";
                   restartUnits = [ "commonty-storage.service" ];

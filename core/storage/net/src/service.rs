@@ -119,13 +119,13 @@ async fn relay_once(server: &Arc<PieceServer>, key: &SigningKey, base: &str) -> 
 // and the Worker's leases.
 pub struct Repairer {
     pub cfg: BoxConfig,
-    // the owners whose spaces this box repairs (the interim gate's list)
+    // the owners its sealed settings list, besides the log's members
     pub owners: Vec<Key>,
     pub stores: Vec<Arc<dyn PieceStore>>,
     pub places: Vec<commonty_storage_core::place::Place>,
-    // per owner, who grants its leases: the Worker, told whose they are, or
-    // this box's own arbiter with no Worker
-    pub arbiters: Vec<(Key, Arc<dyn Arbiter>)>,
+    // who grants leases: the Worker, told whose each is, or this box's own
+    // arbiter with no Worker
+    pub arbiter: Arc<dyn Arbiter>,
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Throttle,
@@ -180,13 +180,12 @@ impl Repairer {
             Some(w) => Arc::new(w),
             None => Arc::new(LocalArbiter::new()?),
         };
-        let arbiters = owners.iter().map(|o| (*o, arbiter.clone())).collect();
         Ok(Repairer {
             cfg: cfg.clone(),
             owners,
             stores,
             places,
-            arbiters,
+            arbiter,
             worker: worker_for(key),
             throttle: Throttle::new(cfg.repair_rate),
             started: now(),
@@ -200,13 +199,18 @@ impl Repairer {
         })
     }
 
-    // the owners this box serves, but those removed
+    // The owners whose spaces this box repairs, but those removed: the
+    // owners its settings list and, with the users service, every space it
+    // holds (it took writes there only for one it served; a removal is
+    // learned at the start of each round)
     pub fn serving(&self) -> Vec<Key> {
-        self.owners
-            .iter()
-            .filter(|o| !self.removed.has(o))
-            .copied()
-            .collect()
+        let mut all = self.owners.clone();
+        if self.users.is_some() {
+            all.extend(spaces(&self.cfg.data));
+        }
+        all.sort();
+        all.dedup();
+        all.into_iter().filter(|o| !self.removed.has(o)).collect()
     }
 
     // Members an admin removed, from the users service's log checked whole:
@@ -217,9 +221,9 @@ impl Repairer {
             return;
         };
         match u.removed() {
-            Ok(roots) => match self.removed.note(&roots, &self.owners, now()) {
+            Ok(roots) => match self.removed.note(&roots, now()) {
                 Ok(new) if !new.is_empty() => eprintln!(
-                    "removed: {} owner(s) this box serves were removed by an admin: served nothing from now, erased after {} s",
+                    "removed: {} member(s) were removed by an admin: served nothing from now, erased after {} s",
                     new.len(),
                     self.removed.grace
                 ),
@@ -344,13 +348,10 @@ impl Repairer {
         };
         // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
-        for (owner, arbiter) in &self.arbiters {
-            // a removed owner's space is left as it is until it is erased
-            if self.removed.has(owner) {
-                continue;
-            }
+        // a removed owner's space is left as it is until it is erased
+        for owner in &self.serving() {
             let helpers = Helpers {
-                arbiter: arbiter.as_ref(),
+                arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
                 now: t,
             };
@@ -381,6 +382,18 @@ impl Repairer {
         self.erase_removed();
         r
     }
+}
+
+// the owners whose spaces the piece store at `data` holds ("o/<owner hex>/")
+pub fn spaces(data: &std::path::Path) -> Vec<Key> {
+    let mut out: Vec<Key> = std::fs::read_dir(data.join("o"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| crate::wire::unhex32(&e.file_name().to_string_lossy()))
+        .collect();
+    out.sort();
+    out
 }
 
 // who signs for `owner`, by the account in `store`: its root alone when the
