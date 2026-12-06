@@ -68,6 +68,11 @@
       default = null;
       description = "The mail service's public key: devices believe sender checks only under it.";
     };
+    mailPushVapid = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The mail service's web push (VAPID) public key. The app reads it; boxes do not.";
+    };
     usersUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
