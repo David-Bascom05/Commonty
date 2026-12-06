@@ -110,6 +110,8 @@ pub struct JobAssignment {
     pub effect: EffectClass,
     /// Only a verifier-approved checkpoint bound to this exact manifest.
     pub checkpoint: Option<String>,
+    /// Enforced execution ceiling from the signed quota hold.
+    pub budget_minutes: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
