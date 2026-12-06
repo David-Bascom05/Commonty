@@ -571,8 +571,8 @@ download access; storage.md, Removing a member).
 ### Not covered here
 
 - Boxes going dark: storage handles it (storage.md, Repair).
-- Failover and load balancing across boxes: their own design.
-- The control plane: its own design.
+- Service placement, instance counts, failover and load balancing:
+  [control-plane.md](control-plane.md).
 
 ### What is to be proved
 

@@ -1,0 +1,130 @@
+# Control plane
+
+Status: design started with David 2026-12-06; not implemented. This page
+records settled requirements and marks the remaining decisions explicitly.
+The box lifecycle and rollout work in [os.md](os.md) is already assigned
+for implementation; a general service scheduler is a separate addition.
+
+## Purpose
+
+Decide which services run, how many instances are needed, which boxes run
+them and how service continues when an instance or box fails. Coordinate
+with existing storage repair, account authorization, releases and alerts;
+do not give a scheduler arbitrary shell access or permission to replace
+signed software.
+
+## Agreed behavior
+
+- Placement and instance counts are automatic, using each service's
+  declared requirements and observed demand.
+- For services supporting multiple active copies, the default is at least
+  two active instances, on different homes when eligible capacity exists.
+  Scale beyond that with demand. This is a service-specific default, not
+  two copies of every daemon or two machines for every CI job.
+- Operate on one box when that is all that is available. Report reduced
+  redundancy accurately; two boxes in one home do not provide two homes'
+  independence.
+- Requirements must express unusual needs as well as CPU, memory and disk:
+  for example a Windows product key or licensed environment, an attached
+  phone, a GPU, KVM, particular software, or access to an authorized secret.
+- Existing privacy and trust rules still apply during failure. Private CI
+  and secrets cannot move to unauthorized hardware merely because the
+  preferred box is unavailable ([ci.md](ci.md)).
+- Departure notices and bans immediately exclude boxes from new placement
+  and trigger recovery. Continued availability of the departing box is
+  never a prerequisite ([os.md](os.md), Removing a box).
+
+## Requirement model to implement
+
+Each service or job declares requirements in a structured description.
+Use extensible requirement types, with explicit semantics, rather than
+adding a special scheduler branch for each service or storing executable
+commands in arbitrary labels. Separate:
+
+| Kind | Examples | What placement must establish |
+| --- | --- | --- |
+| Capacity | CPU, RAM, scratch disk | Enough usable capacity and headroom |
+| Capability | Architecture, KVM, GPU API, Windows environment | The target supports the requirement |
+| Attached resource | Phone, hardware security device | The resource is present on that box and available |
+| Entitlement | Authorized Windows or commercial-tool runner | The workload may use that environment under its configured entitlement |
+| Credential | Product key, signing credential, deployment secret | The target is authorized to obtain/use the referenced credential |
+| Data and trust | Repository access, owner-only hardware, ready replica | The instance may access its data and can serve it correctly |
+
+Capabilities may be observed; authority must come from the appropriate
+owner/admin grant, not a box claiming a label. A product-key string alone
+does not establish entitlement. The actual Windows licensing policy is
+still an open item in ci.md; this design does not decide its terms.
+
+Placement carries opaque credential/entitlement references and eligibility,
+never plaintext keys in needs files, plans, public box facts or logs. Deliver
+a credential separately only to the selected authorized execution context.
+Use protected operations in place of exporting a secret where supported.
+Scope, expiry and revocation follow the job/service and its authority.
+
+Resources may be tied to one box, reusable, or have a declared number of
+concurrent uses. Reserve constrained resources together with the job's
+other requirements; do not double-allocate a phone or a licensed execution
+slot. A failed box does not imply its entitlement or credential can transfer
+elsewhere. When no eligible target exists, report the specific unsatisfied
+requirement and wait rather than weaken the requirement.
+
+## Existing service contracts
+
+These are implementation constraints, not a universal replica policy:
+
+- Storage runs on contributing boxes; its own layer already places and
+  repairs encrypted pieces. Starting another process does not create a
+  durable replacement for missing pieces ([storage.md](storage.md)).
+- Public Git serves local repository copies and a local index. A new process
+  is not a ready replica until it has the required data and valid signed
+  repository state. The current implementation can serve older tips on a
+  box that missed a push ([git.md](git.md)).
+- Mail fetchers take sealed messages from the Worker's hold. Placement must
+  preserve the durable-receipt conditions before the hold acknowledges and
+  drops a message ([email.md](email.md)).
+- CI jobs have finite lifetimes, per-job authority and sometimes external
+  side effects. A lease alone does not prove execution happens exactly once;
+  distinguish attempts, accepting a result once and safe retry of effects.
+- Users, unlock, alerts and other Workers currently live on Cloudflare.
+  Their availability and that of the controller are separate from replicas
+  of a service running on boxes ([cloudflare.md](cloudflare.md)).
+
+## Recovery contract to specify
+
+- Route traffic only to ready, authorized instances. Remove failed
+  endpoints and use healthy instances while replacement happens.
+- Local supervision restarts a failed process; the controller replaces
+  missing capacity on another eligible box when needed. Define failure
+  detection, backoff and stabilization so brief outages do not move
+  everything repeatedly.
+- Each service states how replacement obtains its data, when it is ready,
+  whether overlapping instances are safe and how stale writers lose
+  authority. Prevent two partitioned instances committing exclusive work;
+  a timeout alone is not proof that the old instance stopped.
+- Ordinary service recovery does not publish a release, undo an admin's
+  rollout pause, restore a banned box or disclose ownership. A serious
+  release regression follows the whole-rollout pause and alert policy in
+  os.md.
+
+## Decisions still open
+
+- Where the controller's authoritative state lives and how it remains
+  available; which operations continue when it cannot be reached.
+- How interactive services, storage/repair and CI compete for resources,
+  including whether running jobs may be interrupted.
+- Demand signals, readiness tests, minimum capacities and scale-up/down
+  timing for each service; how to restore redundancy without churn.
+- Routing and failover through per-box tunnels without shared credentials,
+  within the project's hosting constraints.
+- Exact placement/grant/lease formats, trust checks, partition behavior and
+  proofs, including reservation and renewal of unusual resources.
+
+## Checks required before relying on it
+
+Test placement constraints, home separation, one-box operation, missing
+credentials/devices/entitlements, constrained-resource contention and
+revocation. Simulate partitions, stale plans, duplicate job attempts,
+departing boxes, return after replacement and a controller outage. Verify
+service data/readiness and side-effect behavior, not just process counts.
+No test or proof should claim guarantees beyond its stated trust and
+availability assumptions.

@@ -227,10 +227,15 @@ gollum, discussion, discussion_comment, merge_group, page_build
 
 - Services declare what they need again: a fresh "needs" file per service
   (CPU, memory, disk, devices such as KVM or a phone), not copied from the
-  old system. CI is the first service that needs placement.
+  old system. Needs also include entitlements and protected credential
+  references, such as an authorized Windows runner and its product key;
+  never the key itself. The extensible requirement model and placement
+  design are in [control-plane.md](control-plane.md).
 - Picked for the build, for David to review: each event gets an id from
   what triggered it and the workflow file, and a machine takes a job with a
-  lease, as storage's repair does, so one event runs once.
+  lease, as storage's repair does. Leases alone do not guarantee one physical
+  execution: specify attempts, stale-runner fencing, deduplicated result
+  acceptance and side-effect retry behavior before relying on failover.
 
 ## Open
 
