@@ -9,7 +9,7 @@ use crate::gitcli::Git;
 use crate::repo::{self, Fresh, Loaded};
 use commonty_git_view::search::{Card, Index, RepoIndex};
 use commonty_git_view::{Error as ViewError, RefInfo, Repo};
-use commonty_storage::client::Client;
+use crate::storage::Storage;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,7 +201,7 @@ impl Local {
 
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
-    pub fn mirror(&self, c: &mut Client, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
+    pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
         let (l, want) = self.fill(c, repo)?;
         let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
         let dir = self.bare(repo);
@@ -210,7 +210,7 @@ impl Local {
 
     // The copy brought up to date, a repository with no record yet
     // included: what checked out, and the refs the copy has the commits of
-    pub fn fill(&self, c: &mut Client, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String> {
+    pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String> {
         if !commonty_git_core::name::repo_ok(repo.as_bytes()) {
             return Err("not a repository name".into());
         }
@@ -315,7 +315,7 @@ impl Local {
         Ok((card, conflicts))
     }
 
-    pub fn run(&self, c: &mut Client, a: Action) -> Result<Value, String> {
+    pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
         let open = |repo: &str| Repo::open(&self.bare(repo)).map_err(view);
         match a {
             Action::Repos => {
@@ -412,7 +412,7 @@ impl Local {
     }
 
     // a branch made or deleted: a signed tip record, as a push writes one
-    fn branch(&self, c: &mut Client, repo: &str, name: &str, from: Option<&str>) -> Result<Value, String> {
+    fn branch(&self, c: &mut dyn Storage, repo: &str, name: &str, from: Option<&str>) -> Result<Value, String> {
         let (card, _) = self.mirror(c, repo)?;
         let dst = format!("refs/heads/{name}");
         if !commonty_git_core::name::ref_ok(dst.as_bytes()) {
@@ -504,7 +504,7 @@ impl Local {
         Ok(v)
     }
 
-    fn refs(&self, c: &mut Client, repo: &str, prefix: &str) -> Result<Value, String> {
+    fn refs(&self, c: &mut dyn Storage, repo: &str, prefix: &str) -> Result<Value, String> {
         let (_, conflicts) = self.mirror(c, repo)?;
         let r = Repo::open(&self.bare(repo)).map_err(view)?;
         let mut out = Vec::new();

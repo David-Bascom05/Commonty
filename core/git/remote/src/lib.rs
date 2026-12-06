@@ -15,3 +15,5 @@ pub mod lfs;
 pub mod record;
 pub mod repo;
 pub mod serve;
+
+pub mod storage;

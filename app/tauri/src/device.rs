@@ -433,6 +433,10 @@ impl Device {
     }
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
+        if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
+            return self.with_shared(namespace, |content| Ok(content.entries().into_iter()
+                .map(|e| Thing { name: e.name, size: e.size, time: e.time }).collect()));
+        }
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
@@ -448,6 +452,9 @@ impl Device {
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
+        if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
+            return self.with_shared(namespace, |content| Ok(commands::view(name, &content.get(name)?)));
+        }
         self.with_client(|c| {
             let bytes = c.get(name).map_err(|e| e.to_string())?;
             Ok(commands::view(name, &bytes))
@@ -461,6 +468,9 @@ impl Device {
     /// photo backup; never a window command
     #[allow(dead_code)]
     pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
+            return self.shared_save(namespace, path, bytes);
+        }
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
         inner.locked(why);

@@ -20,6 +20,8 @@ pub struct Head {
     pub sequence: u64,
     pub ciphertext: Key,
     pub logical: Key,
+    // Service-specific protected metadata (e.g. Git repository settings).
+    pub protected: Key,
     pub keyset: Where,
     pub epoch: u64,
     pub generation: u64,
@@ -55,7 +57,7 @@ pub fn advance(
     let scope = Where::Thing(service, *thing);
     let rung = match operation {
         Operation::Edit => Rung::Write,
-        Operation::Reseal => Rung::Read,
+        Operation::Reseal => Rung::Write,
         Operation::Delete => Rung::Owner,
     };
     if !access::allows(access, account, &scope, rung) {
@@ -95,7 +97,10 @@ pub fn advance(
             {
                 return Err(Refused::Keyset);
             }
-            if operation == Operation::Reseal && !same_key(&old.logical, &next.logical) {
+            if !same_key(&old.protected, &next.protected) && !access::allows(access, account, &scope, Rung::Manage) {
+                return Err(Refused::Permission);
+            }
+            if operation == Operation::Reseal && (!same_key(&old.logical, &next.logical) || !same_key(&old.protected, &next.protected)) {
                 return Err(Refused::Changed);
             }
             if next.deleted != (operation == Operation::Delete) {
@@ -115,7 +120,7 @@ mod tests {
     fn fixture() -> (Access, Head) {
         let access = new_access([1; 32], Kind::Work, 1);
         let keys = access::keyset_of(&access, Service::Files, &[9; 32]);
-        let head = Head { sequence: 0, ciphertext: [2; 32], logical: [3; 32],
+        let head = Head { sequence: 0, ciphertext: [2; 32], logical: [3; 32], protected: [0; 32],
             keyset: keys.at, epoch: keys.epoch, generation: 0, names: 4,
             access: 1, deleted: false };
         (access, head)
@@ -136,9 +141,9 @@ mod tests {
     }
 
     #[test]
-    fn reader_reseal_preserves_logical_content_and_cannot_resurrect() {
+    fn writer_reseal_preserves_logical_content_and_cannot_resurrect() {
         let (mut a, h) = fixture();
-        a.org.members.push(Member { key: [4; 32], role: Role::Guest, since: 1 });
+        a.org.members.push(Member { key: [4; 32], role: Role::Member, since: 1 });
         let mut n = h;
         n.sequence = 1;
         n.ciphertext = [5; 32];

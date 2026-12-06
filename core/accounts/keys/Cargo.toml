@@ -10,6 +10,8 @@ rust-version.workspace = true
 commonty-accounts-core = { path = "../core" }
 commonty-accounts-worker = { path = "../worker" }
 commonty-accounts = { path = "../client" }
+commonty-storage = { path = "../../storage/store" }
+blake3 = "1"
 # MLS (RFC 9420), ciphersuite MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519
 openmls = "=0.8.3"
 openmls_rust_crypto = "=0.5.1"

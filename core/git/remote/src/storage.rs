@@ -1,0 +1,36 @@
+//! Git's storage boundary. Personal storage and an independently owned shared
+//! namespace supply the same file operations; neither needs a fabricated
+//! personal account root to reuse Git's pack/ref verification.
+use commonty_storage::{boxes::PieceStore, catalog::BoxRec, client::{Client, Listed}, keys::{DeviceKey, Key, Signers}};
+use std::{io::Read, path::Path, sync::Arc};
+
+pub trait Storage {
+    fn owner(&self) -> Key;
+    fn signers(&self) -> Signers;
+    fn device_key(&self) -> Arc<dyn DeviceKey>;
+    fn dir(&self) -> &Path;
+    fn boxes(&self) -> &[BoxRec];
+    fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>>;
+    fn list(&self) -> Vec<Listed>;
+    fn get(&self, name: &str) -> Result<Vec<u8>, String>;
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
+    fn delete(&mut self, name: &str) -> Result<(), String>;
+    fn sync(&mut self) -> Result<(), String>;
+    fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>;
+    fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String>;
+}
+impl Storage for Client {
+    fn owner(&self) -> Key { Client::owner(self) }
+    fn signers(&self) -> Signers { Client::signers(self) }
+    fn device_key(&self) -> Arc<dyn DeviceKey> { Client::device_key(self) }
+    fn dir(&self) -> &Path { Client::dir(self) }
+    fn boxes(&self) -> &[BoxRec] { &self.cat.boxes }
+    fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { Client::store(self, place) }
+    fn list(&self) -> Vec<Listed> { Client::list(self) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { Client::get(self, name).map_err(|e| e.to_string()) }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Client::put(self, name, data).map(|_| ()).map_err(|e| e.to_string()) }
+    fn delete(&mut self, name: &str) -> Result<(), String> { Client::delete(self, name).map_err(|e| e.to_string()) }
+    fn sync(&mut self) -> Result<(), String> { Client::sync(self).map(|_| ()).map_err(|e| e.to_string()) }
+    fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String> { Client::put_reader(self, name, reader).map(|_| ()).map_err(|e| e.to_string()) }
+    fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String> { Client::reader(self, name).map(|r| Box::new(r) as Box<dyn Read>).map_err(|e| e.to_string()) }
+}

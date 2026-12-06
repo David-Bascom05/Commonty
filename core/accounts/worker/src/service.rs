@@ -467,6 +467,8 @@ pub struct Service {
     pub access: crate::orgs::Book,
     #[doc(hidden)]
     pub mls: crate::mls::Store,
+    #[doc(hidden)]
+    pub content: crate::content::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -516,6 +518,7 @@ impl Service {
             added_by: BTreeMap::new(),
             access: crate::orgs::Book::default(),
             mls: crate::mls::Store::default(),
+            content: crate::content::Store::default(),
         }
     }
 
@@ -623,7 +626,7 @@ impl Service {
     // the answer asks the object to read it first (None: nothing needed)
     fn record_needed(&mut self, body: &[u8]) -> Option<Reply> {
         let v: Value = serde_json::from_slice(body).ok()?;
-        let id = hex32(v["record"].as_str()?).ok()?;
+        let id = hex32(v["record"].as_str().or_else(|| v["read"]["record"].as_str())?).ok()?;
         let key = self.access.ensure(&id).err()?;
         let mut r = Reply::json(Value::Null);
         r.need = vec![key];
@@ -632,6 +635,7 @@ impl Service {
 
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
+        self.content.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -648,6 +652,10 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
+            if k.starts_with(crate::content::STORED) {
+                s.content.supply(&k, Some(v));
+                continue;
+            }
             if s.mls.restore_one(&k, &v)? {
                 continue;
             }
@@ -1766,6 +1774,13 @@ impl Service {
                 got(self.access.read(&self.owner, &self.state, &self.held(), body, now))
             }
             _ => {
+                if let Some(r) = rest.strip_prefix("content/").filter(|_| post && crate::orgs::ROUTES) {
+                    if let Some(r) = self.record_needed(body) {
+                        return r;
+                    }
+                    let holds = self.held();
+                    return self.content.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, r, body, now);
+                }
                 // the key ring's routes stay off until the app uses it
                 if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {
                     if let Some(r) = self.record_needed(body) {

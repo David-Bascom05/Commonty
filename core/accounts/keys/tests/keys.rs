@@ -713,7 +713,7 @@ fn a_device_that_lost_its_own_commit_is_added_again() {
     // commits a new member in, and crashes before it saves again
     let kept = Arc::new(std::sync::Mutex::new(None));
     let k2 = kept.clone();
-    d1.ring.set_persist(Arc::new(move |b| *k2.lock().unwrap() = Some(b)));
+    d1.ring.set_persist(Arc::new(move |b| { *k2.lock().unwrap() = Some(b); Ok(()) }));
     let mia = w.person(30, "mia", 31, 32);
     w.change(json!({"do": "add", "key": hex::encode(mia), "role": "member"}));
     let mut m1 = w.honest("mia's", mia, key(32));
@@ -789,4 +789,59 @@ fn junk_at_a_devices_epoch_then_past_it_changes_nothing() {
     let s = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
     assert!(s.sets.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{:?}", s.sets);
     assert!(net.read(&gid, 0).unwrap().behind.is_empty());
+}
+
+#[test]
+fn shared_files_are_independently_owned_sealed_and_revoked() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let owner_way = key(2);
+    let member_way = key(12);
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([9; 32]) };
+    let secret = b"A private design owned by the organisation, not its founder";
+    let first = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        c.put("plans/private.txt", secret, 123).unwrap();
+        c.commit().unwrap()
+    };
+    {
+        let c = Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &boxes).unwrap();
+        assert_eq!(c.get("plans/private.txt").unwrap(), secret);
+    }
+    for b in &boxes {
+        for name in b.store.list("s/").unwrap() {
+            assert!(!name.contains("plans"));
+            let raw = b.store.get(&name).unwrap();
+            assert!(!raw.windows(secret.len()).any(|x| x == secret));
+        }
+    }
+    // Two pieces suffice even when a whole disk is unavailable.
+    let degraded = vec![boxes[0].clone(), boxes[1].clone(), BoxStore { disk: boxes[2].disk, store: Arc::new(MemStore::new(0)) }];
+    {
+        let c = Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &degraded).unwrap();
+        assert_eq!(c.get("plans/private.txt").unwrap(), secret);
+    }
+    // Removing an account rotates the MLS key and reseals existing bytes.
+    // The removed account cannot read a fresh head or submit its old receipt.
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner], &w.record);
+    let next = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        c.reseal().unwrap()
+    };
+    assert_eq!(first.request.version.logical, next.request.version.logical);
+    assert_ne!(first.request.version.ciphertext, next.request.version.ciphertext);
+    assert!(Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &boxes).is_err());
+    {
+        let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, namespace, &boxes).unwrap();
+        assert_eq!(c.get("plans/private.txt").unwrap(), secret);
+    }
 }

@@ -155,7 +155,7 @@ enum Step {
 type Snapshot = HashMap<Vec<u8>, Vec<u8>>;
 
 // keeps a saved ring (`KeyRing::save`) sealed at rest
-pub type Persist = Arc<dyn Fn(Zeroizing<Vec<u8>>) + Send + Sync>;
+pub type Persist = Arc<dyn Fn(Zeroizing<Vec<u8>>) -> Result<(), String> + Send + Sync>;
 
 pub struct KeyRing {
     owner: Key,
@@ -260,6 +260,12 @@ impl KeyRing {
         let kps = (count..PACKAGES).map(|_| make(false)).collect::<Result<Vec<_>, _>>()?;
         let resort = if last { None } else { Some(make(true)?) };
         if !kps.is_empty() || resort.is_some() {
+            // Publishing makes these packages usable by other devices. Keep
+            // their private halves before anyone can encrypt a Welcome to
+            // them; a crash must not strand the only recovery device.
+            if let Some(p) = &self.persist {
+                p(self.save())?;
+            }
             net.publish(&kps, resort.as_deref())?;
         }
         Ok(())
@@ -866,7 +872,7 @@ impl KeyRing {
         // (the MLS state from before the commit: after a crash the device
         // reads its own commit back as one it cannot open)
         if let Some(p) = &self.persist {
-            p(self.save_with(snap.clone()));
+            p(self.save_with(snap.clone()))?;
         }
         match self.net(t).post(&g.record, &g.at, g.next, &bundle.encode()) {
             Ok(Posted::At(seq)) if seq != g.next => {

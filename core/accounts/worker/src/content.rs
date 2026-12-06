@@ -3,6 +3,7 @@
 //! Head storage is lazy and bounded, independently of the number of files.
 use crate::{held, orgs, service::{Failure, Reply, State}, wire::{hex32, Malformed}};
 use commonty_accounts_core::{access::{self, Rung, Service, Where}, content::{self, Head, Operation}, log::Key, signin};
+use commonty_accounts_core::policy::Purpose;
 use ed25519_dalek::{Signature, Signer, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,6 +11,7 @@ use std::collections::BTreeMap;
 
 pub const STORED: &str = "~c:";
 const MAX_REQUEST: usize = 8192;
+#[cfg(target_arch = "wasm32")]
 const CACHE: usize = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -39,6 +41,7 @@ pub struct Version {
     pub sequence: u64,
     pub ciphertext: String,
     pub logical: String,
+    pub protected: String,
     pub keyset: String,
     pub epoch: u64,
     pub generation: u64,
@@ -52,13 +55,14 @@ impl Version {
         Ok(Head { sequence: self.sequence,
             ciphertext: hex32(&self.ciphertext).map_err(Failure::Malformed)?,
             logical: hex32(&self.logical).map_err(Failure::Malformed)?,
+            protected: hex32(&self.protected).map_err(Failure::Malformed)?,
             keyset: crate::mls::place_from(&place).ok_or_else(bad)?,
             epoch: self.epoch, generation: self.generation, names: self.names,
             access: self.access, deleted: self.deleted })
     }
     pub fn from_head(h: &Head) -> Self {
         Self { sequence: h.sequence, ciphertext: hex::encode(h.ciphertext),
-            logical: hex::encode(h.logical), keyset: hex::encode(crate::mls::place_bytes(&h.keyset)),
+            logical: hex::encode(h.logical), protected: hex::encode(h.protected), keyset: hex::encode(crate::mls::place_bytes(&h.keyset)),
             epoch: h.epoch, generation: h.generation, names: h.names,
             access: h.access, deleted: h.deleted }
     }
@@ -142,7 +146,22 @@ impl Read {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Check {
+    pub read: Read,
+    pub challenge: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Proof {
+    pub read: Read,
+    pub names: Vec<crate::wire::Record>,
+    pub access: Vec<orgs::Stored>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct View {
+    pub names: u64,
+    pub access: u64,
     pub receipt: Option<Receipt>,
     pub at: u64,
     pub nonce: String,
@@ -159,7 +178,10 @@ impl View {
         b
     }
     pub fn verify(&self, owner: &Key, names: &Key, read: &Read) -> Result<(), Failure> {
-        if self.nonce != read.nonce || self.at.abs_diff(read.at) > orgs::AT_SLACK {
+        self.verify_challenged(owner, names, read, &read.nonce)
+    }
+    pub fn verify_challenged(&self, owner: &Key, names: &Key, read: &Read, challenge: &str) -> Result<(), Failure> {
+        if self.nonce != challenge || self.at.abs_diff(read.at) > orgs::AT_SLACK {
             return Err(Failure::Access("StaleContentView".into()));
         }
         verify(names, &self.bytes(owner, read), &self.signature)?;
@@ -214,11 +236,24 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn handle(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, names: u64, rest: &str, body: &[u8], now: u64) -> Reply {
         let got = self.handle_checked(owner, st, holds, book, names, rest, body, now);
-        got.unwrap_or_else(Reply::failure)
+        got.unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
     }
     #[allow(clippy::too_many_arguments)]
     fn handle_checked(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, names: u64, rest: &str, body: &[u8], now: u64) -> Result<Reply, Failure> {
         if body.len() > MAX_REQUEST { return Err(bad()); }
+        if rest == "check" {
+            let check: Check = serde_json::from_slice(body).map_err(|_| bad())?;
+            hex32(&check.challenge).map_err(Failure::Malformed)?;
+            let read = serde_json::to_vec(&check.read).map_err(|_| bad())?;
+            let mut reply = self.handle_checked(owner, st, holds, book, names, "read", &read, now)?;
+            if !reply.need.is_empty() { return Ok(reply); }
+            let mut view: View = serde_json::from_str(&reply.body).map_err(|_| bad())?;
+            view.nonce = check.challenge;
+            let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
+            view.signature = hex::encode(signer.sign(&view.bytes(owner, &check.read)).to_bytes());
+            reply.body = serde_json::to_string(&view).map_err(|_| bad())?;
+            return Ok(reply);
+        }
         let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
         let (namespace, account) = match rest {
             "read" => {
@@ -226,12 +261,19 @@ impl Store {
                 hex32(&r.nonce).map_err(Failure::Malformed)?;
                 verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
                 let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
+                if !st.access(&account, Purpose::ReadExisting, now) { return Err(Failure::Access("ContentPolicy".into())); }
                 (r.namespace, account)
             }
             "commit" => {
                 let r: Request = serde_json::from_slice(body).map_err(|_| bad())?;
                 verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
                 let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
+                let purpose = match r.operation()? {
+                    Operation::Edit => Purpose::ContentWrite,
+                    Operation::Reseal => Purpose::ContentWrite,
+                    Operation::Delete => Purpose::ManageContent,
+                };
+                if !st.access(&account, purpose, now) { return Err(Failure::Access("ContentPolicy".into())); }
                 (r.namespace, account)
             }
             _ => return Ok(Reply::error(404, "not found")),
@@ -251,7 +293,7 @@ impl Store {
         let before = self.current(&key)?;
         if rest == "read" {
             let r: Read = serde_json::from_slice(body).map_err(|_| bad())?;
-            let mut view = View { receipt: before, at: now, nonce: r.nonce.clone(), signature: String::new() };
+            let mut view = View { names, access: ch.len, receipt: before, at: now, nonce: r.nonce.clone(), signature: String::new() };
             view.signature = hex::encode(signer.sign(&view.bytes(owner, &r)).to_bytes());
             return Ok(Reply::json(json!(view)));
         }

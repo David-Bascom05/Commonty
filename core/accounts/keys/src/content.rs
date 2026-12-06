@@ -1,0 +1,271 @@
+//! Files and private repository objects in an independently owned namespace.
+//! Manifests and chunks are sealed on the client with an MLS exporter key.
+//! Names and logical content hashes appear only inside the encrypted manifest.
+//! Untrusted boxes receive 2+1 erasure pieces and encrypted manifest replicas.
+use crate::{KeyRing, SetState};
+use commonty_accounts::{transport::Transport, Speaker, Users};
+use commonty_accounts_core::{access::{self, Where}, content::{Head, Operation}, log::Key};
+use commonty_accounts_worker::content::{Namespace, Receipt};
+use commonty_storage::{boxes::PieceStore, crypto, erasure};
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use zeroize::Zeroizing;
+
+const CHUNK: usize = 1024 * 1024;
+const MANIFEST_MAX: usize = 16 * 1024 * 1024;
+const MAX_FILES: usize = 100_000;
+
+#[derive(Clone)]
+pub struct BoxStore {
+    // A stable physical disk identity. Never place two pieces on one disk.
+    pub disk: Key,
+    pub store: Arc<dyn PieceStore>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct File {
+    size: u64,
+    time: u64,
+    chunks: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Logical {
+    salt: Key,
+    files: BTreeMap<String, File>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Chunk {
+    size: usize,
+    sealed: usize,
+    piece_len: usize,
+    pieces: Vec<String>,
+    disks: Vec<Key>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Manifest {
+    logical: Logical,
+    chunks: BTreeMap<String, Chunk>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry { pub name: String, pub size: u64, pub time: u64 }
+
+/// An open namespace. A fresh `open` syncs MLS and obtains a challenged head
+/// from the ordering authority. Its signer is the caller's active way, never
+/// a synthetic organisation root or the founder's personal storage key.
+pub struct Content<'a> {
+    users: &'a Users,
+    account: Key,
+    way: &'a dyn Speaker,
+    namespace: Namespace,
+    boxes: &'a [BoxStore],
+    receipt: Option<Receipt>,
+    manifest: Manifest,
+    old_key: Option<Zeroizing<Key>>,
+    key: Zeroizing<Key>,
+    head: Head,
+    write: bool,
+}
+
+fn err(e: impl std::fmt::Display) -> String { e.to_string() }
+fn digest(bytes: &[u8]) -> Key { *blake3::hash(bytes).as_bytes() }
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 4096 && !name.contains(['\\', '\0'])
+        && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+fn derived(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Key {
+    let mut context = b"commonty shared content data v1\0".to_vec();
+    context.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
+    context.extend(commonty_accounts_worker::mls::place_bytes(at));
+    context.extend(epoch.to_be_bytes());
+    context.extend(generation.to_be_bytes());
+    *blake3::keyed_hash(key, &context).as_bytes()
+}
+fn aad(namespace: &Namespace) -> Vec<u8> {
+    let mut b = b"commonty shared manifest v1\0".to_vec();
+    b.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
+    b
+}
+fn prefix(namespace: &Namespace) -> String {
+    format!("s/{}/{}/{}/", namespace.record, namespace.service, namespace.thing)
+}
+
+impl<'a> Content<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(users: &'a Users, transport: &dyn Transport, account: Key, way: &'a dyn Speaker,
+        ring: &'a mut KeyRing, namespace: Namespace, boxes: &'a [BoxStore]) -> Result<Self, String> {
+        let (record, service, thing) = namespace.parsed().map_err(|e| e.message())?;
+        let synced = ring.sync(users, transport, &record)?;
+        let chain = users.access_read(&record, &account, way)?;
+        let write = access::allows(&chain.access, &account, &Where::Thing(service, thing), access::Rung::Write);
+        let set = access::keyset_of(&chain.access, service, &thing);
+        if !synced.sets.iter().any(|(at, state)| access::same_where(at, &set.at)
+            && matches!(state, SetState::Ready(epoch) if *epoch == set.epoch)) {
+            return Err("the shared encryption keys are still synchronising".into());
+        }
+        let (id, key) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
+        let key = Zeroizing::new(derived(&key, &namespace, &set.at, id.0, id.1));
+        let receipt = users.content_read(&namespace, &account, way)?;
+        let head = Head { sequence: receipt.as_ref().map_or(Ok(0), |r| r.request.version.sequence.checked_add(1).ok_or("content sequence exhausted"))?,
+            ciphertext: [0; 32], logical: [0; 32], protected: [0; 32], keyset: set.at, epoch: id.0, generation: id.1,
+            names: users.records().len() as u64, access: chain.changes.len() as u64, deleted: false };
+        let (manifest, old_key) = if let Some(r) = &receipt {
+            let h = r.request.version.parsed().map_err(|e| e.message())?;
+            if h.deleted { return Err("this shared item was deleted".into()); }
+            let old = ring.key_at(&record, &h.keyset, (h.epoch, h.generation)).ok_or("the keys for this shared item are still synchronising")?;
+            let old = Zeroizing::new(derived(&old, &namespace, &h.keyset, h.epoch, h.generation));
+            let name = format!("{}manifests/{}", prefix(&namespace), hex::encode(h.ciphertext));
+            let bytes = boxes.iter().find_map(|b| b.store.get(&name).ok().filter(|x| x.len() <= MANIFEST_MAX + 40 && digest(x) == h.ciphertext))
+                .ok_or("the encrypted shared manifest is unavailable")?;
+            let plain = Zeroizing::new(crypto::open(&old, &aad(&namespace), &bytes).map_err(err)?);
+            let manifest: Manifest = serde_json::from_slice(&plain).map_err(err)?;
+            if digest(&serde_json::to_vec(&manifest.logical).map_err(err)?) != h.logical { return Err("the shared manifest commitment does not match".into()); }
+            if protected(&namespace, &manifest.logical)? != h.protected { return Err("the protected shared settings commitment does not match".into()); }
+            validate(&manifest)?;
+            (manifest, Some(old))
+        } else {
+            (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new() }, None)
+        };
+        Ok(Self { users, account, way, namespace, boxes, receipt, manifest, old_key, key, head, write })
+    }
+
+    pub fn entries(&self) -> Vec<Entry> {
+        self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
+    }
+    pub fn namespace(&self) -> &Namespace { &self.namespace }
+    pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        let capacity = usize::try_from(file.size).map_err(err)?;
+        let mut data = Vec::new();
+        data.try_reserve(capacity).map_err(err)?;
+        for id in &file.chunks { data.extend_from_slice(&self.read_chunk(id)?); }
+        if data.len() != capacity { return Err("the shared file length does not match".into()); }
+        Ok(data)
+    }
+    fn read_chunk(&self, id: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+        let c = self.manifest.chunks.get(id).ok_or("a shared chunk is missing from the manifest")?;
+        let id: Key = hex::decode(id).map_err(err)?.try_into().map_err(|_| "bad shared chunk id")?;
+        let mut pieces = Vec::new();
+        for (hash, disk) in c.pieces.iter().zip(&c.disks) {
+            let name = format!("{}pieces/{hash}", prefix(&self.namespace));
+            let p = self.boxes.iter().filter(|b| &b.disk == disk).find_map(|b| b.store.get(&name).ok())
+                .filter(|p| p.len() == c.piece_len && hex::encode(digest(p)) == *hash);
+            pieces.push(p);
+        }
+        let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
+        let mut sealed = erasure::join(&data, 2, c.sealed);
+        let mut plain = Zeroizing::new(vec![0; c.size]);
+        let key = self.old_key.as_ref().unwrap_or(&self.key);
+        crypto::open_chunk(key, &id, &mut sealed, &mut plain).map_err(err)?;
+        if crypto::chunk_id(&self.manifest.logical.salt, &plain) != id { return Err("the shared chunk commitment does not match".into()); }
+        Ok(plain)
+    }
+    fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
+        let stores = self.distinct_boxes()?;
+        let sealed = crypto::seal_chunk(&self.key, id, plain).map_err(err)?;
+        let (piece_len, pieces) = erasure::split(&sealed, 2, 1).map_err(err)?;
+        let mut hashes = Vec::new();
+        let mut disks = Vec::new();
+        let mut saved = 0;
+        for (p, b) in pieces.iter().zip(stores) {
+            let hash = hex::encode(digest(p));
+            if b.store.put(&format!("{}pieces/{hash}", prefix(&self.namespace)), p).is_ok() { saved += 1; }
+            hashes.push(hash);
+            disks.push(b.disk);
+        }
+        if saved < 2 { return Err("not enough independent boxes accepted the shared data".into()); }
+        Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks })
+    }
+    fn distinct_boxes(&self) -> Result<Vec<&BoxStore>, String> {
+        let mut disks = BTreeSet::new();
+        let stores: Vec<_> = self.boxes.iter().filter(|b| disks.insert(b.disk)).take(3).collect();
+        if stores.len() < 3 { return Err("shared content needs three independent storage disks".into()); }
+        Ok(stores)
+    }
+    fn reseal_chunks(&mut self) -> Result<(), String> {
+        if self.old_key.as_ref().is_some_and(|old| **old != *self.key) {
+            let mut chunks = BTreeMap::new();
+            for id in self.manifest.chunks.keys() {
+                let plain = self.read_chunk(id)?;
+                let key: Key = hex::decode(id).map_err(err)?.try_into().map_err(|_| "bad shared chunk id")?;
+                chunks.insert(id.clone(), self.write_chunk(&key, &plain)?);
+            }
+            self.manifest.chunks = chunks;
+        }
+        self.old_key = None;
+        Ok(())
+    }
+    pub fn put(&mut self, name: &str, data: &[u8], time: u64) -> Result<(), String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        if !valid_name(name) { return Err("invalid shared filename".into()); }
+        if !self.manifest.logical.files.contains_key(name) && self.manifest.logical.files.len() >= MAX_FILES { return Err("this shared item contains too many files".into()); }
+        self.reseal_chunks()?;
+        let mut ids = Vec::new();
+        for chunk in data.chunks(CHUNK) {
+            let id = crypto::chunk_id(&self.manifest.logical.salt, chunk);
+            let text = hex::encode(id);
+            if !self.manifest.chunks.contains_key(&text) { self.manifest.chunks.insert(text.clone(), self.write_chunk(&id, chunk)?); }
+            ids.push(text);
+        }
+        self.manifest.logical.files.insert(name.into(), File { size: data.len() as u64, time, chunks: ids });
+        Ok(())
+    }
+    pub fn remove(&mut self, name: &str) -> Result<(), String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        self.reseal_chunks()?;
+        self.manifest.logical.files.remove(name).ok_or("no such shared file")?;
+        Ok(())
+    }
+    /// Commit all pending file/ref edits atomically. For a CAS conflict, reopen
+    /// and retain the local edit as a conflict; never overwrite a newer head.
+    pub fn commit(&mut self) -> Result<Receipt, String> { self.finish(Operation::Edit) }
+    pub fn reseal(&mut self) -> Result<Receipt, String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        self.reseal_chunks()?;
+        self.finish(Operation::Reseal)
+    }
+    fn finish(&mut self, operation: Operation) -> Result<Receipt, String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        self.reseal_chunks()?;
+        let live: BTreeSet<_> = self.manifest.logical.files.values().flat_map(|f| f.chunks.iter().cloned()).collect();
+        self.manifest.chunks.retain(|id, _| live.contains(id));
+        let plain = Zeroizing::new(serde_json::to_vec(&self.manifest).map_err(err)?);
+        if plain.len() > MANIFEST_MAX { return Err("this shared manifest is full".into()); }
+        let sealed = crypto::seal(&self.key, &aad(&self.namespace), &plain).map_err(err)?;
+        self.head.ciphertext = digest(&sealed);
+        self.head.logical = digest(&serde_json::to_vec(&self.manifest.logical).map_err(err)?);
+        self.head.protected = protected(&self.namespace, &self.manifest.logical)?;
+        let name = format!("{}manifests/{}", prefix(&self.namespace), hex::encode(self.head.ciphertext));
+        let accepted = self.distinct_boxes()?.iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
+        if accepted < 2 { return Err("not enough boxes accepted the encrypted shared manifest".into()); }
+        let previous = self.receipt.as_ref().map(|r| r.request.version.parsed().map(|h| h.ciphertext).map_err(|e| e.message())).transpose()?.unwrap_or([0; 32]);
+        let receipt = self.users.content_commit(&self.namespace, &self.account, self.way, &previous, &self.head, operation)?;
+        self.receipt = Some(receipt.clone());
+        self.head.sequence = self.head.sequence.checked_add(1).ok_or("content sequence exhausted")?;
+        Ok(receipt)
+    }
+}
+fn validate(manifest: &Manifest) -> Result<(), String> {
+    if manifest.logical.files.len() > MAX_FILES { return Err("shared manifest too large".into()); }
+    for (name, file) in &manifest.logical.files {
+        if !valid_name(name) { return Err("invalid shared filename".into()); }
+        let mut size = 0u64;
+        for id in &file.chunks {
+            let c = manifest.chunks.get(id).ok_or("missing shared chunk")?;
+            if c.size > CHUNK || c.sealed > CHUNK + 65536 || c.piece_len > CHUNK || c.pieces.len() != 3 || c.disks.len() != 3
+                || c.disks.iter().collect::<BTreeSet<_>>().len() != 3
+                || hex::decode(id).map_err(err)?.len() != 32
+                || c.pieces.iter().any(|p| hex::decode(p).map_or(true, |b| b.len() != 32)) { return Err("invalid shared chunk shape".into()); }
+            size = size.checked_add(c.size as u64).ok_or("shared file too large")?;
+        }
+        if size != file.size { return Err("shared file size mismatch".into()); }
+    }
+    Ok(())
+}
+
+fn protected(namespace: &Namespace, logical: &Logical) -> Result<Key, String> {
+    if namespace.service != "git" { return Ok([0; 32]); }
+    let meta: BTreeMap<_, _> = logical.files.iter().filter(|(name, _)| {
+        let parts: Vec<_> = name.split('/').collect();
+        matches!(parts.as_slice(), ["git", _, "meta", _])
+    }).collect();
+    Ok(digest(&serde_json::to_vec(&(logical.salt, meta)).map_err(err)?))
+}
