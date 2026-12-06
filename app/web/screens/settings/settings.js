@@ -3,9 +3,12 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, take, status, go, refresh, toast, fail } from "../../app.js";
+import { invoke, take, status, go, refresh, toast, fail, phone } from "../../app.js";
+import "../../kit/sidenav.js";
 
 let lastTab = "account";
+// on a phone the sections are a list until one is opened (a tab asked for)
+let opened = false;
 const needsPin = () => Boolean(status?.needsPin);
 const offers = (way) => Boolean(status?.signIn.includes(way));
 const kindIcon = { device: "laptop", passkey: "passkey", "security key": "key", password: "password" };
@@ -238,17 +241,30 @@ export const settings = {
   frame: "app",
   service: "Settings",
   render(p) {
-    const tabs = [{ key: "account", label: "Account" }];
-    if (status.account?.admin) tabs.push({ key: "admin", label: "Admin" });
-    if (status.account) tabs.push({ key: "hardware", label: "Hardware" });
-    tabs.push({ key: "device", label: "This device" });
+    const tabs = [{ key: "account", label: "Account", icon: "person" }];
+    if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
+    if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
+    tabs.push({ key: "device", label: "This device", icon: "laptop" });
     let tab = p.tab ?? lastTab;
     if (!tabs.some((t) => t.key === tab) || (tab === "account" && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
-    const bar = el("c-tabs", { tabs: status.account ? tabs : tabs.filter((t) => t.key === "device"), active: tab });
-    bar.addEventListener("change", (e) => go("settings", { tab: e.detail }));
+    opened = p.tab !== undefined;
+    const shown = status.account ? tabs : tabs.filter((t) => t.key === "device");
+    const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
+    bar.addEventListener("change", (e) => {
+      go("settings", { tab: e.detail });
+      if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
+    });
     const body = { account, admin, hardware, device }[tab]();
-    return el("div", { className: "settings" }, bar, body);
+    return el("div", { className: `settings${opened ? " open" : ""}` },
+      el("nav", { className: "side" }, bar),
+      el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
+  },
+  sub: (p) => p.tab !== undefined,
+  back() {
+    if (!opened) return false;
+    go("settings");
+    return true;
   },
 };
 
