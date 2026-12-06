@@ -1769,6 +1769,7 @@ impl Service {
             "email" if post => got(self.email(body, now)),
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
+            "mail-policy" if post => self.mail_policy(body, now),
             "mail-key" if post => got(self.set_mail_key(body)),
             "access" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {

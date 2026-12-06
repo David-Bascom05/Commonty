@@ -60,7 +60,7 @@ fn notices(path: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn mail_worker(notices: &Path, names: &SigningKey, users: &SigningKey) -> (Node, u16) {
+fn mail_worker(users_url: &str, notices: &Path, names: &SigningKey, users: &SigningKey) -> (Node, u16) {
     let dir = std::env::var_os("COMMONTY_MAIL_WORKER")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../workers/mail"));
@@ -71,6 +71,7 @@ fn mail_worker(notices: &Path, names: &SigningKey, users: &SigningKey) -> (Node,
         .envs([
             ("DOMAIN", "commonty.org".to_string()),
             ("NAMES_KEY", hex::encode(names.verifying_key().to_bytes())),
+            ("USERS_ORIGIN", users_url.into()),
             ("USERS_KEY", hex::encode(users.verifying_key().to_bytes())),
             ("WORKER_SEED", hex::encode(seed.to_bytes())),
             ("WORKER_KEY", hex::encode(seed.verifying_key().to_bytes())),
@@ -149,15 +150,15 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
     let notices_file = tmp.path().join("notices");
-    let (_node, port) = mail_worker(&notices_file, &names, &users_key);
-    let mail = format!("http://127.0.0.1:{port}");
 
     // the fleet's key: no one's
     let fleet = [5; 32];
     let (admin, admin_public) = ssh_key(tmp.path());
     let mut service = Service::new(fleet, vec![admin_public.clone()]);
-    service.set_mail(Some(MailSide { names, users: users_key, link_origin: "https://commonty.org".into() }));
+    service.set_mail(Some(MailSide { names: names.clone(), users: users_key.clone(), link_origin: "https://commonty.org".into() }));
     let (addr, svc) = serve(service).unwrap();
+    let (_node, port) = mail_worker(&format!("http://{addr}"), &notices_file, &names, &users_key);
+    let mail = format!("http://127.0.0.1:{port}");
     let u = Users::http(&format!("http://{addr}"), fleet, vec![admin_public]);
     let pumped = |at: u64| pump(&svc, &mail, at);
 
@@ -265,4 +266,14 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     // and nothing went anywhere twice
     pumped(now() + 20 * 60);
     assert_eq!(notices(&notices_file).len(), 3);
+
+    // No mail-directory pump after the ban: the fresh Users decision must
+    // independently stop new uploads while preserving existing downloads.
+    u.ban_member(&david, &laptop, &ann).unwrap();
+    assert!(hold.call("list", json!({"account":hex::encode(ann)}), 1 << 20).is_ok());
+    assert!(hold.call("get", json!({"account":hex::encode(ann),"id":id,"part":-1}), 1 << 20).is_ok());
+    assert!(hold.call("alias-make", json!({"account":hex::encode(ann),"name":"new.address"}), 1 << 20).is_err());
+    assert!(hold.call("ack", json!({"account":hex::encode(ann),"id":id}), 1 << 20).is_err());
+    let (_, body) = post(&format!("{mail}/test/email"), &[("x-from","shop@example.net"),("x-to","ann@commonty.org")], raw);
+    assert!(serde_json::from_str::<Value>(&body).unwrap()["rejected"].as_str().unwrap().contains("not accepting"));
 }

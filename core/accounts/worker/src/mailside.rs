@@ -209,7 +209,11 @@ impl Service {
                 json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail })
             })
             .collect();
-        json!({ "seq": seq, "accounts": accounts }).to_string()
+        // A durable housekeeping hint only. Each hold independently asks for
+        // fresh policy before deleting; a deadline/legacy removal is not purge.
+        let purged: Vec<String> = st.policies.iter().filter(|p| matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }))
+            .map(|p| hex::encode(p.account)).collect();
+        json!({ "seq": seq, "accounts": accounts, "purged": purged }).to_string()
     }
 
     fn signed_notice<R: RngCore + CryptoRng>(&self, m: &MailSide, rng: &mut R, mut msg: Value, now: u64) -> String {

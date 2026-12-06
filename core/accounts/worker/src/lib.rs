@@ -12,6 +12,7 @@ pub mod held;
 pub mod content;
 pub mod fleet;
 pub mod mailside;
+pub mod mailpolicy;
 pub mod mls;
 pub mod orgs;
 pub mod password;

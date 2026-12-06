@@ -42,7 +42,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
-fn mail_worker(notices: &Path, names: &SigningKey, users: &SigningKey, hold: &SigningKey) -> (Node, u16) {
+fn mail_worker(users_url: &str, notices: &Path, names: &SigningKey, users: &SigningKey, hold: &SigningKey) -> (Node, u16) {
     let dir = std::env::var_os("COMMONTY_MAIL_WORKER")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../workers/mail"));
@@ -52,6 +52,7 @@ fn mail_worker(notices: &Path, names: &SigningKey, users: &SigningKey, hold: &Si
         .envs([
             ("DOMAIN", "commonty.org".to_string()),
             ("NAMES_KEY", hex::encode(names.verifying_key().to_bytes())),
+            ("USERS_ORIGIN", users_url.into()),
             ("USERS_KEY", hex::encode(users.verifying_key().to_bytes())),
             ("WORKER_SEED", hex::encode(hold.to_bytes())),
             ("WORKER_KEY", hex::encode(hold.verifying_key().to_bytes())),
@@ -115,15 +116,15 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
     let hold = SigningKey::from_bytes(&[93; 32]);
-    let (_node, port) = mail_worker(&tmp.path().join("notices"), &names, &users_key, &hold);
-    let mail = format!("http://127.0.0.1:{port}");
 
     // the fleet's key: no one's; the admin key makes the first invite, david joins with it
     let owner_key = [5; 32];
     let (admin, admin_public) = crate::e2e::ssh_key(tmp.path());
     let mut service = Service::new(owner_key, vec![admin_public.clone()]);
-    service.set_mail(Some(MailSide { names, users: users_key, link_origin: "https://commonty.org".into() }));
+    service.set_mail(Some(MailSide { names: names.clone(), users: users_key.clone(), link_origin: "https://commonty.org".into() }));
     let (addr, svc) = serve(service).unwrap();
+    let (_node, port) = mail_worker(&format!("http://{addr}"), &tmp.path().join("notices"), &names, &users_key, &hold);
+    let mail = format!("http://127.0.0.1:{port}");
     let url = format!("http://{addr}");
     let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
     let first = invite_key(&new_secret().unwrap());

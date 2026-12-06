@@ -7,6 +7,7 @@ import {
   RelaxedBody, Sha256, amsInput, arcSealInput, arcSets, bodyStart, dnsKey, fromOf, headerFields, parseHead, readResults, resinfos, senderChecks,
 } from './arc.js';
 import { local } from './local.mjs';
+import { policyFixture } from './policy-fixture.mjs';
 import worker, {
   CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
   makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
@@ -52,7 +53,7 @@ const annMail = await mailKey(seed(0x11));
 const bobMail = await mailKey(seed(0x12));
 
 function service(more = {}) {
-  return local({
+  const result = local({
     DOMAIN: 'commonty.org',
     NAMES_KEY: names.pub,
     USERS_KEY: users.pub,
@@ -65,6 +66,8 @@ function service(more = {}) {
     CF_API: 'https://cf.invalid',
     ...more,
   });
+  result.env.USERS = policyFixture(result.env, names.seed);
+  return result;
 }
 
 const account = (id, accountNames, devices, mail) => ({ account: id, names: accountNames, devices: devices.map((d) => d.pub), mail });
@@ -343,7 +346,7 @@ test('a message cut off as it streams in is never listed, and is swept', async (
   const m = incoming('ann@commonty.org', bytes(3 * PIECE), { breakAt: 2 * PIECE + 1 });
   await assert.rejects(worker.email(m, env));
   assert.deepEqual((await call(env, annPhone, 'list', { account: ANN }))[1], []);
-  assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => !k.startsWith('hw:')), []);
+  assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => !k.startsWith('hw:')), ['account'], 'only policy-alarm identity remains; all partial mail bytes were swept');
 });
 
 // ---- the hold
@@ -977,4 +980,126 @@ test('only canonical points sign', () => {
   const high = Uint8Array.from(p); high[0] = 0xee;
   assert.equal(canonical(high), false);
   assert.equal(canonical(new Uint8Array(32)), true);
+});
+
+test('fresh mail policy enforces export, revocation, expiry and unavailable authority without a directory push', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const message = incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nretained'));
+  await worker.email(message, env);
+  assert.equal(message.rejected, null);
+  const [, items] = await call(env, annPhone, 'list', { account: ANN });
+  assert.equal(items.length, 1);
+  const authority = env.USERS;
+  const deadline = now() + 300;
+  authority.policies.set(ANN, { status: 'export', revision: 1, deadline });
+  assert.equal((await call(env, annPhone, 'get', { account: ANN, id: items[0].id, part: -1 }))[0], 200);
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub] }))[0], 200);
+  assert.equal((await call(env, annBox, 'list', { account: ANN }))[0], 200);
+  assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'new.address' }))[0], 403);
+  const inbound = incoming('ann@commonty.org', encoder.encode('new upload'));
+  await worker.email(inbound, env);
+  assert.match(inbound.rejected, /not accepting/);
+  // The authenticated send path denies before reading or decoding ciphertext.
+  const signedText = JSON.stringify({ op: 'deliver', at: now(), nonce: 'a', to: 'bob', sha256: '00'.repeat(32) });
+  const signed = JSON.stringify({ key: annPhone.pub, message: signedText, sig: hex(annPhone.sign(encoder.encode(CONTEXT + signedText))) });
+  const send = await worker.fetch(new Request('https://mail/mail/deliver', {
+    method: 'POST', headers: { 'x-commonty-signed': signed, 'content-length': '1' }, body: 'x',
+  }), env);
+  assert.equal(send.status, 403);
+  // A current policy decision removes a device even though the routing table still lists it.
+  authority.devices.set(ANN, []);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 403);
+  authority.devices.set(ANN, [annPhone.pub]);
+  later(300);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 403);
+  authority.policies.set(ANN, { status: 'export', revision: 2, deadline: now() + 300 });
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200);
+  // Reusing a correctly signed earlier positive response cannot answer a new nonce.
+  let saved;
+  env.USERS = { fetch: async (r) => { const a = await authority.fetch(r); saved = await a.clone().text(); return a; } };
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200);
+  env.USERS = { fetch: async () => new Response(saved) };
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 503);
+  env.USERS = { fetch: async () => { throw new Error('offline'); } };
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 503);
+  assert.equal((await call(env, bobPhone, 'aliases', { account: BOB }))[0], 503);
+  assert.equal(env.HOLD.get(ANN).kept.has(`h:${items[0].id}`), true, 'refusal never deletes export data');
+});
+
+test('mail cleanup requires signed terminal purge, never a deadline or unavailable authority', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const incomingMail = incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nretained'));
+  await worker.email(incomingMail, env);
+  const store = env.HOLD.get(ANN);
+  const present = () => [...store.kept.keys()].filter((k) => k.startsWith('h:')).length;
+  assert.equal(present(), 1);
+  env.USERS.policies.set(ANN, { status: 'export', revision: 1, deadline: now() });
+  await store.ring();
+  assert.equal(present(), 1, 'an expired export is not purge authority');
+  env.USERS.policies.set(ANN, { status: 'export', revision: 2, deadline: now() + 300 });
+  await store.ring();
+  assert.equal(present(), 1, 'extension preserves retained data');
+  const authority = env.USERS;
+  env.USERS = { fetch: async () => { throw new Error('offline'); } };
+  await store.ring();
+  assert.equal(present(), 1, 'outage preserves retained data');
+  env.USERS = authority;
+  authority.policies.set(ANN, { status: 'purged', revision: 3, deadline: now() });
+  await store.ring();
+  assert.deepEqual([...store.kept.keys()], ['terminal-purge']);
+  store.restart();
+  const answer = await store.fetch(new Request('https://mail/internal/receive', { method: 'POST', body: 'stale stream' }));
+  assert.equal(answer.status, 403, 'terminal state survives eviction');
+});
+
+test('signed terminal hints durably retry old hold cleanup and cannot authorize deletion themselves', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nretained')), env);
+  const store = env.HOLD.get(ANN);
+  store.kept.delete('account'); // hold created before policy-alarm migration
+  const t = JSON.parse(ANN_AND_BOB(2));
+  t.purged = [ANN];
+  assert.equal((await publish(env, JSON.stringify(t)))[0], 200);
+  const directory = env.DIRECTORY.get('directory');
+  await directory.ring();
+  assert(directory.kept.has(`purge:${ANN}`));
+  assert([...store.kept.keys()].some((k) => k.startsWith('h:')), 'hint without current terminal policy preserves data');
+  env.USERS.policies.set(ANN, { status: 'purged', revision: 2, deadline: now() });
+  directory.restart();
+  await directory.ring();
+  assert(!directory.kept.has(`purge:${ANN}`));
+  assert.deepEqual([...store.kept.keys()], ['terminal-purge']);
+});
+
+test('terminal purge prevents an admitted inbound stream from resurrecting mail', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  let release;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  let part = 0;
+  const message = incoming('ann@commonty.org', new Uint8Array(3 * PIECE));
+  message.raw = new ReadableStream({
+    async pull(c) {
+      part += 1;
+      if (part > 2) await waiting;
+      if (part <= 3) c.enqueue(new Uint8Array(PIECE));
+      else c.close();
+    },
+  });
+  const completion = worker.email(message, env);
+  const rejected = assert.rejects(completion, /purged/);
+  const store = env.HOLD.get(ANN);
+  for (let tries = 0; ![...store.kept.keys()].some((k) => k.startsWith('p:')); tries += 1) {
+    assert(tries < 1000, 'stream did not persist its first sealed piece');
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  env.USERS.policies.set(ANN, { status: 'purged', revision: 2, deadline: now() });
+  await store.ring();
+  release();
+  await rejected;
+  assert.deepEqual([...store.kept.keys()], ['terminal-purge']);
 });
