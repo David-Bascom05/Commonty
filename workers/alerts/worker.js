@@ -64,7 +64,17 @@ const counter = (n) => n === null || n === undefined || (Number.isSafeInteger(n)
 // Resume acknowledges specific failure events, not a wall-clock second. A
 // recurrence in the same second must still stop the rollout. Old timestamp
 // acknowledgements migrate conservatively by acknowledging nothing.
-const acknowledged = (resumed, release, box) => resumed[release]?.[box] ?? -1;
+const identityOf = (box) => box?.identity ?? `legacy:${box?.key ?? ''}`;
+const identifiedFailure = (failure, box) => failure == null ? null
+  : { ...failure, identity: failure.identity ?? identityOf(box) };
+const failureIncident = (failure) => JSON.stringify(failure.kind === 'silence'
+  ? ['silence', failure.identity, failure.since] : ['failure', failure.identity, failure.sequence ?? 0]);
+const silenceIncident = (view) => JSON.stringify(['silence', view.identity, view.when]);
+const acknowledged = (resumed, release, box, failure) => {
+  const ack = resumed[release]?.[box];
+  return typeof ack?.identity === 'string' && ack.identity === failure?.identity
+    && Number.isSafeInteger(ack.sequence) && ack.sequence >= 0 ? ack.sequence : -1;
+};
 
 // The checks, and the release the box keeps: a check named "release", always
 // well, so a service from before it takes it as one more check
@@ -133,15 +143,20 @@ export class Box {
   }
 
   // the admin's list names this box: from now its silence is noticed
-  async expect({ name, key, owner }) {
+  async expect({ name, key, owner, epoch }) {
+    if (!Number.isSafeInteger(epoch) || epoch < 1) return text(400, 'no enrollment epoch');
     const box = await this.storage.get('box');
-    await this.storage.put('box', { name, key, owner });
+    const identity = box?.key === key ? identityOf(box) : `enrollment:${epoch}:${name}:${key}`;
     if (box?.key !== key) {
       // a new key is a new box: nothing known of the old one holds
       for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'failure-sequence', 'active-failure']) await this.storage.delete(part);
       await this.storage.put('seen', { at: 0, when: now(), silent: false });
       await this.watch(now());
     }
+    // Publish identity only after its state is reset. If cleanup fails, retry
+    // still sees the old key and repeats cleanup; it cannot retain an old
+    // active-failure signature under an already published new identity.
+    await this.storage.put('box', { name, key, owner, identity });
     return text(200);
   }
 
@@ -238,7 +253,7 @@ export class Box {
       await this.recordFailure(failure);
     }
     await this.storage.put('active-failure', active);
-    const recorded = await this.storage.get('failure');
+    const recorded = identifiedFailure(await this.storage.get('failure'), await this.storage.get('box'));
     if (recorded) {
       const box = await this.storage.get('box');
       notifications.push(['/observed', { box: box.name, failure: recorded }]);
@@ -258,7 +273,7 @@ export class Box {
   async recordFailure(failure) {
     const sequence = ((await this.storage.get('failure-sequence')) ?? 0) + 1;
     await this.storage.put('failure-sequence', sequence);
-    const recorded = { ...failure, at: now(), sequence };
+    const recorded = { ...failure, at: now(), sequence, identity: identityOf(await this.storage.get('box')) };
     await this.storage.put('failure', recorded);
     return recorded;
   }
@@ -302,10 +317,11 @@ export class Box {
     const seen = await this.storage.get('seen');
     return {
       known: Boolean(box),
+      identity: identityOf(box),
       when: seen?.when ?? 0,
       release: (await this.storage.get('release')) ?? null,
       healthy: (await this.storage.get('healthy')) ?? null,
-      failure: (await this.storage.get('failure')) ?? null,
+      failure: identifiedFailure(await this.storage.get('failure'), box),
     };
   }
 
@@ -329,9 +345,9 @@ export class Box {
     if (candidate !== undefined && candidate !== null) {
       let failure = await this.storage.get('failure');
       if (!seen.silent || failure?.counter !== candidate) {
-        failure = await this.recordFailure({ counter: candidate, why: 'went silent during the rollout' });
+        failure = await this.recordFailure({ counter: candidate, why: 'went silent during the rollout', kind: 'silence', since: seen.when });
       }
-      notifications.push(['/observed', { box: box.name, failure }]);
+      notifications.push(['/observed', { box: box.name, failure: identifiedFailure(failure, box) }]);
     }
     if (seen.silent && now() - seen.reminded < remind) {
       await this.storage.setAlarm((seen.reminded + remind) * 1000);
@@ -413,10 +429,15 @@ export class Fleet {
     if (!good) return text(400, 'not a list of boxes, each with a key and a known owner');
     const old = await this.storage.get('list');
     if (old && at <= old.at) return text(409, 'the list kept is as new or newer');
+    // Consume identity context durably before any Box reset. A crash after
+    // /expect or /forget but before list publication cannot reuse the epoch.
+    const epoch = ((await this.storage.get('enrollment-epoch')) ?? 0) + 1;
+    if (!Number.isSafeInteger(epoch)) return text(409, 'enrollment epoch exhausted');
+    await this.storage.put('enrollment-epoch', epoch);
     for (const name of Object.keys(old?.boxes ?? {})) {
       if (!Object.hasOwn(boxes, name)) await tell(this.env.BOX, name, '/forget');
     }
-    for (const [name, b] of Object.entries(boxes)) await tell(this.env.BOX, name, '/expect', { name, ...b });
+    for (const [name, b] of Object.entries(boxes)) await tell(this.env.BOX, name, '/expect', { ...b, name, epoch });
     await this.storage.put('list', { at, boxes });
     if ((await this.storage.getAlarm()) === null) await this.next(seconds(this.env.WEEK, WEEK));
     return text(200, `${Object.keys(boxes).length} boxes`);
@@ -461,10 +482,10 @@ export class Fleet {
     // on a later box must also stop the first box and other hardware groups.
     for (const name of Object.keys(list.boxes)) {
       const v = await (await tell(this.env.BOX, name, '/rollout')).json();
-      if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name)) {
-        stopped.push([name, v.failure.why]);
+      if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name, v.failure)) {
+        stopped.push([name, v.failure.why, failureIncident(v.failure)]);
       } else if ((v.release?.trial === counter || v.release?.kept === counter) && now() - v.when >= silence) {
-        stopped.push([name, 'went silent during the rollout']);
+        stopped.push([name, 'went silent during the rollout', silenceIncident(v)]);
       }
     }
     for (const name of before) {
@@ -483,9 +504,9 @@ export class Fleet {
         // everything after it waits
         const started = Math.max(v.release?.trial ?? -1, v.release?.kept ?? -1) >= counter;
         if (!started && v.when + silence <= began) skipped.push(name);
-        else stopped.push([name, 'went silent during the rollout']);
-      } else if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name)) {
-        if (!stopped.some(([n]) => n === name)) stopped.push([name, v.failure.why]);
+        else stopped.push([name, 'went silent during the rollout', silenceIncident(v)]);
+      } else if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name, v.failure)) {
+        if (!stopped.some(([n]) => n === name)) stopped.push([name, v.failure.why, failureIncident(v.failure)]);
       } else {
         waiting.push(on ? `${name} to stay healthy a while` : name);
       }
@@ -504,8 +525,8 @@ export class Fleet {
     const list = await this.storage.get('list');
     const rollouts = (await this.storage.get('rollouts')) ?? {};
     const resumed = (await this.storage.get('resumed')) ?? {};
-    if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && (failure.sequence ?? 0) > acknowledged(resumed, failure.counter, box)) {
-      await this.pause(failure.counter, [[box, failure.why]]);
+    if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && (failure.sequence ?? 0) > acknowledged(resumed, failure.counter, box, failure)) {
+      await this.pause(failure.counter, [[box, failure.why, failureIncident(failure)]]);
     }
     return text(200);
   }
@@ -544,12 +565,13 @@ export class Fleet {
     await this.stopped(counter, stopped);
   }
 
-  // a rollout that stops is mailed once, for each box that stops it
+  // Each failure event is mailed once after success. A new sequence or
+  // enrollment is a new incident; retries of the same event stay deduplicated.
   async stopped(counter, stopped) {
     if (!stopped.length) return;
     const told = (await this.storage.get('stopped')) ?? [];
-    for (const [name, why] of stopped) {
-      const key = `${counter}:${name}`;
+    for (const [name, why, incident] of stopped) {
+      const key = JSON.stringify([counter, name, incident]);
       if (told.includes(key)) continue;
       try {
         for (const owner of Object.keys(JSON.parse(this.env.OWNERS))) {
@@ -621,7 +643,7 @@ export class Fleet {
       resumed[order.counter] = {};
       for (const name of Object.keys(list?.boxes ?? {})) {
         const v = await (await tell(this.env.BOX, name, '/rollout')).json();
-        if (v.failure?.counter === order.counter) resumed[order.counter][name] = v.failure.sequence ?? 0;
+        if (v.failure?.counter === order.counter) resumed[order.counter][name] = { identity: v.failure.identity, sequence: v.failure.sequence ?? 0 };
       }
       await this.storage.put('resumed', resumed);
       delete paused[order.counter];

@@ -304,3 +304,13 @@ import Fleet
 #print axioms Storage.Membership.RootGate.replacement_retires
 #print axioms Storage.Membership.RootGate.stale_table_not_member
 #print axioms Storage.Membership.RootGate.provisional_not_member
+#print axioms Fleet.RolloutIdentity.identity_mismatch_refused
+#print axioms Fleet.RolloutIdentity.newer_failure_not_acknowledged
+#print axioms Fleet.RolloutIdentity.legacy_acknowledges_nothing
+#print axioms Fleet.RolloutIdentity.fresh_identity_not_acknowledged
+#print axioms Fleet.RolloutIdentity.interrupted_reenrollment_not_acknowledged
+
+#print axioms Fleet.RolloutIdentity.same_event_not_renotified
+#print axioms Fleet.RolloutIdentity.fresh_identity_not_suppressed
+#print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
+#print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity

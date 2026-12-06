@@ -130,7 +130,18 @@ commonty alerts resume-rollout --counter <N> --key <admin-key>
 ```
 
 This action uses the existing alerts-admin signing keys, requires a fresh order,
-and rejects replay. Publishing a new signed release supersedes the old pause.
+and rejects replay. Resume acknowledges only the observed failure sequence of
+each enrolled device identity. Replacing a key or forgetting and re-adding a box
+creates a fresh identity, even with the same name and key; a durable Fleet epoch
+is consumed before cross-object changes so interrupted list publication cannot
+reuse it. Box identity publication follows cleanup, so retries of an interrupted
+reset cannot inherit the old active failure. Legacy scalar acknowledgements acknowledge nothing after migration.
+A later failure or new enrollment pauses again and sends a fresh alert. Retry
+deduplication binds to the release, box, identity and incident, and records only
+successful delivery. Silence detected by polling and by an alarm shares one
+incident. The retained alert ledger is bounded; mail delivery is not atomic with
+its recording, so crash recovery can repeat an alert. Publishing a new signed
+release supersedes the old pause.
 Current ordered admin-box releases still use their existing settle interval;
 the admin/10%/rest day-long waves are not yet enabled. Health must be fresh and
 continuously observed since the reported boot ID; legacy reports without a boot
