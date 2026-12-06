@@ -303,3 +303,7 @@ import Git
 #print axioms Accounts.Removals.target_disputes_nothing_of_its_own
 #print axioms Accounts.Removals.disputed_decided_by_root
 #print axioms Accounts.Removals.dispute_removes_nothing
+#print axioms Accounts.Order.comparable
+#print axioms Accounts.Order.takes_keep
+#print axioms Accounts.Order.takings_agree
+#print axioms Accounts.Order.two_words

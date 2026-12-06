@@ -48,6 +48,9 @@ pub struct Users {
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
+    // the users Worker's names key (fleet.json usersNamesKey): access
+    // changes are taken only with its word on their place
+    pub(crate) names_key: Mutex<Option<Key>>,
     // each record as checked so far: only what is new is checked again
     pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_worker::orgs::Checker>>,
 }
@@ -96,11 +99,18 @@ impl Users {
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
             access_checked: Mutex::new(std::collections::BTreeMap::new()),
+            names_key: Mutex::new(None),
         }
     }
 
     pub fn http(base: &str, owner: Key, admins: Vec<String>) -> Users {
         Users::new(Box::new(Http::new(base)), owner, admins)
+    }
+
+    // fleet.json's usersNamesKey: from now on every access change must
+    // carry the users Worker's signature on its place
+    pub fn set_names_key(&self, k: Option<Key>) {
+        *self.names_key.lock().unwrap_or_else(|e| e.into_inner()) = k;
     }
 
     pub fn owner(&self) -> Key {

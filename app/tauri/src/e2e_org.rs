@@ -75,6 +75,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
                 boxes: vec![],
                 mail_url: None,
                 mail_keys: vec![],
+                names_key: None,
                 users_url: None,
                 storage_url: None,
                 domain: "commonty.org".into(),

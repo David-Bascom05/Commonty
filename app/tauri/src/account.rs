@@ -100,6 +100,7 @@ impl Device {
             owner,
             self.cfg.admins.clone(),
         ));
+        u.set_names_key(self.cfg.names_key);
         *slot = Some(u.clone());
         Ok(u)
     }

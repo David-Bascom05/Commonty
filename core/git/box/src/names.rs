@@ -22,6 +22,9 @@ pub trait Names {
 // records, and the state they make
 pub struct Checked {
     pub fleet: Key,
+    // the users Worker's names key (fleet.json usersNamesKey): access record
+    // changes count only with its signature on their place
+    pub names_key: Option<Key>,
     pub admins: Vec<String>,
     pub records: Vec<commonty_accounts::worker::wire::Record>,
     pub state: commonty_accounts::worker::service::State,
@@ -33,15 +36,17 @@ pub struct Log {
     users: commonty_accounts::users::Users,
     roots: BTreeMap<String, Key>,
     admins: Vec<String>,
+    names_key: Option<Key>,
     checked: Option<Checked>,
 }
 
 impl Log {
-    pub fn new(url: &str, owner: Key, admins: Vec<String>) -> Log {
+    pub fn new(url: &str, owner: Key, admins: Vec<String>, names_key: Option<Key>) -> Log {
         Log {
             users: commonty_accounts::users::Users::http(url, owner, admins.clone()),
             roots: BTreeMap::new(),
             admins,
+            names_key,
             checked: None,
         }
     }
@@ -65,6 +70,7 @@ impl Names for Log {
                 self.roots = roots;
                 self.checked = Some(Checked {
                     fleet: self.users.owner(),
+                    names_key: self.names_key,
                     admins: self.admins.clone(),
                     records: self.users.records(),
                     state: st,

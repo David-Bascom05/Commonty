@@ -586,6 +586,12 @@ every message carrying an honest key was signed by it.
   `demoted_cannot_write` (a guest's signatures stop counting as writes at once),
   `guest_writes_refused`, `role_change_keeps_epoch` (no read-key change for a demotion;
   `left_cannot_open` covers leaving).
+- The order of an access record (`Accounts/Order.lean`): the users Worker signs each change's
+  place, and devices and boxes take a history only with those signatures, what they kept
+  winning at its own indexes. With a Worker that signs one change per index, any two
+  histories anyone takes agree wherever both reach (`comparable`, `takings_agree`), a holder's
+  kept history stays the start of what it takes (`takes_keep`), and two signed changes at one
+  index are the Worker's own two histories (`two_words`).
 - Items 9 to 12, access (`Accounts/Access.lean`): the record of `access::act` (roles by
   `Accounts.Organisation`'s rules, teams, grants of a rung up to Manage on everything, a
   service or a thing, key sets with one epoch counter that only goes up), checked as `change`

@@ -325,6 +325,13 @@ once; each service says what its rungs mean and checks them at its edge.
   device and box checks the whole chain again. A Worker that lies can
   refuse, delay or hold back the newest changes, never make one: devices
   keep the newest record they have seen and send it with their writes.
+  The Worker orders each record: it signs every change's place (the
+  record, the index, the change's hash and the one before) with its names
+  key (fleet.json `usersNamesKey`), and devices and boxes take a change
+  only with that signature, chained onto what they hold, what they kept
+  winning at its own indexes. Two signed changes at one index are the
+  Worker's own two histories: the record fails closed and says so
+  (proofs/model `Accounts/Order.lean`).
 - Every service checks writes at its edge: a write counts only when its
   signer's device belongs to an account whose rung at that thing allows it,
   in the newest access record the checker holds. There is no admin override

@@ -144,6 +144,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
                 boxes: vec![],
                 mail_url: Some(mail.clone()),
                 mail_keys: vec![hold.verifying_key().to_bytes()],
+                names_key: None,
                 users_url: None,
                 storage_url: None,
                 domain: "commonty.org".into(),
