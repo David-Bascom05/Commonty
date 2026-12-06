@@ -3,6 +3,13 @@
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   installed = import ../lib/enrolled.nix { inherit inputs self pkgs; };
+  alerts = pkgs.runCommand "alerts-service" { } ''
+    mkdir -p $out/alerts $out/unlock
+    cp ${../../workers/alerts/worker.js} $out/alerts/worker.js
+    cp ${../../workers/alerts/local.mjs} $out/alerts/local.mjs
+    cp ${../../workers/alerts/serve.mjs} $out/alerts/serve.mjs
+    cp ${../../workers/unlock/worker.js} $out/unlock/worker.js
+  '';
 
   # the releases: the installed system with one thing changed
   release =
@@ -90,7 +97,21 @@ in
       environment.systemPackages = [
         self.packages.${pkgs.stdenv.hostPlatform.system}.commonty
         pkgs.git
+        pkgs.jq
+        pkgs.openssl
       ];
+      systemd.services.alerts = {
+        wantedBy = [ "multi-user.target" ];
+        environment = {
+          ADMIN_KEYS = keys.snakeOilEd25519PublicKey;
+          OWNERS = builtins.toJSON { admin = "me@example.org"; };
+          FROM = "alerts@example.org";
+          MAILBOX = "/tmp/mailbox";
+          SILENCE = "45";
+          SETTLE = "40";
+        };
+        serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${alerts}/alerts/serve.mjs";
+      };
       services.nginx = {
         enable = true;
         virtualHosts.releases = {

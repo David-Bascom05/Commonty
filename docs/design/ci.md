@@ -50,6 +50,12 @@ Walls hit so far: none (nothing built).
   by themselves; nothing fails for it.
 - A repository setting keeps every run on your own devices. No setting can
   force runs onto anyone else's.
+- A banned account cannot start or continue jobs. Its boxes are treated as
+  leaving immediately and receive no work; do not wait for them to finish
+  jobs or acknowledge departure (accounts.md, Bans and download access;
+  os.md, Removing a box). Attribute an abusive job to its authenticated
+  submitter, not automatically to the hardware owner. Downloads of existing
+  data follow the account's export deadline, including admin extensions.
 - Private repositories, and deploys, run only on hardware the repository's
   owner controls. No technique keeps private code secret on a stranger's
   consumer PC: SEV-SNP and TDX are server-only, and cheap DRAM interposers

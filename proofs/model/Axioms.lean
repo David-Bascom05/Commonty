@@ -2,9 +2,17 @@ import Storage
 import Accounts
 import Mail
 import Git
+import Fleet
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
+
+#print axioms Fleet.Rollback.unauthorized_unchanged
+#print axioms Fleet.Rollback.obsolete_unchanged
+#print axioms Fleet.Rollback.withdrawn_refused
+#print axioms Fleet.Rollback.run_monotonic
+#print axioms Fleet.Rollback.run_preserves_files
+#print axioms Fleet.Rollback.run_preserves_withdrawal
 
 #print axioms Storage.RS.decode_encode
 #print axioms Storage.durability_distinct
@@ -296,3 +304,13 @@ import Git
 #print axioms Storage.Membership.RootGate.replacement_retires
 #print axioms Storage.Membership.RootGate.stale_table_not_member
 #print axioms Storage.Membership.RootGate.provisional_not_member
+#print axioms Fleet.RolloutIdentity.identity_mismatch_refused
+#print axioms Fleet.RolloutIdentity.newer_failure_not_acknowledged
+#print axioms Fleet.RolloutIdentity.legacy_acknowledges_nothing
+#print axioms Fleet.RolloutIdentity.fresh_identity_not_acknowledged
+#print axioms Fleet.RolloutIdentity.reenrollment_rejects_old_ack
+
+#print axioms Fleet.RolloutIdentity.same_event_not_renotified
+#print axioms Fleet.RolloutIdentity.fresh_identity_not_suppressed
+#print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
+#print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity

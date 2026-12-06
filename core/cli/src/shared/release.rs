@@ -22,6 +22,10 @@ pub const OS_INDEX: &str = "os.json";
 pub const MOST_INDEX: u64 = 64 * 1024;
 /// A release lists each box's system: far less than this
 pub const MOST_RELEASE: u64 = 1_000_000;
+/// Version 2 preserves the authorization high-water mark and withdrawals and
+/// refuses rollback across release-signing trust changes. Unknown versions
+/// require a newer agent.
+pub const UPDATE_STATE_PROTOCOL: u32 = 2;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Release {
@@ -38,6 +42,18 @@ pub struct Release {
     /// every box at once, for an urgent fix
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub urgent: bool,
+    /// A fresh release selecting older, previously signed software. Its own
+    /// counter still increases: a rollback is never permission to replay an
+    /// old manifest or lower the box's update history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback: Option<Rollback>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rollback {
+    pub withdrawn: u64,
+    pub target: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -48,9 +64,88 @@ pub struct System {
     pub closure: String,
     /// the closure's size unpacked
     pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_state_protocol: Option<u32>,
+    /// Digest of the release-signing trust in the original image. Rollback
+    /// must not restore a revoked release key with the older software.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_signers: Option<String>,
 }
 
 impl Release {
+    pub fn check_rollback(&self) -> Result<()> {
+        if let Some(r) = &self.rollback {
+            if !commonty_updates_core::rollback_allowed(
+                r.target,
+                r.withdrawn,
+                self.counter,
+                self.urgent,
+                true,
+                true,
+            ) {
+                bail!("a rollback must be urgent and order target < withdrawn < release");
+            }
+            if self.boxes.is_empty()
+                || self
+                    .boxes
+                    .values()
+                    .any(|s| s.update_state_protocol != Some(UPDATE_STATE_PROTOCOL))
+            {
+                bail!("the rollback target must preserve the supported updater security-state protocol");
+            }
+            if self.boxes.values().any(|s| {
+                s.release_signers
+                    .as_ref()
+                    .is_none_or(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+            }) {
+                bail!("a rollback must bind the original release-signing trust");
+            }
+        }
+        Ok(())
+    }
+
+    /// Construct an order only after both input releases' signatures have
+    /// been checked. A new box absent from the target cannot be silently
+    /// left running the withdrawn release.
+    pub fn rollback_to(current: &Release, target: &Release, created: u64) -> Result<Release> {
+        current.check_rollback()?;
+        target.check_rollback()?;
+        if target.counter >= current.counter {
+            bail!("the rollback target must precede the current release");
+        }
+        if created < current.created {
+            bail!("the clock is behind the current release");
+        }
+        if current.boxes.is_empty() || current.boxes.keys().any(|n| !target.boxes.contains_key(n)) {
+            bail!("the target must contain every box in the current release");
+        }
+        for (name, system) in &current.boxes {
+            if system.release_signers.is_none()
+                || system.release_signers != target.boxes[name].release_signers
+            {
+                bail!("rollback cannot change release-signing trust for {name}; use a new forward release");
+            }
+        }
+        let order = Release {
+            counter: commonty_updates_core::next_counter(current.counter)
+                .context("release counter exhausted")?,
+            rev: target.rev.clone(),
+            created,
+            boxes: current
+                .boxes
+                .keys()
+                .map(|n| (n.clone(), target.boxes[n].clone()))
+                .collect(),
+            order: current.order.clone(),
+            urgent: true,
+            rollback: Some(Rollback {
+                withdrawn: current.counter,
+                target: target.counter,
+            }),
+        };
+        order.check_rollback()?;
+        Ok(order)
+    }
     /// How people are told which release it is; boxes compare the counter
     pub fn version(&self) -> String {
         format!("0.{}", self.counter)
@@ -132,7 +227,10 @@ impl Newest {
 /// then read it. Nothing in an unchecked file is looked at.
 pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Release> {
     verified(message, signature, signers, NAMESPACE)?;
-    serde_json::from_slice(message).context("a signed file that is not a release")
+    let release: Release =
+        serde_json::from_slice(message).context("a signed file that is not a release")?;
+    release.check_rollback()?;
+    Ok(release)
 }
 
 /// The same for an index, under its own namespace
@@ -283,7 +381,30 @@ pub fn closure(system: &str) -> Result<System> {
         system: system.into(),
         closure,
         bytes,
+        update_state_protocol: update_state_protocol(Path::new(system))?,
+        release_signers: match fs::read(Path::new(system).join("etc/commonty/release-signers")) {
+            Ok(bytes) => Some(signers_digest(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        },
     })
+}
+
+pub fn signers_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn update_state_protocol(system: &Path) -> Result<Option<u32>> {
+    match fs::read_to_string(system.join("etc/commonty/update-state-protocol")) {
+        Ok(s) => Ok(Some(
+            s.trim()
+                .parse()
+                .context("invalid updater security-state protocol")?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `nix path-info --json` is a map by path in current versions, a list before
@@ -473,8 +594,117 @@ mod tests {
             boxes: BTreeMap::new(),
             order: vec![],
             urgent: false,
+            rollback: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn rollback_restores_exact_artifacts_with_a_new_signed_counter() {
+        let k = Keys::new("rollback");
+        let mut target: Release = serde_json::from_slice(&release(4)).unwrap();
+        target.boxes.insert(
+            "one".into(),
+            System {
+                system: "/nix/store/old-system".into(),
+                closure: "old-hash".into(),
+                bytes: 100,
+                update_state_protocol: Some(UPDATE_STATE_PROTOCOL),
+                release_signers: Some("a".repeat(64)),
+            },
+        );
+        let mut current = target.clone();
+        current.counter = 8;
+        current.created = 20;
+        current.boxes.get_mut("one").unwrap().system = "/nix/store/new-system".into();
+        let order = Release::rollback_to(&current, &target, 30).unwrap();
+        assert_eq!(order.counter, 9);
+        assert_eq!(order.boxes, target.boxes);
+        assert_eq!(
+            order.rollback,
+            Some(Rollback {
+                withdrawn: 8,
+                target: 4
+            })
+        );
+        assert!(order.urgent);
+        let words = serde_json::to_vec(&order).unwrap();
+        let sig = k.dir.join("rollback.sig");
+        fs::write(&sig, k.sign("key", NAMESPACE, &words)).unwrap();
+        assert_eq!(verify(&words, &sig, &k.dir.join("signers")).unwrap(), order);
+        let mut changed = order.clone();
+        changed.rollback.as_mut().unwrap().target = 3;
+        assert!(verify(
+            &serde_json::to_vec(&changed).unwrap(),
+            &sig,
+            &k.dir.join("signers")
+        )
+        .is_err());
+        fs::write(&sig, k.sign("stranger", NAMESPACE, &words)).unwrap();
+        assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        fs::write(&sig, k.sign("key", INDEX_NAMESPACE, &words)).unwrap();
+        assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        for invalid in [
+            Rollback {
+                withdrawn: 9,
+                target: 4,
+            },
+            Rollback {
+                withdrawn: 8,
+                target: 8,
+            },
+            Rollback {
+                withdrawn: 8,
+                target: 10,
+            },
+        ] {
+            changed.rollback = Some(invalid);
+            let words = serde_json::to_vec(&changed).unwrap();
+            fs::write(&sig, k.sign("key", NAMESPACE, &words)).unwrap();
+            assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        }
+        assert!(Release::rollback_to(&target, &current, 30).is_err());
+        assert!(Release::rollback_to(&current, &target, 19).is_err());
+        let mut old_trust = target.clone();
+        old_trust.boxes.get_mut("one").unwrap().release_signers = Some("b".repeat(64));
+        assert!(Release::rollback_to(&current, &old_trust, 30).is_err());
+        old_trust.boxes.get_mut("one").unwrap().release_signers = None;
+        assert!(Release::rollback_to(&current, &old_trust, 30).is_err());
+        for protocol in [None, Some(0), Some(1), Some(UPDATE_STATE_PROTOCOL + 1)] {
+            let mut unsupported = target.clone();
+            unsupported
+                .boxes
+                .get_mut("one")
+                .unwrap()
+                .update_state_protocol = protocol;
+            assert!(Release::rollback_to(&current, &unsupported, 30).is_err());
+            // A hand-written but correctly signed order is refused too.
+            let mut unsupported = order.clone();
+            unsupported
+                .boxes
+                .get_mut("one")
+                .unwrap()
+                .update_state_protocol = protocol;
+            let words = serde_json::to_vec(&unsupported).unwrap();
+            fs::write(&sig, k.sign("key", NAMESPACE, &words)).unwrap();
+            assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        }
+        current
+            .boxes
+            .insert("new-box".into(), current.boxes["one"].clone());
+        assert!(Release::rollback_to(&current, &target, 30).is_err());
+    }
+
+    #[test]
+    fn protocol_is_read_from_the_original_artifact_and_never_guessed() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(update_state_protocol(dir.path()).unwrap(), None);
+        fs::create_dir_all(dir.path().join("etc/commonty")).unwrap();
+        let file = dir.path().join("etc/commonty/update-state-protocol");
+        fs::write(&file, "1\n").unwrap();
+        assert_eq!(update_state_protocol(dir.path()).unwrap(), Some(1));
+        fs::write(&file, "unknown").unwrap();
+        assert!(update_state_protocol(dir.path()).is_err());
     }
 
     #[test]

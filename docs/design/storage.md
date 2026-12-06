@@ -407,40 +407,44 @@ What a holder of the old key can still do, and cannot:
 
 ## Removing a member
 
-- When an admin removes a member (accounts.md, Who joins), storage stops
-  serving them too. Each box reads the users Worker's names log and checks
-  it whole, as the app does, and takes the storage key the removed account
-  registered at sign-up (no two accounts share one). No flag, no Worker's
-  word and no other box tells it.
-- From the moment a box sees the removal it serves that member nothing: no
-  write, no read of a piece or a record, not even how full it is, from any of
-  their devices or their recovery key. Other boxes cannot send it pieces of
-  theirs, and repair leaves their pieces alone.
-- The storage Worker learns it from a table of removed members' storage keys
-  the users Worker signs with its names key, as the mail Worker takes its
-  names table. It refuses their devices on the relay, their status and their
-  leases, and after the grace forgets their account, leases and keep
-  records. It erases no piece: a lying users Worker can get a member refused
-  at the storage Worker, never their files erased.
-- After the grace, 30 days from when each box first saw the removal, on its
-  own clock, each box erases that member's whole space: pieces, records,
-  receipts and their account, and pieces waiting for a record. The room is
-  free at once. This is the one deletion the owner does not decide, and it is
-  erasure, not hiding: an admin removed the member, the log never takes a
-  removal back, and there is no restore. The grace is not a way back; it is
-  time for the fleet's owner to notice a removal they did not expect (each
-  box's log says when it saw one) before anything goes, as long as a closed
-  account's files are kept.
-- Only encrypted bytes go: no box could read them, and what the member's own
-  devices hold stays with them.
-- Removing a box drains a member's pieces to keep them; removing a member
-  erases them, so the drain does not apply. The boxes the member owned keep
-  serving every other member: a box has no owner, and nobody else was told
-  whose it was.
-- "This box is mine" records cannot be told apart at the storage Worker
-  (accounts.md, Privacy), so the removed member's are not refused: they go
-  as any slot left unwritten does, and give the member nothing, since no box
-  takes a piece of theirs (Not yet).
+Revised with David 2026-12-06; not implemented. This replaces the existing
+blanket read/write refusal and fixed local deletion timer.
+
+- A checked admin ban blocks the member's uploads immediately but permits
+  downloads of their existing files for 30 days. Any current admin can
+  extend that deadline with a signed, ordered account-log operation. No
+  extension restores uploads or jobs (accounts.md, Bans and download access).
+- Each box checks the users log and the storage identity it binds to the
+  account. Authorization distinguishes content writes, reads needed for
+  export, credential maintenance and internal repair; it cannot be one
+  boolean that refuses the whole account. The relay, account-chain checks,
+  catalog and piece endpoints must all honor this distinction.
+- A banned member can authenticate and recover the keys needed to read
+  their existing files. Restrict credential-maintenance mutations to their
+  security purpose; they must not become a path to uploading new content.
+  Keep catalog and generation history needed for export until expiry.
+- Healthy boxes continue repairing the banned member's existing files
+  throughout the download period, including extensions. Repair writes only
+  reconstruct already-authorized data; member uploads remain refused.
+- The ban's export deadline is shared checked state, not 30 days after each
+  box first notices it. Deletion checks the latest accepted extension under
+  a specified freshness/serialization protocol. A stale or disconnected box
+  must defer irreversible erasure when it cannot establish that the deadline
+  is current. Define the race between extension and deletion before enabling
+  cleanup; a previously fetched log alone does not solve it.
+- After the deadline, cleanup may erase that member's encrypted pieces,
+  records and staged uploads. It erases no other member's data and cannot
+  revive a ban or shorten a deadline by replay. Extensions cannot restore
+  bytes already erased. The user's own downloaded copies are unaffected.
+- The banned member's boxes count as leaving immediately, even while their
+  account can download. Stop placement and jobs there, revoke participation,
+  and repair every affected member's pieces without the ordinary failure
+  delay. Never assume those boxes remain connected, cooperate with a drain
+  or erase themselves. Admins resolve ownership locally from encrypted
+  moderation records (accounts.md, Ownership and moderation).
+- Removing a box from one member's personal placement preferences remains
+  the per-member drain above. A physical box's departure or fleet revocation
+  affects every member whose pieces it held (os.md, Removing a box).
 
 ## Repair
 
@@ -550,14 +554,17 @@ Only the owner reads, and nothing is faked:
 
 Removing a member:
 
-14. A box erases a member's pieces only once the checked names log says an
-    admin removed them, and only after the grace; a removal once seen stays;
-    nothing of any other member changes.
-15. A box serves exactly the current members and the owners its own list
-    names: a write reaches an owner's space only when the last read of the
-    names log holds that owner with a root in force, or the list names them,
-    and the box never saw them removed; every such owner's signed write is
-    taken; a box with no list that has read nothing serves no one.
+14. Revised target, not yet proved: a ban refuses uploads but permits export
+    and internal repair until the checked, extendable deadline. Erasure
+    requires current authorization past that deadline, never ignores an
+    accepted extension and changes nothing of any other member. The existing
+    removal proof covers the superseded fixed-grace policy only.
+15. Under the current removal policy, a box serves exactly the current members
+    and the owners its own list names: a write reaches an owner's space only
+    when the last read of the names log holds that owner with a root in force,
+    or the list names them, and the box never saw them removed; every such
+    owner's signed write is taken; a box with no list that has read nothing
+    serves no one. The revised policy must split upload and export authority.
 
 Not proofs, and as important:
 
@@ -611,21 +618,23 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   adds to a device's catalog at sign-in and every sync.
 - Removing a box from an account: the member's pieces drained off it, losing
   nothing (`Client::drain`, `mine::settle`).
-- Removing a member: boxes read and check the names log, refuse the member at
+- The old removal policy: boxes read and check the names log, refuse the member at
   once and erase their pieces after 30 days (`net/src/removed.rs`); the
   storage Worker refuses them from the users Worker's signed table
   (`GET /v1/removed`) and forgets their rows after the grace. Proved in the
-  model (14).
+  model's earlier version of 14; this is not the revised export policy.
 - The history warning in the device's status; box alerts as JSON
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
-- The proofs of 1-15 in the model, and of the core's code; crash tests at
+- The proofs of 1-13, 15 and the earlier version of 14 in the model, and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
   every check.
 
 Not yet:
 
+- The revised download-only ban, extendable deadline and safe expiry
+  protocol; immediate fleet departure of a banned member's boxes.
 - Running on more than one real box.
 - Upload tokens, which bound what each member stores (accounts.md).
 - Expiry of a lost device: it is retired by hand.

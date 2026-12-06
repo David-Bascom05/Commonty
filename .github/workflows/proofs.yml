@@ -11,6 +11,7 @@ on:
       - "core/storage/core/**"
       - "core/accounts/core/**"
       - "core/mail/core/**"
+      - "core/updates/core/**"
       - ".github/workflows/proofs.yml"
   pull_request:
     paths:
@@ -18,6 +19,7 @@ on:
       - "core/storage/core/**"
       - "core/accounts/core/**"
       - "core/mail/core/**"
+      - "core/updates/core/**"
       - ".github/workflows/proofs.yml"
   workflow_dispatch:
 
@@ -47,7 +49,7 @@ jobs:
       - name: The extracted Lean is of the Rust in this tree
         run: |
           stale=0
-          for pair in core-lean:core/storage/core/src accounts-lean:core/accounts/core/src mail-lean:core/mail/core/src; do
+          for pair in core-lean:core/storage/core/src accounts-lean:core/accounts/core/src mail-lean:core/mail/core/src updates-lean:core/updates/core/src; do
             lean=proofs/code/${pair%%:*}
             src=${pair#*:}
             rev=$(cat "$lean/SOURCE_REV")
@@ -131,7 +133,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: proofs/code/lean/.lake/build
-          key: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-${{ hashFiles('proofs/code/**/*.lean', '!proofs/code/lean/.lake/**') }}
+          key: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-${{ hashFiles('proofs/code/**/*.lean', 'proofs/model/Fleet/**/*.lean', 'proofs/model/Fleet.lean', '!proofs/code/lean/.lake/**') }}
           restore-keys: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-
       # the Aeneas Lean library comes by git at the rev in lake-manifest.json
       # and is built here once; its build is kept with the packages

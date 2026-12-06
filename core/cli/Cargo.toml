@@ -9,6 +9,7 @@ anyhow = "1"
 commonty-accounts = { path = "../accounts/client" }
 commonty-accounts-core = { path = "../accounts/core" }
 commonty-accounts-worker = { path = "../accounts/worker" }
+commonty-updates-core = { path = "../updates/core" }
 hex = "0.4"
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = "2.2"

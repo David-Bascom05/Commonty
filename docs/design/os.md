@@ -135,7 +135,9 @@ addresses are the Worker's secret, never in the repository.
   two admin boxes built identical results.
 - The offline spare key can sign too, and boxes trust it from the start. The same
   spare logs in over SSH and opens secrets.
-- A box refuses a release older than the one it has.
+- A box refuses a release older than the one it has, except for a fresh,
+  authorized rollback order (Admin rollback). Rolling back never lowers the
+  highest release or command sequence it has accepted.
 - Boxes find the newest release through a signed file naming it, in a release
   of its own, not through "latest" or GitHub's API
   ([publishing](../internal/releases.md)).
@@ -261,6 +263,34 @@ Restarting is recovery; what keeps the job done while a service is down:
   fix that cannot wait is signed urgent.
 - Old and new releases must work side by side.
 
+## Admin rollback
+
+Designed 2026-12-06. A first CLI implementation uses the existing offline
+release-signing keys and creates a new signed release selecting older artifacts.
+It persists monotonic authorization and withdrawal state and starts immediately.
+The current-account-admin authority bridge, app controls and automated target
+compatibility checks are still required; the complete operation below is not
+yet available. See [the implementation limits](../internal/releases.md#explicit-rollback-and-a-paused-rollout).
+
+- Any current Commonty admin can order a rollback to a named, previously
+  signed release. The app shows the target and that boxes may restart.
+- The order is signed, bound to the fleet, target artifacts and affected
+  release, and has a strictly increasing sequence. A box verifies the
+  admin's current authority through the fleet's trust chain. The Worker
+  cannot invent an order or turn an old one into a new authorization.
+- A rollback starts immediately, including any necessary reboot. It waits
+  for neither the nightly window nor the day between rollout waves. It
+  keeps signature, disk-unlock, capacity and target-compatibility checks,
+  and reports a box that cannot carry it out.
+- Boxes already on the target do nothing. Offline boxes take the current
+  applicable order when they reconnect; an obsolete order cannot undo a
+  subsequent authorized release. The withdrawn release stays blocked.
+- Software goes back, never members' files. Releases must retain a usable
+  rollback target and keep persistent formats compatible with it. An OS
+  rollback is not a ZFS snapshot restore of users' data.
+- The action and each box's outcome are reported to admins. A failure on
+  one box does not silently count as success for the fleet.
+
 ## Reporting and alerts
 
 Each box sends a report signed with its TPM key to a Cloudflare Worker, which
@@ -364,7 +394,7 @@ the Worker that mails.
 
 ## Other people's boxes
 
-Status: designed (2026-12-05), not built.
+Status: designed 2026-12-05, revised with David 2026-12-06; not built.
 
 Any member can add a box of their own. It runs the same OS as an admin box,
 but nobody logs in to it, its owner included, and nothing about it is in the
@@ -375,21 +405,31 @@ any box does.
 
 - A member adds their own box from the app ("Add a box"). Nothing waits on an
   admin.
-- The box registers with the boxes Worker, under the member's account. The
-  record holds the box's public keys and its opaque name; whose box it is
-  stays in the member's sealed "this box is mine" record
-  ([accounts.md](accounts.md), Privacy).
+- The box registers with the boxes Worker with its public keys and opaque
+  name, proving current membership without exposing its account. Its owner
+  keeps a sealed "this box is mine" record. A separate ownership record is
+  encrypted for current admins, so they can identify an owner and group
+  their boxes for abuse investigations; the backend cannot read it
+  ([accounts.md](accounts.md), Ownership and moderation).
+- The registration proof binds that encrypted record to the actual member,
+  the box and the registration: no invented account, framing another member,
+  replay or new label to evade the member's history. This protocol must be
+  specified and reviewed before registration is enabled; encryption alone
+  does not provide that proof or protect live traffic metadata.
 - The app writes the installer stick. The member boots the machine from it,
   confirms on the machine's screen which disks are erased, and the app
   confirms the box by a code both show.
-- An admin can remove any box, without knowing whose it is.
+- An admin can remove any box without first identifying its owner, and any
+  current admin can identify the owner when investigating abuse.
 - Joining the fleet by bringing a qualifying box, without an invite, comes
   later on top of this (accounts.md, Who joins).
 
 ### One image for every box
 
-- Every box installs and runs the same signed image. No box is built on its
-  own.
+- Every box of a supported architecture installs and runs the same signed
+  image for that architecture. No box is built on its own. Installation,
+  local facts, Secure Boot, TPM enrollment and rollback must work without a
+  per-box rebuild.
 - The box works out its own hardware at install and boot: the image carries
   the drivers for any supported machine and loads what it finds. The TPM
   bank, time zone and ZFS host id are found or made on the box.
@@ -421,17 +461,28 @@ any box does.
 
 ### What the owner can do
 
-From the app only, signed by one of the owner's devices; the box checks it
-against the owner key it took at joining.
+From the app only, authorized by one of the owner's current devices. The
+ownership identity stays stable across recovery-key replacement; authority
+follows the checked account chain, including revocation and hand-over.
+Commands are bound to the box and purpose and protected against replay.
+The protocol must preserve ownership privacy when checking that authority,
+and define freshness and offline behavior; a key seen only at joining is
+not sufficient authority forever.
 
 - See its status, health and usage: up or down, checks, release, disks, space
   used and given, CI jobs run.
-- Pause it. Work moves off first: no new CI job starts and running ones
-  finish, and its storage pieces are rebuilt elsewhere before it stops
-  serving them. Then it stays up, idle, until resumed.
-- Retire it. Everything moves off as for a pause; then it is removed from the
-  fleet, erases its disks (its TPM halves first, so nothing written can be
-  opened), and is given back as an empty machine.
+- Pause or retire it: notice that the box is going offline, not a request
+  the fleet can grant or delay. Stop assigning new jobs and pieces at once,
+  and start moving or rebuilding every member's pieces elsewhere without
+  the ordinary missing-box delay. The box may disappear immediately.
+- Any remaining availability helps copying finish, but correctness never
+  depends on the owner waiting or running jobs finishing. Show progress and
+  warn of pieces still at risk or insufficient capacity; never require the
+  person to wait. Pause permits a later authenticated resume; retirement
+  revokes the box permanently.
+- Local erasure is separate from fleet retirement. Only a reachable,
+  cooperating box can confirm erasure. Do not claim a disconnected or
+  hostile box erased itself, or make remote wiping a safety dependency.
 - No limits on how much disk or CI time the fleet uses. A box gives all it
   has, or is paused.
 - Never: reading what it holds, running commands on it, or changing its
@@ -441,13 +492,24 @@ against the owner key it took at joining.
 
 - A release rolls out in waves: David's own boxes first, then 10% of the
   others, then everyone.
-- Each wave waits a day and must report healthy (Bad releases) before the
-  next starts. A day covers the daily cycles: a fault in the nightly window is
-  not seen an hour after a release.
+- Each wave must have booted the release and reported healthy for a full
+  day before the next starts, with fresh reports throughout. Elapsed time
+  without observations is not success. A day covers the daily cycles: a
+  fault in the nightly window is not seen an hour after a release.
+- Health checks apply to the box's actual role: no SSH requirement on a box
+  with no login. Storage/service regressions count; the current blanket
+  exclusion of the storage check must not conceal a release failure.
 - The 10% are picked from each box's key and the release number, so each
   release picks different boxes and nobody chooses them.
-- A box that fails rolls itself back, as any box does (Bad releases). Too many
-  rollbacks in a wave stop the rollout, and an email says so.
+- A serious release-related failure pauses the entire rollout, across all
+  hardware, and alerts admins. The affected box attempts its automatic
+  rollback. Boxes that updated successfully stay on the new release unless
+  an admin explicitly orders rollback (Admin rollback).
+- Pause stays recorded until an admin explicitly resumes or supersedes the
+  rollout. Specify the cohort snapshot, a nonempty trial for small fleets,
+  treatment of offline/new boxes, and the checks that establish a serious
+  release-related failure. A hostile box's unverified assertion is not
+  evidence that every other box must roll back.
 - Admin boxes keep their order within the first wave (Update order and
   reboots). Joined boxes are not listed in the release: they learn their wave
   from the alerts Worker, which takes it from the release as the admin signed
@@ -488,9 +550,27 @@ changes:
 
 ### Removing a box
 
-An admin's removal, or a retire, drops the box everywhere: the boxes Worker,
-unlock, alerts, its tunnel and DNS record, storage placement and CI. Its own
-secrets go with it, and none was shared.
+An admin's removal, or a retire, revokes the box across the boxes Worker,
+unlock, alerts, its tunnel and DNS record, storage placement and CI. Each
+service stops accepting it once it has the checked revocation; durable
+removal records, freshness requirements and retries prevent a restart or
+partial failure from restoring its authority. No claim of instantaneous
+revocation at disconnected peers is made.
+
+Banning an account makes all its boxes count as unavailable immediately:
+stop assignments, revoke their fleet participation and trigger repair
+without the usual waiting period. Assume a bad actor will unplug them at
+once; do not wait for draining, acknowledgement or erasure. Ownership
+resolution is performed in an authorized admin app, not by adding a readable
+account-to-box directory to the backend. The signed ban/removal actions may
+reveal the particular association being acted on; that does not justify
+storing the whole directory in plaintext.
+
+Files still depend on the available pieces and capacity: departure notice
+cannot guarantee recovery when too few pieces remain. The banned member's
+own files remain downloadable and repairable until their export deadline,
+30 days by default, extendable by any current admin (accounts.md, Bans and
+download access; storage.md, Removing a member).
 
 ### Not covered here
 
@@ -502,24 +582,60 @@ secrets go with it, and none was shared.
 
 To be modelled in Lean, like storage's and git's rules:
 
-1. A box runs only a release signed by a key in `fleet/fleet.json`, and never
-   one older than it has.
-2. Removing a box drops it everywhere: no Worker, box or tunnel keeps
-   accepting it.
-3. Nobody can log in to a joined box, its owner and admins included.
+1. A box runs only authorized signed artifacts. Only a fresh authorized
+   rollback permits older software; replay never lowers its security state.
+2. Once a service takes a box's revocation, it never accepts that box again;
+   dissemination and freshness bounds are explicit, including restarts.
+3. The managed OS exposes no login to a joined box, its owner and admins
+   included. This does not prove the absence of all software vulnerabilities
+   or prevent physical owners replacing their hardware's software.
 4. Only the owner's devices pause, resume or retire a box, and only an admin
    or the owner removes one.
-5. Pause and retire never stop a box while a piece depends on it alone.
-6. A wave starts only after the one before has been healthy for a day, and
-   too many rollbacks stop the rollout; only an urgent release skips this.
+5. Accepted departure notices stop assignments and trigger repair without
+   relying on the departing box. Copies are verified before redundant copies
+   are deleted; durability assumptions state how many pieces may disappear.
+6. A wave starts only after the one before has been observed healthy for a
+   day. A serious release-related failure pauses the entire rollout and
+   alerts admins; healthy updated boxes roll back only on an admin order.
+   Only an urgent release or explicit rollback bypasses the day-long waves.
 7. No secret meant for one box opens on another.
-8. What anyone but the owner sees is the same whichever account owns which
-   box (accounts.md, What is proved, 6).
+8. Ownership records are readable only by the owner and authorized admins;
+   outsiders cannot frame an account or evade grouping by changing labels.
+   State separately what stored transcripts and live metadata reveal
+   (accounts.md, Ownership and moderation); do not claim perfect anonymity.
 
 ### Open
 
 - The minimum hardware for joining.
 - Joining the fleet by hardware: what counts as a qualifying box.
+- The ownership-registration proof and protection against live traffic
+  correlation, admin-key distribution and revocation, and freshness during
+  partitions. These are protocol work, not settled implementations.
+- The exact signed rollback format, persistent-format compatibility checks
+  and rollout health/cohort rules. The product behavior above is settled.
+
+### Implementation and checks
+
+Build and validate in independently reviewable steps; do not mark the whole
+design built when only a part works.
+
+1. Admin rollback and rollout control: signed/replay-safe commands, durable
+   pause and withdrawal state, immediate restart, per-box outcomes, and a
+   VM test covering healthy boxes, failed boxes and an offline box returning.
+2. Bans and extensions: account-log rules, authentication, app, relay and box
+   permissions together. Test an actual download after ban, refused uploads
+   and jobs, repair during export, expiry, an extension racing cleanup, stale
+   replicas and restart. Update the affected Lean models and extracted proofs.
+3. Ownership and joining: specify the privacy and attribution protocol first,
+   including admin key lifecycle and live metadata. Verify against false
+   attribution, replay and history evasion before exposing real enrollment.
+4. Shared images, local facts and lifecycle: install, boot, enroll, update and
+   roll back without rebuilding per box; test immediate disconnection on
+   departure and ban, and no-login configuration. Connect CI controls when
+   the CI service exists; a design for that future service is not running CI.
+5. Cloudflare reconciliation: import current resources and test a plan and
+   interrupted/retried apply, concurrent joining/removal and credential
+   delivery. Keep real fleet rollout separate from implementation tests.
 
 ## Later
 
@@ -542,6 +658,9 @@ run on real hardware): everything above except what follows.
 
 Not yet:
 
+- Complete account-admin fleet rollback and day-long joined-box waves. The
+  initial release-key CLI rollback and durable whole-rollout pause are
+  implemented; the authority bridge and automated compatibility checks remain.
 - The graphical installer.
 - The self-hosted git and the two admin builders: boxes pull from the second
   source, and the laptop stands in as the only builder.
