@@ -35,3 +35,4 @@ mod glue;
 pub use ssh_key;
 
 pub mod blobs;
+pub mod pairing;

@@ -1,4 +1,5 @@
 import Control.Funs
+import ControlCompletionProofs
 open Aeneas Aeneas.Std Result
 set_option linter.deprecated false
 namespace ControlCore
