@@ -48,6 +48,22 @@ fn path_allowed(method: &str, path: &str) -> bool {
         "/v1/fleet/apply" | "/v1/fleet/authorize" | "/v1/fleet/box-authorize" | "/v1/fleet/lifecycle" | "/v1/fleet/quota/redeem" | "/v1/fleet/quota/refund")
 }
 
+fn ci_body(method: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+    let cap = match (method, path) {
+        ("POST", "/v2/client") => 64 * 1024,
+        ("GET", "/v1/ci/transport") if body.is_empty() => return Ok(Vec::new()),
+        ("POST", "/v1/ci/stage" | "/v1/ci/blob-store" | "/v1/ci/blob-read") => 4 * 1024 * 1024,
+        _ => return Err("unknown anonymous CI operation".into()),
+    };
+    if body.len() > cap { return Err("anonymous CI request exceeds route capacity".into()); }
+    // Stage is an authenticated ciphertext, whose bytes must not be changed.
+    if path == "/v1/ci/stage" { return Ok(body.to_vec()); }
+    serde_json::from_slice::<serde_json::Value>(body).map_err(|_| "anonymous CI request must be JSON")?;
+    let size = body.len().max(1).div_ceil(4096) * 4096;
+    if size > cap { return Err("anonymous CI padding exceeds route capacity".into()); }
+    let mut out = body.to_vec(); out.resize(size, b' '); Ok(out)
+}
+
 fn padded(path: &str, body: &[u8]) -> Result<Vec<u8>, String> {
     let size = if matches!(path, "/v1/fleet/apply" | "/v1/enroll") { ENROLLMENT_PAD } else { body.len().max(1).div_ceil(4096) * 4096 };
     if body.len() > ENROLLMENT_PAD || size > ENROLLMENT_PAD { return Err("anonymous request exceeds its fixed capacity".into()); }
@@ -86,6 +102,11 @@ impl Anonymous {
         }).map_err(|e| e.to_string())?;
         Ok(Self { sender, host })
     }
+    /// The caller must independently authenticate/pin the controller or target
+    /// origin before calling. Route validation is not evidence of box identity.
+    pub fn ci_request(&self, origin: &str, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        self.send(host(origin)?, method, path, ci_body(method, path, body)?)
+    }
     fn send(&self, host: String, method: &str, path: &str, body: Vec<u8>) -> Result<Answer, String> {
         let (answer, receiver) = mpsc::sync_channel(1);
         self.sender.try_send(Work { host, method: method.into(), path: path.into(), body, answer }).map_err(|_| "privacy transport is busy or unavailable")?;
@@ -109,7 +130,7 @@ async fn request(client: &TorClient<PreferredRuntime>, host: &str, work: &Work) 
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.map_err(|e| e.to_string())?;
     let _connection = ConnectionTask(tokio::spawn(async move { let _ = connection.await; }));
     let req = Request::builder().method(work.method.as_str()).uri(&work.path)
-        .header("host", host).header("content-type", "application/json").header("connection", "close")
+        .header("host", host).header("content-type", if work.path == "/v1/ci/stage" { "application/octet-stream" } else { "application/json" }).header("connection", "close")
         .body(Full::new(Bytes::copy_from_slice(&work.body))).map_err(|e| e.to_string())?;
     let response = sender.send_request(req).await.map_err(|e| e.to_string())?;
     let status = response.status().as_u16();
@@ -134,6 +155,22 @@ impl Transport for Anonymous {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ci_routes_preserve_ciphertext_and_enforce_exact_bounded_operations() {
+        let ciphertext = [0, 255, 32, 13, 10];
+        assert_eq!(ci_body("POST", "/v1/ci/stage", &ciphertext).unwrap(), ciphertext);
+        let json = ci_body("POST", "/v2/client", b"{}").unwrap();
+        assert_eq!(json.len(), 4096);
+        assert!(serde_json::from_slice::<serde_json::Value>(&json).is_ok());
+        assert!(ci_body("POST", "/v2/client", &vec![b' '; 65537]).is_err());
+        assert!(ci_body("POST", "/v1/ci/stage", &vec![0; 4 * 1024 * 1024 + 1]).is_err());
+        assert!(ci_body("GET", "/v1/ci/transport", b"{}").is_err());
+        for path in ["/v2/client?extra=1", "/v1/ci/stage/../admin", "https://evil.invalid/v2/client", "/v1/batch"] {
+            assert!(ci_body("POST", path, b"{}").is_err());
+        }
+        assert!(ci_body("POST", "/v1/ci/blob-store", &ciphertext).is_err());
+        assert!(ci_body("GET", "/v1/ci/transport", b"").unwrap().is_empty());
+    }
     #[test]
     fn anonymous_route_is_fixed_padded_and_has_no_named_or_redirect_escape() {
         assert_eq!(host("https://users.commonty.org").unwrap(), "users.commonty.org");
