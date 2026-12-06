@@ -9,6 +9,11 @@ rust-version.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Other Workers reuse the checked protocol without exporting this Worker's
+# Cloudflare fetch handler and Durable Object.
+library = []
+
 [dependencies]
 blake3 = "1"
 commonty-accounts-core = { path = "../core" }
@@ -23,6 +28,8 @@ opaque-ke = { version = "4", default-features = false, features = ["ristretto255
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 argon2 = "0.5"
+curve25519-dalek = { version = "4", features = ["rand_core", "digest"] }
+zeroize = "1"
 
 # the local service's way to the mail Worker (tests, a service not deployed)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -30,6 +37,7 @@ ureq = { version = "3", default-features = false }
 
 # the Cloudflare glue, only in the wasm build; the logic above is tested natively
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-util = "0.3"
 worker = "=0.8.3"
 wasm-bindgen = "=0.2.121"
 # randomness from the Worker's crypto.getRandomValues

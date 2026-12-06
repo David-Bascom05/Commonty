@@ -13,12 +13,82 @@ pub const AUTHORIZATION_MAX: usize = 16 * 1024;
 pub const TARGETS_MAX: usize = 32;
 pub const FRESH_SECONDS: u64 = 30;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    pub fleet: Key,
+    pub count: u64,
+    pub head: Key,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub nonce: Key,
+    pub signature: String,
+}
+
+pub fn checkpoint_bytes(c: &Checkpoint) -> Vec<u8> {
+    let mut b = b"commonty current accounts checkpoint v1\0".to_vec();
+    b.extend_from_slice(&c.fleet); b.extend_from_slice(&c.count.to_be_bytes()); b.extend_from_slice(&c.head);
+    b.extend_from_slice(&c.issued_at.to_be_bytes()); b.extend_from_slice(&c.expires_at.to_be_bytes()); b.extend_from_slice(&c.nonce); b
+}
+
+/// A controller maintains this checked prefix and persists count/head floors.
+/// Pages may arrive from any transport; each entry's client signature and
+/// rules are checked. Only `finish` makes the snapshot current for an action.
+pub struct AuthorityCache {
+    fleet: Key,
+    admins: Vec<String>,
+    names_key: Key,
+    state: State,
+    count: u64,
+    head: Key,
+    pin: Option<(u64, Key)>,
+}
+
+impl AuthorityCache {
+    pub fn new(fleet: Key, admins: Vec<String>, names_key: Key) -> Self {
+        Self { fleet, admins, names_key, state: State::new(fleet), count: 0, head: [0; 32], pin: None }
+    }
+    pub fn count(&self) -> u64 { self.count }
+    pub fn pin(&mut self, count: u64, head: Key) -> Result<(), String> {
+        if self.count != 0 || (count == 0 && head != [0; 32]) { return Err("set the persisted accounts pin before replay".into()); }
+        self.pin = Some((count, head)); Ok(())
+    }
+    pub fn append(&mut self, records: &[crate::wire::Record]) -> Result<(), String> {
+        let mut state = self.state.clone(); let mut head = self.head;
+        crate::service::check_more(self.fleet, &self.admins, &mut state, &mut head, self.count, records).map_err(|e| e.message())?;
+        if let Some((count, expected)) = self.pin {
+            if count > self.count && count <= self.count.saturating_add(records.len() as u64) {
+                let at = usize::try_from(count - self.count - 1).map_err(|_| "accounts pin index")?;
+                if records[at].hash != hex::encode(expected) { return Err("accounts history changed before its persisted pin".into()); }
+            }
+        }
+        self.count = self.count.checked_add(records.len() as u64).ok_or("accounts log count overflow")?;
+        self.state = state; self.head = head; Ok(())
+    }
+    pub fn finish(&self, c: &Checkpoint, nonce: &Key, now: u64, floor: u64) -> Result<&State, String> {
+        if c.fleet != self.fleet || c.nonce != *nonce || c.count != self.count || c.head != self.head || c.count < floor || self.pin.is_some_and(|(count, _)| c.count < count) ||
+            !fresh(c.issued_at, c.expires_at, now) { return Err("accounts checkpoint is stale or does not bind this checked prefix".into()); }
+        signature(&self.names_key, &checkpoint_bytes(c), &c.signature)?;
+        Ok(&self.state)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub box_key: Key,
     pub epoch: u64,
     pub grant_digest: Key,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quota {
+    pub bucket: Key,
+    pub period: u64,
+    pub limit_minutes: u64,
+    pub reserved_minutes: u64,
+    pub owner_only: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,6 +104,7 @@ pub struct Authorization {
     pub expires_at: u64,
     // Fresh challenge chosen by the consuming controller, never the subject.
     pub nonce: Key,
+    pub quota: Option<Quota>,
     pub signature: String,
 }
 
@@ -52,6 +123,14 @@ pub fn authorization_bytes(a: &Authorization) -> Vec<u8> {
     b.extend_from_slice(&a.issued_at.to_be_bytes());
     b.extend_from_slice(&a.expires_at.to_be_bytes());
     b.extend_from_slice(&a.nonce);
+    match &a.quota {
+        None => b.push(0),
+        Some(q) => {
+            b.push(1); b.extend_from_slice(&q.bucket);
+            for n in [q.period, q.limit_minutes, q.reserved_minutes] { b.extend_from_slice(&n.to_be_bytes()); }
+            b.push(u8::from(q.owner_only));
+        }
+    }
     b
 }
 
@@ -63,7 +142,7 @@ fn signature(key: &Key, bytes: &[u8], sig: &str) -> Result<(), String> {
 }
 
 fn fresh(issued: u64, expires: u64, now: u64) -> bool {
-    issued <= now && now < expires && expires.checked_sub(issued).is_some_and(|n| n <= FRESH_SECONDS)
+    commonty_accounts_core::admission::fresh(issued, expires, now, FRESH_SECONDS)
 }
 
 /// The caller consumes the challenge once and persists its revision floor.

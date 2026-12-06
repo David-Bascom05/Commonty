@@ -10,7 +10,11 @@
 pub mod local;
 pub mod held;
 pub mod content;
+pub mod admission;
+pub mod authorization;
 pub mod fleet;
+pub mod ownership;
+pub mod privacy;
 pub mod mailside;
 pub mod mailpolicy;
 pub mod mls;
@@ -22,7 +26,7 @@ pub mod snapshot;
 pub mod sshsig;
 pub mod wire;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod glue;
 
 // for tests elsewhere that sign the first invite with an admin key
