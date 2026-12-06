@@ -142,6 +142,9 @@ pub fn verify_admin(
     if a.fleet != *fleet || a.scope != *scope || a.names_count != checked_count || a.sequence <= last_sequence ||
         !fresh(a.issued_at, a.expires_at, now) { return Err("admin order is stale or for another action".into()); }
     if !state.current_admin(&a.account) { return Err("signer is not a current admin".into()); }
+    if !signin::speaker_ok(&state.signin, &state.names, &a.account, &a.by) {
+        return Err("signing key does not speak for this admin".into());
+    }
     signin::may_in(&state.signin, &a.account, &[], &a.by, signin::Power::Grant)
         .map_err(|_| "admin signing credential is no longer authorized")?;
     signature(&a.by, &admin_bytes(a), &a.signature)
