@@ -14,8 +14,11 @@
 // (counted for the account that posted, until the entry leaves the window,
 // whatever becomes of its way), and posts an hour per way and per account.
 // A small bundle without a Welcome (what a commit that removes a leaf is) has
-// budgets of its own, per way and per account, and a reserve of the
-// object's memory nothing else uses, so a removal by any other way lands. A group keeps its newest GROUP_KEEP bundles; older ones go. A device
+// budgets of its own, per way and per account, and nothing else refuses it:
+// not the object's memory, which others' junk could fill, so a removal by
+// any way within its own small budget always lands. The object's memory is
+// still bounded: other bundles stop short of ALL_BYTES by a reserve, and
+// small ones are at most `small_account` per account of the fleet. A group keeps its newest GROUP_KEEP bundles; older ones go. A device
 // that far behind, or a joiner whose Welcome went, says so (`behind`) and is
 // removed and added again by the next holder who commits.
 //
@@ -68,7 +71,8 @@ pub struct Limits {
     // small bundles: one way's and one account's, in every group
     pub small_way: usize,
     pub small_account: usize,
-    // every group's bytes together, and the part of it only small bundles use
+    // every group's bytes together, and the part of it only small bundles
+    // use (they are not refused for it)
     pub all: usize,
     pub reserve: usize,
     // posts to one group an hour, per way and per account
@@ -81,8 +85,8 @@ impl Default for Limits {
         Limits {
             way_bytes: 4 << 20,
             account_bytes: 16 << 20,
-            small_way: 1 << 20,
-            small_account: 8 << 20,
+            small_way: 8 << 20,
+            small_account: 32 << 20,
             all: ALL_BYTES,
             reserve: 32 << 20,
             posts_way: 120,
@@ -702,9 +706,7 @@ impl Store {
         let l = self.limits.unwrap_or_default();
         let got = |m: &BTreeMap<String, usize>, k: &str| m.get(k).copied().unwrap_or(0);
         let full = if e.s {
-            got(&self.way_small, &e.a) + size > l.small_way
-                || got(&self.acct_small, &e.o) + size > l.small_account
-                || self.all + size > l.all
+            got(&self.way_small, &e.a) + size > l.small_way || got(&self.acct_small, &e.o) + size > l.small_account
         } else {
             got(&log.bytes, &e.a) + size > l.way_bytes
                 || got(&self.acct_all, &e.o) + size > l.account_bytes
