@@ -175,8 +175,6 @@ let
       commonty.storage = {
         enable = true;
         inherit package;
-        # where sops puts the box's storage-owner secret; the test writes it
-        ownersFile = "/run/secrets/storage-owner";
         region = region b.home;
         home = homeName b.home;
         inherit name;

@@ -130,6 +130,11 @@ impl Worker {
         parse_mine_list(&text)
     }
 
+    // The fleet's boxes, each signed with the Worker's key (fleet_boxes)
+    pub fn boxes(&self, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
+        fleet_boxes(&self.base, worker_key)
+    }
+
     // A slot's record put, replaced (handed to `slot`, the key for its next
     // change) or removed (`sealed` None); this Worker's key must be the
     // slot's own
@@ -229,6 +234,81 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+// What the Worker signs of each of the fleet's boxes: its name and the
+// network key its TPM key bound at `at` (workers/storage boxMessage)
+pub fn box_message(name: &str, key: &Key, at: u64) -> String {
+    format!("commonty storage box v1\n{name}\n{}\n{at}", hex(key))
+}
+
+// One of the fleet's boxes as the Worker signed it; `tpm_sig` the TPM's own
+// signature over the binding (tpm.rs), for whoever holds the box's TPM key
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FleetBox {
+    pub name: String,
+    pub key: Key,
+    pub at: u64,
+    pub tpm_sig: Option<String>,
+}
+
+fn box_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+// The Worker's answer to `boxes`: only entries `worker_key` signed, one per
+// name (the newest binding) and per key; the rest are left out
+pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("boxes: {e}"))?;
+    let list = v["boxes"].as_array().ok_or("boxes: no list of boxes")?;
+    let Ok(vk) = ed25519_dalek::VerifyingKey::from_bytes(worker_key) else {
+        return Err("boxes: the Worker's key is not a key".into());
+    };
+    let mut out: Vec<FleetBox> = Vec::new();
+    for e in list {
+        let got = (|| {
+            let name = e["name"].as_str().filter(|n| box_name_ok(n))?.to_string();
+            let key: Key = unhex(e["key"].as_str()?)?.try_into().ok()?;
+            let at = e["at"].as_u64()?;
+            let sig: [u8; 64] = unhex(e["sig"].as_str()?)?.try_into().ok()?;
+            let sig = ed25519_dalek::Signature::from_bytes(&sig);
+            vk.verify_strict(box_message(&name, &key, at).as_bytes(), &sig).ok()?;
+            let tpm_sig = e["tpm_sig"].as_str().map(str::to_string);
+            Some(FleetBox { name, key, at, tpm_sig })
+        })();
+        let Some(b) = got else { continue };
+        match out.iter().position(|o| o.name == b.name || o.key == b.key) {
+            Some(i) if out[i].at >= b.at => {}
+            Some(i) => out[i] = b,
+            None => out.push(b),
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+// The fleet's boxes from the Worker at `base`, each signed with its key
+// (`worker_key`, fleet.json's storageWorkerKey): anyone may ask, nothing
+// signs the asking, and a Worker away costs ten seconds at most
+pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .into();
+    let mut resp = agent
+        .post(&format!("{}/storage/boxes", base.trim_end_matches('/')))
+        .header("content-type", "application/json")
+        .send(b"{}".as_slice())
+        .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    if status != 200 {
+        return Err(format!("boxes: HTTP {status}: {text}"));
+    }
+    parse_boxes(&text, worker_key)
+}
+
 // The Worker's answer to `mine-list`. A list that does not read is an
 // error, never an empty list: an empty one would say the member has no
 // boxes (storage's mine::settle never lets a list shrink what is drained)
@@ -306,5 +386,35 @@ mod mine_list_tests {
         ] {
             assert!(parse_mine_list(&bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod boxes_tests {
+    use super::{box_message, hex, parse_boxes};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    // only what the Worker's key signed is taken, the newest binding per name
+    #[test]
+    fn only_boxes_the_worker_signed_are_taken() {
+        let worker = SigningKey::from_bytes(&[9; 32]);
+        let other = SigningKey::from_bytes(&[8; 32]);
+        let entry = |by: &SigningKey, name: &str, key: [u8; 32], at: u64| {
+            let sig = by.sign(box_message(name, &key, at).as_bytes());
+            serde_json::json!({ "name": name, "key": hex(&key), "at": at, "tpm_sig": "x", "sig": hex(&sig.to_bytes()) })
+        };
+        let list = serde_json::json!({ "boxes": [
+            entry(&worker, "home1", [1; 32], 10),
+            entry(&other, "box-7f3a", [2; 32], 10),
+            entry(&worker, "home1", [3; 32], 20),
+            entry(&worker, "../etc", [4; 32], 10),
+            { "name": "box-1", "key": hex(&[5; 32]), "at": 10, "sig": hex(&worker.sign(box_message("box-1", &[6; 32], 10).as_bytes()).to_bytes()) },
+        ]})
+        .to_string();
+        let got = parse_boxes(&list, &worker.verifying_key().to_bytes()).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].name.as_str(), got[0].key, got[0].at), ("home1", [3; 32], 20));
+        assert_eq!(got[0].tpm_sig.as_deref(), Some("x"));
+        assert!(parse_boxes("{}", &worker.verifying_key().to_bytes()).is_err());
     }
 }

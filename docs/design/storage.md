@@ -1,7 +1,7 @@
 # Storage
 
-Status: built and tested on boxes in VMs, not yet on real boxes. What is and
-is not yet is listed at the end.
+Status: built and tested on boxes in VMs, and running on one real box with
+the storage Worker. What is and is not yet is listed at the end.
 
 This page covers keeping everything an owner puts in their cloud, spread over
 boxes in different places, readable by the owner alone. It sits on top of the
@@ -341,8 +341,34 @@ What a holder of the old key can still do, and cannot:
   names their home on the device, by one of its boxes.
 - A box holds anyone's encrypted pieces and is not set up with an owner. Each
   owner's pieces and records are kept apart, and checked against that owner's
-  own account. Until accounts' upload tokens, each box serves a list of
-  owners, kept in its secrets.
+  own account.
+- A box serves every current member: an account the users Worker's names
+  log, checked whole by the box itself (Removing a member), holds with a root
+  in force, by its storage name. A removed member's root is no key at all
+  there, and once the box has seen the removal it never serves them again,
+  whatever a later read says. A new member is served from the first read of
+  the log that holds them (a name the box does not know asks the log again
+  after two seconds at most), and a removed one is refused from the first
+  read that says so (each repair round reads it, and so does every check of
+  a root). After a start a box asks the log first; with the log unreadable,
+  the members it held before count for ten minutes only, and never a new
+  one; a name the log no longer lists is held for nobody. Besides, a box
+  serves the owners its own sealed secrets list (the admin's, from before the
+  users service: storage accounts no account of the log holds), and none it
+  saw removed. Nothing else adds an owner: no Worker's word, no other box.
+  The storage Worker serves the same: the members of the users Worker's
+  signed roots table, and the owners its settings list. Upload tokens, later,
+  bound how much each member stores (accounts.md, Storage limits); they do
+  not decide who is a member.
+- A member's device learns the fleet's boxes from the storage Worker: each
+  box's name in the fleet and the network key its TPM key bound (the
+  binding the box gave the Worker, and the TPM's signature over it), each
+  signed by the Worker's key, which the device knows from fleet.json and
+  checks. Anyone may ask: names and network keys say nothing of whose a box
+  is. A device given a box's TPM key checks the TPM's signature too. A Worker
+  that lies can name a box that is not the fleet's; it gets pieces it cannot
+  read and can withhold them, which costs availability within the ratio,
+  as dropping the relay's traffic already can, never what is in the files.
 - With fewer places than pieces, pieces share regions, homes or boxes, never a
   disk, and an alert says what is missing until there are enough. On one box,
   the ratio only protects against a disk failing.
@@ -533,6 +559,13 @@ Removing a member:
     requires current authorization past that deadline, never ignores an
     accepted extension and changes nothing of any other member. The existing
     removal proof covers the superseded fixed-grace policy only.
+15. Current implemented membership gate, under the old removal policy: a box
+    serves the current members and the owners its own list names. A write
+    reaches an owner's space only when the last checked log holds that owner
+    with a root in force, or the list names them, and the box never saw them
+    removed. A retired root cannot confer membership again through a stale
+    table or restart. A box with no list that has read nothing serves no one.
+
 
 Not proofs, and as important:
 
@@ -546,8 +579,9 @@ Not proofs, and as important:
 
 - The fleet's repository and releases are public. They hold nothing that ties
   a box to a person or a place: disks by random partition ids, opaque box
-  names, and the owners' storage keys only in each storing box's sealed
-  secrets. The `public-facts` check keeps it so (accounts.md, Privacy).
+  names, and owners' storage keys only in a box's sealed secrets, where a box
+  that predates the users service lists them; members it learns from the
+  users log. The `public-facts` check keeps it so (accounts.md, Privacy).
 
 ## Later
 
@@ -577,7 +611,12 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - Range reads from the nearest pieces, decoded from parity when nearer.
 - The relay, signed requests between boxes, and the storage Worker's spot
   checks, leases and where boxes are.
-- Several owners per box, from a list in its secrets.
+- Every current member per box, from the users log checked whole
+  (`net/src/removed.rs`, `RootGate::member`), and the owners its secrets
+  list. The storage Worker serves the members of the users Worker's signed
+  roots table. Proved in the model (15).
+- The fleet's boxes, signed by the storage Worker (`boxes`), which the app
+  adds to a device's catalog at sign-in and every sync.
 - Removing a box from an account: the member's pieces drained off it, losing
   nothing (`Client::drain`, `mine::settle`).
 - The old removal policy: boxes read and check the names log, refuse the member at
@@ -589,7 +628,8 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
-- The proofs of 1-13 and the earlier version of 14 in the model, and of the core's code; crash tests at
+- The proofs of 1-13 and 15 and the earlier version of 14 in the model,
+  and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
   every check.
 
@@ -597,8 +637,8 @@ Not yet:
 
 - The revised download-only ban, extendable deadline and safe expiry
   protocol; immediate fleet departure of a banned member's boxes.
-- Running on real boxes; the storage Worker is not deployed.
-- Upload tokens in place of each box's owner list (accounts.md).
+- Running on more than one real box.
+- Upload tokens, which bound what each member stores (accounts.md).
 - Expiry of a lost device: it is retired by hand.
 - A removed member's "this box is mine" slots are not refused: slots are
   anonymous, so the Worker cannot tell theirs, and they go only once left

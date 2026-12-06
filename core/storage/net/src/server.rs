@@ -43,15 +43,16 @@ pub enum Role {
 // under its own prefix ("o/<owner>/", boxes::owner_prefix). It is set up with
 // no owner: it learns an owner's key from the owner's account record, which
 // proves itself, and takes in an owner's space only what that owner's root
-// or devices signed. Who may upload at all comes with accounts' anonymous
-// upload tokens; until then `owners` lists the owners this box serves.
+// or devices signed. It serves every current member of the users log it
+// reads (`roots`), and the `owners` its own sealed settings list besides;
+// never one it saw removed (docs/design/storage.md, Placement).
 pub struct PieceServer {
     pub store: Arc<DirStore>,
     key: SigningKey,
     me: Key,
-    // the interim gate: the owners whose spaces this box serves
+    // the owners its sealed settings list, served besides the log's members
     owners: Vec<Key>,
-    // owners an admin removed (removed.rs): served nothing, whatever `owners` says
+    // owners an admin removed (removed.rs): served nothing, whatever else says
     removed: Arc<crate::removed::Removed>,
     roots: Option<Arc<crate::removed::RootGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
@@ -189,7 +190,8 @@ impl PieceServer {
         self
     }
 
-    // chains taken only at the root the users log holds
+    // chains taken only at the root the users log holds, and its current
+    // members the owners served
     pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer {
         self.roots = Some(roots);
         self
@@ -200,9 +202,36 @@ impl PieceServer {
         self
     }
 
-    // an owner on the list and not removed: the one test of whom this box serves
+    // an owner on the box's own list or a current member of the users log,
+    // never one seen removed: the one test of whom this box serves
     pub fn serves(&self, owner: &Key) -> bool {
-        self.owners.contains(owner) && !self.removed.has(owner)
+        if self.removed.has(owner) {
+            return false;
+        }
+        self.owners.contains(owner) || self.roots.as_ref().is_some_and(|g| g.member(owner, now()))
+    }
+
+    // the users log read again when the table is old: each repair round
+    pub fn refresh_members(&self) {
+        if let Some(g) = &self.roots {
+            g.refresh(now());
+        }
+    }
+
+    // the owners served, as known now (the log is not read for it)
+    fn served(&self) -> Vec<Key> {
+        let mut all = self.owners.clone();
+        if let Some(g) = &self.roots {
+            all.extend(g.members());
+        }
+        all.sort();
+        all.dedup();
+        all.into_iter().filter(|o| !self.removed.has(o)).collect()
+    }
+
+    // `from` is a device (or the root) of an owner this box serves
+    fn signs_for_any(&self, from: &Key) -> bool {
+        self.served().iter().any(|o| self.serves(o) && self.owner_signs(o, from))
     }
 
     pub fn key(&self) -> Key {
@@ -303,7 +332,7 @@ impl PieceServer {
     fn role(&self, from: &Key, owner: Option<&Key>) -> Role {
         let owns = match owner {
             Some(o) => self.owner_signs(o, from),
-            None => self.owners.iter().any(|o| self.serves(o) && self.owner_signs(o, from)),
+            None => self.signs_for_any(from),
         };
         if owns {
             return Role::Owner;
@@ -369,10 +398,7 @@ impl PieceServer {
             return self.put_account(&o, &req.name, &req.body);
         }
         if join {
-            let answerer = self
-                .owners
-                .iter()
-                .any(|o| self.serves(o) && self.owner_signs(o, &req.from));
+            let answerer = self.signs_for_any(&req.from);
             return self.join(req, answerer);
         }
         if !allowed(role, req.op, inner, &req.name) {

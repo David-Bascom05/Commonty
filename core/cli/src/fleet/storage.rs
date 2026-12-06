@@ -36,9 +36,10 @@ pub struct Deploy {
     #[arg(long)]
     from: String,
     /// An owner's storage key (`commonty-storage fleet owner` on their
-    /// device); give it once per owner the boxes serve, the first being the
-    /// fleet's. They go to the service and, one per line, into the secrets of
-    /// each box whose facts have a storage section, never into a public file
+    /// device), the first being the fleet's: the service's OWNER and OWNERS.
+    /// With no users service (fleet.json's usersOwner) they also go, one per
+    /// line, into the secrets of each box whose facts have a storage section;
+    /// with one, boxes serve the log's members and are given no new list
     #[arg(long, required = true)]
     owner: Vec<String>,
     /// An age key that opens the boxes' secrets files, where they have them
@@ -59,6 +60,9 @@ struct Fleet {
     // the users Worker's names key: the table of removed members is signed with it
     #[serde(default)]
     users_names_key: Option<String>,
+    // the fleet's key at the users service: with it, boxes serve the log's members
+    #[serde(default)]
+    users_owner: Option<String>,
 }
 
 pub fn run(command: &Storage) -> Result<()> {
@@ -253,7 +257,8 @@ fn deploy(args: &Deploy) -> Result<()> {
     let boxes = unlock::boxes(&args.repo)?;
     // each storing box reads the owner's key from its own secrets, so nothing
     // public says whose files it keeps
-    let storing = storing(&args.repo)?;
+    // with the users service the boxes serve its members: no list to give
+    let storing = if fleet.users_owner.is_some() { Vec::new() } else { storing(&args.repo)? };
     for name in &storing {
         secrets::put(
             &args.repo,
@@ -359,7 +364,9 @@ fn deploy(args: &Deploy) -> Result<()> {
          and the owner's key is in the secrets of: {}. Commit them.",
         args.name,
         boxes.len(),
-        if storing.is_empty() {
+        if fleet.users_owner.is_some() {
+            "no box: they serve the users log's members".to_string()
+        } else if storing.is_empty() {
             "no box yet (none has a storage section in its facts)".to_string()
         } else {
             storing.join(", ")

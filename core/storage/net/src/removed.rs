@@ -95,13 +95,13 @@ impl Removed {
         fs::rename(&tmp, path)
     }
 
-    // the roots the checked log names, those this box serves: the new ones
-    // are noted at `now`, never forgotten
-    pub fn note(&self, roots: &[Key], served: &[Key], now: u64) -> io::Result<Vec<Key>> {
+    // the removed roots the checked log names: the new ones are noted at
+    // `now`, never forgotten (every member is one a box may serve)
+    pub fn note(&self, roots: &[Key], now: u64) -> io::Result<Vec<Key>> {
         let mut seen = self.seen.write().unwrap_or_else(|e| e.into_inner());
         let new: Vec<Key> = roots
             .iter()
-            .filter(|r| served.contains(r) && !seen.contains_key(*r))
+            .filter(|r| !seen.contains_key(*r))
             .copied()
             .collect();
         if new.is_empty() {
@@ -311,7 +311,14 @@ struct Gate {
     // on from never comes back (a root it never held may come later)
     held: std::collections::BTreeSet<(Key, Key)>,
     gone: std::collections::BTreeSet<(Key, Key)>,
+    // when membership was first asked of this gate: the roots held count for
+    // members only until PROVISIONAL after it, while no read has come
+    since: Option<u64>,
 }
+
+// how long after a start the roots held on disk stand for members while the
+// log cannot be read: past it, nobody is served until a read comes
+pub const PROVISIONAL: u64 = 10 * 60;
 
 pub struct RootGate {
     source: Box<dyn RootSource>,
@@ -333,6 +340,7 @@ impl RootGate {
                 failed: None,
                 held: std::collections::BTreeSet::new(),
                 gone: std::collections::BTreeSet::new(),
+                since: None,
             }),
             reading: std::sync::atomic::AtomicBool::new(false),
             file: None,
@@ -388,6 +396,81 @@ impl RootGate {
     pub fn fresh(&self, now: u64) -> bool {
         let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         g.roots.is_some() && now < g.at.saturating_add(self.every.max(1))
+    }
+
+    // Whether `storage` names a current member, by what is known now: the
+    // last table read (a removed account's root is all zeros there), or with
+    // none read since a start, the roots held as kept on disk. None: not known
+    fn member_known(g: &Gate, storage: &Key) -> Option<bool> {
+        match &g.roots {
+            Some(t) => Some(t.get(storage).is_some_and(|r| *r != [0; 32] && !g.gone.contains(&(*storage, *r)))),
+            None => {
+                let mut held = g.held.range((*storage, [0; 32])..=(*storage, [0xff; 32])).map(|(_, r)| r);
+                let first = held.next()?;
+                Some(
+                    *first != [0; 32]
+                        && !g.gone.contains(&(*storage, *first))
+                        && held.all(|r| *r != [0; 32] && !g.gone.contains(&(*storage, *r))),
+                )
+            }
+        }
+    }
+
+    // A current member: the users log holds an account by this storage name
+    // with a root in force (docs/design/storage.md, Placement). A member
+    // known is served by the table known, which every read moves on (root
+    // checks, records, and each repair round: `refresh`), so no request
+    // starts a read for it. A name not known asks the log again once the
+    // table is RETRY seconds old (one read at a time); never a member when no
+    // word was ever had.
+    //
+    // Until a read comes after a start, nothing is taken from the roots held
+    // on disk without trying the log first (a member removed while the box
+    // was off is refused as soon as the log answers), and they stand alone
+    // only for PROVISIONAL, for members they already named: never a new one.
+    pub fn member(&self, storage: &Key, now: u64) -> bool {
+        {
+            let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            g.since.get_or_insert(now);
+            if g.roots.is_some() {
+                match Self::member_known(&g, storage) {
+                    Some(true) => return true,
+                    _ if now < g.at.saturating_add(self.every.min(RETRY)) => return false,
+                    _ => {}
+                }
+            }
+        }
+        // As in `refresh`, ask about no account. The original root may
+        // already be in `gone` after recovery, which would short-circuit
+        // `check(storage, storage)` before reading current membership.
+        let _ = self.check(&[0; 32], &[0; 32], now);
+        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        if g.roots.is_none() && now >= g.since.unwrap_or(now).saturating_add(PROVISIONAL) {
+            return false;
+        }
+        Self::member_known(&g, storage) == Some(true)
+    }
+
+    // The log read again when the table is older than `every`: members
+    // removed, roots moved on
+    pub fn refresh(&self, now: u64) {
+        if !self.fresh(now) {
+            let _ = self.check(&[0; 32], &[0; 32], now);
+        }
+    }
+
+    // The members known now, without reading the log
+    pub fn members(&self) -> Vec<Key> {
+        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        match &g.roots {
+            Some(t) => t.keys().filter(|s| Self::member_known(&g, s) == Some(true)).copied().collect(),
+            None => {
+                let mut out: Vec<Key> = g.held.iter().map(|(s, _)| *s).collect();
+                out.dedup();
+                out.retain(|s| Self::member_known(&g, s) == Some(true));
+                out
+            }
+        }
     }
 
     fn says(roots: &BTreeMap<Key, Key>, storage: &Key, root: &Key) -> RootSays {
@@ -470,10 +553,11 @@ impl RootGate {
                 self.0.store(false, std::sync::atomic::Ordering::Release);
             }
         }
-        let read = {
-            let _done = Done(&self.reading);
-            self.source.roots()
-        };
+        // Keep the single-reader guard until the table is published too.
+        // Otherwise another reader can publish a newer table while this
+        // result is waiting for `gate`, then this result rolls it back.
+        let _done = Done(&self.reading);
+        let read = self.source.roots();
         let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         match read {
             Ok(roots) => {
@@ -489,6 +573,10 @@ impl RootGate {
                 for (s, r) in &roots {
                     changed |= g.held.insert((*s, *r));
                 }
+                // a name the log no longer lists is held for nobody
+                let before = g.held.len();
+                g.held.retain(|(s, _)| roots.contains_key(s));
+                changed |= g.held.len() != before;
                 if changed {
                     self.keep(&g);
                 }
@@ -515,18 +603,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (a, b, c) = ([1u8; 32], [2u8; 32], [3u8; 32]);
         let r = Removed::load(dir.path(), 100).unwrap();
-        // only owners this box serves are noted
-        assert_eq!(r.note(&[a, c], &[a, b], 1000).unwrap(), vec![a]);
-        assert!(r.has(&a) && !r.has(&b) && !r.has(&c));
+        // every removed root is noted: any member is one this box may serve
+        assert_eq!(r.note(&[a, c], 1000).unwrap(), vec![a, c]);
+        assert!(r.has(&a) && !r.has(&b) && r.has(&c));
         // seen again later: the first sight stands
-        assert!(r.note(&[a], &[a, b], 5000).unwrap().is_empty());
+        assert!(r.note(&[a], 5000).unwrap().is_empty());
         let again = Removed::load(dir.path(), 100).unwrap();
         assert_eq!(again.all()[&a], Seen { at: 1000, erased: false });
         // a log without it later takes nothing back
-        assert!(again.note(&[], &[a, b], 2000).unwrap().is_empty());
+        assert!(again.note(&[], 2000).unwrap().is_empty());
         assert!(again.has(&a));
         assert!(again.due(1099).is_empty());
-        assert_eq!(again.due(1100), vec![a]);
+        assert_eq!(again.due(1100), vec![a, c]);
     }
 
     #[test]
@@ -545,7 +633,7 @@ mod tests {
         let r = Removed::load(dir.path(), 100).unwrap();
         // not removed, or not yet past the grace: nothing goes
         assert_eq!(r.erase(dir.path(), &gone, 5000).unwrap(), 0);
-        r.note(&[gone], &[gone, kept], 1000).unwrap();
+        r.note(&[gone], 1000).unwrap();
         assert_eq!(r.erase(dir.path(), &gone, 1050).unwrap(), 0);
         assert!(dir.path().join(owner_prefix(&gone)).exists());
         assert_eq!(r.erase(dir.path(), &gone, 1100).unwrap(), 1010);
@@ -585,6 +673,108 @@ mod tests {
         *t.lock().unwrap() = None;
         assert!(g.refuses(&[1; 32], &[2; 32], 400));
         assert!(!g.refuses(&[1; 32], &[3; 32], 400));
+    }
+
+    // A box serves the members the log holds with a root in force: a new one
+    // from the next read, a removed one (its root all zeros) never; with no
+    // table read since a start, the roots held as kept on disk decide
+    #[test]
+    fn members_are_the_accounts_the_log_holds_with_a_root() {
+        let dir = std::env::temp_dir().join(format!("roots-members-{}", std::process::id()));
+        let (ann, bob, eve) = ([1; 32], [2; 32], [3; 32]);
+        let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([(ann, ann)]))));
+        let g = std::sync::Arc::new(RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone()));
+        assert!(g.member(&ann, 100));
+        assert!(!g.member(&bob, 100));
+        // bob signs up: not yet within the retry, served from the next read
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann), (bob, bob)]));
+        assert!(!g.member(&bob, 101));
+        assert!(g.member(&bob, 102));
+        assert_eq!(g.members(), vec![ann, bob]);
+        // a hand-over keeps the member: the storage name stays
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann), (bob, eve)]));
+        assert!(g.member(&bob, 200));
+        // removed: the log's root for bob is no key at all
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann), (bob, [0; 32])]));
+        assert_eq!(g.check(&bob, &eve, 300), RootSays::Not);
+        assert!(!g.member(&bob, 300));
+        assert!(!g.member(&eve, 300));
+        assert_eq!(g.members(), vec![ann]);
+        // restarted with the log unreadable: what was held decides
+        *t.lock().unwrap() = None;
+        let again = std::sync::Arc::new(RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone()));
+        assert!(again.member(&ann, 400));
+        assert!(!again.member(&bob, 400));
+        assert!(!again.member(&eve, 400));
+        assert_eq!(again.members(), vec![ann]);
+        // only for a while: past it, nobody until the log answers
+        assert!(!again.member(&ann, 400 + PROVISIONAL));
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann)]));
+        assert!(again.member(&ann, 401 + PROVISIONAL + RETRY));
+        // a box that never read the log serves no one
+        *t.lock().unwrap() = None;
+        let none = std::sync::Arc::new(RootGate::new(Box::new(Table(t.clone())), 10));
+        assert!(!none.member(&ann, 500));
+        assert!(none.members().is_empty());
+        let _ = std::fs::write(&dir, b"");
+    }
+
+    // A member removed while the box was off is refused at the first read
+    // after the start, before the roots held are used; a name the log no
+    // longer lists is dropped from what is held
+    #[test]
+    fn a_member_removed_while_the_box_was_off_is_not_served() {
+        let dir = std::env::temp_dir().join(format!("roots-off-{}", std::process::id()));
+        let (ann, bob) = ([1; 32], [2; 32]);
+        let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([(ann, ann), (bob, bob)]))));
+        let before = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
+        assert!(before.member(&ann, 100) && before.member(&bob, 100));
+        // Bob recovered before going offline. His original root is now
+        // permanently refused, but checking membership must still read
+        // the log rather than short-circuit on that old root.
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann), (bob, [4; 32])]));
+        assert_eq!(before.check(&bob, &[4; 32], 110), RootSays::Holds);
+        drop(before);
+        // off: bob removed, and ann no longer listed at all
+        *t.lock().unwrap() = Some(BTreeMap::from([(bob, [0; 32])]));
+        let after = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
+        assert!(!after.member(&bob, 200));
+        assert!(!after.member(&ann, 200));
+        // restarted again with the log down: what was held no longer names either
+        *t.lock().unwrap() = None;
+        let down = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
+        assert!(!down.member(&ann, 300));
+        assert!(!down.member(&bob, 300));
+        assert!(down.members().is_empty());
+        let _ = std::fs::write(&dir, b"");
+    }
+
+    // A valid old prefix cannot revive a root this box already retired,
+    // even across restarts before the separate removal pass has run.
+    #[test]
+    fn a_stale_log_cannot_readmit_a_removed_member_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("roots");
+        let ann = [1; 32];
+        let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([(ann, ann)]))));
+        let before = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(file.clone());
+        assert!(before.member(&ann, 100));
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, [0; 32])]));
+        before.refresh(110);
+        assert!(!before.member(&ann, 110));
+        drop(before);
+
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann)]));
+        let stale = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(file.clone());
+        assert!(!stale.member(&ann, 200));
+        assert!(stale.members().is_empty());
+        assert!(stale.refuses_cached(&ann, &ann));
+        drop(stale);
+
+        *t.lock().unwrap() = None;
+        let down = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(file);
+        assert!(!down.member(&ann, 300));
+        assert!(down.members().is_empty());
     }
 
     // what the log moved on from is kept across a restart

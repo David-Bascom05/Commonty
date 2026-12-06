@@ -1,7 +1,7 @@
-# A box's share of the owner's storage (docs/design/storage.md): the piece
+# A box's share of members' storage (docs/design/storage.md): the piece
 # server over a directory of the encrypted data dataset, its relay leg and its
-# repair round. Off until the fleet names the service, the box's facts its
-# place, and its secrets the owners it serves.
+# repair round. It serves every current member of the users log, and the
+# owners its own secrets list besides.
 {
   config,
   lib,
@@ -87,8 +87,9 @@ in
       default = pkgs.callPackage ../../../core/storage/package.nix { };
     };
     ownersFile = lib.mkOption {
-      type = lib.types.str;
-      description = "The file holding the root storage keys of the owners this box serves, one per line: the box's storage-owner secret, read when the server starts, so no public file says whose files a box keeps. The box itself has no owner: each owner's pieces and records live apart, checked against that owner's own account. The list is the interim gate on who may upload, until accounts' anonymous upload tokens.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The file holding root storage keys of owners the box serves besides the users log's members, one per line (the box's storage-owner secret, read when the server starts). A box reading the users log needs none (docs/design/storage.md, Placement); one without it serves this list alone. The box itself has no owner: each owner's pieces and records live apart, checked against that owner's own account.";
     };
     region = lib.mkOption {
       type = lib.types.str;
@@ -207,6 +208,10 @@ in
       {
         assertion = cfg.worker == null || cfg.workerKey != null;
         message = "commonty.storage.worker needs workerKey, to trust its receipts";
+      }
+      {
+        assertion = cfg.usersOwner != null || cfg.ownersFile != null;
+        message = "commonty.storage serves the users log's members (usersOwner) or, with no users service, the owners in ownersFile";
       }
     ];
     users.users.commonty-storage = {

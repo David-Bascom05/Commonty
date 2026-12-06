@@ -72,18 +72,14 @@ for name, m in named.items():
     tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
 owner = str(nix["owner"])
 worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+# the owner is a member of the users log, which boxes and Worker read
 cloud.succeed(
-    f"(echo BOXES='{worker_boxes}'; echo OWNERS={owner}) > /run/storage-worker.env",
+    f"echo BOXES='{worker_boxes}' > /run/storage-worker.env",
     "systemctl start storage-worker",
 )
 cloud.wait_for_open_port(8787)
 for m in named.values():
-    m.succeed(
-        "install -d -m 751 /run/secrets",
-        f"(umask 077 && printf '%s\\n' {owner} > /run/secrets/storage-owner)",
-        "chown commonty-storage /run/secrets/storage-owner",
-        "systemctl start commonty-storage",
-    )
+    m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
 

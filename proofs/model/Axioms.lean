@@ -158,6 +158,11 @@ import Git
 #print axioms Storage.Removal.removed_refuses
 #print axioms Storage.Removal.erase_needs_grace
 #print axioms Storage.Removal.member_untouched
+#print axioms Storage.Membership.serves_iff
+#print axioms Storage.Membership.unread_serves_list
+#print axioms Storage.Membership.write_needs_member
+#print axioms Storage.Membership.member_write_taken
+#print axioms Storage.Membership.removed_never_served
 
 -- accounts (docs/design/accounts.md, What is proved)
 #print axioms Accounts.name_safe
@@ -296,3 +301,8 @@ import Git
 #print axioms Control.accepted_never_changes
 #print axioms Control.fence_never_decreases
 #print axioms Control.fence_preserves_committed_result
+#print axioms Storage.Membership.RootGate.retired_never_live
+#print axioms Storage.Membership.RootGate.negative_write_suffices
+#print axioms Storage.Membership.RootGate.replacement_retires
+#print axioms Storage.Membership.RootGate.stale_table_not_member
+#print axioms Storage.Membership.RootGate.provisional_not_member
