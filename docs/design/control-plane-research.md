@@ -97,8 +97,9 @@ verified, or that a configuration/source review proves the whole app secure.
 ## Hosting and availability
 
 Cloudflare is the only partially trusted infrastructure allowed by the
-requirement. Workers plus Durable Objects are an implementation candidate
-within that boundary. Trusted self-hosted controllers are excluded, even on
+requirement. David subsequently selected Cloudflare coordination and keeping
+existing work running through outages; see the control-plane design. Workers
+plus Durable Objects are the proposed implementation. Trusted self-hosted controllers are excluded, even on
 David's servers. Specify Cloudflare's limited powers; do not grant it private
 data keys or the ability to forge user/admin signatures merely to schedule
 work. Clients retain their own verification responsibilities.

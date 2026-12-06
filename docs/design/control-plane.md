@@ -111,8 +111,8 @@ true.
   privileges. Define availability/denial-of-service limits separately from
   authorization guarantees.
 
-Proposed implementation within that boundary: scheduling/coordination in
-Cloudflare Workers and Durable Objects, alongside existing Workers. This is
+Selected with David: Cloudflare hosts scheduling/coordination, with Workers
+and Durable Objects as the proposed implementation alongside existing Workers. This is
 not blanket trust in Cloudflare: specify the particular decisions it may
 make and preserve client verification of signed authority and encrypted data.
 Keep user/admin signing and release keys on their authorized client/signing
@@ -123,6 +123,23 @@ There is no self-hosted trusted-controller alternative and no trusted-box
 flag, including for David's hardware. A controller outage must not promote
 a worker. Specify which existing work continues and which exclusive
 operations stop when their grants expire.
+
+### Cloudflare outages
+
+Decided with David: keep existing services and CI work running when Cloudflare
+is unreachable. Continue operations within their existing authorization;
+save computation progress and results locally for later submission. Do not
+kill jobs or replace their assignments just because the coordinator cannot
+be reached. New assignments, permission changes and operations requiring
+fresh coordination wait. No outage grants additional authority.
+
+Separate permission to continue computation from permission to commit an
+exclusive or externally visible effect. Reconnection reconciles attempts
+and current authority before accepting those effects. Retrying interrupted
+CI after an individual worker disappears remains a separate policy decision.
+Keeping processes running does not promise connectivity through unavailable
+Cloudflare tunnels/relays. Define operation-specific freshness and expiry
+without making a routine controller heartbeat a process-liveness requirement.
 
 ### Acceptance and service trust boundaries
 
