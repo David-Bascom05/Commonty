@@ -60,6 +60,7 @@
         ../services/mail
         ../services/git
         ../services/control
+        ../services/ci
         (
           { config, ... }:
           {

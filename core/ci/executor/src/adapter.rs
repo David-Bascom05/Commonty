@@ -1,0 +1,288 @@
+//! Local control-agent protocol. This executable is installed by a signed OS
+//! release and invoked by the privileged agent, never exposed as an HTTP API.
+use crate::{atomic_write, Journal, State};
+use commonty_ci_client::{digest, Output};
+use commonty_control_worker::protocol::{
+    reference, AttemptResult, EffectClass, EffectOutcome, JobAssignment,
+};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub assignment: JobAssignment,
+    pub subject: String,
+    pub action: Action,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Ensure,
+    Cancel,
+    Status,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub job: String,
+    pub assignment: u64,
+    pub attempt: u64,
+    pub generation: u64,
+    pub state: String,
+    pub candidate: Option<AttemptResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub spool: PathBuf,
+    pub runtime: PathBuf,
+    pub target_key: String,
+    pub start_pins: commonty_ci_client::start::Pins,
+    pub installed: crate::vm::Installed,
+    pub systemd_run: PathBuf,
+    pub systemctl: PathBuf,
+    pub executable: PathBuf,
+    /// Service account subject to the installed egress firewall.
+    pub user: String,
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take((commonty_ci_client::MAX_MANIFEST * 4 + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > commonty_ci_client::MAX_MANIFEST * 4 {
+        return Err("oversized local CI message".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+/// Stable per-attempt unit identity: input grant refreshes do not launch another
+/// unit. The full assignment remains checked in the immutable desired record.
+pub fn id(a: &JobAssignment) -> String {
+    digest(
+        format!(
+            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
+            a.job, a.id, a.attempt, a.generation, a.box_epoch
+        )
+        .as_bytes(),
+    )
+}
+
+fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {
+    config
+        .spool
+        .join(&a.job)
+        .join(format!(
+            "{}-{}-{}-{}",
+            a.box_epoch, a.id, a.attempt, a.generation
+        ))
+        .join("journal.json")
+}
+
+fn candidate(output: &Output, effect: EffectClass) -> Result<AttemptResult, String> {
+    Ok(AttemptResult {
+        job: output.job.clone(),
+        assignment: output.assignment,
+        attempt: output.attempt,
+        generation: output.generation,
+        result: digest(&serde_json::to_vec(output).map_err(|e| e.to_string())?),
+        artifacts: output.artifacts.clone(),
+        verification: vec![],
+        effect_outcome: if effect == EffectClass::Pure {
+            EffectOutcome::KnownSucceeded
+        } else {
+            EffectOutcome::Unknown
+        },
+    })
+}
+
+fn remove_staged(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// A failed D-Bus query is not evidence that a VM stopped. Unknown unit names
+/// have ActiveState=inactive; activating/deactivating units still own resources.
+fn unit_inactive(config: &Config, unit: &str) -> Result<bool, String> {
+    let output = Command::new(&config.systemctl)
+        .args(["show", "--property=ActiveState", "--value", unit])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("cannot inspect CI unit state".into());
+    }
+    Ok(matches!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "inactive" | "failed"
+    ))
+}
+
+pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
+    let a = &request.assignment;
+    a.requirements.validate()?;
+    if !reference(&a.job)
+        || !reference(&a.subject)
+        || a.subject != request.subject
+        || !reference(&a.manifest)
+        || !reference(&a.contract)
+        || !reference(&a.release)
+        || a.id == 0
+        || a.attempt == 0
+        || a.generation == 0
+        || a.box_epoch == 0
+        || a.budget_minutes == 0
+        || a.budget_minutes > 10080
+        || a.grants.iter().any(|g| !reference(g))
+    {
+        return Err("invalid local CI assignment".into());
+    }
+    let id = id(a);
+    let unit = format!("commonty-ci-{id}.service");
+    let desired = config.spool.join("desired");
+    fs::create_dir_all(&desired).map_err(|e| e.to_string())?;
+    let path = desired.join(format!("{id}.json"));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(desired.join(format!("{id}.lock")))
+        .map_err(|e| e.to_string())?;
+    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    match File::open(&path) {
+        Ok(_) => {
+            let previous: JobAssignment = read_json(&path)?;
+            if previous != *a {
+                return Err("attempt identity was already bound to another assignment".into());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if matches!(request.action, Action::Ensure) {
+                atomic_write(&path, &serde_json::to_vec(a).map_err(|e| e.to_string())?)?;
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let cancellation = desired.join(format!("{id}.cancelled"));
+    let staged = config.runtime.join("inbox").join(format!("{id}.json"));
+    if matches!(request.action, Action::Cancel) {
+        atomic_write(&cancellation, b"cancelled\n")?;
+        remove_staged(&staged)?;
+        let status = Command::new(&config.systemctl)
+            .args(["stop", &unit])
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() && !unit_inactive(config, &unit)? {
+            return Err("CI cancellation could not confirm VM termination".into());
+        }
+    }
+    let mut journal = match File::open(journal_path(config, a)) {
+        Ok(_) => Some(read_json::<Journal>(&journal_path(config, a))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(j) = &journal {
+        if j.assignment != *a {
+            return Err("CI journal conflicts with desired assignment".into());
+        }
+    }
+    if journal.as_ref().is_some_and(|j| j.state == State::Running) && unit_inactive(config, &unit)?
+    {
+        crate::AttemptStore::recover_inactive(&journal_path(config, a), a)?;
+        journal = Some(read_json(&journal_path(config, a))?);
+    }
+    if matches!(request.action, Action::Ensure)
+        && !cancellation.exists()
+        && staged.is_file()
+        && journal.as_ref().is_none_or(|j| j.state == State::Prepared)
+    {
+        // Start at most one unit for this attempt. systemd rejects duplicate
+        // live names, and the durable process lock/start gate remains decisive.
+        if unit_inactive(config, &unit)? {
+            let _ = Command::new(&config.systemctl)
+                .args(["reset-failed", &unit])
+                .status();
+            let status = Command::new(&config.systemd_run)
+                .args(["--quiet", "--collect", "--unit", &unit])
+                .arg(format!("--property=User={}", config.user))
+                .arg(format!("--property=RuntimeDirectory=commonty-ci-{id}"))
+                .arg(format!(
+                    "--property=LoadCredential=stage:{}",
+                    staged.display()
+                ))
+                .arg(format!(
+                    "--property=LoadCredential=assignment:{}",
+                    path.display()
+                ))
+                .arg(format!(
+                    "--property=MemoryMax={}",
+                    a.requirements.memory_bytes
+                ))
+                .arg(format!(
+                    "--property=CPUQuota={}%",
+                    a.requirements.cpu_millis / 10
+                ))
+                .arg(format!(
+                    "--property=RuntimeMaxSec={}",
+                    a.budget_minutes * 60
+                ))
+                .args([
+                    "--property=Type=exec",
+                    "--property=MemorySwapMax=0",
+                    "--property=KillMode=control-group",
+                    "--property=TimeoutStopSec=5",
+                    "--property=UMask=0077",
+                    "--property=NoNewPrivileges=yes",
+                    "--property=ProtectHome=yes",
+                ])
+                .arg(&config.executable)
+                .args(["run-attempt", &id])
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("failed to launch installed CI attempt service".into());
+            }
+            // Type=exec confirms systemd copied credentials before this returns.
+            // Keep no second plaintext key copy in the RAM inbox.
+            remove_staged(&staged)?;
+        }
+    }
+    let state = match journal.as_ref().map(|j| j.state) {
+        Some(State::Running) if cancellation.exists() => "unknown",
+        Some(State::Prepared) | None if cancellation.exists() => "cancelled",
+        Some(State::Prepared) => "prepared",
+        Some(State::Running) => "running",
+        Some(State::Candidate) => "candidate",
+        Some(State::Unknown) => "unknown",
+        Some(State::Accepted) => "accepted",
+        Some(State::Cancelled) => "cancelled",
+        None => "awaiting_input",
+    };
+    let output = journal
+        .as_ref()
+        .and_then(|j| j.output.as_ref())
+        .map(|o| candidate(o, a.effect))
+        .transpose()?;
+    Ok(Reply {
+        job: a.job.clone(),
+        assignment: a.id,
+        attempt: a.attempt,
+        generation: a.generation,
+        state: state.into(),
+        candidate: output,
+    })
+}

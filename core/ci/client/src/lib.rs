@@ -1,0 +1,397 @@
+//! Signed CI input and output manifests. Controller placement is not authority
+//! to decrypt private inputs or publish a release.
+
+use chacha20poly1305::{
+    aead::{Aead, KeyInit, Payload},
+    XChaCha20Poly1305, XNonce,
+};
+use commonty_control_worker::protocol::{reference, EffectClass, JobAssignment, ResourceRequest};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub mod blob;
+pub mod start;
+
+pub const ENGINE_REV: &str = "7234f17348c43e4f3a228798fcb98f8637687000";
+pub const MAX_MANIFEST: usize = 1024 * 1024;
+const INPUT_DOMAIN: &[u8] = b"commonty/ci/input/v1\0";
+const GRANT_DOMAIN: &[u8] = b"commonty/ci/attempt-grant/v1\0";
+const RESULT_DOMAIN: &[u8] = b"commonty/ci/result-approval/v1\0";
+
+pub fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    Windows,
+    MacOs,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Architecture {
+    X86_64,
+    Aarch64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub os: Os,
+    pub architecture: Architecture,
+    /// Content hash of an installed, release-authorized immutable guest image.
+    pub image: String,
+    /// License/device grants are opaque digests, never plaintext product keys.
+    pub entitlements: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub version: u32,
+    pub job: String,
+    pub source: String,
+    pub revision: String,
+    pub workflow: String,
+    pub workflow_digest: String,
+    pub job_name: String,
+    pub engine_revision: String,
+    pub target: Target,
+    pub requirements: ResourceRequest,
+    pub timeout_seconds: u64,
+    pub private: bool,
+    pub deployment: bool,
+    pub fork: bool,
+    /// Only `None` and `Outbound` are executable by this VM adapter. A pure
+    /// retry requires None, which the hypervisor enforces, not a job assertion.
+    pub network: Network,
+    pub effect: EffectClass,
+    pub event: String,
+    pub branch: String,
+    /// Secret references are resolved by the owner client/broker after checking
+    /// the current owner-to-target grant; the controller never resolves them.
+    pub secrets: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Network {
+    None,
+    Outbound,
+}
+
+pub fn relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path.starts_with('/')
+        && !path.contains(['\\', '\0', ':'])
+        && path
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+impl Input {
+    pub fn validate(&self) -> Result<(), String> {
+        self.requirements.validate()?;
+        if self.version != 1
+            || !reference(&self.job)
+            || !reference(&self.source)
+            || !reference(&self.workflow_digest)
+            || !reference(&self.target.image)
+            || self.engine_revision != ENGINE_REV
+            || !relative_path(&self.workflow)
+            || !(self.workflow.starts_with(".commonty/workflows/")
+                || self.workflow.starts_with(".github/workflows/"))
+            || self.job_name.is_empty()
+            || self.job_name.len() > 256
+            || self.revision.len() != 40
+            || !self.revision.bytes().all(|b| b.is_ascii_hexdigit())
+            || self.timeout_seconds == 0
+            || self.timeout_seconds > 24 * 3600
+            || self.requirements.cpu_millis % 1000 != 0
+            || self.requirements.memory_bytes % (1024 * 1024) != 0
+            || self.requirements.memory_bytes < 512 * 1024 * 1024
+            || self.target.entitlements.len() > 64
+            || self.target.entitlements.iter().any(|s| !reference(s))
+            || self.secrets.len() > 64
+            || self.secrets.iter().any(|s| !reference(s))
+            || (self.fork && !self.secrets.is_empty())
+            || (self.target.os == Os::Windows && self.target.entitlements.is_empty())
+            || !matches!(
+                self.event.as_str(),
+                "push" | "pull_request" | "workflow_dispatch" | "schedule"
+            )
+            || self.branch.is_empty()
+            || self.branch.len() > 1024
+            || self.branch.contains(['\0', '\n', '\r'])
+        {
+            return Err("invalid CI input manifest".into());
+        }
+        match self.effect {
+            EffectClass::Pure
+                if self.network == Network::None
+                    && self.secrets.is_empty()
+                    && self.requirements.named.is_empty()
+                    && !self.deployment => {}
+            EffectClass::Unknown => {}
+            // Recipient fencing needs a separate installed adapter, not a
+            // promise from arbitrary shell code in a workflow.
+            _ => return Err("CI effect class is not enforced by this executor".into()),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Signed {
+    pub payload: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+fn sign<T: Serialize>(domain: &[u8], value: &T, key: &SigningKey) -> Result<Signed, String> {
+    let payload = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    if payload.len() > MAX_MANIFEST {
+        return Err("CI manifest too large".into());
+    }
+    let mut message = domain.to_vec();
+    message.extend_from_slice(&payload);
+    Ok(Signed {
+        payload,
+        signature: key.sign(&message).to_bytes().to_vec(),
+    })
+}
+
+fn verify<T: serde::de::DeserializeOwned>(
+    domain: &[u8],
+    signed: &Signed,
+    key: &VerifyingKey,
+) -> Result<T, String> {
+    if signed.payload.len() > MAX_MANIFEST {
+        return Err("CI manifest too large".into());
+    }
+    let signature = Signature::from_slice(&signed.signature).map_err(|e| e.to_string())?;
+    let mut message = domain.to_vec();
+    message.extend_from_slice(&signed.payload);
+    key.verify_strict(&message, &signature)
+        .map_err(|_| "invalid CI signature".to_string())?;
+    serde_json::from_slice(&signed.payload).map_err(|e| e.to_string())
+}
+
+pub fn sign_input(input: &Input, key: &SigningKey) -> Result<Signed, String> {
+    input.validate()?;
+    sign(INPUT_DOMAIN, input, key)
+}
+
+pub fn verify_input(signed: &Signed, key: &VerifyingKey) -> Result<Input, String> {
+    let input: Input = verify(INPUT_DOMAIN, signed, key)?;
+    input.validate()?;
+    Ok(input)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub assignment: JobAssignment,
+    pub input_digest: String,
+    pub target_key: String,
+    pub issued: u64,
+    pub expires: u64,
+    /// Exact current fleet owner eligibility receipt. It is verified by the
+    /// authority adapter before the owner client releases the encrypted input.
+    pub eligibility_receipt: String,
+}
+
+pub fn sign_grant(grant: &Grant, key: &SigningKey) -> Result<Signed, String> {
+    sign(GRANT_DOMAIN, grant, key)
+}
+
+/// `key` is the submission subject authenticated by the fleet receipt, never a
+/// key supplied alongside this signature by an untrusted runner.
+pub fn verify_grant(
+    signed: &Signed,
+    key: &VerifyingKey,
+    assignment: &JobAssignment,
+    target_key: &str,
+    input_bytes: &[u8],
+    now: u64,
+) -> Result<Grant, String> {
+    let grant: Grant = verify(GRANT_DOMAIN, signed, key)?;
+    if &grant.assignment != assignment
+        || grant.target_key != target_key
+        || !reference(target_key)
+        || !reference(&grant.eligibility_receipt)
+        || grant.input_digest != digest(input_bytes)
+        || grant.issued > now
+        || grant.expires <= now
+        || grant.expires.saturating_sub(grant.issued) > 30
+    {
+        return Err("CI grant does not authorize this attempt".into());
+    }
+    Ok(grant)
+}
+
+/// Encrypt before storing or submitting. The key is delivered separately only
+/// to a target authorized by the current owner grant (or public input policy).
+pub fn seal_input(plaintext: &[u8], key: &[u8; 32], job: &str) -> Result<Vec<u8>, String> {
+    if !reference(job) || plaintext.len() > MAX_MANIFEST {
+        return Err("invalid input envelope".into());
+    }
+    let mut nonce = [0u8; 24];
+    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+    let mut result = nonce.to_vec();
+    result.extend(
+        XChaCha20Poly1305::new(key.into())
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: job.as_bytes(),
+                },
+            )
+            .map_err(|_| "input encryption failed".to_string())?,
+    );
+    Ok(result)
+}
+
+pub fn open_input(ciphertext: &[u8], key: &[u8; 32], job: &str) -> Result<Vec<u8>, String> {
+    if !reference(job) || ciphertext.len() < 40 || ciphertext.len() > MAX_MANIFEST + 40 {
+        return Err("invalid input envelope".into());
+    }
+    XChaCha20Poly1305::new(key.into())
+        .decrypt(
+            XNonce::from_slice(&ciphertext[..24]),
+            Payload {
+                msg: &ciphertext[24..],
+                aad: job.as_bytes(),
+            },
+        )
+        .map_err(|_| "input authentication failed".into())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Output {
+    pub job: String,
+    pub assignment: u64,
+    pub attempt: u64,
+    pub generation: u64,
+    pub box_epoch: u64,
+    pub input_digest: String,
+    pub target: Target,
+    pub engine_revision: String,
+    pub verdict: Verdict,
+    pub artifacts: String,
+    pub log: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Verdict {
+    Verified,
+    Failed,
+    Partial,
+    NothingChecked,
+}
+
+impl Output {
+    /// Shape/binding validation is deliberately separate from trust in the
+    /// bytes. Callers must independently verify output before signing it.
+    pub fn matches(&self, assignment: &JobAssignment, input: &Input, input_digest: &str) -> bool {
+        let attempt = |job: &str, assignment, attempt, generation, box_epoch| {
+            let mut hash = [0u8; 32];
+            hex::decode_to_slice(job, &mut hash).ok()?;
+            Some(commonty_ci_core::Attempt {
+                job: hash,
+                assignment,
+                attempt,
+                generation,
+                box_epoch,
+            })
+        };
+        let Some(current) = attempt(
+            &assignment.job,
+            assignment.id,
+            assignment.attempt,
+            assignment.generation,
+            assignment.box_epoch,
+        ) else {
+            return false;
+        };
+        let Some(result) = attempt(
+            &self.job,
+            self.assignment,
+            self.attempt,
+            self.generation,
+            self.box_epoch,
+        ) else {
+            return false;
+        };
+        commonty_ci_core::same_attempt(current, result)
+            && self.job == input.job
+            && self.target == input.target
+            && self.input_digest == input_digest
+            && self.engine_revision == ENGINE_REV
+            && reference(&self.artifacts)
+            && reference(&self.log)
+    }
+}
+
+pub fn sign_approval(output: &Output, key: &SigningKey) -> Result<Signed, String> {
+    // Approval authenticates a terminal report, including a genuine failure.
+    // It is not permission to publish a release or mark a check successful.
+    sign(RESULT_DOMAIN, output, key)
+}
+
+pub fn verify_approval(signed: &Signed, key: &VerifyingKey) -> Result<Output, String> {
+    let output: Output = verify(RESULT_DOMAIN, signed, key)?;
+    Ok(output)
+}
+
+/// Sign only after applying the input/result verification policy. This is the
+/// scheduler's exact domain-separated message; the box candidate signature is
+/// a different authority and cannot stand in for it.
+pub fn approve_candidate(
+    result: &mut commonty_control_worker::protocol::AttemptResult,
+    key: &SigningKey,
+) -> Result<(), String> {
+    result.validate()?;
+    result.verification = key.sign(&result.verification_bytes()?).to_bytes().to_vec();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn encrypted_inputs_bind_job_and_reject_tampering() {
+        let key = [7; 32];
+        let job = "aa".repeat(32);
+        let mut sealed = seal_input(b"private source", &key, &job).unwrap();
+        assert_eq!(open_input(&sealed, &key, &job).unwrap(), b"private source");
+        assert!(open_input(&sealed, &key, &"bb".repeat(32)).is_err());
+        sealed[30] ^= 1;
+        assert!(open_input(&sealed, &key, &job).is_err());
+    }
+    #[test]
+    fn no_workflow_path_escape() {
+        for path in [
+            "/etc/passwd",
+            "../key",
+            "a/../../key",
+            "C:/key",
+            "a\\key",
+            "a//key",
+            "a/./key",
+        ] {
+            assert!(!relative_path(path), "{path}");
+        }
+        assert!(relative_path(".commonty/workflows/test.yml"));
+    }
+    #[test]
+    fn signatures_are_domain_separated() {
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let signed = sign(INPUT_DOMAIN, &serde_json::json!({"test":1}), &key).unwrap();
+        assert!(verify::<serde_json::Value>(GRANT_DOMAIN, &signed, &key.verifying_key()).is_err());
+    }
+}

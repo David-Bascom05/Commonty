@@ -1,0 +1,320 @@
+use commonty_accounts_worker::fleet::{
+    authorization_bytes, Authorization, Quota, Target as EligibleTarget,
+};
+use commonty_ci_client::start::{Evidence, Permit, Pins};
+use commonty_ci_client::{
+    digest, sign_grant, sign_input, Architecture, Grant, Input, Network, Os, Output, Target,
+    Verdict, ENGINE_REV,
+};
+use commonty_ci_executor::{AttemptStore, AuthorizedInput, State};
+use commonty_control_worker::protocol::{EffectClass, JobAssignment, ResourceRequest};
+use commonty_control_worker::wire::Envelope;
+use ed25519_dalek::{Signer, SigningKey};
+
+fn fixture() -> (AuthorizedInput, SigningKey) {
+    let key = SigningKey::from_bytes(&[3; 32]);
+    let input = Input {
+        version: 1,
+        job: "11".repeat(32),
+        source: "22".repeat(32),
+        revision: "33".repeat(20),
+        workflow: ".commonty/workflows/check.yml".into(),
+        workflow_digest: "44".repeat(32),
+        job_name: "test".into(),
+        engine_revision: ENGINE_REV.into(),
+        target: Target {
+            os: Os::Linux,
+            architecture: Architecture::X86_64,
+            image: "55".repeat(32),
+            entitlements: vec![],
+        },
+        requirements: ResourceRequest {
+            cpu_millis: 1000,
+            memory_bytes: 512 * 1024 * 1024,
+            scratch_bytes: 1024 * 1024 * 1024,
+            named: vec![],
+        },
+        timeout_seconds: 60,
+        private: true,
+        deployment: false,
+        fork: false,
+        network: Network::None,
+        effect: EffectClass::Pure,
+        event: "push".into(),
+        branch: "main".into(),
+        secrets: vec![],
+    };
+    let signed = sign_input(&input, &key).unwrap();
+    let bytes = serde_json::to_vec(&signed).unwrap();
+    let assignment = JobAssignment {
+        id: 1,
+        job: input.job.clone(),
+        attempt: 1,
+        generation: 3,
+        box_id: 5,
+        box_epoch: 2,
+        contract: "66".repeat(32),
+        release: "77".repeat(32),
+        manifest: "88".repeat(32),
+        requirements: input.requirements.clone(),
+        grants: vec!["aa".repeat(32)],
+        effect: input.effect,
+        checkpoint: None,
+        budget_minutes: 1,
+        subject: hex::encode(key.verifying_key().as_bytes()),
+    };
+    let authority = SigningKey::from_bytes(&[4; 32]);
+    let controller = SigningKey::from_bytes(&[5; 32]);
+    let scope =
+        commonty_control_worker::protocol::start_scope(&assignment, &digest(&bytes)).unwrap();
+    let mut scope_key = [0u8; 32];
+    hex::decode_to_slice(&scope, &mut scope_key).unwrap();
+    let mut receipt = Authorization {
+        fleet: [6; 32],
+        subject: key.verifying_key().to_bytes(),
+        scope: scope_key,
+        targets: vec![EligibleTarget {
+            box_key: [0x99; 32],
+            epoch: 2,
+            grant_digest: [0xaa; 32],
+        }],
+        policy_revision: 1,
+        issued_at: 100,
+        expires_at: 130,
+        nonce: [7; 32],
+        quota: Some(Quota {
+            bucket: [8; 32],
+            period: 1,
+            limit_minutes: 1000,
+            reserved_minutes: 1,
+            owner_only: true,
+        }),
+        signature: String::new(),
+    };
+    receipt.signature = hex::encode(authority.sign(&authorization_bytes(&receipt)).to_bytes());
+    let grant = sign_grant(
+        &Grant {
+            assignment: assignment.clone(),
+            input_digest: digest(&bytes),
+            target_key: "99".repeat(32),
+            issued: 100,
+            expires: 130,
+            eligibility_receipt: digest(&serde_json::to_vec(&receipt).unwrap()),
+        },
+        &key,
+    )
+    .unwrap();
+    let permit = Envelope {
+        fleet: hex::encode([6; 32]),
+        audience: assignment.subject.clone(),
+        sender: 0,
+        epoch: 1,
+        sequence: 1,
+        expires: 130,
+        operation: "client-v2".into(),
+        payload: serde_json::to_string(&Permit {
+            assignment: assignment.id,
+            input: digest(&bytes),
+            authorization: receipt,
+        })
+        .unwrap(),
+        signature: String::new(),
+    }
+    .sign(&controller)
+    .unwrap();
+    let evidence = Evidence {
+        permit,
+        input: signed,
+        grant,
+    };
+    let pins = Pins {
+        fleet: hex::encode([6; 32]),
+        controller: hex::encode(controller.verifying_key().as_bytes()),
+        controller_epoch: 1,
+        authority: hex::encode(authority.verifying_key().as_bytes()),
+        minimum_policy_revision: 1,
+        target: "99".repeat(32),
+    };
+    let authorized = AuthorizedInput::verify(&evidence, &assignment, &pins, 115).unwrap();
+    let mut wrong = pins.clone();
+    wrong.target = "ab".repeat(32);
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &wrong, 115).is_err());
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, 130).is_err());
+    let mut stale = pins.clone();
+    stale.minimum_policy_revision = 2;
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &stale, 115).is_err());
+    let mut incarnation = pins.clone();
+    incarnation.controller_epoch = 2;
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &incarnation, 115).is_err());
+    (authorized, key)
+}
+
+fn output(store: &AttemptStore, input: &AuthorizedInput) -> Output {
+    let journal = store.journal();
+    let a = &journal.assignment;
+    Output {
+        job: a.job.clone(),
+        assignment: a.id,
+        attempt: a.attempt,
+        generation: a.generation,
+        box_epoch: a.box_epoch,
+        input_digest: journal.input_digest.clone(),
+        target: input.input().target.clone(),
+        engine_revision: ENGINE_REV.into(),
+        verdict: Verdict::Verified,
+        artifacts: "bb".repeat(32),
+        log: "cc".repeat(32),
+    }
+}
+
+#[test]
+fn process_loss_never_reexecutes_the_same_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, _) = fixture();
+    {
+        let mut store = AttemptStore::open(dir.path(), &input).unwrap();
+        assert!(AttemptStore::open(dir.path(), &input).is_err());
+        store.start(&input, 115).unwrap();
+    }
+    let mut recovered = AttemptStore::open(dir.path(), &input).unwrap();
+    assert_eq!(recovered.journal().state, State::Unknown);
+    assert!(recovered.start(&input, 115).is_err());
+    assert!(recovered
+        .candidate(output(&recovered, &input), &input)
+        .is_err());
+}
+
+#[test]
+fn candidate_survives_restart_and_requires_matching_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, key) = fixture();
+    let candidate;
+    {
+        let mut store = AttemptStore::open(dir.path(), &input).unwrap();
+        store.start(&input, 115).unwrap();
+        candidate = output(&store, &input);
+        store.candidate(candidate.clone(), &input).unwrap();
+    }
+    let mut store = AttemptStore::open(dir.path(), &input).unwrap();
+    assert_eq!(store.journal().state, State::Candidate);
+    assert_eq!(store.journal().output.as_ref(), Some(&candidate));
+    assert!(store.start(&input, 115).is_err());
+    let mut wrong = candidate.clone();
+    wrong.artifacts = "dd".repeat(32);
+    let signed = commonty_ci_client::sign_approval(&wrong, &key).unwrap();
+    assert!(store.accepted(&signed, &key.verifying_key()).is_err());
+    let signed = commonty_ci_client::sign_approval(&candidate, &key).unwrap();
+    store.accepted(&signed, &key.verifying_key()).unwrap();
+    assert!(store.accepted(&signed, &key.verifying_key()).is_err());
+    assert_eq!(store.journal().state, State::Accepted);
+}
+
+#[test]
+fn stale_attempt_and_wrong_os_cannot_be_reported_as_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, _) = fixture();
+    let mut store = AttemptStore::open(dir.path(), &input).unwrap();
+    store.start(&input, 115).unwrap();
+    let mut wrong = output(&store, &input);
+    wrong.attempt += 1;
+    assert!(store.candidate(wrong, &input).is_err());
+    let mut wrong = output(&store, &input);
+    wrong.target.os = Os::Windows;
+    assert!(store.candidate(wrong, &input).is_err());
+}
+
+#[test]
+fn genuine_failure_is_terminal_without_becoming_a_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, key) = fixture();
+    let mut store = AttemptStore::open(dir.path(), &input).unwrap();
+    store.start(&input, 115).unwrap();
+    let mut failed = output(&store, &input);
+    failed.verdict = Verdict::Failed;
+    store.candidate(failed.clone(), &input).unwrap();
+    let signed = commonty_ci_client::sign_approval(&failed, &key).unwrap();
+    store.accepted(&signed, &key.verifying_key()).unwrap();
+    assert_eq!(store.journal().state, State::Accepted);
+    assert_eq!(
+        store.journal().output.as_ref().unwrap().verdict,
+        Verdict::Failed
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
+    use commonty_ci_executor::{adapter, vm};
+    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let (input, _) = fixture();
+    let script = dir.path().join("systemctl");
+    fs::write(
+        &script,
+        "#!/bin/sh\ncase \"$1\" in show) echo inactive;; stop) exit 5;; *) exit 99;; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = adapter::Config {
+        spool: dir.path().join("spool"),
+        runtime: dir.path().join("runtime"),
+        target_key: "99".repeat(32),
+        start_pins: Pins {
+            fleet: "66".repeat(32),
+            controller: "77".repeat(32),
+            controller_epoch: 1,
+            authority: "88".repeat(32),
+            minimum_policy_revision: 1,
+            target: "99".repeat(32),
+        },
+        installed: vm::Installed {
+            qemu: "/nonexistent".into(),
+            qemu_img: "/nonexistent".into(),
+            images: BTreeMap::new(),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+        },
+        systemd_run: "/nonexistent".into(),
+        systemctl: script,
+        executable: "/nonexistent".into(),
+        user: "ci".into(),
+    };
+    let mut store = AttemptStore::open(&config.spool, &input).unwrap();
+    store.start(&input, 115).unwrap();
+    let a = store.journal().assignment.clone();
+    let mut request = adapter::Request {
+        subject: a.subject.clone(),
+        assignment: a,
+        action: adapter::Action::Status,
+    };
+    // Even with a stale/inactive unit observation the process lock is decisive.
+    assert_eq!(
+        adapter::reconcile(&config, &request).unwrap().state,
+        "running"
+    );
+    drop(store);
+    assert_eq!(
+        adapter::reconcile(&config, &request).unwrap().state,
+        "unknown"
+    );
+    request.action = adapter::Action::Ensure;
+    assert_eq!(
+        adapter::reconcile(&config, &request).unwrap().state,
+        "unknown"
+    );
+    request.action = adapter::Action::Cancel;
+    assert_eq!(
+        adapter::reconcile(&config, &request).unwrap().state,
+        "unknown"
+    );
+    // Cancelling an unstarted, absent unit is a completed cancellation.
+    request.assignment.id += 1;
+    assert_eq!(
+        adapter::reconcile(&config, &request).unwrap().state,
+        "cancelled"
+    );
+}

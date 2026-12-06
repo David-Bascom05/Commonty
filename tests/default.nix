@@ -387,6 +387,7 @@ in
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
   ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
+  ci = pkgs.callPackage ../core/ci/package.nix { runTests = true; };
 
   proofs-current =
     let
