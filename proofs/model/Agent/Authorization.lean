@@ -9,8 +9,11 @@ invalidates a request revision even if the program is subsequently reapproved.
 Source correspondence: gate.rs session/current/stop, server.rs still/confirmed
 and authorized_scope, Device::client_inner, serve.rs run and pre-publication
 checks. This is a model of those decisions, not extraction of Rust, kernel IPC,
-threads, storage, or external writes. Runtime counters reject overflow. Device
-mutex acquisition and each checked phase entry are linearization boundaries;
+threads, storage, or external writes. Stop revisions fail closed on u64
+exhaustion in Rust. Unlock epochs are modeled as distinct, monotonic Nat values:
+these results assume the device lock's finite u64 epoch does not wrap. They do
+not prove overflow handling for that counter. Device mutex acquisition and each
+checked phase entry are linearization boundaries;
 withdrawal after an external effect begins cannot undo it. The current backend
 runs synchronously; newly spawned work must explicitly propagate authorization.
 -/
