@@ -8,7 +8,7 @@ use commonty_accounts_core::username::Name;
 use commonty_accounts_worker::password;
 use commonty_accounts_worker::service::{check_log, record_key, Reply, Service, MAILBOX_SECS};
 use commonty_accounts_worker::wire::{
-    chain, hold_bytes, request, root_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
+    chain, hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
     SSH_NAMESPACE,
 };
 use ed25519_dalek::{Signer, SigningKey};
@@ -132,6 +132,7 @@ fn register(account: u8, seq: u64, root: u8, device: u8) -> Signed {
         seq,
         change: Change::Register(public(root), w),
         proven: true,
+        at: 0,
     });
     let mut s = signed(&act, account);
     s.proof = Some(way_proof(public(account), &w, device));
@@ -156,6 +157,7 @@ fn add_way(account: u8, by: u8, seq: u64, key: u8, kind: u8) -> Signed {
         seq,
         change: Change::Add(w),
         proven: true,
+        at: 0,
     });
     let mut s = signed(&act, by);
     s.proof = Some(way_proof(public(account), &w, key));
@@ -169,8 +171,16 @@ fn remove_way(account: u8, by: u8, seq: u64, key: u8) -> Signed {
         seq,
         change: Change::Remove(public(key)),
         proven: true,
+        at: 0,
     });
     signed(&act, by)
+}
+
+// a vouched device revoked by another: asked, then done by the same a day later
+fn revoke(w: &mut World, account: u8, by: u8, seq: u64, key: u8) {
+    w.one(remove_way(account, by, seq, key)).unwrap();
+    w.now += commonty_accounts_core::signin::DAY;
+    w.one(remove_way(account, by, seq + 1, key)).unwrap();
 }
 
 // the object's storage, as the glue keeps it
@@ -491,16 +501,88 @@ fn a_revoked_device_is_refused_by_the_worker() {
     let mut w = World::new();
     owner_in(&mut w);
     w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
-    w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
+    revoke(&mut w, OWNER, 50, 3, 51);
     w.now += 86400;
     refused(
         w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 51)),
         "NotSpeaker",
     );
-    refused(w.one(add_way(OWNER, 51, 4, 52, DEVICE)), "NotSpeaker");
+    refused(w.one(add_way(OWNER, 51, 5, 52, DEVICE)), "NotSpeaker");
     // the recovery key (the root) still speaks
     w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), OWNER))
         .unwrap();
+}
+
+// `seq`: the log time the step is good until (small numbers here: good
+// through the test's log times, but for the expiry test)
+fn rotate_root(account: u8, by: u8, seq: u64, new: u8, proof_by: Option<u8>, witness: u8) -> Signed {
+    let seq = if seq < 100 { 100_000 } else { seq };
+    let act = Act::SignIn(Step {
+        account: public(account),
+        by: public(by),
+        seq,
+        change: Change::Root(public(new), public(witness)),
+        proven: true,
+        at: 0,
+    });
+    let mut s = signed(&act, by);
+    let msg = rotate_bytes(&fleet(), &public(account), &public(by), &public(new), &public(witness), seq);
+    s.root_proof = proof_by.map(|p| hex::encode(signing(p).sign(&msg).to_bytes()));
+    s.proof = Some(hex::encode(signing(witness).sign(&msg).to_bytes()));
+    s
+}
+
+// The recovery key replaced at the users Worker: the root in force signs it,
+// the new root co-signs it; from then the old root is refused, sign-in steps
+// and names-log entries alike, the log replays at clients and after a
+// restart, and a mail key the old root published goes with it.
+#[test]
+fn the_root_hands_over_and_the_old_one_is_refused() {
+    use commonty_accounts_worker::mailside::mail_key_bytes;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.one(signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)).unwrap();
+    w.one(register(OWNER, 1, 60, 50)).unwrap();
+    // the old root publishes the mail key, as a device set up from it would
+    let k = [9; 32];
+    let sig = signing(60).sign(&mail_key_bytes(&fleet(), &public(OWNER), &public(60), 1, 0, &k));
+    w.post("/v1/mail-key", json!({ "account": hex::encode(public(OWNER)), "gen": 0, "key": hex::encode(k),
+        "by": hex::encode(public(60)), "seq": 1, "signature": hex::encode(sig.to_bytes()) }))
+        .unwrap();
+    refused(w.one(rotate_root(OWNER, 50, 2, 70, Some(70), 50)), "NotSpeaker");
+    refused(w.one(rotate_root(OWNER, 60, 2, 70, None, 50)), "NotProven");
+    refused(w.one(rotate_root(OWNER, 60, 2, 70, Some(71), 50)), "bad signature");
+    refused(w.one(rotate_root(OWNER, 60, 2, 50, Some(50), 50)), "Taken");
+    // a step past the time it was good until never lands
+    refused(w.one(rotate_root(OWNER, 60, 500, 70, Some(70), 50)), "Replayed");
+    // a way the root alone added witnesses nothing while the device is vouched
+    w.one(add_way(OWNER, 60, 2, 52, DEVICE)).unwrap();
+    refused(w.one(rotate_root(OWNER, 60, 3, 70, Some(70), 52)), "NotSpeaker");
+    w.one(rotate_root(OWNER, 60, 3, 70, Some(70), 50)).unwrap();
+    assert!(!w.store.0.keys().any(|k| k.starts_with("x:")), "the old root's mail key went");
+    w.now += 86400;
+    refused(w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 60)), "NotSpeaker");
+    refused(w.one(add_way(OWNER, 60, 3, 53, DEVICE)), "NotSpeaker");
+    refused(w.one(rotate_root(OWNER, 60, 4, 71, Some(71), 50)), "NotSpeaker");
+    w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 70)).unwrap();
+    w.one(add_way(OWNER, 70, 3, 54, DEVICE)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
+    assert_eq!(st.signin.accounts[i].root, public(70));
+    assert_eq!(st.signin.accounts[i].storage, public(60));
+    let again = w.restarted();
+    assert_eq!(again.head(), w.s.head());
+    // the root asks to remove the vouched device: asked only, the device
+    // contests, and a removal a week later is asked again, not done
+    w.one(remove_way(OWNER, 70, 4, 50)).unwrap();
+    refused(w.one(remove_way(OWNER, 70, 5, 50)), "Waiting");
+    let contest = Act::SignIn(Step { account: public(OWNER), by: public(50), seq: 5, change: Change::Contest, proven: true, at: 0 });
+    w.one(signed(&contest, 50)).unwrap();
+    w.now += commonty_accounts_core::signin::WAIT;
+    w.one(remove_way(OWNER, 70, 6, 50)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
+    assert!(commonty_accounts_core::signin::listed(&st.signin.accounts[i].ways, &public(50)));
 }
 
 #[test]
@@ -532,6 +614,7 @@ fn the_admin_key_makes_the_first_invite_and_nothing_else() {
         seq: 1,
         change: Change::Register(fleet(), Way { key: public(50), kind: DEVICE }),
         proven: true,
+        at: 0,
     });
     let mut r = by_admin(&admin(), &fleet_in);
     r.proof = Some(way_proof(fleet(), &Way { key: public(50), kind: DEVICE }, 50));
@@ -838,7 +921,7 @@ fn a_new_way_is_told_to_the_address_on_file_and_address_changes_stand_alone() {
     let last = w.s.outbox().pop().unwrap();
     assert_eq!((last.event.as_str(), last.to.as_str()), ("device-added", "new@example.org"));
     // a removed way cannot change it
-    w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
+    revoke(&mut w, OWNER, 50, 3, 51);
     refused(email_change(&mut w, OWNER, 51, 2, "thief@example.org"), "NotSpeaker");
     // a restart keeps the address and the change count
     let mut again = w.restarted();
@@ -932,7 +1015,7 @@ fn a_mail_key_only_from_a_device_one_step_at_a_time_and_gone_with_it() {
     publish(&mut w, OWNER, 3, 5, 7).unwrap();
     // the device that published it is removed: the key goes, a device still in publishes again
     publish(&mut w, 51, 4, 5, 6).unwrap();
-    w.one(remove_way(OWNER, 50, 4, 51)).unwrap();
+    revoke(&mut w, OWNER, 50, 4, 51);
     assert_eq!(w.call("GET", &format!("/v1/mail-key/{}", hex::encode(public(OWNER))), None, b"").status, 404);
     assert!(!w.store.0.keys().any(|k| k.starts_with("x:")));
     publish(&mut w, 50, 1, 5, 5).unwrap();
@@ -1171,8 +1254,11 @@ fn the_removed_table_names_removed_roots_only_and_is_signed_with_the_names_key()
         serde_json::from_str(&text).unwrap()
     };
     assert_eq!(table(&mut w)["removed"], json!([]));
+    // ann replaces her recovery key first: her space keeps its name
+    w.one(rotate_root(2, 60, 2, 63, Some(63), 61)).unwrap();
     w.one(signed(&names_act(OWNER, 3, Action::Remove(public(2))), 50)).unwrap();
-    // ann's root (key 60), never her account's key, her ways or the owner's
+    // ann's storage name (her first root, key 60), never her root now, her
+    // account's key, her ways or the owner's
     let t = table(&mut w);
     assert_eq!(t["removed"], json!([hex::encode(public(60))]));
     assert_eq!(t["count"], json!(w.s.len()));
@@ -1181,4 +1267,592 @@ fn the_removed_table_names_removed_roots_only_and_is_signed_with_the_names_key()
     assert_eq!(removed_roots(w.s.state()), vec![public(60)]);
     // and after a restart
     assert_eq!(removed_roots(w.restarted().state()), vec![public(60)]);
+}
+
+// The live log as it stands at the sign-in rules' cut-over (read from the
+// public /v1/log): it replays under today's code, its records all before
+// SIGNIN_CUTOVER, and the account's first way is vouched for
+#[test]
+fn the_live_log_replays_under_the_new_rules() {
+    let page: Value = serde_json::from_str(include_str!("live-log.json")).unwrap();
+    let records: Vec<Record> = serde_json::from_value(page["entries"].clone()).unwrap();
+    assert!(records.len() as u64 <= commonty_accounts_core::signin::SIGNIN_CUTOVER);
+    // the fleet's users owner and admin keys (fleet/fleet.json) beside it
+    let mut owner = [0u8; 32];
+    hex::decode_to_slice(page["owner"].as_str().unwrap(), &mut owner).unwrap();
+    let admins: Vec<String> = page["adminKeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap().to_string())
+        .collect();
+    let st = check_log(owner, &admins, &records).unwrap();
+    assert_eq!(st.signin.accounts.len(), 1);
+    let w = &st.signin.accounts[0];
+    assert_eq!(w.vouched, vec![w.ways[0].key]);
+    assert!(w.pending.is_empty());
+}
+
+// storage takes a chain only at the root the log holds: the roots table
+// gives each member's root in force by storage name, signed with the names
+// key; a rotation moves it, a removal takes it away
+#[test]
+fn the_roots_table_follows_rotations_and_drops_removed_members() {
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_accounts_worker::removed::ROOTS_CONTEXT;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    assert_eq!(w.call("GET", "/v1/roots", None, b"").status, 503);
+    let names = SigningKey::from_bytes(&[91; 32]);
+    w.s.set_mail(Some(MailSide { names: names.clone(), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    let table = |w: &mut World| -> Value {
+        let r = w.call("GET", "/v1/roots", None, b"");
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        let text = v["table"].as_str().unwrap().to_string();
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(v["signature"].as_str().unwrap(), &mut sig).unwrap();
+        names
+            .verifying_key()
+            .verify_strict(format!("{ROOTS_CONTEXT}{text}").as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig))
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let ann = hex::encode(public(60));
+    assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode(public(60))));
+    w.one(rotate_root(2, 60, 2, 63, Some(63), 61)).unwrap();
+    assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode(public(63))));
+    w.one(signed(&names_act(OWNER, 3, Action::Remove(public(2))), 50)).unwrap();
+    assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode([0u8; 32])), "a removed member's root is no key");
+}
+
+fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
+    let act = Act::SignIn(Step {
+        account: public(account),
+        by: public(by),
+        seq,
+        change: Change::Cancel(public(key)),
+        proven: true,
+        at: 0,
+    });
+    signed(&act, by)
+}
+
+// "Is this you?": a vouched device's removal of another is emailed with a
+// link that only holds it; held, the asking device cannot complete it, and
+// the recovery key decides
+#[test]
+fn is_this_you_holds_a_removal_and_only_the_recovery_key_decides() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    let users = SigningKey::from_bytes(&[92; 32]);
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: users.clone(), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 50, 3, 52, DEVICE)).unwrap();
+    let asked_at = w.now;
+    // 52 (stolen) asks to remove 51
+    w.one(remove_way(OWNER, 52, 4, 51)).unwrap();
+    let ev = w.s.outbox().into_iter().find(|e| e.event == "removal-asked").unwrap();
+    assert_eq!(ev.to, "david@example.org");
+    let r = ev.removal.clone().unwrap();
+    assert!(r.hold);
+    assert_eq!((r.asker.as_str(), r.until), ("device", asked_at + commonty_accounts_core::signin::DAY));
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let notice = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap();
+    assert_eq!(notice["way"], "device");
+    let token = notice["hold"].as_str().unwrap().to_string();
+    // the token names no secret: only keys and times
+    assert!(token.len() < 300);
+    // opening the link holds nothing
+    let page = w.s.handle("GET", "/v1/is-this-you", Some(&format!("t={token}")), b"", w.now, &mut OsRng);
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("No, it wasn&#39;t me") || page.body.contains("No, it wasn't me"));
+    assert!(w.s.held().is_empty());
+    // a changed token holds nothing
+    let mut bad = token.clone().into_bytes();
+    bad[10] = if bad[10] == b'A' { b'B' } else { b'A' };
+    let r = w.call("POST", "/v1/is-this-you", None, format!("t={}", String::from_utf8(bad).unwrap()).as_bytes());
+    assert_eq!(r.status, 404);
+    // the button holds it, once
+    let r = w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes());
+    assert_eq!(r.status, 200);
+    assert_eq!(w.s.held().len(), 1);
+    w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes());
+    assert_eq!(w.s.held().len(), 1);
+    // after the day, the asking device cannot complete it; the hold survives a restart
+    w.now += commonty_accounts_core::signin::DAY;
+    refused(w.one(remove_way(OWNER, 52, 5, 51)), "Held");
+    let again = w.restarted();
+    assert_eq!(again.held().len(), 1);
+    // the hold removes nothing and approves nothing: 51 is still listed;
+    // while its removal is held it signs nothing, and no way grants on the
+    // account; the recovery key still does
+    refused(w.one(add_way(OWNER, 51, 5, 53, DEVICE)), "Held");
+    refused(w.one(add_way(OWNER, 50, 5, 53, DEVICE)), "Held");
+    w.one(add_way(OWNER, OWNER, 5, 53, DEVICE)).unwrap();
+    // the recovery key decides: cancels it
+    refused(w.one(cancel_removal(OWNER, 50, 6, 51)), "NotSpeaker");
+    w.one(cancel_removal(OWNER, OWNER, 6, 51)).unwrap();
+    // the link is spent: it holds no new ask
+    w.one(remove_way(OWNER, 52, 7, 51)).unwrap();
+    let r = w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes());
+    assert_ne!(r.status, 200, "an old link holds no new ask");
+    // past its expiry, a hold of an ask no longer waiting is forgotten
+    assert!(w.s.held().is_empty());
+    // the new ask, not held, completes after its day
+    w.now += commonty_accounts_core::signin::DAY;
+    w.one(remove_way(OWNER, 52, 8, 51)).unwrap();
+}
+
+// Within its day, a link used on one ask holds no later ask of the same way
+#[test]
+fn a_hold_link_is_single_use() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let token = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap()["hold"].as_str().unwrap().to_string();
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes()).status, 200);
+    w.one(cancel_removal(OWNER, OWNER, 4, 51)).unwrap();
+    // asked again in the same second: the old hold, its ask gone, holds nothing
+    w.one(remove_way(OWNER, 50, 5, 51)).unwrap();
+    assert!(w.s.held().iter().all(|h| h.dead));
+    // the spent link: the old hold stays as a record, the new ask is not held
+    let r = w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes());
+    assert_eq!(r.status, 410);
+    assert_eq!(w.s.held().len(), 1);
+    w.now += commonty_accounts_core::signin::DAY;
+    w.one(remove_way(OWNER, 50, 6, 51)).unwrap();
+}
+
+// The recovery key's own asks are told too, without a link: a device contests them
+#[test]
+fn a_recovery_key_ask_is_told_without_a_hold_link() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(remove_way(OWNER, OWNER, 2, 50)).unwrap();
+    let ev = w.s.outbox().into_iter().find(|e| e.event == "removal-asked").unwrap();
+    let r = ev.removal.unwrap();
+    assert!(!r.hold);
+    assert_eq!(r.asker, "recovery key");
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let notice = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap();
+    assert_eq!(notice["hold"], Value::Null);
+}
+
+// The thief holds a stolen device and the owner's inbox: the owner's removal
+// of that device, put on hold from the inbox, keeps it waiting but never
+// speaking; the recovery key decides it
+#[test]
+fn a_stolen_device_with_the_inbox_holds_its_removal_but_never_speaks() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 50, 3, 52, DEVICE)).unwrap();
+    // 52 is stolen; the owner removes it from 50
+    w.one(remove_way(OWNER, 50, 4, 52)).unwrap();
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let token = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap()["hold"].as_str().unwrap().to_string();
+    // the thief, in the owner's inbox, holds it
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes()).status, 200);
+    // and while held 52 signs nothing: no names-log act, no new way, no
+    // removal, no contest, no address change
+    refused(w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 52)), "Held");
+    refused(w.one(add_way(OWNER, 52, 5, 53, DEVICE)), "Held");
+    refused(w.one(remove_way(OWNER, 52, 5, 50)), "Held");
+    let contest = Act::SignIn(Step { account: public(OWNER), by: public(52), seq: 5, change: Change::Contest, proven: true, at: 0 });
+    // (it may contest, as every way may: there is nothing to cancel)
+    refused(w.one(signed(&contest, 52)), "NotListed");
+    refused(email_change(&mut w, OWNER, 52, 1, "thief@example.org"), "Held");
+    // after the day neither the asking device nor another of the owner's
+    // completes it: the recovery key alone decides a held removal
+    w.now += commonty_accounts_core::signin::DAY;
+    refused(w.one(remove_way(OWNER, 50, 5, 52)), "Held");
+    refused(w.one(remove_way(OWNER, 51, 5, 52)), "Held");
+    w.one(remove_way(OWNER, OWNER, 5, 52)).unwrap();
+    refused(w.one(signed(&names_act(OWNER, 2, Action::Heartbeat), 52)), "NotSpeaker");
+    let st = w.s.state().clone();
+    let i = commonty_accounts_core::signin::find(&st.signin, &public(OWNER)).unwrap();
+    assert!(!commonty_accounts_core::signin::listed(&st.signin.accounts[i].ways, &public(52)));
+}
+
+
+// A way whose removal is asked, held or not, never moves where "Is this
+// you?" goes, and adds nothing
+#[test]
+fn a_target_moves_no_address_and_adds_nothing() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    // the recovery key's first ask: contestable, and still the target redirects nothing
+    w.one(remove_way(OWNER, OWNER, 3, 51)).unwrap();
+    refused(email_change(&mut w, OWNER, 51, 1, "thief@example.org"), "Waiting");
+    refused(w.one(add_way(OWNER, 51, 4, 52, DEVICE)), "Waiting");
+    refused(w.one(signed(&names_act(OWNER, 2, Action::Invite(public(9))), 51)), "Waiting");
+    // the device it was asked of contests it; then it may again
+    let contest = Act::SignIn(Step { account: public(OWNER), by: public(51), seq: 4, change: Change::Contest, proven: true, at: 0 });
+    w.one(signed(&contest, 51)).unwrap();
+    email_change(&mut w, OWNER, 51, 1, "new@example.org").unwrap();
+}
+
+// A thief's device asks to remove the owner's; the owner holds it from the
+// inbox: the owner's device waits, and the thief's grants, redirects and
+// removes nothing until the recovery key decides
+#[test]
+fn a_held_ask_freezes_the_way_that_asked() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 50, 3, 52, DEVICE)).unwrap();
+    // 52 is stolen: it asks to remove 50
+    w.one(remove_way(OWNER, 52, 4, 50)).unwrap();
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let token = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap()["hold"].as_str().unwrap().to_string();
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes()).status, 200);
+    refused(w.one(add_way(OWNER, 52, 5, 53, DEVICE)), "Held");
+    refused(w.one(remove_way(OWNER, 52, 5, 51)), "Held");
+    refused(email_change(&mut w, OWNER, 52, 1, "thief@example.org"), "Held");
+    // while held nothing is granted on the account but by the recovery key,
+    // which decides
+    refused(w.one(add_way(OWNER, 51, 5, 54, DEVICE)), "Held");
+    w.one(add_way(OWNER, OWNER, 5, 54, DEVICE)).unwrap();
+    w.one(cancel_removal(OWNER, OWNER, 6, 50)).unwrap();
+    w.one(remove_way(OWNER, 51, 7, 52)).unwrap();
+}
+
+// For a week after the address changes, the address it was changed from
+// hears of removals asked too
+#[test]
+fn a_changed_address_hides_no_removal() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    email_change(&mut w, OWNER, 51, 1, "thief@example.org").unwrap();
+    w.one(remove_way(OWNER, 51, 3, 50)).unwrap();
+    let mut to: Vec<String> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked").map(|e| e.to).collect();
+    to.sort();
+    assert_eq!(to, vec!["david@example.org".to_string(), "thief@example.org".to_string()]);
+    // and the restart keeps it
+    assert_eq!(w.restarted().outbox().len(), w.s.outbox().len());
+}
+
+// A double change (A to B to C) leaves A hearing of removals and of the
+// second change; at most PREV_EMAILS addresses changed away from a week
+#[test]
+fn a_double_address_change_hides_nothing() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    let every = commonty_accounts_worker::service::EMAIL_EVERY;
+    email_change(&mut w, OWNER, 51, 1, "b@example.org").unwrap();
+    // one change in ten minutes
+    refused(email_change(&mut w, OWNER, 51, 2, "c@example.org"), "Waiting");
+    w.now += every;
+    email_change(&mut w, OWNER, 51, 2, "c@example.org").unwrap();
+    let changed: Vec<String> = w.s.outbox().into_iter().filter(|e| e.event == "address-changed").map(|e| e.to).collect();
+    // A hears: one notice waits for it, and a second change while it is
+    // unsent adds none (back and forth sends no more)
+    assert_eq!(changed.iter().filter(|t| *t == "a@example.org").count(), 1, "A hears, once while unsent");
+    w.one(remove_way(OWNER, 51, 3, 50)).unwrap();
+    let mut to: Vec<String> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked").map(|e| e.to).collect();
+    to.sort();
+    assert_eq!(to, vec!["a@example.org", "b@example.org", "c@example.org"]);
+    // bounded: the ninth change within the week waits
+    let mut seq = 3;
+    loop {
+        w.now += every;
+        if email_change(&mut w, OWNER, 51, seq, &format!("x{seq}@example.org")).is_err() {
+            break;
+        }
+        seq += 1;
+        assert!(seq < 20);
+    }
+    assert_eq!(seq, 9, "eight addresses changed away from in all");
+    // changing back to one already on the list always works
+    w.now += every;
+    email_change(&mut w, OWNER, 51, seq, "a@example.org").unwrap();
+    seq += 1;
+    // a stored row of the first shape, one address, still loads
+    let mut stored: Vec<(String, String)> = w.store.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    for (k, v) in stored.iter_mut() {
+        if k.starts_with("v:") {
+            *v = serde_json::to_string(&("a@example.org", w.now + 100)).unwrap();
+        }
+    }
+    Service::restore(fleet(), vec![], stored).unwrap();
+    // a week later the old ones are forgotten and changes go on
+    w.now += commonty_accounts_core::signin::WAIT;
+    email_change(&mut w, OWNER, 51, seq, "later@example.org").unwrap();
+}
+
+// A stolen device that set an address gets no hold link there for its own
+// removal: the owner's address still does
+#[test]
+fn no_hold_link_to_an_address_the_target_set() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    // 51 (stolen) sets the thief's address; the owner sets it back
+    email_change(&mut w, OWNER, 51, 1, "thief@example.org").unwrap();
+    w.now += commonty_accounts_worker::service::EMAIL_EVERY;
+    email_change(&mut w, OWNER, 50, 2, "a@example.org").unwrap();
+    w.one(remove_way(OWNER, 50, 3, 51)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    // ("a" was set back to the sign-up address: it keeps its first setter,
+    // no one's, so it gets the link)
+    assert!(asks.contains(&("a@example.org".to_string(), true)));
+    assert!(asks.contains(&("thief@example.org".to_string(), false)), "{asks:?}");
+}
+
+// An address a way the target added set still gets the link: the line of
+// adds holds the owner's own devices too (a phone approved the laptop), so
+// it counts as no one's; the worst case is the recovery key deciding
+#[test]
+fn an_address_the_targets_ways_set_still_gets_the_link() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    // 51 (stolen) adds 52, which adds 53; 53 sets the thief's address
+    w.one(add_way(OWNER, 51, 3, 52, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 52, 4, 53, DEVICE)).unwrap();
+    email_change(&mut w, OWNER, 53, 1, "thief@example.org").unwrap();
+    w.now += commonty_accounts_worker::service::EMAIL_EVERY;
+    email_change(&mut w, OWNER, 50, 2, "a@example.org").unwrap();
+    w.one(remove_way(OWNER, 50, 5, 51)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    // ("a" was set back to the sign-up address: it keeps its first setter,
+    // no one's, so it gets the link)
+    assert!(asks.contains(&("a@example.org".to_string(), true)));
+    // here the owner's asking device approved the stolen one, so the
+    // stolen device's line is the asker's too: no link there either
+    assert!(asks.contains(&("thief@example.org".to_string(), false)), "{asks:?}");
+}
+
+// Nor to an address the asker set: a stolen device asking to remove the
+// owner's cannot hold its own ask from its own address
+#[test]
+fn no_hold_link_to_an_address_the_asker_set() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    email_change(&mut w, OWNER, 51, 1, "thief@example.org").unwrap();
+    w.one(remove_way(OWNER, 51, 3, 50)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    assert!(asks.contains(&("a@example.org".to_string(), true)), "{asks:?}");
+    assert!(asks.contains(&("thief@example.org".to_string(), false)), "{asks:?}");
+}
+
+// Nor to an address a way the asker added set: a stolen device's passkey
+// setting the address gives it no hold of its own ask
+#[test]
+fn no_hold_link_to_an_address_the_askers_ways_set() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    // 51 (stolen) adds 52, which sets the thief's address; 51 asks to remove 50
+    w.one(add_way(OWNER, 51, 3, 52, DEVICE)).unwrap();
+    email_change(&mut w, OWNER, 52, 1, "thief@example.org").unwrap();
+    w.one(remove_way(OWNER, 51, 4, 50)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    assert!(asks.contains(&("a@example.org".to_string(), true)), "{asks:?}");
+    assert!(asks.contains(&("thief@example.org".to_string(), false)), "{asks:?}");
+    // and the line is known again after a restart
+    let again = w.restarted();
+    assert_eq!(again.outbox().len(), w.s.outbox().len());
+}
+
+// An address set by a way the asker added long before the ask (the owner's
+// own device, approved by a phone later stolen) still gets the link
+#[test]
+fn an_address_set_by_a_way_the_asker_added_long_ago_gets_the_link() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    // the phone (50) approved the laptop (51) and the tablet (52) long ago;
+    // the tablet set the address
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    w.one(add_way(OWNER, 50, 3, 52, DEVICE)).unwrap();
+    email_change(&mut w, OWNER, 52, 1, "owner@example.org").unwrap();
+    w.now += 2 * commonty_accounts_core::signin::WAIT;
+    // the phone is stolen and asks to remove the laptop: the owner's address
+    // still gets the link
+    w.one(remove_way(OWNER, 50, 4, 51)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    assert!(asks.contains(&("owner@example.org".to_string(), true)), "{asks:?}");
+}
+
+// A way the asker added long ago that sets the address lately is the
+// asker's own: no hold link there
+#[test]
+fn a_way_the_asker_added_long_ago_setting_the_address_lately_gets_no_link() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "a@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    // 51 (to be stolen) adds 52 early; eight days later 52 sets the thief's address
+    w.one(add_way(OWNER, 51, 3, 52, DEVICE)).unwrap();
+    w.now += commonty_accounts_core::signin::WAIT + 86400;
+    email_change(&mut w, OWNER, 52, 1, "thief@example.org").unwrap();
+    w.one(remove_way(OWNER, 51, 4, 50)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    assert!(asks.contains(&("thief@example.org".to_string(), false)), "{asks:?}");
+    assert!(asks.contains(&("a@example.org".to_string(), true)), "{asks:?}");
+}
+
+// A stolen device cannot take over the owner's address by "changing" it to
+// itself, or away and back: the owner's address keeps its link
+#[test]
+fn a_stolen_device_cannot_take_over_the_owners_address() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "o@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    // 51 is stolen: O to O is refused; O to A and back keeps O's first setter
+    refused(email_change(&mut w, OWNER, 51, 1, "o@example.org"), "Taken");
+    email_change(&mut w, OWNER, 51, 2, "a@example.org").unwrap();
+    w.now += commonty_accounts_worker::service::EMAIL_EVERY;
+    email_change(&mut w, OWNER, 51, 3, "o@example.org").unwrap();
+    w.one(remove_way(OWNER, 51, 3, 50)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    assert!(asks.contains(&("o@example.org".to_string(), true)), "{asks:?}");
+    assert!(asks.contains(&("a@example.org".to_string(), false)), "{asks:?}");
+    assert_eq!(asks.iter().filter(|(a, _)| a == "o@example.org").count(), 1, "one notice per address");
+}
+
+// Two accounts sharing an address each get their own address-change notice
+#[test]
+fn a_shared_address_hears_of_each_accounts_change() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "family@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 2, Action::Invite(public(1))), 50)], json!({ "email": "family@example.org", "code": code() }))
+        .unwrap();
+    w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1)).unwrap();
+    w.one(register(1, 1, 1, 60)).unwrap();
+    email_change(&mut w, OWNER, 50, 1, "david@example.org").unwrap();
+    email_change(&mut w, 1, 60, 1, "ann@example.org").unwrap();
+    let to_family: Vec<Option<String>> = w.s.outbox().into_iter()
+        .filter(|e| e.event == "address-changed" && e.to == "family@example.org").map(|e| e.username).collect();
+    assert_eq!(to_family.len(), 2, "{to_family:?}");
+}
+
+// The owner's address with its domain in other case is the same address
+#[test]
+fn the_owners_address_in_other_domain_case_is_the_same() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "owner@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    refused(email_change(&mut w, OWNER, 50, 1, "owner@EXAMPLE.org"), "Taken");
+    assert!(commonty_accounts_worker::service::same_address("a@B.org", "a@b.org"));
+    assert!(!commonty_accounts_worker::service::same_address("a+x@b.org", "a@b.org"), "a +tag may be another mailbox");
+    assert!(!commonty_accounts_worker::service::same_address("A@b.org", "a@b.org"), "the local part is exact");
+}
+
+// The sign-up address is no way's, for good: a stolen device that moves the
+// address away and back after a week does not make it its own
+#[test]
+fn the_signup_address_stays_no_ones() {
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "o@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    email_change(&mut w, OWNER, 51, 1, "away@example.org").unwrap();
+    w.now += commonty_accounts_core::signin::WAIT + 600;
+    email_change(&mut w, OWNER, 51, 2, "o@example.org").unwrap();
+    w.one(remove_way(OWNER, 51, 3, 50)).unwrap();
+    let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
+        .map(|e| (e.to, e.removal.unwrap().hold)).collect();
+    assert!(asks.contains(&("o@example.org".to_string(), true)), "{asks:?}");
 }

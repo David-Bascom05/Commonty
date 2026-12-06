@@ -107,12 +107,23 @@ nothing it can sign and nothing new it can open.
   every box's list of owners, the storage Worker and the "this box is mine"
   records know it. The root in force is a second thing: the first root
   until a hand-over, then the key the newest hand-over named.
+- Vouched devices. The devices of the first link are vouched for, and so is
+  any device a vouched device adds (a link it signs, not the root). A link
+  the root alone signs, or an unvouched device, can drop devices, vouched
+  ones included, but vouches for nobody it adds. A device is vouched for
+  only while listed.
 - The hand-over is a link signed by the root in force. It names the new
-  root, which signs the same link too (proof that its holder made it), a
-  new recovery half, and a new generation sealed to the link's devices and
-  the new recovery half only, with the one before sealed under it. It must
+  root, which signs the same link too (proof that its holder made it), and
+  a witness, which signs it as well: a vouched device of the link before,
+  or any device of it when none is vouched (the recovery path, below). The
+  witness says the owner, not only whoever holds the old key, made it. A
+  hand-over keeps only the vouched devices (the witness alone on the
+  recovery path, which vouches for it from then on); the app lists the
+  others it dropped, to approve again. It carries a new
+  recovery half, and a new generation sealed to the link's devices and the
+  new recovery half only, with the one before sealed under it. It must
   move the generation. A hand-over never names a key that was ever the
-  account's root, or one of its devices, and no link ever lists a root, old
+  account's root, or ever one of its devices, and no link ever lists a root, old
   or current, as a device.
 - A link's recovery half changes only at a hand-over, and every seal in a
   link goes to its recovery half or to one of its devices.
@@ -122,23 +133,129 @@ nothing it can sign and nothing new it can open.
   the newest link lists. The old root is a stranger: its chain links, new
   generations, stripe and keep records, "this box is mine" records,
   requests and take-backs are refused.
+- Anchored in the users log: a box and the storage Worker take a chain only
+  when its root in force is the root the users log holds for that storage
+  name (boxes check the whole log themselves; the Worker reads the users
+  Worker's roots table, signed with the names key). An answer is used for
+  10 seconds; a mismatch asks again after 2; a log that cannot be read takes
+  no new chain, and the chain held stays. The users service moves the root
+  only for the root in force with a vouched witness, so the old key alone
+  never gets a box to take a history of its own: not one made from the first
+  link on (which the first root can always sign), at a box that never held
+  the account, and not a branch that would roll the owner's back.
 - Linear: a box (and the Worker) never takes a branch that leaves its chain
-  at or before the last hand-over it holds, whoever signed it; past a
-  hand-over it takes extensions, and the new root's take-backs after it. So
-  at every box the first hand-over it takes wins, and a second hand-over by
-  the old root, before or after, is refused there for good. Each box keeps
-  the head it took (`account-head`), so a box that lost its chain still
-  never goes back.
-- A box that missed the hand-over still takes the old root, until it has
-  the link: then nothing the old root signs counts there, records it took
+  at or before the last hand-over it holds, with one exception, the race
+  below; past a hand-over it takes extensions, and the new root's
+  take-backs after it. Each box keeps the head it took (`account-head`), so
+  a box that lost its chain still never goes back.
+- The race: two branches of one old root may reach a box in either order,
+  the owner's and a rival's (someone else holds the old key). A box holding
+  one takes the other only when, at the one link where the two chains part,
+  the other hands over after it, a device vouched for at that link took
+  part in it (signed a link or witnessed a hand-over on it, while still
+  listed there), and none took part in the held branch. Nothing else
+  displaces a hand-over a box holds: not an older fork from before an
+  earlier hand-over, not a fork deeper than where the chains part, not a
+  device the owner revoked since. A branch a vouched device took part in is
+  never rolled back. The owner's device pushes its chain at every sync, so
+  it takes back every box it reaches from a branch the old key made alone.
+- With the users log unreadable, a box and the storage Worker keep what
+  they hold and take only an extension at the root they hold that adds no
+  device (a revoke goes through), unless the last table read says the log
+  moved on from that root; anything else waits for the log.
+- A box that missed the hand-over refuses the old root's requests as soon
+  as the users log has moved on (it reads the log's roots every ten
+  seconds and remembers a root the log moved on from; with the log
+  unreadable it goes by the last table it read, and a box restarted while
+  the log is unreadable has none until it reads it), and its chains always; once
+  it has the link, nothing the old root signs counts there, records it took
   meanwhile included. Every sync pushes the link to every box and to the
   Worker, and status lists the boxes that do not have it yet, as for a
   revoke.
-- The boxes are not one ledger: if someone else holds the old key, they
-  can race a hand-over of their own to boxes that have not taken the
-  owner's yet, and keep those. Replacing a key that may have been seen is
-  a race against whoever saw it; done at once, the owner's reaches every
-  reachable box and the Worker in one step.
+- The threat, plainly. Someone holding only the old key (and devices of
+  their own making), during the window before a box (or the Worker) has the
+  owner's hand-over and before the users log moves: they are the root
+  there, as before any replacement. They can sign requests that box takes, add a device of their own, drop
+  devices, take the account back there, and hand over to a key of theirs.
+  None of that is backed by a vouched device, so after the owner's chain
+  reaches that box it is undone there: the owner's branch wins the race,
+  and from then on nothing the old key or the devices it added sign counts.
+  Removing every vouched device with the root and then handing over wins
+  nothing either: the owner's devices were vouched for at the fork. Nor
+  does doing it first: a vouched device does not follow a chain the old
+  key alone grew from its own when that chain takes every vouched device
+  away, or this device, or leaves fewer than 256 links below the most a
+  box takes (`strips_vouched`, `HEADROOM`); the app says the recovery key
+  was used elsewhere, and the replacement it then makes from its own chain
+  wins every box by the race. A box the owner's devices never reach again
+  stays theirs until one does.
+- Every device lost (the recovery path). The recovery key alone signs in,
+  adds a new device and uses the account; that device is not vouched (the
+  root added it), so it cannot witness a hand-over while the lost devices
+  are still vouched. The recovery key removes the lost devices (at the
+  users Worker after the wait below; at the boxes at once), and with none
+  vouched any listed device witnesses: the hand-over to a new key is then
+  taken, and vouches for that device alone. Every other device is left
+  out (one an old-key holder listed meanwhile among them) and approved
+  again from it. A box takes such a hand-over over a rival branch the old
+  key made alone only if it arrives first: neither is backed by a vouched
+  device, so between them the first a box takes stays.
+- The storage Worker takes an account of any length the bounds allow
+  (names 64 bytes, seals 160, 64 devices, 1024 links: about 23 MB, twice
+  that in hex), counted as it is read, and checks again only the links it
+  does not hold already. It has no rate limit per address: every limit
+  tried (per address, per /48, per owner) could shut a real owner out of a
+  revoke, a shared address or a named owner being enough; a request costs
+  one decode and the signatures of links nobody else holds.
+- A box goes by the roots table it read within ten seconds; older, it
+  reads again in the background and takes no record the root signs until
+  it has; the roots the log moved on from are kept on disk.
+- Room. The last 256 links below 1024 are the recovery key's alone, a
+  device's link must change the generation or the devices, and at most 10
+  device links come in a row before the recovery key signs one: a stolen
+  device cannot fill a chain so that no revoke or hand-over can follow it.
+- Bounds. A box decodes at most 1024 links, 64 devices and 65 seals a link
+  and 32 hand-overs a chain (an account replaces its key at most 32 times),
+  checks every signature before the chain's
+  rules, and checks the chain it holds before taking the lock the other
+  owners' requests wait on. A link is what its signer signed: a copy of a
+  link signed again (its signer can always make one) is the same link,
+  never a fork.
+- The trade-offs, plainly:
+  - A thief holding the old key and a device vouched for at the fork (a
+    lost or stolen device not yet removed) could back a branch that beats
+    the owner's recovery-path hand-over by the race alone; the users log's
+    anchor refuses it, since its root is not the one the users service
+    holds. At the users service that thief can still contest the removal of
+    the stolen device (below).
+  - A stolen vouched device can contest the recovery key's first ask to
+    remove it, but not a removal another device asked (it disputes, which
+    leaves it to the recovery key) nor the recovery key's decision on one.
+    It cannot remove the owner's other devices at the users Worker in less
+    than a day, warned on every device and by email with a hold link; the
+    recovery key cancels such an ask, so the owner keeps a vouched device
+    to witness the replacement. A revoke at the boxes is still at once: the
+    stolen device loses new files at once, and a chain in which the thief
+    revoked the owner's devices is undone by the recovery key's hand-over,
+    which the users Worker allows because the owner's devices are still
+    there (accounts.md, Losing things).
+  - Holds and disputes do not expire. A thief with a stolen vouched device
+    and the owner's inbox can hold or dispute every removal between them
+    and the owner's devices, and freeze new ways and address changes on
+    the account, until the recovery key decides. Without the recovery key
+    that lasts: nothing is taken from the owner, but nothing more is
+    granted. Expiring them would hand the removal back to whoever asked,
+    the thief included.
+  - Between two hand-overs both backed by vouched devices, the first a box
+    takes stays. Two of the owner's own devices never make two: the app
+    sends the users Worker's step first, and it takes one rotation of the
+    old root.
+  - Devices only the root or an unvouched device added are dropped at the
+    next hand-over and must be approved again from a vouched device; on the
+    recovery path, every device but the witness.
+- Done means done everywhere: the app says the key is replaced only when
+  every box the account uses, the storage Worker and the users Worker hold
+  it, and otherwise what is left; every sync pushes it on.
 - Re-sealing is a revoke's: records are signed again by the device, every
   bundle is rewritten under the new generation in the background, each
   device seals its catalog anew at its next sync, and "this box is mine"
@@ -169,8 +286,9 @@ What a holder of the old key can still do, and cannot:
 - They cannot open any generation made at or after the hand-over, so
   nothing written after it: files, catalogs, "this box is mine" records.
 - Once a box or the Worker has the hand-over, nothing they sign counts
-  there, and they cannot hand over again. At the users Worker their key
-  speaks for nobody from the moment it takes the step (accounts.md).
+  there, and they cannot hand over again or win a box back. At the users
+  Worker their key speaks for nobody from the moment it takes the step
+  (accounts.md).
 
 ## History
 
@@ -392,10 +510,17 @@ Only the owner reads, and nothing is faked:
 12. A box missing part of its pieces passes N random checks only with a
     probability that is provably small.
 13. Replacing the recovery key: once a box or the Worker holds a hand-over,
-    no step it takes accepts anything the old root signed; a root hands over
-    at most once on any chain a box takes (no two accepted successors); and
-    every generation made after the hand-over is sealed only to the new
-    recovery half and the devices.
+    no step it takes accepts anything the old root signed, against
+    everything a holder of the old key alone (and devices of its own
+    making) can offer; a hand-over a box holds is displaced only by the
+    race, at the one link where two chains part, by a branch a device
+    vouched for there took part in, over one none took part in (no two
+    accepted successors otherwise; removing every vouched device with the
+    root wins nothing; a backed branch is never rolled back); a box anchored
+    in the users log keeps what it holds against anything offered at a root
+    the log does not hold; and every
+    generation made after the hand-over is sealed only to the new recovery
+    half and the devices.
 
 Removing a member:
 
@@ -436,7 +561,8 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - Placement by region, home, box and disk; the ratio below the target; the
   local data piece of large files in the owner's home.
 - Device keys, generations, approving a device by code, revoke, the
-  recovery key, the account chain on the boxes.
+  recovery key, the account chain on the boxes, replacing the recovery key
+  (`Client::hand_over`; `commonty-storage devices replace-recovery --boxes-only` at the boxes alone). The storage command takes a recovery key only on stdin (`-`) or from a file only its owner can read (`@<file>`), never on the command line, where the process list and shell history would show it.
 - History, thinned by age and by how often a file changes; deleting for
   good; deletions that sync.
 - Sync with conflicts kept, offline first; saving while locked.
@@ -457,7 +583,7 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
-- The proofs of 1-12 and 14 in the model, and of the core's code; crash tests at
+- The proofs of 1-14 in the model, and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
   every check.
 

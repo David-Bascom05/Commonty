@@ -1,6 +1,6 @@
 // Bytes made by the Rust side, for the storage Worker's tests to read:
 // `cargo run --example fixture > workers/storage/fixture.json`
-use commonty_storage::account::ACCOUNT;
+use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::{FileDeviceKey, Keys};
@@ -73,6 +73,36 @@ fn main() {
     c.sync().unwrap();
     c.revoke("phone").unwrap();
     let revoked = store.get(ACCOUNT).unwrap();
+    // the recovery key replaced: a hand-over to a new root; and a second
+    // hand-over the old root makes off the revoked chain, which a holder of
+    // the first must refuse
+    let handed_keys = Keys::from_master([7; 32]);
+    c.hand_over(&keys, &handed_keys, false).unwrap();
+    let handed = store.get(ACCOUNT).unwrap();
+    let thief_keys = Keys::from_master([6; 32]);
+    let mut race = commonty_storage::account::Account::decode(&revoked).unwrap();
+    let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[3; 32]);
+    // the thief has no device of the account: it adds one of its own with
+    // the old root and has it witness its hand-over
+    let thief_dev = FileDeviceKey::from_secret([5; 32]);
+    let tm = commonty_storage::account::Member {
+        id: 5,
+        name: "thief".into(),
+        sign: commonty_storage::keys::KeySigner::public(&thief_dev),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&thief_dev),
+    };
+    let g = race.gen() + 1;
+    race.append(keys.signer(), g, keys.recovery_public(), vec![tm], &any, Some(&any), &[])
+        .unwrap();
+    race.hand_over(
+        keys.signer(),
+        thief_keys.signer(),
+        &thief_dev,
+        thief_keys.recovery_public(),
+        &any,
+        &any,
+    )
+    .unwrap();
     // a second owner's account
     let other = Keys::from_master([8; 32]);
     let mut o = Client::create(&dir.path().join("other"), "other", other.clone()).unwrap();
@@ -123,12 +153,22 @@ fn main() {
     assert!(arb.claim(&lease, 1, 12_345_678_901_234_567_890, 0, 0));
     let receipt = arb.commit(&lease, 1, 0).unwrap();
 
+    let cases: Vec<_> = race_cases()
+        .into_iter()
+        .map(|(name, held, new)| {
+            json!({ "name": name, "held": hex(&held.encode()), "new": hex(&new.encode()),
+                    "takes": new.replaces(&held) })
+        })
+        .collect();
     let out = json!({
+        "races": cases,
         "blake3": vectors,
         "owner": hex(&keys.owner()),
         "recovery": keys.recovery_key(),
         "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
         "account": { "two": hex(&two), "revoked": hex(&revoked),
+                     "handed": hex(&handed), "race": hex(&race.encode()),
+                     "handed_root_seed": hex(&commonty_storage_net::config::owner_signer(&handed_keys).to_bytes()),
                      "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
                      "other_owner": hex(&other.owner()), "other": hex(&other_account),
                      "other_root_seed": hex(&commonty_storage_net::config::owner_signer(&other).to_bytes()),
@@ -145,4 +185,88 @@ fn main() {
                      "name": receipt_name(&st.bundle, st.k, st.m, 1) },
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
+}
+
+// Chains racing hand-overs, honest and adversarial, with what the Rust rule
+// says of each: the storage Worker must say the same
+fn race_cases() -> Vec<(&'static str, Account, Account)> {
+    use commonty_storage::account::Member;
+    use commonty_storage::keys::{DeviceKey, GenKeys, KeySigner};
+    let root = Keys::from_master([21; 32]);
+    let any = GenKeys::from_secret([0; 32], &[4; 32]);
+    let dev = |n: u8| FileDeviceKey::from_secret([n; 32]);
+    let member = |k: &FileDeviceKey, id: u64| Member {
+        id,
+        name: format!("d{id}"),
+        sign: k.public(),
+        seal: k.seal_public(),
+    };
+    let (a, b, t, n9) = (dev(31), dev(32), dev(37), dev(39));
+    let (am, bm, tm, nm) = (member(&a, 31), member(&b, 32), member(&t, 37), member(&n9, 39));
+    let rec = root.recovery_public();
+    let (n1, n2, thief) = (
+        Keys::from_master([22; 32]),
+        Keys::from_master([23; 32]),
+        Keys::from_master([24; 32]),
+    );
+    let first = |ms: Vec<Member>| {
+        let mut c = Account::new(root.owner());
+        c.append(root.signer(), 0, rec, ms, &any, None, &[]).unwrap();
+        c
+    };
+    let hand = |c: &Account, by: &Keys, to: &Keys, w: &FileDeviceKey| {
+        let mut c = c.clone();
+        c.hand_over(by.signer(), to.signer(), w, to.recovery_public(), &any, &any).unwrap();
+        c
+    };
+    let set = |c: &Account, by: &dyn KeySigner, ms: Vec<Member>, rec| {
+        let mut c = c.clone();
+        let g = c.gen() + 1;
+        c.append(by, g, rec, ms, &any, Some(&any), &[]).unwrap();
+        c
+    };
+    let base = first(vec![am.clone()]);
+    let mut base2 = base.clone();
+    base2.append(&a, 0, rec, vec![am.clone(), bm.clone()], &any, None, &[bm.seal]).unwrap();
+    // the owner's hand-over; the thief's: the old root takes every device away,
+    // lists its own, hands over (nothing vouched in its branch)
+    let owner = hand(&base, &root, &n1, &a);
+    let rival = hand(&set(&base, root.signer(), vec![tm.clone()], rec), &root, &thief, &t);
+    // the review's H1: a fork before the owner's last link, two hand-overs
+    let owner2 = hand(&base2, &root, &n1, &b);
+    let deep = hand(
+        &hand(&set(&set(&base, root.signer(), vec![tm.clone()], rec), root.signer(), vec![tm.clone()], rec), &root, &thief, &t),
+        &thief,
+        &n2,
+        &t,
+    );
+    // a revoked device and the old key, against a revoke a vouched device made
+    let two = first(vec![am.clone(), bm.clone()]);
+    let revoked = hand(&set(&two, &a, vec![am.clone()], rec), &root, &n1, &a);
+    let stolen = hand(&two, &root, &thief, &b);
+    // every device lost: the recovery key lists a new device and hands over
+    let recovered = hand(&set(&base, root.signer(), vec![nm.clone()], rec), &root, &n1, &n9);
+    // a device vouched at the fork approved another, which witnessed: kept
+    let c3 = dev(33);
+    let cm = member(&c3, 33);
+    let mut approved = two.clone();
+    approved
+        .append(&a, 0, rec, vec![am.clone(), bm.clone(), cm.clone()], &any, None, &[cm.seal])
+        .unwrap();
+    let approved = hand(&approved, &root, &n1, &c3);
+    let lost = hand(&base, &root, &thief, &a);
+    vec![
+        ("stolen device over an approved witness", approved.clone(), hand(&two, &root, &thief, &b)),
+        ("old key over an approved witness", approved, hand(&set(&two, root.signer(), vec![tm.clone()], rec), &root, &thief, &t)),
+        ("old key over the recovery path", recovered.clone(), rival.clone()),
+        ("a lost device and the old key over the recovery path", recovered.clone(), lost),
+        ("owner over thief", rival.clone(), owner.clone()),
+        ("thief over owner", owner.clone(), rival.clone()),
+        ("owner over an earlier fork with two hand-overs", deep.clone(), owner2.clone()),
+        ("an earlier fork over the owner", owner2, deep),
+        ("stolen device over a vouched revoke", revoked.clone(), stolen.clone()),
+        ("vouched revoke over a stolen device", stolen, revoked),
+        ("the recovery key alone, every device lost", base.clone(), recovered),
+        ("owner over the root taking every device away", rival, owner),
+    ]
 }

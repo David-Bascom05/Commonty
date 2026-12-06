@@ -56,10 +56,16 @@ fn one(stream: TcpStream, service: &Mutex<Service>) -> std::io::Result<()> {
         )
     };
     let mut out = stream;
+    let headers: String = if path == crate::held::PAGE_PATH {
+        crate::held::PAGE_HEADERS.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect()
+    } else {
+        "content-type: application/json\r\n".into()
+    };
     write!(
         out,
-        "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {} X\r\n{}content-length: {}\r\nconnection: close\r\n\r\n",
         reply.status,
+        headers,
         reply.body.len()
     )?;
     out.write_all(reply.body.as_bytes())?;

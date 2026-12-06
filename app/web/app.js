@@ -46,6 +46,7 @@ const screens = {
   files: files.files, file: files.file,
   settings: settings.settings, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  replaceRecovery: settings.replaceRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
 };
 

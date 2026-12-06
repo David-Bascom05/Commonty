@@ -41,14 +41,65 @@ pub struct Cli {
     command: Command,
 }
 
+// A recovery key given as "-" (a line of stdin) or "@<file>" (a file only
+// its owner can read), never on the command line itself
+fn secret(arg: &str) -> Result<String, Error> {
+    if arg == "-" {
+        let mut line = String::new();
+        use std::io::{BufRead, Read};
+        std::io::stdin().lock().take(4096).read_line(&mut line)?;
+        return Ok(line);
+    }
+    if let Some(path) = arg.strip_prefix('@') {
+        // opened once, and the open file checked: no swap between check and read
+        use std::io::Read;
+        // non-blocking, so a pipe named there does not hang the open
+        #[cfg(target_os = "linux")]
+        let f = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(path)?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let f = std::fs::File::open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let m = f.metadata()?;
+            if !m.is_file() {
+                return Err(Error::Refused(format!("{path} is not a file")));
+            }
+            if m.permissions().mode() & 0o077 != 0 {
+                return Err(Error::Refused(format!("{path} can be read by others: chmod 600 it")));
+            }
+            let me = std::fs::metadata("/proc/self").map(|p| p.uid()).ok();
+            if me.is_some_and(|u| u != m.uid()) {
+                return Err(Error::Refused(format!("{path} is not yours")));
+            }
+        }
+        let mut text = String::new();
+        f.take(4096).read_to_string(&mut text)?;
+        return Ok(text);
+    }
+    Err(Error::Refused(
+        "give a recovery key as - (stdin) or @<file> (a private file), never on the command line".into(),
+    ))
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Set up this device: a new owner key, or an existing one from its recovery key
     Init {
         #[arg(long, default_value = "this device")]
         name: String,
+        /// the recovery key: "-" reads it from stdin, "@<file>" from a file
+        /// only its owner can read; never the key itself (ps, /proc and
+        /// shell history would show it)
         #[arg(long)]
         recover: Option<String>,
+        /// the account's name (hex): needed with a recovery key that replaced
+        /// an earlier one, which no longer names the account
+        #[arg(long)]
+        account: Option<String>,
     },
     /// Save a local file (or stdin with "-") under a path
     Put {
@@ -158,11 +209,43 @@ enum DeviceCommand {
     /// After a revoked device got onto a box that missed the revoke: take the
     /// account back on every box with the recovery key
     RecoverAccount {
-        #[arg(long)]
+        /// "-" (the default) reads it from stdin, "@<file>" from a private file
+        #[arg(long, default_value = "-")]
         recovery: String,
         /// do it: without this, only show which devices would stay
         #[arg(long)]
         yes: bool,
+    },
+    /// Replace the recovery key at the boxes only: the current one (or "-"
+    /// to read it from stdin) signs a hand-over to a new one, printed once;
+    /// from then on the old one opens nothing new there. A member of a fleet
+    /// replaces it in the app, which tells the users service first
+    ReplaceRecovery {
+        /// "-" (the default) reads it from stdin, "@<file>" from a private file
+        #[arg(long, default_value = "-")]
+        recovery: String,
+        /// leave re-sealing to the next sync
+        #[arg(long)]
+        later: bool,
+        /// the boxes only, the users service left as it is: the app's Finish
+        /// takes it there (both keys)
+        #[arg(long)]
+        boxes_only: bool,
+        /// hand over to a recovery key made with `new-recovery` rather than a
+        /// new one, so the users service can take it first: "-" reads it from
+        /// stdin (the line after the current key's), "@<file>" from a
+        /// private file
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// A new recovery key, printed, and nothing else done
+    NewRecovery,
+    /// The root seed of a recovery key ("-" reads it from stdin): a secret as
+    /// the key itself, for test fleets that sign as the root elsewhere
+    RootSeed {
+        /// "-" (the default) reads it from stdin, "@<file>" from a private file
+        #[arg(long, default_value = "-")]
+        recovery: String,
     },
 }
 
@@ -319,10 +402,25 @@ pub fn run(
         w(&mut out, format!("Joined. Owner fingerprint {fingerprint}: it must match the one the approving device showed."))?;
         return Ok(());
     }
-    if let Command::Init { name, recover } = &cli.command {
+    if let Command::Init {
+        name,
+        recover,
+        account,
+    } = &cli.command
+    {
         match recover {
-            Some(key) => {
-                Client::recover(&dir, name, key)?;
+            Some(arg) => {
+                let key = &secret(arg)?;
+                match account {
+                    Some(a) => {
+                        let owner = crate::stripe::unhex(a.trim())
+                            .ok_or(Error::Refused("--account takes 64 hex digits".into()))?;
+                        Client::recover_account(&dir, name, key, owner)?;
+                    }
+                    None => {
+                        Client::recover(&dir, name, key)?;
+                    }
+                }
                 w(
                     &mut out,
                     format!(
@@ -504,7 +602,7 @@ pub fn run(
                 }
             }
             Some(DeviceCommand::RecoverAccount { recovery, yes }) => {
-                let keys = Keys::from_recovery(&recovery)?;
+                let keys = Keys::from_recovery(&secret(&recovery)?)?;
                 let plan = c.plan_take_back()?;
                 let names = |ms: &[crate::account::Member]| {
                     ms.iter()
@@ -541,6 +639,71 @@ pub fn run(
                 }
                 if !t.pending.is_empty() {
                     w(&mut out, format!("warning: {} box(es) have not taken it yet; every sync tries again (see status)", t.pending.len()))?;
+                }
+            }
+            Some(DeviceCommand::NewRecovery) => {
+                w(&mut out, Keys::generate()?.recovery_key())?;
+            }
+            Some(DeviceCommand::RootSeed { recovery }) => {
+                let text = secret(&recovery)?;
+                let keys = Keys::from_recovery(&text)?;
+                w(&mut out, crate::stripe::hex(&keys.signer().to_bytes()))?;
+            }
+            Some(DeviceCommand::ReplaceRecovery { recovery, later, boxes_only, to }) => {
+                if !boxes_only {
+                    return Err(Error::Refused(
+                        "this replaces the key at the boxes only; replace it in the app (Settings, Recovery key), which tells the users service first, or pass --boxes-only".into(),
+                    ));
+                }
+                let text = secret(&recovery)?;
+                let old = Keys::from_recovery(&text)?;
+                let new = match &to {
+                    Some(t) => Keys::from_recovery(&secret(t)?)?,
+                    None => Keys::generate()?,
+                };
+                // shown before anything changes: whatever stops the hand-over
+                // half way, the key the boxes may hold is on screen
+                w(
+                    &mut out,
+                    "New recovery key (keep it somewhere safe; once the boxes take it the old one stops working):"
+                        .into(),
+                )?;
+                w(&mut out, format!("  {}", new.recovery_key()))?;
+                w(
+                    &mut out,
+                    format!(
+                        "Account {} (give it with --account when setting up from this key).",
+                        crate::stripe::hex(&c.owner())
+                    ),
+                )?;
+                out.flush()?;
+                let r = match c.hand_over(&old, &new, later) {
+                    Ok(r) => r,
+                    Err(e) if c.account().root() == new.owner() => {
+                        w(&mut out, format!("The boxes hold the new key; finishing failed ({e}): the next sync finishes it."))?;
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        w(&mut out, "Nothing changed: discard the key above; the old one still works.".into())?;
+                        return Err(e);
+                    }
+                };
+                if !r.dropped.is_empty() {
+                    w(&mut out, format!("Left out of the new key: {} (listed by a recovery key alone); approve them again from this device.", r.dropped.join(", ")))?;
+                }
+                if r.later {
+                    w(
+                        &mut out,
+                        format!(
+                            "Key generation {}; re-sealing runs at the next sync.",
+                            r.gen
+                        ),
+                    )?;
+                } else {
+                    w(&mut out, format!("Key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.gen, r.resigned, r.rewritten))?;
+                }
+                if !r.pending.is_empty() {
+                    w(&mut out, format!("warning: {} box(es) have not taken the new key yet and still take the old one; every sync tries again (see status)", r.pending.len()))?;
                 }
             }
             Some(DeviceCommand::Request { .. }) | Some(DeviceCommand::Finish) => {}

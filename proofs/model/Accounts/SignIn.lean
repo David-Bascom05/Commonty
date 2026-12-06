@@ -22,7 +22,9 @@ that key co-signed it (a signature the caller checks; unforgeability is the hypo
 * `invite_key_silent`: once an account is registered with a root other than its own key, that
   key (the emailed invite's) no longer speaks for it (e).
 * `revoke_succeeds`: a revoke of a listed way, by the root or another listed way with a fresh
-  sequence number, is always taken, whatever the account's size (g).
+  sequence number, is always taken, whatever the account's size (g). Vouched ways are left out
+  here: the root or an unvouched way removing a vouched way first only asks and waits a week
+  (`Accounts.Vouched`).
 * `added_keys_proven`: a key becomes a way only through a step it co-signed, and only if no
   account uses it and the names log does not name it (h).
 * `only_own_ways_change`: an account's ways change only through its own key (registering) or

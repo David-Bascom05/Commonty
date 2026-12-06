@@ -12,6 +12,20 @@ use ed25519_dalek::Signer;
 use serde_json::json;
 
 pub const REMOVED_CONTEXT: &str = "commonty users removed v1\n";
+pub const ROOTS_CONTEXT: &str = "commonty users roots v1\n";
+
+// Each registered account's root in force, by its storage name (its first
+// root): boxes and the storage Worker take a storage chain only when its root
+// in force is this one (docs/design/storage.md, Replacing the recovery key).
+// A removed account's is all zeros, which no chain has.
+pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key> {
+    st.signin
+        .accounts
+        .iter()
+        // a removed account's root is no key at all: nothing is taken for it
+        .map(|w| (w.storage, if is_removed(&st.names, &w.account) { [0; 32] } else { w.root }))
+        .collect()
+}
 
 // every removed account's root, sorted: the storage owner key that names its
 // space on the boxes. Roots are never shared between accounts (signin: a root
@@ -23,7 +37,10 @@ pub fn removed_roots(st: &State) -> Vec<Key> {
         .removed
         .iter()
         .filter(|k| is_removed(&st.names, k))
-        .filter_map(|k| signin::find(&st.signin, k).map(|i| st.signin.accounts[i].root))
+        // the account's name in storage (its first root), which a replaced
+        // recovery key leaves as it was: what boxes and the storage Worker
+        // know the account's space by
+        .filter_map(|k| signin::find(&st.signin, k).map(|i| st.signin.accounts[i].storage))
         .collect();
     out.sort();
     out.dedup();
@@ -42,6 +59,22 @@ impl Service {
         let roots: Vec<String> = removed_roots(self.state()).iter().map(hex::encode).collect();
         let table = json!({ "removed": roots, "count": self.len() }).to_string();
         let sig = m.names.sign(format!("{REMOVED_CONTEXT}{table}").as_bytes());
+        Reply::json(json!({ "table": table, "signature": hex::encode(sig.to_bytes()) }))
+    }
+
+    // GET /v1/roots: {"table": text, "signature": hex}, the text {"roots":
+    // {storage hex: root hex}, "count": log length} signed under
+    // ROOTS_CONTEXT with the names key
+    pub fn roots_table(&self) -> Reply {
+        let Some(m) = &self.mail else {
+            return Reply::error(503, "no names key");
+        };
+        let roots: serde_json::Map<String, serde_json::Value> = roots_by_storage(self.state())
+            .iter()
+            .map(|(s, r)| (hex::encode(s), json!(hex::encode(r))))
+            .collect();
+        let table = json!({ "roots": roots, "count": self.len() }).to_string();
+        let sig = m.names.sign(format!("{ROOTS_CONTEXT}{table}").as_bytes());
         Reply::json(json!({ "table": table, "signature": hex::encode(sig.to_bytes()) }))
     }
 }

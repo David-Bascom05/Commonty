@@ -1,5 +1,5 @@
 use crate::Error;
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 
 pub type Key = [u8; 32];
 
@@ -189,23 +189,32 @@ static EMPTY: GenKeys = GenKeys {
     index: [0; 32],
 };
 
-// Who signs for an owner: the root key, and the devices of its account.
+// Who signs for an owner: the root in force, and the devices of its account.
+// `owner` names the account (its first root); after a hand-over it signs
+// nothing that counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Signers {
     pub owner: Key,
+    // none: no root counts (a box that held the account and lost it)
+    pub root: Option<Key>,
     pub devices: Vec<Key>,
 }
 
 impl Signers {
+    // an owner with no account yet: its first root alone
     pub fn root(owner: Key) -> Signers {
         Signers {
             owner,
+            root: Some(owner),
             devices: vec![],
         }
     }
 
     pub fn accepts(&self, signer: &Key) -> bool {
-        commonty_storage_core::account::may_sign(&self.owner, &self.devices, signer)
+        match &self.root {
+            Some(root) => commonty_storage_core::account::may_sign(root, &self.devices, signer),
+            None => self.devices.contains(signer),
+        }
     }
 }
 
@@ -339,10 +348,41 @@ pub fn fingerprint_bytes(owner: &Key) -> [u8; 16] {
     out
 }
 
+// strict: a small-order (weak) key, or a non-canonical signature, never verifies
+// A point encoded the one way: y below the field's prime (2^255 - 19). A
+// non-canonical key or R is refused here and by the Workers alike, so the two
+// never disagree on a signature
+pub fn canonical(b: &[u8; 32]) -> bool {
+    // the prime, little-endian: ed ff .. ff 7f
+    let mut y = *b;
+    y[31] &= 0x7f;
+    let mut i = 31;
+    loop {
+        let p = if i == 0 { 0xed } else if i == 31 { 0x7f } else { 0xff };
+        if y[i] != p {
+            return y[i] < p;
+        }
+        if i == 0 {
+            return false;
+        }
+        i -= 1;
+    }
+}
+
+// a signature's R and the key both canonical (see `canonical`)
+pub fn canonical_sig(key: &[u8; 32], signature: &[u8; 64]) -> bool {
+    let mut r = [0u8; 32];
+    r.copy_from_slice(&signature[..32]);
+    canonical(key) && canonical(&r)
+}
+
 pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+    if !canonical_sig(owner, signature) {
+        return false;
+    }
     match VerifyingKey::from_bytes(owner) {
         Ok(key) => key
-            .verify(message, &ed25519_dalek::Signature::from_bytes(signature))
+            .verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
             .is_ok(),
         Err(_) => false,
     }
@@ -405,6 +445,63 @@ pub(crate) fn unbase32(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The identity point as a key, with R the identity and S zero: a plain
+    // Ed25519 check takes it for any message; the strict one never does
+    #[test]
+    fn a_small_order_key_signs_nothing() {
+        use ed25519_dalek::Verifier;
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut sig = [0u8; 64];
+        sig[0] = 1;
+        let k = VerifyingKey::from_bytes(&identity).unwrap();
+        let s = ed25519_dalek::Signature::from_bytes(&sig);
+        assert!(k.verify(b"anything", &s).is_ok(), "the plain check takes it");
+        assert!(!verify(&identity, b"anything", &sig), "the strict one does not");
+        // and nobody is the root in a Signers that holds none
+        let nobody = Signers {
+            owner: identity,
+            root: None,
+            devices: vec![],
+        };
+        assert!(!nobody.accepts(&identity) && !nobody.accepts(&[0; 32]));
+    }
+
+    // A signature whose R is the identity, made with a real key: a plain check
+    // takes it, the strict one refuses it (the Workers do too, worker.test.mjs)
+    #[test]
+    fn a_small_order_r_signs_nothing() {
+        use ed25519_dalek::Verifier;
+        let unhex = |h: &str| -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() };
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&unhex("5205d287edc0e48a18528cc1cf2bde5a8aea3917244188c0fa8f0368826ff5bf"));
+        let msg = unhex("636f6d6d6f6e747920736d616c6c2d6f726465722052");
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(&unhex("01000000000000000000000000000000000000000000000000000000000000000ed2c78d8e94fa0e28ce94f0947dea57b643fe8b5f998abc6a9e9bb4fb282a0b"));
+        let k = VerifyingKey::from_bytes(&key).unwrap();
+        assert!(k.verify(&msg, &ed25519_dalek::Signature::from_bytes(&sig)).is_ok(), "the plain check takes it");
+        assert!(!verify(&key, &msg, &sig), "the strict one does not");
+    }
+
+    // y at or above the prime is a second encoding of a point: refused
+    #[test]
+    fn only_canonical_points_sign() {
+        let mut p = [0xffu8; 32];
+        p[0] = 0xed;
+        p[31] = 0x7f;
+        assert!(!canonical(&p));
+        let mut below = p;
+        below[0] = 0xec;
+        assert!(canonical(&below));
+        let mut high = p;
+        high[0] = 0xee;
+        assert!(!canonical(&high));
+        assert!(canonical(&[0; 32]));
+        let k = SigningKey::from_bytes(&[3; 32]);
+        let sig = ed25519_dalek::Signer::sign(&k, b"m").to_bytes();
+        assert!(verify(&k.verifying_key().to_bytes(), b"m", &sig));
+    }
 
     #[test]
     fn recovery_key_round_trips_and_catches_typos() {

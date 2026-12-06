@@ -25,6 +25,9 @@ pub const RETRY_SECS: u64 = 10 * 60;
 pub const GIVE_UP: u64 = 14 * 24 * 60 * 60;
 pub const MAILKEY_DOMAIN: &[u8] = b"commonty-accounts-mail-key/v1\0";
 
+// at most this many notices asked of the mail Worker at a time
+pub const MAIL_BATCH: usize = 64;
+
 pub struct MailSide {
     pub names: SigningKey,
     pub users: SigningKey,
@@ -98,13 +101,9 @@ impl Service {
         let key = hex32(&r.key).map_err(Failure::Malformed)?;
         let mut sig = [0u8; 64];
         hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
-        ed25519_dalek::VerifyingKey::from_bytes(&by)
-            .map_err(|_| Failure::BadSignature)?
-            .verify_strict(
-                &mail_key_bytes(&self.owner(), &account, &by, r.seq, r.gen, &key),
-                &ed25519_dalek::Signature::from_bytes(&sig),
-            )
-            .map_err(|_| Failure::BadSignature)?;
+        if !crate::wire::ed_ok(&by, &mail_key_bytes(&self.owner(), &account, &by, r.seq, r.gen, &key), &sig) {
+            return Err(Failure::BadSignature);
+        }
         // Only a device listed now publishes (its key opens the generation;
         // a security key, passkey or password never runs the inbox), or the
         // recovery key's root.
@@ -120,6 +119,8 @@ impl Service {
         if !is_root && !ways.ways.iter().any(|w| w.key == by && w.kind == DEVICE) {
             return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
         }
+        // publishing the mail key redirects mail
+        self.permits(st, &account, &by, signin::Power::Redirect)?;
         // One step at a time: the sequence by one, the generation the same or
         // the next (a revoke moves it by one; the root, taking the account
         // back, may skip). The Worker cannot see the account's chain on the
@@ -236,7 +237,10 @@ impl Service {
                 body: json!({ "table": table, "sig": hex::encode(sig.to_bytes()) }).to_string(),
             });
         }
-        let due: Vec<Event> = self.outbox.values().filter(|e| e.next_at <= now).cloned().collect();
+        // a bounded batch each time: "Is this you?" first, the rest after
+        let mut due: Vec<Event> = self.outbox.values().filter(|e| e.next_at <= now).cloned().collect();
+        due.sort_by_key(|e| (e.event != "removal-asked", e.n));
+        due.truncate(MAIL_BATCH);
         for e in due {
             let msg = match (e.event.as_str(), e.step) {
                 ("verify", _) | ("invite-created", 0) => json!({ "op": "verify", "email": e.to }),
@@ -253,6 +257,32 @@ impl Service {
                     "device": format!("a {}", e.way.clone().unwrap_or_else(|| "device".into())),
                     "when": e.at,
                 }),
+                ("removal-asked", _) => {
+                    let Some(r) = &e.removal else { continue };
+                    let ask = |x: &str| {
+                        let mut k = [0u8; 32];
+                        hex::decode_to_slice(x, &mut k).ok().map(|_| k)
+                    };
+                    // the hold link names the ask and holds it until it would take effect
+                    let token = match (r.hold, ask(&r.account), ask(&r.key), ask(&r.by)) {
+                        (true, Some(account), Some(key), Some(by)) => Some(crate::held::token(
+                            &m.users,
+                            &crate::held::Ask { account, key, by, since: r.since, expires: r.until },
+                        )),
+                        _ => None,
+                    };
+                    json!({
+                        "op": "removal",
+                        "email": e.to,
+                        "username": e.username.clone().unwrap_or_default(),
+                        "way": e.way.clone().unwrap_or_else(|| "device".into()),
+                        "asker": r.asker,
+                        "when": e.at,
+                        "until": r.until,
+                        "hold": token,
+                        "contestable": r.contestable,
+                    })
+                }
                 ("address-changed", _) => json!({
                     "op": "address-changed",
                     "email": e.to,

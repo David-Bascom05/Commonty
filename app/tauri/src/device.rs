@@ -7,6 +7,7 @@ use commonty_app_core::settings::Settings;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
 use commonty_storage::inbox;
+use commonty_storage::keys::Keys;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -46,6 +47,11 @@ pub struct Device {
     pub(crate) cfg: Config,
     pub(crate) users: Mutex<Option<Arc<Users>>>,
     pub(crate) pending: Mutex<Pending>,
+    // a recovery key being replaced: the current one and the new one, in
+    // memory only, between showing the new key and the person saying it is saved
+    // the old and new recovery keys of a replacement under way, and when it
+    // began: forgotten after REPLACING_SECS
+    pub(crate) replacing: Mutex<Option<(Keys, Keys, u64)>>,
     // the users log as last checked
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
@@ -115,6 +121,7 @@ impl Device {
             cfg,
             users: Mutex::new(None),
             pending: Mutex::new(Pending::None),
+            replacing: Mutex::new(None),
             seen: Mutex::new(None),
             security,
             passkey,
@@ -237,6 +244,8 @@ impl Device {
         inner.synced = now();
         inner.network = network;
         drop(inner);
+        // a replaced recovery key still to tell the users service
+        let _ = self.send_root_step();
         Ok(())
     }
 
@@ -249,7 +258,7 @@ impl Device {
         }
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
-        let by_recovery = client.access().signer.public() == client.owner();
+        let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
             return Err("this device was removed from the account".into());
         }
@@ -305,6 +314,11 @@ impl Device {
                 inner.locked(why);
             }
         }
+        drop(inner);
+        // a replaced recovery key still to tell the users service
+        let _ = self.send_root_step();
+        // a removal of a vouched device asked without one: cancelled
+        self.contest_after_sync();
         true
     }
 
@@ -556,14 +570,15 @@ mod tests {
         d.unlock(Some("654321")).unwrap();
         assert!(!leftover_keys(&tmp.path().join(STORAGE)).is_empty());
         d.lock(Why::Asked);
-        // another device of the owner revokes it
+        // the recovery key alone revokes it (an old key's holder may): this
+        // device, vouched for, does not follow that chain, so it stays able
+        // to replace the key, and says the key was used elsewhere
         let mut other = Client::create(&tmp.path().join("other"), "laptop", keys).unwrap();
         other.add_box(&box_dir, "r", "h", "box").unwrap();
         other.sync().unwrap();
         other.revoke("phone").unwrap();
-        let err = d.unlock(Some("654321")).unwrap_err();
-        assert!(err.contains("removed") || err.contains("revoked"), "{err}");
-        assert!(d.things().is_err());
+        d.unlock(Some("654321")).unwrap();
+        assert_eq!(d.with_client(|c| Ok(c.stripped)), Ok(true));
     }
 
     #[test]

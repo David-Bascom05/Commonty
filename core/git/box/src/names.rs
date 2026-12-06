@@ -1,7 +1,8 @@
 // Whose a username is: the account the names log gives it, and that
-// account's root key, which is its storage owner key (accounts.md). A box
-// serves owner/repo only when the repository's own record, signed by the
-// owner's device, names a username whose root is that owner.
+// account's storage name, its first root, which names its space on the boxes
+// and stays when the recovery key is replaced (accounts.md). A box serves
+// owner/repo only when the repository's own record, signed by the owner's
+// device, names a username whose storage name is that owner.
 
 use commonty_git::record::{unhex32, Key};
 use std::collections::BTreeMap;
@@ -41,7 +42,7 @@ impl Names for Log {
                         continue;
                     }
                     if let Some(i) = commonty_accounts_core::signin::find(&st.signin, &a.key) {
-                        roots.insert(name, st.signin.accounts[i].root);
+                        roots.insert(name, st.signin.accounts[i].storage);
                     }
                 }
                 self.roots = roots;

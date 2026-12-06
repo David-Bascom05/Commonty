@@ -42,6 +42,10 @@ pub enum Kind {
     CancelInvite,
     Demote,
     RemoveMember,
+    RotateRoot,
+    Contest,
+    CancelRemoval,
+    DisputeRemoval,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -59,6 +63,10 @@ pub const KINDS: &[Kind] = &[
     Kind::CancelInvite,
     Kind::Demote,
     Kind::RemoveMember,
+    Kind::RotateRoot,
+    Kind::Contest,
+    Kind::CancelRemoval,
+    Kind::DisputeRemoval,
 ];
 
 impl Kind {
@@ -82,6 +90,10 @@ impl Kind {
             Kind::CancelInvite => "cancel-invite",
             Kind::Demote => "demote",
             Kind::RemoveMember => "remove-member",
+            Kind::RotateRoot => "rotate-root",
+            Kind::Contest => "contest",
+            Kind::CancelRemoval => "cancel-removal",
+            Kind::DisputeRemoval => "dispute-removal",
         }
     }
 
@@ -101,6 +113,10 @@ impl Kind {
             Kind::CancelInvite => 12,
             Kind::Demote => 13,
             Kind::RemoveMember => 14,
+            Kind::RotateRoot => 15,
+            Kind::Contest => 16,
+            Kind::CancelRemoval => 17,
+            Kind::DisputeRemoval => 18,
         }
     }
 
@@ -123,6 +139,10 @@ impl Kind {
                 Change::Register(..) => Kind::Register,
                 Change::Add(_) => Kind::AddWay,
                 Change::Remove(_) => Kind::RemoveWay,
+                Change::Root(..) => Kind::RotateRoot,
+                Change::Contest => Kind::Contest,
+                Change::Cancel(_) => Kind::CancelRemoval,
+                Change::Dispute(_) => Kind::DisputeRemoval,
             },
         }
     }
@@ -162,7 +182,7 @@ pub struct Signed {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    // the storage owner key, for register
+    // the storage owner key, for register; the new root, for rotate-root
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
     // the kind of way in, for register and add-way
@@ -333,6 +353,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 seq: s.seq,
                 change: Change::Register(root, w),
                 proven,
+                at,
             })
         }
         Kind::AddWay => {
@@ -353,6 +374,43 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 seq: s.seq,
                 change: Change::Add(w),
                 proven,
+                at,
+            })
+        }
+        Kind::RotateRoot => {
+            none(&s.name)?;
+            // the new root and the witnessing way both sign rotate_bytes: bound
+            // to this rotation, its old root and its sequence number
+            let root = key(&s.root)?;
+            let witness = key(&s.key)?;
+            let msg = rotate_bytes(owner, &signer, &by, &root, &witness, s.seq);
+            match root_proof {
+                Some(p) => proofs.push((root, msg.clone(), p)),
+                None => proven = false,
+            }
+            match way_proof {
+                Some(p) => proofs.push((witness, msg, p)),
+                None => proven = false,
+            }
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Root(root, witness),
+                proven,
+                at,
+            })
+        }
+        Kind::Contest => {
+            none(&s.name)?;
+            none(&s.key)?;
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Contest,
+                proven: true,
+                at,
             })
         }
         Kind::RemoveWay => {
@@ -364,6 +422,31 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 seq: s.seq,
                 change: Change::Remove(key(&s.key)?),
                 proven: true,
+                at,
+            })
+        }
+        Kind::CancelRemoval => {
+            none(&s.name)?;
+            none(&s.root)?;
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Cancel(key(&s.key)?),
+                proven: true,
+                at,
+            })
+        }
+        Kind::DisputeRemoval => {
+            none(&s.name)?;
+            none(&s.root)?;
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::Dispute(key(&s.key)?),
+                proven: true,
+                at,
             })
         }
         _ => {
@@ -390,11 +473,11 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     if !matches!(kind, Kind::Register | Kind::AddWay) {
         none(&s.way)?;
     }
-    if kind != Kind::Register {
+    if !matches!(kind, Kind::Register | Kind::RotateRoot) {
         none(&s.root)?;
         none(&s.root_proof)?;
     }
-    if !matches!(kind, Kind::Register | Kind::AddWay) {
+    if !matches!(kind, Kind::Register | Kind::AddWay | Kind::RotateRoot) {
         none(&s.proof)?;
     }
     Ok(Parsed {
@@ -442,6 +525,12 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
                 b.extend_from_slice(&w.key);
             }
             Change::Remove(k) => b.extend_from_slice(k),
+            Change::Root(k, w) => {
+                b.extend_from_slice(k);
+                b.extend_from_slice(w);
+            }
+            Change::Contest => {}
+            Change::Cancel(k) | Change::Dispute(k) => b.extend_from_slice(k),
         },
     }
     b
@@ -464,6 +553,21 @@ pub fn root_bytes(owner: &Key, account: &Key, root: &Key) -> Vec<u8> {
     b.extend_from_slice(owner);
     b.extend_from_slice(account);
     b.extend_from_slice(root);
+    b
+}
+
+pub const ROTATE_DOMAIN: &[u8] = b"commonty-accounts-rotate-root/v1\0";
+
+// what the new root and the witnessing way sign to hand the root over: this
+// account, its root now, the new root, the witness and the step's number
+pub fn rotate_bytes(owner: &Key, account: &Key, by: &Key, root: &Key, witness: &Key, seq: u64) -> Vec<u8> {
+    let mut b = ROTATE_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(root);
+    b.extend_from_slice(witness);
+    b.extend_from_slice(&seq.to_be_bytes());
     b
 }
 
@@ -562,6 +666,12 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
                 s.way = Some(w.kind);
             }
             Change::Remove(k) => s.key = Some(hex::encode(k)),
+            Change::Root(k, w) => {
+                s.root = Some(hex::encode(k));
+                s.key = Some(hex::encode(w));
+            }
+            Change::Contest => {}
+            Change::Cancel(k) | Change::Dispute(k) => s.key = Some(hex::encode(k)),
         },
     }
     match sig {
@@ -578,7 +688,31 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
 
 // Whether `sig` is good: an Ed25519 signature by `by`, or an SSH signature
 // by one of `admins` (fleet.json's adminKeys lines) for the fleet's key.
-fn ed_ok(key: &Key, msg: &[u8], sig: &Signature) -> bool {
+// A point encoded the one way: y below the field's prime (2^255 - 19), as
+// the storage core and the Workers check, so none disagrees on a signature
+fn canonical(b: &[u8; 32]) -> bool {
+    let mut y = *b;
+    y[31] &= 0x7f;
+    let mut i = 31;
+    loop {
+        let p = if i == 0 { 0xed } else if i == 31 { 0x7f } else { 0xff };
+        if y[i] != p {
+            return y[i] < p;
+        }
+        if i == 0 {
+            return false;
+        }
+        i -= 1;
+    }
+}
+
+// strict Ed25519, the key and R canonical
+pub fn ed_ok(key: &Key, msg: &[u8], sig: &Signature) -> bool {
+    let mut r = [0u8; 32];
+    r.copy_from_slice(&sig[..32]);
+    if !canonical(key) || !canonical(&r) {
+        return false;
+    }
     match ed25519_dalek::VerifyingKey::from_bytes(key) {
         Ok(k) => k
             .verify_strict(msg, &ed25519_dalek::Signature::from_bytes(sig))
@@ -622,6 +756,9 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Register(root, w) => vec![*root, w.key],
             Change::Add(w) => vec![w.key],
             Change::Remove(k) => vec![*k],
+            Change::Root(k, w) => vec![*k, *w],
+            Change::Contest => vec![],
+            Change::Cancel(k) | Change::Dispute(k) => vec![*k],
         },
     };
     if named.iter().chain(p.proofs.iter().map(|(k, _, _)| k)).any(|k| k == owner) {

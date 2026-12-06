@@ -163,8 +163,44 @@ export const mayDrop = (acks, fetchers, deviceTook) => deviceTook || acks >= (fe
 
 // ---- keys and signatures
 
-async function verify(key, message, sig) {
+// The small-order Ed25519 points (libsodium's list; the top bit ignored): a
+// key among them verifies forged signatures under a plain check, so none is
+// ever a signer here, whatever WebCrypto does
+const SMALL_ORDER = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+];
+// a point encoded the one way: y below 2^255 - 19 (storage/store/src/keys.rs,
+// canonical), so the Worker and the boxes never disagree on a signature
+export function canonical(b) {
+  if (b.length !== 32) return false;
+  for (let i = 31; i >= 0; i -= 1) {
+    const y = i === 31 ? b[i] & 0x7f : b[i];
+    const p = i === 0 ? 0xed : i === 31 ? 0x7f : 0xff;
+    if (y !== p) return y < p;
+  }
+  return false;
+}
+
+export function smallOrder(key) {
+  if (key.length !== 32) return true;
+  const k = Uint8Array.from(key);
+  k[31] &= 0x7f;
+  const h = Array.from(k, (b) => b.toString(16).padStart(2, '0')).join('');
+  return SMALL_ORDER.includes(h);
+}
+
+export async function verify(key, message, sig) {
   try {
+    // a small-order key or R takes forged signatures, and the boxes' strict
+    // check refuses both: so does this one
+    if (smallOrder(key) || sig.length !== 64 || smallOrder(sig.slice(0, 32))) return false;
+    if (!canonical(key) || !canonical(sig.slice(0, 32))) return false;
     const k = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
     return await crypto.subtle.verify({ name: 'Ed25519' }, k, sig, message);
   } catch {
@@ -675,18 +711,53 @@ export async function sendNotice(env, msg) {
   } else if (msg.op === 'address-changed') {
     // to the address it was changed from
     if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.when)) return text(400, 'address-changed: username and when');
-    subject = 'The email address of your Commonty account was changed';
+    subject = 'Is this you?';
     lines = [
-      `The email address of the account ${msg.username} was changed from this one, at ${at(msg.when)} UTC.`,
+      `The email address of the account ${msg.username} was changed, at ${at(msg.when)} UTC. This address still hears of any removal asked this week.`,
       '',
       'If it was not you, open Commonty on one of your devices: remove any device you do not know, and set the address back.',
     ];
-    page = noticePage('Your account\'s email address changed', [
-      ['The email address of ', { b: msg.username }, ` was changed from this one at ${at(msg.when)} UTC.`],
+    page = noticePage('Is this you?', [
+      ['The email address of ', { b: msg.username }, ` was changed at ${at(msg.when)} UTC. This address still hears of any removal asked this week.`],
       ["If this wasn't you, open Commonty on a device you trust: remove any device you do not know, and set the address back."],
     ]);
+  } else if (msg.op === 'removal') {
+    // "Is this you?": a removal of one of the member's ways in, asked; its
+    // link (a users-key-signed token naming the ask) only puts it on hold
+    const ASKERS = { device: 'A device signed in to your account', passkey: 'A passkey of your account', 'security key': 'A security key of your account', password: 'Your account\'s password', 'recovery key': 'Your recovery key', unapproved: 'A way in your devices never approved' };
+    const WAYS = ['device', 'passkey', 'security key', 'password'];
+    const hold = msg.hold ?? null;
+    if (!oneLine(msg.username, 39) || !WAYS.includes(msg.way) || !Object.hasOwn(ASKERS, msg.asker)
+      || !Number.isSafeInteger(msg.when) || !Number.isSafeInteger(msg.until)
+      || (hold !== null && (typeof hold !== 'string' || !/^[A-Za-z0-9_-]{1,400}$/.test(hold)))) {
+      return text(400, 'removal: username, way, asker, when, until and hold');
+    }
+    const link = hold === null ? null : `${String(env.USERS_ORIGIN ?? 'https://users.commonty.org')}/v1/is-this-you?t=${hold}`;
+    const who = ASKERS[msg.asker];
+    // what stops it: a device's ask is disputed from another device or
+    // decided by the recovery key; any device contests the others by syncing
+    const byWay = msg.asker !== 'recovery key' && msg.asker !== 'unapproved';
+    const stop = byWay
+      ? "If it wasn't you, dispute it from another of your devices, or decide it with your recovery key, before then."
+      : msg.contestable === false
+        ? "If it wasn't you, someone has your recovery key: in Commonty, use it to call this off and replace it, before then."
+        : "If it wasn't you, open Commonty on one of your devices before then.";
+    subject = 'Is this you?';
+    lines = [
+      `${who} asked to remove a ${msg.way} from the account ${msg.username}, at ${at(msg.when)} UTC.`,
+      `Signing in with it ends at ${at(msg.until)} UTC. A device's access to files may already be cut off.`,
+      '',
+      link
+        ? `If it wasn't you, put it on hold: ${link}\nThe removal then waits for your recovery key.`
+        : stop,
+    ];
+    page = noticePage('Is this you?', [
+      [who, ' asked to remove a ', { b: msg.way }, ' from ', { b: msg.username }, ` at ${at(msg.when)} UTC.`],
+      [`Signing in with it ends at ${at(msg.until)} UTC. A device's access to files may already be cut off.`],
+      link ? ["If it wasn't you, put it on hold. The removal then waits for your recovery key."] : [stop],
+    ], '', link ? ["No, it wasn't me", link] : null);
   } else {
-    return text(400, 'only invites, new devices and address changes are sent');
+    return text(400, 'only invites, new devices, address changes and removals are sent');
   }
   if (!(await confirmed(env, to))) return text(409, 'that address is not confirmed yet');
   await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n`, html: page });

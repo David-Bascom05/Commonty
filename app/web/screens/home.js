@@ -30,7 +30,16 @@ export const home = {
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
         .catch(() => {});
     }
+    // a removal of one of the account's ways someone else asked: on every device
+    const asked = (status.account?.removals ?? []).filter((r) => !r.byMe);
+    const byRoot = asked.some((r) => r.asker === "root");
+    const warn = asked.length
+      ? el("c-notice", { tone: "warn", text: byRoot
+        ? `Your recovery key asked to remove ${asked.filter((r) => r.asker === "root").map((r) => r.name).join(", ")}. If this wasn't you, replace the recovery key in Settings.`
+        : `Removal of ${asked.map((r) => r.name).join(", ")} asked. If this wasn't you, see Settings, Removals waiting.` })
+      : null;
     return el("div", { className: "home-page" },
+      warn,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

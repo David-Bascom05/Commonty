@@ -33,7 +33,7 @@ def spec(name):
 
 def device(d, which):
     env = f"COMMONTY_STORAGE_DIR={d}"
-    laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']} --name {d.rsplit('/', 1)[1]}")
+    laptop.succeed(f"echo {nix['recovery']} | {env} commonty-storage init --recover - --name {d.rsplit('/', 1)[1]}")
     laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
     for name in which:
         b = boxes[name]

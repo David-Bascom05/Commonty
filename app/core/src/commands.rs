@@ -86,6 +86,37 @@ pub struct AccountView {
     pub reminder: bool,
     /// an admin of the fleet: invites and makes admins
     pub admin: bool,
+    /// a replaced recovery key the users service or some boxes do not hold yet
+    pub recovery_unfinished: bool,
+    /// the boxes hold a change made with the recovery key alone that takes
+    /// every approved device away: replace the recovery key from here
+    pub recovery_used_elsewhere: bool,
+    /// removals of the account's ways asked and waiting (accounts.md,
+    /// Losing things): shown on every device until done or called off
+    pub removals: Vec<RemovalView>,
+    /// this device was approved by another (it may dispute a device's ask)
+    pub vouched: bool,
+    /// device changes left before the recovery key must be typed once
+    pub device_changes_left: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalView {
+    /// the way asked of, hex, and its name as the devices list shows it
+    pub key: String,
+    pub name: String,
+    /// who asked, as its name shows (a device's own name, which it chose)
+    pub by: String,
+    /// who asked, for the logic: "me", "root", "unapproved" or "device"
+    pub asker: String,
+    pub by_me: bool,
+    /// when it takes effect, seconds
+    pub until: u64,
+    /// a device of the account cancels it by syncing
+    pub contestable: bool,
+    /// another device disputed it: the recovery key decides
+    pub disputed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -97,6 +128,8 @@ pub struct WayView {
     pub kind: String,
     pub name: String,
     pub this_device: bool,
+    /// approved by another device: its removal waits a day
+    pub vouched: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -126,6 +159,8 @@ pub struct Step {
     pub done: bool,
     /// the fingerprint both devices show when one approves the other
     pub fingerprint: Option<String>,
+    /// what is left before a change holds everywhere
+    pub pending: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -219,6 +254,21 @@ pub enum Manage {
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
     AddPasskey { pin: Option<Zeroizing<String>> },
     SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// replacing the recovery key, first: the current one typed, a new one
+    /// made and shown (Step::recovery); nothing changes yet
+    NewRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// then, once the person says the new key is saved: the hand-over at the
+    /// boxes and the users service; the old key stops working
+    ReplaceRecovery,
+    /// a replacement the boxes hold and the users service does not, with no
+    /// saved step left to finish it: both keys typed again
+    FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// a removal asked, decided with the recovery key: removed at once, or called off
+    DecideRemoval { key: String, recovery: Zeroizing<String>, remove: bool, pin: Option<Zeroizing<String>> },
+    /// the recovery key typed once, so devices may approve and revoke again
+    RenewWithRecovery { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// "Not me": a removal another device asked, left to the recovery key
+    DisputeRemoval { key: String, pin: Option<Zeroizing<String>> },
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a

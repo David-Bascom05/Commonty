@@ -22,3 +22,7 @@ regexes = ['''^\s*"((storage|mail)WorkerKey|usersNamesKey)": "[0-9a-f]{64}",?$''
 description = "the mail service's VAPID public key in fleet.json (its private half is not in the repository)"
 regexTarget = "line"
 regexes = ['''^\s*"mailPushVapid": "[A-Za-z0-9_-]{87}",?$''']
+
+[[allowlists]]
+description = "a copy of the users Worker's public log: public keys, hashes and signatures"
+paths = ['''^core/accounts/worker/tests/live-log\.json$''']

@@ -70,6 +70,11 @@ const MINE_PER_ADDRESS = 16;
 const MINE_NEW = 7 * 24 * 60 * 60;
 const MINE_IDLE = 30 * 24 * 60 * 60;
 export const REMOVED_CONTEXT = 'commonty users removed v1\n';
+export const ROOTS_CONTEXT = 'commonty users roots v1\n';
+// an answer of the users Worker's roots is good this long for a match; a
+// mismatch asks again after ROOTS_RETRY (storage/net/src/removed.rs, RootGate)
+const ROOTS_EVERY = 10;
+const ROOTS_RETRY = 2;
 const REMOVED_EVERY = 5 * 60;
 // as long as the boxes keep a removed member's pieces (storage/net/src/removed.rs, GRACE)
 const REMOVED_GRACE = 30 * 24 * 60 * 60;
@@ -81,7 +86,18 @@ const text = (status, body = '') => new Response(body, { status });
 const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 const fresh = (at) => Number.isInteger(at) && Math.abs(now() - at) <= SKEW;
 
-export const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+const HEX_BYTE = Array.from({ length: 256 }, (_, b) => b.toString(16).padStart(2, '0'));
+// (in pieces: a long chain makes no array of millions of strings)
+export const hex = (bytes) => {
+  const out = [];
+  for (let at = 0; at < bytes.length; at += 65536) {
+    let piece = '';
+    const end = Math.min(bytes.length, at + 65536);
+    for (let i = at; i < end; i += 1) piece += HEX_BYTE[bytes[i]];
+    out.push(piece);
+  }
+  return out.join('');
+};
 export function unhex(s) {
   if (typeof s !== 'string' || s.length % 2 || /[^0-9a-f]/i.test(s)) throw new Error('not hex');
   return Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16));
@@ -251,8 +267,44 @@ class Reader {
 }
 
 // Ed25519 through WebCrypto, which Workers and Node both have
-async function verify(key, message, sig) {
+// The small-order Ed25519 points (libsodium's list; the top bit ignored): a
+// key among them verifies forged signatures under a plain check, so none is
+// ever a signer here, whatever WebCrypto does
+const SMALL_ORDER = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+];
+// a point encoded the one way: y below 2^255 - 19 (storage/store/src/keys.rs,
+// canonical), so the Worker and the boxes never disagree on a signature
+export function canonical(b) {
+  if (b.length !== 32) return false;
+  for (let i = 31; i >= 0; i -= 1) {
+    const y = i === 31 ? b[i] & 0x7f : b[i];
+    const p = i === 0 ? 0xed : i === 31 ? 0x7f : 0xff;
+    if (y !== p) return y < p;
+  }
+  return false;
+}
+
+export function smallOrder(key) {
+  if (key.length !== 32) return true;
+  const k = Uint8Array.from(key);
+  k[31] &= 0x7f;
+  const h = Array.from(k, (b) => b.toString(16).padStart(2, '0')).join('');
+  return SMALL_ORDER.includes(h);
+}
+
+export async function verify(key, message, sig) {
   try {
+    // a small-order key or R takes forged signatures, and the boxes' strict
+    // check refuses both: so does this one
+    if (smallOrder(key) || sig.length !== 64 || smallOrder(sig.slice(0, 32))) return false;
+    if (!canonical(key) || !canonical(sig.slice(0, 32))) return false;
     const k = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
     return await crypto.subtle.verify({ name: 'Ed25519' }, k, sig, message);
   } catch {
@@ -414,15 +466,19 @@ export async function keepValid(kp, signers) {
 
 // The owner's account (storage/store/src/account.rs): a chain of links, each
 // naming the devices after it and their key generation. The first is signed
-// by the owner's root key, each later one by the root or a device of the link
-// before (storage/core/src/account.rs, chain_ok); a device leaving moves the
-// generation on. Its devices sign the owner's records and requests.
+// by the owner's first root key, which names the account; each later one by
+// the root in force or a device of the link before (storage/core/src/
+// account.rs, chain_ok); a device leaving moves the generation on, and a
+// hand-over moves the root to a new key (docs/design/storage.md, Replacing
+// the recovery key). Its devices and the root in force sign the owner's
+// records and requests.
 export function decodeAccount(bytes) {
   const r = new Reader(bytes);
   if (decoder.decode(r.raw(8)) !== 'CTYACCT1') throw new Error('not an account');
   const owner = r.raw(32);
   const n = r.u64();
   if (n * 8 > bytes.length) throw new Error('count beyond the data');
+  if (n > MOST_LINKS) throw new Error('account too long');
   const links = [];
   for (let i = 0; i < n; i += 1) {
     const raw = r.bytes();
@@ -431,68 +487,289 @@ export function decodeAccount(bytes) {
     const recovery = hex(l.raw(32));
     const nd = l.u64();
     if (nd * 80 > raw.length) throw new Error('count beyond the data');
+    // MOST_DEVICES
+    if (nd > 64) throw new Error('account link: too many devices');
     const devices = [];
+    const deviceSeals = [];
     for (let j = 0; j < nd; j += 1) {
       l.big();
-      l.bytes();
+      if (l.bytes().length > MOST_NAME) throw new Error('account link: device name too long');
       devices.push(hex(l.raw(32)));
-      l.raw(32);
+      deviceSeals.push(hex(l.raw(32)));
     }
     const ns = l.u64();
     if (ns * 40 > raw.length) throw new Error('count beyond the data');
+    // MOST_SEALS
+    if (ns > 65) throw new Error('account link: too many seals');
+    const sealedTo = [];
     for (let j = 0; j < ns; j += 1) {
-      l.raw(32);
-      l.bytes();
+      sealedTo.push(hex(l.raw(32)));
+      if (l.bytes().length > MOST_SEALED) throw new Error('account link: seal too long');
     }
     const prev = l.bytes();
+    if (prev.length > MOST_PREV) throw new Error('account link: generation before too long');
     const signer = l.raw(32);
+    // after the signer: the signature alone, or a hand-over's new root and
+    // witness, their signatures and the signature
+    let newRoot = null;
+    let witness = null;
+    let proof = null;
+    let witnessed = null;
+    const left = raw.length - l.at;
+    if (left === 256) {
+      newRoot = hex(l.raw(32));
+      witness = hex(l.raw(32));
+    } else if (left !== 64) throw new Error('account link');
     const body = raw.subarray(0, l.at);
+    if (newRoot !== null) {
+      proof = l.raw(64);
+      witnessed = l.raw(64);
+    }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, signer, signature, sealsPrev: prev.length > 0 });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0 });
   }
   if (r.at !== bytes.length) throw new Error('account');
+  // MOST_HAND_OVERS
+  if (links.filter((l) => l.newRoot !== null).length > 32) throw new Error('account: too many hand-overs');
   return { owner, links };
 }
 
-// the devices after the last link, if every link is signed as the rules say
-export async function accountDevices(acc, owner) {
+// the root in force for link `upto`: the last one handed over to before it
+export function rootAt(acc, upto) {
+  let root = hex(acc.owner);
+  for (let i = 0; i < upto && i < acc.links.length; i += 1) if (acc.links[i].newRoot !== null) root = acc.links[i].newRoot;
+  return root;
+}
+
+// The vouched devices after the links before `upto` (storage/core/src/
+// account.rs, vouched): the first link's, and any a link signed by a vouched
+// device added; a link the root alone signed only takes devices away; a
+// hand-over made when none was vouched vouches for the devices it lists
+export function vouchedAt(acc, upto) {
+  if (upto === 0 || !acc.links.length) return [];
+  let v = [...acc.links[0].devices];
+  let root = hex(acc.owner);
+  for (let i = 1; i < upto && i < acc.links.length; i += 1) {
+    const l = acc.links[i];
+    const signer = hex(l.signer);
+    const byDevice = signer !== root && v.includes(signer);
+    // the recovery path: the witness alone is vouched for from then on
+    if (l.newRoot !== null && v.length === 0) v = l.devices.filter((d) => d === l.witness);
+    else v = l.devices.filter((d) => v.includes(d) || (byDevice && !acc.links[i - 1].devices.includes(d)));
+    if (l.newRoot !== null) root = l.newRoot;
+  }
+  return v;
+}
+
+// links up to and including the last hand-over: a branch off before it is never taken
+export function pinnedOf(acc) {
+  let n = 0;
+  acc.links.forEach((l, i) => { if (l.newRoot !== null) n = i + 1; });
+  return n;
+}
+
+// The devices after the last link and the root in force, if every link is
+// signed as the rules say (storage/core/src/account.rs, chain_ok): who signs,
+// generations, recovery halves, seals only to a link's recovery half and
+// devices, hand-overs signed by both roots and never back to a root, no root
+// ever a device.
+// a part of an account's chain, in bytes: well under the 2 MB a stored value
+// may hold
+const ACCOUNT_PART = 1024 * 1024;
+
+// storage/store/src/account.rs: the longest link and account its bounds allow
+export const MOST_NAME = 64;
+export const MOST_SEALED = 160;
+export const MOST_PREV = 160;
+export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256;
+export const MOST_ACCOUNT_BYTES = 8 + 32 + 8 + 1024 * (8 + MOST_LINK_BYTES);
+// the body: the account in hex, in a little JSON
+export const MOST_ACCOUNT_BODY = 2 * MOST_ACCOUNT_BYTES + 1024;
+
+// {"account": "<hex>"} as bytes, read without a string copy of the hex: the
+// account's bytes, or null
+export function accountFromJson(raw) {
+  const key = encoder.encode('"account"');
+  let i = 0;
+  find: for (; i + key.length <= raw.length; i += 1) {
+    for (let j = 0; j < key.length; j += 1) if (raw[i + j] !== key[j]) continue find;
+    break;
+  }
+  if (i + key.length > raw.length) return null;
+  i += key.length;
+  const space = (c) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
+  while (i < raw.length && space(raw[i])) i += 1;
+  if (raw[i] !== 0x3a) return null;
+  i += 1;
+  while (i < raw.length && space(raw[i])) i += 1;
+  if (raw[i] !== 0x22) return null;
+  i += 1;
+  let end = i;
+  while (end < raw.length && raw[end] !== 0x22) end += 1;
+  if (end >= raw.length || (end - i) % 2 !== 0) return null;
+  const nib = (c) => (c >= 0x30 && c <= 0x39 ? c - 0x30 : c >= 0x61 && c <= 0x66 ? c - 0x57 : c >= 0x41 && c <= 0x46 ? c - 0x37 : -1);
+  const out = new Uint8Array((end - i) / 2);
+  for (let k = 0; k < out.length; k += 1) {
+    const hi = nib(raw[i + 2 * k]);
+    const lo = nib(raw[i + 2 * k + 1]);
+    if (hi < 0 || lo < 0) return null;
+    out[k] = hi * 16 + lo;
+  }
+  return out;
+}
+
+// a body read as it streams, refused the moment it passes `most` bytes
+export async function readUpTo(stream, most) {
+  if (!stream) return new Uint8Array(0);
+  const reader = stream.getReader();
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > most) {
+      await reader.cancel();
+      throw new Error('too long');
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+// storage/store/src/account.rs MOST_LINKS, HEADROOM
+const MOST_LINKS = 1024;
+const HEADROOM = 256;
+const DEVICE_RUN = 10;
+
+// `trusted`: how many first links were checked before (the chain held, which
+// this one extends); their signatures are not checked again
+export async function accountCheck(acc, owner, trusted = 0) {
   if (hex(acc.owner) !== owner || !acc.links.length) return null;
   let prev = null;
+  let root = owner;
+  const roots = new Set([owner]);
+  // every key a link before listed as a device
+  const pastDevices = new Set();
+  // device links in a row since the root last signed
+  let run = 0;
+  // the devices vouched for before link i (vouchedAt, carried along: linear)
+  let vouched = [];
   for (let i = 0; i < acc.links.length; i += 1) {
     const l = acc.links[i];
     const signer = hex(l.signer);
-    if (l.recovery !== acc.links[0].recovery) return null;
+    if (!l.sealedTo.every((t) => t === l.recovery || l.deviceSeals.includes(t))) return null;
     if (prev === null) {
-      if (signer !== owner) return null;
+      if (signer !== owner || l.newRoot !== null) return null;
     } else {
-      if (signer !== owner && !prev.devices.includes(signer)) return null;
+      const byRoot = signer === root;
+      if (!byRoot && !prev.devices.includes(signer)) return null;
+      // the last HEADROOM links below MOST_LINKS are the root's alone, and a
+      // device's link changes the generation or the devices (account.rs, room_ok)
+      if (!byRoot && i >= MOST_LINKS - HEADROOM) return null;
+      run = byRoot ? 0 : run + 1;
+      if (run > DEVICE_RUN) return null;
+      const pairs = (x) => x.devices.map((d, j) => `${d}:${x.deviceSeals[j]}`).sort().join(',');
+      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev)) return null;
       const removed = prev.devices.some((d) => !l.devices.includes(d));
       // a device moves the generation to the next; the root past any
-      const up = signer === owner ? l.gen > prev.gen : l.gen === prev.gen + 1n;
+      const up = byRoot ? l.gen > prev.gen : l.gen === prev.gen + 1n;
       // only a link that moves the generation seals the one before
       if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
+      if (l.newRoot !== null) {
+        // by the root in force, witnessed by a vouched device of the link
+        // before (any of its devices when none is vouched), a new generation
+        // sealing the one before, to a key never a root nor ever a device
+        const v = vouched;
+        const witnessOk = v.length ? v.includes(l.witness) : prev.devices.includes(l.witness);
+        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || !witnessOk
+          || roots.has(l.newRoot) || pastDevices.has(l.newRoot)) return null;
+      } else if (l.recovery !== prev.recovery) return null;
     }
+    if (l.newRoot !== null) roots.add(l.newRoot);
+    if (l.devices.some((d) => roots.has(d))) return null;
     const before = prev ? blake3(prev.raw) : new Uint8Array(32);
     const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(i)
       .raw(before).raw(l.body).done();
-    if (!(await verify(l.signer, message, l.signature))) return null;
+    if (i >= trusted) {
+      if (!(await verify(l.signer, message, l.signature))) return null;
+      if (l.newRoot !== null && !(await verify(unhex(l.newRoot), message, l.proof))) return null;
+      if (l.newRoot !== null && !(await verify(unhex(l.witness), message, l.witnessed))) return null;
+    }
+    // vouched for after this link, as vouchedAt has it
+    if (prev === null) vouched = [...l.devices];
+    else {
+      const byDevice = signer !== root && vouched.includes(signer);
+      if (l.newRoot !== null && vouched.length === 0) vouched = l.devices.filter((d) => d === l.witness);
+      else vouched = l.devices.filter((d) => vouched.includes(d) || (byDevice && !prev.devices.includes(d)));
+    }
+    if (l.newRoot !== null) root = l.newRoot;
+    for (const d of l.devices) pastDevices.add(d);
     prev = l;
   }
-  return prev.devices;
+  return { devices: prev.devices, root };
+}
+
+export async function accountDevices(acc, owner) {
+  return (await accountCheck(acc, owner))?.devices ?? null;
+}
+
+// The owner's hand-over against a branch only a root key made (storage/core/
+// src/account.rs, race_wins): `next` hands over from the fork on and a device
+// vouched for at the fork took part in it (signed a link or witnessed the
+// hand-over); none took part in `old` from the fork on
+// (storage/core/src/account.rs, backed_from): the set follows the branch,
+// a device it drops gone for good
+function backed(acc, from, v0) {
+  let v = [...v0];
+  for (const l of acc.links.slice(from)) {
+    if (v.includes(hex(l.signer)) || (l.newRoot !== null && v.includes(l.witness))) return true;
+    v = v.filter((d) => l.devices.includes(d));
+  }
+  return false;
+}
+export function raceWins(old, next, common) {
+  if (common === 0 || common >= old.links.length || common >= next.links.length) return false;
+  const v = vouchedAt(old, common);
+  return next.links.slice(common).some((l) => l.newRoot !== null) && backed(next, common, v) && !backed(old, common, v);
 }
 
 // whether `next` replaces `old` (storage/core/src/account.rs, may_replace):
-// an extension always; another branch only when longer and its first link
-// off `old` is the root's, the owner taking its account back
+// an extension always; the owner's witnessed hand-over over a rival one at
+// the fork where they part (raceWins); another branch only when longer, its
+// first link off `old` is the root's in force there (the owner taking its
+// account back), and it leaves `old` after the last hand-over `old` holds
+// `next` is `old` and links after it (a true extension), its devices each as
+// `old` last listed them, signing and sealing keys alike: a revoke, never an add
+export function extendsKeeping(next, old) {
+  if (hex(next.owner) !== hex(old.owner) || next.links.length < old.links.length) return false;
+  for (let i = 0; i < old.links.length; i += 1) if (hex(old.links[i].body) !== hex(next.links[i].body)) return false;
+  const pairs = (acc) => {
+    const last = acc.links[acc.links.length - 1];
+    return last.devices.map((d, i) => `${d}:${last.deviceSeals[i]}`);
+  };
+  const before = new Set(pairs(old));
+  return pairs(next).every((p) => before.has(p));
+}
+
 export function replacesAccount(next, old) {
   if (hex(next.owner) !== hex(old.owner)) return false;
   let common = 0;
   while (common < old.links.length && common < next.links.length
-    && hex(old.links[common].raw) === hex(next.links[common].raw)) common += 1;
+    // a link is what its signer signed: a copy signed again is the same link
+    && hex(old.links[common].body) === hex(next.links[common].body)) common += 1;
   if (common >= old.links.length) return next.links.length >= old.links.length;
-  const byRoot = hex(next.links[common]?.signer ?? new Uint8Array(0)) === hex(next.owner);
-  return byRoot && common < next.links.length && next.links.length > old.links.length;
+  if (raceWins(old, next, common)) return true;
+  const at = next.links[common];
+  const byRoot = at !== undefined && hex(at.signer) === rootAt(next, common);
+  return byRoot && common >= pinnedOf(old) && common < next.links.length && next.links.length > old.links.length;
 }
 
 // A repair receipt (storage/store/src/repair.rs, Receipt)
@@ -580,6 +857,28 @@ export async function usersRemoved(env) {
     throw new Error('not a table of keys');
   }
   return t.removed;
+}
+
+// Each account's root in force by storage name, as the users Worker signs it
+// with the names key (accounts worker removed.rs, roots_table)
+export async function usersRoots(env) {
+  const at = 'https://users/v1/roots';
+  const answer = env.USERS ? await env.USERS.fetch(new Request(at))
+    : await fetch(`${String(env.USERS_URL).replace(/\/+$/, '')}/v1/roots`);
+  if (answer.status !== 200) throw new Error(`the users service answered ${answer.status}`);
+  const { table, signature } = await answer.json();
+  if (typeof table !== 'string' || typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) {
+    throw new Error('not a signed table');
+  }
+  if (!(await verify(unhex(env.NAMES_KEY), encoder.encode(ROOTS_CONTEXT + table), unhex(signature)))) {
+    throw new Error('not signed by the names key');
+  }
+  const t = JSON.parse(table);
+  if (typeof t.roots !== 'object' || t.roots === null || !Number.isInteger(t.count)
+    || !Object.entries(t.roots).every(([k, v]) => HEX64.test(k) && typeof v === 'string' && HEX64.test(v))) {
+    throw new Error('not a table of roots');
+  }
+  return { roots: t.roots, count: t.count };
 }
 
 async function mail(env, subject, lines) {
@@ -700,6 +999,10 @@ export class Storage {
     if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
     if (url.pathname === '/internal/seen') return this.seen(await request.json());
     const path = url.pathname.replace(/^\/storage\//, '');
+    // an account comes as its bytes (the front unhexed it): never a JSON copy
+    if (path === 'account' && request.headers.get('content-type') === 'application/octet-stream') {
+      return this.takeAccount(new Uint8Array(await request.arrayBuffer()));
+    }
     let body;
     try {
       body = await request.json();
@@ -712,7 +1015,13 @@ export class Storage {
     if (path === 'mine-list') return json(await this.mineList());
     if (path === 'mine-put') return this.minePut(body, request.headers.get('x-commonty-from') ?? 'unknown');
     // the owner's account proves itself: anyone may bring a newer one
-    if (path === 'account') return this.takeAccount(body.account);
+    if (path === 'account') {
+      try {
+        return this.takeAccount(unhex(String(body.account ?? '')));
+      } catch {
+        return text(400, 'not an account');
+      }
+    }
     const [msg, key, refused] = await this.signed(body);
     if (refused) return refused;
     if (msg.op !== path) return text(400, 'signed for another action');
@@ -823,10 +1132,9 @@ export class Storage {
     let changed = false;
     for (const [o, r] of Object.entries(row.roots)) {
       if (r.dropped || now() - r.at < grace) continue;
-      const accountRow = o === this.env.OWNER ? 'account' : `account:${o}`;
-      const stored = await this.storage.get(accountRow);
+      const stored = await this.storage.get(this.accountRow(o));
       for (const d of [...(stored?.devices ?? []), stored?.root ?? o]) await this.storage.delete(`hw:${d}`);
-      await this.storage.delete(accountRow);
+      await this.dropAccount(o);
       for (const prefix of [`lease:${o}:`, `keeprev:${o}:`]) {
         for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
       }
@@ -836,13 +1144,16 @@ export class Storage {
     if (changed) await this.storage.put('removed', row);
   }
 
-  // who signs for an owner (OWNER by default): its root, and the devices of
-  // the newest account taken for it; a revoked device is refused once the
-  // link is taken
+  // who signs for an owner (OWNER by default): its root in force, and the
+  // devices of the newest account taken for it; a revoked device, and a root
+  // handed over from, are refused once the link is taken
   async signers(owner = this.env.OWNER) {
     if (this.gone?.has(owner)) return new Set();
-    const out = new Set([owner]);
-    const stored = await this.storage.get(owner === this.env.OWNER ? 'account' : `account:${owner}`);
+    const stored = await this.storage.get(this.accountRow(owner));
+    const root = stored?.root ?? owner;
+    // a root the users log has moved on from signs nothing here, even before
+    // the hand-over reaches this Worker (an unreadable log changes nothing)
+    const out = new Set((await this.rootRefused(owner, root)) ? [] : [root]);
     if (stored) for (const d of stored.devices) out.add(d);
     return out;
   }
@@ -851,8 +1162,8 @@ export class Storage {
     const accounts = {};
     for (const o of this.owners()) {
       if (!(await this.signers(o)).has(key)) continue;
-      const stored = await this.storage.get(o === this.env.OWNER ? 'account' : `account:${o}`);
-      accounts[o] = stored ? stored.bytes : null;
+      const stored = await this.getAccount(o);
+      accounts[o] = stored ? hex(stored.bytes) : null;
     }
     return { accounts };
   }
@@ -865,26 +1176,221 @@ export class Storage {
   }
 
   // a newer account, kept only when it is the owner's and extends the one here
-  async takeAccount(h) {
+  async takeAccount(bytes) {
     let acc;
     try {
-      acc = decodeAccount(unhex(String(h ?? '')));
+      acc = decodeAccount(bytes);
     } catch {
       return text(400, 'not an account');
     }
+    const hash = hex(blake3(bytes));
     const owner = hex(acc.owner);
     if (!this.owners().includes(owner)) return text(403, 'not an owner this service serves');
-    const devices = await accountDevices(acc, owner);
-    if (!devices) return text(403, 'not the owner\'s account');
-    const row = owner === this.env.OWNER ? 'account' : `account:${owner}`;
-    const stored = await this.storage.get(row);
-    if (stored) {
-      const old = decodeAccount(unhex(stored.bytes));
-      if (!replacesAccount(acc, old)) return text(409, 'not newer than the account here');
-      if (acc.links.length === old.links.length) return json({ ok: true });
+    // the links held here, byte for byte, were checked when taken: only what
+    // follows them is checked again (a revoke costs one link, not the chain)
+    const stored = await this.getAccount(owner);
+    const heldAcc = stored ? this.decodedHeld(owner, stored) : null;
+    let trusted = 0;
+    if (heldAcc) {
+      const old = heldAcc;
+      while (trusted < old.links.length && trusted < acc.links.length
+        && hex(old.links[trusted].raw) === hex(acc.links[trusted].raw)) trusted += 1;
     }
-    await this.storage.put(row, { bytes: hex(unhex(String(h))), devices });
-    return json({ ok: true });
+    const checked = await accountCheck(acc, owner, trusted);
+    if (!checked) return text(403, 'not the owner\'s account');
+    // only at the root the users log holds for this account; the log
+    // unreadable, an extension at the root already held (a revoke) is taken
+    // unless the log is known to have moved on from it
+    const at = await this.rootAt(owner, checked.root);
+    // (the log unreadable: only an extension at the root held that adds no one)
+    const sameRoot = stored !== undefined && (stored.root ?? owner) === checked.root
+      && extendsKeeping(acc, heldAcc) && !(await this.rootRefused(owner, checked.root));
+    if (at === false || (at === null && !sameRoot)) {
+      return text(at === null ? 503 : 409, at === null ? 'the users service cannot be read: try again' : 'not the root the users log holds');
+    }
+    if (stored) {
+      if (!replacesAccount(acc, heldAcc)) return text(409, 'not newer than the account here');
+      // the same chain: nothing to keep (a different one of the same length,
+      // the race's, is kept below)
+      if (hash === stored.hash) return json({ ok: true });
+    }
+    // other requests ran while the roots were read: what was checked against
+    // must still be what is held, as the box checks under its lock (one
+    // check-and-write at a time)
+    const write = async () => {
+      const again = await this.storage.get(this.accountRow(owner));
+      const mark = (r) => (r ? r.gen ?? r.bytes : null);
+      if (mark(again) !== (stored?.mark ?? null)) {
+        return text(409, 'the account here changed meanwhile: try again');
+      }
+      await this.putAccount(owner, { bytes, hash, devices: checked.devices, root: checked.root }, again);
+      return json({ ok: true });
+    };
+    const turn = (this.accountWrites ?? Promise.resolve()).then(write, write);
+    this.accountWrites = turn.catch(() => {});
+    return turn;
+  }
+
+  // An owner's account: a small row (its devices, root, and which parts hold
+  // its chain, in hex) and the parts, each well under a stored value's limit;
+  // a row of the first shape holds the chain itself. A new chain's parts are
+  // written first, under a new number, then the row: readers see one or the
+  // other, never a mix
+  accountRow(owner) {
+    return owner === this.env.OWNER ? 'account' : `account:${owner}`;
+  }
+
+  // (the chain's bytes, a Uint8Array, and their blake3 in `hash`)
+  async getAccount(owner) {
+    const row = await this.storage.get(this.accountRow(owner));
+    if (!row) return undefined;
+    if (row.parts === undefined) {
+      const bytes = unhex(row.bytes);
+      return { bytes, hash: hex(blake3(bytes)), devices: row.devices, root: row.root, mark: row.bytes };
+    }
+    const parts = [];
+    let n = 0;
+    for (let i = 0; i < row.parts; i += 1) {
+      const p = (await this.storage.get(`${this.accountRow(owner)}#${row.gen}:${i}`)) ?? new Uint8Array(0);
+      parts.push(p);
+      n += p.length;
+    }
+    const bytes = new Uint8Array(n);
+    let at = 0;
+    for (const p of parts) {
+      bytes.set(p, at);
+      at += p.length;
+    }
+    return { bytes, hash: row.hash, devices: row.devices, root: row.root, gen: row.gen, parts: row.parts, mark: row.gen };
+  }
+
+  async putAccount(owner, value, before) {
+    const name = this.accountRow(owner);
+    const gen = (before?.gen ?? 0) + 1;
+    let parts = 0;
+    for (let at = 0; at < value.bytes.length; at += ACCOUNT_PART) {
+      await this.storage.put(`${name}#${gen}:${parts}`, value.bytes.slice(at, at + ACCOUNT_PART));
+      parts += 1;
+    }
+    await this.storage.put(name, { devices: value.devices, root: value.root, hash: value.hash, gen, parts });
+    for (let i = 0; i < (before?.parts ?? 0); i += 1) await this.storage.delete(`${name}#${before.gen}:${i}`);
+  }
+
+  async dropAccount(owner) {
+    const row = await this.storage.get(this.accountRow(owner));
+    for (let i = 0; i < (row?.parts ?? 0); i += 1) await this.storage.delete(`${this.accountRow(owner)}#${row.gen}:${i}`);
+    await this.storage.delete(this.accountRow(owner));
+  }
+
+  // the chain held for `owner`, decoded once and kept while it is the one held
+  decodedHeld(owner, stored) {
+    this.heldDecoded ??= new Map();
+    const kept = this.heldDecoded.get(owner);
+    if (kept && kept.hash === stored.hash) return kept.acc;
+    const acc = decodeAccount(stored.bytes);
+    this.heldDecoded.set(owner, { hash: stored.hash, acc });
+    return acc;
+  }
+
+  // whether `root` is the users log's root for `owner`: true, false, or null
+  // when the log cannot be read (storage/net/src/removed.rs, RootGate). An
+  // owner the table does not name, or a service with no names key or users
+  // Worker, takes its first root only: no hand-over without an anchor.
+  async rootAt(owner, root) {
+    const usable = HEX64.test(this.env.NAMES_KEY ?? '') && (this.env.USERS || this.env.USERS_URL);
+    if (!usable) return root === owner;
+    const t = now();
+    const says = (table) => (this.rootsGone?.has(`${owner}:${root}`) ? false
+      : table[owner] === undefined ? root === owner : table[owner] === root);
+    if (this.rootsFailed !== undefined && t < this.rootsFailed + ROOTS_RETRY) return null;
+    if (this.rootsTable) {
+      const yes = says(this.rootsTable);
+      if (t < this.rootsAt + (yes ? ROOTS_EVERY : ROOTS_RETRY)) return yes;
+    }
+    try {
+      // one read at a time: concurrent puts wait for the same answer
+      this.rootsReading ??= usersRoots(this.env).finally(() => { this.rootsReading = undefined; });
+      const { roots, count } = await this.rootsReading;
+      // never an older table than one taken: the log only grows
+      this.rootsCount ??= (await this.storage.get('roots-count')) ?? 0;
+      if (count < this.rootsCount) throw new Error('an older roots table');
+      await this.loadRoots();
+      // (and again after waiting: a newer table may have been taken meanwhile)
+      if (count < (this.rootsCount ?? 0)) throw new Error('an older roots table');
+      // a root a table held and a later one moved on from is gone for good
+      await this.loadRoots();
+      // kept in storage, one row each: a restart forgets no root the log moved on from
+      for (const [s, r] of this.rootsHeld) {
+        if (roots[s] !== undefined && roots[s] !== r && !this.rootsGone.has(`${s}:${r}`)) {
+          this.rootsGone.add(`${s}:${r}`);
+          await this.storage.put(`roots-gone:${s}:${r}`, 1);
+        }
+      }
+      for (const [s, r] of Object.entries(roots)) {
+        if (this.rootsHeld.get(s) === r) continue;
+        this.rootsHeld.set(s, r);
+        await this.storage.put(`roots-held:${s}`, r);
+      }
+      // (and once more: a newer table may have been taken while rows were written)
+      if (count < (this.rootsCount ?? 0)) throw new Error('an older roots table');
+      this.rootsTable = roots;
+      this.rootsCount = count;
+      // kept, so a restart takes no older table either
+      await this.storage.put('roots-count', count);
+      this.rootsAt = t;
+      this.rootsFailed = undefined;
+    } catch (error) {
+      console.error(`roots: ${error.message}`);
+      this.rootsFailed = t;
+      return null;
+    }
+    return says(this.rootsTable);
+  }
+
+  // the roots each account's log held, and those it moved on from, as stored
+  // (read once, by one shared promise every caller awaits; rows of the first
+  // shape, one value holding them all, are taken in and moved to one row each)
+  async loadRoots() {
+    if (this.rootsHeld && this.rootsGone) return;
+    this.rootsLoading ??= (async () => {
+      const held = new Map();
+      for (const [k, r] of await this.storage.list({ prefix: 'roots-held:' })) held.set(k.slice('roots-held:'.length), r);
+      const gone = new Set();
+      for (const [k] of await this.storage.list({ prefix: 'roots-gone:' })) gone.add(k.slice('roots-gone:'.length));
+      const oldHeld = await this.storage.get('roots-held');
+      const oldGone = await this.storage.get('roots-gone');
+      for (const [s, r] of oldHeld ?? []) {
+        if (!held.has(s)) {
+          held.set(s, r);
+          await this.storage.put(`roots-held:${s}`, r);
+        }
+      }
+      for (const g of oldGone ?? []) {
+        if (!gone.has(g)) {
+          gone.add(g);
+          await this.storage.put(`roots-gone:${g}`, 1);
+        }
+      }
+      if (oldHeld !== undefined) await this.storage.delete('roots-held');
+      if (oldGone !== undefined) await this.storage.delete('roots-gone');
+      this.rootsHeld = held;
+      this.rootsGone = gone;
+    })().finally(() => { this.rootsLoading = undefined; });
+    await this.rootsLoading;
+  }
+
+  // whether requests `root` signs for `owner` are refused: the users log has
+  // moved on from it (now, or ever: a root never comes back), or, the log
+  // unreadable, the last table read says so
+  async rootRefused(owner, root) {
+    const says = await this.rootAt(owner, root);
+    await this.loadRoots();
+    if (this.rootsGone.has(`${owner}:${root}`)) return true;
+    if (says !== null) return says === false;
+    if (this.rootsTable !== undefined && this.rootsTable[owner] !== undefined) return this.rootsTable[owner] !== root;
+    // after a restart, the roots held as stored; an owner with none, its
+    // first root only (as a box)
+    return this.rootsHeld.has(owner) ? this.rootsHeld.get(owner) !== root : root !== owner;
   }
 
   // Each record is fixed-length and sealed to its owner's devices; a slot is
@@ -1383,7 +1889,10 @@ export class Storage {
     for (const o of this.owners()) if ((await this.signers(o)).has(caller)) mine.push(o);
     const fleet = mine.includes(this.env.OWNER);
     const out = { boxes: {}, leases: {}, owners: {} };
-    for (const o of fleet ? this.owners() : mine) out.owners[o] = { devices: (await this.signers(o)).size - 1 };
+    for (const o of fleet ? this.owners() : mine) {
+      const stored = await this.storage.get(this.accountRow(o));
+      out.owners[o] = { devices: stored ? stored.devices.length : 0 };
+    }
     if (fleet) for (const key of Object.keys(await this.boxes())) out.boxes[key] = await this.boxState(key);
     for (const [name, e] of await this.storage.list({ prefix: 'lease:' })) {
       const owner = name.slice(6, 6 + 64);
@@ -1603,14 +2112,33 @@ export default {
         return object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', body: frame });
       }
       if (path.startsWith('/storage/')) {
-        if (Number(request.headers.get('content-length') ?? 0) > 65536) return text(413, 'too long');
+        // an account may be its whole chain, in hex; the rest is small. The
+        // bytes read are counted, whatever the request says its length is
+        const most = path === '/storage/account' ? MOST_ACCOUNT_BODY : 65536;
+        if (Number(request.headers.get('content-length') ?? 0) > most) return text(413, 'too long');
+        let raw;
+        try {
+          raw = await readUpTo(request.body, most);
+        } catch {
+          return text(413, 'too long');
+        }
         const store = object(env.STORAGE, 'fleet');
+        // an account goes on as its bytes, unhexed here: the object never
+        // holds the hex or a JSON copy of a long chain
+        if (path === '/storage/account') {
+          const bytes = accountFromJson(raw);
+          if (!bytes) return text(400, 'not an account');
+          const answer = await store.fetch('https://storage/storage/account', {
+            method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes,
+          });
+          if (answer.status === 200) signerCaches.delete(env);
+          return answer;
+        }
+        const body = decoder.decode(raw);
         // new record slots are counted per IPv4 address or IPv6 /56 (a keyed hash, as homes are)
         const headers = {};
         if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
-        const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body: await request.text() });
-        // a newer account changes who may send through the relay: asked anew
-        if (path === '/storage/account' && answer.status === 200) signerCaches.delete(env);
+        const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body });
         return answer;
       }
     } catch (error) {

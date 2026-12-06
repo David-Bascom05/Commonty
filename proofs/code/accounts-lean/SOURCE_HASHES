@@ -3,6 +3,6 @@
 0bf618dba29e182bf6ba2349c0e0938ab35d69e3efaf384e5d13273aba940d58  core/accounts/core/src/lib.rs
 13c8022cbcff0731564354cee9d56d7282f1d73fec2c9a4edb8c34607cf49f36  core/accounts/core/src/log.rs
 84bdd9a815de8ce7220c79ddc9c373c680d7bd89992d82b1ab3eb232b4583dff  core/accounts/core/src/org.rs
-58b519c83055e5dad428ddea15e8d6915a19e1af8ea79c9d346eda1d15a71e5d  core/accounts/core/src/signin.rs
+c6989271fb8bd82c4e61518d95d8fa004a5bad8bcc1ffe8a84b4d9d4150e3378  core/accounts/core/src/signin.rs
 39d21aca64412d37c1c92e6f6038a7f53ca5da3cfd6eb0ced9d16a19be51c452  core/accounts/core/src/usage.rs
 0167ea7231f0cf966dfba32fe638f86a33ada56ee1e37405cc7b5c158f29060e  core/accounts/core/src/username.rs

@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc f7d1118d3ddb56df82a534af8abc8adebf99ed40e5bec33dd63fe7d8ac4dd837 # shrinks to largest = 0, n = 37, gap = 2400001
+cc a2c26237deda1ba911bc3d59b584ed0420c462ada7304b9ae0ada944a1b6af5e # shrinks to largest = 0, n = 36, gap = 2468572

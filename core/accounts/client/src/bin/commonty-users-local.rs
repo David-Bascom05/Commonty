@@ -3,11 +3,19 @@
 //!
 //!   commonty-users-local admin-key
 //!       the test admin's SSH key, which signs the first invite
-//!   commonty-users-local serve <listen> <names seed hex> <name>=<root seed hex>...
-//!       the first member joins by the first invite and owns the fleet; each
+//!   commonty-users-local serve <listen> -
+//!       stdin: the names seed, then a <name>=<root seed> line a member. The
+//!       first member joins by the first invite and owns the fleet; each
 //!       later one is invited by it and joins; then the log is served
-//!   commonty-users-local remove <url> <admin>=<root seed> <member>=<root seed>
+//!   commonty-users-local remove <url> <admin>=@<file> <member>=@<file>
 //!       the admin (the first member) removes the member
+//!   commonty-users-local rotate <url> <member>=@<file> -
+//!       the member's recovery key replaced at the users service, witnessed
+//!       by its device (the first way, vouched for)
+//!
+//! Seeds are secrets: "-" reads one from stdin, "@<file>" from a file only
+//! its owner reads; never on the command line (ps, /proc and shell history
+//! show it).
 //!
 //! A member's storage owner key is the public half of its root seed (the
 //! seed `commonty-storage` derives from the recovery key); its invite and
@@ -41,8 +49,42 @@ fn admin_public() -> Result<String, String> {
 
 fn seed(hexed: &str) -> Result<[u8; 32], String> {
     let mut k = [0u8; 32];
-    hex::decode_to_slice(hexed.trim(), &mut k).map_err(|_| format!("{hexed} is not a 64-digit seed"))?;
+    hex::decode_to_slice(hexed.trim(), &mut k).map_err(|_| "a seed is 64 hex digits".to_string())?;
     Ok(k)
+}
+
+// a recovery key's seed: "-" from stdin, "@<file>" from a private file
+fn secret_seed(arg: &str) -> Result<[u8; 32], String> {
+    if arg == "-" {
+        let mut line = String::new();
+        use std::io::{BufRead, Read};
+        std::io::stdin().lock().take(4096).read_line(&mut line).map_err(|e| e.to_string())?;
+        return seed(&line);
+    }
+    if let Some(path) = arg.strip_prefix('@') {
+        // opened once, and the open file checked: no swap between check and read
+        use std::io::Read;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // non-blocking, so a pipe named there does not hang the open
+        let f = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).custom_flags(0o4000).open(path).map_err(|e| e.to_string())?
+        };
+        let m = f.metadata().map_err(|e| e.to_string())?;
+        if !m.is_file() {
+            return Err(format!("{path} is not a file"));
+        }
+        if m.permissions().mode() & 0o077 != 0 {
+            return Err(format!("{path} can be read by others: chmod 600 it"));
+        }
+        if std::fs::metadata("/proc/self").map(|p| p.uid()).is_ok_and(|u| u != m.uid()) {
+            return Err(format!("{path} is not yours"));
+        }
+        let mut text = String::new();
+        f.take(4096).read_to_string(&mut text).map_err(|e| e.to_string())?;
+        return seed(&text);
+    }
+    Err("give a recovery key's seed as - (stdin) or @<file> (a private file), never on the command line".into())
 }
 
 struct Member {
@@ -60,8 +102,11 @@ fn derived(root: &[u8; 32], what: &str) -> SigningKey {
 }
 
 fn member(arg: &str) -> Result<Member, String> {
-    let (name, s) = arg.split_once('=').ok_or(format!("{arg}: <name>=<root seed hex>"))?;
-    let root = seed(s)?;
+    let (name, s) = arg.split_once('=').ok_or("<name>=<root seed hex>")?;
+    member_with(name, seed(s)?)
+}
+
+fn member_with(name: &str, root: [u8; 32]) -> Result<Member, String> {
     Ok(Member {
         name: name.to_string(),
         root: SigningKey::from_bytes(&root),
@@ -132,18 +177,47 @@ fn remove(url: &str, admin: &Member, target: &Member) -> Result<(), String> {
     Ok(())
 }
 
+fn rotate(url: &str, m: &Member, new: [u8; 32]) -> Result<(), String> {
+    let u = Users::http(url, FLEET, vec![admin_public()?]);
+    let new = SigningKey::from_bytes(&new);
+    let account = m.invite.verifying_key().to_bytes();
+    let step = u.rotate_root_signed(&account, &m.root, &new, &m.device)?;
+    u.send_signed(&step)?;
+    println!("{}'s recovery key replaced at the users service", m.name);
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         [cmd] if cmd == "admin-key" => {
             println!("{}", admin_public()?);
             Ok(())
         }
-        [cmd, listen, names, members @ ..] if cmd == "serve" => {
-            let members = members.iter().map(|m| member(m)).collect::<Result<Vec<_>, _>>()?;
-            serve(listen, names, &members)
+        [cmd, listen, dash] if cmd == "serve" && dash == "-" => {
+            use std::io::{BufRead, Read};
+            let mut lines = std::io::BufReader::new(std::io::stdin().lock().take(1 << 16)).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty());
+            let names = lines.next().ok_or("stdin: the names seed first")?;
+            let members = lines.map(|m| member(m.trim())).collect::<Result<Vec<_>, _>>()?;
+            serve(listen, &names, &members)
         }
-        [cmd, url, admin, target] if cmd == "remove" => remove(url, &member(admin)?, &member(target)?),
-        _ => Err("usage: commonty-users-local admin-key | serve <listen> <names seed> <name>=<root seed>... | remove <url> <admin>=<root seed> <member>=<root seed>".into()),
+        [cmd, url, admin, target] if cmd == "remove" => {
+            let secret_member = |m: &str| -> Result<Member, String> {
+                let (name, s) = m.split_once('=').ok_or("<name>=@<file>")?;
+                member_with(name, secret_seed(s)?)
+            };
+            if admin.ends_with("=-") && target.ends_with("=-") {
+                return Err("only one seed comes from stdin".into());
+            }
+            remove(url, &secret_member(admin)?, &secret_member(target)?)
+        }
+        [cmd, url, m, new] if cmd == "rotate" => {
+            let (name, s) = m.split_once('=').ok_or("<member>=@<file>")?;
+            if s == "-" && new == "-" {
+                return Err("only one seed comes from stdin".into());
+            }
+            rotate(url, &member_with(name, secret_seed(s)?)?, secret_seed(new)?)
+        }
+        _ => Err("usage: commonty-users-local admin-key | serve <listen> - | remove <url> <admin>=@<file> <member>=@<file> | rotate <url> <member>=@<file> -".into()),
     }
 }
 

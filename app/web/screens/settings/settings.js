@@ -34,11 +34,13 @@ function account() {
       row.update({ action: "Change" });
       row.onaction = () => go("password");
     } else if (!w.thisDevice) {
-      row.update({ action: "Remove", danger: true, confirm: `${w.name} will stop opening your account.`, askPin: needsPin() });
+      row.update({ action: "Remove", danger: true, confirm: !w.vouched ? `${w.name} will stop opening your account.`
+        : a.vouched ? `${w.name} will stop opening your account after a day; every device and your email are told.`
+        : `${w.name} will stop opening your account after a week, unless a device another of your devices approved objects.`, askPin: needsPin() });
       row.onaction = async () => {
         try {
-          await invoke("manage", { action: { do: "revoke", key: w.key, pin: status.needsPin ? take("again") : null } });
-          toast(`${w.name} removed`);
+          const r = await invoke("manage", { action: { do: "revoke", key: w.key, pin: status.needsPin ? take("again") : null } });
+          toast(r.pending ?? `${w.name} removed`);
           await refresh();
           go("settings", { tab: "account" });
         } catch (e) { fail(e); }
@@ -59,7 +61,51 @@ function account() {
       el("c-button", { label: "Add a device", variant: "secondary", size: "small", onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
-    section("Recovery key", rows(el("c-row", { icon: "recovery", title: "Recovery key" }))));
+    a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
+    section("Recovery key", rows(recoveryRow())));
+}
+
+const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const askerText = (r) => ({ me: "this device", root: "your recovery key", unapproved: "a way your devices never approved" })[r.asker] ?? `“${r.by}”`;
+
+// a removal asked of one of the account's ways: shown on every device
+function removalRow(r) {
+  const row = el("c-row", {
+    icon: "recovery", title: `${r.name} · ${r.key.slice(0, 8)}`,
+    meta: r.disputed ? `Removal asked by ${askerText(r)}, disputed: your recovery key decides`
+      : r.contestable ? `Removal asked by ${askerText(r)}, from ${removalWhen(r.until)} unless a device another of your devices approved syncs first`
+      : r.asker === "root" ? `Removal asked again by ${askerText(r)}, from ${removalWhen(r.until)}: only replacing the recovery key stops it`
+      : `Removal asked by ${askerText(r)}, which may finish it from ${removalWhen(r.until)} unless disputed or held`,
+    action: "Decide",
+  });
+  row.onaction = () => go("decideRemoval", { key: r.key });
+  return row;
+}
+
+function recoveryRow() {
+  const unfinished = Boolean(status.account?.recoveryUnfinished);
+  const elsewhere = Boolean(status.account?.recoveryUsedElsewhere);
+  // devices make at most 10 changes in a row before the recovery key is typed once
+  const left = status.account?.deviceChangesLeft ?? 10;
+  const renew = !unfinished && !elsewhere && left <= 3;
+  const meta = unfinished ? "Replacement not finished" : elsewhere ? "Used elsewhere to take your devices away: replace it now"
+    : renew ? `Your devices can add or remove ${left} more device${left === 1 ? "" : "s"}: type your recovery key once to reset this`
+    : undefined;
+  const row = el("c-row", { icon: "recovery", title: "Recovery key", meta, action: unfinished ? "Finish" : renew ? "Type it" : "Replace" });
+  row.onaction = () => go(unfinished ? "finishRecovery" : renew ? "renewRecovery" : "replaceRecovery");
+  return row;
+}
+
+// what a replacement still waits for, or the toast that it is done
+async function replaced(s, where) {
+  await refresh();
+  if (s.pending) {
+    where.replaceChildren(el("c-notice", { tone: "warn", text: s.pending }),
+      el("c-button", { label: "Back to Settings", full: true, onclick: () => go("settings", { tab: "account" }) }));
+    return;
+  }
+  toast("Recovery key replaced");
+  go("settings", { tab: "account" });
 }
 
 // for admins: invites by email and those still open, and the fleet's members
@@ -385,6 +431,126 @@ export const password = {
     el("c-field", { id: "new-password", label: "New password", type: "password", autocomplete: "new-password", autofocus: true }),
     again(),
     el("c-button", { label: "Save password", type: "submit", full: true })));
+  },
+  back,
+};
+
+// The recovery key replaced (docs/design/accounts.md, Signing in): the current
+// key signs the hand-over, so it is typed first; the new key is shown as at
+// sign-up, and nothing changes until the person says it is saved
+export const replaceRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    const ask = form(async () => {
+      const s = await invoke("manage", { action: { do: "newRecovery", key: take("current-recovery"), pin: status.needsPin ? take("again") : null } });
+      const code = el("c-codebox", { value: s.recovery ?? "" });
+      code.classList.add("print-this");
+      const save = form(async () => {
+        const r = await invoke("manage", { action: { do: "replaceRecovery" } });
+        code.value = "";
+        await replaced(r, body);
+      },
+      el("c-notice", { tone: "warn", text: "Your old key stops working once you save this one." }),
+      el("div", { className: "two" },
+        el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
+        el("c-button", { label: "I've saved it", type: "submit", full: true, autofocus: true })));
+      body.replaceChildren(code, save);
+    },
+    el("c-field", { id: "current-recovery", label: "Current recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    again(),
+    el("c-button", { label: "Continue", type: "submit", full: true }));
+    body.append(ask);
+    return flow("New recovery key", false, body);
+  },
+  back,
+};
+
+// a replacement the users service did not take: both keys typed again, and
+// the step signed anew
+export const finishRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      const r = await invoke("manage", { action: { do: "finishRecovery", old: take("old-recovery"), new: take("new-recovery"), pin: status.needsPin ? take("again") : null } });
+      await replaced(r, body);
+    },
+    el("c-field", { id: "old-recovery", label: "Old recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    el("c-field", { id: "new-recovery", label: "New recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true }),
+    again(),
+    el("c-button", { label: "Finish", type: "submit", full: true })));
+    return flow("Finish replacing the recovery key", false, body);
+  },
+  back,
+};
+
+// a removal waiting, decided with the recovery key: removed now, or called off
+export const decideRemoval = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render(p) {
+    const r = status.account?.removals?.find((x) => x.key === p.key);
+    if (!r) { go("settings", { tab: "account" }); return el("div", {}); }
+    let remove = false;
+    const body = el("div", {});
+    body.append(form(async () => {
+      await invoke("manage", { action: { do: "decideRemoval", key: r.key, recovery: take("decide-recovery"), remove, pin: status.needsPin ? take("again") : null } });
+      await refresh();
+      toast(remove ? `${r.name} removed` : "Removal called off");
+      go("settings", { tab: "account" });
+    },
+    el("c-notice", { tone: "warn", text: `Removal of ${r.name} asked by ${askerText(r)}. It can be finished from ${removalWhen(r.until)}.` }),
+    el("c-field", { id: "decide-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    again(),
+    el("c-button", { label: "Call it off", type: "submit", full: true, onclick: () => { remove = false; } }),
+    // the recovery key hurries only a removal one of the devices asked
+    !r.contestable && r.asker !== "root"
+      ? el("c-button", { label: `Remove ${r.name} now`, type: "submit", variant: "secondary", full: true, onclick: () => { remove = true; } })
+      : null));
+    // another device's ask, not disputed yet: "Not me" leaves it to the recovery key
+    // (never from the device being removed: it disputes nothing of its own)
+    const me = status.account?.ways?.find((w) => w.thisDevice)?.key;
+    if (r.asker === "device" && r.key !== me && !r.disputed && status.account?.vouched) {
+      const notMe = el("c-button", { label: "Not me: leave it to the recovery key", variant: "secondary", full: true });
+      notMe.onclick = async () => {
+        try {
+          await invoke("manage", { action: { do: "disputeRemoval", key: r.key, pin: status.needsPin ? take("again") : null } });
+          await refresh();
+          toast("Left to the recovery key");
+          go("settings", { tab: "account" });
+        } catch (e) { fail(e); }
+      };
+      body.append(notMe);
+    }
+    return flow("Removal waiting", false, body);
+  },
+  back,
+};
+
+// the recovery key typed once: the devices may make 10 changes again
+export const renewRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      await invoke("manage", { action: { do: "renewWithRecovery", recovery: take("renew-recovery"), pin: status.needsPin ? take("again") : null } });
+      await refresh();
+      toast("Done: your devices can add and remove devices again");
+      go("settings", { tab: "account" });
+    },
+    el("c-notice", { text: "Typing your recovery key once lets your devices add and remove devices again. Nothing else changes." }),
+    el("c-field", { id: "renew-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    again(),
+    el("c-button", { label: "Continue", type: "submit", full: true })));
+    return flow("Type your recovery key", false, body);
   },
   back,
 };

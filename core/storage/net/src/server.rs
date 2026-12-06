@@ -53,8 +53,11 @@ pub struct PieceServer {
     owners: Vec<Key>,
     // owners an admin removed (removed.rs): served nothing, whatever `owners` says
     removed: Arc<crate::removed::Removed>,
+    roots: Option<Arc<crate::removed::RootGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
     signers: Mutex<HashMap<Key, Signers>>,
+    // the hash of each owner's chain this box stored after checking it
+    checked: Mutex<HashMap<Key, [u8; 32]>>,
     roles: HashMap<Key, Role>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     // the nonces seen before this server started are gone: nothing signed
@@ -164,7 +167,9 @@ impl PieceServer {
             key,
             owners: owners.to_vec(),
             removed: Arc::new(crate::removed::Removed::none()),
+            roots: None,
             signers: Mutex::new(HashMap::new()),
+            checked: Mutex::new(HashMap::new()),
             roles,
             nonces: Mutex::new(HashMap::new()),
             started: now(),
@@ -181,6 +186,12 @@ impl PieceServer {
 
     pub fn with_arbiter(mut self, key: Key) -> PieceServer {
         self.arbiter = Some(key);
+        self
+    }
+
+    // chains taken only at the root the users log holds
+    pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer {
+        self.roots = Some(roots);
         self
     }
 
@@ -228,13 +239,56 @@ impl PieceServer {
         if !self.serves(owner) {
             return Signers::root(*owner);
         }
+        if let Some(s) = self.signers.lock().unwrap_or_else(|e| e.into_inner()).get(owner) {
+            return s.clone();
+        }
+        // read and checked outside the lock the other owners' requests wait
+        // on; a newer one a put stored meanwhile stays
+        let space = Scoped::new(self.store.clone(), owner);
+        let found = crate::service::signers_in(&space, owner);
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
-        all.entry(*owner)
-            .or_insert_with(|| {
-                let space = Scoped::new(self.store.clone(), owner);
-                crate::service::signers_in(&space, owner)
-            })
-            .clone()
+        all.entry(*owner).or_insert(found).clone()
+    }
+
+    // who signs for `owner` now: its signers, the root left out once the
+    // users log has moved on from it (records as requests)
+    fn signers_now(&self, owner: &Key) -> Signers {
+        let mut s = self.signers(owner);
+        if let (Some(root), Some(g)) = (s.root, &self.roots) {
+            if !s.devices.contains(&root) {
+                // a record check never waits on the log: it goes by the table
+                // known, read again meanwhile; with none fresh the root is not
+                // taken until it lands
+                let now = crate::wire::now();
+                if !g.fresh(now) {
+                    let (g, owner) = (g.clone(), *owner);
+                    std::thread::spawn(move || {
+                        let _ = g.check(&owner, &root, now);
+                    });
+                    s.root = None;
+                } else if g.refuses_cached(owner, &root) {
+                    s.root = None;
+                }
+            }
+        }
+        s
+    }
+
+    // `from` signs for `owner`: a device its account lists, or its root while
+    // the users log has not moved on from it (an unreadable log changes
+    // nothing: the hand-over reaching the box settles it)
+    fn owner_signs(&self, owner: &Key, from: &Key) -> bool {
+        let s = self.signers(owner);
+        if !s.accepts(from) {
+            return false;
+        }
+        if s.root != Some(*from) || s.devices.contains(from) {
+            return true;
+        }
+        match &self.roots {
+            Some(g) => !g.refuses(owner, from, crate::wire::now()),
+            None => true,
+        }
     }
 
     // how many owners' signers are kept in memory: never more than it serves
@@ -248,11 +302,8 @@ impl PieceServer {
     // of any owner it serves is one.
     fn role(&self, from: &Key, owner: Option<&Key>) -> Role {
         let owns = match owner {
-            Some(o) => self.signers(o).accepts(from),
-            None => self
-                .owners
-                .iter()
-                .any(|o| self.serves(o) && self.signers(o).accepts(from)),
+            Some(o) => self.owner_signs(o, from),
+            None => self.owners.iter().any(|o| self.serves(o) && self.owner_signs(o, from)),
         };
         if owns {
             return Role::Owner;
@@ -321,7 +372,7 @@ impl PieceServer {
             let answerer = self
                 .owners
                 .iter()
-                .any(|o| self.serves(o) && self.signers(o).accepts(&req.from));
+                .any(|o| self.serves(o) && self.owner_signs(o, &req.from));
             return self.join(req, answerer);
         }
         if !allowed(role, req.op, inner, &req.name) {
@@ -438,29 +489,79 @@ impl PieceServer {
     // space is named for) and extend the one kept here, so an old one put
     // back cannot bring back a revoked device.
     fn put_account(&self, owner: &Key, name: &str, body: &[u8]) -> Answer {
+        // the chain held here again: nothing to check or do
+        if self.store.get(name).ok().as_deref() == Some(body) {
+            return Answer::ok(vec![]);
+        }
         let Ok(new) = Account::decode(body) else {
             return Answer::status(Status::Refused, "not an account");
         };
         if new.owner != *owner || !new.valid() {
             return Answer::status(Status::Refused, "not that owner's account");
         }
-        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        // every check runs before the lock: no request holds the other
+        // owners' requests up for its checks; under the lock the chain and
+        // head here must still be the ones checked
         let head_name = format!("{}{ACCOUNT_HEAD}", owner_prefix(owner));
+        let held_bytes = self.store.get(name).ok();
         let head = self.store.get(&head_name).ok();
-        let held = self
-            .store
-            .get(name)
-            .ok()
-            .and_then(|b| Account::decode(&b).ok())
-            .filter(|a| a.owner == *owner && a.valid());
+        // the chain held was checked when it was stored: checked again only
+        // when this box has not seen those bytes pass (a restart, a copy)
+        let held_hash = held_bytes.as_deref().map(|b| *blake3::hash(b).as_bytes());
+        let known = held_hash.is_some()
+            && self.checked.lock().unwrap_or_else(|e| e.into_inner()).get(owner) == held_hash.as_ref();
+        let held = held_bytes
+            .as_deref()
+            .and_then(|b| Account::decode(b).ok())
+            .filter(|a| a.owner == *owner && (known || a.valid()));
         // the chain held, while it is the head the box remembers; the head
         // alone otherwise, and then only its exact extension
         let taken = match (&held, &head) {
-            (Some(old), Some(h)) if old.head() == *h => new.replaces(old),
-            (Some(old), None) => new.replaces(old),
+            (Some(old), Some(h)) if old.is_head(h) => new.replaces_valid(old),
+            (Some(old), None) => new.replaces_valid(old),
             (_, Some(h)) => new.reaches(h),
             (None, None) => true,
         };
+        // and only at the root the users log holds for this account: an old
+        // key's own history, or a branch the race would take back, has
+        // another root and is refused
+        if taken {
+            use crate::removed::RootSays;
+            let says = match &self.roots {
+                Some(g) => g.check(owner, &new.root(), crate::wire::now()),
+                None => RootSays::Absent,
+            };
+            let refused = match says {
+                RootSays::Holds => None,
+                // no word from a users log: the first root only, never a hand-over
+                RootSays::Absent if new.root() == *owner => None,
+                RootSays::Absent => Some("a hand-over is taken only at the root a users log holds"),
+                RootSays::Not => Some("not the root the users log holds for this account"),
+                // the log unreadable: what is held stays, and only an extension
+                // at the root held that adds no one (a revoke) is taken, unless
+                // the last table read says the log moved on from that root
+                RootSays::Unread
+                    if held.as_ref().is_some_and(|old| {
+                        // a true extension of what is held, at its root, keeping
+                        // each device as it was (its signing and sealing keys)
+                        new.common(old) == old.links.len()
+                            && new.links.len() >= old.links.len()
+                            && old.root() == new.root()
+                            && new.devices().iter().all(|d| old.devices().iter().any(|o| o.sign == d.sign && o.seal == d.seal))
+                    }) && !self.roots.as_ref().is_some_and(|g| g.refuses(owner, &new.root(), crate::wire::now())) =>
+                {
+                    None
+                }
+                RootSays::Unread => Some("the users log cannot be read now: try again"),
+            };
+            if let Some(why) = refused {
+                return Answer::status(Status::Refused, why);
+            }
+        }
+        let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
+        if self.store.get(name).ok() != held_bytes || self.store.get(&head_name).ok() != head {
+            return Answer::status(Status::Refused, "the account here changed meanwhile: try again");
+        }
         if !taken {
             return Answer::status(Status::Refused, "not newer than the account here");
         }
@@ -472,13 +573,17 @@ impl PieceServer {
             return io_answer(e);
         }
         all.insert(*owner, new.signers());
+        self.checked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(*owner, *blake3::hash(body).as_bytes());
         Answer::ok(vec![])
     }
 
     fn record(&self, owner: &Key, bundle: &Hash, k: u32, m: u32) -> Option<Stripe> {
         let name = format!("{}{}", owner_prefix(owner), stripe_name(bundle, k, m));
         let bytes = self.store.get(&name).ok()?;
-        let signers = self.signers(owner);
+        let signers = self.signers_now(owner);
         Stripe::decode(&bytes).ok().filter(|s| s.valid(&signers))
     }
 
@@ -517,7 +622,7 @@ impl PieceServer {
             let Ok(st) = Stripe::decode(body) else {
                 return Answer::status(Status::Refused, "not a stripe record");
             };
-            if !st.valid(&self.signers(&owner)) || (st.bundle, st.k, st.m) != named {
+            if !st.valid(&self.signers_now(&owner)) || (st.bundle, st.k, st.m) != named {
                 return Answer::status(Status::Refused, "not signed by the owner");
             }
             if let Ok(old) = self.store.get(name) {
@@ -551,7 +656,7 @@ impl PieceServer {
         let Ok(kp) = Keep::decode(body) else {
             return Answer::status(Status::Refused, "not a keep record");
         };
-        if keep_name(&kp.bundle, kp.k, kp.m) != inner || !kp.valid(&self.signers(&owner)) {
+        if keep_name(&kp.bundle, kp.k, kp.m) != inner || !kp.valid(&self.signers_now(&owner)) {
             return Answer::status(Status::Refused, "not signed by the owner");
         }
         if let Ok(old) = self.store.get(name) {

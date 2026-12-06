@@ -93,15 +93,42 @@ account   same_hash               spec    true <-> equal                        
           step_ok                 proved  generation +1 (a device) or up by any (the root),  account.step_ok_spec
                                           or the same when no device left and no
                                           previous generation is sealed
-          links_ok, chain_ok      proved  first link the root's, each later one signed by   account.{links_ok,chain_ok}_spec
-                                          the root or a device of the link before and a
-                                          valid step (the model's AccountChain.ChainOk)
+          links_ok, chain_ok      proved  first link the first root's, each later one       account.{links_ok,chain_ok}_spec
+                                          signed by the root in force or a device of the
+                                          link before, a valid step, seals only to its
+                                          recovery half and devices, the recovery half
+                                          kept but at a hand-over, no root as a device
+                                          (the model's HandOver.ChainOk)
+          seals_ok, link_seals_ok proved  every recipient the recovery half or a device     account.seals_ok_spec
+          was_root, no_root_device proved the first root or one handed to before; none     account.{was_root,no_root_device}_spec
+          root_at, pinned         proved  the root in force (a fold); past every hand-over  account.{root_at,pinned}_spec
+          hand_over_ok,           proved  by the root in force, generation up and sealed,   account.{hand_over_ok,recovery_ok}_spec
+          recovery_ok, was_device         to a key never a root nor ever a device           account.was_device_spec
+          (chain_ok)              proved  after a hand-over at i the old root signs no      account.old_root_refused
+                                          later link, is no device from i on and never the
+                                          root in force again (Signers refuse it)
+          (chain_ok)              proved  from a hand-over to the next, every link seals    account.sealed_after_hand_over
+                                          only to the new recovery half and its devices
           opens, needs_rewrite    spec    bundle gen <= held; bundle gen < current          account.{opens,needs_rewrite}_spec
           next_rewrite            proved  the first bundle older than current; none <->     account.next_rewrite_spec
                                           every bundle current (re-encryption done)
-          may_replace             proved  an extension, or a longer branch the root         account.may_replace_spec
-                                          signed; never shorter, never another branch      account.may_replace_never_back
-                                          but the root's
+          may_replace             proved  an extension, or a longer branch the root in      account.may_replace_spec
+                                          force signed, leaving after the last hand-over;  account.may_replace_never_back
+                                          never shorter, never another branch but the
+                                          root's; a held hand-over is left only by the     account.may_replace_keeps_hand_over
+                                          race
+          race_wins               proved  the race, exactly (RaceWins): the new branch      account.race_wins_spec
+                                          hands over after the fork and a device vouched
+                                          for there took part in it; none in the held one
+          (may_replace, race)     proved  past a pin, only RaceWins                         account.past_pin_only_race
+          vouched_step,           proved  the devices vouched for up to a link: the first   account.{vouched_step,vouched_after,
+          vouched_after, vouched          link's, those a vouched device (not the root)     vouched}_spec
+                                          added; the recovery path's hand-over re-bases
+          witness_ok              proved  the witness vouched (a device of the link before  account.witness_ok_spec
+                                          when none is)
+          hands_over_after,       proved  a hand-over from a point on; a device of the set  account.{hands_over_after,backed_from}_spec
+          backed_from                     signed or witnessed while still listed (the set
+                                          follows the branch)
 durable   surviving               proved  = #distinct pieces < n held outside failed       durable.surviving_spec
           rebuildable             proved  true <-> valid ratio and >= k pieces survive      durable.rebuildable_spec
                                           k+m on distinct places, any <= m lost: true       durable.rebuildable_of_distinct
@@ -446,13 +473,54 @@ signin    speaker_ok              proved  the model's SpeakerOk: a registered ac
           check                   proved  Ok <-> not removed and the model's                signin.check_spec
                                           register/add/remove rules
                                   proved  a removed account's every step: Err Removed       signin.check_removed
-                                  proved  a revoke is never refused for room (g)            signin.check_remove_ok
+                                  proved  a revoke of an unvouched way by a way not         signin.check_remove_ok
+                                          barred is never refused for room (g)
                                   proved  an added key co-signed and is nobody's (h)        signin.check_adds_proven
                                   proved  a passing step is signed by the account's key     signin.check_speaker
                                           (registering) or its root or a listed way
           check_entry             proved  Ok only when the signer speaks for the entry      signin.check_entry_speaker
+          check_root, move_root   proved  only the root in force hands over, co-signed,     signin.{check_root,move_root}_spec
+                                          witnessed by a vouched way the table lets         signin.root_hand_over
+                                          witness (`MayTable .. Witness`), to a free key; the
+                                          old root joins the removed, nothing it asked is
+                                          pending, the ask clock and both add counts start
+                                          over, every way left is vouched
+          check_remove,           proved  a vouched way's removal is asked first, done by   signin.{check_remove,completes,may_ask}_spec
+          completes, may_ask              the asker after its wait (a day from a vouched
+                                          way, a week from the root or an unvouched way)
+                                          unless disputed, or at once by the root; the root
+                                          or an unvouched way asks at most hourly, and an
+                                          unvouched way never again after a contest
+          check_contest,          proved  a vouched way contests the root's or an           signin.{check_contest,check_dispute,check_cancel}_spec
+          check_dispute,                  unvouched way's first asks; another vouched way
+          check_cancel                    disputes a vouched way's ask (the root decides);
+                                          the root cancels any ask
+          may, may_in             proved  Ok <-> the table (accounts.md, Who may do what):  signin.{may,may_in}_spec
+                                          root all; held target only contests; else use
+                                          and contest always, sign in unless asked of,
+                                          dispute/remove/grant/redirect by the rows
+                                  proved  asked of: no grant, remove or redirect; held      may_target_cannot_escape,
+                                          target: contest only; held asker: no remove,      may_held_target_only_contests,
+                                          grant, redirect or dispute; any held ask: no      may_held_asker_frozen,
+                                          non-root grant or redirect; not held: always use  may_frozen_no_grant,
+                                          and contest                                       may_one_device_silences_none
+                                  proved  a disputed asker loses only the power to remove   may_disputed_asker_only_loses_remove
+                                          (and to finish its own asks)
+                                  proved  a way asked of after it asked still finishes      may_finish_begun_before
+                                          its own ask (`remove_power`: Finish since)
+                                  proved  asks counted per asker, at most 256 between       may_ask_bounded,
+                                          rotations; the root is never refused by the       may_ask_root_not_counted,
+                                          count; a way's count stops only that way          may_ask_own_count
+                                  proved  a way whose removal a device asked (not to be     may_witness_not_asked_by_device
+                                          contested) never witnesses a new root
+          check_add, check_remove proved  a step asks `may` (no holds in the log); a        signin.target_cannot_escape
+                                          completion but the root's is the asker's, after
+                                          its wait, never disputed
+                                          (taken for good), the storage name stays
           remove_way              proved  the way off the list, kept as removed, only that  signin.remove_way_spec
                                           registration changed
+          unvouch,                proved  a removed way vouched and endorsed no more; its   signin.{unvouch,pending_free_of}_spec
+          pending_free_of                 asks, made by it or of it, gone
           apply                   proved  Ok <-> check allows; refused changes nothing      signin.apply_spec
           drop_ways, drop_all     proved  the registration's ways all moved to its removed  signin.drop_ways_spec
                                           list, nothing else changed

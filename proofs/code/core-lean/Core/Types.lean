@@ -22,13 +22,19 @@ set_option maxRecDepth 2048
 namespace StorageCore
 
 /-- [commonty_storage_core::account::Link]
-    Source: 'core/storage/core/src/account.rs', lines 68:0-74:1
+    Source: 'core/storage/core/src/account.rs', lines 72:0-88:1
     Visibility: public -/
 structure account.Link where
   signer : Array Std.U8 32#usize
   gen : Std.U64
   devices : alloc.vec.Vec (Array Std.U8 32#usize)
   sealed_prev : Bool
+  hands_over : Bool
+  new_root : Array Std.U8 32#usize
+  witness : Array Std.U8 32#usize
+  recovery : Array Std.U8 32#usize
+  device_seals : alloc.vec.Vec (Array Std.U8 32#usize)
+  sealed_to : alloc.vec.Vec (Array Std.U8 32#usize)
 
 /-- [commonty_storage_core::durable::Holder]
     Source: 'core/storage/core/src/durable.rs', lines 7:0-11:1

@@ -6,8 +6,9 @@
 # Then "this box is mine": each member sees only their own boxes, renames one,
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
-# read from the others, and it comes back whole. Last, an admin removes the
-# second member: refused at once, erased after the grace.
+# read from the others, and it comes back whole. Then an admin removes the
+# second member: refused at once, erased after the grace. Last, the recovery
+# key replaced.
 import json
 import time
 from typing import Any, cast
@@ -30,7 +31,7 @@ def spec(name, tpm_of=None):
 
 def device(d):
     env = f"COMMONTY_STORAGE_DIR={d}"
-    laptop.succeed(f"{env} commonty-storage init --recover {nix['recovery']}")
+    laptop.succeed(f"echo {nix['recovery']} | {env} commonty-storage init --recover -")
     # the Worker's key, as fleet.json's storageWorkerKey gives it
     laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
     for name, b in boxes.items():
@@ -92,7 +93,7 @@ for name, m in named.items():
 owner = str(nix["owner"])
 # a second owner, served by the same boxes (their allow-list names both): a
 # member of the users log beside the first, who is its admin
-laptop.succeed(f"COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --recover {nix['other_recovery']} --name other")
+laptop.succeed(f"echo {nix['other_recovery']} | COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --recover - --name other")
 other = laptop.succeed("commonty-storage fleet owner --dir /tmp/other").strip()
 assert other == nix["other_owner"] and other != owner, other
 
@@ -130,7 +131,7 @@ cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connec
 
 with subtest("a box is taken only with its network key signed by its own TPM key"):
     probe = "COMMONTY_STORAGE_DIR=/tmp/probe"
-    laptop.succeed(f"{probe} commonty-storage init --recover {nix['recovery']} --name probe")
+    laptop.succeed(f"echo {nix['recovery']} | {probe} commonty-storage init --recover - --name probe")
     unvouched = f"'net:{boxes['a1']['key']}?direct=http://{boxes['a1']['ip']}:7480'"
     laptop.fail(f"{probe} commonty-storage boxes add {unvouched} --region r --home h --name a1")
     laptop.fail(f"{probe} commonty-storage boxes add {spec('a1', tpm_of='a2')} --region r --home h --name a1")
@@ -439,7 +440,7 @@ with subtest("an admin removes a member: refused at once, erased after the grace
     # the second member's devices with nothing cached, set up while it is a member
     def their_device(d):
         env = f"COMMONTY_STORAGE_DIR={d}"
-        laptop.succeed(f"{env} commonty-storage init --recover {nix['other_recovery']}")
+        laptop.succeed(f"echo {nix['other_recovery']} | {env} commonty-storage init --recover -")
         laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
         for name, b in boxes.items():
             laptop.succeed(
@@ -459,7 +460,8 @@ with subtest("an admin removes a member: refused at once, erased after the grace
 
     # the first member, the fleet's admin, removes the second in the users log
     cloud.succeed(
-        f"commonty-users-local remove http://127.0.0.1:8788 ann={nix['owner_seed']} bob={nix['other_root_seed']}"
+        f"umask 077; echo {nix['owner_seed']} > /root/ann.seed; echo {nix['other_root_seed']} > /root/bob.seed; "
+        "commonty-users-local remove http://127.0.0.1:8788 ann=@/root/ann.seed bob=@/root/bob.seed"
     )
 
     def seen_by_all():
@@ -510,3 +512,80 @@ with subtest("an admin removes a member: refused at once, erased after the grace
     fresh_read()
     status = fleet("status")
     assert list(status["owners"]) == [owner], status
+with subtest("replacing the recovery key: the old one is refused, the new one and the devices open everything"):
+    import re
+
+    a1.wait_for_open_port(7480)
+    cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 5", timeout=120)
+
+    def device_from(d, key, refused=False):
+        env = f"COMMONTY_STORAGE_DIR={d}"
+        laptop.succeed(f"echo {key} | {env} commonty-storage init --recover - --account {owner} --name {d.rsplit('/', 1)[-1]}")
+        laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
+        for name, b in boxes.items():
+            add = (
+                f"{env} commonty-storage boxes add {spec(name)} "
+                f"--region {b['region']} --home {b['homeName']} --name {name}"
+            )
+            # a key the boxes refuse may not get as far as adding them
+            if refused:
+                laptop.execute(add)
+            else:
+                laptop.succeed(add)
+        return env
+
+    def reads_all(env):
+        for f in files:
+            laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}", f"cmp /tmp/{f} /tmp/out-{f}")
+
+    # a device of the account from before, set up with the old key alone: no
+    # device approved it, so it is not vouched for and the hand-over leaves it out
+    before = device_from("/tmp/before-key", nix["recovery"])
+    laptop.succeed(f"{before} commonty-storage sync")
+    # the users service first: the boxes take a chain only at the root its
+    # log holds, so the old key's chain is refused from then on
+    made = laptop.succeed("commonty-storage devices new-recovery").strip()
+    made_seed = laptop.succeed(f"echo {made} | commonty-storage devices root-seed").strip()
+    # seeds never on the command line: the old one from a private file, the new from stdin
+    cloud.fail(f"commonty-users-local rotate http://127.0.0.1:8788 ann={nix['owner_seed']} {made_seed}")
+    cloud.succeed(f"echo {made_seed} | commonty-users-local rotate http://127.0.0.1:8788 ann=@/root/ann.seed -")
+    # past the boxes' wait before they ask the log again after a mismatch
+    time.sleep(3)
+    # the hand-over, re-sealing left for the next sync: the state a crash
+    # right after the boxes took it leaves
+    out = laptop.succeed(f"printf '%s\\n%s\\n' {nix['recovery']} {made} | commonty-storage devices replace-recovery --recovery - --to - --later --boxes-only")
+    new_key = re.search(r"CRK1(-[0-9A-Z]{1,5})+", out)
+    assert new_key, out
+    new_key = new_key.group(0)
+    assert new_key != nix["recovery"] and new_key == made
+    assert "re-sealing runs at the next sync" in out, out
+    left = [l for l in out.splitlines() if l.startswith("Left out of the new key:")]
+    assert left and "before-key" in left[0], out
+    # the old key sets up nothing: every box and the Worker refuse its root,
+    # so a device set up from it reaches no box (a sync with no box reached
+    # is not an error: the device is offline) and is never added
+    old = device_from("/tmp/old-key", nix["recovery"], refused=True)
+    out = laptop.execute(f"{old} commonty-storage sync 2>&1")[1]
+    print(out)
+    laptop.fail(f"{old} commonty-storage get note /tmp/out-old")
+    # mid re-seal, the new key opens every file, and so do the devices
+    fresh = device_from("/tmp/new-key", new_key)
+    laptop.succeed(f"{fresh} commonty-storage sync")
+    reads_all(fresh)
+    reads_all("COMMONTY_STORAGE_DIR=/root/.local/share/commonty-storage")
+    # the device the old key alone set up gets nothing written from now on
+    laptop.execute(f"{before} commonty-storage sync")
+    # the re-seal resumes at the next sync and finishes
+    laptop.succeed("test -e /root/.local/share/commonty-storage/resync")
+    laptop.succeed("commonty-storage sync")
+    laptop.fail("test -e /root/.local/share/commonty-storage/resync")
+    reads_all(fresh)
+    # a second replacement by the old key is refused
+    laptop.fail(f"echo {nix['recovery']} | commonty-storage devices replace-recovery --recovery - --boxes-only")
+    # nor does the old key take the account back anywhere
+    laptop.fail(f"echo {nix['recovery']} | commonty-storage devices recover-account --recovery - --yes")
+    # and no device the old key set up was ever added
+    listed_devices = laptop.succeed("commonty-storage sync && commonty-storage devices")
+    assert "old-key" not in listed_devices, listed_devices
+    before_line = [l for l in listed_devices.splitlines() if "before-key" in l]
+    assert all("(retired)" in l for l in before_line), listed_devices

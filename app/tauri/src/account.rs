@@ -17,7 +17,7 @@ use commonty_accounts_core::signin::{
 use commonty_accounts_worker::service::{way_name, State};
 use commonty_accounts_worker::wire::way_bytes;
 use commonty_app_core::commands::{
-    AccountView, Admin, Holding, Joining, Manage, Member, OpenInvite, SignIn, Step, WayView,
+    AccountView, Admin, Holding, Joining, Manage, Member, OpenInvite, RemovalView, SignIn, Step, WayView,
 };
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
@@ -30,6 +30,25 @@ use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use std::path::Path;
 use std::sync::Arc;
 use zeroize::Zeroizing;
+
+/// a replaced recovery key's users-service step, kept until the service takes it
+const ROOT_STEP: &str = "root-step.json";
+
+// how long a saved users step is sent again before it is dropped
+const ROOT_STEP_DAYS: u64 = 1;
+
+/// Tests stop a replacement after one of its steps, as a crash would
+#[cfg(test)]
+pub(crate) static CRASH_AT: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+fn checkpoint(at: &'static str) -> Result<(), String> {
+    #[cfg(test)]
+    if *CRASH_AT.lock().unwrap_or_else(|e| e.into_inner()) == Some(at) {
+        return Err(format!("stopped after {at} (test)"));
+    }
+    let _ = at;
+    Ok(())
+}
 
 /// A sign-in step under way, in memory only
 pub enum Pending {
@@ -159,12 +178,58 @@ impl Device {
                     .map(|(_, n)| n.clone())
                     .unwrap_or_else(|| way_name(w.kind).to_string()),
                 this_device: Some(w.key) == me,
+                vouched: st.signin.accounts[i].vouched.contains(&w.key),
             })
             .collect();
+        let recovery_unfinished = self.recovery_unfinished(&st, &account);
         Some(AccountView {
             username: st.username(&account).unwrap_or(b.username),
+            recovery_unfinished,
+            recovery_used_elsewhere: self.with_client(|c| Ok(c.stripped)).unwrap_or(false),
+            removals: st.signin.accounts[i]
+                .pending
+                .iter()
+                .map(|p| {
+                    let name_of = |k: &Key| {
+                        names.iter().find(|(n, _)| n == k).map(|(_, n)| n.clone()).or_else(|| {
+                            st.signin.accounts[i].ways.iter().find(|w| w.key == *k).map(|w| way_name(w.kind).to_string())
+                        })
+                    };
+                    RemovalView {
+                        key: hex::encode(p.key),
+                        name: name_of(&p.key).unwrap_or_else(|| "device".into()),
+                        by: if Some(p.by) == me {
+                            "this device".into()
+                        } else if p.by == st.signin.accounts[i].root {
+                            "recovery key".into()
+                        } else if p.contestable {
+                            "unapproved".into()
+                        } else {
+                            name_of(&p.by).unwrap_or_else(|| "device".into())
+                        },
+                        asker: if Some(p.by) == me {
+                            "me"
+                        } else if p.by == st.signin.accounts[i].root {
+                            "root"
+                        } else if p.contestable {
+                            "unapproved"
+                        } else {
+                            "device"
+                        }
+                        .into(),
+                        by_me: Some(p.by) == me,
+                        until: p.since.saturating_add(p.wait),
+                        contestable: p.contestable,
+                        disputed: p.disputed,
+                    }
+                })
+                .collect(),
             ways,
             reminder: rules::reminder(&st.signin, &account),
+            vouched: me.is_some_and(|k| st.signin.accounts[i].vouched.contains(&k)),
+            device_changes_left: self
+                .with_client(|c| Ok(commonty_storage::account::DEVICE_RUN.saturating_sub(c.account().device_run()) as u64))
+                .unwrap_or(commonty_storage::account::DEVICE_RUN as u64),
             admin: commonty_accounts_core::log::is_admin(&st.names, &account),
         })
     }
@@ -244,6 +309,208 @@ impl Device {
         }
     }
 
+    /// The recovery key replaced (accounts.md, Losing things): the users
+    /// service first, which takes one rotation of the old root, so a second
+    /// device replacing it at the same time stops there and the boxes never
+    /// split between two new keys. The step is saved before it is sent, and
+    /// sent at every unlock and sync until taken. Then the hand-over at the
+    /// boxes, and the storage Worker told. Done only when every box, the
+    /// Worker and the users service hold it; otherwise `pending` says what is
+    /// left, and Finish (both keys again) completes it.
+    fn hand_over_both(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        let st = self.fresh_state()?;
+        let i = rules::find(&st.signin, account).ok_or("that account has no ways in yet")?;
+        let users_root = st.signin.accounts[i].root;
+        if users_root == old.owner() {
+            // this device witnesses it, at the users service as at the boxes:
+            // a witness both take, the boxes' chain at the old key and a box
+            // reached, or nothing starts
+            self.witness_ok_at_users(account, &me.public())?;
+            self.with_client_mut(|c| c.hand_over_ready(old).map_err(|e| e.to_string()))?;
+            let step = users.rotate_root_signed(account, &Speak(old.signer()), &Speak(new.signer()), &Speak(me.as_ref()))?;
+            let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
+            checkpoint("saved")?;
+            self.send_root_step().map_err(|e| {
+                // a held witness ended the step: nothing is kept to send
+                if e.contains("on hold") {
+                    e
+                } else {
+                    format!("The new recovery key is saved on this device and goes to the users service at the next sync, within a day: keep it ({e}).")
+                }
+            })?;
+            checkpoint("sent")?;
+        } else if users_root != new.owner() {
+            return Err("the users service holds another recovery key: another device replaced it first".into());
+        }
+        // the boxes: if none takes it, the users service holds the new key and
+        // Finish (both keys) hands over at the boxes again. Re-sealing runs at
+        // the syncs (the client marks it, so a crash resumes it)
+        let mut dropped = vec![];
+        if self.with_client(|c| Ok(c.account().root() == old.owner())) == Ok(true) {
+            dropped = self
+                .with_client_mut(|c| c.hand_over(old, new, true).map(|r| r.dropped).map_err(|e| e.to_string()))
+                .map_err(|e| format!("The new key is in force for signing in, not yet on the boxes ({e}). Finish from Settings when a box can be reached."))?;
+        } else if self.with_client(|c| Ok(c.account().root() == new.owner())) != Ok(true) {
+            return Err("the boxes hold another recovery key".into());
+        }
+        checkpoint("handed")?;
+        let _ = self.with_client(|c| {
+            self.publish_mail_key(c);
+            Ok(())
+        });
+        let worker = self.tell_worker();
+        checkpoint("worker")?;
+        let mut step = self.replacing_left(worker, Ok(()))?;
+        if !dropped.is_empty() {
+            // devices only a recovery key listed get nothing new: approve them again
+            let note = format!("Approve again from this device: {} (added with a recovery key alone).", dropped.join(", "));
+            step.pending = Some(match step.pending {
+                Some(p) => format!("{p} {note}"),
+                None => note,
+            });
+        }
+        Ok(step)
+    }
+
+
+    /// The users service takes this device as a rotation's witness: listed,
+    /// and vouched for (or nothing is)
+    fn witness_ok_at_users(&self, account: &Key, me: &Key) -> Result<(), String> {
+        let st = self.fresh_state()?;
+        let i = rules::find(&st.signin, account).ok_or("this account is not at the users service")?;
+        let w = &st.signin.accounts[i];
+        if !rules::listed(&w.ways, me) || !(w.vouched.is_empty() || w.vouched.contains(me)) {
+            return Err("the users service does not take this device as a witness (it was added with a recovery key alone): replace the key from a device another device approved".into());
+        }
+        if rules::may(w, &[], me, rules::Power::Witness).is_err() {
+            return Err("a removal of this device is waiting: decide it with the recovery key first (Settings, Removals waiting)".into());
+        }
+        Ok(())
+    }
+
+    /// What is left of a hand-over: boxes that do not hold it yet, the
+    /// storage Worker, the users service. Done when nothing is
+    fn replacing_left(&self, worker: Result<(), String>, told: Result<(), String>) -> Result<Step, String> {
+        let boxes = self.with_client(|c| Ok(c.account_pending().len()))?;
+        let mut left = vec![];
+        if boxes > 0 {
+            left.push(format!("{boxes} box(es) take it at their next sync"));
+        }
+        if let Err(e) = worker {
+            left.push(format!("the storage service has not taken it yet ({e})"));
+        }
+        if let Err(e) = told {
+            left.push(format!("the users service has not taken it yet ({e})"));
+        }
+        Ok(Step {
+            done: left.is_empty(),
+            pending: (!left.is_empty()).then(|| format!("Not finished: {}. Until then the recovery key works on none of those; your devices still do.", left.join("; "))),
+            ..Step::default()
+        })
+    }
+
+    /// The storage Worker told of the account now, and its answer awaited;
+    /// fine when this account reaches no box through it
+    fn tell_worker(&self) -> Result<(), String> {
+        let (relay, bytes, signer) = self.with_client(|c| {
+            Ok((crate::net::relay(c), c.account().encode(), c.device_key()))
+        })?;
+        match relay {
+            Some(base) => commonty_storage_net::arbiter::Worker::new(&base, signer).account(&bytes),
+            None => Ok(()),
+        }
+    }
+
+    /// A hand-over the boxes hold and the users service does not, with no
+    /// saved step to finish it (its sequence number was taken meanwhile, or
+    /// the step was lost): both keys typed again, a new step signed and sent
+    fn finish_recovery(&self, users: &Users, account: &Key, old: &Keys, new: &Keys) -> Result<Step, String> {
+        // whatever stopped where: the same steps, each skipped once done
+        self.hand_over_both(users, account, old, new)
+    }
+
+    /// A recovery key replaced at the boxes, told to the users service: the
+    /// step signed then, sent until taken, only once the account on this
+    /// device has the hand-over to the step's new root. Ok when nothing
+    /// waits to be sent
+    pub(crate) fn send_root_step(&self) -> Result<(), String> {
+        let path = self.dir.join(ROOT_STEP);
+        let Ok(bytes) = std::fs::read(&path) else {
+            return Ok(());
+        };
+        // a step not taken within a day is dropped: nothing changed, and a
+        // replacement the owner may have given up on never lands later
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map_or(0, |d| d.as_secs());
+        if age > ROOT_STEP_DAYS * 86_400 {
+            let _ = std::fs::remove_file(&path);
+            return Err("the saved replacement was not taken within a day: start again".into());
+        }
+        let Ok(step) = serde_json::from_slice::<commonty_accounts_worker::wire::Signed>(&bytes) else {
+            let _ = std::fs::remove_file(&path);
+            return Ok(());
+        };
+        let Some(new) = step.root.as_deref().and_then(|h| hex_key(h).ok()) else {
+            let _ = std::fs::remove_file(&path);
+            return Ok(());
+        };
+        // taken already (a stop after sending, before this file went)
+        let account = self.bound().and_then(|b| b.key());
+        if let (Some(account), Ok(st)) = (account, self.fresh_state()) {
+            if let Some(i) = rules::find(&st.signin, &account) {
+                if st.signin.accounts[i].root == new {
+                    let _ = std::fs::remove_file(&path);
+                    return Ok(());
+                }
+            }
+        }
+        match self.users().and_then(|u| u.send_signed(&step)) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&path);
+                let _ = self.fresh_state();
+                Ok(())
+            }
+            Err(e) => {
+                // the root it hands over from is no longer the users service's
+                // (another rotation took it): it never applies, so it goes; any
+                // other failure is tried again at the next sync, within the day
+                let by = hex_key(&step.signer).ok();
+                let account = self.bound().and_then(|b| b.key());
+                if let (Some(by), Some(account), Ok(st)) = (by, account, self.fresh_state()) {
+                    if rules::find(&st.signin, &account).is_some_and(|i| st.signin.accounts[i].root != by) {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+                // the witness's own removal is on hold: nothing to retry until
+                // the recovery key decides it, so the step goes
+                if e.contains("Held") {
+                    let _ = std::fs::remove_file(&path);
+                    return Err("a removal of this device is on hold: decide it with the recovery key first (Settings, Removals waiting), then replace the key again".into());
+                }
+                eprintln!("the new recovery key waits for the users service: {e}");
+                Err(e)
+            }
+        }
+    }
+
+    /// Whether this device's account and the users service disagree on the
+    /// root: a replacement not finished
+    pub(crate) fn recovery_unfinished(&self, st: &State, account: &Key) -> bool {
+        let Some(i) = rules::find(&st.signin, account) else {
+            return false;
+        };
+        let root = st.signin.accounts[i].root;
+        // a saved step left over: a stop before any box took the new key
+        // leaves the old one in force everywhere, and Finish starts it again
+        self.dir.join(ROOT_STEP).exists()
+            || self.with_client(|c| Ok(c.account().root() != root)).unwrap_or(false)
+    }
+
     /// After an unlock: still one of the account's ways at the users
     /// service (a revoke there locks it too), and a sign-in recorded at most
     /// once a day. Not reaching the service is not an error
@@ -264,17 +531,53 @@ impl Device {
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
             return Err("this account was removed from the fleet".into());
         }
-        if rules::find(&st.signin, &account).is_some()
-            && !rules::speaker_ok(&st.signin, &st.names, &account, &key.public())
-        {
-            return Err("this device was removed from the account".into());
+        // removed: listed no more. A removal still waiting leaves it in, warned
+        // (status.account.removals), speaking for nothing at the users service
+        if let Some(i) = rules::find(&st.signin, &account) {
+            if !rules::listed(&st.signin.accounts[i].ways, &key.public()) {
+                return Err("this device was removed from the account".into());
+            }
         }
+        let _ = self.send_root_step();
+        // a removal of a vouched way the root or an unvouched way asked: this
+        // device, vouched, contests it (docs/design/accounts.md, Losing things)
+        self.contest_asked(&st, &account, &Speak(key));
         if let Ok(u) = self.users() {
             if let Err(e) = u.heartbeat_if_due(&account, &Speak(key), now()) {
                 eprintln!("signed in today, not recorded: {e}");
             }
         }
         Ok(())
+    }
+
+    /// A removal of a vouched way asked by the recovery key or an unvouched
+    /// way: this device, vouched, cancels it (at every unlock and sync; the
+    /// wait is `rules::WAIT`, accounts.md, Losing things)
+    fn contest_asked(&self, st: &State, account: &Key, me: &dyn Speaker) {
+        if let Some(i) = rules::find(&st.signin, account) {
+            let w = &st.signin.accounts[i];
+            if w.pending.iter().any(|p| p.contestable) && w.vouched.contains(&me.public()) {
+                if let Ok(u) = self.users() {
+                    match raced(|| u.contest(account, me)) {
+                        Ok(()) => eprintln!("a removal of one of this account's devices was asked without one of them: cancelled"),
+                        Err(e) => eprintln!("could not contest a removal: {e}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// After a sync: contest any removal asked
+    pub(crate) fn contest_after_sync(&self) {
+        let Some(account) = self.bound().filter(|b| !b.joining).and_then(|b| b.key()) else {
+            return;
+        };
+        let Ok(me) = self.with_client(|c| Ok(c.device_key())) else {
+            return;
+        };
+        if let Ok(st) = self.fresh_state() {
+            self.contest_asked(&st, &account, &Speak(me.as_ref()));
+        }
     }
 
     fn device_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
@@ -489,13 +792,16 @@ impl Device {
         let st = self.fresh_state()?;
         let account = st.member_named(name).ok_or("there is no account by that name")?;
         let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+        // the root in force: a recovery key that was replaced is refused
         if st.signin.accounts[i].root != root.owner() {
-            return Err("that recovery key is not this account's".into());
+            return Err("that recovery key is not this account's, or it was replaced".into());
         }
+        let storage = st.signin.accounts[i].storage;
         let device = Arc::new(self.device_key(p)?);
         let dir = self.storage_dir();
-        let mut client = Client::create_with(&dir, &signin::device_name(), root.clone(), device.clone())
-            .map_err(|e| e.to_string())?;
+        let mut client =
+            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
+                .map_err(|e| e.to_string())?;
         for (b, s) in self.known_boxes(&client.access()) {
             client.attach(b.place, &b.region, &b.home, &b.name, s);
         }
@@ -536,7 +842,8 @@ impl Device {
         if !rules::listed(&st.signin.accounts[i].ways, &way.public()) {
             return Err("that is not one of this account's ways in".into());
         }
-        let root = st.signin.accounts[i].root;
+        // the account's name at the boxes: its first root, whatever root is in force
+        let root = st.signin.accounts[i].storage;
         let device = Arc::new(self.device_key(p)?);
         let access = Access {
             signer: way.clone(),
@@ -633,7 +940,7 @@ impl Device {
                     return Err("a device does not revoke itself: do it from another".into());
                 }
                 // cut off at the users service first: from then on it is refused there
-                users.remove_way(&account, &Speak(me.as_ref()), &key)?;
+                raced(|| users.remove_way(&account, &Speak(me.as_ref()), &key))?;
                 let report = self.with_client_mut(|c| {
                     let name = c
                         .account()
@@ -656,9 +963,38 @@ impl Device {
                         eprintln!("the revoke waits for {} boxes; each sync pushes it", r.pending.len());
                     }
                 }
-                Step {
-                    done: true,
-                    ..Step::default()
+                // a device another one approved: the users service only asked; it
+                // waits a day (from a device added with the recovery key alone, a
+                // week), warned on every device and by email (accounts.md, Losing things)
+                let asked = self.fresh_state().ok().and_then(|st| {
+                    let i = rules::find(&st.signin, &account)?;
+                    let w = &st.signin.accounts[i];
+                    if rules::listed(&w.ways, &key) {
+                        rules::pending_of(&w.pending, &key)
+                    } else {
+                        None
+                    }
+                });
+                match asked {
+                    Some(p) => {
+                        let until = p.since.saturating_add(p.wait);
+                        let hours = (until.saturating_sub(now()) + 3599) / 3600;
+                        Step {
+                            done: false,
+                            pending: Some(if p.by == me.public() && p.contestable {
+                                format!("Its files are cut off now. Signing in with it ends when you remove it again in {hours} hour(s), unless one of your other devices cancels it by syncing.")
+                            } else if p.by == me.public() {
+                                format!("Its files are cut off now. Signing in with it ends when you remove it again in {hours} hour(s), unless another device disputes it or it is put on hold; your recovery key decides it at once.")
+                            } else {
+                                format!("Its files are cut off now. Signing in with it ends in {hours} hour(s), unless your recovery key calls it off.")
+                            }),
+                            ..Step::default()
+                        }
+                    }
+                    None => Step {
+                        done: true,
+                        ..Step::default()
+                    },
                 }
             }
             Manage::AddSecurityKey { pin, key_pin } => {
@@ -672,6 +1008,82 @@ impl Device {
                 let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
                 let out = a.enroll(&account, &b.username, &salt(&users.owner(), PASSKEY), None)?;
                 self.add_way(&users, &account, me.as_ref(), PASSKEY, way_secret(PASSKEY, out.secret.as_ref()), None)?
+            }
+            Manage::NewRecovery { key, pin } => {
+                self.ask_again(pin)?;
+                let old = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if st.signin.accounts[i].root != old.owner() {
+                    return Err("that is not this account's recovery key".into());
+                }
+                let new = Keys::generate().map_err(|e| e.to_string())?;
+                let shown = Zeroizing::new(new.recovery_key());
+                *self.replacing.lock().unwrap_or_else(|e| e.into_inner()) = Some((old, new, now()));
+                Step {
+                    recovery: Some(shown.to_string()),
+                    ..Step::default()
+                }
+            }
+            Manage::ReplaceRecovery => {
+                let (old, new, at) = self
+                    .replacing
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .ok_or("start again: no new recovery key is waiting")?;
+                // a replacement left waiting is forgotten
+                if now().saturating_sub(at) > REPLACING_SECS {
+                    return Err("start again: the new recovery key waited too long".into());
+                }
+                self.hand_over_both(&users, &account, &old, &new)?
+            }
+            Manage::DecideRemoval { key, recovery, remove, pin } => {
+                self.ask_again(pin)?;
+                let key = hex_key(key)?;
+                let root = Keys::from_recovery(recovery).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if st.signin.accounts[i].root != root.owner() {
+                    return Err("that is not this account's recovery key".into());
+                }
+                if *remove {
+                    // only a removal still waiting is decided: otherwise this would ask anew
+                    if rules::pending_of(&st.signin.accounts[i].pending, &key).is_none() {
+                        return Err("no removal of that way waits any more".into());
+                    }
+                    raced(|| users.remove_way(&account, &Speak(root.signer()), &key))?;
+                } else {
+                    raced(|| users.cancel_removal(&account, &Speak(root.signer()), &key))?;
+                }
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::RenewWithRecovery { recovery, pin } => {
+                self.ask_again(pin)?;
+                let root = Keys::from_recovery(recovery).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                self.with_client_mut(|c| c.renew_with_root(&root).map_err(|e| e.to_string()))?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::DisputeRemoval { key, pin } => {
+                self.ask_again(pin)?;
+                let key = hex_key(key)?;
+                raced(|| users.dispute_removal(&account, &Speak(me.as_ref()), &key))?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::FinishRecovery { old, new, pin } => {
+                self.ask_again(pin)?;
+                let old = Keys::from_recovery(old).map_err(|_| "the old recovery key is not typed as written")?;
+                let new = Keys::from_recovery(new).map_err(|_| "the new recovery key is not typed as written")?;
+                self.finish_recovery(&users, &account, &old, &new)?
             }
             Manage::SetPassword { password, pin } => {
                 self.ask_again(pin)?;
@@ -766,6 +1178,11 @@ impl Device {
         self.users().unwrap().publish_mail_key(&account, &Speak(me.as_ref()), gen, &key).unwrap();
     }
 
+    /// the root in force in the account this device holds
+    pub(crate) fn test_storage_root(&self) -> Key {
+        self.with_client(|c| Ok(c.account().root())).unwrap()
+    }
+
     pub(crate) fn test_device_key(&self) -> String {
         self.with_client(|c| Ok(hex::encode(c.device_key().public())))
             .unwrap_or_default()
@@ -817,5 +1234,21 @@ impl Device {
         commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None)
             .unwrap()
             .stored
+    }
+}
+
+// how long a new recovery key, shown and not yet confirmed saved, is kept
+const REPLACING_SECS: u64 = 15 * 60;
+
+// A sign-in step numbered after the last: another device's step landing
+// first (a stolen one racing, say) makes it Replayed; signed again with the
+// next number, a few times
+fn raced(mut send: impl FnMut() -> Result<(), String>) -> Result<(), String> {
+    let mut tries = 0;
+    loop {
+        match send() {
+            Err(e) if e.contains("Replayed") && tries < 3 => tries += 1,
+            r => return r,
+        }
     }
 }

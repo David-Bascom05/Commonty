@@ -286,10 +286,31 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // the tablet is stolen: the phone revokes it (asked again)
     let tablet_key = tablet.test_device_key();
     assert!(phone.status().account.unwrap().ways.iter().any(|w| w.key == tablet_key));
-    phone.manage(&Manage::Revoke { key: tablet_key.clone(), pin: pin() }).unwrap();
+    let asked = phone.manage(&Manage::Revoke { key: tablet_key.clone(), pin: pin() }).unwrap();
+    // from another approved device it waits a day at the users service, shown
+    // on every device; the recovery key decides it at once
+    assert!(!asked.done && asked.pending.is_some(), "{asked:?}");
+    let k = commonty_accounts::users::hex32(&tablet_key).unwrap();
+    let st = service.lock().unwrap().state().clone();
+    let ann_i = commonty_accounts_core::signin::find(&st.signin, &st.account_named("ann").unwrap()).unwrap();
+    assert!(commonty_accounts_core::signin::listed(&st.signin.accounts[ann_i].ways, &k), "still listed while it waits");
+    assert!(commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &st.account_named("ann").unwrap(), &k), "it still speaks: no device silences another");
+    let waiting = phone.status().account.unwrap().removals;
+    assert_eq!((waiting.len(), waiting[0].key.as_str(), waiting[0].by_me), (1, tablet_key.as_str(), true));
+    let other = commonty_storage::keys::Keys::generate().unwrap().recovery_key();
+    assert!(phone
+        .manage(&Manage::DecideRemoval { key: tablet_key.clone(), recovery: Zeroizing::new(other), remove: true, pin: pin() })
+        .is_err());
+    phone
+        .manage(&Manage::DecideRemoval { key: tablet_key.clone(), recovery: Zeroizing::new(recovery.clone()), remove: true, pin: pin() })
+        .unwrap();
+    assert!(phone.status().account.unwrap().removals.is_empty());
+    // the recovery key typed once: the devices may make the full run of changes again
+    assert!(phone.status().account.unwrap().device_changes_left < commonty_storage::account::DEVICE_RUN as u64);
+    phone.manage(&Manage::RenewWithRecovery { recovery: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap();
+    assert_eq!(phone.status().account.unwrap().device_changes_left, commonty_storage::account::DEVICE_RUN as u64);
     // refused at the users service and at the boxes
     let st = service.lock().unwrap().state().clone();
-    let k = commonty_accounts::users::hex32(&tablet_key).unwrap();
     assert!(!commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &st.account_named("ann").unwrap(), &k));
     tablet.lock(Why::Asked);
     let err = tablet.unlock(Some(PIN)).unwrap_err();
@@ -298,6 +319,81 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     // what the phone writes next, the tablet's old keys do not open
     phone.save_locked("after.txt", b"new").unwrap();
     assert_eq!(phone.view("after.txt").unwrap().text.as_deref(), Some("new"));
+
+    // the recovery key replaced from the phone: the current one typed (and
+    // the device PIN asked again), the new one shown, then saved
+    assert!(phone.manage(&Manage::NewRecovery { key: Zeroizing::new("CRK1-00000".into()), pin: pin() }).is_err());
+    let other = commonty_storage::keys::Keys::generate().unwrap().recovery_key();
+    assert!(phone.manage(&Manage::NewRecovery { key: Zeroizing::new(other), pin: pin() }).is_err(), "another key");
+    let shown = phone.manage(&Manage::NewRecovery { key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap();
+    let replaced = shown.recovery.clone().unwrap();
+    assert!(!shown.done && replaced != recovery);
+    phone.manage(&Manage::ReplaceRecovery).unwrap();
+    assert!(phone.manage(&Manage::ReplaceRecovery).is_err(), "nothing waiting a second time");
+    // the users service took the new root; the boxes hold the hand-over
+    let st = service.lock().unwrap().state().clone();
+    let ann = st.account_named("ann").unwrap();
+    let i = commonty_accounts_core::signin::find(&st.signin, &ann).unwrap();
+    let new_root = commonty_storage::keys::Keys::from_recovery(&replaced).unwrap().owner();
+    let old_root = commonty_storage::keys::Keys::from_recovery(&recovery).unwrap().owner();
+    assert_eq!(st.signin.accounts[i].root, new_root);
+    assert_eq!(st.signin.accounts[i].storage, old_root, "the storage name stays");
+    assert!(!commonty_accounts_core::signin::speaker_ok(&st.signin, &st.names, &ann, &old_root));
+    // the old key signs in nowhere; the new one does and opens the files
+    let lost = w.device("lost-paper");
+    let err = lost.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap_err();
+    assert!(err.contains("replaced") || err.contains("not this account"), "{err}");
+    let found = w.device("new-paper");
+    found
+        .sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(replaced.clone()), pin: pin() })
+        .unwrap();
+    assert_eq!(found.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    // the devices still in read everything, old and new
+    assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    phone.save_locked("after-key.txt", b"newer").unwrap();
+    assert_eq!(phone.view("after-key.txt").unwrap().text.as_deref(), Some("newer"));
+    assert!(!phone.status().account.unwrap().recovery_unfinished);
+
+    // the replacement stopped after each of its steps, as a crash would, and
+    // the app opened again: the key in force is one key at the boxes and the
+    // users service, the step saved first finishes what was started, and the
+    // other key is refused
+    let users_root = || {
+        let st = service.lock().unwrap().state().clone();
+        let i = commonty_accounts_core::signin::find(&st.signin, &ann).unwrap();
+        st.signin.accounts[i].root
+    };
+    let mut current = replaced.clone();
+    let mut phone = phone;
+    for at in ["saved", "sent", "handed", "worker"] {
+        let shown = phone.manage(&Manage::NewRecovery { key: Zeroizing::new(current.clone()), pin: pin() }).unwrap();
+        let next = shown.recovery.clone().unwrap();
+        *crate::account::CRASH_AT.lock().unwrap() = Some(at);
+        let r = phone.manage(&Manage::ReplaceRecovery);
+        *crate::account::CRASH_AT.lock().unwrap() = None;
+        assert!(r.is_err(), "{at}");
+        drop(phone);
+        phone = w.device("phone");
+        phone.unlock(Some(PIN)).unwrap();
+        // the saved step goes to the users service at the unlock: from there
+        // the new key is in force for signing in, and Finish takes it to the
+        // boxes wherever it stopped
+        if phone.status().account.unwrap().recovery_unfinished {
+            phone
+                .manage(&Manage::FinishRecovery { old: Zeroizing::new(current.clone()), new: Zeroizing::new(next.clone()), pin: pin() })
+                .unwrap();
+        }
+        let next_root = commonty_storage::keys::Keys::from_recovery(&next).unwrap().owner();
+        assert_eq!(phone.test_storage_root(), next_root, "{at}: the boxes");
+        assert_eq!(users_root(), next_root, "{at}: the users service");
+        assert!(!phone.status().account.unwrap().recovery_unfinished, "{at}");
+        let lost = w.device(&format!("lost-{at}"));
+        assert!(lost.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current.clone()), pin: pin() }).is_err(), "{at}");
+        current = next;
+    }
+    let found = w.device("found-last");
+    found.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current.clone()), pin: pin() }).unwrap();
+    assert_eq!(found.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
 
     // the owner is never made a member or removed; ann is, by david
     let ann_key = members.iter().find(|m| m["name"] == "ann").unwrap()["key"].as_str().unwrap().to_string();

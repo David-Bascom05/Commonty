@@ -204,6 +204,62 @@ from how it was set up and takes an offered chain only when it is valid for that
 once it holds one, by the boxes' rule; the code's `account::newer`), so whatever boxes serve,
 another owner's valid chain included, it only ever holds chains rooted at its own owner.
 
+## Replacing the recovery key (`Storage/HandOver.lean`, `Storage/HandOverKeys.lean`; storage.md, What is proved 13)
+
+`Storage.HandOver`: the account chain with hand-overs (`handTo`, `witness`): every link after the
+first is signed by the root in force or a device of the link before; a hand-over is signed by the
+root in force, witnessed by a device of the link before (the Rust asks a vouched one, a subset),
+to a key never a root nor a device of the link before; no root is ever a device. A box takes an
+offered chain that extends its own, or a longer branch signed at the fork by the root in force
+that leaves after its last hand-over (`pinned`), or wins the race (`RaceWins`): at the one fork
+where the chains part, the offered branch hands over, a device vouched for at the fork (`Vouched`:
+the first link's, and those a vouched device added; the root alone only removes) took part in it
+(`Backed`: signed a link or witnessed a hand-over while still listed), and none took part in the
+held branch. `past_pin_only_race`: a chain that leaves the held one at or before a hand-over it
+holds is taken only by that race; `race_at_fork`: only where the two chains part;
+`race_backed`: only when such a device took part; `unbacked_never_wins`: removing every vouched
+device with the root wins nothing; `backed_never_rolled_back`: a held branch such a device took
+part in is never displaced; `owner_wins_race`: the owner's backed branch takes a box a rival
+reached first. `run_keeps_hand_over`, `second_hand_over_refused`, `one_successor` and
+`old_root_refused` hold for every run of offers no device of the account (up to the hand-over,
+`DevicesUpTo`) took part in, so for everything a holder of the old key alone (with devices of its
+own making) can make: a box keeps the hand-over it took, a recovery-path one included, the old
+root signs no later link and the box takes no record or request it signs. `run_valid`: what a
+box holds stays valid. The code's rules: `account.chain_ok_spec`, `race_wins_spec`,
+`past_pin_only_race`, `old_root_refused` (`proofs/code/`).
+
+`Accounts.Vouched` (accounts.md, Losing things): the users Worker's side. `attacker_keeps_vouched`:
+the holder of the old recovery key and of ways it added (none vouched), within a week of log
+time, removes no vouched way and cannot hand the root over, whatever it signs or replays;
+`vouched_step_clears`: any step of a vouched way cancels every ask; `rotate_clears`: a hand-over
+leaves nothing the old root asked and lists only vouched ways; `lost_all_recovers`: with every
+device lost, the recovery key alone adds a device, asks, removes the lost ways a week later and
+hands the root over, and the new device is vouched.
+
+`Accounts.Removals` (accounts.md, Losing things): removing a vouched way, and "Is this you?".
+`gone_only_by_completion`: a way leaves only by a completed ask; `one_device_silences_none`: a
+way's ask removes nobody and silences nobody; `device_completion_waits` and
+`vouched_ask_waits_a_day`: any completion but the root's is by the way that asked, after its
+full wait (a day from a vouched way), never of a disputed ask; `target_cannot_escape`: a way
+asked of adds, asks and completes nothing; `held_decided_by_root`: a held ask is completed by
+the root alone; `hold_keeps_target_silent`: while held, the way it would remove takes no step;
+`hold_only_delays` and `hold_never_unsuspends`: a hold changes no way, ask or root, and every
+other step taken with holds is taken without them.
+
+`anchored_keeps`: a box that takes a chain only at the users log's root (`astep`, `arun`) keeps
+what it holds, an empty box included, against every offer at a root the log does not hold:
+whatever a holder of the old key and keys of its own offers; `anchored_takes_owner`,
+`anchored_within`: the anchor only narrows what a box takes.
+
+`Storage.HandOverKeys`: symbolic, as `Storage.Generations`, with numbered roots.
+`sealed_only_to_new_root`: when every link seals only to its recovery half and devices and the
+recovery half changes only at a hand-over (the code's `chain_ok`, `account.sealed_after_hand_over`),
+every link from a hand-over to the new root on seals only to the new root and the devices.
+`old_root_learns_nothing_new` and `hand_over_safe`: a holder of the old key, of every generation
+before the hand-over and of everything boxes store learns no later generation, so opens no
+bundle rewritten after it. `new_root_reaches_all`: the new key alone reaches every generation.
+What the old key still opens (whatever it copied before) is in storage.md.
+
 ## Where boxes are (`Storage/Located.lean`)
 
 The placement proofs take each place's region and home as given. `Storage.Located`: a device

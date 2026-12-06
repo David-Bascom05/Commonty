@@ -122,25 +122,159 @@ about them. Git (git.md) and storage (storage.md) build on it.
 
 - A lost device or passkey: any other one adds a replacement.
 - Passkeys all lost: a device already signed in can register new ones.
-- Everything lost but the recovery key: it restores the account and every
-  file.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:
   signed by the root in force, co-signed by the new root, which must be a
-  key nobody uses or is waiting for. The old root joins the account's
-  removed keys, so it never speaks for the account or anyone again, and
-  signing in with it is refused. The account's storage name (the first
-  root) is kept beside it, since the root no longer names it. The app
-  hands over at the boxes first and at the users Worker only once a box
-  holds the hand-over; the signed step waits on the device and is sent
-  again until taken. The step names no name, so the names log's rule
-  cut-over (records before `RULE_CUTOVER` meet only the first name rule)
-  does not touch it.
+  key nobody uses or is waiting for, and by a vouched way (any listed way
+  when none is vouched), all over this account, its old root, the witness
+  and the step's number. The old root joins the account's removed keys, so
+  it never speaks for the account or anyone again, and signing in with it
+  is refused. Whatever it asked (below) is dropped, and so are the ways no
+  vouched way brought in; with none vouched, the witness alone is vouched
+  from then on and every other way is dropped. The account's storage name
+  (the first root) is kept beside it, since the root no longer names it; an
+  account rotates at most 32 times (`MAX_ROTATIONS`, as many hand-overs as
+  a storage chain takes). The app signs the users Worker's step, saves it on
+  the device and sends it first: the users Worker takes one rotation of the
+  old root, so a second device replacing the key at the same time stops
+  there and the boxes never split between two new keys. Then it hands over
+  at the boxes and tells the storage Worker. A saved step not yet taken is
+  sent at every unlock and sync; one refused for good is dropped. The app
+  says done only when every box, the storage Worker and the users Worker
+  hold the new key, and what is left otherwise; Settings shows the
+  replacement unfinished while the users Worker and the boxes disagree,
+  and Finish (both keys again) takes it on from wherever it stopped. The
+  step names no name, so the names log's rule cut-over (records before
+  `RULE_CUTOVER` meet only the first name rule) does not touch it.
+- Vouched ways. The first device is vouched for, and so is any device a
+  vouched way adds; the recovery key, or a way it added, adds unvouched
+  ones. Only devices are ever vouched or witness a rotation: a password,
+  passkey or security key never is, so learning a password with the old
+  recovery key gives nothing. A rotation step is good for a day (its number
+  is the log time it is good until).
+- Removing a vouched way is always asked first, then done by the same step
+  of whoever asked once the wait is over:
+  - From a vouched way (or a passkey, password or security key a vouched
+    way added): a day (`DAY`). Any other vouched device (not the one asked
+    of) may dispute it ("Not me"); a disputed ask is the recovery key's to
+    decide, and the way that asked removes nothing more meanwhile. A
+    device's step does not cancel it.
+  - From the recovery key or an unvouched way: a week (`WAIT`, David's to
+    tune). Any step of a vouched way cancels it; the app, on a vouched
+    device, contests at every unlock and sync (a contest needs something
+    to cancel, and these are asked at most once an hour).
+  - The recovery key asking again for a way whose removal was contested:
+    two weeks (`SECOND`), and not contested.
+  - The recovery key calls off any ask (`cancel-removal`), and completes a
+    device's ask at once (`remove-way`). It never hurries an unvouched
+    way's ask, or the old key would add a way, have it ask, and skip the
+    week. A new root drops every ask.
+- Who may do what. One function decides it (`signin::may`), for the
+  users Worker's every step and request, by the state of the way that
+  signs. The powers: use (reading, the daily heartbeat), password sign-in,
+  contest, dispute, remove (asking or completing), grant (a new way, a
+  password, any names-log step but the heartbeat) and redirect (the
+  outside address, the mail key), and witnessing the recovery key's rotation.
+
+  ```
+  state of the way             use  sign-in  contest  dispute  remove  grant  redirect  witness
+  the recovery key (root)      yes  yes      yes      yes      yes     yes    yes       -
+  no ask of it or by it        yes  yes      yes      yes      yes     yes    yes       yes
+  its removal asked            yes  no       yes      yes      (2)     no     no        (1)
+  its own ask disputed         yes  yes      yes      yes      no      yes    yes       yes
+  its removal held             no   no       yes      no       no      no     no        no
+  its own ask held             yes  yes      yes      no       no      no     no        no
+  any ask of the account held  as above, and no grant or redirect
+
+  (1) only if the recovery key or an unvouched way asked, or the ask is
+      contestable: the rotation drops it; not if a device asked.
+  (2) it finishes an ask of its own made before its removal was asked, and
+      asks or finishes nothing else: an ask back stops nothing begun.
+
+  And holding: a hold link is mailed for a vouched way's ask only to
+  addresses set neither by the way asked of, nor by the way that asked,
+  nor by a way in its line of adds added within a week before the ask. A witness asked of by the recovery key may
+  still witness (the rotation drops that ask).
+
+  The worst case, proved: a dispute or a hold removes nothing, and a
+  disputed or held ask is completed by the recovery key alone. Ways a
+  target added before the ask can still dispute, set the outside address,
+  and so receive the hold link at an address of theirs and hold the
+  target's removal (the log cannot tell them from the owner's own devices
+  that way approved). At worst that leaves the ask to the recovery key;
+  it never gets an owner's device removed.
+  ```
+
+  A new outside address (not one of those left this week) is also
+  refused once eight were left this week. A way that asked 256 removals
+  since the last rotation asks no more; the recovery key is never counted,
+  so one way's asks never stop it or another way from asking, cancelling
+  or removing. Completing a held ask is the
+  recovery key's alone; a way never disputes
+  its own removal; the rules above (who asks, the waits) apply on top. So a
+  way whose removal is asked never escapes it through a way of its own, and
+  no single device silences the others: a stolen device asking to remove
+  every other one leaves each of them using the account, contesting and
+  disputing, and none goes before the day.
+- Every device shows each removal waiting (Settings, Removals waiting, and
+  on Home when another way asked), with who asked and when it takes
+  effect; the recovery key decides it there.
+- "Is this you?" Each ask is also mailed to the member's outside address,
+  in the style of a new-sign-in email: what is being removed, by which
+  kind of way, and when it takes effect. An ask by a vouched way carries a
+  "No, it wasn't me" link. The link is signed by the users key, names the
+  account, the two keys and the times and no secret, works once, and
+  expires when the ask would take effect. Opening it changes nothing (mail
+  scanners open links); its button puts that one ask on hold. A held ask
+  is decided by the recovery key alone; while it is held the way it would
+  remove signs nothing, and the way that asked grants, redirects and
+  removes nothing (the page says so). Whoever clicks, a thief's device is
+  stopped: the one being removed, or the one that asked. The link never approves, removes or recovers
+  anything: a hijacked inbox can at most delay a removal until the
+  recovery key decides it. Every address changed away from in the last week is
+  mailed too, so a way that changed it first, once or more, hides no ask;
+  each change is itself an "Is this you?" to the address it leaves and to
+  those, and at most eight new addresses are taken in a week (changing back to
+  one of them always works), one change in ten minutes. A removal never
+  carries a hold link to an address the way being removed set, or the way
+  that asked set, or a way in its line of adds added within a week before
+  the ask or since: neither holds its own ask or removal from an address of
+  its own, and the owner's devices a stolen asker approved long before
+  still get the link. A device's own access to files is cut at the boxes
+  at once (storage.md); the mail says so.
+- The wait, plainly. Today the old recovery key needs no wait at all; with
+  it, someone holding the old key alone can still remove the owner's
+  vouched ways and replace the key at the users Worker if no vouched
+  device of the owner's unlocks or syncs for the whole wait. A longer wait
+  protects an owner away longer; a shorter one lets an owner with only the
+  recovery key replace it sooner.
+- Steps go one by one: each sign-in step but the rotation must carry the
+  number after the last, so none skips ahead and freezes the account. The
+  rotation carries none that counts: the root in force signs it and is
+  removed by it, so it never applies twice and no other step stales it.
+  Records before `SIGNIN_CUTOVER` (the live log's first three) met the
+  first rules, numbers only rising and a removal done at once, and replay
+  under them.
+- Room: between rotations an account adds at most 256 keys through
+  vouched ways and 256 through the recovery key or unvouched ways, counted
+  apart, so the old key's adds never use up the owner's room, and each way
+  asks at most 256 removals (the recovery key is not counted); a rotation
+  starts every count again and is never refused for room.
+- Everything lost but the recovery key: it signs in, adds a device and uses
+  the account at once, files included. To replace the key it asks to
+  remove the lost ways, removes them after the wait, then replaces the key,
+  witnessed by the new device, which alone is vouched from then on (it
+  approves the others again). A lost device someone else holds can stop
+  that by contesting; remove it from another vouched device if there is
+  one.
 - Everything lost, recovery key included: the account and its files are gone
   for good. There is no admin reset and no recovery contacts: nobody else can
   ever take an account over or open its files.
-- A stolen device is revoked from any other device or passkey. It is cut off at
-  once: its key is removed, and boxes and the Worker refuse it. What is written
+- A stolen device is revoked from any other device or passkey. It is cut off
+  from its files at once: the boxes and the storage Worker refuse it. At
+  the users Worker its removal waits a day as above (a week from a way the
+  recovery key alone added), during which it grants and redirects nothing
+  and removes no other device; the recovery key ends it at once. What is written
   next uses keys it never had, and older data is re-encrypted in the
   background. What it had already cached cannot be taken back, so device keys
   live in the device's secure hardware and the cache is encrypted at rest.
@@ -283,6 +417,12 @@ Nobody should be able to put an account, a box and a place together.
 7. No account stores more than its limit.
 8. A guest can read and never change anything; someone who left an
    organisation cannot open what it writes after they left.
+9. No single device silences the others: a removal one way asks leaves every
+   other way speaking, and completes only after its wait, by the way that
+   asked, unless disputed; a way whose removal is asked adds no way, so it
+   never escapes its removal.
+10. The "Is this you?" link only delays: a held removal is decided by the
+    recovery key alone, and a hold adds, removes and approves nothing.
 
 ## Later
 
@@ -326,7 +466,8 @@ Built:
   webauthn.dll on Windows) and passkeys (Windows, Android) that unlock with
   the person verified, a password, the recovery key, the reminder, revoking
   a device or way at the users Worker and the boxes, asked again for
-  revokes and changes to the ways in.
+  revokes and changes to the ways in, and replacing the recovery key
+  (Settings, Account; `rotate-root` at the users Worker).
 - A test from end to end, headless: the command makes the first invite, the
   first person signs up with it and invites, a device signs up with a held
   name, a second joins by code

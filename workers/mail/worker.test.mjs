@@ -9,7 +9,7 @@ import {
 import { local } from './local.mjs';
 import worker, {
   CONTEXT, MOST, NAMES_CONTEXT, readAtMost, PIECE, StreamSealer, checkNames, decodeSealed, deliver, encodeSealed, hex, holdSigned, join, kind,
-  makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex,
+  makeAlias, mayDrop, nonce, openSealed, switchAlias, unhex, smallOrder, verify, canonical,
 } from './worker.js';
 
 // what the Rust side made (cargo run -p commonty-mail --example fixture)
@@ -529,10 +529,10 @@ test('notices: invites, new devices and address changes only, to addresses Cloud
   assert.equal((await notice(env, users, 'device', { email, username: 'ann', device: 'Pixel 9', when: now() }))[0], 200);
   assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann', when: now() }))[0], 200);
   assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann' }))[0], 400);
-  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices and address changes are sent']);
+  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices, address changes and removals are sent']);
   assert.equal((await notice(env, users, 'device', { email: 'not an address', username: 'ann', device: 'x', when: 1 }))[0], 400);
   assert.equal(sent.length, 3);
-  assert.equal(sent[2].subject, 'The email address of your Commonty account was changed');
+  assert.equal(sent[2].subject, 'Is this you?');
   assert.equal(sent[0].subject, 'You are invited to Commonty');
   assert.match(sent[0].text, /ann invited you to Commonty\.\n\nTo join, open this link on the device you will use: https:\/\/commonty\.org\/join#abc/);
   assert.equal(sent[1].subject, 'A new device signed in to your Commonty account');
@@ -544,6 +544,30 @@ test('notices: invites, new devices and address changes only, to addresses Cloud
   assert.match(sent[0].html, /href="https:\/\/commonty\.org\/join#abc"/);
   assert.match(sent[1].html, /<b>Pixel 9<\/b> was added to <b>ann<\/b>/);
   assert.ok(sent.every((m) => typeof m.html === 'string' && !m.html.includes('<script')));
+});
+
+test('"Is this you?": a removal asked, with a link that only holds it', async () => {
+  const { env, sent } = service();
+  const addresses = [{ email: 'ann@example.org', verified: '2026-12-04T12:01:00Z' }];
+  cloudflare(addresses);
+  const email = 'ann@example.org';
+  const ask = { email, username: 'ann', way: 'device', asker: 'device', when: now(), until: now() + 86400, hold: 'AbC_-9' };
+  assert.equal((await notice(env, users, 'removal', ask))[0], 200);
+  assert.equal(sent[0].subject, 'Is this you?');
+  assert.match(sent[0].text, /A device signed in to your account asked to remove a device from the account ann/);
+  assert.match(sent[0].text, /put it on hold: https:\/\/users\.commonty\.org\/v1\/is-this-you\?t=AbC_-9/);
+  assert.match(sent[0].html, /href="https:\/\/users\.commonty\.org\/v1\/is-this-you\?t=AbC_-9"[^>]*>No, it wasn&#39;t me</);
+  // the recovery key's ask: no link
+  assert.equal((await notice(env, users, 'removal', { ...ask, asker: 'recovery key', hold: null }))[0], 200);
+  assert.ok(!sent[1].text.includes('is-this-you') && !sent[1].html.includes('is-this-you'));
+  // only a token, never a link of the asker's choosing
+  for (const hold of ['https://evil.example/x', 'a b', 'x'.repeat(401), 7]) {
+    assert.equal((await notice(env, users, 'removal', { ...ask, hold }))[0], 400);
+  }
+  assert.equal((await notice(env, users, 'removal', { ...ask, asker: 'admin' }))[0], 400);
+  assert.equal((await notice(env, users, 'removal', { ...ask, way: 'x' }))[0], 400);
+  assert.equal((await notice(env, stranger, 'removal', ask))[0], 403);
+  assert.equal(sent.length, 2);
 });
 
 const U = { spf: 'unverified', dkim: 'unverified', dmarc: 'unverified' };
@@ -927,4 +951,30 @@ test('at most one wake a minute per device, and one failing again and again is f
     await worker.email(incoming('ann@commonty.org', bytes(10)), env);
   }
   assert.ok(env.HOLD.get(ANN).kept.get(`push:${annPhone.pub}`));
+});
+
+// a small-order key never signs (it verifies forged signatures under a plain check)
+test('a small-order key signs nothing', () => {
+  const identity = new Uint8Array(32); identity[0] = 1;
+  assert.equal(smallOrder(identity), true);
+  const p = new Uint8Array(32).fill(0xff); p[0] = 0xec; p[31] = 0xff;
+  assert.equal(smallOrder(p), true, 'the top bit is ignored');
+  assert.equal(smallOrder(new Uint8Array(32).fill(7)), false);
+});
+
+// a small-order R, signed with a real key (storage/store/src/keys.rs,
+// a_small_order_r_signs_nothing): WebCrypto takes it, this Worker does not
+test('a small-order R signs nothing', async () => {
+  assert.equal(await verify(unhex('5205d287edc0e48a18528cc1cf2bde5a8aea3917244188c0fa8f0368826ff5bf'), unhex('636f6d6d6f6e747920736d616c6c2d6f726465722052'), unhex('01000000000000000000000000000000000000000000000000000000000000000ed2c78d8e94fa0e28ce94f0947dea57b643fe8b5f998abc6a9e9bb4fb282a0b')), false);
+});
+
+// y at or above 2^255 - 19 is a second encoding of a point: refused
+test('only canonical points sign', () => {
+  const p = new Uint8Array(32).fill(0xff); p[0] = 0xed; p[31] = 0x7f;
+  assert.equal(canonical(p), false);
+  const below = Uint8Array.from(p); below[0] = 0xec;
+  assert.equal(canonical(below), true);
+  const high = Uint8Array.from(p); high[0] = 0xee;
+  assert.equal(canonical(high), false);
+  assert.equal(canonical(new Uint8Array(32)), true);
 });

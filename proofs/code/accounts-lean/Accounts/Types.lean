@@ -228,40 +228,72 @@ inductive org.Refused where
 | Exhausted : org.Refused
 | NoSuccessor : org.Refused
 
+/-- [commonty_accounts_core::signin::AskCount]
+    Source: 'core/accounts/core/src/signin.rs', lines 69:0-72:1
+    Visibility: public -/
+structure signin.AskCount where
+  «by» : Array Std.U8 32#usize
+  n : Std.U64
+
+/-- [commonty_accounts_core::signin::Pending]
+    Source: 'core/accounts/core/src/signin.rs', lines 76:0-91:1
+    Visibility: public -/
+structure signin.Pending where
+  key : Array Std.U8 32#usize
+  since : Std.U64
+  «by» : Array Std.U8 32#usize
+  wait : Std.U64
+  contestable : Bool
+  disputed : Bool
+
 /-- [commonty_accounts_core::signin::Way]
-    Source: 'core/accounts/core/src/signin.rs', lines 30:0-33:1
+    Source: 'core/accounts/core/src/signin.rs', lines 94:0-97:1
     Visibility: public -/
 structure signin.Way where
   key : Array Std.U8 32#usize
   kind : Std.U8
 
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 36:0-45:1
+    Source: 'core/accounts/core/src/signin.rs', lines 100:0-134:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
   root : Array Std.U8 32#usize
+  storage : Array Std.U8 32#usize
   ways : alloc.vec.Vec signin.Way
   removed : alloc.vec.Vec (Array Std.U8 32#usize)
   last : Std.U64
+  vouched : alloc.vec.Vec (Array Std.U8 32#usize)
+  pending : alloc.vec.Vec signin.Pending
+  vouched_adds : Std.U64
+  other_adds : Std.U64
+  rotations : Std.U64
+  asked_at : Std.U64
+  endorsed : alloc.vec.Vec (Array Std.U8 32#usize)
+  contested : alloc.vec.Vec (Array Std.U8 32#usize)
+  asks : alloc.vec.Vec signin.AskCount
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 48:0-50:1
+    Source: 'core/accounts/core/src/signin.rs', lines 137:0-139:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 53:0-58:1
+    Source: 'core/accounts/core/src/signin.rs', lines 142:0-157:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
 | Register : Array Std.U8 32#usize → signin.Way → signin.Change
 | Add : signin.Way → signin.Change
 | Remove : Array Std.U8 32#usize → signin.Change
+| Root : Array Std.U8 32#usize → Array Std.U8 32#usize → signin.Change
+| Contest : signin.Change
+| Cancel : Array Std.U8 32#usize → signin.Change
+| Dispute : Array Std.U8 32#usize → signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 61:0-69:1
+    Source: 'core/accounts/core/src/signin.rs', lines 160:0-170:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -269,9 +301,10 @@ structure signin.Step where
   seq : Std.U64
   change : signin.Change
   proven : Bool
+  «at» : Std.U64
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 72:0-90:1
+    Source: 'core/accounts/core/src/signin.rs', lines 173:0-197:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where
@@ -287,5 +320,31 @@ inductive signin.SignInRefused where
 | TooManyWays : signin.SignInRefused
 | NotProven : signin.SignInRefused
 | Removed : signin.SignInRefused
+| Waiting : signin.SignInRefused
+| TooManyRotations : signin.SignInRefused
+| Held : signin.SignInRefused
+
+/-- [commonty_accounts_core::signin::Power]
+    Source: 'core/accounts/core/src/signin.rs', lines 513:0-530:1
+    Visibility: public -/
+@[discriminant isize]
+inductive signin.Power where
+| Use : signin.Power
+| SignIn : signin.Power
+| Contest : signin.Power
+| Dispute : signin.Power
+| Remove : signin.Power
+| Finish : Std.U64 → signin.Power
+| Grant : signin.Power
+| Redirect : signin.Power
+| Witness : signin.Power
+
+/-- [commonty_accounts_core::signin::HoldRef]
+    Source: 'core/accounts/core/src/signin.rs', lines 505:0-509:1
+    Visibility: public -/
+structure signin.HoldRef where
+  key : Array Std.U8 32#usize
+  «by» : Array Std.U8 32#usize
+  since : Std.U64
 
 end AccountsCore

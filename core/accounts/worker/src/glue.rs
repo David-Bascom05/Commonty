@@ -203,7 +203,13 @@ impl DurableObject for Users {
             console_error!("the mail Worker: {e}");
         }
         let headers = Headers::new();
-        headers.set("content-type", "application/json")?;
+        if url.path() == crate::held::PAGE_PATH {
+            for (k, v) in crate::held::PAGE_HEADERS {
+                headers.set(k, v)?;
+            }
+        } else {
+            headers.set("content-type", "application/json")?;
+        }
         Ok(Response::ok(reply.body)?
             .with_status(reply.status)
             .with_headers(headers))

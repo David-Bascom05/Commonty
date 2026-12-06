@@ -284,7 +284,11 @@ impl Scanner {
             }
             return Ok(None);
         }
-        if self.names.root_of(&meta.username) != Some(*owner) {
+        // the names log gives a username's account its storage name, which a
+        // replaced recovery key leaves as it was, so serving never waits on
+        // the users service and the boxes agreeing on the root in force; a
+        // box with no valid chain for the owner serves nothing of it
+        if signers.root.is_none() || self.names.root_of(&meta.username) != Some(*owner) {
             self.unserve(Some(owner), &meta.username, repo, Some(&dir));
             return Err(format!("{} is not the name of this owner in the names log", meta.username));
         }

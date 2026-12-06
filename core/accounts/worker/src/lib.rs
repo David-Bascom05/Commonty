@@ -8,6 +8,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local;
+pub mod held;
 pub mod mailside;
 pub mod password;
 pub mod removed;

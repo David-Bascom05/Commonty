@@ -258,7 +258,7 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     pumped(now());
     let changed: Vec<Value> = notices(&notices_file)
         .into_iter()
-        .filter(|n| n["subject"] == "The email address of your Commonty account was changed")
+        .filter(|n| n["subject"] == "Is this you?")
         .collect();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["to"], "ann@example.org");

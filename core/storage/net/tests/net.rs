@@ -66,6 +66,11 @@ impl World {
 
     // n boxes serving the World's owner and `others` too
     fn serving(n: usize, others: &[[u8; 32]]) -> World {
+        World::gated(n, others, None)
+    }
+
+    // and taking chains only at the roots `gate` gives
+    fn gated(n: usize, others: &[[u8; 32]], gate: Option<Arc<commonty_storage_net::removed::RootGate>>) -> World {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -102,6 +107,10 @@ impl World {
                 .with_arbiter(w.arbiter.key())
                 .with_removed(removed.clone()),
             );
+            let server = match &gate {
+                Some(g) => Arc::new(Arc::try_unwrap(server).ok().unwrap().with_roots(g.clone())),
+                None => server,
+            };
             w.boxes.push(Served {
                 key: k,
                 region: format!("region{}", i % 2),
@@ -1610,4 +1619,237 @@ fn a_removed_owner_is_served_nothing_then_erased_and_the_other_owner_is_not() {
         assert!(a_before[i].iter().all(|n| now_a.contains(n)), "box{i} lost a blob of the other owner");
     }
     assert_eq!(a.get("mine").unwrap(), fa);
+}
+
+// Replacing the recovery key (docs/design/storage.md): boxes that take the
+// hand-over refuse the old root at once, for requests, records and chains; a
+// box that missed it refuses the old root's requests once the users log
+// moved, and its chains, and a branch the old root made there meanwhile is taken back with
+// the new key and never taken again.
+#[test]
+fn boxes_refuse_the_old_root_once_they_hold_the_hand_over() {
+    use commonty_storage::account::{Member, ACCOUNT};
+    use commonty_storage::keys::{DeviceKey, FileDeviceKey};
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let mut w = World::gated(3, &[], Some(gate));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let mut first = w.device("laptop");
+    let f = data(200_000, 31);
+    first.put("f", &f).unwrap();
+    first.sync().unwrap();
+    drop(first);
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let owner = w.keys.owner();
+    let old = Keys::from_master(*w.keys.master());
+    let new = Keys::generate().unwrap();
+    let old_signer: Arc<dyn KeySigner> = Arc::new(old.signer().clone());
+    macro_rules! as_old {
+        ($i:expr) => {
+            w.space($i, old_signer.clone())
+        };
+    }
+    assert!(
+        as_old!(0).list("stripes/").is_ok(),
+        "the root in force is the owner"
+    );
+    // box 2 is away during the hand-over; the users log took it first
+    w.stop(2);
+    w.attach(&mut laptop);
+    table.lock().unwrap().as_mut().unwrap().insert(owner, new.owner());
+    let r = laptop.hand_over(&old, &new, false).unwrap();
+    let lagging = place_id(&w.boxes[2].key.verifying_key().to_bytes());
+    assert_eq!(r.pending, vec![lagging]);
+    for i in 0..2 {
+        let s = w.boxes[i].server.signers(&owner);
+        assert!(!s.accepts(&old.owner()) && s.accepts(&new.owner()));
+        assert!(as_old!(i).list("stripes/").is_err());
+        assert!(as_old!(i).put("pieces/ab/x", b"x").is_err());
+        assert!(w
+            .space(i, Arc::new(new.signer().clone()))
+            .list("stripes/")
+            .is_ok());
+    }
+    // a keep record the old root signs is refused, even sent by the laptop
+    let st = laptop
+        .cat
+        .bundles
+        .values()
+        .find_map(|b| b.stripe.clone())
+        .unwrap();
+    let mut kp = Keep {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        rev: 1000,
+        seen: vec![0; st.n() as usize],
+        kept: vec![],
+        signer: [0; 32],
+        signature: [0; 64],
+    };
+    kp.sign(old.signer());
+    let lb = w.space(0, laptop.device_key());
+    assert!(lb
+        .put(&keep_name(&st.bundle, st.k, st.m), &kp.encode())
+        .is_err());
+    // box 2 comes back without the link: the old root is still the owner there
+    w.start(2);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    w.attach(&mut laptop);
+    // the old root is still the root of the chain there, but the users log
+    // has moved on: it signs nothing there either
+    assert_eq!(w.boxes[2].server.signers(&owner).root, Some(old.owner()));
+    assert!(as_old!(2).list("stripes/").is_err());
+    // and a device of its own it adds there, by the old root
+    let extra = FileDeviceKey::from_secret([78; 32]);
+    let xm = Member {
+        id: 78,
+        name: "extra".into(),
+        sign: extra.public(),
+        seal: extra.seal_public(),
+    };
+    let stale = commonty_storage::account::Account::decode(&w.boxes[2].store.get(ACCOUNT).unwrap())
+        .unwrap();
+    let mut fork = stale.clone();
+    let mut devices = fork.devices().to_vec();
+    devices.push(xm.clone());
+    let g0 = old.gen0();
+    fork.append(
+        old.signer(),
+        fork.gen() + 1,
+        old.recovery_public(),
+        devices,
+        &g0,
+        None,
+        &[],
+    )
+    .unwrap();
+    // it is refused there too: the users log holds the new root
+    assert!(as_old!(2).put(ACCOUNT, &fork.encode()).is_err());
+    assert!(!w.boxes[2].server.signers(&owner).accepts(&extra.public()));
+    // the same old-root chain is refused where the hand-over is
+    assert!(as_old!(0).put(ACCOUNT, &fork.encode()).is_err());
+    assert!(lb.put(ACCOUNT, &fork.encode()).is_err());
+    // the laptop's next sync brings box 2 the hand-over
+    laptop.sync().unwrap();
+    assert!(laptop.account_pending().is_empty());
+    let _ = lagging;
+    for b in &w.boxes {
+        let s = b.server.signers(&owner);
+        assert!(!s.accepts(&old.owner()) && !s.accepts(&extra.public()));
+        assert!(s.accepts(&new.owner()) && s.accepts(&laptop.device_key().public()));
+    }
+    assert!(as_old!(2).list("stripes/").is_err());
+    assert!(w
+        .space(2, Arc::new(extra.signing_key()))
+        .list("stripes/")
+        .is_err());
+    assert!(as_old!(2).put(ACCOUNT, &fork.encode()).is_err());
+    assert!(as_old!(2).put(ACCOUNT, &stale.encode()).is_err());
+    // the files read with the new key and the laptop
+    laptop.sync().unwrap();
+    assert_eq!(laptop.get("f").unwrap(), f);
+    let dir = w.dir.path().join("rescued");
+    let mut rescued = Client::recover_account(&dir, "rescued", &new.recovery_key(), owner).unwrap();
+    w.attach(&mut rescued);
+    rescued.sync().unwrap();
+    let mut rescued = Client::open(&dir).unwrap();
+    w.attach(&mut rescued);
+    rescued.sync().unwrap();
+    assert_eq!(rescued.get("f").unwrap(), f);
+}
+
+// The users log's roots, as a test sets them; None: the log cannot be read
+struct FakeRoots(Arc<std::sync::Mutex<Option<std::collections::BTreeMap<[u8; 32], [u8; 32]>>>>);
+
+impl commonty_storage_net::removed::RootSource for FakeRoots {
+    fn roots(&self) -> Result<std::collections::BTreeMap<[u8; 32], [u8; 32]>, String> {
+        self.0.lock().unwrap().clone().ok_or_else(|| "the users service cannot be read".into())
+    }
+}
+
+// A box takes a chain only at the root the users log holds for the account
+// (docs/design/storage.md, Replacing the recovery key): a history the old key
+// made up on its own (its own first link, its own hand-over) is refused even
+// by a box that never held the account; the owner's hand-over is taken once
+// the log holds the new root; a log that cannot be read takes only an
+// extension at the root held that adds no one (a revoke goes through).
+#[test]
+fn boxes_take_chains_only_at_the_root_the_users_log_holds() {
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let w = World::gated(3, &[], Some(gate));
+    let owner = w.keys.owner();
+    table.lock().unwrap().as_mut().unwrap().insert(owner, owner);
+    let mut a = w.device("laptop");
+    a.put("f", &data(60_000, 7)).unwrap();
+    a.sync().unwrap();
+    // the old key, on its own: a first link of its own and a hand-over to a key of its own
+    let thief_root = Keys::generate().unwrap();
+    let tk = commonty_storage::keys::FileDeviceKey::from_secret([77; 32]);
+    let tm = commonty_storage::account::Member {
+        id: 77,
+        name: "thief".into(),
+        sign: commonty_storage::keys::KeySigner::public(&tk),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&tk),
+    };
+    let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[6; 32]);
+    let mut made_up = commonty_storage::account::Account::new(owner);
+    made_up.append(w.keys.signer(), 0, w.keys.recovery_public(), vec![tm], &any, None, &[]).unwrap();
+    made_up
+        .hand_over(w.keys.signer(), thief_root.signer(), &tk, thief_root.recovery_public(), &any, &any)
+        .unwrap();
+    assert!(made_up.valid());
+    // the owner replaces the key: the log first, then the boxes
+    let new = Keys::generate().unwrap();
+    table.lock().unwrap().as_mut().unwrap().insert(owner, new.owner());
+    a.hand_over(&w.keys, &new, true).unwrap();
+    for (i, b) in w.boxes.iter().enumerate() {
+        let held = commonty_storage::account::Account::decode(&b.store.get(commonty_storage::account::ACCOUNT).unwrap()).unwrap();
+        assert_eq!(held.root(), new.owner());
+        // the made-up history, at a box holding the account or not, is refused
+        let _ = b;
+        let space = Scoped::new(Arc::new(w.remote_as(i, Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([77; 32])))), &owner);
+        assert!(space.put(commonty_storage::account::ACCOUNT, &made_up.encode()).is_err());
+    }
+    // the log unreadable: an extension at the root held (a revoke, say) is
+    // still taken; a made-up chain at another root still is not
+    *table.lock().unwrap() = None;
+    let mut later = a.account().clone();
+    let d = later.devices().to_vec();
+    later.append(new.signer(), later.gen(), new.recovery_public(), d, &any, None, &[]).unwrap();
+    assert!(Scoped::new(Arc::new(w.remote_as(0, a.device_key())), &owner).put(commonty_storage::account::ACCOUNT, &later.encode()).is_ok());
+    assert_eq!(w.boxes[0].store.get(commonty_storage::account::ACCOUNT).unwrap(), later.encode());
+    // one that adds a device waits for the log
+    let mut more = later.clone();
+    let mut d = more.devices().to_vec();
+    d.push(commonty_storage::account::Member {
+        id: 79,
+        name: "more".into(),
+        sign: commonty_storage::keys::KeySigner::public(&commonty_storage::keys::FileDeviceKey::from_secret([79; 32])),
+        seal: commonty_storage::keys::DeviceKey::seal_public(&commonty_storage::keys::FileDeviceKey::from_secret([79; 32])),
+    });
+    more.append(new.signer(), more.gen(), new.recovery_public(), d, &any, None, &[]).unwrap();
+    assert!(Scoped::new(Arc::new(w.remote_as(0, a.device_key())), &owner).put(commonty_storage::account::ACCOUNT, &more.encode()).is_err());
+    assert_eq!(w.boxes[0].store.get(commonty_storage::account::ACCOUNT).unwrap(), later.encode());
+    let space = Scoped::new(Arc::new(w.remote_as(1, Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([77; 32])))), &owner);
+    assert!(space.put(commonty_storage::account::ACCOUNT, &made_up.encode()).is_err());
+}
+
+// A box with no users log takes the first root's chains only: no hand-over,
+// whoever made it, since nothing anchors the new root
+#[test]
+fn a_box_without_a_users_log_takes_no_hand_over() {
+    let w = World::new(3);
+    let mut a = w.device("laptop");
+    a.put("f", &data(30_000, 8)).unwrap();
+    a.sync().unwrap();
+    let new = Keys::generate().unwrap();
+    assert!(a.hand_over(&w.keys, &new, true).is_err());
+    assert_eq!(a.account().root(), w.keys.owner());
+    for b in &w.boxes {
+        assert!(b.server.signers(&w.keys.owner()).accepts(&w.keys.owner()));
+    }
 }

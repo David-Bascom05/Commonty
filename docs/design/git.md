@@ -370,8 +370,9 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   tags are refused by name. Mirroring to GitHub: later.
 - Owner names: the owner part of an address is a username. A box serves a
   public repository under a username only when the names log says that
-  username's account has the repository's owner key as its root (the
-  storage owner key is the account's root, accounts.md). The device is told
+  username's account has that owner's storage name, its first root (which
+  stays when the recovery key is replaced, storage.md), and the box holds a
+  valid chain for it. The device is told
   its own username once: `commonty-git name <username>`.
 - Public repositories are full copies on every box the device reaches; they
   are not erasure-coded (the ratio question goes away for them).

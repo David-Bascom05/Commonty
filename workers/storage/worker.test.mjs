@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
-  accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease,
-  peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT,
+  Storage,
+  accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
 } from './worker.js';
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
@@ -53,6 +53,20 @@ const placeB = placeId(boxB.pub);
 
 // the service with boxes a and b named by the admin, each having bound its
 // network key with its TPM key (`only` names fewer)
+// The users Worker's roots table, signed with a names key, naming for each
+// owner what `roots` holds when asked: the anchor every account put meets
+async function anchored(env, roots) {
+  const names = key(seed(0x51));
+  env.NAMES_KEY = names.pub;
+  env.USERS = {
+    fetch: async (req) => {
+      const text = JSON.stringify({ roots: { ...roots }, count: 3 });
+      const signature = hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + text)));
+      return new Response(JSON.stringify({ table: text, signature }));
+    },
+  };
+}
+
 async function service({ only = ['a', 'b'], ...more } = {}) {
   const tpms = { a: tpmA, b: tpmB };
   const { env, mail } = local(
@@ -617,6 +631,78 @@ test('devices count while the account lists them', async () => {
   assert.equal((await call(laptop, 'status'))[0], 200);
   assert.equal(await take(fixture.account.two), 409, 'the account before the revoke');
   assert.equal((await call(phone, 'status'))[0], 403);
+});
+
+// The recovery key replaced (docs/design/storage.md, Replacing the recovery
+// key): once this service takes the hand-over, the old root is refused, for
+// requests and chains, and a second hand-over by the old root never replaces
+// the first; before it, the old root's own hand-over would have been taken.
+test('the old root is refused once the hand-over is taken', async () => {
+  const { env, call } = await service();
+  const roots = {};
+  await anchored(env, roots);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  const oldRoot = key(fixture.owner_seed);
+  const newRoot = key(fixture.account.handed_root_seed);
+  const laptop = key(fixture.account.laptop_seed);
+  const handed = decodeAccount(unhex(fixture.account.handed));
+  const race = decodeAccount(unhex(fixture.account.race));
+  const revoked = decodeAccount(unhex(fixture.account.revoked));
+  const checked = await accountCheck(handed, owner.pub);
+  assert.equal(checked.root, newRoot.pub);
+  assert.equal((await accountCheck(race, owner.pub)).root === newRoot.pub, false);
+  assert.equal(pinnedOf(handed), handed.links.length);
+  // either replaces the chain before both; the owner's, witnessed by a
+  // device of the last shared link, replaces the thief's and never the reverse
+  assert.equal(replacesAccount(handed, revoked) && replacesAccount(race, revoked), true);
+  assert.equal(replacesAccount(race, handed), false);
+  assert.equal(replacesAccount(handed, race), true);
+  // a hand-over its new root, or its witness, did not sign is not the owner's
+  for (const back of [64 + 64 + 1, 64 + 1]) {
+    const forged = unhex(fixture.account.handed);
+    forged[forged.length - back] ^= 1;
+    assert.equal(await accountCheck(decodeAccount(forged), owner.pub), null);
+  }
+  roots[owner.pub] = oldRoot.pub;
+  assert.equal(await take(fixture.account.revoked), 200);
+  assert.equal((await call(oldRoot, 'status'))[0], 200, 'the root before the hand-over');
+  // the users log took the new root first: the old root signs nothing here
+  // even before the hand-over reaches this service
+  roots[owner.pub] = newRoot.pub;
+  later(11);
+  assert.equal((await call(oldRoot, 'status'))[0], 403, 'the old root once the users log moved');
+  // and while the users log cannot be read, it stays refused
+  const reachable = env.USERS;
+  env.USERS = { fetch: async () => { throw new Error('down'); } };
+  later(11);
+  assert.equal((await call(oldRoot, 'status'))[0], 403, 'the old root with the users log down');
+  env.USERS = reachable;
+  later(11);
+  assert.equal((await call(laptop, 'status'))[0], 200);
+  assert.equal(await take(fixture.account.handed), 200);
+  assert.equal((await call(oldRoot, 'status'))[0], 403, 'the old root after it');
+  assert.equal((await call(newRoot, 'status'))[0], 200);
+  assert.equal((await call(laptop, 'status'))[0], 200);
+  assert.equal(await take(fixture.account.race), 409, 'the old root\'s second hand-over');
+  assert.equal(await take(fixture.account.revoked), 409);
+  assert.equal((await call(oldRoot, 'status'))[0], 403);
+  // a service that took the thief's rival first (only possible where the
+  // anchor held the thief's root): the owner's replaces it by the race
+  const { env: env2 } = await service();
+  const roots2 = {};
+  await anchored(env2, roots2);
+  const take2 = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env2)).status;
+  roots2[owner.pub] = oldRoot.pub;
+  assert.equal(await take2(fixture.account.revoked), 200);
+  roots2[owner.pub] = (await accountCheck(race, owner.pub)).root;
+  later(11);
+  assert.equal(await take2(fixture.account.race), 200);
+  roots2[owner.pub] = newRoot.pub;
+  later(11);
+  assert.equal(await take2(fixture.account.handed), 200, 'the owner wins');
+  assert.equal(await take2(fixture.account.race), 409);
 });
 
 // Another owner the boxes serve uses the relay with its own account; an
@@ -1222,7 +1308,13 @@ test('a removed member is refused at once and forgotten after the grace; nobody 
   let by = names;
   let asks = 0;
   env.USERS = {
-    fetch: async () => {
+    fetch: async (req) => {
+      if (String(req.url ?? req).endsWith('/v1/roots')) {
+        // each owner's first root still in force
+        const text = JSON.stringify({ roots: { [owner.pub]: owner.pub, [other]: other }, count: 9 });
+        const signature = hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + text)));
+        return new Response(JSON.stringify({ table: text, signature }));
+      }
       asks += 1;
       const text = JSON.stringify({ ...table, count: 9 });
       const signature = hex(await by.sign(new TextEncoder().encode(REMOVED_CONTEXT + text)));
@@ -1289,4 +1381,225 @@ test('with no names key or users Worker, nobody is removed and nothing is asked'
   env.USERS = { fetch: async () => { asks += 1; return new Response('{}'); } };
   assert.equal((await call(owner, 'status'))[0], 200);
   assert.equal(asks, 0);
+});
+
+// Racing hand-overs, honest and adversarial (storage/net/examples/fixture.rs,
+// race_cases): the service takes exactly what the Rust rule takes
+test('racing hand-overs: the same rule as the boxes', async () => {
+  for (const c of fixture.races) {
+    const held = decodeAccount(unhex(c.held));
+    const next = decodeAccount(unhex(c.new));
+    assert.notEqual(await accountCheck(next, hex(next.owner)), null, c.name);
+    assert.notEqual(await accountCheck(held, hex(held.owner)), null, c.name);
+    assert.equal(replacesAccount(next, held), c.takes, c.name);
+  }
+  // a service holding the thief's chain keeps the owner's of the same length
+  const c = fixture.races.find((x) => x.name === 'owner over thief');
+  const owner = c.new;
+  const { env } = await service({ OWNERS: hex(decodeAccount(unhex(owner)).owner) });
+  const roots = {};
+  await anchored(env, roots);
+  const o = hex(decodeAccount(unhex(owner)).owner);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  roots[o] = (await accountCheck(decodeAccount(unhex(c.held)), o)).root;
+  assert.equal(await take(c.held), 200);
+  roots[o] = (await accountCheck(decodeAccount(unhex(owner)), o)).root;
+  later(11);
+  assert.equal(await take(owner), 200);
+  roots[o] = (await accountCheck(decodeAccount(unhex(c.held)), o)).root;
+  later(11);
+  assert.equal(await take(c.held), 409, 'the thief never takes it back, even where the anchor held its root');
+});
+
+// A small-order key verifies forged signatures under a plain Ed25519 check:
+// here it signs nothing (the identity point, R the identity and S zero)
+test('a small-order key signs nothing', async () => {
+  const identity = new Uint8Array(32); identity[0] = 1;
+  const sig = new Uint8Array(64); sig[0] = 1;
+  assert.equal(smallOrder(identity), true);
+  assert.equal(smallOrder(unhex(fixture.owner)), false);
+  const kp = { owner: identity, signedPart: new TextEncoder().encode('anything'), signature: sig };
+  assert.equal(await keepValid(kp, new Set([hex(identity)])), false);
+});
+
+// a link signed again (the same body, another signature) is the same link:
+// a box holding the copy takes the chain that goes on from the original
+test('a link signed again is the same link', () => {
+  const handed = decodeAccount(unhex(fixture.account.handed));
+  const twin = decodeAccount(unhex(fixture.account.handed));
+  const last = twin.links[twin.links.length - 1];
+  const raw = Uint8Array.from(last.raw);
+  raw[raw.length - 1] ^= 1;
+  last.raw = raw;
+  assert.equal(replacesAccount(handed, twin), true);
+  const shorter = decodeAccount(unhex(fixture.account.handed));
+  shorter.links.pop();
+  assert.equal(replacesAccount(handed, shorter), true);
+});
+
+// a small-order R, signed with a real key (storage/store/src/keys.rs,
+// a_small_order_r_signs_nothing): WebCrypto takes it, this Worker does not
+test('a small-order R signs nothing', async () => {
+  assert.equal(await verify(unhex('5205d287edc0e48a18528cc1cf2bde5a8aea3917244188c0fa8f0368826ff5bf'), unhex('636f6d6d6f6e747920736d616c6c2d6f726465722052'), unhex('01000000000000000000000000000000000000000000000000000000000000000ed2c78d8e94fa0e28ce94f0947dea57b643fe8b5f998abc6a9e9bb4fb282a0b')), false);
+});
+
+// y at or above 2^255 - 19 is a second encoding of a point: refused
+test('only canonical points sign', () => {
+  const p = new Uint8Array(32).fill(0xff); p[0] = 0xed; p[31] = 0x7f;
+  assert.equal(canonical(p), false);
+  const below = Uint8Array.from(p); below[0] = 0xec;
+  assert.equal(canonical(below), true);
+  const high = Uint8Array.from(p); high[0] = 0xee;
+  assert.equal(canonical(high), false);
+  assert.equal(canonical(new Uint8Array(32)), true);
+});
+
+// The service takes an account only at the root the users Worker's signed
+// table holds for it: a chain at another root is refused, and when the table
+// cannot be read no new chain is taken (storage/net/src/removed.rs, RootGate)
+test('an account only at the root the users log holds', async () => {
+  const names = key(seed(0x41));
+  const { env } = await service({ NAMES_KEY: names.pub });
+  let roots = { [owner.pub]: 'aa'.repeat(32) };
+  let up = true;
+  env.USERS = {
+    fetch: async () => {
+      if (!up) return new Response('down', { status: 503 });
+      const text = JSON.stringify({ roots, count: 3 });
+      const signature = hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + text)));
+      return new Response(JSON.stringify({ table: text, signature }));
+    },
+  };
+  serving(env);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  assert.equal(await take(fixture.account.two), 409, 'another root in the log');
+  roots = { [owner.pub]: owner.pub };
+  later(11);
+  assert.equal(await take(fixture.account.two), 200);
+  up = false;
+  later(11);
+  assert.equal(await take(fixture.account.handed), 503, 'the log cannot be read: nothing new');
+});
+
+// with no users Worker to anchor a root, a service takes the first root's
+// chains only: no hand-over
+test('no anchor, no hand-over', async () => {
+  const { env } = await service();
+  serving(env);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  assert.equal(await take(fixture.account.revoked), 200);
+  assert.equal(await take(fixture.account.handed), 409);
+});
+
+// The roots a log moved on from load once, for every caller at once, and
+// rows of the first shape (one value holding them all) move to one row each
+test('the roots moved on from load once and keep their old rows', async () => {
+  const kept = new Map([['roots-gone', ['aa:bb']], ['roots-held', [['aa', 'cc']]]]);
+  let lists = 0;
+  const storage = {
+    get: async (k) => structuredClone(kept.get(k)),
+    put: async (k, v) => void kept.set(k, structuredClone(v)),
+    delete: async (k) => void kept.delete(k),
+    list: async ({ prefix = '' } = {}) => {
+      lists += 1;
+      await new Promise((r) => setTimeout(r, 5));
+      return new Map([...kept].filter(([k]) => k.startsWith(prefix)));
+    },
+  };
+  const s = new Storage({ storage }, {});
+  // no anchor: the first root only, so 'bb' would be refused anyway; 'aa' is the owner
+  kept.set('roots-gone', ['aa:aa']);
+  const both = await Promise.all([s.rootRefused('aa', 'aa'), s.rootRefused('aa', 'aa'), s.rootRefused('aa', 'aa')]);
+  assert.deepEqual(both, [true, true, true], 'every caller sees the gone root');
+  assert.equal(lists, 2, 'read once');
+  assert.equal(kept.has('roots-gone'), false);
+  assert.equal(kept.get('roots-gone:aa:aa'), 1);
+  assert.equal(kept.get('roots-held:aa'), 'cc');
+});
+
+// The users log unreadable: what is held stays; a revoke (an extension at
+// the root held that adds no one) is taken, anything else waits
+test('a revoke goes through while the users log cannot be read', async () => {
+  const { env, call } = await service();
+  const roots = { [owner.pub]: owner.pub };
+  await anchored(env, roots);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  const reachable = env.USERS;
+  env.USERS = { fetch: async () => { throw new Error('down'); } };
+  assert.equal(await take(fixture.account.two), 503, 'nothing held: a new chain waits');
+  env.USERS = reachable;
+  later(11);
+  assert.equal(await take(fixture.account.two), 200);
+  env.USERS = { fetch: async () => { throw new Error('down'); } };
+  later(11);
+  assert.equal(await take(fixture.account.revoked), 200, 'the revoke');
+  assert.equal((await call(key(fixture.account.phone_seed), 'status'))[0], 403);
+});
+
+// Two chains put at once while the roots are read: the second, checked
+// against what the first replaced, is refused, as a box refuses it
+test('an account put meanwhile is not overwritten', async () => {
+  const { env } = await service();
+  const roots = { [owner.pub]: owner.pub };
+  await anchored(env, roots);
+  const take = async (h) => (await worker.fetch(
+    new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: h }) }), env)).status;
+  assert.equal(await take(fixture.account.two), 200);
+  const reachable = env.USERS;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  env.USERS = { fetch: async (req) => { await gate; return reachable.fetch(req); } };
+  later(11);
+  const both = Promise.all([take(fixture.account.revoked), take(fixture.account.revoked)]);
+  await new Promise((r) => setTimeout(r, 20));
+  release();
+  const statuses = (await both).sort();
+  assert.deepEqual(statuses, [200, 409]);
+});
+
+// An account body is counted as it is read, whatever its length header says
+test('account bodies are bounded as read', async () => {
+  const { readUpTo } = await import('./worker.js');
+  const stream = (n) => new ReadableStream({ start(c) { c.enqueue(new Uint8Array(n)); c.enqueue(new Uint8Array(n)); c.close(); } });
+  assert.equal((await readUpTo(stream(10), 20)).length, 20);
+  await assert.rejects(readUpTo(stream(11), 20));
+});
+
+// The bounds on one link, and so on a whole account, match the boxes'
+test('an account body takes the longest chain the bounds allow', async () => {
+  const { MOST_LINK_BYTES, MOST_ACCOUNT_BYTES, MOST_ACCOUNT_BODY } = await import('./worker.js');
+  assert.equal(MOST_LINK_BYTES, 22728, 'account.rs MOST_LINK_BYTES');
+  assert.ok(MOST_ACCOUNT_BODY >= 2 * MOST_ACCOUNT_BYTES + 32, 'the longest account in hex, with its JSON');
+});
+
+// An account is kept in parts, each under a stored value's limit; a row of
+// the first shape (the chain in hex, in itself) still reads
+test('a long account is kept in parts', async () => {
+  const kept = new Map();
+  const storage = {
+    get: async (k) => structuredClone(kept.get(k)),
+    put: async (k, v) => {
+      if (v instanceof Uint8Array && v.length > 2_000_000) throw new Error('value too large');
+      kept.set(k, structuredClone(v));
+    },
+    delete: async (k) => void kept.delete(k),
+    list: async ({ prefix = '' } = {}) => new Map([...kept].filter(([k]) => k.startsWith(prefix))),
+  };
+  const s = new Storage({ storage }, { OWNER: 'aa' });
+  const bytes = new Uint8Array(3_000_000).map((_, i) => i % 251);
+  // compared by length and a few bytes: a failing assert never prints megabytes
+  const same = (a, b) => a.length === b.length && [0, 1, 1_048_575, 1_048_576, b.length - 1].every((i) => i >= b.length || a[i] === b[i]);
+  await s.putAccount('aa', { bytes, hash: 'h1', devices: ['d'], root: 'aa' }, undefined);
+  assert.ok(same((await s.getAccount('aa')).bytes, bytes));
+  assert.equal([...kept.keys()].filter((k) => k.startsWith('account#')).length, 3, 'three parts of 1 MiB');
+  const before = await storage.get('account');
+  await s.putAccount('aa', { bytes: new Uint8Array([1, 2]), hash: 'h2', devices: [], root: 'aa' }, before);
+  assert.ok(same((await s.getAccount('aa')).bytes, new Uint8Array([1, 2])));
+  assert.equal([...kept.keys()].filter((k) => k.startsWith('account#')).length, 1, 'the old parts gone');
+  kept.set('account:bb', { bytes: 'ef01', devices: [], root: 'bb' });
+  assert.ok(same((await s.getAccount('bb')).bytes, new Uint8Array([0xef, 0x01])));
 });

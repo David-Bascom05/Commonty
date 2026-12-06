@@ -32,6 +32,8 @@ pub enum Failure {
     Refused(Refused),
     SignIn(SignInRefused),
     Hold(HoldRefused),
+    // a removal put on hold from the member's email: the recovery key decides it
+    Held,
     // the stored log does not replay: never expected, the object refuses to serve
     Corrupt(u64),
 }
@@ -41,7 +43,7 @@ impl Failure {
         match self {
             Failure::Malformed(_) => 400,
             Failure::BadSignature => 403,
-            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) => 409,
+            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) | Failure::Held => 409,
             Failure::Corrupt(_) => 500,
         }
     }
@@ -53,6 +55,7 @@ impl Failure {
             Failure::Refused(r) => format!("refused: {r:?}"),
             Failure::SignIn(r) => format!("refused: {r:?}"),
             Failure::Hold(r) => format!("refused: {r:?}"),
+            Failure::Held => "refused: Held".into(),
             Failure::Corrupt(i) => format!("stored log does not replay at {i}"),
         }
     }
@@ -94,11 +97,15 @@ impl State {
 
     // the record at `index` of the log: its rules, and the name rule of its place in the log
     pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
-        self.apply(act, by)?;
-        if let Act::Names(e) = act {
-            log::fresh_at(e, index).map_err(Failure::Refused)?;
+        match act {
+            Act::SignIn(st) => {
+                signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
+            }
+            Act::Names(e) => {
+                self.apply(act, by)?;
+                log::fresh_at(e, index).map_err(Failure::Refused)
+            }
         }
-        Ok(())
     }
 
     pub fn username(&self, account: &Key) -> Option<String> {
@@ -121,23 +128,53 @@ impl State {
 pub fn check_log(owner: Key, admins: &[String], records: &[Record]) -> Result<State, Failure> {
     let mut st = State::new(owner);
     let mut head = [0u8; 32];
+    check_more(owner, admins, &mut st, &mut head, 0, records)?;
+    Ok(st)
+}
+
+// The log checked on from `from`, the records after those `st` and `head`
+// came from: what a reader that keeps its state applies of each new page
+pub fn check_more(
+    owner: Key,
+    admins: &[String],
+    st: &mut State,
+    head: &mut [u8; 32],
+    from: u64,
+    records: &[Record],
+) -> Result<(), Failure> {
     for (i, r) in records.iter().enumerate() {
-        let i = i as u64;
+        let i = from + i as u64;
         let kind = Kind::from_path(&r.signed.action).ok_or(Failure::Corrupt(i))?;
         let p = to_entry(&owner, kind, &r.signed, r.at).map_err(Failure::Malformed)?;
         if !verify(&owner, admins, &p) {
             return Err(Failure::BadSignature);
         }
-        head = chain(&head, i, r.at, &signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
-        if r.index != i || hex::encode(head) != r.hash {
+        *head = chain(head, i, r.at, &signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
+        if r.index != i || hex::encode(*head) != r.hash {
             return Err(Failure::Corrupt(i));
         }
         st.apply_at(&p.act, &p.by, i)?;
     }
-    Ok(st)
+    Ok(())
 }
 
 pub const PAGE: u64 = 500;
+// at most this many addresses changed away from within a week
+pub const PREV_EMAILS: usize = 8;
+// at most one address change in this long
+pub const EMAIL_EVERY: u64 = 600;
+
+// an address changed away from: until when it still hears, and the way that
+// had set it (hex; none: set at sign-up)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prev {
+    pub address: String,
+    pub until: u64,
+    pub by: Option<String>,
+    // when it was set (rows of the first shapes: unknown)
+    #[serde(default)]
+    pub set_at: Option<u64>,
+}
 // a join request or answer waits this long in the mailbox
 pub const MAILBOX_SECS: u64 = 15 * 60;
 pub const MAILBOX_MAX: usize = 1000;
@@ -175,6 +212,48 @@ pub struct Event {
     pub way: Option<String>,
     pub index: u64,
     pub at: u64,
+    // a removal asked of a vouched way ("removal-asked")
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<Removal>,
+    // the account an address change is of, hex
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+// what a "removal-asked" notice says, and the ask its link holds
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removal {
+    pub account: String,
+    pub key: String,
+    pub by: String,
+    pub since: u64,
+    // when it takes effect
+    pub until: u64,
+    // who asked: "device", "passkey", ..., "recovery key", "unapproved"
+    pub asker: String,
+    // asked by a vouched way: the email carries a hold link
+    pub hold: bool,
+    // a vouched way's step cancels it
+    #[serde(default)]
+    pub contestable: bool,
+}
+
+// an address with its domain in lower case
+pub fn lower_domain(x: &str) -> String {
+    match x.rsplit_once('@') {
+        Some((local, domain)) => format!("{local}@{}", domain.to_ascii_lowercase()),
+        None => x.to_string(),
+    }
+}
+
+// the same address: exactly, but for the case of its domain (the local
+// part is the mail server's to read; a +tag may be another mailbox)
+pub fn same_address(a: &str, b: &str) -> bool {
+    let norm = |x: &str| match x.rsplit_once('@') {
+        Some((local, domain)) => format!("{local}@{}", domain.to_ascii_lowercase()),
+        None => x.to_string(),
+    };
+    norm(a) == norm(b)
 }
 
 pub fn way_name(kind: u8) -> &'static str {
@@ -318,6 +397,23 @@ pub struct Service {
     pub(crate) dir_next_at: u64,
     pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
+    // removals put on hold from email (held.rs), by when they were held
+    pub(crate) held: BTreeMap<u64, crate::held::Held>,
+    pub(crate) next_held: u64,
+    // the address each account changed from, and until when it still hears
+    // of removals asked
+    prev_emails: BTreeMap<Key, Vec<Prev>>,
+    // the way that set each account's current address (none: set at sign-up),
+    // and when it was last changed
+    email_by: BTreeMap<Key, Key>,
+    email_at: BTreeMap<Key, u64>,
+    // when the current address was first set (changing back keeps it)
+    email_set: BTreeMap<Key, u64>,
+    // the address each account signed up with: set by no way, for good
+    signup_email: BTreeMap<Key, String>,
+    // the way (or root) that added each way, and when, from the log: rebuilt
+    // at restore
+    added_by: BTreeMap<Key, (Key, u64)>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -357,6 +453,14 @@ impl Service {
             dir_next_at: 0,
             dir_refused: None,
             mail: None,
+            held: BTreeMap::new(),
+            next_held: 0,
+            prev_emails: BTreeMap::new(),
+            email_by: BTreeMap::new(),
+            email_at: BTreeMap::new(),
+            email_set: BTreeMap::new(),
+            signup_email: BTreeMap::new(),
+            added_by: BTreeMap::new(),
         }
     }
 
@@ -374,6 +478,74 @@ impl Service {
 
     pub fn head(&self) -> Hash {
         self.head
+    }
+
+    // "Is this you?" notices of asks no longer waiting are not sent
+    fn drop_stale_notices(&mut self, w: &mut Writes) {
+        let stale: Vec<u64> = self
+            .outbox
+            .values()
+            .filter(|e| e.event == "removal-asked")
+            .filter(|e| {
+                let Some(r) = &e.removal else { return true };
+                let (Ok(account), Ok(key), Ok(by)) = (hex32(&r.account), hex32(&r.key), hex32(&r.by)) else {
+                    return true;
+                };
+                let Some(a) = signin::find(&self.state.signin, &account) else { return true };
+                !signin::pending_of(&self.state.signin.accounts[a].pending, &key)
+                    .is_some_and(|p| p.by == by && p.since == r.since)
+            })
+            .map(|e| e.n)
+            .collect();
+        for n in stale {
+            self.outbox.remove(&n);
+            w.put.remove(&event_key(n));
+            w.delete.push(event_key(n));
+        }
+    }
+
+    // who added a way, as the log says
+    fn note_added(&mut self, act: &Act, at: u64) {
+        if let Act::SignIn(st) = act {
+            match st.change {
+                Change::Add(w) | Change::Register(_, w) => {
+                    self.added_by.insert(w.key, (st.by, at));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // An address `setter` set is the asker's own: it is the asker, or a way
+    // in the asker's line of adds added, or that set the address, within
+    // WAIT before the ask (or after).
+    // A way added earlier, the owner's own devices a stolen asker approved
+    // long before, counts as no one's
+    pub(crate) fn askers_own(&self, setter: &Key, asker: &Key, since: u64, set_at: Option<u64>) -> bool {
+        if setter == asker {
+            return true;
+        }
+        // added, or the address set, within WAIT before the ask (or since)
+        let set_lately = set_at.is_some_and(|t| t.saturating_add(signin::WAIT) >= since);
+        let recent = set_lately
+            || match self.added_by.get(setter) {
+                Some((_, at)) => at.saturating_add(signin::WAIT) >= since,
+                None => false,
+            };
+        if !recent {
+            return false;
+        }
+        let mut at = *setter;
+        for _ in 0..=self.added_by.len() {
+            if at == *asker {
+                return true;
+            }
+            match self.added_by.get(&at) {
+                Some((parent, _)) if parent != &at => at = *parent,
+                _ => return false,
+            }
+        }
+        false
     }
 
     pub fn len(&self) -> u64 {
@@ -451,6 +623,34 @@ impl Service {
                 s.dir_dirty = v == "1";
             } else if k == "s:dirseq" {
                 s.dir_seq = v.parse().map_err(|_| bad())?;
+            } else if let Some(key) = k.strip_prefix("v:") {
+                // a list with who set each, a list, or one address as rows
+                // were first written
+                #[derive(Deserialize)]
+                #[serde(untagged)]
+                enum Rows {
+                    Full(Vec<Prev>),
+                    Many(Vec<(String, u64)>),
+                    One((String, u64)),
+                }
+                let list = match serde_json::from_str::<Rows>(&v).map_err(|_| bad())? {
+                    Rows::Full(l) => l,
+                    Rows::Many(l) => l.into_iter().map(|(address, until)| Prev { address, until, by: None, set_at: None }).collect(),
+                    Rows::One((address, until)) => vec![Prev { address, until, by: None, set_at: None }],
+                };
+                s.prev_emails.insert(hex32(key).map_err(|_| bad())?, list);
+            } else if let Some(key) = k.strip_prefix("b:") {
+                s.email_by.insert(hex32(key).map_err(|_| bad())?, hex32(&v).map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("f:") {
+                s.signup_email.insert(hex32(key).map_err(|_| bad())?, v);
+            } else if let Some(key) = k.strip_prefix("w:") {
+                s.email_set.insert(hex32(key).map_err(|_| bad())?, v.parse().map_err(|_| bad())?);
+            } else if let Some(key) = k.strip_prefix("t:") {
+                s.email_at.insert(hex32(key).map_err(|_| bad())?, v.parse().map_err(|_| bad())?);
+            } else if let Some(n) = k.strip_prefix("q:") {
+                let n: u64 = n.parse().map_err(|_| bad())?;
+                s.held.insert(n, serde_json::from_str(&v).map_err(|_| bad())?);
+                s.next_held = s.next_held.max(n + 1);
             } else if k == "s:events" {
                 s.next_event = s.next_event.max(v.parse().map_err(|_| bad())?);
             }
@@ -465,6 +665,7 @@ impl Service {
                 return Err(Failure::Corrupt(i));
             }
             s.state.apply_at(&p.act, &p.by, i).map_err(|_| Failure::Corrupt(i))?;
+            s.note_added(&p.act, r.at);
             s.records.push(r);
             s.head = head;
         }
@@ -531,6 +732,24 @@ impl Service {
                     if !hold::may_claim(&holds, &e.signer, n.bytes(), at) {
                         return Err(Failure::Hold(HoldRefused::HeldByOther));
                     }
+                }
+            }
+            if let Act::SignIn(st) = &p.act {
+                self.held_refuses(&state, st)?;
+            }
+            let account = match &p.act {
+                Act::Names(e) => e.signer,
+                Act::SignIn(st) => st.account,
+            };
+            let power = match &p.act {
+                Act::Names(e) => signin::entry_power(&e.action),
+                Act::SignIn(st) => signin::step_power(&state.signin, st),
+            };
+            self.permits(&state, &account, &p.by, power)?;
+            // a rotation's witness grants too, holds included
+            if let Act::SignIn(st) = &p.act {
+                if let Change::Root(_, witness) = st.change {
+                    self.permits(&state, &account, &witness, signin::Power::Witness)?;
                 }
             }
             state.apply(&p.act, &p.by)?;
@@ -614,7 +833,7 @@ impl Service {
             if by_fleet {
                 return Err(Failure::Malformed(Malformed::Action));
             }
-            new_email = Some((target, email.clone()));
+            new_email = Some((target, lower_domain(email)));
         }
         // notices go to the address on file before this batch
         let on_file = self.emails.clone();
@@ -627,6 +846,9 @@ impl Service {
             if !invited_here && on_file.get(&target) != Some(&email) {
                 fresh_address = Some(email.clone());
             }
+            // remembered for good: set at sign-up, by no way
+            w.put.insert(format!("f:{}", hex::encode(target)), email.clone());
+            self.signup_email.insert(target, email.clone());
             self.emails.insert(target, email);
         }
         if let Some((account, (cid, file))) = password {
@@ -673,6 +895,89 @@ impl Service {
                     way,
                     index,
                     at,
+                    removal: None,
+                    account: None,
+                };
+                self.next_event += 1;
+                w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
+                self.outbox.insert(e.n, e.clone());
+                events.push(e);
+            }
+        }
+        // a removal of a vouched way asked: told to the address on file ("Is
+        // this you?"), with a hold link when a vouched way asked
+        let mut told: Vec<(Key, Key)> = Vec::new();
+        for (r, act) in made.iter().zip(&acts) {
+            let Act::SignIn(st) = act else { continue };
+            let Change::Remove(k) = st.change else { continue };
+            // one notice per ask still waiting at the end of the batch
+            if told.contains(&(st.account, k)) {
+                continue;
+            }
+            // each address with the way that set it: the current one (if
+            // any) and those left this week
+            let mut tos: Vec<(String, Option<Key>, Option<u64>)> = Vec::new();
+            if let Some(to) = on_file.get(&st.account) {
+                tos.push((to.clone(), self.email_by.get(&st.account).copied(), self.email_set.get(&st.account).copied()));
+            }
+            for pv in self.prev_emails.get(&st.account).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if at < pv.until {
+                    tos.push((pv.address.clone(), pv.by.as_deref().map(|b| hex32(b).unwrap_or([0; 32])), pv.set_at));
+                }
+            }
+            let Some(a) = signin::find(&state.signin, &st.account) else { continue };
+            let ways = &state.signin.accounts[a];
+            let Some(p) = signin::pending_of(&ways.pending, &k) else { continue };
+            if p.since != st.at || p.by != st.by {
+                continue;
+            }
+            told.push((st.account, k));
+            let kind = |key: &Key| ways.ways.iter().find(|x| x.key == *key).map(|x| x.kind);
+            let asker = if p.by == ways.root {
+                "recovery key".to_string()
+            } else if p.contestable {
+                "unapproved".to_string()
+            } else {
+                way_name(kind(&p.by).unwrap_or(signin::DEVICE)).to_string()
+            };
+            // one notice per address; its link if any record of that address
+            // (current or left) was set by neither the way asked of nor the asker
+            let mut addresses: Vec<(String, bool)> = Vec::new();
+            for (to, set_by, set_at) in &tos {
+                let free = !set_by.is_some_and(|b| b == p.key || self.askers_own(&b, &p.by, p.since, *set_at));
+                match addresses.iter_mut().find(|(a, _)| same_address(a, to)) {
+                    Some(e) => e.1 |= free,
+                    None => addresses.push((to.clone(), free)),
+                }
+            }
+            for (to, free) in addresses {
+                let e = Event {
+                    n: self.next_event,
+                    event: "removal-asked".into(),
+                    to,
+                    username: state.username(&st.account),
+                    by: None,
+                    step: 0,
+                    next_at: at,
+                    code: None,
+                    way: kind(&k).map(|x| way_name(x).to_string()),
+                    index: r.index,
+                    at,
+                    account: None,
+                    removal: Some(Removal {
+                        account: hex::encode(st.account),
+                        key: hex::encode(k),
+                        by: hex::encode(p.by),
+                        since: p.since,
+                        until: p.since.saturating_add(p.wait),
+                        asker: asker.clone(),
+                        // never to an address the way asked of set (it would hold
+                        // its own removal), or the asker or a way it added lately
+                        // set (it would hold its own ask and freeze the way it
+                        // asked of)
+                        hold: crate::held::holdable(&state, &st.account, &p) && free,
+                        contestable: p.contestable,
+                    }),
                 };
                 self.next_event += 1;
                 w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
@@ -728,7 +1033,23 @@ impl Service {
         for a in &acts {
             if let Act::SignIn(st) = a {
                 if let Change::Remove(k) = st.change {
-                    if self.mail_keys.get(&st.account).is_some_and(|m| m.by == hex::encode(k)) {
+                    // only asked (a vouched way, waiting): still listed, its key stays
+                    let still = signin::find(&state.signin, &st.account)
+                        .is_some_and(|i| signin::listed(&state.signin.accounts[i].ways, &k));
+                    if !still && self.mail_keys.get(&st.account).is_some_and(|m| m.by == hex::encode(k)) {
+                        self.mail_keys.remove(&st.account);
+                        w.delete.push(format!("x:{}", hex::encode(st.account)));
+                    }
+                }
+                // a replaced root's mail key goes with it, as a removed way's
+                if let Change::Root(..) = st.change {
+                    let speaks = |by: &str| {
+                        signin::find(&state.signin, &st.account).is_some_and(|i| {
+                            let ways = &state.signin.accounts[i];
+                            by == hex::encode(ways.root) || ways.ways.iter().any(|x| by == hex::encode(x.key))
+                        })
+                    };
+                    if self.mail_keys.get(&st.account).is_some_and(|m| !speaks(&m.by)) {
                         self.mail_keys.remove(&st.account);
                         w.delete.push(format!("x:{}", hex::encode(st.account)));
                     }
@@ -759,9 +1080,14 @@ impl Service {
         self.holds = holds;
         self.head = head;
         self.records.extend(made.iter().cloned());
+        for a in &acts {
+            self.note_added(a, at);
+        }
         if holds_changed {
             self.holds_write(&mut w);
         }
+        self.held_prune(now, &mut w);
+        self.drop_stale_notices(&mut w);
         Ok(Reply {
             status: 200,
             body: json!({ "entries": made }).to_string(),
@@ -787,12 +1113,9 @@ impl Service {
         let name = Name::new(r.name.as_bytes()).ok_or(Failure::Malformed(Malformed::Name))?;
         let mut sig = [0u8; 64];
         hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
-        let key = ed25519_dalek::VerifyingKey::from_bytes(&invite).map_err(|_| Failure::BadSignature)?;
-        key.verify_strict(
-            &hold_bytes(&self.owner, &invite, name.bytes()),
-            &ed25519_dalek::Signature::from_bytes(&sig),
-        )
-        .map_err(|_| Failure::BadSignature)?;
+        if !crate::wire::ed_ok(&invite, &hold_bytes(&self.owner, &invite, name.bytes()), &sig) {
+            return Err(Failure::BadSignature);
+        }
         let at = now.max(self.state.names.now);
         let holds = hold::place(&self.state.names, &self.holds, &invite, &name, at).map_err(Failure::Hold)?;
         self.holds = holds;
@@ -863,19 +1186,41 @@ impl Service {
         }
         let mut sig = [0u8; 64];
         hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
-        let key = ed25519_dalek::VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
-        key.verify_strict(
-            &email_bytes(&self.owner, &account, &by, r.seq, &r.email),
-            &ed25519_dalek::Signature::from_bytes(&sig),
-        )
-        .map_err(|_| Failure::BadSignature)?;
+        if !crate::wire::ed_ok(&by, &email_bytes(&self.owner, &account, &by, r.seq, &r.email), &sig) {
+            return Err(Failure::BadSignature);
+        }
+        // kept with its domain in lower case, so addresses compare as mailed
+        let r = Req { email: lower_domain(&r.email), ..r };
         if signin::find(&self.state.signin, &account).is_none()
             || !signin::speaker_ok(&self.state.signin, &self.state.names, &account, &by)
         {
             return Err(Failure::SignIn(SignInRefused::NotSpeaker));
         }
+        // never from a way whose removal is asked or held, nor while any ask
+        // is held: where "Is this you?" goes does not move
+        self.permits(&self.state, &account, &by, signin::Power::Redirect)?;
         if r.seq <= self.email_seq.get(&account).copied().unwrap_or(0) {
             return Err(Failure::SignIn(SignInRefused::Replayed));
+        }
+        // the address already on file: nothing to change (and no way takes
+        // over who set it)
+        if self.emails.get(&account).is_some_and(|e| same_address(e, &r.email)) {
+            return Err(Failure::SignIn(SignInRefused::Taken));
+        }
+        // every address changed away from in the last week, kept to hear of
+        // removals and of each change after it: never more than PREV_EMAILS
+        let mut prev: Vec<Prev> =
+            self.prev_emails.get(&account).cloned().unwrap_or_default().into_iter().filter(|p| now < p.until).collect();
+        // a new address is refused once PREV_EMAILS were left this week; one
+        // already on the list (changing back) never is
+        let known = prev.iter().any(|p| same_address(&p.address, &r.email));
+        if !known && prev.len() >= PREV_EMAILS {
+            return Err(Failure::SignIn(SignInRefused::Waiting));
+        }
+        // one change in EMAIL_EVERY, back and forth included: the notices
+        // each change sends stay few
+        if self.email_at.get(&account).is_some_and(|t| now < t.saturating_add(EMAIL_EVERY)) {
+            return Err(Failure::SignIn(SignInRefused::Waiting));
         }
         let mut w = Writes::default();
         let mut events = Vec::new();
@@ -893,13 +1238,40 @@ impl Service {
                 way: None,
                 index: self.records.len() as u64,
                 at: now,
+                removal: None,
+                account: Some(hex::encode(account)),
             });
             n += 1;
         };
+        // "Is this you?" to the address it changes from, and to every address
+        // changed away from within the week
+        // (one unsent at a time per address: back and forth sends no more)
+        // (this account's notices only: two accounts may share an address)
+        let me = Some(hex::encode(account));
+        let unsent: Vec<String> = self
+            .outbox
+            .values()
+            .filter(|e| e.event == "address-changed" && e.account == me)
+            .map(|e| e.to.clone())
+            .collect();
+        let mut before = None;
         if let Some(old) = self.emails.get(&account) {
-            add("address-changed", old.clone(), self.state.username(&account));
+            if !unsent.iter().any(|u| same_address(u, old)) {
+                add("address-changed", old.clone(), self.state.username(&account));
+            }
+            before = Some(old.clone());
         }
-        add("verify", r.email.clone(), None);
+        for pv in &prev {
+            let same_as_before = before.as_ref().is_some_and(|b| same_address(b, &pv.address));
+            if !same_as_before && !same_address(&pv.address, &r.email) && !unsent.iter().any(|u| same_address(u, &pv.address)) {
+                add("address-changed", pv.address.clone(), self.state.username(&account));
+            }
+        }
+        // one unsent confirmation per account and address
+        let me_hex = Some(hex::encode(account));
+        if !self.outbox.values().any(|e| e.event == "verify" && e.account == me_hex && same_address(&e.to, &r.email)) {
+            add("verify", r.email.clone(), None);
+        }
         for e in &events {
             w.put.insert(event_key(e.n), serde_json::to_string(e).unwrap_or_default());
         }
@@ -910,6 +1282,45 @@ impl Service {
             self.outbox.insert(e.n, e.clone());
         }
         self.next_event = n;
+        // the address it was changed from hears of removals asked for the
+        // week after too: a changed address hides no "Is this you?"
+        if let Some(old) = before {
+            let until = now.saturating_add(signin::WAIT);
+            let set_by = self.email_by.get(&account).map(hex::encode);
+            let set_at = self.email_set.get(&account).copied();
+            match prev.iter_mut().find(|p| same_address(&p.address, &old)) {
+                Some(e) => {
+                    e.until = until;
+                    e.by = set_by;
+                    e.set_at = set_at;
+                }
+                None => prev.push(Prev { address: old, until, by: set_by, set_at }),
+            }
+        }
+        w.put.insert(format!("v:{}", hex::encode(account)), serde_json::to_string(&prev).unwrap_or_default());
+        // changing back to an address left this week: it keeps who set it
+        // first, and when
+        let signed_up_with = self.signup_email.get(&account).is_some_and(|a| same_address(a, &r.email));
+        let (set_by, set_at) = match prev.iter().find(|p| same_address(&p.address, &r.email)) {
+            _ if signed_up_with => (None, 0),
+            Some(p) => (p.by.as_deref().and_then(|b| hex32(b).ok()), p.set_at.unwrap_or(0)),
+            None => (Some(by), now),
+        };
+        match set_by {
+            Some(b) => {
+                w.put.insert(format!("b:{}", hex::encode(account)), hex::encode(b));
+                self.email_by.insert(account, b);
+            }
+            None => {
+                w.delete.push(format!("b:{}", hex::encode(account)));
+                self.email_by.remove(&account);
+            }
+        }
+        w.put.insert(format!("w:{}", hex::encode(account)), set_at.to_string());
+        self.email_set.insert(account, set_at);
+        w.put.insert(format!("t:{}", hex::encode(account)), now.to_string());
+        self.prev_emails.insert(account, prev);
+        self.email_at.insert(account, now);
         self.emails.insert(account, r.email);
         self.email_seq.insert(account, r.seq);
         Ok(Reply {
@@ -945,9 +1356,9 @@ impl Service {
         let by = hex32(&r.by).map_err(Failure::Malformed)?;
         let mut sig = [0u8; 64];
         hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
-        let key = ed25519_dalek::VerifyingKey::from_bytes(&by).map_err(|_| Failure::BadSignature)?;
-        key.verify_strict(&invites_bytes(&self.owner, &account, &by, r.at), &ed25519_dalek::Signature::from_bytes(&sig))
-            .map_err(|_| Failure::BadSignature)?;
+        if !crate::wire::ed_ok(&by, &invites_bytes(&self.owner, &account, &by, r.at), &sig) {
+            return Err(Failure::BadSignature);
+        }
         if r.at.abs_diff(now) > 300 {
             return Err(Failure::SignIn(SignInRefused::Replayed));
         }
@@ -956,6 +1367,7 @@ impl Service {
         {
             return Err(Failure::SignIn(SignInRefused::NotSpeaker));
         }
+        self.permits(&self.state, &account, &by, signin::Power::Use)?;
         let names = &self.state.names;
         if !log::is_admin(names, &account) || log::is_removed(names, &account) {
             return Err(Failure::Refused(log::Refused::NotAdmin));
@@ -1050,18 +1462,16 @@ impl Service {
         let mut sig = [0u8; 64];
         hex::decode_to_slice(v["signature"].as_str().unwrap_or_default(), &mut sig)
             .map_err(|_| Failure::Malformed(Malformed::Signature))?;
-        ed25519_dalek::VerifyingKey::from_bytes(&by)
-            .map_err(|_| Failure::BadSignature)?
-            .verify_strict(
-                &crate::wire::register_bytes(&self.owner, &account, &by, seq, &req),
-                &ed25519_dalek::Signature::from_bytes(&sig),
-            )
-            .map_err(|_| Failure::BadSignature)?;
+        if !crate::wire::ed_ok(&by, &crate::wire::register_bytes(&self.owner, &account, &by, seq, &req), &sig) {
+            return Err(Failure::BadSignature);
+        }
         if signin::find(&self.state.signin, &account).is_none()
             || !signin::speaker_ok(&self.state.signin, &self.state.names, &account, &by)
         {
             return Err(Failure::SignIn(SignInRefused::NotSpeaker));
         }
+        // registering a password grants a way
+        self.permits(&self.state, &account, &by, signin::Power::Grant)?;
         if seq <= self.reg_seq.get(&account).copied().unwrap_or(0) {
             return Err(Failure::SignIn(SignInRefused::Replayed));
         }
@@ -1093,9 +1503,16 @@ impl Service {
         };
         // the login's credential id is the registered one; an account with
         // no password gets an answer under its key, which opens nothing
+        // a password whose removal is asked or held answers as no password
+        // does: the login opens nothing, and says nothing about why
+        let stopped = signin::find(&self.state.signin, &account).is_some_and(|i| {
+            self.state.signin.accounts[i].ways.iter().filter(|x| x.kind == PASSWORD).any(|x| {
+                self.permits(&self.state, &account, &x.key, signin::Power::SignIn).is_err()
+            })
+        });
         let (cid, file) = match self.passwords.get(&account) {
-            Some((cid, file)) => (cid.clone(), Some(file.clone())),
-            None => (account.to_vec(), None),
+            Some((cid, file)) if !stopped => (cid.clone(), Some(file.clone())),
+            _ => (account.to_vec(), None),
         };
         // everything that can fail first; memory changes after
         let (state, answer) = password::login_answer(rng, &self.setup()?, file.as_deref(), &req, &cid)
@@ -1134,6 +1551,16 @@ impl Service {
         }
         if password::login_check(&login.state, &fin).is_err() {
             return Ok(Reply::error(403, "wrong password"));
+        }
+        // a password whose removal is asked or held opens nothing meanwhile
+        if let Some(i) = signin::find(&self.state.signin, &login.account) {
+            let w = &self.state.signin.accounts[i];
+            let stopped = w.ways.iter().filter(|x| x.kind == PASSWORD).any(|x| {
+                self.permits(&self.state, &login.account, &x.key, signin::Power::SignIn).is_err()
+            });
+            if stopped {
+                return Ok(Reply::error(403, "this password's removal waits: it opens nothing until then"));
+            }
         }
         self.guesses.insert(login.account, guess::fresh(&login.account));
         let mut reply = Reply::json(json!({ "ok": true }));
@@ -1185,8 +1612,11 @@ impl Service {
                 Reply::json(self.page(from, limit))
             }
             "removed" if method == "GET" => self.removed_table(),
+            "roots" if method == "GET" => self.roots_table(),
             "batch" if post => got(self.batch(body, now)),
             "hold" if post => got(self.hold(body, now)),
+            "is-this-you" if method == "GET" => self.hold_page(query, now),
+            "is-this-you" if post => self.hold_removal(body, now),
             "password/register" if post => {
                 let made = self.ensure_setup(rng);
                 with_writes(got(self.password_register(rng, body, now)), made)

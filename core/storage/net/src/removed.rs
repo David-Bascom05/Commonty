@@ -8,8 +8,8 @@
 //! What it has seen is kept on disk and only grows: the log never takes a
 //! removal back, and a log that drops one fails its check.
 use crate::wire::{hex, unhex32, Key};
-use commonty_accounts_worker::removed::removed_roots;
-use commonty_accounts_worker::service::{check_log, PAGE};
+use commonty_accounts_worker::removed::{removed_roots, roots_by_storage};
+use commonty_accounts_worker::service::{check_more, State, PAGE};
 use commonty_accounts_worker::wire::Record;
 use commonty_storage::boxes::owner_prefix;
 use serde::{Deserialize, Serialize};
@@ -185,7 +185,8 @@ pub struct UsersLog {
     base: String,
     owner: Key,
     admins: Vec<String>,
-    known: Mutex<Vec<Record>>,
+    // the log checked so far: its state, its head and how many records
+    known: Mutex<(State, [u8; 32], u64)>,
     agent: ureq::Agent,
 }
 
@@ -193,14 +194,14 @@ impl UsersLog {
     pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
+            .timeout_global(Some(Duration::from_secs(20)))
             .build()
             .into();
         UsersLog {
             base: base.trim_end_matches('/').to_string(),
             owner,
             admins,
-            known: Mutex::new(Vec::new()),
+            known: Mutex::new((State::new(owner), [0; 32], 0)),
             agent,
         }
     }
@@ -227,23 +228,281 @@ impl UsersLog {
 
     // the roots of every removed account, from the whole log checked
     pub fn removed(&self) -> Result<Vec<Key>, String> {
+        self.checked().map(|st| removed_roots(&st))
+    }
+
+    // the whole log, fetched from where the last fetch ended and checked on
+    // from the state kept: each record is checked once
+    fn checked(&self) -> Result<State, String> {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
-        let mut all = known.clone();
+        self.fetch_on(&mut known)
+    }
+
+    fn fetch_on(&self, known: &mut (State, [u8; 32], u64)) -> Result<State, String> {
+        let (mut st, mut head, mut n) = known.clone();
         loop {
-            let (page, count) = self.page(all.len())?;
-            if count < all.len() as u64 {
+            let (page, count) = self.page(n as usize)?;
+            if count < n {
                 return Err("the users service's log got shorter: it is not to be trusted".into());
             }
-            let got = page.len();
-            all.extend(page);
-            if got == 0 || all.len() as u64 >= count {
+            let got = page.len() as u64;
+            check_more(self.owner, &self.admins, &mut st, &mut head, n, &page)
+                .map_err(|f| format!("the users service's log does not check out: {}", f.message()))?;
+            n += got;
+            if got == 0 || n >= count {
                 break;
             }
         }
-        let st = check_log(self.owner, &self.admins, &all)
-            .map_err(|f| format!("the users service's log does not check out: {}", f.message()))?;
-        *known = all;
-        Ok(removed_roots(&st))
+        *known = (st.clone(), head, n);
+        Ok(st)
+    }
+}
+
+// Where a box learns each account's root in force, by storage name.
+pub trait RootSource: Send + Sync {
+    fn roots(&self) -> Result<BTreeMap<Key, Key>, String>;
+}
+
+impl RootSource for UsersLog {
+    // waits for a fetch the removal pass has under way rather than failing:
+    // a busy log is not an unreadable one (the gate reads one at a time, and
+    // other requests meanwhile go by the last table)
+    fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
+        self.checked().map(|st| roots_by_storage(&st))
+    }
+}
+
+impl RootSource for std::sync::Arc<UsersLog> {
+    fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
+        self.as_ref().roots()
+    }
+}
+
+// The users log's word on roots (docs/design/storage.md, Replacing the
+// recovery key): a box takes a chain only when its root in force is the root
+// the checked log holds for that storage name. An answer is used for `every`
+// seconds, then the log is fetched again (so a mismatch waits at most that
+// long); a log that cannot be read takes no new chain, and the chain held
+// stays.
+// how soon a mismatch, or a log that could not be read, asks the log again
+pub const RETRY: u64 = 2;
+
+// What the users log says of a chain's root
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootSays {
+    // the log's root for the account
+    Holds,
+    // another root
+    Not,
+    // the account is not in the log (a box's owner set up without the users
+    // service): only its first root is taken, no hand-over
+    Absent,
+    // the log cannot be read now: no new chain
+    Unread,
+}
+
+struct Gate {
+    // when the roots were read, and them
+    at: u64,
+    roots: Option<BTreeMap<Key, Key>>,
+    // when a read last failed
+    failed: Option<u64>,
+    // roots the log held, and those it then moved on from: a root it moved
+    // on from never comes back (a root it never held may come later)
+    held: std::collections::BTreeSet<(Key, Key)>,
+    gone: std::collections::BTreeSet<(Key, Key)>,
+}
+
+pub struct RootGate {
+    source: Box<dyn RootSource>,
+    every: u64,
+    gate: Mutex<Gate>,
+    reading: std::sync::atomic::AtomicBool,
+    // where the roots the log moved on from are kept across restarts
+    file: Option<std::path::PathBuf>,
+}
+
+impl RootGate {
+    pub fn new(source: Box<dyn RootSource>, every: u64) -> RootGate {
+        RootGate {
+            source,
+            every,
+            gate: Mutex::new(Gate {
+                at: 0,
+                roots: None,
+                failed: None,
+                held: std::collections::BTreeSet::new(),
+                gone: std::collections::BTreeSet::new(),
+            }),
+            reading: std::sync::atomic::AtomicBool::new(false),
+            file: None,
+        }
+    }
+
+    // the roots the log held and those it moved on from, kept in `file` and
+    // `file`.held (64 bytes each: the storage name, then the root) and read
+    // back at start, as the storage Worker keeps roots-held and roots-gone
+    pub fn kept_in(mut self, file: std::path::PathBuf) -> RootGate {
+        let read = |f: &std::path::Path| -> Vec<(Key, Key)> {
+            std::fs::read(f)
+                .map(|bytes| {
+                    bytes
+                        .chunks_exact(64)
+                        .filter_map(|pair| {
+                            let (s, r) = pair.split_at(32);
+                            Some((<Key>::try_from(s).ok()?, <Key>::try_from(r).ok()?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        {
+            let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            g.gone.extend(read(&file));
+            g.held.extend(read(&file.with_extension("held")));
+        }
+        self.file = Some(file);
+        self
+    }
+
+    // written whole to a new file, synced, then moved over the old
+    fn keep(&self, g: &Gate) {
+        let Some(f) = &self.file else { return };
+        let write = |to: &std::path::Path, set: &std::collections::BTreeSet<(Key, Key)>| {
+            use std::io::Write;
+            let bytes: Vec<u8> = set.iter().flat_map(|(s, r)| s.iter().chain(r.iter()).copied()).collect();
+            let tmp = to.with_extension("new");
+            let done = std::fs::File::create(&tmp).and_then(|mut file| {
+                file.write_all(&bytes)?;
+                file.sync_all()
+            });
+            if done.is_ok() {
+                let _ = std::fs::rename(&tmp, to);
+            }
+        };
+        write(f, &g.gone);
+        write(&f.with_extension("held"), &g.held);
+    }
+
+    // a table read within `every`: the cached word may stand for it
+    pub fn fresh(&self, now: u64) -> bool {
+        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        g.roots.is_some() && now < g.at.saturating_add(self.every.max(1))
+    }
+
+    fn says(roots: &BTreeMap<Key, Key>, storage: &Key, root: &Key) -> RootSays {
+        match roots.get(storage) {
+            Some(r) if r == root => RootSays::Holds,
+            Some(_) => RootSays::Not,
+            None => RootSays::Absent,
+        }
+    }
+
+    // An answer is used for `every` seconds when it holds the root, RETRY
+    // when it does not; then the log is read again, one read at a time and
+    // never under a lock a request waits on. A read that fails answers Unread
+    // for RETRY.
+    // Whether a request signed by `root` for `storage` is refused: the log has
+    // moved on from it (now, or ever: a root never comes back), or, the log
+    // unreadable or busy, the last table read says so
+    pub fn refuses(&self, storage: &Key, root: &Key, now: u64) -> bool {
+        match self.check(storage, root, now) {
+            RootSays::Not => true,
+            // an account the log does not name has its first root only
+            RootSays::Absent => root != storage,
+            // the log unreadable or busy: the last table read decides, and
+            // with none (or an account it does not name) the first root only
+            RootSays::Unread => {
+                let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+                if g.gone.contains(&(*storage, *root)) {
+                    return true;
+                }
+                match g.roots.as_ref().map(|t| Self::says(t, storage, root)) {
+                    Some(RootSays::Not) => true,
+                    Some(RootSays::Holds) => false,
+                    _ => root != storage,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    // As `refuses`, from what is known now, never reading the log: for the
+    // paths every request takes
+    pub fn refuses_cached(&self, storage: &Key, root: &Key) -> bool {
+        let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        if g.gone.contains(&(*storage, *root)) {
+            return true;
+        }
+        match g.roots.as_ref().map(|t| Self::says(t, storage, root)) {
+            Some(RootSays::Not) => true,
+            Some(RootSays::Holds) => false,
+            _ => root != storage,
+        }
+    }
+
+    pub fn check(&self, storage: &Key, root: &Key, now: u64) -> RootSays {
+        {
+            let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            if g.gone.contains(&(*storage, *root)) {
+                return RootSays::Not;
+            }
+            if let Some(f) = g.failed {
+                if now < f.saturating_add(self.every.min(RETRY)) {
+                    return RootSays::Unread;
+                }
+            }
+            if let Some(roots) = &g.roots {
+                let says = Self::says(roots, storage, root);
+                let good = if says == RootSays::Holds { self.every } else { self.every.min(RETRY) };
+                if now < g.at.saturating_add(good) {
+                    return says;
+                }
+            }
+        }
+        if self.reading.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return RootSays::Unread;
+        }
+        // cleared however the read ends, a panic included
+        struct Done<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let read = {
+            let _done = Done(&self.reading);
+            self.source.roots()
+        };
+        let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        match read {
+            Ok(roots) => {
+                let says = Self::says(&roots, storage, root);
+                // every root this table moves on from, of any account, is gone
+                let moved: Vec<(Key, Key)> =
+                    g.held.iter().filter(|(s, r)| roots.get(s).is_some_and(|now| now != r)).copied().collect();
+                let mut changed = !moved.is_empty();
+                for m in moved {
+                    g.held.remove(&m);
+                    g.gone.insert(m);
+                }
+                for (s, r) in &roots {
+                    changed |= g.held.insert((*s, *r));
+                }
+                if changed {
+                    self.keep(&g);
+                }
+                g.at = now;
+                g.roots = Some(roots);
+                g.failed = None;
+                says
+            }
+            Err(e) => {
+                eprintln!("roots: {e}");
+                g.failed = Some(now);
+                RootSays::Unread
+            }
+        }
     }
 }
 
@@ -299,5 +558,54 @@ mod tests {
         assert!(r.due(5000).is_empty());
         assert_eq!(r.erase(dir.path(), &gone, 5000).unwrap(), 0);
         assert!(Removed::load(dir.path(), 100).unwrap().all()[&gone].erased);
+    }
+
+    struct Table(std::sync::Arc<std::sync::Mutex<Option<BTreeMap<Key, Key>>>>);
+
+    impl RootSource for Table {
+        fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
+            self.0.lock().unwrap().clone().ok_or_else(|| "unreadable".to_string())
+        }
+    }
+
+    // A root the log moved on from stays refused for requests, the log
+    // unreadable included; a root the log never held is not taken for gone
+    #[test]
+    fn a_root_moved_on_from_stays_refused() {
+        let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([([1; 32], [2; 32])]))));
+        let g = RootGate::new(Box::new(Table(t.clone())), 10);
+        assert_eq!(g.check(&[1; 32], &[2; 32], 100), RootSays::Holds);
+        assert!(!g.refuses(&[1; 32], &[2; 32], 100));
+        // a later root, before the log has it: not taken, never gone
+        assert_eq!(g.check(&[1; 32], &[3; 32], 100), RootSays::Not);
+        *t.lock().unwrap() = Some(BTreeMap::from([([1; 32], [3; 32])]));
+        assert_eq!(g.check(&[1; 32], &[3; 32], 200), RootSays::Holds);
+        assert!(g.refuses(&[1; 32], &[2; 32], 200));
+        // the log unreadable: the moved-on root is still refused
+        *t.lock().unwrap() = None;
+        assert!(g.refuses(&[1; 32], &[2; 32], 400));
+        assert!(!g.refuses(&[1; 32], &[3; 32], 400));
+    }
+
+    // what the log moved on from is kept across a restart
+    #[test]
+    fn a_root_moved_on_from_is_kept_across_a_restart() {
+        let dir = std::env::temp_dir().join(format!("roots-gone-{}", std::process::id()));
+        let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([([1; 32], [2; 32])]))));
+        let g = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
+        assert_eq!(g.check(&[1; 32], &[2; 32], 100), RootSays::Holds);
+        *t.lock().unwrap() = Some(BTreeMap::from([([1; 32], [3; 32])]));
+        assert_eq!(g.check(&[1; 32], &[3; 32], 200), RootSays::Holds);
+        *t.lock().unwrap() = None;
+        let again = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
+        assert!(again.refuses_cached(&[1; 32], &[2; 32]));
+        assert!(!again.fresh(300));
+        // what it held is kept too: a move while it was down is seen at the next read
+        *t.lock().unwrap() = Some(BTreeMap::from([([1; 32], [4; 32])]));
+        let third = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
+        assert_eq!(third.check(&[1; 32], &[3; 32], 500), RootSays::Not);
+        *t.lock().unwrap() = None;
+        assert!(third.refuses_cached(&[1; 32], &[3; 32]), "the root held before the restart is gone after it");
+        let _ = std::fs::write(&dir, b"");
     }
 }

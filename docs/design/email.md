@@ -120,11 +120,20 @@ later. What is and is not yet is listed at the end.
   address; Cloudflare sends its own confirmation, and once clicked the address
   is the member's confirmed email. Invites start the same way: Cloudflare's
   confirmation, then Commonty's invite.
-- After that, Commonty emails that address about two things only, through
-  Cloudflare, free, from commonty.org: invites, and signing in (a new device
-  added to the account). And when the address itself is changed, the old
-  one is told, so a changed address cannot hide a new device. Nothing else
-  for now.
+- After that, Commonty emails that address about three things only, through
+  Cloudflare, free, from commonty.org: invites, signing in (a new device
+  added to the account), and "Is this you?" (a removal of one of the
+  account's ways asked, and when it takes effect; accounts.md, Losing
+  things). And when the address itself is changed, the old one is told ("Is
+  this you?"), and for a week every address changed away from still hears
+  of removals asked and of later changes, so a changed address hides
+  nothing; a way whose removal is asked cannot change it. Nothing else for now.
+- "Is this you?" from a vouched way's ask carries one link, to the users
+  Worker (`/v1/is-this-you`), signed with the users key and naming the ask,
+  no secret. Its page asks once more; the button puts that ask on hold until
+  the recovery key decides it. The mail Worker builds the link itself from
+  the token it is given (`USERS_ORIGIN`), so a notice never carries a link
+  of anyone's choosing.
 - Cloudflare allows 200 verified addresses per account. Cloudflare holds the
   list of members' outside addresses: the one exception to email staying
   private.
@@ -181,7 +190,7 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
   end to end on the Android emulator (tests/android).
 - Mail between members: sealed and signed by the sender's app
   (`commonty-mail`), delivered through the hold.
-- Notices: invites, new devices and address changes, to addresses
+- Notices: invites, new devices, address changes and "Is this you?", to addresses
   Cloudflare confirmed, asked for by the users Worker from its outbox, which
   also publishes the names table (`core/accounts/worker`, `mailside.rs`;
   both Workers tested together in `core/accounts/client/tests/mail.rs`).

@@ -248,9 +248,15 @@ in
         8788
       ];
       environment.systemPackages = [ accounts ];
+      environment.etc."users-local.seeds" = {
+        mode = "0600";
+        text = lib.concatStringsSep "\n" ([ namesSeed ] ++ lib.splitString " " members) + "\n";
+      };
       systemd.services.users-local = {
         wantedBy = [ "multi-user.target" ];
-        serviceConfig.ExecStart = "${accounts}/bin/commonty-users-local serve 0.0.0.0:8788 ${namesSeed} ${members}";
+        # the seeds on stdin, from a file only root reads, never on the command line
+        serviceConfig.ExecStart = "${accounts}/bin/commonty-users-local serve 0.0.0.0:8788 -";
+        serviceConfig.StandardInput = "file:/etc/users-local.seeds";
       };
       # started by the test with the boxes' TPM keys in /run/storage-worker.env
       systemd.services.storage-worker = {

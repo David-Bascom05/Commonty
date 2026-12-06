@@ -141,6 +141,14 @@ fn run(cli: Cli) -> Result<(), Error> {
                     cfg.staged_limit,
                 )
                 .with_removed(repairer.removed.clone());
+                // chains only at the root the users log holds, when the box reads it
+                // one users log for both: the removals and the roots
+                let s = match &repairer.users {
+                    Some(log) => s.with_roots(Arc::new(
+                        commonty_storage_net::removed::RootGate::new(Box::new(log.clone()), 10).kept_in(cfg.data.join("roots-gone")),
+                    )),
+                    None => s,
+                };
                 let s = match cfg.worker_key()? {
                     Some(k) => s.with_arbiter(k),
                     None => s,

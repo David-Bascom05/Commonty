@@ -4,7 +4,7 @@ use crate::remote::{RemoteStore, Route};
 use crate::removed::{Removed, UsersLog};
 use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
-use commonty_storage::account::{Account, ACCOUNT};
+use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
@@ -139,7 +139,7 @@ pub struct Repairer {
     located: Mutex<HashMap<u64, (String, String)>>,
     // the owners an admin removed, and where the box learns of them
     pub removed: Arc<Removed>,
-    users: Option<UsersLog>,
+    pub users: Option<Arc<UsersLog>>,
 }
 
 impl Repairer {
@@ -196,7 +196,7 @@ impl Repairer {
             names,
             located: Mutex::new(HashMap::new()),
             removed: Arc::new(Removed::load(&cfg.data, cfg.removed_grace)?),
-            users: cfg.users_log()?,
+            users: cfg.users_log()?.map(Arc::new),
         })
     }
 
@@ -384,14 +384,24 @@ impl Repairer {
 }
 
 // who signs for `owner`, by the account in `store`: its root alone when the
-// store holds no account of that owner
+// store never held an account of that owner. A store that took one (its
+// head is kept) but has no valid chain now takes nobody: never the first
+// root back, which may be a replaced recovery key
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
-    store
+    let held = store
         .get(ACCOUNT)
         .ok()
         .and_then(|b| Account::decode(&b).ok())
-        .filter(|a| a.owner == *owner && a.valid())
-        .map_or_else(|| Signers::root(*owner), |a| a.signers())
+        .filter(|a| a.owner == *owner && a.valid());
+    match held {
+        Some(a) => a.signers(),
+        None if store.exists(ACCOUNT_HEAD).unwrap_or(true) => Signers {
+            owner: *owner,
+            root: None,
+            devices: vec![],
+        },
+        None => Signers::root(*owner),
+    }
 }
 
 pub fn describe(r: &Report) -> String {

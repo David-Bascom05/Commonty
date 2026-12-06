@@ -110,7 +110,8 @@
   and, with the chain gone, takes only its exact extension. A revoke is
   pending until every box holds it: the revoke reports the boxes that missed
   it, status warns, every sync and repair pushes it again. New writes use only
-  the new generation meanwhile. `devices recover-account --recovery <key>`
+  the new generation meanwhile. `devices recover-account --recovery -` (the key
+  on stdin, or `@<file>` a private file; never on the command line)
   takes the account back, from the chain this device holds and checked
   itself, never one a box serves (security review, 2026-12-03): every link a
   box holds beyond it is untrusted, so whoever signed one is removed and
