@@ -19,6 +19,9 @@ pub enum Operation {
 pub struct Head {
     pub sequence: u64,
     pub ciphertext: Key,
+    pub blob_root: Key,
+    pub blob_bytes: u64,
+    pub blob_count: u64,
     pub logical: Key,
     // Service-specific protected metadata (e.g. Git repository settings).
     pub protected: Key,
@@ -67,7 +70,7 @@ pub fn advance(
     if !access::same_where(&keys.at, &next.keyset) || keys.epoch != next.epoch {
         return Err(Refused::Keyset);
     }
-    if same_key(&next.ciphertext, &[0; 32]) {
+    if same_key(&next.ciphertext, &[0; 32]) || same_key(&next.blob_root, &[0; 32]) || next.blob_count == 0 {
         return Err(Refused::Changed);
     }
     match before {
@@ -120,7 +123,7 @@ mod tests {
     fn fixture() -> (Access, Head) {
         let access = new_access([1; 32], Kind::Work, 1);
         let keys = access::keyset_of(&access, Service::Files, &[9; 32]);
-        let head = Head { sequence: 0, ciphertext: [2; 32], logical: [3; 32], protected: [0; 32],
+        let head = Head { sequence: 0, ciphertext: [2; 32], blob_root: [4;32], blob_bytes: 1, blob_count: 1, logical: [3; 32], protected: [0; 32],
             keyset: keys.at, epoch: keys.epoch, generation: 0, names: 4,
             access: 1, deleted: false };
         (access, head)

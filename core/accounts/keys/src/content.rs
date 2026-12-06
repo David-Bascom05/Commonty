@@ -59,6 +59,7 @@ pub struct Content<'a> {
     namespace: Namespace,
     boxes: &'a [BoxStore],
     receipt: Option<Receipt>,
+    manifest_bytes: u64,
     manifest: Manifest,
     old_key: Option<Zeroizing<Key>>,
     key: Zeroizing<Key>,
@@ -106,9 +107,9 @@ impl<'a> Content<'a> {
         let key = Zeroizing::new(derived(&key, &namespace, &set.at, id.0, id.1));
         let receipt = users.content_read(&namespace, &account, way)?;
         let head = Head { sequence: receipt.as_ref().map_or(Ok(0), |r| r.request.version.sequence.checked_add(1).ok_or("content sequence exhausted"))?,
-            ciphertext: [0; 32], logical: [0; 32], protected: [0; 32], keyset: set.at, epoch: id.0, generation: id.1,
+            ciphertext: [0; 32], blob_root: [0;32], blob_bytes: 0, blob_count: 0, logical: [0; 32], protected: [0; 32], keyset: set.at, epoch: id.0, generation: id.1,
             names: users.records().len() as u64, access: chain.changes.len() as u64, deleted: false };
-        let (manifest, old_key) = if let Some(r) = &receipt {
+        let (manifest, old_key, manifest_bytes) = if let Some(r) = &receipt {
             let h = r.request.version.parsed().map_err(|e| e.message())?;
             if h.deleted { return Err("this shared item was deleted".into()); }
             let old = ring.key_at(&record, &h.keyset, (h.epoch, h.generation)).ok_or("the keys for this shared item are still synchronising")?;
@@ -121,16 +122,26 @@ impl<'a> Content<'a> {
             if digest(&serde_json::to_vec(&manifest.logical).map_err(err)?) != h.logical { return Err("the shared manifest commitment does not match".into()); }
             if protected(&namespace, &manifest.logical)? != h.protected { return Err("the protected shared settings commitment does not match".into()); }
             validate(&manifest)?;
-            (manifest, Some(old))
+            let root = inventory(&namespace, &manifest, h.ciphertext, bytes.len() as u64)?.root();
+            if root != r.request.version.blobs() { return Err("the shared blob admission does not match its manifest".into()); }
+            (manifest, Some(old), bytes.len() as u64)
         } else {
-            (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new() }, None)
+            (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new() }, None, 0)
         };
-        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest, old_key, key, head, write })
+        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, old_key, key, head, write })
     }
 
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
+    pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String> {
+        let receipt = self.receipt.as_ref().ok_or("this shared content is not admitted yet")?;
+        let ciphertext = receipt.request.version.parsed().map_err(|e| e.message())?.ciphertext;
+        let tree = inventory(&self.namespace, &self.manifest, ciphertext, self.manifest_bytes)?;
+        if tree.root() != receipt.request.version.blobs() { return Err("pending content does not match its admitted head".into()); }
+        Ok(commonty_accounts_worker::content::Admission { receipt: receipt.clone(), proof: tree.proof(path)? })
+    }
+    pub fn needs_reseal(&self) -> bool { self.old_key.as_ref().is_some_and(|old| **old != *self.key) }
     pub fn namespace(&self) -> &Namespace { &self.namespace }
     pub fn owner(&self) -> Key { self.owner }
     pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
@@ -243,6 +254,12 @@ impl<'a> Content<'a> {
     /// Commit all pending file/ref edits atomically. For a CAS conflict, reopen
     /// and retain the local edit as a conflict; never overwrite a newer head.
     pub fn commit(&mut self) -> Result<Receipt, String> { self.finish(Operation::Edit) }
+    pub fn delete(&mut self) -> Result<Receipt, String> {
+        self.head.deleted = true;
+        let result = self.finish(Operation::Delete);
+        if result.is_err() { self.head.deleted = false; }
+        result
+    }
     pub fn reseal(&mut self) -> Result<Receipt, String> {
         if !self.write { return Err("you may only read this shared item".into()); }
         self.reseal_chunks()?;
@@ -259,12 +276,17 @@ impl<'a> Content<'a> {
         self.head.ciphertext = digest(&sealed);
         self.head.logical = digest(&serde_json::to_vec(&self.manifest.logical).map_err(err)?);
         self.head.protected = protected(&self.namespace, &self.manifest.logical)?;
+        let blobs = inventory(&self.namespace, &self.manifest, self.head.ciphertext, sealed.len() as u64)?.root();
+        self.head.blob_root = hex::decode(&blobs.hash).map_err(err)?.try_into().map_err(|_| "invalid admission root")?;
+        self.head.blob_bytes = blobs.bytes;
+        self.head.blob_count = blobs.count;
         let name = format!("{}manifests/{}", prefix(&self.namespace), hex::encode(self.head.ciphertext));
         let accepted = self.distinct_boxes()?.iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
         if accepted < 2 { return Err("not enough boxes accepted the encrypted shared manifest".into()); }
         let previous = self.receipt.as_ref().map(|r| r.request.version.parsed().map(|h| h.ciphertext).map_err(|e| e.message())).transpose()?.unwrap_or([0; 32]);
         let receipt = self.users.content_commit(&self.namespace, &self.account, self.way, &previous, &self.head, operation)?;
         self.receipt = Some(receipt.clone());
+        self.manifest_bytes = sealed.len() as u64;
         self.head.sequence = self.head.sequence.checked_add(1).ok_or("content sequence exhausted")?;
         Ok(receipt)
     }
@@ -316,4 +338,21 @@ fn protected(namespace: &Namespace, logical: &Logical) -> Result<Key, String> {
         matches!(parts.as_slice(), ["git", _, "meta", _])
     }).collect();
     Ok(digest(&serde_json::to_vec(&(logical.salt, meta)).map_err(err)?))
+}
+
+fn inventory(namespace: &Namespace, manifest: &Manifest, ciphertext: Key, sealed: u64) -> Result<commonty_accounts_worker::blobs::Tree, String> {
+    use commonty_accounts_worker::blobs::{Blob, Tree};
+    let pre = prefix(namespace);
+    let mut blobs = BTreeMap::new();
+    for chunk in manifest.chunks.values() {
+        for hash in &chunk.pieces {
+            let path = format!("{pre}pieces/{hash}");
+            let blob = Blob { path: path.clone(), bytes: chunk.piece_len as u64, hash: hash.clone() };
+            if blobs.insert(path, blob.clone()).is_some_and(|old| old != blob) { return Err("conflicting shared blob length".into()); }
+        }
+    }
+    let hash = hex::encode(ciphertext);
+    let path = format!("{pre}manifests/{hash}");
+    blobs.insert(path.clone(), Blob { path, bytes: sealed, hash });
+    Tree::new(blobs.into_values().collect())
 }

@@ -45,6 +45,9 @@ impl Namespace {
 pub struct Version {
     pub sequence: u64,
     pub ciphertext: String,
+    pub blob_root: String,
+    pub blob_bytes: u64,
+    pub blob_count: u64,
     pub logical: String,
     pub protected: String,
     pub keyset: String,
@@ -55,10 +58,12 @@ pub struct Version {
     pub deleted: bool,
 }
 impl Version {
+    pub fn blobs(&self) -> crate::blobs::Root { crate::blobs::Root { hash: self.blob_root.clone(), bytes: self.blob_bytes, count: self.blob_count } }
     pub fn parsed(&self) -> Result<Head, Failure> {
         let place = hex::decode(&self.keyset).map_err(|_| bad())?;
         Ok(Head { sequence: self.sequence,
             ciphertext: hex32(&self.ciphertext).map_err(Failure::Malformed)?,
+            blob_root: hex32(&self.blob_root).map_err(Failure::Malformed)?, blob_bytes: self.blob_bytes, blob_count: self.blob_count,
             logical: hex32(&self.logical).map_err(Failure::Malformed)?,
             protected: hex32(&self.protected).map_err(Failure::Malformed)?,
             keyset: crate::mls::place_from(&place).ok_or_else(bad)?,
@@ -67,6 +72,7 @@ impl Version {
     }
     pub fn from_head(h: &Head) -> Self {
         Self { sequence: h.sequence, ciphertext: hex::encode(h.ciphertext),
+            blob_root: hex::encode(h.blob_root), blob_bytes: h.blob_bytes, blob_count: h.blob_count,
             logical: hex::encode(h.logical), protected: hex::encode(h.protected), keyset: hex::encode(crate::mls::place_bytes(&h.keyset)),
             epoch: h.epoch, generation: h.generation, names: h.names,
             access: h.access, deleted: h.deleted }
@@ -485,3 +491,16 @@ impl Store {
     }
 }
 fn index_key(namespace: &Namespace) -> String { format!("{INDEX}{}:{}", namespace.record, namespace.service) }
+
+/// A receipt plus an exact immutable blob witness. The caller still checks
+/// current operation policy (including purge/ban position) and binds this
+/// namespace to the storage owner it is repairing. This is not new-write
+/// authority and does not grant access to another namespace.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Admission { pub receipt: Receipt, pub proof: crate::blobs::Proof }
+impl Admission {
+    pub fn verify_blob(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.proof.verify(&self.receipt.request.version.blobs(), path, bytes)
+    }
+}

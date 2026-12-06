@@ -828,6 +828,12 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     {
         let c = Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &boxes).unwrap();
         assert_eq!(c.get("plans/private.txt").unwrap(), secret);
+        for blob in boxes[0].store.list("s/").unwrap() {
+            let admission = c.admission(&blob).unwrap();
+            let bytes = boxes[0].store.get(&blob).unwrap();
+            admission.verify_blob(&blob, &bytes).unwrap();
+            assert!(admission.verify_blob(&blob, b"new unadmitted content").is_err());
+        }
     }
     for b in &boxes {
         for name in b.store.list("s/").unwrap() {
@@ -980,7 +986,7 @@ fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
     let outsider = w.person(10, "outsider", 11, 12);
     let chain = w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap();
     let set = commonty_accounts_core::access::keyset_of(&chain.access, Service::Files, &[8;32]);
-    let h = Head { sequence: 0, ciphertext: [1;32], logical: [2;32], protected: [0;32], keyset: set.at,
+    let h = Head { sequence: 0, ciphertext: [1;32], blob_root: [4;32], blob_bytes: 1, blob_count: 1, logical: [2;32], protected: [0;32], keyset: set.at,
         epoch: set.epoch, generation: 0, names: w.u.records().len() as u64, access: chain.changes.len() as u64, deleted: false };
     let mut request = Request { namespace: Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([8;32]) },
         account: hex::encode(outsider), by: hex::encode(Speaker::public(&key(12))), at: *w.local.now.lock().unwrap(),

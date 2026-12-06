@@ -117,10 +117,10 @@ impl Users {
         let chain = self.access_read(record, account, by)?;
         let namespace = |thing: Key| Namespace { record: hex::encode(record), service: service_name(service).into(), thing: hex::encode(thing) };
         if !access::allows(&chain.access, account, &Where::Service(service), Rung::Read) {
-            return Ok(access::keys_for(&chain.access, account).into_iter().filter_map(|set| match set.at {
+            return self.live_namespaces(access::keys_for(&chain.access, account).into_iter().filter_map(|set| match set.at {
                 Where::Thing(s, thing) if access::same_service(s, service) => Some(namespace(thing)),
                 _ => None,
-            }).collect());
+            }).collect(), account, by);
         }
         let names = self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or("the fleet has no pinned users names key")?;
         let mut namespaces = Vec::new();
@@ -142,6 +142,13 @@ impl Users {
             if !listing.more { break; }
             page = page.checked_add(1).ok_or("shared namespace index exhausted")?;
         }
-        Ok(namespaces)
+        self.live_namespaces(namespaces, account, by)
+    }
+    fn live_namespaces(&self, namespaces: Vec<Namespace>, account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String> {
+        let mut live = Vec::new();
+        for namespace in namespaces {
+            if self.content_read(&namespace, account, by)?.is_some_and(|receipt| !receipt.request.version.deleted) { live.push(namespace); }
+        }
+        Ok(live)
     }
 }

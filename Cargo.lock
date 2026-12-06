@@ -1119,6 +1119,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
+ "blake3",
  "commonty-accounts-core",
  "commonty-mail-core",
  "ed25519-dalek",

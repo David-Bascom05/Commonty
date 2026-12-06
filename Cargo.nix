@@ -3743,6 +3743,10 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
           }
