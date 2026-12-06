@@ -1737,7 +1737,7 @@ impl Service {
                     if let Some(r) = self.record_needed(body) {
                         return r;
                     }
-                    return self.mls.handle(&self.owner, &self.state, &self.access, method, r, query, body, now);
+                    return self.mls.handle(&self.owner, &self.state, &self.access, self.records.len() as u64, method, r, query, body, now);
                 }
 
                 if let Some(account) = rest.strip_prefix("mail-key/") {

@@ -95,17 +95,19 @@ impl Users {
     }
 
     async fn store(&self, w: Writes) -> Result<()> {
-        if !w.put.is_empty() {
+        // storage takes at most 128 keys a call
+        let puts: Vec<(&String, &String)> = w.put.iter().collect();
+        for chunk in puts.chunks(128) {
             // a plain object: put_multiple would serialise the map as a JS Map,
             // which storage takes without error and stores nothing from
             let obj = js_sys::Object::new();
-            for (k, v) in &w.put {
+            for (k, v) in chunk {
                 js_sys::Reflect::set(&obj, &k.as_str().into(), &v.as_str().into())?;
             }
             self.state.storage().put_multiple_raw(obj).await?;
         }
-        if !w.delete.is_empty() {
-            self.state.storage().delete_multiple(w.delete).await?;
+        for chunk in w.delete.chunks(128) {
+            self.state.storage().delete_multiple(chunk.to_vec()).await?;
         }
         Ok(())
     }
@@ -219,12 +221,17 @@ impl DurableObject for Users {
                     .ok_or_else(|| Error::RustError("not loaded".into()))?;
                 s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
             };
-            if (reply.need.is_empty() && reply.list.is_none()) || tries >= 3 {
+            if reply.need.is_empty() && reply.list.is_none() {
+                break;
+            }
+            if tries >= 3 {
+                reply = crate::service::Reply::error(503, "busy: try again");
                 break;
             }
             tries += 1;
             for k in std::mem::take(&mut reply.need) {
-                let v: Option<String> = self.state.storage().get::<String>(&k).await.ok().flatten();
+                // a read that fails is an error, never a value that is not there
+                let v: Option<String> = self.state.storage().get::<String>(&k).await?;
                 if let Some(s) = self.service.borrow_mut().as_mut() {
                     s.supply(&k, v);
                 }

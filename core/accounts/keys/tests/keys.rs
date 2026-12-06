@@ -275,8 +275,14 @@ fn keys_follow_grants() {
     w.u.add_way(&mia, &key(32), &key(33), DEVICE, None).unwrap();
     let mut m2 = w.honest("mia's second", mia, key(33));
     settle(&mut [&mut m1, &mut m2, &mut d1, &mut d2], &rec);
-    // the Welcome came with keys past its epoch: her new device refuses it
-    assert_eq!(m2.ring.key(&rec, &GIT, git2), None);
+    // the commit came with keys past its epoch: everyone refuses it, her new
+    // device its Welcome too, and an honest member adds that device: it
+    // holds the group's key, never a planted one
+    assert_eq!(m2.ring.key(&rec, &GIT, git2), d1.ring.key(&rec, &GIT, git2));
+    for e in a.next_epoch..a.next_epoch + 4 {
+        assert_ne!(m2.ring.key(&rec, &GIT, e), Some(planted));
+        assert_ne!(d1.ring.key(&rec, &GIT, e), Some(planted));
+    }
     w.change(json!({"do": "remove", "key": hex::encode(mia)}));
     let git3 = w.epoch(&GIT);
     assert!(git3 > git2 && git3 < a.next_epoch + 4);
@@ -366,9 +372,10 @@ fn junk_from_a_holder_is_read_past_and_the_next_real_commit_taken() {
     let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
     let ravi_way = key(12);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &ravi_way };
-    for _ in 0..2 {
+    // one claiming a stale epoch, then one an epoch nobody has reached
+    for stale in [true, false] {
         let count = net.read(&gid, 0).unwrap().count;
-        let j = junk(&gid, count, count);
+        let j = junk(&gid, if stale { 0 } else { count }, count);
         let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
         assert!(matches!(net.post(&rec, &FILES, count, &b.encode()).unwrap(), commonty_accounts_keys::Posted::At(c) if c == count));
     }
@@ -379,7 +386,7 @@ fn junk_from_a_holder_is_read_past_and_the_next_real_commit_taken() {
     assert!(net.post(&rec, &FILES, count, &b.encode()).is_err());
 
     let s = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
-    assert_eq!(s.refused.len(), 2, "{:?}", s.refused);
+    assert_eq!(s.refused.len(), 1, "{:?}", s.refused);
     assert!(s.sets.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{:?}", s.sets);
 
     // a real commit after the junk: everyone takes it
@@ -474,7 +481,7 @@ fn a_device_filling_its_room_never_blocks_its_own_removal() {
     let mut full = false;
     for _ in 0..8 {
         let count = net.read(&gid, 0).unwrap().count;
-        let j = big_junk(&gid, count, count, 380_000);
+        let j = big_junk(&gid, 0, count, 380_000);
         let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
         match net.post(&rec, &FILES, count, &b.encode()) {
             Ok(_) => {}
@@ -501,7 +508,8 @@ fn post_junk(w: &World, account: Key, way: &SigningKey, at: &Where, size: usize)
     let gid = commonty_accounts_worker::mls::group_id(&w.record, at);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account, way };
     let count = net.read(&gid, 0)?.count;
-    let j = if size == 0 { junk(&gid, count, count) } else { big_junk(&gid, count, count, size) };
+    // a stale epoch: devices read it past as nothing of theirs
+    let j = if size == 0 { junk(&gid, 0, count) } else { big_junk(&gid, 0, count, size) };
     let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
     net.post(&w.record, at, count, &b.encode()).map(|_| ())
 }
@@ -672,4 +680,67 @@ fn a_group_whose_every_member_fell_behind_starts_again() {
     assert_eq!(r1.ring.newest(&rec, &FILES, e), Some(now));
     // what was sealed before still opens
     assert_eq!(r1.ring.key_at(&rec, &FILES, before), Some(k));
+}
+
+#[test]
+fn a_device_that_lost_its_own_commit_is_added_again() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    // david's device saves, commits a new member in, and crashes before it
+    // saves again
+    let saved = d1.ring.save();
+    let mia = w.person(30, "mia", 31, 32);
+    w.change(json!({"do": "add", "key": hex::encode(mia), "role": "member"}));
+    let mut m1 = w.honest("mia's", mia, key(32));
+    sync(&mut d1, &rec);
+    let ring = KeyRing::load_saved(w.fleet, w.david, Arc::new(key(2)), &saved).unwrap();
+    let mut d1 = Device { ring, ..d1 };
+    // the others move on past its commit
+    w.change(json!({"do": "remove", "key": hex::encode(mia)}));
+    settle(&mut [&mut r1, &mut m1], &rec);
+    // reading its own commit back it cannot, and the next is past it: it
+    // asks to be added again, and is
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let e = w.epoch(&FILES);
+    assert!(d1.ring.key(&rec, &FILES, e).is_some());
+    assert_eq!(d1.ring.newest(&rec, &FILES, e), r1.ring.newest(&rec, &FILES, e));
+}
+
+#[test]
+fn the_worker_takes_no_place_past_its_logs_and_a_take_alone_clears_no_mark() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let way = key(12);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &way };
+    // a commit naming a place past the names log, which devices would wait for
+    let count = net.read(&gid, 0).unwrap().count;
+    let tag = commonty_accounts_keys::Tag { record: 1, names: u64::MAX, epoch: 0, gen: 0, after: count, starts: false }.bytes();
+    let mut j = junk(&gid, 0, count);
+    let at = j.len() - 10 - tag.len();
+    j[at..at + tag.len()].copy_from_slice(&tag);
+    let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+    assert!(net.post(&rec, &FILES, count, &b.encode()).unwrap_err().contains("Place"));
+    // ravi's device says it is behind; david takes one of its packages and
+    // posts nothing: the mark stays
+    net.behind(&rec, &FILES).unwrap();
+    let dn = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: w.david, way: &key(2) as &dyn Speaker };
+    let ravi_way = Speaker::public(&key(12));
+    assert!(!dn.take(&rec, &FILES, &[ravi_way]).unwrap().is_empty());
+    assert_eq!(net.read(&gid, 0).unwrap().behind, vec![ravi_way]);
+    // its next sync, and david's commit adding it again, clear it
+    settle(&mut [&mut r1, &mut d1], &rec);
+    assert!(net.read(&gid, 0).unwrap().behind.is_empty());
+    let e = w.epoch(&FILES);
+    assert_eq!(r1.ring.newest(&rec, &FILES, e), d1.ring.newest(&rec, &FILES, e));
 }

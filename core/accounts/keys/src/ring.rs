@@ -49,6 +49,8 @@ pub const KEY_LABEL: &str = "commonty key set v1";
 const PACKAGES: u64 = 4;
 // commits tried in one sync when others keep landing first
 const TRIES: usize = 4;
+// refusals reported from one sync, at most
+const MAX_REFUSED: usize = 256;
 
 struct WaySigner<'a>(&'a dyn Speaker);
 
@@ -132,6 +134,9 @@ struct Group {
     lost: bool,
     // evicted entries read past since the last commit taken
     gap: u64,
+    // a commit at this device's epoch that would not apply, since the last
+    // taken: this device's own, if it lost it (a crash before it saved)
+    stuck: bool,
 }
 
 enum Step {
@@ -226,7 +231,11 @@ impl KeyRing {
         let make = |resort: bool| -> Result<Vec<u8>, String> {
             let mut b = KeyPackage::builder();
             if resort {
-                b = b.mark_as_last_resort();
+                // the extension must be among the leaf's capabilities, or no
+                // one can validate the package to add it
+                b = b
+                    .mark_as_last_resort()
+                    .leaf_node_capabilities(Capabilities::builder().extensions(vec![ExtensionType::LastResort]).build());
             }
             let kp = b
                 .build(CIPHERSUITE, &self.provider, &signer, self.credential())
@@ -279,6 +288,7 @@ impl KeyRing {
             behind: BTreeSet::new(),
             lost: false,
             gap: 0,
+            stuck: false,
         });
         for _ in 0..TRIES {
             if let Step::Wait(why) = self.read_log(t, truth, &gid, refused)? {
@@ -323,15 +333,18 @@ impl KeyRing {
                 }
                 return self.fall_behind(t, gid, page.count);
             }
-            if page.bundles.is_empty() {
+            // never past the log's length, whatever a page holds
+            let room = page.count.saturating_sub(from) as usize;
+            if page.bundles.is_empty() || room == 0 {
+                // a device the group holds but cannot read asks at every
+                // sync until a Welcome comes
                 if self.groups[gid].lost && !self.load(gid).is_some_and(|g| g.is_active()) {
                     let (record, at) = (self.groups[gid].record, self.groups[gid].at);
                     self.net(t).behind(&record, &at)?;
-                    self.group_mut(gid).lost = false;
                 }
                 return Ok(Step::Next);
             }
-            for (i, b) in page.bundles.iter().enumerate() {
+            for (i, b) in page.bundles.iter().take(room).enumerate() {
                 let seq = from + i as u64;
                 match self.entry(truth, gid, seq, b, refused)? {
                     Step::Next => self.group_mut(gid).next = seq + 1,
@@ -363,7 +376,12 @@ impl KeyRing {
         }
         let (record, at) = (self.groups[gid].record, self.groups[gid].at);
         self.net(t).behind(&record, &at)?;
-        self.group_mut(gid).next = count;
+        let g = self.group_mut(gid);
+        g.next = count;
+        // it keeps asking at every sync until a Welcome comes
+        g.lost = true;
+        g.gap = 0;
+        g.stuck = false;
         Ok(Step::Wait("too far behind the group: asked to be added again".into()))
     }
 
@@ -380,7 +398,11 @@ impl KeyRing {
         b: &[u8],
         refused: &mut Vec<(Key, u64, String)>,
     ) -> Result<Step, String> {
-        let mut refuse = |why: &str| refused.push((*gid, seq, why.to_string()));
+        let mut refuse = |why: &str| {
+            if refused.len() < MAX_REFUSED {
+                refused.push((*gid, seq, why.to_string()))
+            }
+        };
         if b.is_empty() {
             return Ok(Step::Evicted);
         }
@@ -427,6 +449,12 @@ impl KeyRing {
             if gap > 0 && theirs - mine <= gap {
                 return Ok(Step::Missing);
             }
+            // after a commit at its own epoch that would not apply, the next
+            // epoch's: that one was this device's own, lost before it saved
+            // (it cannot read its own commits); it asks to be added again
+            if self.groups[gid].stuck && theirs == mine + 1 {
+                return Ok(Step::Missing);
+            }
             // every commit in its place before it was read, so nobody
             // honest made this one: junk a holder posted
             refuse("a commit for an epoch the group has not reached");
@@ -440,8 +468,12 @@ impl KeyRing {
                 // not a commit this device can read: perhaps it was left on a
                 // branch others refused, and the bundle welcomes it back
                 if bundle.welcome.is_some() {
-                    return self.join(truth, gid, seq, &bundle, &mut refuse);
+                    let step = self.join(truth, gid, seq, &bundle, &mut refuse)?;
+                    if !self.load(gid).is_some_and(|g| g.is_active()) || matches!(step, Step::Wait(_)) {
+                        return Ok(step);
+                    }
                 }
+                self.group_mut(gid).stuck = true;
                 refuse("a commit that does not apply");
                 return Ok(Step::Next);
             }
@@ -513,44 +545,54 @@ impl KeyRing {
             refuse("a commit leaving someone in the group the record does not give the set to");
             return Ok(Step::Next);
         }
-        self.group_mut(gid).tag = Some(tag);
-        self.group_mut(gid).gap = 0;
         // only a commit that starts a key gives it: the group's own,
         // whatever anyone offers; a later commit's key is the one it keeps
-        if tag.starts {
+        let own = if tag.starts {
             let k = group
                 .export_secret(self.provider.crypto(), KEY_LABEL, &context(&record, &at, tag.id()), 32)
                 .map_err(|e| format!("no exporter secret: {e:?}"))?;
-            let k: [u8; 32] = k.try_into().map_err(|_| "an exporter secret of the wrong size")?;
-            self.group_mut(gid).keys.insert(tag.id(), Zeroizing::new(k));
+            Some(<[u8; 32]>::try_from(k).map_err(|_| "an exporter secret of the wrong size")?)
+        } else {
+            None
+        };
+        // its keys message must open and agree, or a joiner it adds could
+        // never take its keys: the whole commit is refused
+        let Some(msg) = self.open_keys(&mut group, &bundle.keys, &tag) else {
+            self.restore(snap);
+            refuse("a commit whose keys message does not open or agree");
+            return Ok(Step::Next);
+        };
+        let g = self.group_mut(gid);
+        let wrong = |(id, k): &(KeyId, [u8; 32])| {
+            *id > tag.id() || g.keys.get(id).is_some_and(|h| **h != *k) || (*id == tag.id() && own.is_some_and(|o| o != *k))
+        };
+        if msg.keys.iter().any(wrong) {
+            self.restore(snap);
+            refuse("a commit whose keys message does not open or agree");
+            return Ok(Step::Next);
         }
-        self.take_keys(&mut group, gid, &bundle.keys, &tag);
+        let g = self.group_mut(gid);
+        g.tag = Some(tag);
+        g.gap = 0;
+        g.stuck = false;
+        if let Some(k) = own {
+            g.keys.insert(tag.id(), Zeroizing::new(k));
+        }
+        for (id, k) in &msg.keys {
+            g.keys.entry(*id).or_insert_with(|| Zeroizing::new(*k));
+        }
         Ok(Step::Next)
     }
 
-    // the keys message of a bundle whose commit this device took: only ever
-    // adds keys, and none of it if it disagrees with one already held
-    fn take_keys(&mut self, group: &mut MlsGroup, gid: &Key, keys: &[u8], tag: &Tag) -> Option<()> {
+    // the keys message of a bundle, opened in the epoch its commit started,
+    // with the commit's own tag
+    fn open_keys(&self, group: &mut MlsGroup, keys: &[u8], tag: &Tag) -> Option<KeysMsg> {
         let m = MlsMessageIn::tls_deserialize_exact(keys).ok()?.try_into_protocol_message().ok()?;
         let p = group.process_message(&self.provider, m).ok()?;
         let ProcessedMessageContent::ApplicationMessage(a) = p.into_content() else {
             return None;
         };
-        let msg = KeysMsg::decode(&a.into_bytes())?;
-        if msg.tag != *tag {
-            return None;
-        }
-        // a key is only ever taken for one before the commit's: the
-        // commit's own comes from the group, and later ones do not exist yet
-        let g = self.group_mut(gid);
-        let wrong = |(id, k): &(KeyId, [u8; 32])| *id > tag.id() || g.keys.get(id).is_some_and(|h| **h != *k);
-        if msg.keys.iter().any(wrong) {
-            return None;
-        }
-        for (id, k) in &msg.keys {
-            g.keys.entry(*id).or_insert_with(|| Zeroizing::new(*k));
-        }
-        Some(())
+        KeysMsg::decode(&a.into_bytes()).filter(|msg| msg.tag == *tag)
     }
 
     // a Welcome for one of this way's packages, if the bundle has one: the
@@ -588,8 +630,12 @@ impl KeyRing {
                 ProcessedMessageContent::ApplicationMessage(a) => KeysMsg::decode(&a.into_bytes()),
                 _ => None,
             });
-        let Some(msg) = keys else {
+        // a Welcome for this device that does not check: refused, and since
+        // the group now holds this way, it asks to be added again
+        let said = private_head(&bundle.commit).and_then(|(_, aad)| Tag::parse(aad));
+        let Some(msg) = keys.filter(|m| said == Some(m.tag)) else {
             self.restore(snap);
+            self.group_mut(gid).lost = true;
             refuse("a Welcome without its keys");
             return Ok(Step::Next);
         };
@@ -611,17 +657,36 @@ impl KeyRing {
             }
             Err(_) => false,
         };
+        // the key the commit started is the group's own, derived here;
+        // older ones come from its sender, a holder of them there; no key
+        // past it is ever taken
+        let own = if msg.tag.starts {
+            let record = self.groups[gid].record;
+            group
+                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&record, &at, msg.tag.id()), 32)
+                .ok()
+                .and_then(|k| <[u8; 32]>::try_from(k).ok())
+        } else {
+            None
+        };
         let g = &self.groups[gid];
-        // the Welcome's own key comes from its sender, a holder of it there;
-        // no key past it is ever taken
-        let wrong = |(id, k): &(KeyId, [u8; 32])| *id > msg.tag.id() || g.keys.get(id).is_some_and(|h| **h != *k);
-        if !ok || msg.keys.iter().any(wrong) {
+        let wrong = |(id, k): &(KeyId, [u8; 32])| {
+            *id > msg.tag.id() || g.keys.get(id).is_some_and(|h| **h != *k) || (*id == msg.tag.id() && own.is_some_and(|o| o != *k))
+        };
+        if !ok || msg.keys.iter().any(wrong) || (msg.tag.starts && own.is_none()) {
             self.restore(snap);
+            self.group_mut(gid).lost = true;
             refuse("a Welcome into a group the record does not make");
             return Ok(Step::Next);
         }
         let g = self.group_mut(gid);
         g.tag = Some(msg.tag);
+        g.lost = false;
+        g.gap = 0;
+        g.stuck = false;
+        if let Some(k) = own {
+            g.keys.insert(msg.tag.id(), Zeroizing::new(k));
+        }
         for (id, k) in &msg.keys {
             g.keys.entry(*id).or_insert_with(|| Zeroizing::new(*k));
         }
@@ -631,6 +696,25 @@ impl KeyRing {
     // Some(true): a commit landed (or lost a race), read again; Some(false):
     // nothing to do; None: not a member and the group already exists
     fn commit_if_needed(
+        &mut self,
+        t: &dyn Transport,
+        truth: &mut Truth,
+        gid: &Key,
+        epoch: u64,
+        extra: &[Key],
+    ) -> Result<Option<bool>, String> {
+        // whatever fails on the way leaves the device as it was
+        let snap = self.snapshot();
+        let before = self.groups[gid].clone();
+        let r = self.commit_inner(t, truth, gid, epoch, extra);
+        if r.is_err() {
+            self.restore(snap);
+            self.groups.insert(*gid, before);
+        }
+        r
+    }
+
+    fn commit_inner(
         &mut self,
         t: &dyn Transport,
         truth: &mut Truth,
@@ -668,9 +752,14 @@ impl KeyRing {
         let mut have = BTreeSet::new();
         let mut removes = Vec::new();
         // a way too far behind is removed and added again, never this one
+        let mut readd = Vec::new();
         for m in group.members() {
             match leaf_way(&m.credential, &m.signature_key) {
                 Some(w) if allowed.contains(&w) && (w == me || !g.behind.contains(&w)) && have.insert(w) => {}
+                Some(w) if allowed.contains(&w) && g.behind.contains(&w) && !readd.iter().any(|(x, _)| *x == w) => {
+                    readd.push((w, m.index));
+                    removes.push(m.index);
+                }
                 _ => removes.push(m.index),
             }
         }
@@ -690,6 +779,18 @@ impl KeyRing {
                 {
                     adds.push(kp);
                 }
+            }
+        }
+        // a way behind is only taken out when it can be put back in
+        let mut added_now = BTreeSet::new();
+        for kp in &adds {
+            if let Some(w) = leaf_way(kp.leaf_node().credential(), kp.leaf_node().signature_key().as_slice()) {
+                added_now.insert(w);
+            }
+        }
+        for (w, i) in &readd {
+            if !added_now.contains(w) {
+                removes.retain(|r| r != i);
             }
         }
         let new_epoch = g.tag.map(|t| t.epoch) != Some(epoch);
@@ -740,6 +841,9 @@ impl KeyRing {
             keys: ser(sealed)?,
         };
         match self.net(t).post(&g.record, &g.at, g.next, &bundle.encode()) {
+            Ok(Posted::At(seq)) if seq != g.next => {
+                Err(format!("the users service placed a commit at {seq}, not {}", g.next))
+            }
             Ok(Posted::At(seq)) => {
                 let gm = self.group_mut(gid);
                 gm.next = seq + 1;
@@ -847,6 +951,7 @@ impl KeyRing {
                     behind: BTreeSet::new(),
                     lost: false,
                     gap: 0,
+                    stuck: false,
                 },
             );
         }
