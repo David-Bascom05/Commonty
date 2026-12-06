@@ -78,6 +78,8 @@ pub struct JobSubmission {
     pub service: u64,
     /// Encrypted manifest/artifact reference; no source or secret in the plan.
     pub manifest: String,
+    pub architecture: Option<String>,
+    pub capabilities: Vec<String>,
     pub requirements: ResourceRequest,
     pub effect: EffectClass,
     /// Authority adapter verifies this proof. Opaque does not imply unlinkability.
@@ -97,6 +99,14 @@ impl JobSubmission {
         if !reference(&self.id)
             || !reference(&self.manifest)
             || self.service != CI_SERVICE
+            || self.architecture.as_ref().is_some_and(|a| {
+                a.is_empty()
+                    || a.len() > 32
+                    || !a
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+            || !capabilities_valid(&self.capabilities)
             || self.authorization.is_empty()
             || self.authorization.len() > MAX_PROOF
         {
@@ -119,6 +129,8 @@ pub struct JobAssignment {
     pub contract: String,
     pub release: String,
     pub manifest: String,
+    pub architecture: Option<String>,
+    pub capabilities: Vec<String>,
     pub requirements: ResourceRequest,
     pub grants: Vec<String>,
     pub effect: EffectClass,
@@ -245,4 +257,16 @@ mod authorization_bytes {
         }
         Ok(bytes)
     }
+}
+
+pub fn capabilities_valid(values: &[String]) -> bool {
+    values.len() <= 64
+        && values.windows(2).all(|w| w[0] < w[1])
+        && values.iter().all(|v| {
+            !v.is_empty()
+                && v.len() <= 96
+                && v.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':' || b == b'.'
+                })
+        })
 }
