@@ -386,6 +386,7 @@ in
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
+  ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
 
   proofs-current =
     let
