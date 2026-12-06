@@ -336,7 +336,8 @@ pub struct Service {
     pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
     // the access records (orgs.rs)
-    pub(crate) access: crate::orgs::Book,
+    #[doc(hidden)]
+    pub access: crate::orgs::Book,
     #[doc(hidden)]
     pub mls: crate::mls::Store,
 }

@@ -48,6 +48,17 @@ pub const AT_SLACK: u64 = 300;
 // above honest use
 pub const DAY_CHANGES: usize = 10_000;
 pub const DAY: u64 = 24 * 60 * 60;
+// A record's snapshot is one stored value (Durable Object storage takes at
+// most 2 MB in one): a change other than a take-back is refused when the
+// snapshot after it, with room for a key set per grant, would not fit, so a
+// take-back (which can give a thing its own key set) always does.
+pub const SNAPSHOT_MAX: usize = 1_900_000;
+pub const KEYSET_BYTES: usize = 160;
+
+// the room a record's snapshot keeps for take-backs
+pub fn snapshot_headroom(a: &Access) -> usize {
+    (a.grants.len() + 3) * KEYSET_BYTES + 4096
+}
 
 // a take-back: never held up by any bound
 pub fn takes_back(op: &Op) -> bool {
@@ -604,6 +615,8 @@ pub struct Book {
     // the latest time of any change: names records are never dated before it
     pub latest_at: u64,
     pub pages: BTreeMap<String, String>,
+    // SNAPSHOT_MAX, but for tests
+    pub snapshot_max: Option<usize>,
 }
 
 pub fn stored_key(id: &Key, index: u64) -> String {
@@ -647,14 +660,20 @@ impl Book {
         };
         let index = s.change.index;
         let text = serde_json::to_string(&s).map_err(|_| bad())?;
+        let back = matches!(op_from(&s.change.op), Ok(Parsed::Op(op)) if takes_back(&op));
+        let headroom = snapshot_headroom(&a);
         let mut held = match self.chains.get(&id) {
             Some(h) => h.clone(),
             None => Held::new(id, cr, a.clone()),
         };
         held.took(a, &s, head);
+        let snap = held.snapshot();
+        if !back && snap.len() + headroom > self.snapshot_max.unwrap_or(SNAPSHOT_MAX) {
+            return Err(refused(access::Refused::Full));
+        }
         let mut w = Writes::default();
         w.put.insert(stored_key(&id, index), text.clone());
-        w.put.insert(format!("{SNAPSHOT}{}", hex::encode(id)), held.snapshot());
+        w.put.insert(format!("{SNAPSHOT}{}", hex::encode(id)), snap);
         if cfg!(not(target_arch = "wasm32")) {
             self.pages.insert(stored_key(&id, index), text);
         }
@@ -784,8 +803,21 @@ impl Book {
                     book.chains.insert(h.id, h);
                 }
                 _ => {
+                    // its id stays taken, and its organisation's or
+                    // person's record with it: nobody starts it again
                     #[cfg(not(target_arch = "wasm32"))]
-                    eprintln!("access record {id}: its snapshot does not read; kept out");
+                    eprintln!("access record {id}: its snapshot does not read; quarantined");
+                    let Ok(rid) = hex32(id) else { continue };
+                    let v = serde_json::from_str::<Value>(&v).unwrap_or(Value::Null);
+                    let whose = v["whose"].as_str().and_then(|w| hex32(w).ok());
+                    let create = Create { kind: Kind::Work, whose: whose.unwrap_or([0; 32]) };
+                    let mut h = Held::new(rid, create, new_access([0; 32], Kind::Work, 0));
+                    h.quarantined = true;
+                    h.len = v["len"].as_u64().unwrap_or(0);
+                    if let Some(w) = whose {
+                        book.whose.insert(w, rid);
+                    }
+                    book.chains.insert(rid, h);
                 }
             }
         }

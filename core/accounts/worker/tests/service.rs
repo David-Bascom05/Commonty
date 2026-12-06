@@ -1322,13 +1322,40 @@ fn an_organisations_access_record_is_kept_checked_and_restored() {
     let mut w2 = World { s: back, store: Store(w.store.0.clone()), now: w.now };
     assert_eq!(read_as(&mut w2, &rec, 1, 51).unwrap()["changes"], v["changes"]);
     w2.post("/v1/access", change(&w2, &rec, 3, OWNER, 50, json!({"do": "addTeam", "name": "Two"}))).unwrap();
-    // a record whose snapshot does not read is kept out; the rest serve on
+    // a record whose snapshot does not read is quarantined: never changed,
+    // read by nobody it cannot vouch for, and its id never taken again; the
+    // rest serve on
     let mut broken = w.store.0.clone();
-    broken.insert(format!("A:{}", hex::encode(rec)), "{}".into());
+    broken.insert(format!("A:{}", hex::encode(rec)), json!({ "whose": hex::encode(acme) }).to_string());
     let back = commonty_accounts_worker::service::Service::restore(fleet(), vec![], broken.into_iter().collect()).unwrap();
     let mut w3 = World { s: back, store: Store::default(), now: w.now };
     refused(read_as(&mut w3, &rec, 1, 51), "NotHolder");
     assert!(w3.records().len() == w.records().len());
+    refused(w3.post("/v1/access", change(&w3, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "Index");
+    refused(w3.post("/v1/access", change(&w3, &rec, 0, OWNER, 50, json!({"do": "addTeam", "name": "Two"}))), "Quarantined");
+}
+
+#[test]
+fn a_records_snapshot_keeps_room_for_take_backs() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    w.s.access.snapshot_max = Some(12_000);
+    // grants on things until the snapshot and its room would not fit
+    let mut i = 1;
+    let err = loop {
+        let mut t = [0u8; 32];
+        t[0] = i as u8;
+        let g = json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "read", "at": {"thing": ["files", hex::encode(t)]}});
+        match w.post("/v1/access", change(&w, &rec, i, OWNER, 50, g)) {
+            Ok(_) => i += 1,
+            Err(e) => break e,
+        }
+        assert!(i < 100, "never full");
+    };
+    assert!(err.1.contains("Full"), "{err:?}");
+    // a take-back still goes through, whatever room it takes
+    w.post("/v1/access", change(&w, &rec, i, OWNER, 50, json!({"do": "remove", "key": hex::encode(public(1))}))).unwrap();
 }
 
 #[test]
