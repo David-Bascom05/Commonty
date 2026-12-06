@@ -34,6 +34,7 @@ pub struct Issued {
 
 /// The actual assignment admission transition, used by the Worker immediately
 /// before appending the durable reservation. No mutation is returned on denial.
+#[allow(clippy::manual_map)] // Keep the explicit extracted transition/proof structure.
 pub fn issue(free: Capacity, request: Capacity, generation: u64, allowed: bool) -> Option<Issued> {
     if !allowed {
         return None;
@@ -265,4 +266,10 @@ pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) ->
     } else {
         Some(reserved + requested)
     }
+}
+
+/// The physical pairing adapter verifies both independent signatures and binds
+/// exact box/epoch/purpose before committing its one-time-consent journal.
+pub fn pairing_allowed(secret: bool, challenge: bool, same_box: bool, same_epoch: bool, purpose: bool, fresh: bool, unused_or_same: bool) -> bool {
+    secret && challenge && same_box && same_epoch && purpose && fresh && unused_or_same
 }
