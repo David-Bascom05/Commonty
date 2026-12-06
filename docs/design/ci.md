@@ -236,11 +236,14 @@ gollum, discussion, discussion_comment, merge_group, page_build
   any work. Resource-pressure interruption is an emergency measure only;
   frequent interruptions are a capacity-planning failure (control-plane.md,
   Capacity and running jobs). Explicit cancellation and bans are separate.
-- Picked for the build, for David to review: each event gets an id from
-  what triggered it and the workflow file, and a machine takes a job with a
-  lease, as storage's repair does. Leases alone do not guarantee one physical
-  execution: specify attempts, stale-runner fencing, deduplicated result
-  acceptance and side-effect retry behavior before relying on failover.
+- Each event gets a stable id from its trigger and workflow revision.
+  Number attempts and deduplicate result acceptance. Apply the retry,
+  resource-reservation and commit rules in
+  [control-plane-protocol.md](control-plane-protocol.md). Safe work retries
+  automatically when a box disappears; private work remains on the user's
+  own hardware or queues. A controller outage does not kill running jobs.
+  Leases alone guarantee neither one physical execution nor exactly-once
+  external effects; unknown non-repeatable outcomes wait for reconciliation.
 
 ## Open
 
@@ -259,9 +262,11 @@ gollum, discussion, discussion_comment, merge_group, page_build
 - Caches written on other people's boxes: whether jobs on the owner's
   hardware, with secrets, use them.
 
-## What is proved
+## Required proofs
 
-Modelled in Lean, like storage's and git's rules:
+Targets to prove in Lean, like storage's and git's rules; not yet implemented
+or proved. New control-plane code also follows the model/extracted-Rust proof
+and integration obligations in control-plane-protocol.md:
 
 1. No private repository, secret, private log, artifact or cache reaches a
    machine its owner does not control, in any mode but "no restrictions".
@@ -271,7 +276,10 @@ Modelled in Lean, like storage's and git's rules:
    its own hardware.
 4. A job's token opens nothing but its own job, and nothing after it ends.
 5. `pull_request` from a fork never gets a secret.
-6. One event runs once, whatever machines come and go.
+6. One logical event accepts at most one verified result across attempts;
+   obsolete attempts cannot commit through a correctly enforcing receiver.
+   Physical execution can repeat. External effects need their own enforced
+   idempotency/fencing assumptions; no unconditional exactly-once claim.
 7. A pull request's cache never replaces the default branch's.
 8. A public release from other people's boxes counts only with two or more
    unrelated boxes agreeing byte for byte.

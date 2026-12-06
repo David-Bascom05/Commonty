@@ -1,7 +1,8 @@
 # Control plane
 
-Status: design started with David 2026-12-06; not implemented. This page
-records settled requirements and marks the remaining decisions explicitly.
+Status: implementation specification, 2026-12-06; not yet implemented.
+This page records the required behavior. The [protocol and proof plan](control-plane-protocol.md)
+defines state, transitions, integration boundaries and acceptance criteria.
 The box lifecycle and rollout work in [os.md](os.md) is already assigned
 for implementation; a general service scheduler is a separate addition.
 
@@ -9,8 +10,9 @@ The [prior-art review](control-plane-research.md) compares BOINC, Storj,
 Nomad, Kubernetes and HTCondor. It supports separating trusted coordination
 from untrusted execution, but identifies unresolved output-integrity,
 fencing and controller-availability requirements. Cloudflare is the only
-partially trusted infrastructure; its exact controller implementation and
-the protocols below remain undecided.
+partially trusted infrastructure. The selected controller is a Cloudflare
+Worker with a SQLite Durable Object per fleet. Integration prerequisites
+are explicit in the protocol; they are not additional product questions.
 
 The [source review](../internal/security-review-2026-12-06.md) maps the actual
 app, account, storage, ownership and Worker boundaries and records targeted
@@ -111,8 +113,8 @@ true.
   privileges. Define availability/denial-of-service limits separately from
   authorization guarantees.
 
-Selected with David: Cloudflare hosts scheduling/coordination, with Workers
-and Durable Objects as the proposed implementation alongside existing Workers. This is
+Selected with David: Cloudflare hosts scheduling/coordination. Implement it
+with a Worker and Durable Objects alongside existing Workers. This is
 not blanket trust in Cloudflare: specify the particular decisions it may
 make and preserve client verification of signed authority and encrypted data.
 Keep user/admin signing and release keys on their authorized client/signing
@@ -135,15 +137,18 @@ fresh coordination wait. No outage grants additional authority.
 
 Separate permission to continue computation from permission to commit an
 exclusive or externally visible effect. Reconnection reconciles attempts
-and current authority before accepting those effects. Retrying interrupted
-CI after an individual worker disappears remains a separate policy decision.
+and current authority before accepting those effects. If an individual worker
+disappears, retry work automatically when safe, on another eligible machine;
+private CI queues if no owned machine is available. Never blindly repeat an
+external effect with an unknown outcome. These are fallback requirements,
+not further product decisions.
 Keeping processes running does not promise connectivity through unavailable
 Cloudflare tunnels/relays. Define operation-specific freshness and expiry
 without making a routine controller heartbeat a process-liveness requirement.
 
 ### Acceptance and service trust boundaries
 
-Research-derived requirements for the draft, pending concrete protocols:
+Required security boundaries, implemented through the protocol:
 
 - Every service contract identifies what a hostile host can read, forge or
   disrupt, and who verifies its output. Separate encrypted/verifiable work,
@@ -260,7 +265,7 @@ These are implementation constraints, not a universal replica policy:
   Their availability and that of the controller are separate from replicas
   of a service running on boxes ([cloudflare.md](cloudflare.md)).
 
-## Recovery contract to specify
+## Recovery contract
 
 - Route traffic only to ready, authorized instances. Remove failed
   endpoints and use healthy instances while replacement happens.
@@ -277,18 +282,19 @@ These are implementation constraints, not a universal replica policy:
   release regression follows the whole-rollout pause and alert policy in
   os.md.
 
-## Decisions still open
+## Implementation and outstanding integrations
 
-- The Cloudflare controller state model and its limited authority; how it
-  remains available and which operations continue when it cannot be reached.
-- Exact admission estimates, headroom, pressure thresholds and emergency
-  selection policy implementing the emergency-only CI interruption rule.
-- Demand signals, readiness tests, minimum capacities and scale-up/down
-  timing for each service; how to restore redundancy without churn.
-- Routing and failover through per-box tunnels without shared credentials,
-  within the project's hosting constraints.
-- Exact placement/grant/lease formats, trust checks, partition behavior and
-  proofs, including reservation and renewal of unusual resources.
+No additional routine fallback approval is needed. Use the state machine,
+defaults, implementation sequence and proof obligations in
+[control-plane-protocol.md](control-plane-protocol.md). Tune engineering
+parameters from tests and measured operation, keeping the agreed semantics.
+
+Some adjacent systems remain unfinished: privacy-preserving joined-box
+admission and owner eligibility, the account-admin authority bridge, and the
+CI executor itself. Specify and test their interfaces now. Fail closed when
+an authorization proof is unavailable; never replace it with plaintext owner
+labels, a trusted-server flag, or a self-asserted capability. Report these
+dependencies separately from completed scheduler functionality.
 
 ## Checks required before relying on it
 
