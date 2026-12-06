@@ -1,0 +1,51 @@
+# One flake check at one commit, on a free runner: the GitHub lane beside the
+# build PC and the laptop (ghbuild <worktree> <check>). The commit comes as a
+# scratch branch ci/<rev>, deleted again when the run ends
+name: check
+run-name: check ${{ inputs.check }} ${{ inputs.rev }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      rev:
+        description: the commit to check
+        required: true
+      check:
+        description: the check, a name under checks.x86_64-linux
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.rev }}
+          persist-credentials: false
+      # the image's toolchains we never use; the store needs the room
+      - name: Room for the store
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      # the VM tests need /dev/kvm for the build users
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            max-jobs = auto
+      # the GitHub Actions cache as a binary cache: free, 10 GB a repository
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
+        env:
+          CHECK: ${{ inputs.check }}
+        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
