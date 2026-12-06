@@ -496,8 +496,11 @@ Not yet:
   app's spaces show none. Git's edge check is wired for repositories in a
   person's space that carry their access record beside the tips (devices
   put it there from `access/` in the repository's folder; the box checks it
-  against the names log and counts each tip only if its signer may push
-  that ref); the app does not write that folder yet.
+  against the names log, counts each tip only if its signer may push that
+  ref and takes the repository's own record only from those who manage it;
+  of two histories it takes the one that goes on further, the one the users
+  Worker serves, and serves nothing while they are of one length); the app
+  does not write that folder yet.
 - Renaming an organisation.
 - Upload tokens; boxes serve a list of owners meanwhile (storage.md).
 - Who may say a box is theirs: any member's device may add any box of the

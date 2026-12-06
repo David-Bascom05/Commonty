@@ -135,8 +135,11 @@ struct Group {
     // evicted entries read past since the last commit taken
     gap: u64,
     // a commit at this device's epoch that would not apply, since the last
-    // taken: this device's own, if it lost it (a crash before it saved)
+    // taken, at the place of one of its own: lost before it saved
     stuck: bool,
+    // this device's last commit of its own: (MLS epoch it was made at, log
+    // position), kept before it was posted
+    own: Option<(u64, u64)>,
 }
 
 enum Step {
@@ -151,12 +154,18 @@ enum Step {
 
 type Snapshot = HashMap<Vec<u8>, Vec<u8>>;
 
+// keeps a saved ring (`KeyRing::save`) sealed at rest
+pub type Persist = Arc<dyn Fn(Zeroizing<Vec<u8>>) + Send + Sync>;
+
 pub struct KeyRing {
     owner: Key,
     account: Key,
     way: Arc<dyn Speaker>,
     provider: OpenMlsRustCrypto,
     groups: BTreeMap<Key, Group>,
+    // called with the ring as saved just before this device posts a commit
+    // of its own, so a crash after cannot lose the mark of it
+    persist: Option<Persist>,
 }
 
 impl KeyRing {
@@ -169,7 +178,13 @@ impl KeyRing {
             way,
             provider: OpenMlsRustCrypto::default(),
             groups: BTreeMap::new(),
+            persist: None,
         }
+    }
+
+    // where the ring is kept just before each commit of its own goes out
+    pub fn set_persist(&mut self, p: Persist) {
+        self.persist = Some(p);
     }
 
     pub fn way(&self) -> Key {
@@ -289,6 +304,7 @@ impl KeyRing {
             lost: false,
             gap: 0,
             stuck: false,
+            own: None,
         });
         for _ in 0..TRIES {
             if let Step::Wait(why) = self.read_log(t, truth, &gid, refused)? {
@@ -473,7 +489,11 @@ impl KeyRing {
                         return Ok(step);
                     }
                 }
-                self.group_mut(gid).stuck = true;
+                // only its own commit, by the mark it kept before posting,
+                // makes it think it lost something; junk changes nothing
+                if self.groups[gid].own == Some((theirs, seq)) {
+                    self.group_mut(gid).stuck = true;
+                }
                 refuse("a commit that does not apply");
                 return Ok(Step::Next);
             }
@@ -840,6 +860,14 @@ impl KeyRing {
             welcome: welcome.map(ser).transpose()?,
             keys: ser(sealed)?,
         };
+        // the mark of it kept before it goes out
+        let made_at = group.epoch().as_u64().saturating_sub(1);
+        self.group_mut(gid).own = Some((made_at, g.next));
+        // (the MLS state from before the commit: after a crash the device
+        // reads its own commit back as one it cannot open)
+        if let Some(p) = &self.persist {
+            p(self.save_with(snap.clone()));
+        }
         match self.net(t).post(&g.record, &g.at, g.next, &bundle.encode()) {
             Ok(Posted::At(seq)) if seq != g.next => {
                 Err(format!("the users service placed a commit at {seq}, not {}", g.next))
@@ -895,8 +923,11 @@ impl KeyRing {
     // Everything this device holds, for it to keep sealed at rest (the
     // app's key store): MLS state, and each set's keys and place in its log.
     pub fn save(&self) -> Zeroizing<Vec<u8>> {
-        let storage: Vec<Value> = self
-            .snapshot()
+        self.save_with(self.snapshot())
+    }
+
+    fn save_with(&self, snap: Snapshot) -> Zeroizing<Vec<u8>> {
+        let storage: Vec<Value> = snap
             .iter()
             .map(|(k, v)| json!([B64.encode(k), B64.encode(v)]))
             .collect();
@@ -908,6 +939,7 @@ impl KeyRing {
                     "record": hex::encode(g.record), "place": hex::encode(place_bytes(&g.at)), "next": g.next,
                     "tag": g.tag.map(|t| hex::encode(t.bytes())),
                     "keys": g.keys.iter().map(|(id, k)| json!([id.0, id.1, hex::encode(**k)])).collect::<Vec<_>>(),
+                    "own": g.own.map(|(e, p)| json!([e, p])),
                 })
             })
             .collect();
@@ -952,6 +984,7 @@ impl KeyRing {
                     lost: false,
                     gap: 0,
                     stuck: false,
+                    own: g["own"].as_array().and_then(|a| Some((a.first()?.as_u64()?, a.get(1)?.as_u64()?))),
                 },
             );
         }
