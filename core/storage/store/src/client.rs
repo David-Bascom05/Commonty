@@ -1895,6 +1895,24 @@ impl Client {
         self.stores.insert(place, store);
     }
 
+    /// A box of the fleet put in the catalog by name and spec, not reached
+    /// yet (the app connects it): whether it was new. Where it is comes from
+    /// what the Worker signs (`take_where`), so region and home are unknown
+    pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error> {
+        if self.cat.boxes.iter().any(|b| b.place == place) {
+            return Ok(false);
+        }
+        self.cat.boxes.push(BoxRec {
+            place,
+            path: spec.to_string(),
+            region: crate::locate::UNKNOWN.to_string(),
+            home: crate::locate::UNKNOWN.to_string(),
+            name: name.to_string(),
+        });
+        self.save()?;
+        Ok(true)
+    }
+
     pub fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> {
         self.stores.get(&place)
     }

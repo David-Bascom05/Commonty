@@ -15,10 +15,10 @@ pub struct BoxConfig {
     pub data: PathBuf,
     // the box's own signing key, made on first start
     pub key_file: PathBuf,
-    // The owners whose pieces and records this box keeps (hex root keys), or
-    // the file they are in, one or more, separated by white space: a box's
-    // secret, so nothing public says whose files it keeps. The interim gate
-    // until accounts' anonymous upload tokens say who may upload; the box
+    // Owners this box serves besides the users log's members (hex root
+    // keys), or the file they are in, separated by white space: a box's
+    // secret, so nothing public says whose files it keeps. A box reading the
+    // users log needs none (docs/design/storage.md, Placement); the box
     // itself needs no owner to check what an owner signed.
     #[serde(default)]
     pub owners: Vec<String>,
@@ -116,7 +116,8 @@ impl BoxConfig {
         serde_json::from_str(&text).map_err(|e| Error::Refused(format!("{}: {e}", path.display())))
     }
 
-    // every owner this box serves; none is a mistake in the settings
+    // The owners the box's settings list; none is a mistake only for a box
+    // with no users service, which would serve no one
     pub fn owner_keys(&self) -> Result<Vec<Key>, Error> {
         let mut text = self.owners.join(" ");
         text.push(' ');
@@ -134,8 +135,10 @@ impl BoxConfig {
             .collect::<Result<Vec<Key>, Error>>()?;
         keys.sort();
         keys.dedup();
-        if keys.is_empty() {
-            return Err(Error::Refused("the owner's keys: none given".into()));
+        if keys.is_empty() && self.users.is_none() {
+            return Err(Error::Refused(
+                "the owner's keys: none given, and no users service to learn the members from".into(),
+            ));
         }
         Ok(keys)
     }
@@ -291,6 +294,20 @@ mod tests {
         assert!(missing.owner_keys().is_err());
         let none: BoxConfig = serde_json::from_str(&text("")).unwrap();
         assert!(none.owner_keys().is_err());
+        // a box reading the users log needs no list, and reads one it is given
+        let members: BoxConfig = serde_json::from_str(&text(&format!(
+            r#","users":"http://u","users_owner":"{}""#,
+            "05".repeat(32)
+        )))
+        .unwrap();
+        assert_eq!(members.owner_keys().unwrap(), Vec::<Key>::new());
+        let both: BoxConfig = serde_json::from_str(&text(&format!(
+            r#","users":"http://u","users_owner":"{}","owners_file":"{}""#,
+            "05".repeat(32),
+            file.display()
+        )))
+        .unwrap();
+        assert_eq!(both.owner_keys().unwrap(), vec![[0xab; 32]]);
     }
 
     #[test]

@@ -588,6 +588,7 @@ impl Device {
     fn signed_in(&self, client: Client, b: Bound) -> Result<(), String> {
         write_bound(&self.dir, &b)?;
         let mut client = client;
+        self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.publish_mail_key(&client);
         let ticket = self.inner().lock.begin_unlock();
@@ -602,12 +603,27 @@ impl Device {
         Ok(())
     }
 
+    // the boxes a device signing in starts from: those it was built with
+    // (tests) and the fleet's, as the storage Worker signed them
     fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
-        self.cfg
-            .boxes
-            .iter()
+        let mut all = self.cfg.boxes.clone();
+        if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
+            match crate::net::fleet_records(url, key) {
+                Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
+                Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
+            }
+        }
+        all.iter()
             .filter_map(|b| reach(b, access).map(|s| (b.clone(), s)))
             .collect()
+    }
+
+    /// The fleet's boxes into this device's catalog (net.rs, Net::learn)
+    pub(crate) fn learn_boxes(&self, c: &mut Client) {
+        let n = self.net.learn(c, self.cfg.storage_url.as_deref(), self.cfg.storage_key.as_ref());
+        if n > 0 {
+            eprintln!("{n} of the fleet's boxes new to this device");
+        }
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {

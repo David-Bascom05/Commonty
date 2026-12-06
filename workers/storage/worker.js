@@ -14,11 +14,12 @@
 //   repair falling behind are mailed to the owner.
 //
 // Bindings: MAILBOX and STORAGE (Durable Objects), MAIL (send_email, as the
-// alerts service), OWNER (the owner's root storage key, hex: its account,
-// brought by a device or read from a box, says which devices sign), OWNERS
-// (more owners whose devices may use the relay,
-// space-separated, as the boxes' allow-list: their files are checked and their
-// devices may ask for status too), BOXES (JSON: box name
+// alerts service), OWNER (the fleet's owner's root storage key, hex: its
+// account, brought by a device or read from a box, says which devices sign,
+// and it sees the whole fleet's status), OWNERS (more owners, space-separated,
+// for a service with no users Worker; with one, every current member of its
+// signed roots table is served besides: docs/design/storage.md, Placement),
+// BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
 // (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
@@ -76,6 +77,10 @@ export const ROOTS_CONTEXT = 'commonty users roots v1\n';
 const ROOTS_EVERY = 10;
 const ROOTS_RETRY = 2;
 const REMOVED_EVERY = 5 * 60;
+// a removed account's root in the roots table: no key at all
+const NO_ROOT = '0'.repeat(64);
+// (storage/net/src/removed.rs, PROVISIONAL)
+const MEMBERS_PROVISIONAL = 10 * 60;
 // as long as the boxes keep a removed member's pieces (storage/net/src/removed.rs, GRACE)
 const REMOVED_GRACE = 30 * 24 * 60 * 60;
 
@@ -1013,6 +1018,9 @@ export class Storage {
     // "this box is mine" (storage/store/src/mine.rs): anyone reads the sealed
     // records, only a slot's own key writes one, and no request names an owner
     if (path === 'mine-list') return json(await this.mineList());
+    // the fleet's boxes, each signed with this service's key: what a new
+    // member's device starts from (docs/design/storage.md, Placement)
+    if (path === 'boxes') return json(await this.boxList());
     if (path === 'mine-put') return this.minePut(body, request.headers.get('x-commonty-from') ?? 'unknown');
     // the owner's account proves itself: anyone may bring a newer one
     if (path === 'account') {
@@ -1047,7 +1055,10 @@ export class Storage {
     if (path === 'status') return json(await this.status(key));
     if (path === 'home') return this.nameHome(key, msg);
     if (path === 'mine-clear') return this.mineClear(key, msg);
+    // fleet-wide spot checks: the fleet's owner's alone, as clearing slots
+    // and naming homes are; a member asks only about their own storage
     if (path === 'check') {
+      if (!(await this.signers()).has(key)) return text(403, 'only the fleet\'s owner starts checks');
       const count = msg.count ?? CHECKS;
       if (!Number.isSafeInteger(count) || count < 1 || count > 50) return text(400, 'count: 1 to 50');
       return json(await this.checkRound(count));
@@ -1088,11 +1099,38 @@ export class Storage {
     return `o/${owner}/`;
   }
 
-  // the owners whose boxes this service relays for: OWNER, whose files it
-  // checks and who may ask for status, and any in OWNERS (space-separated);
-  // never one an admin removed
-  owners() {
-    return [...new Set([this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].filter((o) => HEX64.test(o) && !this.gone?.has(o)))];
+  // The owners whose boxes this service relays for: OWNER, whose files it
+  // checks and who may ask for status, any in OWNERS (space-separated), and
+  // every current member of the users Worker's signed roots table (an
+  // account with a root in force); never one an admin removed. `want`: an
+  // owner asked about, read the table again for when it is not in it and
+  // the table is ROOTS_RETRY seconds old (a member who just signed up)
+  async owners(want) {
+    const listed = [this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)];
+    const all = [...listed, ...(await this.members(want))];
+    return [...new Set(all.filter((o) => HEX64.test(o) && !this.gone?.has(o)))];
+  }
+
+  // the storage names of the accounts the roots table holds with a root in
+  // force (a removed account's is all zeros), read again when older than
+  // ROOTS_EVERY; with the users Worker unreadable, the table last taken, or
+  // after a restart the roots held as stored
+  async members(want) {
+    const usable = HEX64.test(this.env.NAMES_KEY ?? '') && (this.env.USERS || this.env.USERS_URL);
+    if (!usable) return [];
+    const t = now();
+    const failed = this.rootsFailed !== undefined && t < this.rootsFailed + ROOTS_RETRY;
+    const known = this.rootsTable !== undefined && t < this.rootsAt + ROOTS_EVERY;
+    const asked = want !== undefined && this.rootsTable !== undefined && this.rootsTable[want] === undefined
+      && t >= this.rootsAt + ROOTS_RETRY;
+    this.membersSince ??= t;
+    if (!failed && (!known || asked)) await this.readRoots(t);
+    await this.loadRoots();
+    // after a start with the users Worker unreadable, the roots held stand
+    // for the members they named for MEMBERS_PROVISIONAL only, never a new one
+    if (this.rootsTable === undefined && t >= this.membersSince + MEMBERS_PROVISIONAL) return [];
+    const table = this.rootsTable ?? Object.fromEntries(this.rootsHeld);
+    return Object.entries(table).filter(([, r]) => r !== NO_ROOT).map(([s]) => s);
   }
 
   // The removed members' keys, kept in `removed` ({at, roots: {key: {at,
@@ -1160,7 +1198,7 @@ export class Storage {
 
   async accountsFor(key) {
     const accounts = {};
-    for (const o of this.owners()) {
+    for (const o of await this.owners()) {
       if (!(await this.signers(o)).has(key)) continue;
       const stored = await this.getAccount(o);
       accounts[o] = stored ? hex(stored.bytes) : null;
@@ -1171,7 +1209,7 @@ export class Storage {
   // every served owner's signers: who may send through the relay
   async allSigners() {
     const out = new Set();
-    for (const o of this.owners()) for (const k of await this.signers(o)) out.add(k);
+    for (const o of await this.owners()) for (const k of await this.signers(o)) out.add(k);
     return out;
   }
 
@@ -1185,7 +1223,7 @@ export class Storage {
     }
     const hash = hex(blake3(bytes));
     const owner = hex(acc.owner);
-    if (!this.owners().includes(owner)) return text(403, 'not an owner this service serves');
+    if (!(await this.owners(owner)).includes(owner)) return text(403, 'not an owner this service serves');
     // the links held here, byte for byte, were checked when taken: only what
     // follows them is checked again (a revoke costs one link, not the chain)
     const stored = await this.getAccount(owner);
@@ -1307,6 +1345,14 @@ export class Storage {
       const yes = says(this.rootsTable);
       if (t < this.rootsAt + (yes ? ROOTS_EVERY : ROOTS_RETRY)) return yes;
     }
+    if (!(await this.readRoots(t))) return null;
+    return says(this.rootsTable);
+  }
+
+  // The users Worker's roots table read and taken (one read at a time:
+  // concurrent callers wait for the same answer); false when it cannot be
+  // read or is older than one taken
+  async readRoots(t) {
     try {
       // one read at a time: concurrent puts wait for the same answer
       this.rootsReading ??= usersRoots(this.env).finally(() => { this.rootsReading = undefined; });
@@ -1331,6 +1377,12 @@ export class Storage {
         this.rootsHeld.set(s, r);
         await this.storage.put(`roots-held:${s}`, r);
       }
+      // a name the table no longer lists is held for nobody
+      for (const s of [...this.rootsHeld.keys()]) {
+        if (roots[s] !== undefined) continue;
+        this.rootsHeld.delete(s);
+        await this.storage.delete(`roots-held:${s}`);
+      }
       // (and once more: a newer table may have been taken while rows were written)
       if (count < (this.rootsCount ?? 0)) throw new Error('an older roots table');
       this.rootsTable = roots;
@@ -1342,9 +1394,9 @@ export class Storage {
     } catch (error) {
       console.error(`roots: ${error.message}`);
       this.rootsFailed = t;
-      return null;
+      return false;
     }
-    return says(this.rootsTable);
+    return true;
   }
 
   // the roots each account's log held, and those it moved on from, as stored
@@ -1527,6 +1579,22 @@ export class Storage {
     return out;
   }
 
+  // Each bound box of the fleet: its name, network key and when its TPM key
+  // bound it, with the TPM's signature where it was kept, and this service's
+  // signature over the three. Anyone may ask: nothing here says whose a box is
+  async boxList() {
+    const sign = await signer(this.env);
+    const names = tpmKeys(this.env);
+    const boxes = [];
+    for (const [k, b] of await this.storage.list({ prefix: 'bind:' })) {
+      const name = k.slice(5);
+      if (!Object.hasOwn(names, name)) continue;
+      const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
+      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig) });
+    }
+    return { boxes };
+  }
+
   // A box says which network key is its own: signed by that key (it holds
   // it) and by its TPM key, as the admin listed it. Written only when the
   // key changes; a stranger writes nothing.
@@ -1545,10 +1613,14 @@ export class Storage {
     // taken again (a copied old binding cannot bring back a leaked key).
     const old = (await this.storage.get(`bind:${msg.name}`)) ?? { key: null, at: 0, retired: [] };
     if (old.retired.includes(key)) return text(403, 'that key was replaced');
-    if (old.key === key && msg.tpm_at === old.at) return json({ bound: true, place: placeId(key) });
+    if (old.key === key && msg.tpm_at === old.at) {
+      // a binding kept before the TPM's signature was: kept with it now
+      if (old.tpmSig === undefined) await this.storage.put(`bind:${msg.name}`, { ...old, tpmSig: msg.tpm_sig });
+      return json({ bound: true, place: placeId(key) });
+    }
     if (msg.tpm_at <= old.at) return text(403, 'an older binding than the one kept');
     const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
-    await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired });
+    await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired, tpmSig: msg.tpm_sig });
     return json({ bound: true, place: placeId(key) });
   }
 
@@ -1569,15 +1641,15 @@ export class Storage {
   // bound here, and is never the claimant's own place.
   // whose space a box's lease is in, as its signed request says: an owner
   // this service serves (OWNER for boxes that do not say)
-  leaseOwner(owner) {
+  async leaseOwner(owner) {
     const o = owner ?? this.env.OWNER;
-    return this.owners().includes(o) ? o : null;
+    return (await this.owners()).includes(o) ? o : null;
   }
 
   async claim(key, { lease, target, seen_gen: seenGen, owner }) {
     const l = parseLease(lease);
     const to = canonU64(target);
-    const o = this.leaseOwner(owner);
+    const o = await this.leaseOwner(owner);
     if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0 || !o) {
       return text(400, 'not a lease');
     }
@@ -1604,7 +1676,7 @@ export class Storage {
   // target bound at the claim and the next generation: nothing the box says.
   async commit(key, { lease, owner }) {
     const l = parseLease(lease);
-    const o = this.leaseOwner(owner);
+    const o = await this.leaseOwner(owner);
     if (!l || !o) return text(400, 'not a commit');
     lease = `${o}:${l.key}`;
     const t = now();
@@ -1729,7 +1801,7 @@ export class Storage {
     // the lease's owner, kept when it was granted: only its records count
     const owner = key.slice(6, 6 + 64);
     const l = parseLease(key.slice(6 + 65));
-    if (!l || !this.owners().includes(owner)) return null;
+    if (!l || !(await this.owners()).includes(owner)) return null;
     const box = places.get(e.target);
     const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
     // the owner has since kept the piece elsewhere: the box may have dropped
@@ -1773,7 +1845,7 @@ export class Storage {
     const keys = Object.keys(known);
     const box = keys[pick(keys.length)];
     // every owner the boxes serve is checked, one at random each time
-    const owners = this.owners();
+    const owners = await this.owners();
     const owner = owners[pick(owners.length)];
     const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`);
     if (list.status !== 0) return null;
@@ -1886,10 +1958,11 @@ export class Storage {
   // health, and every owner served, only for the fleet's OWNER
   async status(caller) {
     const mine = [];
-    for (const o of this.owners()) if ((await this.signers(o)).has(caller)) mine.push(o);
+    const owners = await this.owners();
+    for (const o of owners) if ((await this.signers(o)).has(caller)) mine.push(o);
     const fleet = mine.includes(this.env.OWNER);
     const out = { boxes: {}, leases: {}, owners: {} };
-    for (const o of fleet ? this.owners() : mine) {
+    for (const o of fleet ? owners : mine) {
       const stored = await this.storage.get(this.accountRow(o));
       out.owners[o] = { devices: stored ? stored.devices.length : 0 };
     }
@@ -1988,6 +2061,9 @@ export async function addressTag(env, ip, v6 = 14) {
 
 // what the service signs: this box is in this region and home, as of `at`
 export const whereMessage = (box, region, home, at) => `commonty storage where v1\n${box}\n${region}\n${home}\n${at}`;
+// what this service signs of each of the fleet's boxes: its name and the
+// network key its TPM key bound at `at` (storage/net/src/arbiter.rs, box_message)
+export const boxMessage = (name, key, at) => `commonty storage box v1\n${name}\n${key}\n${at}`;
 // what an owner's device signs to name a box's home itself
 export const homeMessage = (box, home, at) => `commonty storage home v1\n${box}\n${home}\n${at}`;
 const LABEL = /^[\x21-\x7e][\x20-\x7e]{0,62}$/;

@@ -198,8 +198,9 @@ in
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     touch $out
   '';
-  # a box keeps the owner's files only once the fleet, its facts and its
-  # secrets all say so; the owner's key is read from the secret, never built in
+  # a box keeps members' files only once the fleet and its facts say so, and
+  # it knows whom to serve: the users log's members, and the owners its secret
+  # lists, read from it, never built in
   storage-config =
     let
       service = {
@@ -239,7 +240,19 @@ in
       u.users == "https://users.commonty.org"
       && u.users_owner == withUsers.commonty.fleet.usersOwner
       && u.admin_keys == [ "ssh-ed25519 AAAA test" ]
-      && u.removed_grace == 30 * 24 * 60 * 60;
+      && u.removed_grace == 30 * 24 * 60 * 60
+      # reading the log, it serves its members and the secret's owners besides
+      && withUsers.commonty.storage.ownersFile == withUsers.sops.secrets.storage-owner.path
+      && u.owners_file == withUsers.commonty.storage.ownersFile;
+    # with the users service a box stores with no owner's key in its secrets at all
+    assert
+      let
+        members = storageOf (service // { usersOwner = "3333333333333333333333333333333333333333333333333333333333333333"; }) place other;
+      in
+      members.commonty.storage.enable
+      && members.commonty.storage.ownersFile == null
+      && !(members.sops.secrets ? storage-owner)
+      && (builtins.fromJSON members.environment.etc."commonty-storage/box.json".source.text).owners_file == null;
     pkgs.writeText "storage-config" "ok";
 
   # a box takes members' mail only once it stores, the fleet has the mail

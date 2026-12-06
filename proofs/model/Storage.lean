@@ -24,5 +24,6 @@ import Storage.HandOver
 import Storage.HandOverKeys
 import Storage.Owners
 import Storage.Removal
+import Storage.Membership
 import Storage.Receipts
 import Storage.Located
