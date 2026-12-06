@@ -165,11 +165,23 @@ function admin() {
     members.replaceChildren(...list.map((m) => {
       const row = el("c-row", {
         icon: "person", title: m.name,
-        badge: m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
+        badge: m.purged ? "Export ended" : m.exportDeadline ? "Export only" : m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
         badgeTone: m.owner ? "green" : m.admin ? "blue" : "amber",
       });
       // the owner is never made a member or removed; nobody acts on their own row
       if (m.owner || m.me) return row;
+      if (m.purged) return row;
+      if (m.exportDeadline) {
+        row.update({ subtitle: `Downloads until ${new Date(m.exportDeadline * 1000).toLocaleDateString()}`, action: "Extend 30 days" });
+        row.onaction = async () => {
+          try {
+            const deadline = Math.max(m.exportDeadline, Math.floor(Date.now() / 1000)) + 30 * 86400;
+            await invoke("admin", { action: { do: "extendExport", key: m.key, deadline } });
+            toast(`Export extended for ${m.name}`); await draw();
+          } catch (e) { fail(e); }
+        };
+        return row;
+      }
       if (m.admin) {
         row.update({ action2: "Make member" });
         row.onaction2 = () => act("makeMember", m.key, () => `${m.name} is a member`);
@@ -177,8 +189,8 @@ function admin() {
         row.update({ action2: "Make admin" });
         row.onaction2 = () => act("makeAdmin", m.key, (r) => (r.admin ? `${m.name} is an admin` : `${m.name} proposed; the owner approves`));
       }
-      row.update({ action: "Remove", danger: true, confirm: `Remove ${m.name} from the fleet?` });
-      row.onaction = () => act("remove", m.key, () => `${m.name} removed`);
+      row.update({ action: "Ban uploads", danger: true, confirm: `Stop ${m.name}'s uploads and jobs and remove their boxes from service? Existing downloads stay available for 30 days.` });
+      row.onaction = () => act("remove", m.key, () => `${m.name} can export existing files for 30 days`);
       return row;
     }));
   };

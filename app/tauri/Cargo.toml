@@ -4,7 +4,7 @@ description = "The Commonty app: the only way to open private things (docs/desig
 version = "0.6.0"
 edition.workspace = true
 license.workspace = true
-rust-version = "1.90"
+rust-version = "1.92"
 default-run = "commonty-app"
 
 [lib]
@@ -61,6 +61,7 @@ tauri-plugin-opener = "2"
 base64 = "0.22"
 
 [target.'cfg(any(target_os = "linux", windows, target_os = "macos"))'.dependencies]
+commonty-accounts = { path = "../../core/accounts/client", features = ["privacy-transport"] }
 # called from Rust only: no capability grants the window their commands
 tauri-plugin-autostart = "2.7"
 # 2.12 and later: requireSignedVersion, downgrades refused by the config
@@ -70,6 +71,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+commonty-accounts = { path = "../../core/accounts/client", features = ["privacy-transport"] }
 # the phone's screens and services, through app/android's Kotlin (android.rs)
 jni = "0.21"
 ndk-context = "0.1"
