@@ -47,7 +47,7 @@ impl Service {
             state.signin.accounts[i].ways.iter().filter(|w| {
                 w.kind == signin::DEVICE
                     && signin::speaker_ok(&state.signin, &state.names, &account, &w.key)
-                    && held::permits(&state, holds.iter(), &account, &w.key, signin::Power::Use).is_ok()
+                    && held::permits(state, holds.iter(), &account, &w.key, signin::Power::Use).is_ok()
             }).map(|w| hex::encode(w.key)).collect()
         }).unwrap_or_default();
         let allowed = state.access(&account, purpose, now)

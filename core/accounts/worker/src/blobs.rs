@@ -71,7 +71,7 @@ impl Tree {
         let blob = self.blobs[index].clone();
         let mut siblings = Vec::new();
         for level in &self.levels[..self.levels.len() - 1] {
-            let sibling = if index.is_multiple_of(2) { index + 1 } else { index - 1 };
+            let sibling = if index % 2 == 0 { index + 1 } else { index - 1 };
             if let Some(root) = level.get(sibling) { siblings.push(Step { left: sibling < index, root: root.clone() }); }
             index /= 2;
         }
