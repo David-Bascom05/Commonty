@@ -75,3 +75,41 @@ fn possession_and_admin_opening_are_bound_to_the_exact_action() {
     assert!(verify_opening(&admin.public(), &ct, &account_point(&[1; 32], &[3; 32]), ctx, &p).is_err());
     assert!(verify_opening(&admin.public(), &ct, &q, b"other sanction", &p).is_err());
 }
+
+#[test]
+fn exhaustive_moderation_can_hide_other_owners_but_cannot_omit_target() {
+    let admin = secret(99); let fleet = [1; 32];
+    let target = account_point(&fleet, &[2; 32]);
+    let target_ct = encrypt(&fleet, &[2; 32], &admin.public(), &secret(42)).unwrap();
+    let other = encrypt(&fleet, &[3; 32], &admin.public(), &secret(43)).unwrap();
+    assert_eq!(prove_different(&admin, &target_ct, &target, b"ban/registry-rev-8", &mut OsRng), Err(Error::Witness));
+    let p = prove_different(&admin, &other, &target, b"ban/registry-rev-8", &mut OsRng).unwrap();
+    verify_different(&admin.public(), &other, &target, b"ban/registry-rev-8", &p).unwrap();
+    assert!(verify_different(&admin.public(), &target_ct, &target, b"ban/registry-rev-8", &p).is_err());
+    assert!(verify_different(&admin.public(), &other, &target, b"ban/registry-rev-9", &p).is_err());
+    let mut malformed = p.clone(); malformed.blinded_difference = [0; 32];
+    assert_eq!(verify_different(&admin.public(), &other, &target, b"ban/registry-rev-8", &malformed), Err(Error::Point));
+    let second = prove_different(&admin, &other, &target, b"ban/registry-rev-8", &mut OsRng).unwrap();
+    assert_ne!(p.blinded_difference, second.blinded_difference);
+}
+
+#[test]
+#[ignore = "explicit capacity measurement under the shared build resource lane"]
+fn largest_admitted_roster_cost() {
+    let admin = secret(99); let device = secret(1); let opening = secret(42); let ctx = context();
+    let mut entries = vec![Member { device: device.public(), account: [1; 32] }];
+    for i in 1..MAX_ROSTER {
+        let d = Secret::random(&mut OsRng);
+        let mut account = [0; 32]; account[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        entries.push(Member { device: d.public(), account });
+    }
+    entries.sort_by_key(|m| m.device);
+    let ct = encrypt(&ctx.fleet, &[1; 32], &admin.public(), &opening).unwrap();
+    let started = std::time::Instant::now();
+    let p = prove(&ctx, &entries, &admin.public(), &ct, &device, &opening, &mut OsRng).unwrap();
+    let generated = started.elapsed(); let started = std::time::Instant::now();
+    verify(&ctx, &entries, &admin.public(), &p).unwrap();
+    eprintln!("full roster={MAX_ROSTER}, bytes={}, prove={generated:?}, verify={:?}", p.bytes().len(), started.elapsed());
+    let mut too_many = entries.clone(); too_many.push(entries[0].clone());
+    assert_eq!(verify(&ctx, &too_many, &admin.public(), &p), Err(Error::RosterTooLarge));
+}

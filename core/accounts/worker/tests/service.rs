@@ -2295,3 +2295,116 @@ fn signed_ban_keeps_recovery_and_export_and_orders_extension_before_purge() {
     refused(w.one(signed(&change(4, policy::Change::Extend { deadline: deadline + 600 }), 50)), "Purged");
     assert!(!w.s.state().access(&public(2), Purpose::ReadExisting, w.now));
 }
+
+fn privacy_secret(n: u8) -> commonty_accounts_worker::ownership::Secret {
+    let mut b = [0; 32]; b[0] = n; commonty_accounts_worker::ownership::Secret::from_bytes(b).unwrap()
+}
+fn privacy_registration(account: u8, by: u8, secret: u8, recipient: u8) -> Signed {
+    use commonty_accounts_worker::{ownership, privacy};
+    let x = privacy_secret(secret);
+    let mut e = privacy::Entry { signer: public(account), seq: 1, key: x.public(), recipient: [recipient; 32], proof: ownership::Knowledge { challenge: [0; 32], response: [0; 32] } };
+    e.proof = ownership::possess(&x, &privacy::possession_bytes(&fleet(), &e, &public(by)), &mut OsRng);
+    signed(&Act::Privacy(e), by)
+}
+fn admin_command(w: &World, scope: Key, sequence: u64) -> commonty_accounts_worker::fleet::AdminCommand {
+    use commonty_accounts_worker::fleet::{AdminCommand, admin_bytes};
+    let mut c = AdminCommand { fleet: fleet(), account: public(OWNER), by: public(50), names_count: w.s.len(), sequence, issued_at: w.now, expires_at: w.now + 30, scope, signature: String::new() };
+    c.signature = hex::encode(signing(50).sign(&admin_bytes(&c)).to_bytes()); c
+}
+fn ownership_world() -> World {
+    use commonty_accounts_worker::{admission, ownership};
+    let mut w = World::new(); owner_in(&mut w);
+    w.s.set_names_key(signing(201));
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(2))), 50)).unwrap();
+    w.one(signed(&names_act(2, 1, Action::Claim(name("member-two"))), 2)).unwrap();
+    w.one(register(2, 1, 3, 4)).unwrap();
+    w.one(privacy_registration(OWNER, 50, 80, 81)).unwrap();
+    w.one(privacy_registration(2, 4, 82, 83)).unwrap();
+    let admin = privacy_secret(90);
+    let mut epoch = admission::Epoch { authorization: None, id: 1, public: admin.public(), admin_set: admission::admin_set(w.s.state()).unwrap(),
+        grants: vec![admission::Grant { way: public(50), recipient: [81; 32], sealed: B64.encode([0; 80]) }], possession: ownership::Knowledge { challenge: [0; 32], response: [0; 32] } };
+    let scope = admission::epoch_scope(&fleet(), &epoch);
+    epoch.possession = ownership::possess(&admin, &scope, &mut OsRng);
+    let command = admin_command(&w, scope, 1);
+    w.post("/v1/fleet/epoch", json!({ "epoch": epoch, "command": command })).unwrap(); w
+}
+fn enroll_subject(w: &mut World, subject: u8, device: u8, account: u8, job: bool) -> commonty_accounts_worker::admission::Submission {
+    use commonty_accounts_worker::{admission, ownership};
+    let action = admission::Action { operation: if job { admission::Operation::EnrollJob } else { admission::Operation::EnrollBox }, subject: public(subject), scope: [0; 32] };
+    let challenge: admission::Challenge = serde_json::from_value(w.post("/v1/fleet/challenge", serde_json::to_value(&action).unwrap()).unwrap()).unwrap();
+    let opening = privacy_secret(subject);
+    let ct = ownership::encrypt(&fleet(), &public(account), &privacy_secret(90).public(), &opening).unwrap();
+    let proof = ownership::prove(&challenge.context, &w.s.state().privacy_roster(), &privacy_secret(90).public(), &ct, &privacy_secret(device), &opening, &mut OsRng).unwrap().bytes();
+    let signature = hex::encode(signing(subject).sign(&admission::participation_bytes(&challenge.context, &proof)).to_bytes());
+    let request = admission::Submission { action, challenge, proof: B64.encode(proof), signature };
+    w.post("/v1/fleet/apply", serde_json::to_value(&request).unwrap()).unwrap(); request
+}
+
+#[test]
+fn privacy_roster_registration_rejects_rogue_keys_and_keeps_full_current_membership() {
+    let mut w = ownership_world();
+    assert_eq!(w.s.state().privacy_roster().len(), 2);
+    let mut rogue = privacy_registration(2, 4, 84, 85);
+    rogue.key = Some(hex::encode(privacy_secret(80).public()));
+    // Even a valid current account signature cannot claim another device's
+    // privacy point without knowing its independently protected secret.
+    let (_, parsed) = commonty_accounts_worker::wire::parse(&fleet(), &serde_json::to_vec(&rogue).unwrap(), w.now).unwrap();
+    rogue.signature = hex::encode(signing(4).sign(&signed_bytes(&fleet(), &parsed.act, &public(4))).to_bytes());
+    refused(w.one(rogue), "bad signature");
+    refused(w.one(privacy_registration(2, 50, 84, 85)), "current device");
+    assert_eq!(check_log(fleet(), &admins(), &w.records()).unwrap().privacy_roster(), w.s.state().privacy_roster());
+}
+
+#[test]
+fn encrypted_enrollment_restart_replay_and_complete_ban_revoke_boxes_and_submitted_jobs() {
+    use commonty_accounts_worker::{admission, ownership};
+    use commonty_accounts_core::policy;
+    let mut w = ownership_world();
+    let enrolled = enroll_subject(&mut w, 110, 82, 2, false);
+    enroll_subject(&mut w, 111, 82, 2, true);
+    enroll_subject(&mut w, 112, 80, OWNER, false);
+    refused(w.post("/v1/fleet/apply", serde_json::to_value(&enrolled).unwrap()), "no longer applicable");
+    assert_eq!(w.restarted().fleet().records.len(), 3);
+    let ban = Act::Policy(policy::Entry { signer: public(OWNER), target: public(2), seq: 1, change: policy::Change::Ban { at: w.now } });
+    let bytes = signed_bytes(&fleet(), &ban, &public(50));
+    let target = ownership::account_point(&fleet(), &public(2));
+    let admin = privacy_secret(90);
+    let mut partition = admission::Partition { revision: w.s.fleet().revision, entries: Vec::new() };
+    for record in w.s.fleet().records.values() {
+        let ctx = admission::moderation_context(&fleet(), partition.revision, &bytes, record);
+        let proof = if ownership::open(&admin, &record.ciphertext).unwrap() == target {
+            admission::PartitionProof::Target(ownership::prove_opening(&admin, &record.ciphertext, &ctx, &mut OsRng).unwrap().1)
+        } else {
+            admission::PartitionProof::Other(ownership::prove_different(&admin, &record.ciphertext, &target, &ctx, &mut OsRng).unwrap())
+        };
+        partition.entries.push(admission::PartitionItem { key: record.key, proof });
+    }
+    let mut omitted = partition.clone(); omitted.entries.pop();
+    refused(w.batch(vec![signed(&ban, 50)], json!({ "moderation": omitted })), "registry changed");
+    assert_eq!(w.s.state().policies.len(), 0);
+    w.batch(vec![signed(&ban, 50)], json!({ "moderation": partition })).unwrap();
+    for subject in [110, 111] { assert_eq!(w.s.fleet().records[&hex::encode(public(subject))].lifecycle, admission::Lifecycle::Revoked); }
+    assert_eq!(w.s.fleet().records[&hex::encode(public(112))].lifecycle, admission::Lifecycle::Active);
+    assert_eq!(w.s.state().privacy_roster().len(), 1);
+    assert_eq!(w.restarted().fleet().records[&hex::encode(public(110))].lifecycle, admission::Lifecycle::Revoked);
+    // Stored registry is ciphertext and opaque subject keys, not the target
+    // account ID. Target association appears only in the intentional ban.
+    let stored = &w.store.0[admission::STORED];
+    assert!(!stored.contains(&hex::encode(public(2))));
+}
+
+#[test]
+fn pause_and_retire_are_owner_notifications_without_box_cooperation() {
+    use commonty_accounts_worker::{admission, ownership};
+    let mut w = ownership_world(); enroll_subject(&mut w, 110, 82, 2, false);
+    for operation in [admission::Operation::Pause, admission::Operation::Resume, admission::Operation::Retire] {
+        let action = admission::Action { operation, subject: public(110), scope: [0; 32] };
+        let challenge: admission::Challenge = serde_json::from_value(w.post("/v1/fleet/challenge", serde_json::to_value(&action).unwrap()).unwrap()).unwrap();
+        let record = &w.s.fleet().records[&hex::encode(public(110))];
+        let proof = ownership::prove(&challenge.context, &w.s.state().privacy_roster(), &privacy_secret(90).public(), &record.ciphertext, &privacy_secret(82), &privacy_secret(110), &mut OsRng).unwrap().bytes();
+        let submission = admission::Submission { action, challenge, proof: B64.encode(proof), signature: String::new() };
+        w.post("/v1/fleet/apply", serde_json::to_value(&submission).unwrap()).unwrap();
+        refused(w.post("/v1/fleet/apply", serde_json::to_value(&submission).unwrap()), "current box");
+    }
+    assert_eq!(w.s.fleet().records[&hex::encode(public(110))].lifecycle, admission::Lifecycle::Retired);
+}
