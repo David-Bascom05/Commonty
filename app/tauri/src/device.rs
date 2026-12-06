@@ -396,7 +396,8 @@ impl Device {
     }
 
     /// Both read and write requests recheck after waiting for the state. A
-    /// lock request must take precedence over work queued behind another call.
+    /// lock request must take precedence over work queued behind another call;
+    /// crossing the idle deadline while queued also drops the client first.
     pub(crate) fn client_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
         use std::sync::atomic::Ordering;
         if self.locking.load(Ordering::SeqCst) > 0 {
@@ -410,17 +411,17 @@ impl Device {
                 pause.wait();
             }
         }
-        let inner = self.inner();
+        let mut inner = self.inner();
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
         }
+        let why = inner.lock.tick(now());
+        inner.locked(why);
         Ok(inner)
     }
 
     pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.client_inner()?;
-        let why = inner.lock.tick(now());
-        inner.locked(why);
+        let inner = self.client_inner()?;
         match &inner.client {
             Some(c) if inner.lock.is_unlocked() => f(c),
             _ => Err("locked".into()),
@@ -633,6 +634,37 @@ mod tests {
         }
         assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
         assert_eq!(d.with_client_mut(|_| Ok("ran")), Ok("ran"));
+    }
+
+    #[test]
+    fn idle_expiry_refuses_queued_reads_and_writes() {
+        for write in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            old_device(tmp.path());
+            let d = Arc::new(device(tmp.path()));
+            d.unlock(Some("654321")).unwrap();
+            let pause = Arc::new(std::sync::Barrier::new(2));
+            *d.before_client_lock.lock().unwrap() = Some(pause.clone());
+            let mut held = d.inner();
+            let queued = d.clone();
+            let waiter = std::thread::spawn(move || {
+                if write {
+                    queued.with_client_mut(|_| Ok("ran"))
+                } else {
+                    queued.with_client(|_| Ok("ran"))
+                }
+            });
+            pause.wait();
+            // The holder has crossed the idle deadline before the queued
+            // operation acquires the mutex; no background tick runs first.
+            held.lock.set_idle_minutes(1);
+            let ticket = held.lock.begin_unlock();
+            assert!(held.lock.finish_unlock(ticket, now() - 61));
+            pause.wait();
+            drop(held);
+            assert_eq!(waiter.join().unwrap(), Err("locked".into()));
+            assert!(d.inner().client.is_none());
+        }
     }
 
     #[test]
