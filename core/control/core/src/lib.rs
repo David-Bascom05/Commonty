@@ -270,6 +270,32 @@ pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) ->
 
 /// The physical pairing adapter verifies both independent signatures and binds
 /// exact box/epoch/purpose before committing its one-time-consent journal.
-pub fn pairing_allowed(secret: bool, challenge: bool, same_box: bool, same_epoch: bool, purpose: bool, fresh: bool, unused_or_same: bool) -> bool {
+pub fn pairing_allowed(
+    secret: bool,
+    challenge: bool,
+    same_box: bool,
+    same_epoch: bool,
+    purpose: bool,
+    fresh: bool,
+    unused_or_same: bool,
+) -> bool {
     secret && challenge && same_box && same_epoch && purpose && fresh && unused_or_same
+}
+
+/// Wall-clock billing begins at the first controller-accepted execution grant,
+/// not placement or input preparation. Clock rollback fails closed; the grant
+/// remains the absolute upper bound even after a long outage.
+pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
+    if now < start || reserved == 0 {
+        None
+    } else {
+        let seconds = now - start;
+        let whole = seconds / 60;
+        let rounded = if seconds % 60 == 0 {
+            whole
+        } else {
+            whole.saturating_add(1)
+        };
+        Some(rounded.max(1).min(reserved))
+    }
 }
