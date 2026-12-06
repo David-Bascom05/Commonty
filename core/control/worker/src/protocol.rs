@@ -79,6 +79,12 @@ pub struct JobSubmission {
     pub authorization: Vec<u8>,
 }
 impl JobSubmission {
+    /// The authorization signs this digest; its own bytes must not be included.
+    pub fn scope_digest(&self) -> Result<String, String> {
+        let mut scoped = self.clone();
+        scoped.authorization.clear();
+        Ok(crate::wire::digest(&serde_json::to_vec(&scoped).map_err(|e| e.to_string())?))
+    }
     pub fn validate(&self) -> Result<(), String> {
         if !reference(&self.id) || !reference(&self.manifest) || self.service != CI_SERVICE
             || self.authorization.is_empty() || self.authorization.len() > MAX_PROOF {
@@ -118,6 +124,15 @@ pub struct AttemptResult {
     pub effect_outcome: EffectOutcome,
 }
 impl AttemptResult {
+    /// Owner/client result approval. The worker's report signature is separate.
+    /// Use these exact bytes; the signature itself is excluded from the body.
+    pub fn verification_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut result = self.clone();
+        result.verification.clear();
+        let mut bytes = b"commonty-control/result-approval/v2\0".to_vec();
+        bytes.extend_from_slice(&serde_json::to_vec(&result).map_err(|e| e.to_string())?);
+        Ok(bytes)
+    }
     pub fn validate(&self) -> Result<(), String> {
         if !reference(&self.job) || !reference(&self.result) || !reference(&self.artifacts)
             || self.assignment == 0 || self.attempt == 0 || self.generation == 0
