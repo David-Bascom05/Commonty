@@ -230,3 +230,108 @@ theorem removed_never_served (b : Box Owner Space Key) (o : Owner) (t : ℕ)
   simp
 
 end Storage.Membership
+
+/-!
+The root gate is finer grained than the account-level membership abstraction
+above. Its negative `(storage, root)` facts must survive replacement of cached
+or held positive tables, including a restart between individual durable writes.
+This model deliberately permits arbitrary later positive tables: freshness or
+honesty of the table producer is not an assumption of retired-root exclusion.
+It assumes a recorded negative fact survives IO/restart; atomic files/DO storage
+and signature verification are outside this model.
+-/
+namespace Storage.Membership.RootGate
+
+variable {Owner Root : Type*}
+
+structure Knowledge (Owner Root : Type*) where
+  held : Owner → Option Root
+  cached : Option (Owner → Option Root)
+  gone : Set (Owner × Root)
+
+def effective (k : Knowledge Owner Root) : Owner → Option Root := k.cached.getD k.held
+
+def live (k : Knowledge Owner Root) (zero : Root) (o : Owner) (r : Root) : Prop :=
+  effective k o = some r ∧ r ≠ zero ∧ (o, r) ∉ k.gone
+
+def member (k : Knowledge Owner Root) (zero : Root) (o : Owner) : Prop :=
+  ∃ r, live k zero o r
+
+def retiredBy (k : Knowledge Owner Root) (next : Owner → Option Root) : Set (Owner × Root) :=
+  { p | k.held p.1 = some p.2 ∧ ∃ r, next p.1 = some r ∧ r ≠ p.2 }
+
+def publish (k : Knowledge Owner Root) (next : Owner → Option Root) : Knowledge Owner Root :=
+  { held := next, cached := some next, gone := k.gone ∪ retiredBy k next }
+
+inductive Event (Owner Root : Type*) where
+  | table (next : Owner → Option Root)
+  /-- The negative row reaches durable storage before the positive replacement. -/
+  | retire (owner : Owner) (root : Root)
+  | restart
+  | unreadable
+
+def step (k : Knowledge Owner Root) : Event Owner Root → Knowledge Owner Root
+  | .table next => publish k next
+  | .retire o r => { k with gone := insert (o, r) k.gone }
+  | .restart => { k with cached := none }
+  | .unreadable => k
+
+def run (k : Knowledge Owner Root) : List (Event Owner Root) → Knowledge Owner Root
+  | [] => k
+  | e :: es => run (step k e) es
+
+theorem gone_step (k : Knowledge Owner Root) (p : Owner × Root) (e : Event Owner Root)
+    (h : p ∈ k.gone) : p ∈ (step k e).gone := by
+  cases e <;> simp_all [step, publish]
+
+theorem gone_run (k : Knowledge Owner Root) (p : Owner × Root) (events : List (Event Owner Root))
+    (h : p ∈ k.gone) : p ∈ (run k events).gone := by
+  induction events generalizing k with
+  | nil => exact h
+  | cons e es ih => exact ih (step k e) (gone_step k p e h)
+
+/-- Once retired, this exact root can never confer membership again, including
+    arbitrary stale tables, unreadability, and any number of restarts. -/
+theorem retired_never_live (k : Knowledge Owner Root) (zero : Root) (o : Owner) (r : Root)
+    (h : (o, r) ∈ k.gone) (events : List (Event Owner Root)) :
+    ¬ live (run k events) zero o r := by
+  intro admits
+  exact admits.2.2 (gone_run k (o, r) events h)
+
+/-- The crash boundary does not require the held positive row to have changed. -/
+theorem negative_write_suffices (k : Knowledge Owner Root) (zero : Root) (o : Owner) (r : Root)
+    (events : List (Event Owner Root)) :
+    ¬ live (run (step k (.retire o r)) events) zero o r := by
+  apply retired_never_live
+  simp [step]
+
+/-- Reading a different root records the displaced root as retired. -/
+theorem replacement_retires (k : Knowledge Owner Root) (next : Owner → Option Root)
+    (o : Owner) (old current : Root) (held : k.held o = some old)
+    (fresh : next o = some current) (different : current ≠ old) :
+    (o, old) ∈ (publish k next).gone := by
+  right
+  exact ⟨held, current, fresh, different⟩
+
+/-- A cached or provisional positive root cannot override its negative fact. -/
+theorem gone_current_not_member (k : Knowledge Owner Root) (zero : Root) (o : Owner) (r : Root)
+    (current : effective k o = some r) (gone : (o, r) ∈ k.gone) : ¬ member k zero o := by
+  rintro ⟨candidate, hc⟩
+  have same : candidate = r := by simpa [current] using hc.1.symm
+  subst candidate
+  exact hc.2.2 gone
+
+theorem stale_table_not_member (k : Knowledge Owner Root) (zero : Root) (o : Owner) (r : Root)
+    (next : Owner → Option Root) (gone : (o, r) ∈ k.gone) (stale : next o = some r) :
+    ¬ member (publish k next) zero o := by
+  apply gone_current_not_member (publish k next) zero o r
+  · simpa [effective, publish] using stale
+  · exact Or.inl gone
+
+theorem provisional_not_member (k : Knowledge Owner Root) (zero : Root) (o : Owner) (r : Root)
+    (gone : (o, r) ∈ k.gone) (held : k.held o = some r) :
+    ¬ member (step k .restart) zero o := by
+  apply gone_current_not_member (step k .restart) zero o r
+  · simpa [step, effective] using held
+  · exact gone
+end Storage.Membership.RootGate
