@@ -137,8 +137,9 @@ is not git's own plumbing or a shell:
   names on PATH and in the usual install folders (`/usr/bin`, Nix
   profiles, Git for Windows, System32), the shells `/etc/shells` lists,
   everything in git's own `--exec-path`, and the copies the app put on
-  PATH. On Linux and Mac a file this user can write, or in a folder this
-  user can write, is never passed over, wherever it is listed; the app's
+  PATH. On Linux and Mac a file this user can write, or in any folder on
+  the way this user can write (sticky or not), is never passed over,
+  wherever it is listed, and as root everything counts as writable; the app's
   own copies in `~/.local/bin` count only while they are byte for byte the
   app's. A program elsewhere that calls itself `git` or `bash` is a
   program, asked about on its own. (Homebrew's folders belong to the user,

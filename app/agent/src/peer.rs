@@ -158,27 +158,19 @@ pub struct Known {
 #[cfg(unix)]
 pub fn writable(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
-    let can_write = |c: &Path| {
-        std::ffi::CString::new(c.as_os_str().as_bytes()).map_or(true, |z| unsafe { libc::access(z.as_ptr(), libc::W_OK) } == 0)
-    };
-    let me = unsafe { libc::geteuid() };
-    if can_write(p) {
+    // fail closed: root can write anything, and so can whoever can write
+    // any folder on the way, sticky or not (a hard link to another's file
+    // in /tmp is still the user's to place)
+    if unsafe { libc::geteuid() } == 0 {
         return true;
     }
-    // each name on the way can be replaced by whoever writes its folder,
-    // unless the folder is sticky (as /tmp and /nix/store are) and the
-    // name is someone else's
-    let mut cur = p;
-    while let Some(d) = cur.parent() {
-        if can_write(d) {
-            let sticky = std::fs::metadata(d).is_ok_and(|m| m.mode() & 0o1000 != 0);
-            let theirs = std::fs::symlink_metadata(cur).is_ok_and(|m| m.uid() != me);
-            if !(sticky && theirs) {
-                return true;
-            }
+    let mut cur = Some(p);
+    while let Some(c) = cur {
+        let Ok(z) = std::ffi::CString::new(c.as_os_str().as_bytes()) else { return true };
+        if unsafe { libc::access(z.as_ptr(), libc::W_OK) } == 0 {
+            return true;
         }
-        cur = d;
+        cur = c.parent();
     }
     false
 }
@@ -571,6 +563,35 @@ mod tests {
             p(8, "/usr/libexec/gnome-terminal-server"),
         ];
         assert_eq!(choose(&chain, &|p| k.plumbing(p)), Some(0));
+    }
+
+    /// A hard link in /tmp to a file this user cannot write is still the
+    /// user's to place there: not plumbing, not installed
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_link_in_tmp_is_writable() {
+        let target = ["/bin/sh", "/usr/bin/env", "/bin/ls"]
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+            .and_then(|p| std::fs::canonicalize(p).ok());
+        let link = PathBuf::from(format!("/tmp/commonty-hardlink-test-{}", std::process::id()));
+        let made = target.as_ref().is_some_and(|t| std::fs::hard_link(t, &link).is_ok());
+        if !made {
+            // the system forbids linking another's file: link one of ours
+            let own = PathBuf::from(format!("/tmp/commonty-hardlink-own-{}", std::process::id()));
+            std::fs::write(&own, b"x").unwrap();
+            std::fs::hard_link(&own, &link).unwrap();
+            let _ = std::fs::remove_file(&own);
+        }
+        let k = Known::new([link.clone()], Vec::<PathBuf>::new());
+        let p = Proc { pid: 9, ppid: 8, start: 1, exe: link.clone(), mine: true };
+        let name_ok = plumbing_name(&base(&Proc { exe: link.with_file_name("git"), ..p.clone() }));
+        assert!(writable(&link), "a link in /tmp is writable");
+        assert!(!k.plumbing(&p));
+        assert!(!Program { pid: 1, start: 0, path: link.clone() }.installed());
+        assert!(name_ok);
+        let _ = std::fs::remove_file(&link);
     }
 
     #[test]
