@@ -1724,3 +1724,53 @@ test('a long account is kept in parts', async () => {
   kept.set('account:bb', { bytes: 'ef01', devices: [], root: 'bb' });
   assert.ok(same((await s.getAccount('bb')).bytes, new Uint8Array([0xef, 0x01])));
 });
+
+// A crash can persist the negative fact before replacing the held-root row.
+// Neither the old cached table nor that provisional row may revive the root.
+test('a retired membership root stays refused through interrupted persistence and stale restart', async () => {
+  const kept = new Map();
+  let interrupt = false;
+  const storage = {
+    get: async (k) => structuredClone(kept.get(k)),
+    put: async (k, v) => {
+      if (interrupt && k === `roots-held:${owner.pub}`) throw new Error('interrupted before held replacement');
+      kept.set(k, structuredClone(v));
+    },
+    delete: async (k) => void kept.delete(k),
+    list: async ({ prefix = '' } = {}) => new Map([...kept].filter(([k]) => k.startsWith(prefix))),
+  };
+  const names = key(seed(0x51));
+  let roots = { [owner.pub]: owner.pub, [boxB.pub]: boxB.pub };
+  let count = 3;
+  let up = true;
+  const env = { NAMES_KEY: names.pub, USERS: {
+    fetch: async () => {
+      if (!up) return new Response('down', { status: 503 });
+      const table = JSON.stringify({ roots, count });
+      const signature = hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + table)));
+      return new Response(JSON.stringify({ table, signature }));
+    },
+  } };
+  const first = new Storage({ storage }, env);
+  assert.deepEqual(new Set(await first.members()), new Set([owner.pub, boxB.pub]));
+  roots = { [owner.pub]: '00'.repeat(32), [boxB.pub]: boxB.pub };
+  count = 4;
+  interrupt = true;
+  later(11);
+  assert.deepEqual(await first.members(), [boxB.pub], 'the cached positive table cannot override the durable retired root');
+  assert.equal(kept.get(`roots-gone:${owner.pub}:${owner.pub}`), 1);
+  assert.equal(kept.get(`roots-held:${owner.pub}`), owner.pub, 'crash boundary: the old held row still exists');
+  // Restart before the positive row and count advanced, with the users service down.
+  up = false;
+  interrupt = false;
+  const offline = new Storage({ storage }, env);
+  assert.deepEqual(await offline.members(), [boxB.pub], 'provisional membership respects the persisted negative fact');
+  // A correctly signed stale table at the last persisted count also cannot revive it.
+  up = true;
+  roots = { [owner.pub]: owner.pub, [boxB.pub]: boxB.pub };
+  count = 3;
+  const stale = new Storage({ storage }, env);
+  assert.deepEqual(await stale.members(), [boxB.pub], 'signed stale membership does not undo retirement');
+  up = false;
+  assert.deepEqual(await new Storage({ storage }, env).members(), [boxB.pub]);
+});

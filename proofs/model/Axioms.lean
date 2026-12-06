@@ -291,3 +291,8 @@ import Git
 #print axioms Accounts.Removals.target_disputes_nothing_of_its_own
 #print axioms Accounts.Removals.disputed_decided_by_root
 #print axioms Accounts.Removals.dispute_removes_nothing
+#print axioms Storage.Membership.RootGate.retired_never_live
+#print axioms Storage.Membership.RootGate.negative_write_suffices
+#print axioms Storage.Membership.RootGate.replacement_retires
+#print axioms Storage.Membership.RootGate.stale_table_not_member
+#print axioms Storage.Membership.RootGate.provisional_not_member
