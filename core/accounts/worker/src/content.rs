@@ -10,6 +10,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 pub const STORED: &str = "~c:";
+pub const INDEX: &str = "~ci:";
+pub const INDEX_PAGE: u64 = 128;
 const MAX_REQUEST: usize = 8192;
 #[cfg(target_arch = "wasm32")]
 const CACHE: usize = 256;
@@ -233,6 +235,40 @@ pub struct Proof {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct List {
+    pub read: Read,
+    pub page: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Listing {
+    pub things: Vec<String>,
+    pub page: u64,
+    pub more: bool,
+    pub names: u64,
+    pub access: u64,
+    pub nonce: String,
+    pub at: u64,
+    pub signature: String,
+}
+impl Listing {
+    pub fn bytes(&self, owner: &Key, query: &List) -> Vec<u8> {
+        let mut listing = self.clone();
+        listing.signature.clear();
+        let mut b = b"commonty shared namespace list v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&(query, listing)).expect("listing serialization"));
+        b
+    }
+    pub fn verify(&self, owner: &Key, names: &Key, query: &List) -> Result<(), Failure> {
+        if self.page != query.page || self.nonce != query.read.nonce || self.at.abs_diff(query.read.at) > orgs::AT_SLACK
+            || self.things.len() > INDEX_PAGE as usize { return Err(bad()); }
+        for thing in &self.things { hex32(thing).map_err(Failure::Malformed)?; }
+        verify(names, &self.bytes(owner, query), &self.signature)
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct View {
     pub names: u64,
     pub access: u64,
@@ -294,7 +330,7 @@ pub struct Store {
 }
 impl Store {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(STORED) { self.remember(key.to_owned(), value); }
+        if key.starts_with(STORED) || key.starts_with(INDEX) { self.remember(key.to_owned(), value); }
     }
     fn remember(&mut self, key: String, value: Option<String>) {
         #[cfg(target_arch = "wasm32")]
@@ -307,6 +343,20 @@ impl Store {
     fn current(&self, key: &str) -> Result<Option<Receipt>, Failure> {
         self.cold.get(key).and_then(|x| x.as_ref()).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentHead".into()))).transpose()
     }
+    fn count(&self, key: &str) -> Result<u64, Failure> {
+        self.cold.get(key).and_then(|s| s.as_ref()).map_or(Ok(0), |s| serde_json::from_str(s).map_err(|_| bad()))
+    }
+    fn index_page(&self, key: &str) -> Result<Vec<String>, Failure> {
+        self.cold.get(key).and_then(|s| s.as_ref()).map_or(Ok(Vec::new()), |s| serde_json::from_str(s).map_err(|_| bad()))
+    }
+    fn need(&self, keys: &[String]) -> Option<Reply> {
+        if !cfg!(target_arch = "wasm32") { return None; }
+        let need: Vec<_> = keys.iter().filter(|k| !self.cold.contains_key(*k)).cloned().collect();
+        if need.is_empty() { return None; }
+        let mut reply = Reply::json(serde_json::Value::Null);
+        reply.need = need;
+        Some(reply)
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn handle(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, names: u64, rest: &str, body: &[u8], now: u64) -> Reply {
         let got = self.handle_checked(owner, st, holds, book, names, rest, body, now);
@@ -315,6 +365,30 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     fn handle_checked(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, names: u64, rest: &str, body: &[u8], now: u64) -> Result<Reply, Failure> {
         if body.len() > MAX_REQUEST { return Err(bad()); }
+        if rest == "list" {
+            let query: List = serde_json::from_slice(body).map_err(|_| bad())?;
+            let r = &query.read;
+            let (record, service, _) = r.namespace.parsed()?;
+            hex32(&r.nonce).map_err(Failure::Malformed)?;
+            verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
+            let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
+            let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+            if !st.access(&account, Purpose::ReadExisting, now) || !access::allows(&ch.access, &account, &Where::Service(service), Rung::Read) {
+                return Err(Failure::Access("NotHolder".into()));
+            }
+            let index = index_key(&r.namespace);
+            let page = format!("{index}:{:020}", query.page);
+            if let Some(reply) = self.need(&[index.clone(), page.clone()]) { return Ok(reply); }
+            let count = self.count(&index)?;
+            let start = query.page.checked_mul(INDEX_PAGE).ok_or_else(bad)?;
+            let things = self.index_page(&page)?;
+            if things.len() as u64 != count.saturating_sub(start).min(INDEX_PAGE) { return Err(Failure::Access("CorruptContentIndex".into())); }
+            let mut listing = Listing { things, page: query.page, more: count.saturating_sub(start) > INDEX_PAGE,
+                names, access: ch.len, nonce: r.nonce.clone(), at: now, signature: String::new() };
+            let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
+            listing.signature = hex::encode(signer.sign(&listing.bytes(owner, &query)).to_bytes());
+            return Ok(Reply::json(json!(listing)));
+        }
         if rest == "check" {
             let check: Check = serde_json::from_slice(body).map_err(|_| bad())?;
             hex32(&check.challenge).map_err(Failure::Malformed)?;
@@ -358,12 +432,8 @@ impl Store {
             return Err(Failure::Access("NotHolder".into()));
         }
         let key = namespace.storage_key()?;
-        #[cfg(target_arch = "wasm32")]
-        if !self.cold.contains_key(&key) {
-            let mut reply = Reply::json(serde_json::Value::Null);
-            reply.need.push(key);
-            return Ok(reply);
-        }
+        let index = index_key(&namespace);
+        if let Some(reply) = self.need(&[key.clone(), index.clone()]) { return Ok(reply); }
         let before = self.current(&key)?;
         if rest == "read" {
             let r: Read = serde_json::from_slice(body).map_err(|_| bad())?;
@@ -380,6 +450,16 @@ impl Store {
         let old = before.as_ref().map(|r| r.request.version.parsed()).transpose()?;
         content::advance(&ch.access, &account, service, &thing, old, &previous, &head, r.operation()?)
             .map_err(|e| Failure::Access(format!("Content{e:?}")))?;
+        let index_write = if before.is_none() {
+            let count = self.count(&index)?;
+            let next = count.checked_add(1).ok_or_else(bad)?;
+            let page = format!("{index}:{:020}", count / INDEX_PAGE);
+            if let Some(reply) = self.need(std::slice::from_ref(&page)) { return Ok(reply); }
+            let mut things = self.index_page(&page)?;
+            if things.len() as u64 != count % INDEX_PAGE { return Err(Failure::Access("CorruptContentIndex".into())); }
+            things.push(namespace.thing.clone());
+            Some((index, next.to_string(), page, serde_json::to_string(&things).map_err(|_| bad())?))
+        } else { None };
         let settings = if head.protected == [0; 32] {
             None
         } else if old.is_some_and(|old| old.protected == head.protected) {
@@ -395,6 +475,13 @@ impl Store {
         let mut reply = Reply::json(json!(receipt));
         reply.writes.put.insert(key.clone(), value.clone());
         self.remember(key, Some(value));
+        if let Some((index, count, page, things)) = index_write {
+            reply.writes.put.insert(index.clone(), count.clone());
+            reply.writes.put.insert(page.clone(), things.clone());
+            self.remember(index, Some(count));
+            self.remember(page, Some(things));
+        }
         Ok(reply)
     }
 }
+fn index_key(namespace: &Namespace) -> String { format!("{INDEX}{}:{}", namespace.record, namespace.service) }

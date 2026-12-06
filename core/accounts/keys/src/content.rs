@@ -8,7 +8,7 @@ use commonty_accounts_core::{access::{self, Where}, content::{Head, Operation}, 
 use commonty_accounts_worker::content::{Namespace, Receipt};
 use commonty_storage::{boxes::PieceStore, crypto, erasure};
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc, io::{self, Read}};
 use zeroize::Zeroizing;
 
 const CHUNK: usize = 1024 * 1024;
@@ -54,6 +54,7 @@ pub struct Entry { pub name: String, pub size: u64, pub time: u64 }
 pub struct Content<'a> {
     users: &'a Users,
     account: Key,
+    owner: Key,
     way: &'a dyn Speaker,
     namespace: Namespace,
     boxes: &'a [BoxStore],
@@ -124,13 +125,14 @@ impl<'a> Content<'a> {
         } else {
             (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new() }, None)
         };
-        Ok(Self { users, account, way, namespace, boxes, receipt, manifest, old_key, key, head, write })
+        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest, old_key, key, head, write })
     }
 
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
     pub fn namespace(&self) -> &Namespace { &self.namespace }
+    pub fn owner(&self) -> Key { self.owner }
     pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
         let capacity = usize::try_from(file.size).map_err(err)?;
@@ -194,19 +196,43 @@ impl<'a> Content<'a> {
         Ok(())
     }
     pub fn put(&mut self, name: &str, data: &[u8], time: u64) -> Result<(), String> {
+        self.put_reader(name, &mut io::Cursor::new(data), time)
+    }
+    /// Consume bounded chunks. A failed reader leaves the old file entry
+    /// intact; partially stored ciphertext is unreferenced and reclaimable.
+    pub fn put_reader(&mut self, name: &str, input: &mut dyn Read, time: u64) -> Result<(), String> {
         if !self.write { return Err("you may only read this shared item".into()); }
         if !valid_name(name) { return Err("invalid shared filename".into()); }
         if !self.manifest.logical.files.contains_key(name) && self.manifest.logical.files.len() >= MAX_FILES { return Err("this shared item contains too many files".into()); }
         self.reseal_chunks()?;
         let mut ids = Vec::new();
-        for chunk in data.chunks(CHUNK) {
-            let id = crypto::chunk_id(&self.manifest.logical.salt, chunk);
+        let mut size = 0u64;
+        let mut chunk = Zeroizing::new(vec![0; CHUNK]);
+        loop {
+            let mut used = 0;
+            while used < CHUNK {
+                match input.read(&mut chunk[used..]) {
+                    Ok(0) => break,
+                    Ok(n) => used += n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            if used == 0 { break; }
+            let plain = &chunk[..used];
+            let id = crypto::chunk_id(&self.manifest.logical.salt, plain);
             let text = hex::encode(id);
-            if !self.manifest.chunks.contains_key(&text) { self.manifest.chunks.insert(text.clone(), self.write_chunk(&id, chunk)?); }
+            if !self.manifest.chunks.contains_key(&text) { self.manifest.chunks.insert(text.clone(), self.write_chunk(&id, plain)?); }
             ids.push(text);
+            size = size.checked_add(used as u64).ok_or("shared file too large")?;
+            if used < CHUNK { break; }
         }
-        self.manifest.logical.files.insert(name.into(), File { size: data.len() as u64, time, chunks: ids });
+        self.manifest.logical.files.insert(name.into(), File { size, time, chunks: ids });
         Ok(())
+    }
+    pub fn reader(&self, name: &str) -> Result<impl Read + '_, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        Ok(ContentReader { content: self, ids: file.chunks.clone().into(), chunk: Zeroizing::new(Vec::new()), at: 0 })
     }
     pub fn remove(&mut self, name: &str) -> Result<(), String> {
         if !self.write { return Err("you may only read this shared item".into()); }
@@ -243,6 +269,28 @@ impl<'a> Content<'a> {
         Ok(receipt)
     }
 }
+struct ContentReader<'a, 'b> {
+    content: &'a Content<'b>,
+    ids: std::collections::VecDeque<String>,
+    chunk: Zeroizing<Vec<u8>>,
+    at: usize,
+}
+impl Read for ContentReader<'_, '_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() { return Ok(0); }
+        while self.at == self.chunk.len() {
+            let Some(id) = self.ids.front() else { return Ok(0); };
+            self.chunk = self.content.read_chunk(id).map_err(io::Error::other)?;
+            self.ids.pop_front();
+            self.at = 0;
+        }
+        let count = out.len().min(self.chunk.len() - self.at);
+        out[..count].copy_from_slice(&self.chunk[self.at..self.at + count]);
+        self.at += count;
+        Ok(count)
+    }
+}
+
 fn validate(manifest: &Manifest) -> Result<(), String> {
     if manifest.logical.files.len() > MAX_FILES { return Err("shared manifest too large".into()); }
     for (name, file) in &manifest.logical.files {

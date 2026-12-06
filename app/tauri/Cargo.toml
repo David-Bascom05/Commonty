@@ -28,7 +28,6 @@ commonty-app-authn = { path = "../authn" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
-commonty-storage-core = { path = "../../core/storage/core" }
 commonty-accounts-worker = { path = "../../core/accounts/worker" }
 hex = "0.4"
 blake3 = "1"

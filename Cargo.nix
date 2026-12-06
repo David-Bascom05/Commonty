@@ -3660,6 +3660,10 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
           }
@@ -3670,6 +3674,10 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
           }
           {
             name = "hex";
@@ -3702,6 +3710,10 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
@@ -3888,6 +3900,10 @@ rec {
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
           }
           {
             name = "commonty-accounts-worker";
@@ -4428,6 +4444,10 @@ rec {
             packageId = "blake3";
           }
           {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
             name = "commonty-agent";
             packageId = "commonty-agent";
           }
@@ -4442,6 +4462,10 @@ rec {
           {
             name = "commonty-storage";
             packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
           }
           {
             name = "ed25519-dalek";
@@ -4478,8 +4502,34 @@ rec {
             usesDefaultFeatures = false;
             features = [ "rustls" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
         ];
         devDependencies = [
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
           {
             name = "tempfile";
             packageId = "tempfile";
@@ -4954,6 +5004,14 @@ rec {
             features = [ "derive" "env" ];
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }
@@ -4982,6 +5040,10 @@ rec {
           {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "p256";

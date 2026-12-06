@@ -810,6 +810,19 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     let first = {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, namespace.clone(), &boxes).unwrap();
         c.put("plans/private.txt", secret, 123).unwrap();
+        // Streaming crosses chunk boundaries without buffering the file, and
+        // an interrupted source cannot replace the previous accepted entry.
+        let big = vec![23; 2 * 1024 * 1024 + 51];
+        c.put_reader("large.bin", &mut std::io::Cursor::new(&big), 124).unwrap();
+        let mut roundtrip = Vec::new();
+        std::io::Read::read_to_end(&mut c.reader("large.bin").unwrap(), &mut roundtrip).unwrap();
+        assert_eq!(roundtrip, big);
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> { Err(std::io::Error::other("source failed")) }
+        }
+        assert!(c.put_reader("plans/private.txt", &mut Broken, 125).is_err());
+        assert_eq!(c.get("plans/private.txt").unwrap(), secret);
         c.commit().unwrap()
     };
     {
@@ -839,6 +852,13 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     };
     assert_eq!(first.request.version.logical, next.request.version.logical);
     assert_ne!(first.request.version.ciphertext, next.request.version.ciphertext);
+    owner.users.remember_content(std::slice::from_ref(&first)).unwrap();
+    assert_eq!(owner.users.content_seen(), [next.clone()]);
+    let mut fork = next.clone();
+    fork.request.version.ciphertext = hex::encode([99;32]);
+    fork.request.signature = hex::encode(Speaker::sign(&owner_way, &fork.request.bytes(&w.fleet)));
+    fork.signature = hex::encode(ed25519_dalek::Signer::sign(&key(77), &fork.bytes(&w.fleet)).to_bytes());
+    assert!(owner.users.remember_content(&[fork]).is_err());
     assert!(Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &boxes).is_err());
     {
         let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, namespace, &boxes).unwrap();

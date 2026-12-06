@@ -30,6 +30,11 @@ impl Device {
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
             let path = root.join("keyring.sealed");
+            match std::fs::read(root.join("heads.json")) {
+                Ok(bytes) => users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e| e.to_string())?)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e.to_string()),
+            }
             let mut ring = match std::fs::read(&path) {
                 Ok(sealed) => {
                     let bytes = Zeroizing::new(device.unseal(&sealed).map_err(|e| e.to_string())?);
@@ -58,11 +63,14 @@ impl Device {
             }).collect();
             let opened = Content::open(&users, self.cfg.transport.as_ref(), account, way.as_ref(), &mut ring, namespace, &boxes);
             save(ring.save())?;
+            atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             if opened.is_ok() && users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
                 let backed_up = save_archive(client, account, &device.public(), &ring.export_keys());
                 if writing { backed_up?; }
             }
-            opened.and_then(|mut content| run(&mut content))
+            let result = opened.and_then(|mut content| run(&mut content));
+            atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
+            result
         })
     }
 
@@ -71,57 +79,6 @@ impl Device {
             content.put(name, bytes, now())?;
             content.commit().map(|_| ())
         })
-    }
-}
-
-/// Git's existing verifier operates on a shared encrypted manifest. Its owner
-/// is the organisation's stable names-log identity. Historical Git signatures
-/// already inside the attested manifest remain usable after the writer leaves;
-/// new mutations are authorized by the content receipt and protected-meta root.
-struct SharedGit<'a, 'b> {
-    content: &'a mut Content<'b>,
-    owner: Key,
-    signers: commonty_storage::keys::Signers,
-    device: Arc<dyn DeviceKey>,
-    dir: std::path::PathBuf,
-    dirty: bool,
-}
-impl commonty_git::storage::Storage for SharedGit<'_, '_> {
-    fn owner(&self) -> Key { self.owner }
-    fn signers(&self) -> commonty_storage::keys::Signers { self.signers.clone() }
-    fn device_key(&self) -> Arc<dyn DeviceKey> { self.device.clone() }
-    fn dir(&self) -> &std::path::Path { &self.dir }
-    fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] { &[] }
-    fn store(&self, _: u64) -> Option<&Arc<dyn PieceStore>> { None }
-    fn list(&self) -> Vec<commonty_storage::client::Listed> {
-        self.content.entries().into_iter().map(|e| commonty_storage::client::Listed {
-            name: e.name.clone(), path: e.name,
-            version: commonty_storage_core::index::VersionId { device: 0, seq: 0 },
-            size: e.size, time: e.time, conflict: false,
-        }).collect()
-    }
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.content.get(name) }
-    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
-        self.content.put(name, data, now())?;
-        self.dirty = true;
-        Ok(())
-    }
-    fn delete(&mut self, name: &str) -> Result<(), String> {
-        self.content.remove(name)?;
-        self.dirty = true;
-        Ok(())
-    }
-    fn sync(&mut self) -> Result<(), String> {
-        if self.dirty { self.content.commit()?; self.dirty = false; }
-        Ok(())
-    }
-    fn put_reader(&mut self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
-        let mut data = Zeroizing::new(Vec::new());
-        reader.read_to_end(&mut data).map_err(|e| e.to_string())?;
-        self.put(name, &data)
-    }
-    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> {
-        Ok(Box::new(std::io::Cursor::new(self.content.get(name)?)))
     }
 }
 
@@ -150,18 +107,8 @@ impl Device {
         let username = users.state()?.username(&owner).ok_or("the shared owner has no name")?;
         let dir = self.dir.join("git-shared").join(hex::encode(record));
         self.with_shared(namespace, need != Rung::Read, |content| {
-            let mut signers = commonty_storage::keys::Signers { owner, root: None, devices: vec![device.public()] };
-            for entry in content.entries() {
-                if entry.name.contains("/meta/") {
-                    if let Some(meta) = commonty_git::record::Meta::decode(&content.get(&entry.name)?) { signers.devices.push(meta.signer); }
-                } else if entry.name.contains("/tips/") {
-                    if let Some(tip) = commonty_git::record::TipRecord::decode(&content.get(&entry.name)?) { signers.devices.push(tip.signer); }
-                }
-            }
-            signers.devices.sort();
-            signers.devices.dedup();
             let local = commonty_git::app::Local::new(&dir, &username);
-            let mut storage = SharedGit { content, owner, signers, device: device.clone(), dir, dirty: false };
+            let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
             local.run(&mut storage, action)
         })
     }

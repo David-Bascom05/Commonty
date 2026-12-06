@@ -1167,7 +1167,6 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-storage",
- "commonty-storage-core",
  "commonty-storage-net",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -1291,18 +1290,26 @@ name = "commonty-git"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-worker",
  "commonty-agent",
  "commonty-git-core",
  "commonty-git-view",
  "commonty-storage",
+ "commonty-storage-core",
  "ed25519-dalek",
  "gix",
  "gix-pack",
+ "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "ssh-key",
  "tempfile",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]

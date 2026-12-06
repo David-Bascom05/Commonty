@@ -22,6 +22,9 @@ impl Users {
         view.verify(&self.owner(), &names, &read).map_err(|e| e.message())?;
         if let Some(receipt) = &view.receipt {
             self.check_content_policy(receipt, &names, account, by)?;
+            self.note_content(std::slice::from_ref(receipt), true)?;
+        } else if self.content_seen.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&namespace.storage_key().map_err(|e| e.message())?) {
+            return Err("the users service omitted a shared head already seen".into());
         }
         Ok(view.receipt)
     }
@@ -44,6 +47,7 @@ impl Users {
         if receipt.request != request { return Err("the users service changed the content commit".into()); }
         receipt.verify(&self.owner(), &names).map_err(|e| e.message())?;
         self.check_content_policy(&receipt, &names, account, by)?;
+        self.note_content(std::slice::from_ref(&receipt), true)?;
         Ok(receipt)
     }
 
@@ -51,6 +55,37 @@ impl Users {
         let (record, _, _) = receipt.request.namespace.parsed().map_err(|e| e.message())?;
         let chain = self.access_read(&record, account, by)?;
         receipt.verify_policy(&self.owner(), names_key, self.admins(), &self.records(), &chain.changes).map_err(|e| e.message())
+    }
+}
+
+impl Users {
+    pub fn content_seen(&self) -> Vec<Receipt> {
+        self.content_seen.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
+    }
+    /// Persisted receipts pin observed positions across restart. Larger gaps
+    /// rely on the ordering authority; this does not claim a Merkle consistency
+    /// proof for every intervening version.
+    pub fn remember_content(&self, receipts: &[Receipt]) -> Result<(), String> {
+        self.note_content(receipts, false)
+    }
+    fn note_content(&self, receipts: &[Receipt], strict: bool) -> Result<(), String> {
+        let names_key = self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or("the fleet has no pinned users names key")?;
+        let mut seen = self.content_seen.lock().unwrap_or_else(|e| e.into_inner());
+        for receipt in receipts {
+            receipt.verify(&self.owner(), &names_key).map_err(|e| e.message())?;
+            let key = receipt.request.namespace.storage_key().map_err(|e| e.message())?;
+            if let Some(old) = seen.get(&key) {
+                let before = &old.request.version;
+                let next = &receipt.request.version;
+                if !strict && next.sequence < before.sequence { continue; }
+                if next.sequence < before.sequence || (next.sequence == before.sequence && receipt != old)
+                    || (before.sequence.checked_add(1) == Some(next.sequence) && receipt.request.previous != before.ciphertext) {
+                    return Err("the users service's shared content head rolled back or forked".into());
+                }
+            }
+            seen.insert(key, receipt.clone());
+        }
+        Ok(())
     }
 }
 
@@ -68,5 +103,45 @@ impl Users {
             nonce: hex::encode(nonce), signature: String::new() };
         read.signature = hex::encode(by.sign(&read.bytes(&self.owner())));
         Ok(commonty_accounts_worker::content::Proof { read, names: self.records(), access: chain.changes })
+    }
+}
+
+impl Users {
+    /// Discover only namespaces this account can read. Service-wide readers
+    /// receive a bounded, attested page at a time; narrower readers enumerate
+    /// their checked grant keysets without learning other namespace IDs.
+    pub fn content_namespaces(&self, record: &Key, service: commonty_accounts_core::access::Service,
+        account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String> {
+        use commonty_accounts_core::access::{self, Rung, Where};
+        use commonty_accounts_worker::{content::{List, Listing}, orgs::service_name};
+        let chain = self.access_read(record, account, by)?;
+        let namespace = |thing: Key| Namespace { record: hex::encode(record), service: service_name(service).into(), thing: hex::encode(thing) };
+        if !access::allows(&chain.access, account, &Where::Service(service), Rung::Read) {
+            return Ok(access::keys_for(&chain.access, account).into_iter().filter_map(|set| match set.at {
+                Where::Thing(s, thing) if access::same_service(s, service) => Some(namespace(thing)),
+                _ => None,
+            }).collect());
+        }
+        let names = self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or("the fleet has no pinned users names key")?;
+        let mut namespaces = Vec::new();
+        let mut page = 0u64;
+        loop {
+            let at = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
+            let mut nonce = [0;32];
+            getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+            let mut read = Read { namespace: namespace([0;32]), account: hex::encode(account), by: hex::encode(by.public()), at,
+                nonce: hex::encode(nonce), signature: String::new() };
+            read.signature = hex::encode(by.sign(&read.bytes(&self.owner())));
+            let query = List { read, page };
+            let answer = self.raw("POST", "/v1/content/list", json!(query).to_string().as_bytes())?;
+            let listing: Listing = serde_json::from_value(answer).map_err(|e| e.to_string())?;
+            listing.verify(&self.owner(), &names, &query).map_err(|e| e.message())?;
+            for thing in listing.things {
+                namespaces.push(namespace(crate::users::hex32(&thing)?));
+            }
+            if !listing.more { break; }
+            page = page.checked_add(1).ok_or("shared namespace index exhausted")?;
+        }
+        Ok(namespaces)
     }
 }
