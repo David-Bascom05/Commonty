@@ -610,8 +610,11 @@ Not yet:
   review (2026-12-05): a revoked device or a removed account keeps a set's
   key until the record moves that set to a new epoch, and a device shown
   two commits swapped by a lying Worker can end with a key that is not the
-  others'. The app does not use the key ring yet, and older data is not yet
-  re-encrypted after a set moves on.
+  others'. Also open: the users Worker keeps a window of each group's
+  newest bundles, which can drop a Welcome a joiner still needs, and its
+  memory guard over every group is shared, so one account can hold up
+  others' commits. The app does not use the key ring yet, and older data is
+  not yet re-encrypted after a set moves on.
 - Organisations owning storage: their files, repositories and albums are
   not stored yet, so services check the ladder only where they can (Git's
   check above is ready for organisations' repositories, not yet called).

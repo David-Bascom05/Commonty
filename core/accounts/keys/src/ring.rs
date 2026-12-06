@@ -357,6 +357,11 @@ impl KeyRing {
         };
         let g = &self.groups[gid];
         let (record, at) = (g.record, g.at);
+        if g.tag.is_none() && (tag.gen != 0 || !tag.starts) {
+            self.restore(snap);
+            refuse("a first commit that does not start its key");
+            return Ok(Step::Next);
+        }
         if g.tag.is_some_and(|p| !tag.follows(&p)) {
             self.restore(snap);
             refuse("a commit judged at an older place than the last");

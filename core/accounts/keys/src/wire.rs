@@ -54,9 +54,15 @@ impl Tag {
         })
     }
 
-    // a later commit never judges at an earlier place, nor goes back a key
+    // a later commit never judges at an earlier place, nor goes back a key;
+    // generations are not used yet: every key is generation 0, started by
+    // the first commit of its epoch
     pub fn follows(&self, prev: &Tag) -> bool {
-        self.record >= prev.record && self.names >= prev.names && self.id() >= prev.id()
+        self.record >= prev.record
+            && self.names >= prev.names
+            && self.id() >= prev.id()
+            && self.gen == 0
+            && self.starts == (self.epoch != prev.epoch)
     }
 }
 
@@ -164,8 +170,26 @@ mod tests {
         let e = m.encode();
         assert_eq!(KeysMsg::decode(&e), Some(m));
         assert_eq!(KeysMsg::decode(&e[..e.len() - 1]), None);
-        assert!(t.follows(&Tag { record: 3, names: 9, epoch: 4, gen: 1, starts: false }));
-        assert!(!t.follows(&Tag { record: 3, names: 9, epoch: 4, gen: 3, starts: false }));
+        // generations are not used yet: a tag with one follows nothing
+        assert!(!t.follows(&Tag { record: 3, names: 9, epoch: 4, gen: 1, starts: false }));
+        assert!(Tag { gen: 0, starts: true, ..t }.follows(&Tag { record: 3, names: 9, epoch: 3, gen: 0, starts: false }));
         assert!(!t.follows(&Tag { record: 4, names: 0, epoch: 0, gen: 0, starts: false }));
+    }
+}
+
+#[cfg(test)]
+mod follows {
+    use super::Tag;
+
+    #[test]
+    fn a_tag_keeps_generation_zero_and_starts_only_a_new_epoch() {
+        let t = |epoch, gen, starts| Tag { record: 5, names: 5, epoch, gen, starts };
+        let prev = t(3, 0, true);
+        assert!(t(3, 0, false).follows(&prev));
+        assert!(t(4, 0, true).follows(&prev));
+        assert!(!t(4, 0, false).follows(&prev));
+        assert!(!t(3, 0, true).follows(&prev));
+        assert!(!t(3, 1, false).follows(&prev));
+        assert!(!t(2, 0, true).follows(&prev));
     }
 }
