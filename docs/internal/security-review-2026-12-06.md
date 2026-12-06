@@ -104,17 +104,17 @@ separates rollback, freeze and mix-and-match attacks and specifies persisted
 metadata and expiry checks. It is a useful checklist; this review does not
 mandate replacing the existing updater with TUF.
 
-### CI is a design conflict to resolve, not a built security guarantee
+### Private CI placement is settled; fleet authority stays separate
 
-[ci.md](../design/ci.md) is still a design. It permits private jobs and secret
-steps on the owner's hardware, and proposes matching builds from unrelated
-boxes. The owner's server remains an untrusted server under David's rule.
-Ownership limits exposure to other operators but cannot prove confidentiality
-from a compromised host or correctness of its output. The contract must say
-what runs on authorized client devices, what can be independently checked,
-and what exposure is explicitly accepted. It cannot solve this with a
-trusted-server flag. Independent-build assumptions also require a protocol;
-two device identities alone are insufficient.
+David reaffirmed after this review: private CI runs on the user's own
+hardware. The earlier review incorrectly treated that placement decision
+as unresolved. [ci.md](../design/ci.md) remains a design, not built behavior.
+If the user's eligible machines are unavailable, the job waits; it does not
+fall back to another user's machine. Ownership grants no authority over
+other users or fleet control. Ordinary VM isolation does not hide a job
+from the host executing it; the owned-hardware rule limits that exposure.
+Independent-build acceptance still needs explicit verification and
+independence assumptions; two device identities alone are insufficient.
 
 ### New fleet policy remains unfinished
 

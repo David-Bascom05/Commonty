@@ -45,9 +45,11 @@ signed software.
 - Requirements must express unusual needs as well as CPU, memory and disk:
   for example a Windows product key or licensed environment, an attached
   phone, a GPU, KVM, particular software, or access to an authorized secret.
-- Existing privacy and trust rules still apply during failure. Private CI
-  and secrets cannot move to unauthorized hardware merely because the
-  preferred box is unavailable ([ci.md](ci.md)).
+- Private CI runs on the user's own hardware, reaffirmed by David on
+  2026-12-06. This is a workload-placement rule, not fleet authority or a
+  trusted-server class. If no eligible owned hardware is available, queue
+  the job; private work and secrets never move to another owner's hardware
+  merely because the preferred box is unavailable ([ci.md](ci.md)).
 - Departure notices and bans immediately exclude boxes from new placement
   and trigger recovery. Continued availability of the departing box is
   never a prerequisite ([os.md](os.md), Removing a box).
@@ -128,11 +130,10 @@ Research-derived requirements for the draft, pending concrete protocols:
 
 - Every service contract identifies what a hostile host can read, forge or
   disrupt, and who verifies its output. Separate encrypted/verifiable work,
-  client-side private execution and narrowly scoped Cloudflare operations.
-  The existing CI owner-hardware rule limits where plaintext is exposed; it
-  does not make that server trustworthy. Its implications need review before
-  implementation. Ordinary container/VM isolation does not hide plaintext
-  from its host.
+  private execution on the user's own hardware and narrowly scoped
+  Cloudflare operations. Private CI placement is settled; it does not
+  make that server an authority over other users or the fleet. Ordinary
+  container/VM isolation does not hide plaintext from its host.
 - Enforce authorization at trusted recipients as well as cooperative
   workers. A malicious box can ignore stop/delete commands. Expiry and
   revocation must affect grants, routes and accepted writes externally.

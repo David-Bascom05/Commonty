@@ -43,10 +43,10 @@ host confidential from that host. See [API server bypass risks](https://kubernet
    pull its own assignments and submit bounded reports through a narrow
    interface, with no general controller or provisioning credential.
 2. Require every repository-defined service contract to name its trust
-   boundary: encrypted/verifiable work, private execution on client devices,
-   or a narrowly scoped Cloudflare operation. The CI owner-hardware rule
-   limits exposure but does not establish server honesty; review it against
-   the no-trusted-server requirement before implementation. Adding a service
+   boundary: encrypted/verifiable work, private execution on the user's own
+   hardware, or a narrowly scoped Cloudflare operation. David reaffirmed
+   private CI placement on owned hardware; this grants no fleet authority
+   and is not an open placement decision. Adding a service
    requires specifying what a dishonest host can read, forge or disrupt.
 3. Validate outputs at a trusted consumer. Storage checks need an authentic
    expected digest or authenticated ciphertext; a digest supplied by the
