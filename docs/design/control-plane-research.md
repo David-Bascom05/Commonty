@@ -2,11 +2,17 @@
 
 Research date: 2026-12-06. Supports the draft [control plane](control-plane.md).
 These are architectural findings and proposals, not implemented guarantees
-or a selection of a controller host.
+or a completed security audit. Corrected after David reiterated that all
+servers, including his own, are untrusted. Only Cloudflare is partially
+trusted infrastructure.
+
+Read the subsequent [code review](../internal/security-review-2026-12-06.md)
+alongside this prior art. It distinguishes existing enforcement from proposed
+mechanisms and records the relevant active-branch differences.
 
 ## Assessment
 
-A trusted coordinator outside ordinary member hardware is a sound direction.
+A narrowly authorized Cloudflare coordinator is the direction to evaluate.
 A generic scheduler with two replicas is insufficient for hostile hosts.
 Commonty must control what trusted clients and services accept from a box;
 it cannot compel the owner of that box to run its software, stop executing,
@@ -32,19 +38,21 @@ host confidential from that host. See [API server bypass risks](https://kubernet
 
 ## Proposed Commonty boundaries
 
-1. Keep controller/admin/release authority off ordinary member boxes.
+1. Keep controller/admin/release authority off every fleet server.
    Use separate identities and privileges for those roles. A worker should
    pull its own assignments and submit bounded reports through a narrow
    interface, with no general controller or provisioning credential.
 2. Require every repository-defined service contract to name its trust
-   boundary: encrypted/verifiable work, owner-authorized private execution,
-   or execution requiring explicitly trusted operators. Adding a service
+   boundary: encrypted/verifiable work, private execution on client devices,
+   or a narrowly scoped Cloudflare operation. The CI owner-hardware rule
+   limits exposure but does not establish server honesty; review it against
+   the no-trusted-server requirement before implementation. Adding a service
    requires specifying what a dishonest host can read, forge or disrupt.
 3. Validate outputs at a trusted consumer. Storage checks need an authentic
    expected digest or authenticated ciphertext; a digest supplied by the
    same hostile box is insufficient. CI artifacts from arbitrary boxes
    cannot become trusted releases merely because the box reports success.
-   Use a defined verifier, authorized trusted execution, or independent
+   Use a defined verifier or independent
    reproducible validation with stated independence assumptions.
 4. Treat two copies as availability redundancy. They do not establish
    correctness, and two boxes may share an owner or collude. Do not turn
@@ -61,28 +69,39 @@ a worker must not invent a larger number. The trusted receiver must enforce
 the transition. External systems that cannot enforce this require another
 commit gate or cannot offer safe automatic retry of arbitrary side effects.
 
-## Concrete gap: serving the public website
+## Existing webpage protection: correction after reading the implementation
 
-[git.md](git.md) describes boxes serving both the public page and API.
-Public information still needs integrity. A hostile origin can replace
-HTML/JavaScript, and verification code delivered by that same origin cannot
-establish its own authenticity. HTTPS authenticates the connection, not
-faithful execution of the Commonty release on the origin.
+The first version of this review framed private webpage code delivery as an
+unresolved architecture problem. That omitted an already settled decision.
+Claude's 2026-12-03 discussion culminated in David choosing app-only private
+access, no extension for now, in the app's own window. Public browsing stays
+in a normal browser without sign-in. [app.md](app.md) records this explicitly.
 
-Before expanding this path to hostile hosts, choose a trusted delivery path
-for frontend/verifier code and verification of returned data, including
-freshness where required. Candidates are a trusted static frontend with
-client verification, or a trusted gateway validating objects against
-authenticated expectations. Passing arbitrary worker HTML through a trusted
-hostname is insufficient. This is a design gap, not a demonstrated exploit
-or a completed review of every current reader.
+The implementation supports that separation:
+
+- `app/tauri/tauri.conf.json` bundles `../web`, opens local `index.html`,
+  enables isolation and restricts script sources. Its updater requires
+  signed versions; `app/tauri/src/updater.rs` checks the signed release index.
+- `app/tauri/capabilities/main.json` exposes only listed commands to the
+  main window. `app/core/src/audit.rs` rejects remote capabilities, remote
+  page configuration and policy changes outside the expected restrictions.
+- `app/tauri/src/git.rs` validates window actions and reads repository data
+  through Rust. `app/web/kit/markdown.js` constructs elements/text instead
+  of executing repository HTML. Private data is handled on the client.
+
+Do not replace this with a Cloudflare-hosted private webpage or a trusted
+server exception. Public browsing's authenticity is distinct from stealing
+private keys: no claim here that browser-visible public output is universally
+verified, or that a configuration/source review proves the whole app secure.
 
 ## Hosting and availability
 
-The research supports a trusted coordination boundary; it does not select
-Cloudflare. Workers plus Durable Objects remain a candidate alongside an
-explicitly authorized, operated controller set. Neither should elect
-controllers from ordinary member boxes.
+Cloudflare is the only partially trusted infrastructure allowed by the
+requirement. Workers plus Durable Objects are an implementation candidate
+within that boundary. Trusted self-hosted controllers are excluded, even on
+David's servers. Specify Cloudflare's limited powers; do not grant it private
+data keys or the ability to forge user/admin signatures merely to schedule
+work. Clients retain their own verification responsibilities.
 
 Durable Objects [alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)
 can wake coordination without incoming worker traffic, with at-least-once
@@ -101,14 +120,14 @@ becomes controller because the real controller is unreachable.
 
 ## Work required before implementation
 
-- Map each existing service to its trust boundary, verifier and credential
-  exposure; review public serving and CI artifact acceptance first.
+- Map each existing service to its implemented trust boundary, verifier and
+  credential exposure; account for the installed app protections above.
 - Specify admission, assignment, authenticated fencing, renewal/revocation
   and outage behavior at the receiving services, not just the scheduler.
 - Resolve privacy-preserving eligibility and any owner/home separation.
   Anti-affinity must not silently reintroduce the plaintext directory that
   the ownership design rejects. None of these sources supplies that protocol.
-- Compare controller hosting using measured event/storage budgets and
+- Evaluate Cloudflare controller designs using measured event/storage budgets and
   recovery tests. Include quota exhaustion and controller credential theft.
 - Test a deliberately malicious worker: forged health/results, replayed
   assignments, self-declared trust, copied credentials, stale commits,

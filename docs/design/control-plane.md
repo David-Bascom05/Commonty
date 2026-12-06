@@ -8,8 +8,14 @@ for implementation; a general service scheduler is a separate addition.
 The [prior-art review](control-plane-research.md) compares BOINC, Storj,
 Nomad, Kubernetes and HTCondor. It supports separating trusted coordination
 from untrusted execution, but identifies unresolved output-integrity,
-public-serving, fencing and controller-availability requirements. Hosting
-and the protocols below remain unselected until those gaps are resolved.
+fencing and controller-availability requirements. Cloudflare is the only
+partially trusted infrastructure; its exact controller implementation and
+the protocols below remain undecided.
+
+The [source review](../internal/security-review-2026-12-06.md) maps the actual
+app, account, storage, ownership and Worker boundaries and records targeted
+checks. Preserve those mechanisms when extending coordination; the general
+scheduler is not a replacement for their signed authorization and validation.
 
 ## Purpose
 
@@ -81,8 +87,10 @@ is genuinely necessary to protect the box or essential services.
 ## Controller authority and hostile boxes
 
 David's requirement: a malicious device must not gain control of the fleet.
-Treat ordinary member boxes as untrusted even when they claim to run an
-approved image. A physical owner controls the machine; a signed report
+Every server is untrusted, including David's and other admins' servers,
+even when it claims to run an approved image. Cloudflare is the only
+partially trusted infrastructure. Ownership never grants a server authority
+over the fleet or makes its execution trustworthy. A physical owner controls the machine; a signed report
 proves which identity sent it, not that its health or capacity claims are
 true.
 
@@ -101,18 +109,18 @@ true.
   privileges. Define availability/denial-of-service limits separately from
   authorization guarantees.
 
-Proposed, not yet selected: place authoritative scheduling/coordination in
-Cloudflare Workers and Durable Objects, outside member hardware, alongside
-existing management services. Keep release/admin authority separate from
-routine scheduling. This trusts the deployed controller and its Cloudflare
-administration for availability and authorized scheduling, not individual
-member boxes. Deployment-account compromise remains a separate threat.
+Proposed implementation within that boundary: scheduling/coordination in
+Cloudflare Workers and Durable Objects, alongside existing Workers. This is
+not blanket trust in Cloudflare: specify the particular decisions it may
+make and preserve client verification of signed authority and encrypted data.
+Keep user/admin signing and release keys on their authorized client/signing
+devices, never on fleet servers. Cloudflare administration/deployment
+compromise and outage remain explicit threats with bounded consequences.
 
-If self-hosting is selected instead, specify an explicitly authorized
-controller set and its membership changes; do not elect authority from
-arbitrary member boxes. Under either model, a controller outage must not
-promote an untrusted worker. Specify which existing work continues and
-which exclusive operations stop when their grants expire.
+There is no self-hosted trusted-controller alternative and no trusted-box
+flag, including for David's hardware. A controller outage must not promote
+a worker. Specify which existing work continues and which exclusive
+operations stop when their grants expire.
 
 ### Acceptance and service trust boundaries
 
@@ -120,19 +128,24 @@ Research-derived requirements for the draft, pending concrete protocols:
 
 - Every service contract identifies what a hostile host can read, forge or
   disrupt, and who verifies its output. Separate encrypted/verifiable work,
-  owner-authorized private execution and work requiring trusted operators.
-  Ordinary container/VM isolation does not hide plaintext from its host.
+  client-side private execution and narrowly scoped Cloudflare operations.
+  The existing CI owner-hardware rule limits where plaintext is exposed; it
+  does not make that server trustworthy. Its implications need review before
+  implementation. Ordinary container/VM isolation does not hide plaintext
+  from its host.
 - Enforce authorization at trusted recipients as well as cooperative
   workers. A malicious box can ignore stop/delete commands. Expiry and
   revocation must affect grants, routes and accepted writes externally.
 - Two replicas improve availability but do not prove integrity. Multiple
   devices do not establish independent owners or honest execution. A signed
   worker result identifies its sender; release acceptance needs its own
-  trusted execution or verification policy.
-- Public data still needs authenticity. Do not serve arbitrary worker
-  HTML/JavaScript under a trusted site origin and rely on that code to
-  verify itself. Resolve trusted frontend delivery, authenticated objects
-  and freshness before extending public Git serving to hostile boxes.
+  verification policy; ownership of the executing server is not evidence.
+- Preserve the already-selected app boundary ([app.md](app.md)): sign-in
+  and private data use installed app code in its own window. The browser
+  site is public and has no sign-in. Box responses are data, not executable
+  app code. Do not reopen private webpage code delivery as an unresolved
+  architecture choice; distinguish public-data integrity from private-key
+  confidentiality when reviewing readers.
 - A fencing number must be part of an authenticated, scoped grant checked
   by the trusted destination. Expiring a scheduler lease alone cannot stop
   a stale host committing writes or repeating an external side effect.
@@ -248,8 +261,8 @@ These are implementation constraints, not a universal replica policy:
 
 ## Decisions still open
 
-- Where the controller's authoritative state lives and how it remains
-  available; which operations continue when it cannot be reached.
+- The Cloudflare controller state model and its limited authority; how it
+  remains available and which operations continue when it cannot be reached.
 - Exact admission estimates, headroom, pressure thresholds and emergency
   selection policy implementing the emergency-only CI interruption rule.
 - Demand signals, readiness tests, minimum capacities and scale-up/down
@@ -272,6 +285,6 @@ the emergency path when interruption is unavoidable.
 Include hostile-worker tests for false results/health, self-assigned trust,
 credential copying, command replay, stale commits and public response
 tampering. Budget and test controller load, reconnect storms, rate limits
-and hosting-quota exhaustion before selecting its hosting model.
+and hosting-quota exhaustion before selecting its Cloudflare implementation.
 No test or proof should claim guarantees beyond its stated trust and
 availability assumptions.
