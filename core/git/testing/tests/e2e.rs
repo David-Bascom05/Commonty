@@ -180,6 +180,37 @@ fn joined_device(w: &World, name: &str, by: &str) {
     Client::open(&w.p(by)).unwrap().sync().unwrap();
 }
 
+// The helper receives all available packs, even when Git installs only one
+// branch. GC can discard other objects afterwards: remembered remote names
+// must never prevent a later fetch from restoring them.
+#[test]
+fn fetch_recovers_cached_objects_pruned_before_their_refs_exist() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    let url = "commonty://ann/cache-retry";
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "main.txt", b"main branch\n");
+    w.git("laptop", "a", &["remote", "add", "origin", url]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    w.git("laptop", "a", &["checkout", "-q", "-b", "later"]);
+    let later = w.commit("laptop", "a", "later.txt", b"fetched after pruning\n");
+    w.git("laptop", "a", &["push", "-q", "origin", "later"]);
+    w.ok("laptop", w.tmp.path(), "git", &[
+        "clone", "-q", "--single-branch", "--branch", "main", "--no-tags", url, "b",
+    ]);
+    w.fetch_released_keeps("b");
+    w.git("laptop", "b", &["cat-file", "-e", &later]);
+    w.git("laptop", "b", &["reflog", "expire", "--expire=now", "--all"]);
+    w.git("laptop", "b", &["gc", "--prune=now"]);
+    w.fails("laptop", &w.p("b"), "git", &["cat-file", "-e", &later]);
+    w.git("laptop", "b", &["fetch", "-q", "origin", "refs/heads/later:refs/remotes/origin/later"]);
+    w.fetch_released_keeps("b");
+    w.git("laptop", "b", &["fsck", "--full"]);
+    assert!(w.git("laptop", "b", &["show", "refs/remotes/origin/later:later.txt"])
+        .contains("fetched after pruning"));
+}
+
 #[test]
 fn stock_git_end_to_end() {
     let w = World::new();

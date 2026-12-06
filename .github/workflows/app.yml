@@ -54,10 +54,10 @@ jobs:
         run: cargo build -p commonty
       # the git test pushes with stock git, which finds git-remote-commonty on
       # PATH, answered by the test agent (keys in files, tests only)
-      - name: The git helper and the test agent, for the git test
+      - name: The bundled commands and the test agent
         shell: bash
         run: |
-          cargo build -p commonty-git --bin git-remote-commonty
+          cargo build -p commonty-git -p commonty-agent --bins
           cargo build -p commonty-git-testing --bin commonty-test-agent
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       # Developer settings on each system: the socket (Linux, Mac) or the pipe
@@ -80,9 +80,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo build -p commonty-app
-          home=$(mktemp -d)
-          HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data \
-            timeout 180 xvfb-run -a dbus-run-session -- ../target/debug/commonty-app --smoke
+          ./check-native-ui.sh
+      - name: Native window test logs
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-logs
+          path: ${{ runner.temp }}/commonty-native-ui
+          if-no-files-found: ignore
 
   android:
     runs-on: ubuntu-24.04
