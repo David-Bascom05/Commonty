@@ -1,0 +1,128 @@
+//! Version-two control messages. These are data, never executable commands or
+//! plaintext ownership/credential records. Exact envelope bytes are signed.
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA: u32 = 2;
+pub const GIT_SERVICE: u64 = 1;
+pub const STORAGE_SERVICE: u64 = 2;
+pub const MAIL_SERVICE: u64 = 3;
+pub const CI_SERVICE: u64 = 4;
+pub const MAX_ITEMS: usize = 64;
+pub const MAX_PROOF: usize = 16 * 1024;
+
+pub fn reference(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceRequest {
+    pub cpu_millis: u64,
+    pub memory_bytes: u64,
+    pub scratch_bytes: u64,
+    pub named: Vec<ResourceUse>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceUse {
+    /// Opaque resource identity, not a device/product-key/owner name.
+    pub id: String,
+    pub units: u64,
+    pub grant: Option<String>,
+}
+impl ResourceRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.cpu_millis == 0 || self.memory_bytes == 0 || self.named.len() > MAX_ITEMS {
+            return Err("invalid resource request".into());
+        }
+        for (i, resource) in self.named.iter().enumerate() {
+            if !reference(&resource.id) || resource.units == 0
+                || resource.grant.as_ref().is_some_and(|g| !reference(g))
+                || self.named[..i].iter().any(|r| r.id == resource.id) {
+                return Err("invalid or duplicate named resource".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EffectClass {
+    /// Only an executor-enforced, verified sandbox manifest may request this.
+    Pure,
+    /// Only with a recipient enforcing the authenticated operation key.
+    Idempotent,
+    /// Only with a recipient enforcing the authenticated assignment fence.
+    Fenced,
+    #[default]
+    Unknown,
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EffectOutcome {
+    NotStarted,
+    KnownSucceeded,
+    /// Proven no commit, not merely a nonzero process exit or lost connection.
+    KnownFailed,
+    #[default]
+    Unknown,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct JobSubmission {
+    pub id: String,
+    pub service: u64,
+    /// Encrypted manifest/artifact reference; no source or secret in the plan.
+    pub manifest: String,
+    pub requirements: ResourceRequest,
+    pub effect: EffectClass,
+    /// Authority adapter verifies this proof. Opaque does not imply unlinkability.
+    pub authorization: Vec<u8>,
+}
+impl JobSubmission {
+    pub fn validate(&self) -> Result<(), String> {
+        if !reference(&self.id) || !reference(&self.manifest) || self.service != CI_SERVICE
+            || self.authorization.is_empty() || self.authorization.len() > MAX_PROOF {
+            return Err("invalid job submission".into());
+        }
+        self.requirements.validate()
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct JobAssignment {
+    pub id: u64,
+    pub job: String,
+    pub attempt: u64,
+    pub generation: u64,
+    pub box_id: u64,
+    pub box_epoch: u64,
+    pub contract: String,
+    pub release: String,
+    pub manifest: String,
+    pub requirements: ResourceRequest,
+    pub grants: Vec<String>,
+    pub effect: EffectClass,
+    /// Only a verifier-approved checkpoint bound to this exact manifest.
+    pub checkpoint: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AttemptResult {
+    pub job: String,
+    pub assignment: u64,
+    pub attempt: u64,
+    pub generation: u64,
+    pub result: String,
+    pub artifacts: String,
+    pub verification: Vec<u8>,
+    pub effect_outcome: EffectOutcome,
+}
+impl AttemptResult {
+    pub fn validate(&self) -> Result<(), String> {
+        if !reference(&self.job) || !reference(&self.result) || !reference(&self.artifacts)
+            || self.assignment == 0 || self.attempt == 0 || self.generation == 0
+            || self.verification.len() > MAX_PROOF {
+            Err("invalid bounded attempt result".into())
+        } else { Ok(()) }
+    }
+}
