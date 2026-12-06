@@ -196,6 +196,8 @@ pub fn reserve_units(free: u64, need: u64) -> Option<u64> {
 
 /// Demand has already been bounded by the service contract and trusted ingress.
 /// Missing adapters use baseline. Ceiling division avoids addition overflow.
+// Explicit remainder keeps the extracted code compatible with MSRV 1.85.
+#[allow(clippy::manual_is_multiple_of)]
 pub fn desired_replicas(minimum: u64, maximum: u64, demand: u64, per_instance: u64) -> u64 {
     if maximum < minimum || per_instance == 0 {
         minimum
@@ -285,6 +287,8 @@ pub fn pairing_allowed(
 /// Wall-clock billing begins at the first controller-accepted execution grant,
 /// not placement or input preparation. Clock rollback fails closed; the grant
 /// remains the absolute upper bound even after a long outage.
+// is_multiple_of is newer than the repository MSRV.
+#[allow(clippy::manual_is_multiple_of)]
 pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
     if now < start || reserved == 0 {
         None
