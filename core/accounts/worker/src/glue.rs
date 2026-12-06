@@ -207,13 +207,43 @@ impl DurableObject for Users {
         };
         let now = Date::now().as_millis() / 1000;
         let mut rng = rand_core::OsRng;
-        let reply = {
-            let mut slot = self.service.borrow_mut();
-            let s = slot
-                .as_mut()
-                .ok_or_else(|| Error::RustError("not loaded".into()))?;
-            s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
-        };
+        // an answer may first ask for what a cold start does not load (an
+        // access record's snapshot, a listing): read, handed over, asked again
+        let mut reply;
+        let mut tries = 0;
+        loop {
+            reply = {
+                let mut slot = self.service.borrow_mut();
+                let s = slot
+                    .as_mut()
+                    .ok_or_else(|| Error::RustError("not loaded".into()))?;
+                s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
+            };
+            if (reply.need.is_empty() && reply.list.is_none()) || tries >= 3 {
+                break;
+            }
+            tries += 1;
+            for k in std::mem::take(&mut reply.need) {
+                let v: Option<String> = self.state.storage().get(&k).await.ok();
+                if let Some(s) = self.service.borrow_mut().as_mut() {
+                    s.supply(&k, v);
+                }
+            }
+            if let Some(prefix) = reply.list.take() {
+                let mut end = prefix.clone();
+                end.push('\u{10ffff}');
+                let map = self.state.storage().list_with_options(ListOptions::new().start(&prefix).end(&end)).await?;
+                let mut keys = Vec::new();
+                for key in map.keys() {
+                    if let Some(k) = key?.as_string() {
+                        keys.push(k);
+                    }
+                }
+                if let Some(s) = self.service.borrow_mut().as_mut() {
+                    s.supply_list(&prefix, keys);
+                }
+            }
+        }
         // stored before the answer goes out; if storing fails, memory is
         // dropped and read again from storage
         if let Err(e) = self.store(reply.writes).await {

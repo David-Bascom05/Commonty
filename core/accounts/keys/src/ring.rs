@@ -130,11 +130,18 @@ struct Group {
     behind: BTreeSet<Key>,
     // a joiner that found the log's start gone, until it asks to be added
     lost: bool,
+    // evicted entries read past since the last commit taken
+    gap: u64,
 }
 
 enum Step {
     Next,
     Wait(String),
+    // an entry the Worker evicted to make room (mls.rs)
+    Evicted,
+    // a commit past this device's epoch after an evicted entry: what it
+    // missed was real
+    Missing,
 }
 
 type Snapshot = HashMap<Vec<u8>, Vec<u8>>;
@@ -271,6 +278,7 @@ impl KeyRing {
             keys: BTreeMap::new(),
             behind: BTreeSet::new(),
             lost: false,
+            gap: 0,
         });
         for _ in 0..TRIES {
             if let Step::Wait(why) = self.read_log(t, truth, &gid, refused)? {
@@ -305,23 +313,15 @@ impl KeyRing {
             }
             self.group_mut(gid).behind = page.behind.iter().copied().collect();
             if from < page.base {
-                // what this device needed of the log is gone: a member asks
-                // to be removed and added again, and reads on from the end;
-                // a joiner looks for its Welcome in what is kept, and asks
-                // too if none is there
-                let member = self.load(gid).is_some_and(|g| g.is_active());
-                let (record, at) = (self.groups[gid].record, self.groups[gid].at);
-                if member {
-                    if let Some(mut old) = self.load(gid) {
-                        let _ = old.delete(self.provider.storage());
-                    }
-                    self.net(t).behind(&record, &at)?;
-                    self.group_mut(gid).next = page.count;
-                    return Ok(Step::Wait("too far behind the group: asked to be added again".into()));
+                // what this device needed of the log is gone: a joiner looks
+                // for its Welcome in what is kept, and asks to be added if
+                // none is there; a member asks now
+                if !self.load(gid).is_some_and(|g| g.is_active()) {
+                    self.group_mut(gid).next = page.base;
+                    self.group_mut(gid).lost = true;
+                    continue;
                 }
-                self.group_mut(gid).next = page.base;
-                self.group_mut(gid).lost = true;
-                continue;
+                return self.fall_behind(t, gid, page.count);
             }
             if page.bundles.is_empty() {
                 if self.groups[gid].lost && !self.load(gid).is_some_and(|g| g.is_active()) {
@@ -336,9 +336,35 @@ impl KeyRing {
                 match self.entry(truth, gid, seq, b, refused)? {
                     Step::Next => self.group_mut(gid).next = seq + 1,
                     Step::Wait(why) => return Ok(Step::Wait(why)),
+                    // read past: a member learns at the next commit whether it
+                    // was real (that commit is then past its epoch); a joiner
+                    // asks to be added if no Welcome comes
+                    Step::Evicted => {
+                        let member = self.load(gid).is_some_and(|g| g.is_active());
+                        let g = self.group_mut(gid);
+                        if member {
+                            g.gap += 1;
+                        } else {
+                            g.lost = true;
+                        }
+                        g.next = seq + 1;
+                    }
+                    Step::Missing => return self.fall_behind(t, gid, page.count),
                 }
             }
         }
+    }
+
+    // what this member needed of the log is gone: it asks to be removed and
+    // added again, and reads on from the log's end
+    fn fall_behind(&mut self, t: &dyn Transport, gid: &Key, count: u64) -> Result<Step, String> {
+        if let Some(mut old) = self.load(gid) {
+            let _ = old.delete(self.provider.storage());
+        }
+        let (record, at) = (self.groups[gid].record, self.groups[gid].at);
+        self.net(t).behind(&record, &at)?;
+        self.group_mut(gid).next = count;
+        Ok(Step::Wait("too far behind the group: asked to be added again".into()))
     }
 
     fn group_mut(&mut self, gid: &Key) -> &mut Group {
@@ -355,6 +381,9 @@ impl KeyRing {
         refused: &mut Vec<(Key, u64, String)>,
     ) -> Result<Step, String> {
         let mut refuse = |why: &str| refused.push((*gid, seq, why.to_string()));
+        if b.is_empty() {
+            return Ok(Step::Evicted);
+        }
         let Some(bundle) = Bundle::decode(b) else {
             refuse("not a bundle");
             return Ok(Step::Next);
@@ -385,6 +414,13 @@ impl KeyRing {
             return Ok(Step::Next);
         }
         if theirs > mine {
+            // after evicted entries, a commit as far past this device's
+            // epoch as they were many: they were commits it needed (junk
+            // claiming as much only gets this device added again)
+            let gap = self.groups[gid].gap;
+            if gap > 0 && theirs - mine <= gap {
+                return Ok(Step::Missing);
+            }
             // every commit in its place before it was read, so nobody
             // honest made this one: junk a holder posted
             refuse("a commit for an epoch the group has not reached");
@@ -464,6 +500,7 @@ impl KeyRing {
             return Ok(Step::Next);
         }
         self.group_mut(gid).tag = Some(tag);
+        self.group_mut(gid).gap = 0;
         // only a commit that starts a key gives it: the group's own,
         // whatever anyone offers; a later commit's key is the one it keeps
         if tag.starts {
@@ -780,6 +817,7 @@ impl KeyRing {
                     keys,
                     behind: BTreeSet::new(),
                     lost: false,
+                    gap: 0,
                 },
             );
         }

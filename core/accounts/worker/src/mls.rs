@@ -78,6 +78,8 @@ pub struct Limits {
     // posts to one group an hour, per way and per account
     pub posts_way: u32,
     pub posts_account: u32,
+    // a group's newest entries, never evicted to make room
+    pub need_keep: usize,
 }
 
 impl Default for Limits {
@@ -91,6 +93,7 @@ impl Default for Limits {
             reserve: 32 << 20,
             posts_way: 120,
             posts_account: 480,
+            need_keep: 64,
         }
     }
 }
@@ -336,6 +339,11 @@ fn private_of(b: &[u8], g: &Key) -> bool {
     }
 }
 
+// the same, of a stored entry's base64
+fn bundle_welcomes_b64(b: &str) -> bool {
+    !b.is_empty() && B64.decode(b).is_ok_and(|raw| bundle_welcomes(&raw))
+}
+
 // whether a bundle carries a Welcome
 fn bundle_welcomes(b: &[u8]) -> bool {
     serde_json::from_slice::<BundleShape>(b).map_or(true, |s| s.w.is_some())
@@ -439,6 +447,11 @@ impl Store {
     }
 
     #[doc(hidden)]
+    pub fn bytes(&self) -> usize {
+        self.all
+    }
+
+    #[doc(hidden)]
     pub fn set_limits(&mut self, l: Limits) {
         self.limits = Some(l);
     }
@@ -446,6 +459,9 @@ impl Store {
     // an entry's bytes counted in (or out of) the object's, its account's
     // and its way's budgets; its group's per-way count is the caller's
     fn count(&mut self, e: &Entry, add: bool) {
+        if e.b.is_empty() {
+            return;
+        }
         let n = entry_size(e);
         let f = |m: &mut BTreeMap<String, usize>, k: &str| {
             let v = m.entry(k.to_string()).or_default();
@@ -516,13 +532,70 @@ impl Store {
             if seq != log.base + log.entries.len() as u64 {
                 return Err(corrupt());
             }
-            if !e.s {
+            if !e.s && !e.b.is_empty() {
                 *log.bytes.entry(e.a.clone()).or_default() += entry_size(&e);
             }
             log.entries.push_back(e.clone());
             self.count(&e, true);
         }
         Ok(())
+    }
+
+    // Room for `need` more bytes under `ceiling`: the oldest entries of the
+    // account using the most go, never a group's newest `need_keep` or its
+    // newest Welcome, kept in place
+    // as an evicted entry (`b` empty) so positions stay; a device that still
+    // needed one asks to be added again (keys::ring). False when nothing is
+    // left to evict.
+    fn evict_for(&mut self, need: usize, ceiling: usize, need_keep: usize, w: &mut Writes) -> bool {
+        while self.all + need > ceiling {
+            let mut usage: BTreeMap<&String, usize> = BTreeMap::new();
+            for (o, n) in self.acct_all.iter().chain(self.acct_small.iter()) {
+                *usage.entry(o).or_default() += n;
+            }
+            let mut by_use: Vec<(&String, usize)> = usage.into_iter().collect();
+            by_use.sort_by(|x, y| y.1.cmp(&x.1));
+            // the first account, by use, with an entry that is not its group's newest
+            let mut found = None;
+            'accounts: for (o, _) in &by_use {
+                for (g, log) in &self.logs {
+                    // a group's newest entries, and its newest Welcome, are
+                    // what members and joiners most likely still need
+                    let last = log.entries.len().saturating_sub(need_keep.max(1));
+                    let welcome = log.entries.iter().rposition(|e| bundle_welcomes_b64(&e.b));
+                    if let Some(i) = log
+                        .entries
+                        .iter()
+                        .take(last)
+                        .enumerate()
+                        .position(|(j, e)| &e.o == *o && !e.b.is_empty() && Some(j) != welcome)
+                    {
+                        found = Some((*g, i));
+                        break 'accounts;
+                    }
+                }
+            }
+            let Some((g, i)) = found else {
+                return false;
+            };
+            let Some(log) = self.logs.get_mut(&g) else { return false };
+            let seq = log.base + i as u64;
+            let old = log.entries[i].clone();
+            let n = serde_json::to_string(&old).map_or(1, |t| parts(t.len()));
+            if !old.s && !old.b.is_empty() {
+                if let Some(b) = log.bytes.get_mut(&old.a) {
+                    *b = b.saturating_sub(entry_size(&old));
+                }
+            }
+            let tomb = Entry { a: old.a.clone(), b: String::new(), o: old.o.clone(), s: old.s };
+            log.entries[i] = tomb.clone();
+            for p in 1..n {
+                w.delete.push(part_key(&g, seq, p));
+            }
+            w.put.insert(part_key(&g, seq, 0), serde_json::to_string(&tomb).unwrap_or_default());
+            self.count(&old, false);
+        }
+        true
     }
 
     // one more post to group `g` by `way` and its `account` this hour, if
@@ -718,8 +791,13 @@ impl Store {
         if !self.spend_both(&way, &account, &g, l, now) {
             return Err(Failure::Access("TooMany".into()));
         }
-        let log = self.logs.entry(g).or_default();
         let mut w = Writes::default();
+        // a small bundle within its budgets is never refused: past the
+        // ceiling, room is made from the accounts using the most
+        if e.s && !self.evict_for(size, l.all, l.need_keep, &mut w) {
+            return Err(Failure::Access("Full".into()));
+        }
+        let log = self.logs.entry(g).or_default();
         let text = serde_json::to_string(&e).map_err(|_| bad())?;
         // JSON of base64 and hex is ASCII, so any byte offset is a char boundary
         for (i, p) in text.as_bytes().chunks(PART).enumerate() {
@@ -738,7 +816,7 @@ impl Store {
             for i in 0..n {
                 w.delete.push(part_key(&g, log.base, i));
             }
-            if !old.s {
+            if !old.s && !old.b.is_empty() {
                 if let Some(b) = log.bytes.get_mut(&old.a) {
                     *b = b.saturating_sub(entry_size(&old));
                 }

@@ -570,26 +570,46 @@ fn accounts_flooding_small_bundles_never_block_anothers_removal() {
     let e = w.epoch(&GIT);
     let (before, _) = d1.ring.newest(&rec, &GIT, e).unwrap();
     // the object's memory is all but full, and three accounts flood Files
-    // with small bundles until their own budgets end
+    // with small bundles
+    let ceiling = w.local.service.lock().unwrap().mls.bytes() + (12 << 10);
     w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
         l.small_way = 8 << 10;
         l.small_account = 8 << 10;
-        l.all = 1;
+        l.all = ceiling;
         l.reserve = 0;
+        l.need_keep = 1;
     }));
+    // (each flood makes room from itself once it uses the most: the object
+    // stays under its ceiling whatever comes)
     for (p, k) in &people {
         let mut n = 0;
-        while post_junk(&w, *p, k, &FILES, 0).is_ok() {
-            n += 1;
-            assert!(n < 100, "never full");
+        for _ in 0..40 {
+            if post_junk(&w, *p, k, &FILES, 0).is_ok() {
+                n += 1;
+            }
+            assert!(w.local.service.lock().unwrap().mls.bytes() <= ceiling);
         }
         assert!(n > 0);
     }
     // david revokes his second device: the removal in Git lands
     w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    // (Files' junk claimed the epochs the evicted entries would have had:
+    // david's device may only ask to be added again there)
     let s = sync(&mut d1, &rec);
-    assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
+    assert!(s.iter().any(|(at, st)| *at == GIT && matches!(st, SetState::Ready(_))), "{s:?}");
     assert!(d1.ring.newest(&rec, &GIT, e).unwrap().0 > before);
+    assert!(w.local.service.lock().unwrap().mls.bytes() <= ceiling);
+    // whoever's entries went to make room is added again and catches up
+    w.local.service.lock().unwrap().mls.set_limits(limits(|_| {}));
+    let mut all: Vec<&mut Device> = vec![&mut d1];
+    all.extend(others.iter_mut());
+    settle(&mut all, &rec);
+    let f = w.epoch(&FILES);
+    for d in &others {
+        assert_eq!(d.ring.newest(&rec, &GIT, e), d1.ring.newest(&rec, &GIT, e));
+        assert_eq!(d.ring.newest(&rec, &FILES, f), d1.ring.newest(&rec, &FILES, f), "{}", d.name);
+    }
+    assert!(d1.ring.key(&rec, &FILES, f).is_some());
 }
 
 #[test]

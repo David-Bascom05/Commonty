@@ -2000,7 +2000,7 @@ fn an_organisations_access_record_is_kept_checked_and_restored() {
     // read by nobody it cannot vouch for, and its id never taken again; the
     // rest serve on
     let mut broken = w.store.0.clone();
-    broken.insert(format!("A:{}", hex::encode(rec)), json!({ "whose": hex::encode(acme) }).to_string());
+    broken.insert(format!("~s:{}", hex::encode(rec)), json!({ "whose": hex::encode(acme) }).to_string());
     let back = commonty_accounts_worker::service::Service::restore(fleet(), vec![], broken.into_iter().collect()).unwrap();
     let mut w3 = World { s: back, store: Store::default(), now: w.now };
     refused(read_as(&mut w3, &rec, 1, 51), "NotHolder");

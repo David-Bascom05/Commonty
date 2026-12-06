@@ -38,7 +38,14 @@ pub const NAMES_BEHIND: u64 = 16;
 pub const PAGE: u64 = 500;
 // stored changes sort after everything the object loads at a cold start
 pub const STORED: &str = "~a:";
-pub const SNAPSHOT: &str = "A:";
+// so do snapshots and who belongs to which record: a cold start loads only
+// each record's index entry (`R:`), and a record's snapshot when a request
+// needs it (`Book::ensure`, `Reply::need`), never all at once
+pub const SNAPSHOT: &str = "~s:";
+pub const INDEX: &str = "R:";
+pub const MARK: &str = "~m:";
+// snapshots held in memory at once, at most
+pub const LOADED: usize = 256;
 // the routes answer, and organisations are founded, once the app opens
 // organisations (docs/design/accounts.md, Not yet): off on Cloudflare
 pub const ROUTES: bool = cfg!(not(target_arch = "wasm32"));
@@ -604,12 +611,27 @@ fn stored_hash(prev: &[u8; 32], s: &Change, names_at: u64) -> [u8; 32] {
     chain(prev, s.index, at, &b, s.signature.as_bytes())
 }
 
+// what a cold start knows of a record without its snapshot
+#[derive(Clone, Debug)]
+pub struct Indexed {
+    pub whose: Key,
+    pub kind: Kind,
+    pub last_at: u64,
+}
+
 // Every record the Worker keeps. Its changes live in storage under
 // `~a:<id>:<index>`, after every key a cold start loads; natively (tests, the
-// local service) they are kept here too, in `pages`.
+// local service) they are kept here too, in `pages`, and the snapshots and
+// marks in `cold`. On Cloudflare `cold` holds only what the object was just
+// given to answer a request.
 #[derive(Clone, Debug, Default)]
 pub struct Book {
+    // the records whose snapshots are loaded
     pub chains: BTreeMap<Key, Held>,
+    pub index: BTreeMap<Key, Indexed>,
+    pub cold: BTreeMap<String, String>,
+    // a listing the object was given: (prefix, keys)
+    pub listed: Option<(String, Vec<String>)>,
     // a person's or organisation's record
     pub whose: BTreeMap<Key, Key>,
     // the latest time of any change: names records are never dated before it
@@ -623,7 +645,82 @@ pub fn stored_key(id: &Key, index: u64) -> String {
     format!("{STORED}{}:{:020}", hex::encode(id), index)
 }
 
+pub fn snapshot_key(id: &Key) -> String {
+    format!("{SNAPSHOT}{}", hex::encode(id))
+}
+
+fn mark_prefix(account: &Key) -> String {
+    format!("{MARK}{}:", hex::encode(account))
+}
+
+// everyone a record names: its role holders, people granted, team members,
+// and whose it is
+fn people(a: &Access, whose: &Key) -> std::collections::BTreeSet<Key> {
+    let mut out: std::collections::BTreeSet<Key> = a.org.members.iter().map(|m| m.key).collect();
+    for g in &a.grants {
+        if let Who::Person(p) = g.who {
+            out.insert(p);
+        }
+    }
+    for t in &a.teams {
+        out.extend(t.people.iter().copied());
+    }
+    out.insert(*whose);
+    out
+}
+
+fn kind_from(s: &str) -> Option<Kind> {
+    match s {
+        "family" => Some(Kind::Family),
+        "work" => Some(Kind::Work),
+        "personal" => Some(Kind::Personal),
+        _ => None,
+    }
+}
+
 impl Book {
+    // The record's snapshot in memory, read now if the object holds it, else
+    // the storage key to read first. A record not in the index has none.
+    pub fn ensure(&mut self, id: &Key) -> Result<(), String> {
+        if self.chains.contains_key(id) {
+            return Ok(());
+        }
+        let Some(ix) = self.index.get(id).cloned() else {
+            return Ok(());
+        };
+        let key = snapshot_key(id);
+        let Some(text) = self.cold.get(&key).cloned() else {
+            return Err(key);
+        };
+        if cfg!(target_arch = "wasm32") {
+            self.cold.remove(&key);
+        }
+        let held = serde_json::from_str::<Value>(&text).ok().and_then(|v| Held::from_snapshot(&v)).filter(|h| h.id == *id);
+        let h = held.unwrap_or_else(|| {
+            // its id stays taken, and its organisation's or person's record
+            // with it: nobody starts it again
+            #[cfg(not(target_arch = "wasm32"))]
+            eprintln!("access record {}: its snapshot does not read; quarantined", hex::encode(id));
+            let mut h = Held::new(*id, Create { kind: ix.kind, whose: ix.whose }, new_access([0; 32], Kind::Work, 0));
+            h.quarantined = true;
+            h.len = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["len"].as_u64()).unwrap_or(0);
+            h
+        });
+        while self.chains.len() >= LOADED {
+            let Some(k) = self.chains.keys().next().copied() else { break };
+            self.chains.remove(&k);
+        }
+        self.chains.insert(*id, h);
+        Ok(())
+    }
+
+    // a stored value the object read because a request needed it (None: not there)
+    pub fn supply(&mut self, key: &str, value: Option<String>) {
+        if key.starts_with(SNAPSHOT) {
+            self.cold.insert(key.to_string(), value.unwrap_or_default());
+        }
+    }
+
     // A new change from a device: checked whole first, so nothing about which
     // records exist is said to anyone who is not a member speaking.
     pub fn post(&mut self, owner: &Key, st: &State, names: &[Record], body: &[u8], now: u64) -> Result<Reply, Failure> {
@@ -662,6 +759,10 @@ impl Book {
         let text = serde_json::to_string(&s).map_err(|_| bad())?;
         let back = matches!(op_from(&s.change.op), Ok(Parsed::Op(op)) if takes_back(&op));
         let headroom = snapshot_headroom(&a);
+        let before = match self.chains.get(&id) {
+            Some(h) => people(&h.access, &h.create.whose),
+            None => Default::default(),
+        };
         let mut held = match self.chains.get(&id) {
             Some(h) => h.clone(),
             None => Held::new(id, cr, a.clone()),
@@ -673,7 +774,29 @@ impl Book {
         }
         let mut w = Writes::default();
         w.put.insert(stored_key(&id, index), text.clone());
-        w.put.insert(format!("{SNAPSHOT}{}", hex::encode(id)), snap);
+        // who belongs to it, for `mine`, changed only where it changed
+        let after = people(&held.access, &cr.whose);
+        for k in before.union(&after) {
+            let mark = format!("{}{}", mark_prefix(k), hex::encode(id));
+            if belongs(&held.access, k) || *k == cr.whose {
+                if !before.contains(k) || !self.cold.contains_key(&mark) {
+                    w.put.insert(mark.clone(), "1".into());
+                    if cfg!(not(target_arch = "wasm32")) {
+                        self.cold.insert(mark, "1".into());
+                    }
+                }
+            } else {
+                w.delete.push(mark.clone());
+                self.cold.remove(&mark);
+            }
+        }
+        let ix = json!({ "whose": hex::encode(cr.whose), "kind": kind_name(cr.kind), "lastAt": held.last_at });
+        w.put.insert(format!("{INDEX}{}", hex::encode(id)), ix.to_string());
+        self.index.insert(id, Indexed { whose: cr.whose, kind: cr.kind, last_at: held.last_at });
+        if cfg!(not(target_arch = "wasm32")) {
+            self.cold.insert(snapshot_key(&id), snap.clone());
+        }
+        w.put.insert(snapshot_key(&id), snap);
         if cfg!(not(target_arch = "wasm32")) {
             self.pages.insert(stored_key(&id, index), text);
         }
@@ -743,7 +866,7 @@ impl Book {
     }
 
     // the records an account belongs to, signed for by one of its ways
-    pub fn mine(&self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    pub fn mine(&mut self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
         #[derive(Deserialize)]
         struct Req {
             account: String,
@@ -768,25 +891,37 @@ impl Book {
         {
             return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
         }
-        let list: Vec<Value> = self
-            .chains
-            .values()
-            .filter(|ch| belongs(&ch.access, &account) || ch.create.whose == account)
-            .map(|ch| {
-                json!({
-                    "record": hex::encode(ch.id),
-                    "whose": hex::encode(ch.create.whose),
-                    "kind": kind_name(ch.create.kind),
-                })
+        // the account's marks: natively here, on Cloudflare listed for this
+        // request from storage
+        let prefix = mark_prefix(&account);
+        let keys: Vec<String> = if cfg!(target_arch = "wasm32") {
+            match self.listed.take() {
+                Some((p, keys)) if p == prefix => keys,
+                _ => {
+                    let mut r = Reply::json(Value::Null);
+                    r.list = Some(prefix);
+                    return Ok(r);
+                }
+            }
+        } else {
+            self.cold.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
+        };
+        let list: Vec<Value> = keys
+            .iter()
+            .filter_map(|k| hex32(k.strip_prefix(&prefix)?).ok())
+            .filter_map(|id| {
+                let ix = self.index.get(&id)?;
+                Some(json!({ "record": hex::encode(id), "whose": hex::encode(ix.whose), "kind": kind_name(ix.kind) }))
             })
             .collect();
         Ok(Reply::json(json!(list)))
     }
 
-    // What a cold start reads back: each record's snapshot, never its
-    // changes. A snapshot that does not read is that record's alone: it is
-    // kept out (and said so), every other record and the names log serve on.
-    // Natively the changes come along too (`pages`).
+    // What a cold start reads back: each record's index entry, never its
+    // snapshot or changes (read when a request needs them). An entry that
+    // does not read is that record's alone: kept out (and said so), every
+    // other record and the names log serve on. Natively the changes,
+    // snapshots and marks come along too (`pages`, `cold`).
     pub fn restore(stored: Vec<(String, String)>) -> Book {
         let mut book = Book::default();
         for (k, v) in stored {
@@ -794,30 +929,27 @@ impl Book {
                 book.pages.insert(k, v);
                 continue;
             }
-            let Some(id) = k.strip_prefix(SNAPSHOT) else { continue };
-            let held = serde_json::from_str::<Value>(&v).ok().and_then(|v| Held::from_snapshot(&v));
-            match held {
-                Some(h) if hex32(id).ok() == Some(h.id) => {
-                    book.latest_at = book.latest_at.max(h.last_at);
-                    book.whose.insert(h.create.whose, h.id);
-                    book.chains.insert(h.id, h);
+            if k.starts_with(SNAPSHOT) || k.starts_with(MARK) {
+                book.cold.insert(k, v);
+                continue;
+            }
+            let Some(id) = k.strip_prefix(INDEX) else { continue };
+            let ix = serde_json::from_str::<Value>(&v).ok().and_then(|v| {
+                Some(Indexed {
+                    whose: hex32(v["whose"].as_str()?).ok()?,
+                    kind: kind_from(v["kind"].as_str()?)?,
+                    last_at: v["lastAt"].as_u64()?,
+                })
+            });
+            match (hex32(id), ix) {
+                (Ok(id), Some(ix)) => {
+                    book.latest_at = book.latest_at.max(ix.last_at);
+                    book.whose.insert(ix.whose, id);
+                    book.index.insert(id, ix);
                 }
                 _ => {
-                    // its id stays taken, and its organisation's or
-                    // person's record with it: nobody starts it again
                     #[cfg(not(target_arch = "wasm32"))]
-                    eprintln!("access record {id}: its snapshot does not read; quarantined");
-                    let Ok(rid) = hex32(id) else { continue };
-                    let v = serde_json::from_str::<Value>(&v).unwrap_or(Value::Null);
-                    let whose = v["whose"].as_str().and_then(|w| hex32(w).ok());
-                    let create = Create { kind: Kind::Work, whose: whose.unwrap_or([0; 32]) };
-                    let mut h = Held::new(rid, create, new_access([0; 32], Kind::Work, 0));
-                    h.quarantined = true;
-                    h.len = v["len"].as_u64().unwrap_or(0);
-                    if let Some(w) = whose {
-                        book.whose.insert(w, rid);
-                    }
-                    book.chains.insert(rid, h);
+                    eprintln!("access record {id}: its index entry does not read; kept out");
                 }
             }
         }
