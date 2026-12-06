@@ -249,6 +249,15 @@ inductive org.Op where
 | Configure : org.Settings → org.Op
 | Delete : org.Op
 
+/-- [commonty_accounts_core::access::Undo]
+    Source: 'core/accounts/core/src/access.rs', lines 1362:0-1367:1 -/
+@[discriminant isize]
+inductive access.Undo where
+| Nothing : access.Undo
+| Pushed : access.Undo
+| Rung : Std.Usize → access.Rung → access.Undo
+| Joined : Std.Usize → Array Std.U8 32#usize → access.Undo
+
 /-- [commonty_accounts_core::guess::Guesses]
     Source: 'core/accounts/core/src/guess.rs', lines 15:0-21:1
     Visibility: public -/

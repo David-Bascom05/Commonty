@@ -108,17 +108,28 @@ theorem access.act_ok_change {a : access.Access} {actor : Key} {op : access.Op} 
   · simp at h
   · rename_i hc
     refine ⟨by simpa using hc, ?_⟩
-    rw [access.Access.clone_ok] at h
-    simp only [bind_tc_ok] at h
+    try dsimp only at h
     obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
     obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
     obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
-    obtain ⟨⟨r, next⟩, hch, h⟩ := bind_eq_ok_inv h
-    cases r with
-    | Ok u => exact ⟨next, by cases u; exact hch⟩
-    | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+    obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+    try dsimp only at h
+    split at h
+    · simp at h
+    · try dsimp only at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+      obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+      obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+      try dsimp only at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+      obtain ⟨_, -, h⟩ := bind_eq_ok_inv h
+      obtain ⟨⟨r, next⟩, hch, h⟩ := bind_eq_ok_inv h
+      cases r with
+      | Ok u => exact ⟨next, by cases u; exact hch⟩
+      | Err e =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
 
 /-! ## What `change` checks -/
 
@@ -153,7 +164,7 @@ theorem access.change_join {a : access.Access} {actor : Key} {id : U64} {k : Key
   simp only at h
   obtain ⟨b, hb, hsk⟩ := ok_of_spec (log.same_key_spec k actor)
   rw [hb] at h
-  simp only [bind_tc_ok] at h
+  try simp only [bind_tc_ok, bind_ok] at h
   split at h
   · simp at h
   · rename_i hbf

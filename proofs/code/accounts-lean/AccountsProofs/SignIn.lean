@@ -966,7 +966,7 @@ theorem signin.check_entry_speaker (s : signin.SignIn) (n : log.Names) (e : log.
 /-- `check_register`, as the model's `register`. -/
 def RegisterOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) (root : Key)
     (w : signin.Way) : Prop :=
-  (HasAccount n st.account ∧ st.account ∉ n.removed.val) ∧
+  Member n st.account ∧
     (∀ x ∈ s.accounts.val, x.account ≠ st.account) ∧
     st.«by» = st.account ∧ w.kind.val ≤ 3 ∧ st.proven = true ∧ root ≠ w.key ∧ FreeWay s n w.key ∧
     (root = st.account ∨ FreeWay s n root)
@@ -980,7 +980,7 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
   split
   swap
   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-    exact fun h1 h2 => absurd (hm.2 ⟨h1, h2⟩) ‹_›
+    exact fun h1 => absurd (hm.2 h1) ‹_›
   · have hacc := hm.1 ‹_›
     try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
     step as ⟨ o1, ho1 ⟩
@@ -1003,12 +1003,12 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
               · step as ⟨ b6, hb6 ⟩
                 split
                 · rw [WP.spec_ok]; simp only [true_iff]
-                  exact ⟨hacc.1, hacc.2, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
+                  exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
                     hb5.1 ‹_›, Or.inl (hb6.1 ‹_›)⟩
                 · step as ⟨ b7, hb7 ⟩
                   split
                   · rw [WP.spec_ok]; simp only [true_iff]
-                    exact ⟨hacc.1, hacc.2, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
+                    exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
                       hb5.1 ‹_›, Or.inr (hb7.1 ‹_›)⟩
                   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
                     intro _ _ _ _ _ _ _ _ h
