@@ -88,6 +88,7 @@ impl Transport for Http {
 pub struct Local {
     pub service: Arc<Mutex<Service>>,
     pub now: Arc<Mutex<u64>>,
+    stored: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
 }
 
 impl Local {
@@ -95,6 +96,7 @@ impl Local {
         Local {
             service: Arc::new(Mutex::new(service)),
             now: Arc::new(Mutex::new(1_000_000)),
+            stored: Default::default(),
         }
     }
 
@@ -111,7 +113,18 @@ impl Transport for Local {
         };
         let now = *self.now.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = self.service.lock().unwrap_or_else(|e| e.into_inner());
-        let r = s.handle(method, path, query, body, now, &mut rand_core::OsRng);
+        let mut stored = self.stored.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tries = 0;
+        let r = loop {
+            let r = s.handle(method, path, query, body, now, &mut rand_core::OsRng);
+            if r.need.is_empty() && r.list.is_none() { break r; }
+            if tries >= 3 { return Err("local authority lazy load did not converge".into()); }
+            tries += 1;
+            for key in &r.need { s.supply(key, stored.get(key).cloned()); }
+            if let Some(prefix) = &r.list { s.supply_list(prefix, stored.keys().filter(|k| k.starts_with(prefix)).cloned().collect()); }
+        };
+        for (key, value) in &r.writes.put { stored.insert(key.clone(), value.clone()); }
+        for key in &r.writes.delete { stored.remove(key); }
         Ok(Answer {
             status: r.status,
             body: r.body.into_bytes(),

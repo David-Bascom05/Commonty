@@ -16,6 +16,7 @@ fn protected_admin_epoch_opens_only_for_its_recipient_and_backend_key_substituti
     let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
     let admins = vec![admin.public_key().to_openssh().unwrap()];
     let local = Local::new(Service::new(fleet, admins.clone())); local.service.lock().unwrap().set_names_key(key(77));
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let users = Users::new(Box::new(local.clone()), fleet, admins.clone());
     let invite = Act::Names(Entry { signer: fleet, seq: 1, action: Action::Invite(key(1).public()), at: 0 });
     let sig = ssh_key::SshSig::sign(&admin, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &users.admin_bytes(&invite)).unwrap();
@@ -84,6 +85,9 @@ fn protected_admin_epoch_opens_only_for_its_recipient_and_backend_key_substituti
     assert!(authorization::verify_lifecycle(&missing, &fleet, &key(77).public(), &[35; 32], clock, book.revision, book.names_count).is_err());
     assert!(authorization::verify_lifecycle(&snapshot, &fleet, &key(77).public(), &[36; 32], clock, book.revision, book.names_count).is_err());
     assert!(authorization::verify_lifecycle(&snapshot, &fleet, &key(77).public(), &[35; 32], clock, book.revision + 1, book.names_count).is_err());
+    let current = anonymous.snapshot_at(clock).unwrap();
+    let helper = anonymous.authorize_owner(&current, &job, &key(32), &[&restored], [42; 32], [43; 32], 60).unwrap();
+    assert_eq!(helper.targets, checked);
     let mut next = request.clone(); next.scope = [40; 32]; next.nonce = [41; 32];
     next.targets[0].proof = ownership::prove_same(&job_record.ciphertext, &enrolled.ciphertext, &epoch.public, &epoch.public,
         job.opening(), restored.opening(), &authorization::equality_context(&fleet, &next, &enrolled), &mut rand_core::OsRng).unwrap();
@@ -98,4 +102,11 @@ fn protected_admin_epoch_opens_only_for_its_recipient_and_backend_key_substituti
     assert!(local.service.lock().unwrap().fleet().authorize_box(&fleet, &box_request, &key(77), clock).is_err());
     assert_eq!(anonymous.lifecycle(&restored, &snapshot, &device, admission::Operation::Retire).unwrap().lifecycle, admission::Lifecycle::Retired);
     assert!(anonymous.lifecycle(&restored, &snapshot, &device, admission::Operation::Resume).is_err(), "retired never resumes");
+    let moderation = users.moderation(&account, &key(2)).unwrap();
+    let checked = users.verify_moderation(&account, &key(2), moderation).unwrap();
+    assert_eq!(users.resolve_moderation(&checked, &[(1, device.open_epoch(&fleet, &key(2).public(), &epoch).unwrap())]).unwrap().len(), 2);
+    // Evidence was evicted by the first read: the second read must actually
+    // reload the retained proof through Reply.need, not trust metadata alone.
+    let moderation = users.moderation(&account, &key(2)).unwrap();
+    users.verify_moderation(&account, &key(2), moderation).unwrap();
 }

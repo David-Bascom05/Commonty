@@ -16,6 +16,17 @@ pub struct Enrollment {
 pub struct Snapshot { pub state: State, pub records: Vec<Record>, pub checkpoint: Checkpoint }
 pub struct Prepared { pub submission: Submission, opening: Secret, pub epoch: Epoch }
 impl Prepared {
+    fn record_at(&self, subject: &commonty_accounts_worker::authorization::Subject) -> Result<Owned, String> {
+        use sha2::{Digest, Sha256};
+        if subject.key != self.submission.action.subject || subject.lifecycle != admission::Lifecycle::Active { return Err("prepared subject is not currently active".into()); }
+        let bytes = B64.decode(&self.submission.proof).map_err(|_| "prepared proof encoding")?;
+        let count = bytes.len().checked_sub(64).ok_or("prepared proof size")? / 96;
+        let proof = ownership::Proof::from_bytes(&bytes, count).map_err(|_| "prepared proof shape")?;
+        let record = Owned { key: subject.key, kind: subject.kind.clone(), lifecycle: subject.lifecycle.clone(), revision: subject.revision,
+            context: self.submission.challenge.context.clone(), ciphertext: proof.ciphertext, proof_digest: Sha256::digest(&bytes).into(), signature: self.submission.signature.clone(), scope: self.submission.action.scope };
+        if commonty_accounts_worker::authorization::target(&record).grant_digest != subject.grant_digest { return Err("current subject does not match saved enrollment".into()); }
+        Ok(record)
+    }
     pub fn attach_box_signature(&mut self, signature: &str) -> Result<(), String> {
         let bytes = B64.decode(&self.submission.proof).map_err(|_| "prepared proof encoding")?;
         let sig: [u8; 64] = hex::decode(signature).map_err(|_| "box signature encoding")?.try_into().map_err(|_| "box signature length")?;
@@ -51,6 +62,38 @@ impl Enrollment {
         #[derive(Deserialize)] struct Paired { signature: String }
         let paired: Paired = serde_json::from_slice(&response.body).map_err(|_| "invalid box pairing response")?;
         Ok(paired.signature)
+    }
+    /// The same ephemeral registered job key authorizes submit, start and
+    /// result scopes. No account/device signature reaches the controller.
+    #[allow(clippy::too_many_arguments)]
+    pub fn authorize_owner(&self, snapshot: &Snapshot, job: &Prepared, signer: &dyn Speaker, targets: &[&Prepared], scope: Key, nonce: Key, minutes: u64) -> Result<commonty_accounts_worker::fleet::Authorization, String> {
+        use commonty_accounts_worker::{authorization as a, fleet};
+        if minutes == 0 || minutes > 10080 || targets.is_empty() || targets.len() > 32 || signer.public() != job.submission.action.subject { return Err("job signing key, runtime or target count differs".into()); }
+        let mut challenge = [0; 32]; OsRng.fill_bytes(&mut challenge);
+        let lifecycle: a::LifecycleSnapshot = self.call("POST", "/v1/fleet/lifecycle", json!({ "nonce": challenge }))?;
+        let clock = now()?;
+        a::verify_lifecycle(&lifecycle, &self.fleet, &self.names_key, &challenge, clock, 0, snapshot.checkpoint.count)?;
+        if lifecycle.names_count != snapshot.checkpoint.count { return Err("accounts changed; refresh anonymous snapshot".into()); }
+        let subject = lifecycle.subjects.iter().find(|s| s.key == signer.public()).ok_or("job is not in current registry")?;
+        let job_record = job.record_at(subject)?;
+        if job_record.kind != admission::Kind::Job { return Err("subject is not an enrolled job".into()); }
+        let mut request = a::Request { subject: signer.public(), scope, enrollment_scope: job_record.scope, minutes, names_count: lifecycle.names_count,
+            registry_revision: lifecycle.revision, nonce, issued_at: clock, expires_at: clock.checked_add(fleet::FRESH_SECONDS).ok_or("clock overflow")?, targets: vec![], signature: String::new() };
+        let mut expected = Vec::new();
+        for saved in targets {
+            let current = lifecycle.subjects.iter().find(|s| s.key == saved.submission.action.subject).ok_or("target is not in current registry")?;
+            let record = saved.record_at(current)?;
+            if record.kind != admission::Kind::Box { return Err("target is not an enrolled box".into()); }
+            let proof = ownership::prove_same(&job_record.ciphertext, &record.ciphertext, &job.epoch.public, &saved.epoch.public, &job.opening, &saved.opening,
+                &a::equality_context(&self.fleet, &request, &record), &mut OsRng).map_err(|_| "target owner differs from job owner")?;
+            request.targets.push(a::OwnerTarget { box_key: record.key, proof }); expected.push(a::target(&record));
+        }
+        request.targets.sort_by_key(|t| t.box_key); expected.sort_by_key(|t| t.box_key);
+        request.signature = hex::encode(signer.sign(&a::request_bytes(&self.fleet, &request)));
+        let receipt: fleet::Authorization = self.call("POST", "/v1/fleet/authorize", serde_json::to_value(request).map_err(|e| e.to_string())?)?;
+        let admitted = fleet::verify_authorization(&receipt, &self.names_key, &self.fleet, &signer.public(), &scope, &nonce, now()?, lifecycle.revision)?;
+        if admitted != expected || !receipt.quota.as_ref().is_some_and(|q| q.owner_only && q.reserved_minutes == minutes) { return Err("authority changed the requested targets or runtime".into()); }
+        Ok(receipt)
     }
     fn call<T: serde::de::DeserializeOwned>(&self, method: &str, path: &str, value: serde_json::Value) -> Result<T, String> {
         let body = if method == "GET" { Vec::new() } else { serde_json::to_vec(&value).map_err(|e| e.to_string())? };
