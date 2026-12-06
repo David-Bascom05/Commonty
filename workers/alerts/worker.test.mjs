@@ -63,7 +63,7 @@ function service() {
     mail,
     post,
     publish: (boxes, key, namespace) => signed('/api/boxes', { boxes }, key, namespace),
-    order: (action) => signed('/api/admin', { action }),
+    order: (action, extra = {}) => signed('/api/admin', { action, ...extra }),
     again: () => post('/api/admin', last),
     report(name, key, checks, at = (later(1), now())) {
       const report = JSON.stringify(checks);
@@ -229,7 +229,7 @@ test('a box waiting at boot to unlock is its own alert, mended when it runs', as
 });
 
 // the release a box keeps, as os/base/alerts/report.sh says it
-const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, failed: null, ...more });
+const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, bootId: '00000000-0000-0000-0000-000000000001', failed: null, ...more });
 
 // a release as the admin signs it, ordering `before` and then `box`
 function signedRelease(counter, order, { key = admin, urgent = false } = {}) {
@@ -277,10 +277,15 @@ test('a box starts once those before it have been healthy on the release a while
   later(10 * 60);
   assert.equal((await may('b', 5, ['a'])).go, false);
   await s.report('a', k.a, [...well, { name: 'space-80', ok: false, detail: 'tank 81% full' }, release(5)]);
-  later(31 * 60);
-  await s.report('a', k.a, [...well, { name: 'space-80', ok: false, detail: 'tank 81% full' }, release(5)]);
+  for (let i = 0; i < 4; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, { name: 'space-80', ok: false, detail: 'tank 81% full' }, release(5)]);
+  }
   await s.report('b', k.b, [...well, release(4)]);
   await s.report('c', k.c, [...well, release(4)]);
+  // Recovery does not silently resume a serious release regression.
+  assert.match((await may('b', 5, ['a'])).why, /entire rollout paused/);
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
   assert.deepEqual(await may('b', 5, ['a']), { go: true, why: '' });
   // a newer one kept counts for an older release too
   assert.equal((await may('b', 3, ['a'])).go, true);
@@ -379,4 +384,94 @@ test('a box that said it started and then fell silent stops the rollout, however
   await s.report('b', k.b, [...well, release(4)]);
   // the rollout of 5 is first asked about only now, long after a went quiet
   assert.match((await may('b', 5, ['a'])).why, /stopped at a/);
+});
+
+test('a later box regression pauses the entire rollout, survives restart, and alerts every admin', async () => {
+  const [s, k, may] = await fleet('first', 'later');
+  s.env.OWNERS = '{"admin":"one@example.org","second":"two@example.org"}';
+  for (const n of ['first', 'later']) await s.report(n, k[n], [...well, release(4)]);
+  assert.equal((await may('first', 5, [])).go, true);
+  await s.report('later', k.later, [...well, release(5)]);
+  await s.report('later', k.later, [...well, { name: 'storage', ok: false }, release(5)]);
+  // The report itself pauses and alerts; no subsequent rollout query is needed.
+  const alerts = s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject));
+  assert.deepEqual(alerts.map((m) => m.to).sort(), ['one@example.org', 'two@example.org']);
+  assert.ok(alerts.every((m) => /entire rollout is paused/.test(m.text)));
+  s.env.FLEET.get('fleet').restart();
+  s.env.BOX.get('later').restart();
+  assert.match((await may('first', 5, [])).why, /storage.*entire rollout paused/);
+  await s.report('later', k.later, [...well, { name: 'storage', ok: true }, release(5)]);
+  assert.equal((await may('first', 5, [])).go, false);
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  assert.equal((await s.again())[0], 409);
+  assert.equal((await may('first', 5, [])).go, true);
+  // A recurrence is new evidence, not suppressed by the old acknowledgement.
+  await s.report('later', k.later, [...well, { name: 'storage', ok: false }, release(5)]);
+  assert.equal((await may('first', 5, [])).go, false);
+});
+
+test('pre-existing storage trouble blocks health but is not blamed on a new release', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  const storage = { name: 'storage', ok: false, detail: 'one copy before updating' };
+  await s.report('a', k.a, [...well, storage, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, storage, release(4, { trial: 5 })]);
+  await s.report('a', k.a, [...well, storage, release(5)]);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+  assert.equal(s.mail.filter((m) => /rollout/.test(m.subject)).length, 0);
+  assert.equal((await may('a', 5, [])).go, true);
+});
+
+test('silence never counts toward observed health, even without an alarm firing', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(5)]);
+  later(31 * 60);
+  await s.report('a', k.a, [...well, release(5)]);
+  assert.match((await may('b', 5, ['a'])).why, /stay healthy a while/);
+  for (let i = 0; i < 4; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, release(5)]);
+  }
+  assert.equal((await may('b', 5, ['a'])).go, true);
+  later(16 * 60);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+});
+
+test('a mail outage does not lose the fleet pause and notification is retried', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  s.env.MAIL.broken = true;
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  assert.equal((await may('b', 5, [])).go, false);
+  s.env.FLEET.get('fleet').restart();
+  s.env.MAIL.broken = false;
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  assert.equal(s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length, 1);
+});
+
+test('a reboot restarts the observation period; a legacy report cannot establish it', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(5)]);
+  for (let i = 0; i < 4; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, release(5)]);
+  }
+  assert.equal((await may('b', 5, ['a'])).go, true);
+  await s.report('a', k.a, [...well, release(5, { bootId: '00000000-0000-0000-0000-000000000002' })]);
+  assert.match((await may('b', 5, ['a'])).why, /stay healthy a while/);
+  await s.report('a', k.a, [...well, release(5, { bootId: undefined })]);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+});
+
+test('a removed admin signing key cannot resume a paused rollout', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  s.env.ADMIN_KEYS = stranger.public;
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 403);
+  const message = JSON.stringify({ at: now(), action: 'resume-rollout', counter: 5 });
+  assert.equal((await s.post('/api/admin', { message, signature: stranger.sign(message, 'commonty-unlock') }))[0], 403);
+  assert.equal((await s.post('/api/admin', { message, signature: stranger.sign(message) }))[0], 200);
 });

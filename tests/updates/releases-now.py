@@ -41,8 +41,10 @@ with subtest("the box restarts only in a window that is closed now"):
     assert update() == 0
     assert running() == RELEASES[windowed], running()
     on_windowed = state()["counter"]
+    laptop.succeed("cp -r /tmp/release /tmp/rollback-target")
 
 with subtest("a box after others in the order is not hurried past them"):
+    worker.succeed("systemctl stop alerts")
     n = publish("restart-broken", whole=with_first)
     before = boot_id()
     update_now()
@@ -51,6 +53,7 @@ with subtest("a box after others in the order is not hurried past them"):
     assert f"release {n} waits: cannot tell how the boxes before this one are" in log, log
     assert "commonty release --urgent" in log, log
     assert boot_id() == before and running() == RELEASES[windowed]
+    worker.succeed("systemctl start alerts")
 
 with subtest("outside the window: the timer's update waits, `commonty update` does not"):
     n = publish("restart-broken")
@@ -89,3 +92,37 @@ with subtest("nothing newer: it says what the box keeps"):
     update_now()
     code, log = update_now_ended()
     assert code == 0 and f"box: on release {n}" in log, log
+
+with subtest("signed rollback starts outside the window and preserves user data"):
+    worker.succeed("mkdir -p /tmp/rollback-target /tmp/rollback-fleet/fleet")
+    for name in ["release.json", "release.json.sig"]:
+        data = laptop.succeed(f"base64 -w0 /tmp/rollback-target/{name}")
+        worker.succeed(f"echo {data} | base64 -d > /tmp/rollback-target/{name}")
+    config = {
+        "releaseSources": ["http://127.0.0.1"],
+        "releaseCaches": ["http://127.0.0.1", "http://127.0.0.1:5000"],
+        "releaseKeys": [str(nix["adminPublicKey"])],
+    }
+    worker.succeed(
+        f"echo {shlex.quote(json.dumps(config))} > /tmp/rollback-fleet/fleet/fleet.json",
+        f"install -m600 {nix['adminKey']} /tmp/rollback-key",
+        "commonty rollback --target /tmp/rollback-target --repo /tmp/rollback-fleet "
+        "--key /tmp/rollback-key --out /tmp/rollback-files --no-upload --yes --compatible",
+        "cp /tmp/rollback-files/release.json* /srv/release/",
+    )
+    order = json.loads(worker.succeed("cat /srv/release/release.json"))
+    assert order["counter"] == n + 1, order
+    assert order["rollback"] == {"withdrawn": n, "target": on_windowed}, order
+    box.succeed("echo retained > /data/rollback-test")
+    before = boot_id()
+    restart_into_release()
+    settled()
+    assert boot_id() != before
+    assert running() == RELEASES[windowed], running()
+    assert state()["counter"] == n + 1, state()
+    assert n in state()["withdrawn"], state()
+    assert box.succeed("cat /data/rollback-test").strip() == "retained"
+    # An offline/stale source cannot undo the withdrawal or authorization.
+    put()
+    assert update() == 0
+    assert state()["counter"] == n + 1 and running() == RELEASES[windowed]

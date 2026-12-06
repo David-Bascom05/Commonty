@@ -2,9 +2,17 @@ import Storage
 import Accounts
 import Mail
 import Git
+import Fleet
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
+
+#print axioms Fleet.Rollback.unauthorized_unchanged
+#print axioms Fleet.Rollback.obsolete_unchanged
+#print axioms Fleet.Rollback.withdrawn_refused
+#print axioms Fleet.Rollback.run_monotonic
+#print axioms Fleet.Rollback.run_preserves_files
+#print axioms Fleet.Rollback.run_preserves_withdrawal
 
 #print axioms Storage.RS.decode_encode
 #print axioms Storage.durability_distinct

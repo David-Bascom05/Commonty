@@ -28,7 +28,9 @@ export function local(settings, { timers = true } = {}) {
           if (timers) timer = setTimeout(() => object.ring(), Math.max(0, at - Date.now()));
         },
       };
-      const instance = new Kind({ storage }, env);
+      let instance = new Kind({ storage }, env);
+      // A Durable Object restart retains storage but no instance memory.
+      object.restart = () => { instance = new Kind({ storage }, env); };
       object.ring = async () => {
         alarm = null;
         await instance.alarm();

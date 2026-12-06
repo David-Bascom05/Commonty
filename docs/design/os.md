@@ -265,8 +265,12 @@ Restarting is recovery; what keeps the job done while a service is down:
 
 ## Admin rollback
 
-Designed 2026-12-06; automatic trial rollback exists, this fleet operation
-does not yet.
+Designed 2026-12-06. A first CLI implementation uses the existing offline
+release-signing keys and creates a new signed release selecting older artifacts.
+It persists monotonic authorization and withdrawal state and starts immediately.
+The current-account-admin authority bridge, app controls and automated target
+compatibility checks are still required; the complete operation below is not
+yet available. See [the implementation limits](../internal/releases.md#explicit-rollback-and-a-paused-rollout).
 
 - Any current Commonty admin can order a rollback to a named, previously
   signed release. The app shows the target and that boxes may restart.
@@ -654,7 +658,9 @@ run on real hardware): everything above except what follows.
 
 Not yet:
 
-- Admin-triggered fleet rollback and the revised rollout controls above.
+- Complete account-admin fleet rollback and day-long joined-box waves. The
+  initial release-key CLI rollback and durable whole-rollout pause are
+  implemented; the authority bridge and automated compatibility checks remain.
 - The graphical installer.
 - The self-hosted git and the two admin builders: boxes pull from the second
   source, and the laptop stands in as the only builder.

@@ -60,6 +60,60 @@ this one in the order, which it does not skip: release a fix that cannot wait
 with `--urgent`. A box on a release from before the command says so and keeps
 updating in its window.
 
+## Explicit rollback and a paused rollout
+
+The first implementation uses the existing fleet release keys. It does **not**
+yet delegate release authority to every Commonty account admin. The signed
+account-admin authority bridge, app controls and joined-box waves remain work
+listed in [the design](../design/os.md#implementation-and-checks). A Worker reply
+never authorizes unsigned software.
+
+To prepare a rollback from a directory holding an earlier `release.json` and
+`release.json.sig`:
+
+```
+commonty rollback --target <signed-release-directory> --key <release-key> \
+  --compatible --out <output-directory> --no-upload
+```
+
+The command verifies the published current release and the target, and requires
+the target's original Nix closures in the local store. It verifies their hashes;
+it does not rebuild older source. Every currently released box must have a target.
+Without `--no-upload`, it uses the same publication path as `commonty release`.
+
+`--compatible` is an operator assertion, not an automatic migration check. Before
+using it, verify that the target can read current persistent formats, unlock the
+disks and preserve the updater's `authorized` and `withdrawn` security state. Do
+not select an older agent that discards those fields. Compatibility metadata and
+a retained updater independent of the rolled-back image are not implemented yet.
+
+The rollback is a **new** signed release number selecting the target's exact
+systems, with `rollback: {withdrawn: N, target: M}` and `urgent: true` (`M < N <
+new counter`). The agent persists the highest applicable authorization and the
+withdrawal before installation. A failed download or boot cannot make an older
+authorization current again. Retries of the newest incomplete authorization
+remain possible under the existing boot-failure limits. The agent starts the
+rollback without the nightly window or rollout delay, and boots the selected
+system immediately when its software changes. It does not restore user data.
+An offline box follows the newest signed authorization when it returns.
+
+A release regression pauses the entire rollout durably, including its first
+box, and emails every configured admin recipient. A mail outage does not clear
+the pause. Healthy boxes keep their software. Healing alone does not resume it:
+
+```
+commonty alerts resume-rollout --counter <N> --key <admin-key>
+```
+
+This action uses the existing alerts-admin signing keys, requires a fresh order,
+and rejects replay. Publishing a new signed release supersedes the old pause.
+Current ordered admin-box releases still use their existing settle interval;
+the admin/10%/rest day-long waves are not yet enabled. Health must be fresh and
+continuously observed since the reported boot ID; legacy reports without a boot
+ID cannot establish that observation period. Storage failures count, while a
+capacity warning alone does not. Pre-existing faults block health but are not
+attributed to a new release without evidence of regression.
+
 ## App releases
 
 The app's update key is a minisign key (Tauri's), kept offline. It is not the

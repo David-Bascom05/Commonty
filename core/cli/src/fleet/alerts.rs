@@ -22,8 +22,19 @@ pub enum Alerts {
     Status(Signed),
     /// Send the weekly summary now
     Weekly(Signed),
+    /// Explicitly resume a rollout paused after a release failure
+    ResumeRollout(Resume),
     /// Put the service's code on Cloudflare
     Deploy(Deploy),
+}
+
+#[derive(clap::Args)]
+pub struct Resume {
+    #[command(flatten)]
+    signed: Signed,
+    /// The paused release's counter
+    #[arg(long)]
+    counter: u64,
 }
 
 #[derive(clap::Args)]
@@ -83,6 +94,12 @@ pub fn run(command: &Alerts) -> Result<()> {
             send(args, "admin", json!({ "action": "weekly" }))?
                 .context("fleet.json names no alerts service (alertsUrl)")?;
             println!("sent");
+            Ok(())
+        }
+        Alerts::ResumeRollout(args) => {
+            send(&args.signed, "admin", json!({ "action": "resume-rollout", "counter": args.counter }))?
+                .context("fleet.json names no alerts service (alertsUrl)")?;
+            println!("rollout {} resumed", args.counter);
             Ok(())
         }
         Alerts::Deploy(args) => deploy(args),

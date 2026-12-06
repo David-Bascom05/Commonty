@@ -126,7 +126,7 @@ enum Taken {
 
 /// Try the newest release, if there is one to try now
 fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
-    let Some((release, place)) = newest(cli, state.counter)? else {
+    let Some((release, place)) = newest(cli, state.newest_counter())? else {
         println!("no release can be had from any source");
         return Ok(Taken::Nothing);
     };
@@ -142,20 +142,31 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
             return Ok(Taken::Nothing);
         }
     }
+    state.authorize(release.counter);
+    if let Some(rollback) = &release.rollback {
+        state.withdraw(rollback);
+        println!(
+            "release {} withdraws {} and restores software from {}",
+            release.counter, rollback.withdrawn, rollback.target
+        );
+    }
+    state.save(&cli.state)?;
     if system.system == running {
         state.counter = Some(release.counter);
         state.save(&cli.state)?;
         return Ok(Taken::Nothing);
     }
-    if !may_start(cli, &release) {
+    if release.rollback.is_none() && !may_start(cli, &release) {
         return Ok(Taken::Nothing);
     }
 
     println!("release {}: downloading", release.counter);
     fetch(cli, system, &place)?;
-    let restart =
-        update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
-    if restart && !may_restart(cli)? {
+    // A rollback boots the selected system immediately, even if the kernel
+    // is unchanged: it must not get stuck waiting for tonight after a switch.
+    let restart = release.rollback.is_some()
+        || update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
+    if restart && release.rollback.is_none() && !may_restart(cli)? {
         println!("release {} waits for the restart window", release.counter);
         return Ok(Taken::Nothing);
     }
@@ -239,8 +250,13 @@ fn keep(cli: &Cli, state: &mut State, trial: &Trial) {
 /// Whether the boxes before this one in the release's order are healthy on
 /// it, or skipped. If that cannot be read, it waits
 fn may_start(cli: &Cli, release: &Release) -> bool {
-    let before = release.before(&cli.name);
-    let Some(asker) = cli.rollout.as_deref().filter(|_| !before.is_empty()) else {
+    // Even the first box asks: a failure later in the order can have paused
+    // the entire rollout. Old manifests without an order keep their behavior.
+    let Some(asker) = cli
+        .rollout
+        .as_deref()
+        .filter(|_| release.order.contains(&cli.name))
+    else {
         return true;
     };
     let (file, signature) = newest_files(cli);

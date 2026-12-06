@@ -697,3 +697,15 @@ Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_l
 Not modelled: that the Rust computes these definitions (pointer parsing is property-tested in
 `core/git/core/tests/lfs.rs`); new records being the newest (`hnew`) is the device numbering from
 the newest it read.
+
+## Fleet update authorization
+
+`Fleet/Rollback.lean` models authorization, keeping a release and automatic
+recovery. It proves that any finite sequence preserves the authorization high
+water mark, withdrawn counters and user data, and that an unverified or obsolete
+rollback does not change state. Signature verification and applicability are
+assumptions represented by `verified`; the model does not prove cryptography,
+filesystem durability, data-format compatibility, admin delegation or Worker
+rollout behavior. These CLI transitions have not been extracted with Aeneas,
+so this is model coverage, not a proof of the Rust implementation. The model uses
+Nat counters; the Rust publisher separately rejects u64 exhaustion.

@@ -38,6 +38,18 @@ pub struct Release {
     /// every box at once, for an urgent fix
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub urgent: bool,
+    /// A fresh release selecting older, previously signed software. Its own
+    /// counter still increases: a rollback is never permission to replay an
+    /// old manifest or lower the box's update history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback: Option<Rollback>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rollback {
+    pub withdrawn: u64,
+    pub target: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -51,6 +63,50 @@ pub struct System {
 }
 
 impl Release {
+    pub fn check_rollback(&self) -> Result<()> {
+        if let Some(r) = &self.rollback {
+            if r.target >= r.withdrawn || r.withdrawn >= self.counter || !self.urgent {
+                bail!("a rollback must be urgent and order target < withdrawn < release");
+            }
+        }
+        Ok(())
+    }
+
+    /// Construct an order only after both input releases' signatures have
+    /// been checked. A new box absent from the target cannot be silently
+    /// left running the withdrawn release.
+    pub fn rollback_to(current: &Release, target: &Release, created: u64) -> Result<Release> {
+        current.check_rollback()?;
+        target.check_rollback()?;
+        if target.counter >= current.counter {
+            bail!("the rollback target must precede the current release");
+        }
+        if created < current.created {
+            bail!("the clock is behind the current release");
+        }
+        if current.boxes.is_empty() || current.boxes.keys().any(|n| !target.boxes.contains_key(n)) {
+            bail!("the target must contain every box in the current release");
+        }
+        Ok(Release {
+            counter: current
+                .counter
+                .checked_add(1)
+                .context("release counter exhausted")?,
+            rev: target.rev.clone(),
+            created,
+            boxes: current
+                .boxes
+                .keys()
+                .map(|n| (n.clone(), target.boxes[n].clone()))
+                .collect(),
+            order: current.order.clone(),
+            urgent: true,
+            rollback: Some(Rollback {
+                withdrawn: current.counter,
+                target: target.counter,
+            }),
+        })
+    }
     /// How people are told which release it is; boxes compare the counter
     pub fn version(&self) -> String {
         format!("0.{}", self.counter)
@@ -132,7 +188,10 @@ impl Newest {
 /// then read it. Nothing in an unchecked file is looked at.
 pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Release> {
     verified(message, signature, signers, NAMESPACE)?;
-    serde_json::from_slice(message).context("a signed file that is not a release")
+    let release: Release =
+        serde_json::from_slice(message).context("a signed file that is not a release")?;
+    release.check_rollback()?;
+    Ok(release)
 }
 
 /// The same for an index, under its own namespace
@@ -473,8 +532,79 @@ mod tests {
             boxes: BTreeMap::new(),
             order: vec![],
             urgent: false,
+            rollback: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn rollback_restores_exact_artifacts_with_a_new_signed_counter() {
+        let k = Keys::new("rollback");
+        let mut target: Release = serde_json::from_slice(&release(4)).unwrap();
+        target.boxes.insert(
+            "one".into(),
+            System {
+                system: "/nix/store/old-system".into(),
+                closure: "old-hash".into(),
+                bytes: 100,
+            },
+        );
+        let mut current = target.clone();
+        current.counter = 8;
+        current.created = 20;
+        current.boxes.get_mut("one").unwrap().system = "/nix/store/new-system".into();
+        let order = Release::rollback_to(&current, &target, 30).unwrap();
+        assert_eq!(order.counter, 9);
+        assert_eq!(order.boxes, target.boxes);
+        assert_eq!(
+            order.rollback,
+            Some(Rollback {
+                withdrawn: 8,
+                target: 4
+            })
+        );
+        assert!(order.urgent);
+        let words = serde_json::to_vec(&order).unwrap();
+        let sig = k.dir.join("rollback.sig");
+        fs::write(&sig, k.sign("key", NAMESPACE, &words)).unwrap();
+        assert_eq!(verify(&words, &sig, &k.dir.join("signers")).unwrap(), order);
+        let mut changed = order.clone();
+        changed.rollback.as_mut().unwrap().target = 3;
+        assert!(verify(
+            &serde_json::to_vec(&changed).unwrap(),
+            &sig,
+            &k.dir.join("signers")
+        )
+        .is_err());
+        fs::write(&sig, k.sign("stranger", NAMESPACE, &words)).unwrap();
+        assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        fs::write(&sig, k.sign("key", INDEX_NAMESPACE, &words)).unwrap();
+        assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        for invalid in [
+            Rollback {
+                withdrawn: 9,
+                target: 4,
+            },
+            Rollback {
+                withdrawn: 8,
+                target: 8,
+            },
+            Rollback {
+                withdrawn: 8,
+                target: 10,
+            },
+        ] {
+            changed.rollback = Some(invalid);
+            let words = serde_json::to_vec(&changed).unwrap();
+            fs::write(&sig, k.sign("key", NAMESPACE, &words)).unwrap();
+            assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        }
+        assert!(Release::rollback_to(&target, &current, 30).is_err());
+        assert!(Release::rollback_to(&current, &target, 19).is_err());
+        current
+            .boxes
+            .insert("new-box".into(), current.boxes["one"].clone());
+        assert!(Release::rollback_to(&current, &target, 30).is_err());
     }
 
     #[test]

@@ -37,9 +37,8 @@ const MOST_BEFORE = 64;
 const RELEASE_PURPOSE = 'commonty-release';
 // start times kept: older releases' are dropped, never the newest's
 const KEEP_ROLLOUTS = 16;
-// checks that do not hold a rollout up: a warning, and the owner's storage,
-// which a box restarting for a release disturbs by itself
-const NOT_HEALTH = new Set(['space-80', 'storage']);
+// Capacity warnings are not release failures. Storage regressions do count.
+const NOT_HEALTH = new Set(['space-80']);
 
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
@@ -70,11 +69,12 @@ function checksOf(report) {
   if (!Array.isArray(list) || list.length > MOST_CHECKS) throw new Error('not a report');
   let release = null;
   const checks = [];
-  for (const { name, ok, detail, kept, trial, booted, failed } of list) {
+  for (const { name, ok, detail, kept, trial, booted, failed, bootId } of list) {
     if (typeof name !== 'string' || !NAME.test(name) || typeof ok !== 'boolean') throw new Error('not a check');
     if (name === 'release') {
       if (![kept, trial, failed].every(counter) || typeof booted !== 'boolean') throw new Error('not a release');
-      release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null };
+      if (bootId !== undefined && (typeof bootId !== 'string' || !/^[a-f0-9-]{36}$/.test(bootId))) throw new Error('not a boot identifier');
+      release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null, bootId: bootId ?? null };
     } else {
       checks.push({ name, ok, detail: plain(detail ?? '') });
     }
@@ -109,7 +109,7 @@ export class Box {
     await this.storage.put('box', { name, key, owner });
     if (box?.key !== key) {
       // a new key is a new box: nothing known of the old one holds
-      for (const part of ['open', 'reminded', 'release', 'healthy']) await this.storage.delete(part);
+      for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'active-failure']) await this.storage.delete(part);
       await this.storage.put('seen', { at: 0, when: now(), silent: false });
       await this.watch(now());
     }
@@ -138,6 +138,7 @@ export class Box {
     }
 
     const open = (await this.storage.get('open')) ?? {};
+    const before = { ...open };
     const broke = checks.filter((c) => !c.ok && !Object.hasOwn(open, c.name));
     const mended = checks.filter((c) => c.ok && Object.hasOwn(open, c.name));
     let silent = seen.silent;
@@ -167,7 +168,7 @@ export class Box {
         console.error(`not mailed: ${error.message}`);
       }
     }
-    if (release) await this.kept(release, checks, open);
+    if (release) await this.kept(release, checks, open, before, seen);
     await this.storage.put('seen', { at, when: now(), silent });
     await this.watch(now());
     return text(200);
@@ -175,14 +176,43 @@ export class Box {
 
   // Which release the box keeps, and since when it has been healthy on it:
   // nothing on trial, what it keeps booted, and nothing wrong that counts
-  async kept(release, checks, open) {
+  async kept(release, checks, open, before, seen) {
+    const previous = await this.storage.get('release');
     await this.storage.put('release', release);
-    const wrong = [...checks.filter((c) => !c.ok).map((c) => c.name), ...Object.keys(open)]
+    const wrong = [...new Set([...checks.filter((c) => !c.ok).map((c) => c.name), ...Object.keys(open)])]
       .filter((name) => !NOT_HEALTH.has(name));
-    const healthy = release.kept !== null && release.trial === null && release.booted && wrong.length === 0;
+    const healthy = release.kept !== null && release.trial === null && release.booted && release.bootId !== null && wrong.length === 0;
     const was = await this.storage.get('healthy');
     if (!healthy) await this.storage.delete('healthy');
-    else if (was?.counter !== release.kept) await this.storage.put('healthy', { counter: release.kept, since: now() });
+    else if (was?.counter !== release.kept || was?.bootId !== release.bootId || now() - (seen?.when ?? 0) >= seconds(this.env.SILENCE, SILENCE)) {
+      await this.storage.put('healthy', { counter: release.kept, bootId: release.bootId, since: now() });
+    }
+    // A baseline distinguishes pre-existing storage trouble from something
+    // newly broken by this release. Missing baseline evidence never proves
+    // health; it simply cannot attribute an existing failure to a release.
+    const candidate = release.trial ?? release.kept;
+    let baseline = await this.storage.get('baseline');
+    if (candidate !== null && baseline?.counter !== candidate) {
+      baseline = { counter: candidate, wrong: previous ? Object.keys(before) : wrong };
+      await this.storage.put('baseline', baseline);
+    }
+    const regressions = wrong.filter((name) => !baseline?.wrong.includes(name));
+    let failure = null;
+    if (release.failed !== null && (release.kept ?? -1) < release.failed) {
+      failure = { counter: release.failed, why: 'rolled it back' };
+    } else if (release.trial === null && release.booted && regressions.length) {
+      failure = { counter: release.kept, why: `has new failing checks: ${regressions.sort().join(', ')}` };
+    }
+    const active = JSON.stringify(failure);
+    if (failure && active !== await this.storage.get('active-failure')) {
+      await this.storage.put('failure', { ...failure, at: now() });
+    }
+    await this.storage.put('active-failure', active);
+    const recorded = await this.storage.get('failure');
+    if (recorded) {
+      const box = await this.storage.get('box');
+      await tell(this.env.FLEET, 'fleet', '/observed', { box: box.name, failure: recorded });
+    }
   }
 
   // May this box start a release? Asked as a report is: signed with its TPM
@@ -227,6 +257,7 @@ export class Box {
       when: seen?.when ?? 0,
       release: (await this.storage.get('release')) ?? null,
       healthy: (await this.storage.get('healthy')) ?? null,
+      failure: (await this.storage.get('failure')) ?? null,
     };
   }
 
@@ -277,13 +308,23 @@ export class Fleet {
   constructor(ctx, env) {
     this.storage = ctx.storage;
     this.env = env;
+    this.pending = Promise.resolve();
   }
 
-  async fetch(request) {
+  // Network calls to boxes/mail yield to other requests. Keep each fleet
+  // transition whole so a concurrent resume cannot overwrite a new pause.
+  fetch(request) {
+    const run = this.pending.then(() => this.handle(request));
+    this.pending = run.catch(() => {});
+    return run;
+  }
+
+  async handle(request) {
     const path = new URL(request.url).pathname;
     const body = await request.json();
     if (path === '/boxes') return this.boxes(body);
     if (path === '/rollout') return this.rollout(body);
+    if (path === '/observed') return this.observed(body);
     return this.admin(body);
   }
 
@@ -336,6 +377,13 @@ export class Fleet {
         if (old <= newest - KEEP_ROLLOUTS) delete rollouts[old];
       }
       await this.storage.put('rollouts', rollouts);
+      for (const key of ['paused', 'resumed']) {
+        const records = (await this.storage.get(key)) ?? {};
+        for (const old of Object.keys(records)) {
+          if (!Object.hasOwn(rollouts, old)) delete records[old];
+        }
+        await this.storage.put(key, records);
+      }
     }
     if (!Object.hasOwn(rollouts, counter)) return text(409, 'that release is long superseded');
     const began = rollouts[counter];
@@ -344,6 +392,15 @@ export class Fleet {
     const waiting = [];
     const skipped = [];
     const stopped = [];
+    const resumed = (await this.storage.get('resumed')) ?? {};
+    // The whole fleet, not just the prefix before this requester. A failure
+    // on a later box must also stop the first box and other hardware groups.
+    for (const name of Object.keys(list.boxes)) {
+      const v = await (await tell(this.env.BOX, name, '/rollout')).json();
+      if (v.failure?.counter === counter && v.failure.at > (resumed[counter] ?? 0)) {
+        stopped.push([name, v.failure.why]);
+      }
+    }
     for (const name of before) {
       if (!Object.hasOwn(list.boxes, name)) {
         skipped.push(`${name} (not watched)`);
@@ -351,7 +408,7 @@ export class Fleet {
       }
       const v = await (await tell(this.env.BOX, name, '/rollout')).json();
       const on = v.healthy && v.healthy.counter >= counter;
-      if (on && now() - v.healthy.since >= settle) continue;
+      if (on && now() - v.when < silence && now() - v.healthy.since >= settle) continue;
       if (now() - v.when >= silence) {
         // offline before it began, and it never said it started: skipped.
         // One that started, or went silent since, may be stuck in it:
@@ -359,33 +416,58 @@ export class Fleet {
         const started = Math.max(v.release?.trial ?? -1, v.release?.kept ?? -1) >= counter;
         if (!started && v.when + silence <= began) skipped.push(name);
         else stopped.push([name, 'went silent during the rollout']);
-      } else if ((v.release?.failed ?? -1) >= counter && !((v.release?.kept ?? -1) >= counter)) {
-        stopped.push([name, 'rolled it back']);
+      } else if (v.failure?.counter === counter && v.failure.at > (resumed[counter] ?? 0)) {
+        if (!stopped.some(([n]) => n === name)) stopped.push([name, v.failure.why]);
       } else {
         waiting.push(on ? `${name} to stay healthy a while` : name);
       }
     }
-    await this.stopped(counter, stopped);
-    const go = !waiting.length && !stopped.length;
+    await this.pause(counter, stopped);
+    const paused = (await this.storage.get('paused'))?.[counter];
+    if (paused) return text(200, JSON.stringify({ go: false, why: paused.why }));
+    const go = !waiting.length;
     const why = go
       ? (skipped.length ? `skipped, offline before it began: ${skipped.join(', ')}` : '')
       : [...stopped.map(([n, w]) => `stopped at ${n}: it ${w}`), ...waiting.map((w) => `waiting for ${w}`)].join('; ');
     return text(200, JSON.stringify({ go, why }));
   }
 
+  async observed({ box, failure }) {
+    const list = await this.storage.get('list');
+    const rollouts = (await this.storage.get('rollouts')) ?? {};
+    const resumed = (await this.storage.get('resumed')) ?? {};
+    if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && failure.at > (resumed[failure.counter] ?? 0)) {
+      await this.pause(failure.counter, [[box, failure.why]]);
+    }
+    return text(200);
+  }
+
+  async pause(counter, stopped) {
+    if (!stopped.length) return;
+    const paused = (await this.storage.get('paused')) ?? {};
+    if (!Object.hasOwn(paused, counter)) {
+      paused[counter] = { at: now(), why: stopped.map(([name, why]) => `stopped at ${name}: it ${why}; entire rollout paused`).join('; ') };
+      await this.storage.put('paused', paused);
+    }
+    // Persist the stop before sending email. A mail outage cannot authorize
+    // more boxes, and the next report/question retries the notification.
+    await this.stopped(counter, stopped);
+  }
+
   // a rollout that stops is mailed once, for each box that stops it
   async stopped(counter, stopped) {
     if (!stopped.length) return;
-    const list = await this.storage.get('list');
     const told = (await this.storage.get('stopped')) ?? [];
     for (const [name, why] of stopped) {
       const key = `${counter}:${name}`;
       if (told.includes(key)) continue;
       try {
-        await send(this.env, list.boxes[name].owner, `the rollout of 0.${counter} stopped at ${name}`, [
-          `${name} ${why}: the boxes after it wait.`,
-          'To go on: bring it back, take it off the list, or sign the release again as urgent.',
-        ]);
+        for (const owner of Object.keys(JSON.parse(this.env.OWNERS))) {
+          await send(this.env, owner, `the rollout of 0.${counter} stopped at ${name}`, [
+            `${name} ${why}: the entire rollout is paused.`,
+            'Healthy updated boxes stay on this release. An admin must explicitly resume or publish a signed rollback.',
+          ]);
+        }
         told.push(key);
       } catch (error) {
         console.error(`not mailed: ${error.message}`);
@@ -440,6 +522,17 @@ export class Fleet {
     if (order.at <= ((await this.storage.get('order')) ?? 0)) return text(409, 'that order was already carried out');
     await this.storage.put('order', order.at);
     if (order.action === 'status') return text(200, JSON.stringify(await this.statuses()));
+    if (order.action === 'resume-rollout') {
+      if (!Number.isSafeInteger(order.counter) || order.counter < 0) return text(400, 'not a release counter');
+      const paused = (await this.storage.get('paused')) ?? {};
+      if (!Object.hasOwn(paused, order.counter)) return text(409, 'that rollout is not paused');
+      const resumed = (await this.storage.get('resumed')) ?? {};
+      resumed[order.counter] = now();
+      await this.storage.put('resumed', resumed);
+      delete paused[order.counter];
+      await this.storage.put('paused', paused);
+      return text(200, 'rollout resumed');
+    }
     if (order.action !== 'weekly') return text(400, 'no such action');
     await this.weekly();
     return text(200);

@@ -23,7 +23,7 @@ def first(kept, trial=None, booted=True):
     checks = [
         {"name": "disks", "ok": True, "detail": ""},
         {"name": "release", "ok": True, "detail": "", "kept": kept, "trial": trial,
-         "booted": booted, "failed": None},
+         "booted": booted, "bootId": "00000000-0000-0000-0000-000000000001", "failed": None},
     ]
     text = json.dumps(checks, separators=(",", ":"))
     worker.succeed(
@@ -79,7 +79,7 @@ with subtest("the alerts service watches the box and first"):
     )
     key = laptop.succeed("cat /tmp/fleet/fleet/boxes/box.key").strip()
     worker.succeed(f"echo {shlex.quote(key)} > /tmp/af/fleet/boxes/box.key")
-    worker.succeed("commonty alerts publish --repo /tmp/af --key /tmp/admin-key")
+    worker.succeed("sleep 1.1", "commonty alerts publish --repo /tmp/af --key /tmp/admin-key")
     # first is the least important box: it goes first
     laptop.succeed("echo '{\"importance\": -1}' > /tmp/fleet/fleet/boxes/first.json")
     report()
