@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod access;
+pub mod content;
 pub mod codes;
 pub mod fleet;
 pub mod quota;

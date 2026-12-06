@@ -48,6 +48,7 @@ pub struct Users {
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
+    pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
     // the users Worker's names key (fleet.json usersNamesKey): access
     // changes are taken only with its word on their place
     pub(crate) names_key: Mutex<Option<Key>>,
@@ -98,6 +99,7 @@ impl Users {
             known: Mutex::new(Vec::new()),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
+            content_seen: Mutex::new(std::collections::BTreeMap::new()),
             access_checked: Mutex::new(std::collections::BTreeMap::new()),
             names_key: Mutex::new(None),
         }

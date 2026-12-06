@@ -317,6 +317,7 @@ in
         cp ${../workers/mail/local.mjs} mail/local.mjs
         cp ${../workers/mail/fixture.json} mail/fixture.json
         cp ${../workers/mail/worker.test.mjs} mail/worker.test.mjs
+        cp ${../workers/mail/policy-fixture.mjs} mail/policy-fixture.mjs
         cp ${../workers/storage/worker.js} storage/worker.js
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json

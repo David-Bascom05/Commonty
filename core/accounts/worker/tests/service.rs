@@ -2296,6 +2296,41 @@ fn signed_ban_keeps_recovery_and_export_and_orders_extension_before_purge() {
     assert!(!w.s.state().access(&public(2), Purpose::ReadExisting, w.now));
 }
 
+#[test]
+fn mail_policy_receipt_uses_current_signed_policy_and_devices() {
+    use commonty_accounts_core::policy::{self, EXPORT_SECONDS};
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(2))), 50)).unwrap();
+    w.one(signed(&names_act(2, 1, Action::Claim(name("member-two"))), 2)).unwrap();
+    w.one(register(2, 1, 3, 4)).unwrap();
+    let signer = signing(77);
+    w.s.set_names_key(signer.clone());
+    let ask = |w: &mut World, purpose: &str, way: u8| {
+        let r = w.post("/v1/mail-policy", json!({"account":hex::encode(public(2)),"way":hex::encode(public(way)),"nonce":hex::encode([7;32]),"purpose":purpose})).unwrap();
+        let table = r["table"].as_str().unwrap();
+        let signature: [u8;64] = hex::decode(r["sig"].as_str().unwrap()).unwrap().try_into().unwrap();
+        signer.verifying_key().verify_strict(format!("{}{table}", commonty_accounts_worker::mailpolicy::CONTEXT).as_bytes(), &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
+        let p: Value = serde_json::from_str(table).unwrap();
+        assert_eq!(p["nonce"], hex::encode([7;32]));
+        assert_eq!(p["purpose"], purpose);
+        p
+    };
+    assert_eq!(ask(&mut w, "write", 4)["allowed"], true);
+    assert_eq!(ask(&mut w, "write", 50)["allowed"], false, "another account's device");
+    assert_eq!(ask(&mut w, "write", 3)["allowed"], false, "the recovery root is not a mail device");
+    w.one(signed(&Act::Policy(policy::Entry { signer: public(OWNER), target: public(2), seq: 1, change: policy::Change::Ban { at: w.now } }), 50)).unwrap();
+    assert_eq!(ask(&mut w, "write", 4)["allowed"], false);
+    assert_eq!(ask(&mut w, "manage", 4)["allowed"], false);
+    assert_eq!(ask(&mut w, "read", 4)["allowed"], true);
+    // Ordinary recovery/authentication remains separate: there is no mail
+    // credential-purpose request that could authorize mailbox mutation.
+    assert_eq!(w.post("/v1/mail-policy", json!({"account":hex::encode(public(2)),"nonce":hex::encode([7;32]),"purpose":"credentials"})).unwrap_err().0, 400);
+    w.now += EXPORT_SECONDS;
+    assert_eq!(ask(&mut w, "read", 4)["allowed"], false);
+    assert_eq!(w.call("POST", "/v1/mail-policy", None, &vec![b' '; 1025]).status, 413);
+}
+
 fn privacy_secret(n: u8) -> commonty_accounts_worker::ownership::Secret {
     let mut b = [0; 32]; b[0] = n; commonty_accounts_worker::ownership::Secret::from_bytes(b).unwrap()
 }

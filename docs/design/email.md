@@ -223,3 +223,40 @@ Not yet:
 
 - Counting mail against the member's whole storage limit (upload tokens).
 - Sending to outside addresses, organisation addresses, forwarding: later.
+
+### Fresh account policy at the mail edge
+
+The signed names directory routes addresses; its asynchronous publication is
+not permission to send, read or change a mailbox. Each request obtains a fresh
+32-byte challenge-bound `/v1/mail-policy` response from the users authority,
+verifies its names-key signature and exact identity, operation and challenge,
+and discards it after that operation. The authority uses the current signed
+account log, `State::access`, and current listed, usable device keys. An unavailable
+authority fails closed. This is an online admission decision at the start of an
+operation; it does not claim to retract a stream already admitted before a ban.
+
+New member sends, new inbound deliveries and alias changes require content-write
+permission. Existing list/get and narrowly scoped download-fetcher/push settings
+require read permission until the export deadline. Acknowledgements can remove
+retained messages, so require content-management permission. Recovery and key
+maintenance remain separate account operations; there is no generic mail
+credential-maintenance operation that grants mailbox writes. A deadline denies
+reads without itself authorizing deletion; terminal purge is a separate ordered
+administrative decision.
+
+External SMTP delivery to an export-only account is refused too, so that channel
+cannot keep filling a banned account's storage. A banned Commonty device cannot
+use authenticated member delivery to another account. The system does not claim
+to identify that person behind an unrelated external email identity: ordinary
+external mail to active recipients still follows the existing sender checks.
+The receiving sealing key and wake devices come from fresh account authority,
+not an older cached directory entry.
+
+Holds periodically check fresh terminal policy and keep an account identity for
+that alarm. A signed directory publication also queues durable per-account
+purge hints, covering older holds with no subsequent read or delivery; failed
+checks retry. Hints alone authorize nothing. A hold deletes only after the
+current authority reports terminal `Purged`, persists that terminal marker
+before deletion, retries partial cleanup, and prevents a previously admitted
+stream from recreating data. No deadline or unavailable policy response can
+trigger cleanup of complete messages.

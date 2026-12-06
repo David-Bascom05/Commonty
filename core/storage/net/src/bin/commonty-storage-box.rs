@@ -144,6 +144,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     cfg.staged_limit,
                 )
                 .with_removed(repairer.removed.clone());
+                let s = match cfg.shared_gate()? {
+                    Some(gate) => s.with_shared(Arc::new(gate)),
+                    None => s,
+                };
                 // chains only at the root the users log holds, when the box reads it
                 // one users log for both: the removals and the roots
                 let s = match &repairer.users {

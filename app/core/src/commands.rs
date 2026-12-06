@@ -172,6 +172,9 @@ pub struct Step {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Thing {
+    /// Stable shared namespace, absent for personal files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
     pub name: String,
     pub size: u64,
     /// seconds since 1970

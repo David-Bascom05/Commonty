@@ -55,6 +55,7 @@ pub struct PieceServer {
     // owners an admin removed (removed.rs): served nothing, whatever else says
     removed: Arc<crate::removed::Removed>,
     roots: Option<Arc<crate::removed::RootGate>>,
+    shared: Option<Arc<crate::shared::SharedGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
     signers: Mutex<HashMap<Key, Signers>>,
     // the hash of each owner's chain this box stored after checking it
@@ -169,6 +170,7 @@ impl PieceServer {
             owners: owners.to_vec(),
             removed: Arc::new(crate::removed::Removed::none()),
             roots: None,
+            shared: None,
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             roles,
@@ -194,6 +196,11 @@ impl PieceServer {
     // members the owners served
     pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer {
         self.roots = Some(roots);
+        self
+    }
+
+    pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer {
+        self.shared = Some(shared);
         self
     }
 
@@ -343,6 +350,15 @@ impl PieceServer {
     fn answer(&self, req: &Request) -> Answer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
+        }
+        if req.name.starts_with("s/") {
+            if !shape_ok(req) || !self.fresh(req) {
+                return Answer::status(Status::Stale, "invalid, stale or repeated shared request");
+            }
+            return match &self.shared {
+                Some(gate) => gate.answer(req, self.store.as_ref(), now()),
+                None => Answer::status(Status::Refused, "shared content authorization is not configured"),
+            };
         }
         let space = owner_parts(&req.name);
         let owner = space.map(|(o, _)| o);

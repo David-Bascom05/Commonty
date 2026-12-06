@@ -486,6 +486,8 @@ pub struct Service {
     pub access: crate::orgs::Book,
     #[doc(hidden)]
     pub mls: crate::mls::Store,
+    #[doc(hidden)]
+    pub content: crate::content::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -537,6 +539,7 @@ impl Service {
             added_by: BTreeMap::new(),
             access: crate::orgs::Book::default(),
             mls: crate::mls::Store::default(),
+            content: crate::content::Store::default(),
         }
     }
 
@@ -646,7 +649,7 @@ impl Service {
     // the answer asks the object to read it first (None: nothing needed)
     fn record_needed(&mut self, body: &[u8]) -> Option<Reply> {
         let v: Value = serde_json::from_slice(body).ok()?;
-        let id = hex32(v["record"].as_str()?).ok()?;
+        let id = hex32(v["record"].as_str().or_else(|| v["read"]["record"].as_str())?).ok()?;
         let key = self.access.ensure(&id).err()?;
         let mut r = Reply::json(Value::Null);
         r.need = vec![key];
@@ -656,6 +659,7 @@ impl Service {
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
         if key.starts_with(crate::quota::COLD) { self.quota.supply(key, value); return; }
+        self.content.supply(key, value.clone());
         if key.starts_with(crate::admission::EVIDENCE) {
             // At most one requested proof kept between the two halves of a
             // Durable Object request; never cache the full fleet's proofs.
@@ -680,7 +684,10 @@ impl Service {
             if k == crate::quota::STORED {
                 s.quota = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?; continue;
             }
-            if k == crate::admission::STORED {
+            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) {
+                s.content.supply(&k, Some(v));
+                continue;
+            } else if k == crate::admission::STORED {
                 s.fleet = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?;
                 continue;
             }
@@ -1816,6 +1823,7 @@ impl Service {
             "email" if post => got(self.email(body, now)),
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
+            "mail-policy" if post => self.mail_policy(body, now),
             "mail-key" if post => got(self.set_mail_key(body)),
             "access" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {
@@ -1832,6 +1840,13 @@ impl Service {
                 got(self.access.read(&self.owner, &self.state, &self.held(), body, now))
             }
             _ => {
+                if let Some(r) = rest.strip_prefix("content/").filter(|_| post && crate::orgs::ROUTES) {
+                    if let Some(r) = self.record_needed(body) {
+                        return r;
+                    }
+                    let holds = self.held();
+                    return self.content.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, r, body, now);
+                }
                 // the key ring's routes stay off until the app uses it
                 if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {
                     if let Some(r) = self.record_needed(body) {

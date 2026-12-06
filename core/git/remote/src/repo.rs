@@ -6,7 +6,7 @@ use crate::gitcli::Git;
 use crate::record::{hex, id_of, newest_meta, unhex32, Key, Meta, TipRecord};
 use commonty_git_core::name::{is_branch, ref_ok, repo_ok};
 use commonty_git_core::tips::{self, Id, Mark, Tip};
-use commonty_storage::client::Client;
+use crate::storage::Storage;
 use commonty_storage::keys::Signers;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -247,7 +247,7 @@ pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), St
 }
 
 // The newest repository record of the two places, and which it names.
-pub fn locate(c: &mut Client, repo: &str) -> (Option<(Id, Meta)>, bool) {
+pub fn locate(c: &mut dyn Storage, repo: &str) -> (Option<(Id, Meta)>, bool) {
     let owner = c.owner();
     let signers = c.signers();
     let private = Loaded::load(&mut Private::new(c, repo), &owner, repo, &signers).meta;
@@ -257,7 +257,7 @@ pub fn locate(c: &mut Client, repo: &str) -> (Option<(Id, Meta)>, bool) {
     (newest, public)
 }
 
-pub fn area<'a>(c: &'a mut Client, repo: &str, public: bool) -> Box<dyn Area + 'a> {
+pub fn area<'a>(c: &'a mut dyn Storage, repo: &str, public: bool) -> Box<dyn Area + 'a> {
     if public {
         Box::new(Public::of(c, repo))
     } else {
@@ -278,7 +278,7 @@ pub struct Fresh {
 
 impl Fresh {
     // sync, and say how it went
-    pub fn sync(c: &mut Client, seen_meta: u64) -> Fresh {
+    pub fn sync(c: &mut dyn Storage, seen_meta: u64) -> Fresh {
         let synced = match c.sync() {
             Ok(_) => reached_all(c),
             Err(e) => {
@@ -289,7 +289,7 @@ impl Fresh {
         Fresh { synced, seen_meta }
     }
 
-    pub fn may_publish(&self, c: &Client, m: Option<&Meta>) -> Result<(), String> {
+    pub fn may_publish(&self, c: &dyn Storage, m: Option<&Meta>) -> Result<(), String> {
         let seq = m.map_or(0, |m| m.seq);
         if !self.synced || !reached_all(c) {
             return Err("a public repository is pushed only with every box answering: try again when they do".into());
@@ -302,10 +302,9 @@ impl Fresh {
 }
 
 // every box in the catalog attached and answering
-pub fn reached_all(c: &Client) -> bool {
-    !c.cat.boxes.is_empty()
-        && c.cat
-            .boxes
+pub fn reached_all(c: &dyn Storage) -> bool {
+    !c.boxes().is_empty()
+        && c.boxes()
             .iter()
             .all(|b| c.store(b.place).is_some_and(|s| s.free().is_ok()))
 }
@@ -324,7 +323,7 @@ pub type Answers = Vec<(String, Result<(), String>)>;
 // ref, git's way: Ok, or why not.
 #[allow(clippy::too_many_arguments)]
 pub fn push(
-    c: &mut Client,
+    c: &mut dyn Storage,
     git: &Git,
     repo: &str,
     username: &str,
@@ -540,7 +539,7 @@ fn replaced(git: &Git, l: &Loaded, u: &Update) -> Result<u64, String> {
 
 // The forced updates of a push and the commits each replaces (None: a ref
 // deleted), before anything is written: what the person is asked about
-pub fn forced(c: &mut Client, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, Option<u64>)>, String> {
+pub fn forced(c: &mut dyn Storage, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, Option<u64>)>, String> {
     let owner = c.owner();
     let signers = c.signers();
     let (_, public) = locate(c, repo);
@@ -655,12 +654,12 @@ fn record(
 // the objects,
 // unless `lose_missing`: then it goes private without them, and they are
 // gone. A copy left in the clear is never the way out.
-pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String> {
+pub fn move_to(c: &mut dyn Storage, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String> {
     move_to_with(c, repo, public, fresh, false)
 }
 
 pub fn move_to_with(
-    c: &mut Client,
+    c: &mut dyn Storage,
     repo: &str,
     public: bool,
     fresh: &Fresh,
@@ -720,7 +719,7 @@ pub fn move_to_with(
 
 #[allow(clippy::too_many_arguments)]
 fn finish_move(
-    c: &mut Client,
+    c: &mut dyn Storage,
     repo: &str,
     was_public: bool,
     public: bool,
@@ -779,7 +778,7 @@ fn finish_move(
 // size: its packs taken into a scratch repository in the device's folder
 // and read for pointers. Only these are moved or copied, never what a box
 // lists (a box can list anything).
-fn named_lfs(c: &Client, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
+fn named_lfs(c: &dyn Storage, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -820,7 +819,7 @@ fn targets(l: &Loaded) -> Vec<String> {
 // passed over from storage (nothing can bring it back); from the boxes it
 // stops the move, which leaves everything where it was.
 fn transfer_lfs(
-    c: &mut Client,
+    c: &mut dyn Storage,
     named: &BTreeMap<String, u64>,
     from: (&str, bool),
     to: (&str, bool),
@@ -880,7 +879,7 @@ fn transfer_lfs(
 
 // a newer repository record with what changed
 pub fn describe(
-    c: &mut Client,
+    c: &mut dyn Storage,
     repo: &str,
     description: Option<String>,
     topics: Option<Vec<String>>,
@@ -918,14 +917,14 @@ pub fn describe(
 }
 
 // the owner's repositories, by name: (record, public)
-pub fn list(c: &mut Client) -> Vec<Meta> {
+pub fn list(c: &mut dyn Storage) -> Vec<Meta> {
     let mut names: std::collections::BTreeSet<String> = c
         .list()
         .into_iter()
         .filter_map(|l| l.path.strip_prefix("git/").and_then(|r| r.split('/').next()).map(str::to_string))
         .filter(|r| r != "pub")
         .collect();
-    let stores: Vec<_> = c.cat.boxes.iter().filter_map(|b| c.store(b.place).cloned()).collect();
+    let stores: Vec<_> = c.boxes().iter().filter_map(|b| c.store(b.place).cloned()).collect();
     for s in stores {
         for n in s.list("git/pub/").unwrap_or_default() {
             if let Some(r) = n.strip_prefix("git/pub/").and_then(|r| r.split('/').next()) {
@@ -942,7 +941,7 @@ pub fn list(c: &mut Client) -> Vec<Meta> {
 
 // An empty repository: its own record and nothing else yet
 pub fn create(
-    c: &mut Client,
+    c: &mut dyn Storage,
     repo: &str,
     username: &str,
     description: &str,
@@ -978,7 +977,8 @@ pub fn create(
 
 // every file of a repository where it lives, gone (storage keeps its
 // history as for any file; boxes stop serving it)
-pub fn delete(c: &mut Client, repo: &str) -> Result<(), String> {
+pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
+    if let Some(result) = c.delete_repository(repo) { return result; }
     locate(c, repo).0.ok_or("no such repository")?;
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
@@ -996,7 +996,7 @@ pub fn delete(c: &mut Client, repo: &str) -> Result<(), String> {
 // A repository under a new name: its records are signed again for that
 // name, in order, each following the new ids of the ones it followed, its
 // packs copied, and the old name's files deleted.
-pub fn rename(c: &mut Client, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
+pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
         return Err("a repository is 1 to 100 of a-z 0-9 . _ -, starting with a letter or digit".into());
     }

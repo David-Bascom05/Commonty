@@ -58,6 +58,10 @@ pub struct Update {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", deny_unknown_fields)]
 pub enum Request {
+    /// One explicitly named shared Git owner. Nested scopes and other
+    /// services are rejected at the edge; the app resolves current access.
+    #[serde(rename = "git.at")]
+    GitAt { owner: String, request: Box<Request> },
     #[serde(rename = "git.repos")]
     GitRepos,
     #[serde(rename = "git.list")]
@@ -163,6 +167,14 @@ pub enum Risk {
 }
 
 impl Risk {
+    pub fn in_owner(mut self, owner: &str) -> Self {
+        match &mut self {
+            Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
+            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } => *repo = format!("{owner}/{repo}"),
+            _ => {},
+        }
+        self
+    }
     /// The question's own words: what happens if the person allows it
     pub fn words(&self) -> String {
         match self {
@@ -238,10 +250,13 @@ pub fn file_name(n: &str) -> Result<(), String> {
 }
 
 impl Request {
+    pub fn in_owner(self, owner: Option<&str>) -> Self {
+        match owner { Some(owner) => Self::GitAt { owner: owner.into(), request: Box::new(self) }, None => self }
+    }
     pub fn service(&self) -> Service {
         use Request::*;
         match self {
-            GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
+            GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
@@ -253,6 +268,7 @@ impl Request {
     pub fn name(&self) -> &'static str {
         use Request::*;
         match self {
+            GitAt { .. } => "git.at",
             GitRepos => "git.repos",
             GitList { .. } => "git.list",
             GitFetch { .. } => "git.fetch",
@@ -276,6 +292,7 @@ impl Request {
     /// The bytes that follow the request, and how many there may be
     pub fn input(&self) -> Option<u64> {
         match self {
+            Request::GitAt { request, .. } => request.input(),
             Request::GitPush { size, .. } | Request::GitLfsUpload { size, .. } | Request::FilesPut { size, .. } => {
                 Some(*size)
             }
@@ -287,6 +304,7 @@ impl Request {
     /// knows it is one)
     pub fn risk(&self) -> Option<Risk> {
         match self {
+            Request::GitAt { owner, request } => request.risk().map(|risk| risk.in_owner(owner)),
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
@@ -304,6 +322,13 @@ impl Request {
     pub fn check(&self) -> Result<(), String> {
         use Request::*;
         match self {
+            GitAt { owner, request } => {
+                if !(2..=39).contains(&owner.len()) || owner.starts_with('-') || owner.ends_with('-') || owner.contains("--") || !owner.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    || matches!(request.as_ref(), GitAt { .. }) || request.service() != Service::Git {
+                    return Err("one shared Git owner and one Git request are required".into());
+                }
+                request.check()
+            }
             GitRepos => Ok(()),
             GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. } => repo(r),
             GitFetch { repo: r, have } => {
@@ -446,6 +471,10 @@ pub fn parse(json: &[u8]) -> Result<Request, String> {
     if sent.keys().any(|k| !known.contains_key(k)) {
         return Err(IN_THE_APP.into());
     }
+    if let Request::GitAt { .. } = &r {
+        // Unit variants otherwise ignore unknown fields inside the wrapper.
+        parse(&serde_json::to_vec(&v["request"]).map_err(|e| e.to_string())?)?;
+    }
     r.check()?;
     Ok(r)
 }
@@ -482,6 +511,23 @@ mod tests {
         assert_eq!(p(json!("git.repos")).unwrap_err(), IN_THE_APP);
         assert!(parse(b"{").is_err());
         assert_eq!(p(json!({ "do": "git.repos" })).unwrap(), Request::GitRepos);
+    }
+
+    #[test]
+    fn shared_git_scope_preserves_limits_consent_and_service_boundaries() {
+        let scoped = |owner: &str, request| json!({ "do": "git.at", "owner": owner, "request": request });
+        let request = p(scoped("acme", json!({"do":"git.delete","repo":"secret"}))).unwrap();
+        assert_eq!(request.service(), Service::Git);
+        assert_eq!(request.name(), "git.at");
+        assert_eq!(request.risk().unwrap().words(), "delete the repository acme/secret");
+        let upload = json!({"do":"git.lfsUpload","repo":"secret","oid":"a".repeat(64),"size":35});
+        assert_eq!(p(scoped("acme", upload)).unwrap().input(), Some(35));
+        for request in [json!({"do":"admin"}), json!({"do":"files.get","name":"keys"}),
+            json!({"do":"git.repos","extra":true}), scoped("other", json!({"do":"git.repos"})),
+            json!({"do":"git.push","repo":"secret","size":MOST_PACK + 1,"listed":{},"updates":[{"src":null,"dst":"refs/heads/main"}]})] {
+            assert!(p(scoped("acme", request)).is_err());
+        }
+        for owner in ["../acme", "Acme", "acme/other", "acme\n"] { assert!(p(scoped(owner, json!({"do":"git.repos"}))).is_err()); }
     }
 
     #[test]

@@ -588,7 +588,24 @@ impl Device {
         self.load_access_seen(&users);
         let out = self.org_with(action, &users, account, me);
         self.save_access_seen(&users);
-        out
+        let mut value = out?;
+        if value["things"].is_array() {
+            let id = value["id"].as_str().ok_or("the organisation has no record")?.to_owned();
+            if !matches!(action, Org::Read { .. }) {
+                if let Err(error) = self.shared_maintenance() { value["syncError"] = json!(error); }
+            }
+            match self.shared_choices(&id) {
+                Ok(choices) => {
+                    let things = value["things"].as_array_mut().ok_or("invalid shared item list")?;
+                    for choice in choices {
+                        if let Some(old) = things.iter_mut().find(|old| old["at"] == choice["at"]) { *old = choice; }
+                        else { things.push(choice); }
+                    }
+                }
+                Err(error) => value["syncError"] = json!(error),
+            }
+        }
+        Ok(value)
     }
 
     fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String> {

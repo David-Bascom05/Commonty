@@ -382,6 +382,11 @@ import Fleet
 #print axioms Control.staged_invisible
 #print axioms Control.publish_survives
 #print axioms Control.eligible_progress
+#print axioms Agent.Edge.scoped_run_is_inner
+#print axioms Agent.Edge.scoped_never_account
+#print axioms Agent.Edge.scoped_risky_asks
+#print axioms Agent.Edge.scoped_other_service_refused
+#print axioms Agent.Edge.scoped_locked_serves_nothing
 #print axioms Accounts.Export.banned_upload_denied
 #print axioms Accounts.Export.banned_jobs_denied
 #print axioms Accounts.Export.banned_participation_denied

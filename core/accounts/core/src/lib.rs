@@ -28,6 +28,7 @@
 )]
 
 pub mod access;
+pub mod content;
 pub mod admission;
 pub mod quota;
 pub mod guess;

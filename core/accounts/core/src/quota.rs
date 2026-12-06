@@ -25,16 +25,31 @@ pub fn refund(reserved: u64, charged: u64, already_final: bool) -> Result<u64, R
 /// decomposition uses complete 400-year eras, so it is bounded even at u64
 /// seconds. Every intermediate follows checked arithmetic.
 pub fn month(seconds: u64) -> Option<u64> {
-    let days = (seconds / 86400).checked_add(719468)?;
+    // Explicit matches keep the pinned Aeneas extraction independent of the
+    // Rust Option Try-trait lowering, which its runtime does not implement.
+    let days = match (seconds / 86400).checked_add(719468) { Some(n) => n, None => return None };
     let era = days / 146097;
-    let day = days.checked_sub(era.checked_mul(146097)?)?;
-    let year_of_era = day.checked_sub(day / 1460)?.checked_add(day / 36524)?.checked_sub(day / 146096)? / 365;
-    let mut year = year_of_era.checked_add(era.checked_mul(400)?)?;
-    let day_of_year = day.checked_sub(year_of_era.checked_mul(365)?.checked_add(year_of_era / 4)?.checked_sub(year_of_era / 100)?)?;
-    let march_month = day_of_year.checked_mul(5)?.checked_add(2)? / 153;
-    let month = if march_month < 10 { march_month.checked_add(3)? } else { march_month.checked_sub(9)? };
-    if month <= 2 { year = year.checked_add(1)?; }
-    year.checked_mul(12)?.checked_add(month.checked_sub(1)?)
+    let era_days = match era.checked_mul(146097) { Some(n) => n, None => return None };
+    let day = match days.checked_sub(era_days) { Some(n) => n, None => return None };
+    let leap_days = match day.checked_sub(day / 1460) { Some(n) => n, None => return None };
+    let centuries = match leap_days.checked_add(day / 36524) { Some(n) => n, None => return None };
+    let years = match centuries.checked_sub(day / 146096) { Some(n) => n, None => return None };
+    let year_of_era = years / 365;
+    let era_years = match era.checked_mul(400) { Some(n) => n, None => return None };
+    let mut year = match year_of_era.checked_add(era_years) { Some(n) => n, None => return None };
+    let ordinary = match year_of_era.checked_mul(365) { Some(n) => n, None => return None };
+    let with_leaps = match ordinary.checked_add(year_of_era / 4) { Some(n) => n, None => return None };
+    let elapsed = match with_leaps.checked_sub(year_of_era / 100) { Some(n) => n, None => return None };
+    let day_of_year = match day.checked_sub(elapsed) { Some(n) => n, None => return None };
+    let five_days = match day_of_year.checked_mul(5) { Some(n) => n, None => return None };
+    let shifted_days = match five_days.checked_add(2) { Some(n) => n, None => return None };
+    let march_month = shifted_days / 153;
+    let month = if march_month < 10 { march_month.checked_add(3) } else { march_month.checked_sub(9) };
+    let month = match month { Some(n) => n, None => return None };
+    if month <= 2 { year = match year.checked_add(1) { Some(n) => n, None => return None }; }
+    let year_months = match year.checked_mul(12) { Some(n) => n, None => return None };
+    let month_index = match month.checked_sub(1) { Some(n) => n, None => return None };
+    year_months.checked_add(month_index)
 }
 
 #[cfg(test)]

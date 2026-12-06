@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 library = []
 
 [dependencies]
+blake3 = "1"
 commonty-accounts-core = { path = "../core" }
 ed25519-dalek = "2"
 sha2 = "0.10"
