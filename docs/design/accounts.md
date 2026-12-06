@@ -604,29 +604,39 @@ Not yet:
 - Account fields: display name, photo, email.
 - Closing an account.
 - Organisations in the app: built and hidden (`ORGANISATIONS` in
-  app/tauri/src/org.rs, the users Worker's /v1/mls routes off) until
-  someone added to a space opens its things on their devices. The key ring
-  (`core/accounts/keys`, one MLS group per key set) is built; open from
-  review (2026-12-05): a revoked device or a removed account keeps a set's
-  key until the record moves that set to a new epoch, and a device shown
-  two commits swapped by a lying Worker can end with a key that is not the
-  others'. Access records and founding are off on Cloudflare too
-  (`orgs::ROUTES`) until then. Open before they open, from the second
-  review (2026-12-05): asking again is only a real check where the device
-  key needs a PIN (Linux): Windows, Mac and Android need a user-presence
-  check per action (revokes have the same gap); a device replays a whole
-  record on every read, so a manager can make a large record too slow to
-  use; a record's snapshot is one stored value, so records need a byte
-  budget with room for take-backs, or a split snapshot, and the Worker's
-  cold start must not hold every snapshot at once; a snapshot that does not
-  read should keep its id taken. Also open: the users Worker keeps a window of each group's
-  newest bundles, which can drop a Welcome a joiner still needs, and its
-  memory guard over every group is shared, so one account can hold up
-  others' commits. The app does not use the key ring yet, and older data is
-  not yet re-encrypted after a set moves on.
-- Organisations owning storage: their files, repositories and albums are
-  not stored yet, so services check the ladder only where they can (Git's
-  check above is ready for organisations' repositories, not yet called).
+  app/tauri/src/org.rs; the users Worker's access and /v1/mls routes off on
+  Cloudflare, `orgs::ROUTES`, `mls::ROUTES`) until someone added to a space
+  opens its things on their devices, which waits on organisations owning
+  storage (below). The key ring (`core/accounts/keys`) is built and tested
+  end to end: keys by record epoch and generation, a revoked device or a
+  removed account cut off from the next key, a Worker that reorders,
+  withholds or holds junk waited out or read past, a device too far behind
+  added again. Open from the second review (2026-12-05): asking again is
+  only a real check where the device key needs a PIN (Linux): Windows, Mac
+  and Android need a user-presence check per action (revokes have the same
+  gap). Older data is not yet re-encrypted after a set moves on.
+- The users Worker's MLS memory (worker/src/mls.rs, 2026-12-05): bytes are
+  counted per way in each group and per account across groups, for the
+  account that posted, until they leave the window, and posts an hour per
+  way and per account. Under one hard ceiling for everything, ordinary
+  bundles stop short by a reserve; a small bundle without a Welcome (a
+  commit that removes a leaf is one: a few KiB) is never refused while its
+  way and account are within their small budgets (8 MiB a way, 32 MiB an
+  account): past the ceiling it makes room by evicting the oldest entries of
+  the accounts using the most, never a group's newest 64 or its newest
+  Welcome. The budgets are sized so an honest remover is never crowded out:
+  a device's own commits in a group's window (1024 entries) are a few MiB at
+  most, and others' use never counts against them; eviction only ever takes
+  from the heaviest users. A device that reads past an evicted entry asks to
+  be added again only when the next commit shows it missed a real one.
+- Organisations owning storage: where an organisation's files, albums and
+  private repositories live and how they are sealed under its key sets is
+  not designed yet, so no service holds an organisation's things and the
+  app's spaces show none. Git's edge check is wired for repositories in a
+  person's space that carry their access record beside the tips (devices
+  put it there from `access/` in the repository's folder; the box checks it
+  against the names log and counts each tip only if its signer may push
+  that ref); the app does not write that folder yet.
 - Renaming an organisation.
 - Upload tokens; boxes serve a list of owners meanwhile (storage.md).
 - Who may say a box is theirs: any member's device may add any box of the

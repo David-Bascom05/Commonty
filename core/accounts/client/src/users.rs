@@ -107,7 +107,7 @@ impl Users {
         self.owner
     }
 
-    pub(crate) fn admins(&self) -> &[String] {
+    pub fn admins(&self) -> &[String] {
         &self.admins
     }
 
