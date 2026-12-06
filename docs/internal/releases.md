@@ -76,6 +76,10 @@ key. These reports establish origin and detect observed failures; they do not
 prove truthful execution. Participation revocation and fencing must be enforced
 outside those hosts at the partially trusted Cloudflare boundary. This slice
 does not implement that external enforcement or remotely verifiable erasure.
+Its counters prevent replay below an authorization the agent has already seen;
+they do not prove that a source has disclosed an unseen newer authorization or
+admin revocation. Global freshness remains part of the account-admin authority
+bridge, not a guarantee of this release-key CLI.
 
 To prepare a rollback from a directory holding an earlier `release.json` and
 `release.json.sig`:
