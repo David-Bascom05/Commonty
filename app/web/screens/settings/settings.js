@@ -292,7 +292,7 @@ export const settings = {
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
-    if (status.account) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
+    if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     let tab = p.tab ?? lastTab;
     if (!tabs.some((t) => t.key === tab) || (tab === "account" && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;

@@ -128,6 +128,8 @@ fn status_now() -> Value {
         "offline": w.offline && w.unlocked,
         "canScan": true,
         "gitReadOnly": cfg!(target_os = "android"),
+        // the walk shows organisations, which the app keeps hidden for now
+        "organisations": true,
     })
 }
 

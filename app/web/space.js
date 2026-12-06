@@ -38,7 +38,7 @@ export function hasService(s) {
 export function onSpaces(fn) { watchers.add(fn); }
 
 export async function loadSpaces() {
-  if (!status?.account || !status.unlocked) return;
+  if (!status?.account || !status.unlocked || !status.organisations) return;
   try {
     const r = await invoke("org", { action: { do: "spaces" } });
     const was = JSON.stringify([spaces, currentSpace()?.id]);
