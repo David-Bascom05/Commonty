@@ -68,6 +68,7 @@ impl Failure {
 // What the log builds: names, and who speaks for each account
 #[derive(Clone, Debug)]
 pub struct State {
+    pub privacy: Vec<crate::privacy::Credential>,
     pub policies: Vec<policy::Policy>,
     // First ban's accepted global log position, used to prove that repair
     // content was admitted before export-only status began.
@@ -79,6 +80,7 @@ pub struct State {
 impl State {
     pub fn new(owner: Key) -> State {
         State {
+            privacy: Vec::new(),
             policies: Vec::new(),
             policy_positions: BTreeMap::new(),
             names: new_names(owner),
@@ -90,6 +92,7 @@ impl State {
     // log's or the sign-in rules. Holds are the Worker's own, checked apart.
     pub fn apply(&mut self, act: &Act, by: &Key) -> Result<(), Failure> {
         match act {
+            Act::Privacy(e) => self.register_privacy(e, by),
             Act::Policy(e) => {
                 if !log::is_member(&self.names, &e.target) { return Err(Failure::Refused(Refused::NoAccount)); }
                 if e.target == self.names.owner { return Err(Failure::Refused(Refused::IsOwner)); }
@@ -129,6 +132,7 @@ impl State {
     // the record at `index` of the log: its rules, and the name rule of its place in the log
     pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
         match act {
+            Act::Privacy(_) => self.apply(act, by),
             Act::Policy(e) => {
                 self.apply(act, by)?;
                 if matches!(e.change, policy::Change::Ban { .. }) { self.policy_positions.insert(e.target, index); }
@@ -408,6 +412,8 @@ struct Login {
 // in, an invite and its email. Private fields never enter the log.
 #[derive(Deserialize)]
 struct Batch {
+    #[serde(default)]
+    moderation: Option<crate::admission::Partition>,
     entries: Vec<Signed>,
     // the outside address: of the invited person (with an invite), else of
     // the account the batch is about
@@ -425,6 +431,7 @@ struct Batch {
 }
 
 pub struct Service {
+    pub(crate) fleet: crate::admission::Book,
     owner: Key,
     admins: Vec<String>,
     state: State,
@@ -494,6 +501,7 @@ fn good_email(e: &str) -> bool {
 impl Service {
     pub fn new(owner: Key, admins: Vec<String>) -> Service {
         Service {
+            fleet: crate::admission::Book::default(),
             owner,
             admins,
             state: State::new(owner),
@@ -533,6 +541,8 @@ impl Service {
     pub fn owner(&self) -> Key {
         self.owner
     }
+
+    pub fn fleet(&self) -> &crate::admission::Book { &self.fleet }
 
     pub fn state(&self) -> &State {
         &self.state
@@ -643,6 +653,11 @@ impl Service {
 
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
+        if key.starts_with(crate::admission::EVIDENCE) {
+            // At most one requested proof kept between the two halves of a
+            // Durable Object request; never cache the full fleet's proofs.
+            self.fleet.evidence.clear(); self.fleet.evidence.insert(key.into(), value); return;
+        }
         self.access.supply(key, value);
     }
 
@@ -659,6 +674,10 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
+            if k == crate::admission::STORED {
+                s.fleet = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?;
+                continue;
+            }
             if s.mls.restore_one(&k, &v)? {
                 continue;
             }
@@ -817,6 +836,8 @@ impl Service {
         // never before the latest access change, so every change keeps its place
         let at = now.max(self.state.names.now).max(self.access.latest_at);
         let mut state = self.state.clone();
+        let mut fleet_book = self.fleet.clone();
+        fleet_book.observe_names(self.len()).map_err(Failure::Access)?;
         let mut holds = self.holds.clone();
         let mut head = self.head;
         let mut made = Vec::new();
@@ -843,12 +864,13 @@ impl Service {
                 self.held_refuses(&state, st)?;
             }
             let account = match &p.act {
+                Act::Privacy(e) => e.signer,
                 Act::Policy(e) => e.signer,
                 Act::Names(e) => e.signer,
                 Act::SignIn(st) => st.account,
             };
             let power = match &p.act {
-                Act::Policy(_) => signin::Power::Grant,
+                Act::Privacy(_) | Act::Policy(_) => signin::Power::Grant,
                 Act::Names(e) => signin::entry_power(&e.action),
                 Act::SignIn(st) => signin::step_power(&state.signin, st),
             };
@@ -876,6 +898,12 @@ impl Service {
                 }
             }
             state.apply_at(&p.act, &p.by, self.len() + made.len() as u64)?;
+            if let Act::Policy(e) = &p.act {
+                if matches!(e.change, policy::Change::Ban { .. }) {
+                    if b.entries.len() != 1 { return Err(Failure::Access("a ban is one complete moderation transaction".into())); }
+                    fleet_book.ban(&self.owner, &e.target, &signed_bytes(&self.owner, &p.act, &p.by), b.moderation.as_ref()).map_err(Failure::Access)?;
+                }
+            }
             // a new name meets today's rule, wherever it lands in the log
             if let Act::Names(e) = &p.act {
                 log::fresh(e).map_err(Failure::Refused)?;
@@ -927,6 +955,8 @@ impl Service {
         }
 
         let mut w = Writes::default();
+        fleet_book.observe_names(self.len() + made.len() as u64).map_err(Failure::Access)?;
+        fleet_book.save(&mut w).map_err(Failure::Access)?;
         let mut events = Vec::new();
         for r in &made {
             w.put.insert(record_key(r.index), serde_json::to_string(r).unwrap_or_default());
@@ -987,7 +1017,7 @@ impl Service {
         }
         for (r, act) in made.iter().zip(&acts) {
             let ev = match act {
-                Act::Policy(_) => None,
+                Act::Privacy(_) | Act::Policy(_) => None,
                 Act::Names(e) => match e.action {
                     Action::Invite(k) => self.emails.get(&k).map(|to| {
                         ("invite-created", to.clone(), None, state.username(&e.signer), b.code.clone(), None)
@@ -1194,12 +1224,14 @@ impl Service {
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
             Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..)),
+            Act::Privacy(_) => false,
             Act::SignIn(_) | Act::Policy(_) => true,
         }) {
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());
         }
         let holds_changed = holds.len() != self.holds.len();
+        self.fleet = fleet_book;
         self.state = state;
         self.holds = holds;
         self.head = head;
@@ -1723,6 +1755,10 @@ impl Service {
             return Reply::error(404, "not found");
         };
         let post = method == "POST";
+        if let Some(route) = rest.strip_prefix("fleet/") {
+            if !post { return Reply::error(405, "fleet authority requests use POST"); }
+            return self.fleet_route(route, body, now, rng).unwrap_or_else(|e| Reply::error(409, &e));
+        }
         let got = |r: Result<Reply, Failure>| r.unwrap_or_else(Reply::failure);
         match rest {
             "info" if method == "GET" => Reply::json(json!({

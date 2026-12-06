@@ -63,6 +63,26 @@ published. A contextual Chaum–Pedersen opening proof can bind an identified
 box to a specific signed moderation action. That targeted disclosure is
 intentional; the ordinary directory remains encrypted.
 
+A ban covers the complete current encrypted box **and job** registry, including
+offline boxes and paused boxes. For a targeted record the admin proves the
+opening equals the target account point. For every other record it proves
+non-equality without disclosing the other account: sample nonzero `t`, set
+`z=t*y` and `V=t(C2-Qtarget)-z*C1`. Require `V` nonidentity and prove the two
+linear relations `tY-zG=0` and `t(C2-Qtarget)-z*C1=V` with a generalized
+Schnorr proof. In the prime-order group the first relation gives `z=t*y`, so
+an equal plaintext would force `V=0`; a distinct plaintext makes `V` uniform
+over nonidentity points. The transcript binds all public points, both
+commitments, exact signed moderation action, full registry revision and
+record key/revision. The server checks the exact complete sorted partition
+before changing anything. A concurrent enrollment or lifecycle change makes
+the partition stale and the whole ban must be recomputed. This algebraic
+argument is separate from the discrete-log/random-oracle security assumptions.
+
+The public encryption epoch includes the current admin client's signed
+authorization and key-possession proof. Clients check that authorization
+against the historical signed accounts prefix before encrypting. A Worker
+signature alone cannot substitute an encryption key the Worker knows.
+
 Each admin device has an individually revocable protected recipient key.
 Current admins receive independently encrypted epoch-key grants. Promotion
 requires grants for historical epochs; demotion blocks further record access

@@ -8,6 +8,7 @@
 
 pub mod access;
 pub mod codes;
+pub mod fleet;
 pub mod strength;
 pub mod transport;
 pub mod users;

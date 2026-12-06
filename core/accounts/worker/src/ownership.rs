@@ -165,6 +165,32 @@ pub fn open(admin: &Secret, ct: &Ciphertext) -> Result<Key, Error> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Knowledge { pub challenge: Key, pub response: Key }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Different { pub blinded_difference: Key, pub challenge: Key, pub scale_response: Key, pub product_response: Key }
+
+/// Proves that this ciphertext does NOT contain the targeted account point,
+/// without revealing which other account it contains. Used only in an
+/// exhaustive, revision-bound moderation partition, never as an owner tag.
+pub fn prove_different(admin: &Secret, ct: &Ciphertext, target: &Key, context: &[u8], rng: &mut (impl CryptoRng + RngCore)) -> Result<Different, Error> {
+    let y = admin.0 * G; let c1 = point(ct.c1)?; let c2 = point(ct.c2)?; let q = point(*target)?;
+    let t = Secret::random(rng); let z = t.0 * admin.0;
+    let v = t.0 * (c2 - q) - z * c1;
+    if v == RistrettoPoint::identity() { return Err(Error::Witness); }
+    let kt = Secret::random(rng); let kz = Secret::random(rng);
+    let c = knowledge_challenge(b"commonty moderation non-target v1\0", context,
+        &[y, c1, c2, q, v, kt.0 * y - kz.0 * G, kt.0 * (c2 - q) - kz.0 * c1]);
+    Ok(Different { blinded_difference: v.compress().to_bytes(), challenge: c.to_bytes(), scale_response: (kt.0 + c * t.0).to_bytes(), product_response: (kz.0 + c * z).to_bytes() })
+}
+
+pub fn verify_different(admin: &Key, ct: &Ciphertext, target: &Key, context: &[u8], proof: &Different) -> Result<(), Error> {
+    let y = point(*admin)?; let c1 = point(ct.c1)?; let c2 = point(ct.c2)?; let q = point(*target)?;
+    let v = point(proof.blinded_difference)?; let c = scalar(proof.challenge)?;
+    let t = scalar(proof.scale_response)?; let z = scalar(proof.product_response)?;
+    if c != knowledge_challenge(b"commonty moderation non-target v1\0", context,
+        &[y, c1, c2, q, v, t * y - z * G, t * (c2 - q) - z * c1 - c * v]) { return Err(Error::Proof); }
+    Ok(())
+}
+
 fn knowledge_challenge(domain: &[u8], context: &[u8], points: &[RistrettoPoint]) -> Scalar {
     let mut h = Sha512::new(); h.update(domain); h.update((context.len() as u64).to_be_bytes()); h.update(context);
     for p in points { h.update(p.compress().as_bytes()); }
