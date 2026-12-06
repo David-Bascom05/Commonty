@@ -1259,6 +1259,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "tungstenite",
  "ureq",
 ]
 
@@ -1270,6 +1271,7 @@ version = "0.1.0"
 name = "commonty-control-worker"
 version = "0.1.0"
 dependencies = [
+ "commonty-accounts-worker",
  "commonty-control-core",
  "ed25519-dalek",
  "futures-util",
@@ -1277,6 +1279,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "ssh-key",
  "wasm-bindgen",
  "worker",
 ]
@@ -8445,6 +8448,7 @@ dependencies = [
  "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
