@@ -904,6 +904,14 @@ impl Service {
                     fleet_book.ban(&self.owner, &e.target, &signed_bytes(&self.owner, &p.act, &p.by), b.moderation.as_ref()).map_err(Failure::Access)?;
                 }
             }
+            if let Act::Names(e) = &p.act {
+                if let Action::Remove(target) = &e.action {
+                    // Old clients must not leave enrolled boxes/jobs alive
+                    // by selecting legacy removal instead of export policy.
+                    if b.entries.len() != 1 { return Err(Failure::Access("removal is one complete moderation transaction".into())); }
+                    fleet_book.ban(&self.owner, target, &signed_bytes(&self.owner, &p.act, &p.by), b.moderation.as_ref()).map_err(Failure::Access)?;
+                }
+            }
             // a new name meets today's rule, wherever it lands in the log
             if let Act::Names(e) = &p.act {
                 log::fresh(e).map_err(Failure::Refused)?;

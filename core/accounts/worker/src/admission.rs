@@ -3,6 +3,7 @@
 //! Account identity is opened on admin clients, never with a backend key.
 use crate::{fleet::{self, AdminCommand}, ownership::{self, Ciphertext, Context, Different, Knowledge, Proof}, service::{Reply, State, Writes}, wire::ed_ok};
 use commonty_accounts_core::log::Key;
+use commonty_accounts_core::admission as rules;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use rand_core::{CryptoRng, RngCore};
@@ -18,6 +19,14 @@ pub const CHALLENGE_SECONDS: u64 = 300;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lifecycle { Active, Paused, Retired, Revoked }
+impl Lifecycle {
+    fn rule(&self) -> rules::Lifecycle {
+        match self { Self::Active => rules::Lifecycle::Active, Self::Paused => rules::Lifecycle::Paused, Self::Retired => rules::Lifecycle::Retired, Self::Revoked => rules::Lifecycle::Revoked }
+    }
+    fn from_rule(r: rules::Lifecycle) -> Self {
+        match r { rules::Lifecycle::Active => Self::Active, rules::Lifecycle::Paused => Self::Paused, rules::Lifecycle::Retired => Self::Retired, rules::Lifecycle::Revoked => Self::Revoked }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind { Box, Job }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -202,12 +211,8 @@ impl Book {
             _ => {
                 let old = self.records.get_mut(&id).ok_or("unknown box")?;
                 if old.kind != Kind::Box || old.revision != c.box_revision || old.ciphertext != proof.ciphertext { return Err("owner action is not for this current box".into()); }
-                old.lifecycle = match (&old.lifecycle, &s.action.operation) {
-                    (Lifecycle::Active, Operation::Pause) => Lifecycle::Paused,
-                    (Lifecycle::Active | Lifecycle::Paused, Operation::Retire) => Lifecycle::Retired,
-                    (Lifecycle::Paused, Operation::Resume) => Lifecycle::Active,
-                    _ => return Err("this lifecycle transition is not allowed".into()),
-                };
+                let change = match s.action.operation { Operation::Pause => rules::Change::Pause, Operation::Retire => rules::Change::Retire, Operation::Resume => rules::Change::Resume, _ => return Err("not a lifecycle change".into()) };
+                old.lifecycle = Lifecycle::from_rule(rules::transition(old.lifecycle.rule(), change, true).ok_or("this lifecycle transition is not allowed")?);
                 old.revision = old.revision.checked_add(1).ok_or("lifecycle revision exhausted")?;
             }
         }
@@ -233,7 +238,9 @@ impl Book {
         let relevant: Vec<_> = self.records.values().filter(|r| matches!(r.lifecycle, Lifecycle::Active | Lifecycle::Paused)).collect();
         if relevant.is_empty() && partition.is_none() { return Ok(()); }
         let p = partition.ok_or("ban requires the current complete encrypted ownership partition")?;
-        if p.revision != self.revision || p.entries.len() != relevant.len() { return Err("moderation registry changed; rescan before banning".into()); }
+        if !rules::partition_current(self.revision, p.revision, relevant.len(), p.entries.len(), relevant.iter().zip(&p.entries).all(|(r, p)| r.key == p.key)) {
+            return Err("moderation registry changed or partition is incomplete; rescan before banning".into());
+        }
         let target = ownership::account_point(fleet, target);
         let mut revoked = Vec::new();
         for (record, item) in relevant.iter().zip(&p.entries) {
@@ -251,7 +258,7 @@ impl Book {
         // Only after the whole partition verifies; an error changes nothing.
         for key in revoked {
             let record = self.records.get_mut(&key).ok_or("moderation registry changed")?;
-            record.lifecycle = Lifecycle::Revoked;
+            record.lifecycle = Lifecycle::from_rule(rules::ban(record.lifecycle.rule(), true));
             record.revision = record.revision.checked_add(1).ok_or("lifecycle revision exhausted")?;
         }
         self.bump()?; Ok(())
@@ -302,6 +309,19 @@ impl crate::service::Service {
                 // Public epoch and current log position, never key grants.
                 let e = book.active_epoch(state)?;
                 serde_json::json!({ "epoch": e, "names_count": count, "revision": book.revision, "max_roster": ownership::MAX_ROSTER })
+            }
+            "authorize" => {
+                let request: crate::authorization::Request = serde_json::from_slice(body).map_err(|_| "invalid owner authorization request")?;
+                serde_json::to_value(book.authorize_owner(&owner, &request, &signer, now)?).map_err(|e| e.to_string())?
+            }
+            "box-authorize" => {
+                let request: crate::authorization::BoxRequest = serde_json::from_slice(body).map_err(|_| "invalid box control admission")?;
+                serde_json::to_value(book.authorize_box(&owner, &request, &signer, now)?).map_err(|e| e.to_string())?
+            }
+            "lifecycle" => {
+                #[derive(Deserialize)] struct Ask { nonce: Key }
+                let ask: Ask = serde_json::from_slice(body).map_err(|_| "invalid lifecycle challenge")?;
+                serde_json::to_value(book.lifecycle(&owner, ask.nonce, &signer, now)?).map_err(|e| e.to_string())?
             }
             "records" => {
                 let r: AdminRead = serde_json::from_slice(body).map_err(|_| "invalid admin read")?;

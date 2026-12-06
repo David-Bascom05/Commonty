@@ -10,6 +10,7 @@
 pub mod local;
 pub mod held;
 pub mod admission;
+pub mod authorization;
 pub mod fleet;
 pub mod ownership;
 pub mod privacy;

@@ -59,6 +59,36 @@ pub struct Context {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ciphertext { pub c1: Key, pub c2: Key }
 
+/// Scoped equality of two hidden owners, including different admin epochs.
+/// Generalized Schnorr proves C1a=ra*G, C1b=rb*G and
+/// C2a-C2b=ra*Ya-rb*Yb. Neither plaintext nor a reusable owner tag is released.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SameOwner { pub challenge: Key, pub left_response: Key, pub right_response: Key }
+
+fn same_challenge(left: &Ciphertext, right: &Ciphertext, ya: &Key, yb: &Key, context: &[u8], commitments: &[RistrettoPoint; 3]) -> Scalar {
+    let mut h = Sha512::new(); h.update(b"commonty scoped equal encrypted owners v1\0");
+    for p in [ya, yb, &left.c1, &left.c2, &right.c1, &right.c2] { h.update(p); }
+    h.update((context.len() as u64).to_be_bytes()); h.update(context);
+    for p in commitments { h.update(p.compress().as_bytes()); }
+    Scalar::from_bytes_mod_order_wide(&h.finalize().into())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prove_same(left: &Ciphertext, right: &Ciphertext, ya: &Key, yb: &Key, ra: &Secret, rb: &Secret, context: &[u8], rng: &mut (impl CryptoRng + RngCore)) -> Result<SameOwner, Error> {
+    let a = point(*ya)?; let b = point(*yb)?;
+    if left.c1 != ra.public() || right.c1 != rb.public() || point(left.c2)? - point(right.c2)? != ra.0 * a - rb.0 * b { return Err(Error::Witness); }
+    let ka = Secret::random(rng); let kb = Secret::random(rng);
+    let c = same_challenge(left, right, ya, yb, context, &[ka.0 * G, kb.0 * G, ka.0 * a - kb.0 * b]);
+    Ok(SameOwner { challenge: c.to_bytes(), left_response: (ka.0 + c * ra.0).to_bytes(), right_response: (kb.0 + c * rb.0).to_bytes() })
+}
+
+pub fn verify_same(left: &Ciphertext, right: &Ciphertext, ya: &Key, yb: &Key, context: &[u8], proof: &SameOwner) -> Result<(), Error> {
+    let c = scalar(proof.challenge)?; let za = scalar(proof.left_response)?; let zb = scalar(proof.right_response)?;
+    let a = point(*ya)?; let b = point(*yb)?;
+    let commitments = [za * G - c * point(left.c1)?, zb * G - c * point(right.c1)?, za * a - zb * b - c * (point(left.c2)? - point(right.c2)?)];
+    if same_challenge(left, right, ya, yb, context, &commitments) == c { Ok(()) } else { Err(Error::Proof) }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Branch { pub challenge: Key, pub device_response: Key, pub random_response: Key }
 

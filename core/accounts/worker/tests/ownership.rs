@@ -38,6 +38,22 @@ fn ciphertext_cannot_frame_another_account_or_escape_admin_key() {
 }
 
 #[test]
+fn scoped_equal_owner_proof_crosses_epochs_but_not_owners_or_jobs() {
+    let fleet = [1; 32]; let ya = secret(90); let yb = secret(91); let ra = secret(60); let rb = secret(61);
+    let a = encrypt(&fleet, &[2; 32], &ya.public(), &ra).unwrap();
+    let b = encrypt(&fleet, &[2; 32], &yb.public(), &rb).unwrap();
+    let p = prove_same(&a, &b, &ya.public(), &yb.public(), &ra, &rb, b"job/box/nonce/epoch", &mut OsRng).unwrap();
+    verify_same(&a, &b, &ya.public(), &yb.public(), b"job/box/nonce/epoch", &p).unwrap();
+    assert!(verify_same(&a, &b, &ya.public(), &yb.public(), b"another job", &p).is_err());
+    let other = encrypt(&fleet, &[3; 32], &yb.public(), &rb).unwrap();
+    assert!(prove_same(&a, &other, &ya.public(), &yb.public(), &ra, &rb, b"job/box/nonce/epoch", &mut OsRng).is_err());
+    assert!(verify_same(&a, &other, &ya.public(), &yb.public(), b"job/box/nonce/epoch", &p).is_err());
+    assert!(verify_same(&a, &b, &yb.public(), &ya.public(), b"job/box/nonce/epoch", &p).is_err());
+    let mut malformed = p.clone(); malformed.left_response = [255; 32];
+    assert!(verify_same(&a, &b, &ya.public(), &yb.public(), b"job/box/nonce/epoch", &malformed).is_err());
+}
+
+#[test]
 fn full_roster_context_and_canonical_encodings_are_mandatory() {
     let ctx = context(); let admin = secret(99); let entries = members(); let opening = secret(42);
     let ct = encrypt(&ctx.fleet, &[1; 32], &admin.public(), &opening).unwrap();
