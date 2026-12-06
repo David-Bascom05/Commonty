@@ -1115,8 +1115,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-agent"
+version = "0.1.0"
+dependencies = [
+ "commonty-git-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows",
+]
+
+[[package]]
 name = "commonty-app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1124,6 +1136,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-agent",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
@@ -1199,15 +1212,20 @@ name = "commonty-app-keystore"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "block2",
  "chacha20poly1305",
  "getrandom 0.2.17",
  "jni 0.21.1",
  "ndk-context",
+ "objc2",
+ "objc2-foundation",
+ "objc2-local-authentication",
  "secret-service",
  "security-framework",
  "tempfile",
  "tss-esapi",
  "windows",
+ "windows-future",
  "zeroize",
  "zvariant",
 ]
@@ -1249,14 +1267,13 @@ name = "commonty-git"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-agent",
  "commonty-git-core",
  "commonty-git-view",
  "commonty-storage",
- "commonty-storage-net",
  "ed25519-dalek",
  "gix",
  "gix-pack",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1274,6 +1291,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-git",
  "commonty-git-core",
+ "commonty-git-testing",
  "commonty-git-view",
  "commonty-storage",
  "commonty-storage-net",
@@ -1293,6 +1311,20 @@ name = "commonty-git-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-git-testing"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-agent",
+ "commonty-git",
+ "commonty-storage",
+ "commonty-storage-net",
+ "rustls",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -5077,6 +5109,18 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-local-authentication"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48e0b8b339e0d9d2ed4416b7f93f9d4daadff7d4dd797f89867cde11aeac607"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-security",
 ]
 
 [[package]]

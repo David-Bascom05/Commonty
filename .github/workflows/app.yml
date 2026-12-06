@@ -6,10 +6,10 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "core/git/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
     tags: ["app-v*"]
   pull_request:
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
+    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "core/git/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,23 +41,33 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A failing UI assertion must still rerun, but need not rebuild dependencies.
+          cache-on-failure: true
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
-      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app --all-targets -- -D warnings
+      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
       # the sign-in test runs the admin's command (Linux and Mac)
       - name: The admin's command, for the sign-in test
         if: runner.os != 'Windows'
         run: cargo build -p commonty
-      # the git test pushes with stock git, which finds git-remote-commonty on PATH
-      - name: The git helper, for the git test
+      # the git test pushes with stock git, which finds git-remote-commonty on
+      # PATH, answered by the test agent (keys in files, tests only)
+      - name: The bundled commands and the test agent
         shell: bash
         run: |
-          cargo build -p commonty-git --bin git-remote-commonty
+          cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      # Developer settings on each system: the socket (Linux, Mac) or the pipe
+      # and its ACL (Windows), the caller's identity from the kernel, another
+      # user refused (sudo -u nobody, Linux and Mac), choosing the program
+      - name: The agent
+        run: cargo test -p commonty-agent
       - name: Tests
         if: runner.os != 'Linux'
         run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
@@ -73,9 +83,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo build -p commonty-app
-          home=$(mktemp -d)
-          HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data \
-            timeout 180 xvfb-run -a dbus-run-session -- ../target/debug/commonty-app --smoke
+          ./check-native-ui.sh
+      - name: Native window test logs
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-logs
+          path: ${{ runner.temp }}/commonty-native-ui
+          if-no-files-found: ignore
 
   android:
     runs-on: ubuntu-24.04
@@ -125,6 +140,17 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS
       - run: cargo install --locked tauri-cli@^2
+      # the commands Developer settings puts on PATH, bundled beside the app
+      # (Tauri's sidecars: named for the target here, plain in the bundle)
+      - name: The commands
+        run: |
+          cargo build --profile app -p commonty-agent -p commonty-git --bins
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          mkdir -p tauri/binaries
+          for c in commonty-cli git-remote-commonty git-lfs-commonty; do
+            cp "../target/app/$c$ext" "tauri/binaries/$c-$triple$ext"
+          done
       - name: Build, with a key made for this run only
         # Tauri will not make updater packages without a key to sign them;
         # these signatures are thrown away and the packages signed offline
@@ -132,7 +158,7 @@ jobs:
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build -- --profile app
+            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
           find ../target/app/bundle -name '*.sig' -delete
       - uses: actions/upload-artifact@v4
         with:

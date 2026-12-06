@@ -60,6 +60,8 @@
         # git: git-remote-commonty and commonty-git (docs/design/git.md)
         git = nixpkgs.legacyPackages.${system}.callPackage ./core/git/package.nix { };
         git-box = nixpkgs.legacyPackages.${system}.callPackage ./core/git/package.nix { forBox = true; };
+        # tests only: the device's tools with the test agent (keys in files)
+        git-testing = nixpkgs.legacyPackages.${system}.callPackage ./core/git/package.nix { testing = true; };
         # the users Worker as Cloudflare runs it: wasm and its JavaScript shim
         control-agent = nixpkgs.legacyPackages.${system}.callPackage ./core/control/package.nix { };
         control-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/control/worker.nix { };

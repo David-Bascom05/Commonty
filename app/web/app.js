@@ -44,7 +44,7 @@ const screens = {
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file,
-  settings: settings.settings, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
+  settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   replaceRecovery: settings.replaceRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
@@ -122,6 +122,37 @@ window.addEventListener("commonty-reach", (e) => {
   offline = Boolean(e.detail?.offline);
   renderOffline();
 });
+
+// A program on this computer asks (docs/design/agent.md): one question at
+// a time over whatever shows, Allow or Deny. The app says when there is one,
+// when the lock changes, and when its list changes
+let asked = null;
+async function agentChanged() {
+  let st = null;
+  try { st = await invoke("agent", { action: { do: "state" } }); } catch { /* not unlocked */ }
+  const q = st?.question ?? null;
+  if (q?.id !== asked?.id) renderAsk(q);
+}
+function renderAsk(q) {
+  asked = q;
+  $("agent-ask")?.remove();
+  if (!q) return;
+  const answer = async (allow) => {
+    try { await invoke("agent", { action: { do: "answer", id: q.id, allow } }); }
+    catch (e) { fail(e); }
+  };
+  const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
+    el("div", { className: "agent-card" },
+      el("p", { className: "words", text: q.words }),
+      el("p", { className: "path", text: q.path }),
+      el("div", { className: "buttons" },
+        el("c-button", { label: "Deny", variant: "secondary", onclick: () => answer(false) }),
+        el("c-button", { label: "Allow", className: "allow", disabled: true, onclick: () => answer(true) }))));
+  document.body.append(box);
+  // a click meant for something else is never an Allow
+  setTimeout(() => { const a = box.querySelector("c-button.allow"); if (a) a.disabled = false; }, 1000);
+}
+window.addEventListener("commonty-agent", () => { refresh().then(agentChanged).catch(fail); });
 
 // an update waits: the app restarts into it once locked
 function renderBanner() {
@@ -221,4 +252,4 @@ setInterval(async () => {
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline) await refresh();
 }, 15000);
 
-refresh().catch(fail);
+refresh().then(agentChanged).catch(fail);

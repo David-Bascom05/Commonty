@@ -61,9 +61,14 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
-            "lock" => app.state::<Device>().lock(Why::Asked),
+            // off the main thread: a program's request under way may hold
+            // the state, and the window never waits on it
+            "lock" => {
+                let app = app.clone();
+                std::thread::spawn(move || app.state::<Device>().lock(Why::Asked));
+            }
             "quit" => {
-                app.state::<Device>().lock(Why::WindowClosed);
+                app.state::<Device>().locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 app.exit(0)
             }
             _ => {}

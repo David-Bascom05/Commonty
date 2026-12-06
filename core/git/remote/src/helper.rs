@@ -1,54 +1,41 @@
 // git-remote-commonty: git's remote helper protocol (gitremote-helpers(7)),
 // with the fetch, push and option capabilities. Git does the rest: it
 // compares refs, refuses what is not a fast-forward, and checks every object
-// it takes in.
+// it takes in. Everything with a key is the Commonty app's
+// (docs/design/agent.md, Git through the app): this side runs git in the
+// clone, and hands the app packs; the app decides.
 
-use crate::device::{self, Settings};
 use crate::gitcli::Git;
-use crate::record::{hex, unhex32};
-use crate::repo::{self, Fresh, Loaded, Update};
-use commonty_git_core::tips::Mark;
-use commonty_storage::client::Client;
+use crate::record::hex;
+use crate::repo;
+use commonty_agent::client::Client as Agent;
+use commonty_agent::proto::{Request, Service, Update};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+/// The app's agent for Git, and the account's username it answered with
+pub fn connect() -> Result<(Agent, String), String> {
+    let (agent, hello) = Agent::connect_with(Service::Git)?;
+    let username = hello["username"]
+        .as_str()
+        .ok_or("the Commonty app is not signed in to an account")?
+        .to_string();
+    Ok((agent, username))
+}
+
 pub struct Helper {
-    c: Client,
+    agent: Agent,
     repo: String,
-    username: String,
     git: Git,
-    // this remote's own folder in the repository: what it saw, what it fetched
+    // this remote's own folder in the repository: the packs it took in
     state: PathBuf,
     // what `list for-push` told git, which git compared against
     listed: BTreeMap<String, String>,
-    loaded: Option<Loaded>,
-    fresh: Fresh,
-    dir: PathBuf,
-}
-
-fn read_marks(file: &std::path::Path) -> BTreeMap<String, Mark> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let mut p = l.splitn(3, ' ');
-            let seq = p.next()?.parse().ok()?;
-            let id = unhex32(p.next()?)?;
-            Some((p.next()?.to_string(), Mark { seq, id }))
-        })
-        .collect()
-}
-
-fn write_marks(file: &std::path::Path, marks: &BTreeMap<String, Mark>) -> Result<(), String> {
-    let text: String = marks
-        .iter()
-        .map(|(r, m)| format!("{} {} {r}\n", m.seq, hex(&m.id)))
-        .collect();
-    save(file, text.as_bytes())
 }
 
 // written whole or not at all, readable by this user alone
-fn save(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+fn save(file: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = file.parent().ok_or("no folder")?;
     let name = file.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
     commonty_storage::boxes::atomic_write(dir, name, bytes, None).map_err(|e| e.to_string())
@@ -57,19 +44,12 @@ fn save(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
 impl Helper {
     pub fn open(url: &str) -> Result<Helper, String> {
         let (owner, repo) = repo::parse_url(url)?;
-        let dir = device::storage_dir();
-        let username = Settings::read(&dir).username.ok_or(
-            "this device does not know its username yet: run `commonty-git name <username>`",
-        )?;
+        let (agent, username) = connect()?;
         if owner != username {
             return Err(format!(
                 "{owner}/{repo} is not yours: clone it from https://git.commonty.org/{owner}/{repo}.git"
             ));
         }
-        let mut c = device::open(&dir)?;
-        // what other devices pushed; offline is fine for reading and for a
-        // private push, the device's own copy answers
-        let fresh = Fresh::sync(&mut c, Settings::seen(&dir, &repo));
         // a repository git runs this in sends its large files through
         // git-lfs-commonty, set up here once
         if let Some(d) = std::env::var_os("GIT_DIR") {
@@ -80,85 +60,72 @@ impl Helper {
             .join("commonty")
             .join(&hex(blake3::hash(format!("{owner}/{repo}").as_bytes()).as_bytes())[..16]);
         std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
-        Ok(Helper {
-            c,
-            repo,
-            username,
-            git: Git::default(),
-            state,
-            listed: BTreeMap::new(),
-            loaded: None,
-            fresh,
-            dir,
-        })
-    }
-
-    fn load(&mut self) -> Loaded {
-        let owner = self.c.owner();
-        let signers = self.c.signers();
-        let (meta, public) = repo::locate(&mut self.c, &self.repo);
-        if let Some((_, m)) = &meta {
-            if let Err(e) = Settings::remember(&self.dir, &self.repo, m.seq) {
-                eprintln!("commonty: {e}");
-            }
-        }
-        let l = Loaded::load(repo::area(&mut self.c, &self.repo, public).as_mut(), &owner, &self.repo, &signers);
-        let unread = l.refused.iter().filter(|r| r.contains("pieces could be read")).count();
-        for r in l.refused.iter().filter(|r| !r.contains("pieces could be read")) {
-            eprintln!("commonty: left out, did not check out: {r}");
-        }
-        if unread > 0 {
-            eprintln!("commonty: {unread} record(s) not reachable now; using what this device kept");
-        }
-        l.with_kept(&self.state, &owner, &self.repo, &signers)
+        Ok(Helper { agent, repo, git: Git::default(), state, listed: BTreeMap::new() })
     }
 
     fn list(&mut self, out: &mut impl Write) -> Result<(), String> {
-        let l = self.load();
-        let seen_file = self.state.join("seen");
-        let behind = l.behind(&read_marks(&seen_file));
-        if !behind.is_empty() {
-            return Err(format!(
-                "{} went back to an older push than this repository saw: the boxes answered with old records. Nothing was taken.",
-                behind.join(", ")
-            ));
-        }
-        let mut marks = read_marks(&seen_file);
-        marks.extend(l.marks());
-        write_marks(&seen_file, &marks)?;
+        let v = self.agent.call(&Request::GitList { repo: self.repo.clone() })?;
         self.listed.clear();
-        let listing = l.listing();
-        for (r, oid) in &listing {
+        for pair in v["refs"].as_array().into_iter().flatten() {
+            let (Some(oid), Some(r)) = (pair[0].as_str(), pair[1].as_str()) else { continue };
             writeln!(out, "{oid} {r}").map_err(|e| e.to_string())?;
-            self.listed.insert(r.clone(), oid.clone());
+            self.listed.insert(r.to_string(), oid.to_string());
         }
-        if let Some(d) = l.default_branch() {
+        if let Some(d) = v["head"].as_str() {
             writeln!(out, "@{d} HEAD").map_err(|e| e.to_string())?;
         }
-        writeln!(out).map_err(|e| e.to_string())?;
-        self.loaded = Some(l);
-        Ok(())
+        writeln!(out).map_err(|e| e.to_string())
     }
 
-    // every pack this repository has not taken in yet
-    fn fetch(&mut self) -> Result<(), String> {
-        let (_, public) = repo::locate(&mut self.c, &self.repo);
+    // every pack this clone has not taken in yet, from the app
+    fn fetch(&mut self, out: &mut impl Write) -> Result<(), String> {
         let file = self.state.join("packs");
-        let mut done: BTreeSet<String> = std::fs::read_to_string(&file)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect();
-        let mut area = repo::area(&mut self.c, &self.repo, public);
-        for p in area.packs() {
-            if done.contains(&p) {
-                continue;
+        // Remote pack names alone do not prove the objects survived local GC.
+        // Old line-based caches migrate by refetching; only indexed, protected
+        // local packs may be advertised to the app as already present.
+        let mut done: BTreeMap<String, String> = std::fs::read(&file).ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let mut imported = Vec::new();
+        let mut retained = BTreeSet::new();
+        for id in done.values().cloned().collect::<BTreeSet<_>>() {
+            if let Some(pack) = self.git.protect_pack(&id)? {
+                retained.insert(id);
+                imported.push(pack);
             }
-            let bytes = area.get_pack(&p)?;
-            self.git.index_pack(&bytes)?;
-            done.insert(p);
-            let text: String = done.iter().map(|p| format!("{p}\n")).collect();
-            save(&file, text.as_bytes())?;
+        }
+        done.retain(|remote, local| remote.len() == 64
+            && remote.bytes().all(|b| b.is_ascii_hexdigit()) && retained.contains(local));
+        let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.keys().cloned().collect() })?;
+        let names: Vec<String> =
+            v["packs"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
+        for _ in &names {
+            let mut bytes = Vec::new();
+            self.agent.take(&mut bytes, commonty_agent::proto::MOST_PACK)?;
+            imported.push(self.git.index_pack_kept(&bytes)?);
+        }
+        if imported.is_empty() { return Ok(()); }
+        let mut combined = if imported.len() == 1 {
+            imported.pop().ok_or("no imported pack")?
+        } else {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let scratch = self.state.join(format!("fetch-{}-{n}.pack", std::process::id()));
+            self.git.combine_packs(&mut imported, &scratch)?
+        };
+        // Only now may intermediate keeps go: every imported object has a
+        // protected copy. An error before this point leaves the cache unchanged.
+        drop(imported);
+        if combined.keep.is_none() {
+            return Err("another operation keeps this fetched pack: retry after it finishes".into());
+        }
+        for local in done.values_mut() { *local = combined.id.clone(); }
+        for remote in names { done.insert(remote, combined.id.clone()); }
+        save(&file, &serde_json::to_vec(&done).map_err(|e| e.to_string())?)?;
+        if let Some(keep) = &combined.keep {
+            writeln!(out, "lock {}", keep.display()).map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
+            // Git accepts one keep and removes it after installing the refs.
+            let _ = combined.keep.take();
         }
         Ok(())
     }
@@ -171,43 +138,30 @@ impl Helper {
                 None => (false, s.as_str()),
             };
             let (src, dst) = s.split_once(':').ok_or("an odd push line")?;
-            let src = if src.is_empty() {
-                None
-            } else {
-                Some(self.git.rev_parse(src)?)
-            };
-            updates.push(Update {
-                src,
-                dst: dst.to_string(),
-                force,
-            });
+            let src = if src.is_empty() { None } else { Some(self.git.rev_parse(src)?) };
+            updates.push(Update { src, dst: dst.to_string(), force });
         }
-        // git-lfs's pre-push hook ran since this opened, saving its objects
-        // through this device's storage: what it wrote is read again, so
-        // nothing of it is written over
-        self.c = device::open(&self.dir)?;
-        let (answers, l) = repo::push(
-            &mut self.c,
-            &self.git,
-            &self.repo,
-            &self.username,
-            &updates,
-            &self.listed,
-            &self.fresh,
-            &self.state,
-        );
-        for (dst, a) in &answers {
-            match a {
-                Ok(()) => writeln!(out, "ok {dst}"),
-                Err(e) => writeln!(out, "error {dst} {e}"),
+        // the new commits, against what the app listed and this clone has:
+        // whole, never thin; the app takes it into its own copy
+        let want: Vec<String> = updates.iter().filter_map(|u| u.src.clone()).collect();
+        let have: Vec<String> = self.listed.values().filter(|o| self.git.has(o)).cloned().collect();
+        let pack = if want.is_empty() { Vec::new() } else { self.git.pack(&want, &have)?.0 };
+        let req = Request::GitPush {
+            repo: self.repo.clone(),
+            updates,
+            listed: self.listed.clone(),
+            size: pack.len() as u64,
+        };
+        let v = self.agent.call_with(&req, &mut &pack[..])?;
+        for a in v["answers"].as_array().into_iter().flatten() {
+            let dst = a[0].as_str().unwrap_or("");
+            match a[1].as_str() {
+                None => writeln!(out, "ok {dst}"),
+                Some(e) => writeln!(out, "error {dst} {e}"),
             }
             .map_err(|e| e.to_string())?;
         }
-        writeln!(out).map_err(|e| e.to_string())?;
-        let seen_file = self.state.join("seen");
-        let mut marks = read_marks(&seen_file);
-        marks.extend(l.marks());
-        write_marks(&seen_file, &marks)
+        writeln!(out).map_err(|e| e.to_string())
     }
 
     pub fn run(&mut self, input: impl BufRead, out: &mut impl Write) -> Result<(), String> {
@@ -236,7 +190,7 @@ impl Helper {
                             break;
                         }
                     }
-                    self.fetch()?;
+                    self.fetch(out)?;
                     writeln!(out)
                 }
                 l if l.starts_with("push ") => {

@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "add_box",
     "git",
     "scan_code",
+    "agent",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -75,6 +76,9 @@ pub struct Status {
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
     pub git_read_only: bool,
+    /// Developer settings is offered: a computer, whose terminal can use the
+    /// app (docs/design/agent.md); phones have none
+    pub developer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -443,7 +447,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 20);
+        assert_eq!(COMMANDS.len(), 21);
     }
 
     #[test]

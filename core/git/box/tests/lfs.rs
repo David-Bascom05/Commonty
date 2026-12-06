@@ -53,7 +53,7 @@ impl World {
             .env("GIT_COMMITTER_NAME", "Ann")
             .env("GIT_COMMITTER_EMAIL", "ann@example.org");
         if device != "anon" {
-            c.env("COMMONTY_STORAGE_DIR", self.p(device));
+            c.env("COMMONTY_AGENT", commonty_git_testing::agent_for(&self.p(device), "ann"));
         }
         c.output().unwrap()
     }
@@ -183,10 +183,8 @@ fn git_lfs_end_to_end() {
     let owner = devices(&w);
     let lfs = |d: &str| w.ok(d, w.tmp.path(), &["git", "lfs", "version"]);
     lfs("laptop");
-    // the device's one setup step; it sets git-lfs's filters too
-    for d in ["laptop", "desktop"] {
-        w.ok(d, w.tmp.path(), &["commonty-git", "name", "ann"]);
-    }
+    // what turning Developer settings on does: git-lfs's filters for the user
+    w.ok("laptop", w.tmp.path(), &["git", "lfs", "install", "--skip-repo"]);
     let url = "commonty://ann/big";
 
     // a file over git's limit, tracked by git-lfs, pushed privately
@@ -260,7 +258,7 @@ fn git_lfs_end_to_end() {
     }
 
     // public: the objects go to every box in the clear, and the box serves them
-    w.ok("laptop", w.tmp.path(), &["commonty-git", "public", "big"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "big"]).unwrap();
     assert!(boxes_hold(&w, &big[50_000_000..50_000_064]));
     let names = w.p("names");
     std::fs::write(&names, format!("ann {}\n", hex(&owner))).unwrap();
@@ -392,7 +390,7 @@ fn git_lfs_end_to_end() {
     w.ok("desktop", &aaa, &["git", "commit", "-q", "-m", "small"]);
     w.ok("desktop", &aaa, &["git", "remote", "add", "origin", "commonty://ann/aaa"]);
     w.ok("desktop", &aaa, &["git", "push", "-q", "origin", "main"]);
-    w.ok("desktop", w.tmp.path(), &["commonty-git", "public", "aaa"]);
+    commonty_git_testing::command(&w.p("desktop"), "ann", &["public", "aaa"]).unwrap();
     let junk = noise(small.len(), 99);
     for bx in ["box1", "box2"] {
         let d = w.p(bx).join("git/pub/aaa/lfs");
@@ -408,9 +406,9 @@ fn git_lfs_end_to_end() {
     // going private with an object no box gives back whole: refused, naming
     // it, the repository still public; with --lose-missing it goes private
     // without it, nothing left in the clear
-    let lost = w.fails("desktop", w.tmp.path(), &["commonty-git", "private", "aaa"]);
+    let lost = commonty_git_testing::command(&w.p("desktop"), "ann", &["private", "aaa"]).unwrap_err();
     assert!(lost.contains(&small_oid[..12]) && lost.contains("--lose-missing"), "{lost}");
-    w.ok("desktop", w.tmp.path(), &["commonty-git", "private", "aaa", "--lose-missing"]);
+    commonty_git_testing::command(&w.p("desktop"), "ann", &["private", "aaa", "--lose-missing"]).unwrap();
     assert!(!w.p("box1/git/pub/aaa/lfs").exists() || std::fs::read_dir(w.p("box1/git/pub/aaa/lfs")).unwrap().next().is_none());
     Scanner::new(&w.p("box1"), two.clone(), Box::new(NameFile::new(names.clone()))).unwrap().scan();
     assert!(two.entry("ann", "aaa").is_none());
@@ -449,7 +447,7 @@ fn git_lfs_end_to_end() {
 
     // private again: no box holds it in the clear, HTTP serves nothing of
     // it, and the devices still have it from storage
-    w.ok("laptop", w.tmp.path(), &["commonty-git", "private", "big"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["private", "big"]).unwrap();
     assert!(!boxes_hold(&w, &big[50_000_000..50_000_064]));
     assert!(!boxes_hold(&w, &small[1000..1064]));
     s.scan();

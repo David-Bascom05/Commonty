@@ -711,6 +711,33 @@ Not modelled: that the Rust computes these definitions (pointer parsing is prope
 `core/git/core/tests/lfs.rs`); new records being the newest (`hnew`) is the device numbering from
 the newest it read.
 
+# Developer settings proofs (`Agent/`)
+
+`Agent/Edge.lean` models the agent's edge (docs/design/agent.md; `app/agent/src/proto.rs` and
+`server.rs`): a request named on the wire, the hard allow-list (`parse`, the listed requests by
+name and nothing else), the lock's sitting, the programs allowed per service, and the
+connections, each opened in a sitting. The app's actions are the listed requests served or an
+account action, which only the window reaches.
+
+- `Agent.Edge.edge_never_account`: whatever arrives, the edge never runs an account action;
+  `edge_runs_listed`: it runs a listed request of the connection's own service.
+- `Agent.Edge.locked_serves_nothing`: locked, nothing runs; `stale_serves_nothing`: a connection
+  opened before a lock runs nothing after it; `lock_clears`: locking leaves no approval and no
+  connection.
+- `Agent.Edge.runs_only_allowed`: a request runs only for a program allowed for its service;
+  `risky_asks`: a risky request runs only once the person allowed that very request.
+- `Agent.Edge.account_names_refused`: the account actions' own names parse to nothing.
+
+Not modelled: which program is asking (read from the kernel), and the checks of each request's
+names and sizes (`Request::check`, unit-tested in Rust).
+
+`Agent/Authorization.lean` models checks at admission and each synchronous backend phase:
+unlock epochs, Stop revisions, cancellation during confirmation, pending locks and idle expiry.
+Its source mapping names the gate, server, device guard and Git publication checks. These are
+model theorems, not extracted Rust or proofs of kernel IPC, threading or external writes;
+newly spawned backend work must carry authorization, and an effect already started cannot
+be undone by a later withdrawal.
+
 ## Fleet update authorization
 
 `Fleet/Rollback.lean` models authorization, keeping a release and automatic

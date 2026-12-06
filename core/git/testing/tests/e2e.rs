@@ -2,7 +2,12 @@
 // (directories): push, clone on the second device, a push that is not a
 // fast-forward refused, a force-push, two devices pushing while apart, the
 // box holding ciphertext only, going public and back, a rollback refused, a
-// file over the limit refused.
+// file over the limit refused. Each device answers git through its own
+// agent (commonty_git_testing), as the app does; git-remote-commonty must
+// be on PATH (`cargo build -p commonty-git`).
+use commonty_agent::client::Client as Agent;
+use commonty_agent::proto::{Request, Service};
+use commonty_git_testing::TestAgent;
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
@@ -14,10 +19,12 @@ use tempfile::TempDir;
 struct World {
     tmp: TempDir,
     path: String,
+    agents: std::cell::RefCell<std::collections::BTreeMap<String, TestAgent>>,
 }
 
+// the target folder, where cargo builds git-remote-commonty beside this
 fn bin_dir() -> Option<PathBuf> {
-    option_env!("CARGO_BIN_EXE_git-remote-commonty").map(|p| Path::new(p).parent().unwrap().to_path_buf())
+    option_env!("CARGO_BIN_EXE_commonty-test-agent").map(|p| Path::new(p).parent().unwrap().to_path_buf())
 }
 
 impl World {
@@ -25,9 +32,26 @@ impl World {
         let tmp = TempDir::new().unwrap();
         let mut path = std::env::var("PATH").unwrap_or_default();
         if let Some(b) = bin_dir() {
-            path = format!("{}:{path}", b.display());
+            path = std::env::join_paths(std::iter::once(b).chain(std::env::split_paths(&path)))
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
         }
-        World { tmp, path }
+        World { tmp, path, agents: Default::default() }
+    }
+    // the device's agent, as its app would answer
+    fn agent(&self, device: &str) -> PathBuf {
+        let mut agents = self.agents.borrow_mut();
+        if !agents.contains_key(device) {
+            let address = self.p("agents").join(device).join("agent.sock");
+            agents.insert(device.to_string(), TestAgent::start(&self.p(device), "ann", &address).unwrap());
+        }
+        agents[device].address.clone()
+    }
+    // what `commonty git …` asks
+    fn ask(&self, device: &str, req: Request) -> Result<serde_json::Value, String> {
+        let mut a = Agent::connect_at(&self.agent(device), Service::Git, false)?.0;
+        a.call(&req)
     }
     fn p(&self, s: &str) -> PathBuf {
         self.tmp.path().join(s)
@@ -45,14 +69,14 @@ impl World {
             .env("GIT_AUTHOR_EMAIL", "ann@example.org")
             .env("GIT_COMMITTER_NAME", "Ann")
             .env("GIT_COMMITTER_EMAIL", "ann@example.org")
-            .env("COMMONTY_STORAGE_DIR", self.p(device))
+            .env("COMMONTY_AGENT", self.agent(device))
             .output()
             .unwrap()
     }
     fn ok(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> String {
         let o = self.run(device, cwd, prog, args);
         let err = String::from_utf8_lossy(&o.stderr);
-        assert!(o.status.success(), "{prog} {args:?} failed: {err}");
+        assert!(o.status.success(), "{prog} {args:?} failed: {err}\n{}", String::from_utf8_lossy(&o.stdout));
         String::from_utf8_lossy(&o.stdout).into_owned() + &err
     }
     fn fails(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> String {
@@ -63,10 +87,17 @@ impl World {
     fn git(&self, device: &str, repo: &str, args: &[&str]) -> String {
         self.ok(device, &self.p(repo), "git", args)
     }
+    fn fetch_released_keeps(&self, repo: &str) {
+        for entry in std::fs::read_dir(self.p(repo).join(".git/objects/pack")).unwrap() {
+            let file = entry.unwrap().path();
+            assert_ne!(file.extension().and_then(|s| s.to_str()), Some("keep"),
+                "Git must release the helper's fetch keep: {}", file.display());
+        }
+    }
     fn commit(&self, device: &str, repo: &str, file: &str, text: &[u8]) -> String {
         std::fs::write(self.p(repo).join(file), text).unwrap();
         self.git(device, repo, &["add", "-A"]);
-        self.git(device, repo, &["commit", "-q", "-m", &format!("{file}")]);
+        self.git(device, repo, &["commit", "-q", "-m", file]);
         self.git(device, repo, &["rev-parse", "HEAD"]).trim().to_string()
     }
 }
@@ -149,15 +180,43 @@ fn joined_device(w: &World, name: &str, by: &str) {
     Client::open(&w.p(by)).unwrap().sync().unwrap();
 }
 
+// The helper receives all available packs, even when Git installs only one
+// branch. GC can discard other objects afterwards: remembered remote names
+// must never prevent a later fetch from restoring them.
+#[test]
+fn fetch_recovers_cached_objects_pruned_before_their_refs_exist() {
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    let url = "commonty://ann/cache-retry";
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "main.txt", b"main branch\n");
+    w.git("laptop", "a", &["remote", "add", "origin", url]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    w.git("laptop", "a", &["checkout", "-q", "-b", "later"]);
+    let later = w.commit("laptop", "a", "later.txt", b"fetched after pruning\n");
+    w.git("laptop", "a", &["push", "-q", "origin", "later"]);
+    w.ok("laptop", w.tmp.path(), "git", &[
+        "clone", "-q", "--single-branch", "--branch", "main", "--no-tags", url, "b",
+    ]);
+    w.fetch_released_keeps("b");
+    w.git("laptop", "b", &["cat-file", "-e", &later]);
+    w.git("laptop", "b", &["reflog", "expire", "--expire=now", "--all"]);
+    w.git("laptop", "b", &["gc", "--prune=now"]);
+    w.fails("laptop", &w.p("b"), "git", &["cat-file", "-e", &later]);
+    w.git("laptop", "b", &["fetch", "-q", "origin", "refs/heads/later:refs/remotes/origin/later"]);
+    w.fetch_released_keeps("b");
+    w.git("laptop", "b", &["fsck", "--full"]);
+    assert!(w.git("laptop", "b", &["show", "refs/remotes/origin/later:later.txt"])
+        .contains("fetched after pruning"));
+}
+
 #[test]
 fn stock_git_end_to_end() {
     let w = World::new();
     std::fs::create_dir_all(w.p("home")).unwrap();
     first_device(&w, "laptop");
     joined_device(&w, "desktop", "laptop");
-    for d in ["laptop", "desktop"] {
-        w.ok(d, w.tmp.path(), "commonty-git", &["name", "ann"]);
-    }
     let url = "commonty://ann/demo";
 
     // the first push makes the repository, private
@@ -174,6 +233,7 @@ fn stock_git_end_to_end() {
 
     // the second device clones it
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "b"]);
+    w.fetch_released_keeps("b");
     assert_eq!(std::fs::read(w.p("b/noise.bin")).unwrap(), secret);
     assert_eq!(w.git("desktop", "b", &["rev-parse", "HEAD"]).trim(), first);
 
@@ -189,11 +249,32 @@ fn stock_git_end_to_end() {
     let refused = w.fails("laptop", &w.p("a"), "git", &["push", "origin", "main"]);
     assert!(refused.contains("non-fast-forward") || refused.contains("rejected"), "{refused}");
 
-    // forced, on purpose
+    // forced, on purpose: asked, naming the branch and what it replaces;
+    // said no to, nothing moves
+    w.agents.borrow()["laptop"].deny(true);
+    let no = w.fails("laptop", &w.p("a"), "git", &["push", "--force", "origin", "main"]);
+    assert!(no.contains("not allowed"), "{no}");
+    w.agents.borrow()["laptop"].deny(false);
     w.git("laptop", "a", &["push", "-q", "--force", "origin", "main"]);
+    let asked: Vec<String> = w.agents.borrow()["laptop"].asked().into_iter().filter(|a| a.contains("force")).collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked.iter().all(|a| a == &format!("{} wants to force-push main in demo, replacing 1 commit", program())), "{asked:?}");
     w.git("desktop", "b", &["fetch", "-q", "origin"]);
     assert_eq!(w.git("desktop", "b", &["rev-parse", "origin/main"]).trim(), mine);
     w.git("desktop", "b", &["reset", "-q", "--hard", "origin/main"]);
+
+    // deleting a branch with a push is asked too: said no to, it stays
+    w.git("laptop", "a", &["push", "-q", "origin", "main:gone"]);
+    w.agents.borrow()["laptop"].deny(true);
+    let kept = w.fails("laptop", &w.p("a"), "git", &["push", "origin", ":gone"]);
+    assert!(kept.contains("not allowed"), "{kept}");
+    assert!(w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/gone"));
+    w.agents.borrow()["laptop"].deny(false);
+    w.git("laptop", "a", &["push", "-q", "origin", ":gone"]);
+    assert!(!w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/gone"));
+    let asked = w.agents.borrow()["laptop"].asked();
+    assert_eq!(asked.iter().filter(|a| a.ends_with("wants to delete gone in demo")).count(), 2, "{asked:?}");
+
 
     // both devices push while the boxes are away: both pushes are kept
     for b in ["box1", "box2"] {
@@ -224,14 +305,27 @@ fn stock_git_end_to_end() {
     assert!(!remote.contains("-conflict-"), "{remote}");
 
     // going public puts it on the boxes in the clear, on purpose
-    w.ok("laptop", w.tmp.path(), "commonty-git", &["describe", "demo", "--description", "A demo", "--topics", "rust,git"]);
-    w.ok("laptop", w.tmp.path(), "commonty-git", &["public", "demo"]);
+    let described = Request::GitDescribe {
+        repo: "demo".into(),
+        description: Some("A demo".into()),
+        topics: Some(vec!["rust".into(), "git".into()]),
+        default_branch: None,
+    };
+    w.ask("laptop", described).unwrap();
+    w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
+    let asked = w.agents.borrow()["laptop"].asked();
+    assert_eq!(asked.last(), Some(&format!("{} wants to make demo public, readable by anyone", program())), "going public is asked");
     assert!(boxes_hold(&w, &secret[1000..1064]), "the public copy holds the files");
+    w.git("desktop", "b", &["fsck", "--full"]);
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
+    w.fetch_released_keeps("b");
+    w.git("desktop", "b", &["fsck", "--full"]);
     let pubpush = w.commit("desktop", "b", "public.txt", b"in public\n");
     w.git("desktop", "b", &["push", "-q", "origin", "main"]);
-    let list = w.ok("laptop", w.tmp.path(), "commonty-git", &["list"]);
-    assert!(list.contains("ann/demo  public  A demo  [rust, git]"), "{list}");
+    let list = w.ask("laptop", Request::GitRepos).unwrap();
+    assert_eq!(list[0]["name"], "demo", "{list}");
+    assert_eq!((list[0]["public"].as_bool(), list[0]["description"].as_str()), (Some(true), Some("A demo")));
+    assert_eq!(list[0]["topics"], serde_json::json!(["rust", "git"]));
 
     // a box that loses the newest record cannot take a device back
     w.git("laptop", "a", &["fetch", "-q", "origin"]);
@@ -254,7 +348,7 @@ fn stock_git_end_to_end() {
     w.git("laptop", "a", &["fetch", "-q", "origin"]);
     assert_eq!(w.git("laptop", "a", &["rev-parse", "origin/main"]).trim(), pubpush);
     // without its own copies, it refuses the older answer outright
-    let state = std::fs::read_dir(w.p("a/.git/commonty")).unwrap().flatten().next().unwrap().path();
+    let state = w.p("laptop/agent-git/kept/demo");
     std::fs::rename(state.join("records"), w.p("records.aside")).unwrap();
     let back = w.fails("laptop", &w.p("a"), "git", &["fetch", "origin"]);
     assert!(back.contains("went back"), "{back}");
@@ -272,7 +366,7 @@ fn stock_git_end_to_end() {
     // writes nothing in the clear
     w.git("desktop", "b", &["fetch", "-q", "origin"]);
     std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
-    w.ok("laptop", w.tmp.path(), "commonty-git", &["private", "demo"]);
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
     std::fs::rename(w.p("box2.away"), w.p("box2")).unwrap();
     std::fs::rename(w.p("box1"), w.p("box1.away")).unwrap();
     let later = noise(64 * 1024, 11);
@@ -282,7 +376,7 @@ fn stock_git_end_to_end() {
     assert!(!boxes_hold(&w, &later[1000..1064]));
     std::fs::rename(w.p("box1.away"), w.p("box1")).unwrap();
     // running it again cleans the box that was away
-    w.ok("laptop", w.tmp.path(), "commonty-git", &["private", "demo"]);
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
     assert!(!boxes_hold(&w, &secret[1000..1064]));
     // now private everywhere, the push goes, encrypted
     w.git("desktop", "b", &["push", "-q", "origin", "main"]);
@@ -298,6 +392,10 @@ fn stock_git_end_to_end() {
     w.commit("laptop", "a", "big.bin", &noise(101 * 1000 * 1000, 3));
     let big = w.fails("laptop", &w.p("a"), "git", &["push", "origin", "main"]);
     assert!(big.contains("big.bin is 101 MB"), "{big}");
+
+    // what is not on the list never reaches the app
+    let mut a = Agent::connect_at(&w.agent("laptop"), Service::Git, false).unwrap().0;
+    assert!(a.call(&Request::FilesList { prefix: None }).unwrap_err().contains("for Git"));
 
     // someone else's address is not this device's to push to
     let other = w.fails("laptop", &w.p("a"), "git", &["ls-remote", "commonty://bob/demo"]);
@@ -353,4 +451,45 @@ fn stock_git_end_to_end() {
     assert_eq!(names, vec!["demo2"]);
     // the site's reads only
     assert!(local.run(&mut c, act(r#"{"do":"public","path":"../../etc"}"#)).is_err());
+}
+
+// the name the agent gives the test's own process, as the kernel names it
+fn program() -> String {
+    commonty_agent::peer::program(std::process::id()).unwrap().label()
+}
+
+#[test]
+fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
+    use commonty_agent::proto::{Request, Update};
+    use std::collections::BTreeMap;
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    let tip = w.commit("laptop", "a", "main.txt", b"keep this ref\n");
+    w.git("laptop", "a", &["remote", "add", "origin", "commonty://ann/cancel"]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    let req = Request::GitPush {
+        repo: "cancel".into(), size: 0,
+        updates: vec![
+            Update { src: None, dst: "refs/heads/main".into(), force: false },
+            Update { src: Some(tip.clone()), dst: "refs/heads/ordinary".into(), force: false },
+        ],
+        listed: BTreeMap::from([("refs/heads/main".into(), tip.clone())]),
+    };
+    let mut asked = 0;
+    let with = |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
+        let mut c = commonty_git_testing::open(&w.p("laptop"))?;
+        f(&mut c);
+        Ok(())
+    };
+    let result = commonty_git::serve::handle(&with,
+        &commonty_git::app::Local::new(&w.p("laptop/agent-git"), "ann"), req, None,
+        &mut |_| { asked += 1; Err("authorization ended".into()) });
+    assert_eq!(asked, 1);
+    assert!(matches!(result, Err(ref why) if why == "authorization ended"));
+    let after = w.ask("laptop", Request::GitList { repo: "cancel".into() }).unwrap();
+    let refs = after["refs"].as_array().unwrap();
+    assert_eq!(refs.len(), 1, "the ordinary update must not run after cancellation");
+    assert_eq!(refs[0], serde_json::json!([tip, "refs/heads/main"]));
 }

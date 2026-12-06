@@ -223,8 +223,16 @@ page shows the banner on every screen of the app while one does not answer.
 - The window's `sign_in` takes the steps (hold, create, join, poll, recovery key, security key, passkey, password) and returns
   what to show (`commands::Step`); `manage` approves a new device, revokes a
   device or way, adds a security key or passkey, sets the password. Revokes
-  and changes to the ways in ask again: the key store's own check runs again
-  (`HeldKey::load`). There is no owner setup: the first person joins with the
+  and changes to the ways in ask again (`KeyStore::presence`, then
+  `HeldKey::load`): on Linux the TPM store opens the key with the PIN again;
+  on Windows a key Windows Hello keeps in the TPM signs a fresh challenge,
+  which needs the person's Hello PIN, face or finger every time (no Hello
+  set up: refused, saying how to set one up); on Mac LocalAuthentication
+  asks for Touch ID or the Mac's password every time (unanswered in two
+  minutes: refused). Android's keystore asks for the person once every 30
+  minutes, not every time; Linux's keyring store (no TPM) has no check of
+  its own. GitHub's runners show only the refusals: no Hello on Windows,
+  and no one to answer on Mac; the gesture itself is untested there. There is no owner setup: the first person joins with the
   first invite's code (`commonty account first-invite`) like anyone.
 - The page reads every secret field (PINs, the password, the recovery key)
   through `take()`, which empties it as it reads, straight into the call

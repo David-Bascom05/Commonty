@@ -4,12 +4,17 @@
 // Objects are kept where the repository is: in storage, encrypted, for a
 // private one; on every box, in the clear, for a public one. Every object is
 // checked against its oid, the SHA-256 of its bytes, going in and coming
-// back, so a box cannot hand back other bytes (git.md, Large files).
+// back, so a box cannot hand back other bytes (git.md, Large files). The
+// agent hands each object to the Commonty app, which stores and reads it
+// (`store`, `fetch`; docs/design/agent.md).
 
-use crate::device::{self, Settings};
+use crate::app::Local;
 use crate::area::{Area, Public};
+use crate::device::Settings;
 use crate::gitcli::Git;
 use crate::repo::{self, Fresh};
+use commonty_agent::client::Client as Agent;
+use commonty_agent::proto::Request;
 use commonty_storage::client::Client;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -83,16 +88,61 @@ pub fn install() {
     }
 }
 
-struct Agent {
-    c: Client,
-    repo: String,
-    public: bool,
-    upload: bool,
-    // objects the place holds, read once
-    stored: Option<std::collections::BTreeSet<String>>,
-    // where downloads are written for git-lfs to take
-    tmp: PathBuf,
-    synced: bool,
+// The app's side: one object from a program, in a file of the app's, stored
+// where the repository is. A public repository is written only on a view
+// known current (repo::Fresh)
+pub fn store(c: &mut Client, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String> {
+    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+    let (meta, public) = repo::locate(c, repo);
+    if let Some((_, m)) = &meta {
+        let _ = Settings::remember(&local.dir, repo, m.seq);
+    }
+    if public {
+        fresh.may_publish(c, meta.as_ref().map(|(_, m)| m))?;
+        return store_public(c, repo, oid, file);
+    }
+    let mut a = repo::area(c, repo, false);
+    // storage's own list is trusted; what boxes list is not
+    if a.lfs_objects().iter().any(|o| o == oid) {
+        return Ok(());
+    }
+    a.lfs_put(oid, file)?;
+    a.done()
+}
+
+// An upload may run for hours: the repository is looked up again before
+// the first part and every few hundred MB, and once more at the end; one
+// gone private since takes nothing more in the clear, and what this object
+// put in the clear is taken back.
+fn store_public(c: &mut Client, repo: &str, oid: &str, path: &Path) -> Result<(), String> {
+    let size = crate::area::check_object(oid, path)?;
+    let mut p = Public::of(c, repo);
+    let name = repo.to_string();
+    let mut still = || repo::locate(c, &name).1;
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    p.lfs_put_while(oid, size, f, &mut still)?;
+    if !still() {
+        let _ = p.lfs_delete(oid);
+        return Err("the repository went private while this ran: what it wrote in the clear was taken back".into());
+    }
+    Ok(())
+}
+
+// The app's side: one object read where the repository is, checked against
+// its oid and size, into `dest`; after a sync if it is not there yet
+pub fn fetch(c: &mut Client, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String> {
+    let (_, public) = repo::locate(c, repo);
+    let r = repo::area(c, repo, public).lfs_get(oid, size, dest);
+    let r = match r {
+        // pushed from another device since this one last synced
+        Err(_) => {
+            let _ = c.sync();
+            let (_, public) = repo::locate(c, repo);
+            repo::area(c, repo, public).lfs_get(oid, size, dest)
+        }
+        r => r,
+    };
+    r.map(|_| ())
 }
 
 fn error(code: u32, message: &str) -> Value {
@@ -120,8 +170,17 @@ fn remote_url(git: &Git, remote: &str, upload: bool) -> Result<String, String> {
     Err(format!("git-lfs named the remote {remote:?}, which has no address"))
 }
 
-impl Agent {
-    fn init(m: &Value) -> Result<Agent, String> {
+// The command's side: git-lfs's events, each object handed to the app
+struct Transfer {
+    agent: Agent,
+    repo: String,
+    upload: bool,
+    // where downloads are written for git-lfs to take
+    tmp: PathBuf,
+}
+
+impl Transfer {
+    fn init(m: &Value) -> Result<Transfer, String> {
         let upload = match m["operation"].as_str() {
             Some("upload") => true,
             Some("download") => false,
@@ -136,27 +195,11 @@ impl Agent {
             ));
         }
         let (owner, repo) = repo::parse_url(&url)?;
-        let dir = device::storage_dir();
-        let username = Settings::read(&dir).username.ok_or(
-            "this device does not know its username yet: run `commonty-git name <username>`",
-        )?;
+        let (agent, username) = crate::helper::connect()?;
         if owner != username {
             return Err(format!(
                 "{owner}/{repo} is not yours: its large files come from https://git.commonty.org/{owner}/{repo}.git"
             ));
-        }
-        let mut c = device::open(&dir)?;
-        // writing needs a current view: a public repository is written only
-        // with every box answering (repo::Fresh)
-        let fresh = upload.then(|| Fresh::sync(&mut c, Settings::seen(&dir, &repo)));
-        let (meta, public) = repo::locate(&mut c, &repo);
-        if let Some((_, m)) = &meta {
-            let _ = Settings::remember(&dir, &repo, m.seq);
-        }
-        if public {
-            if let Some(f) = &fresh {
-                f.may_publish(&c, meta.as_ref().map(|(_, m)| m))?;
-            }
         }
         let git_dir = git
             .cmd()
@@ -169,63 +212,17 @@ impl Agent {
         let tmp = git_dir.join("lfs").join("tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
         let tmp = std::fs::canonicalize(&tmp).map_err(|e| e.to_string())?;
-        Ok(Agent {
-            c,
-            repo,
-            public,
-            upload,
-            synced: fresh.as_ref().is_some_and(|f| f.synced),
-            stored: None,
-            tmp,
-        })
-    }
-
-    fn stored(&mut self) -> &std::collections::BTreeSet<String> {
-        if self.stored.is_none() {
-            let s = repo::area(&mut self.c, &self.repo, self.public).lfs_objects().into_iter().collect();
-            self.stored = Some(s);
-        }
-        self.stored.get_or_insert_with(Default::default)
+        Ok(Transfer { agent, repo, upload, tmp })
     }
 
     fn upload(&mut self, oid: &str, path: &Path) -> Result<(), String> {
         if !self.upload {
             return Err("an upload in a download".into());
         }
-        // storage's own list is trusted; what boxes list is not (a box can
-        // list parts it does not hold), so a public object is always sent
-        if !self.public && self.stored().contains(oid) {
-            return Ok(());
-        }
-        if self.public {
-            return self.upload_public(oid, path);
-        }
-        let mut a = repo::area(&mut self.c, &self.repo, self.public);
-        a.lfs_put(oid, path)?;
-        a.done()?;
-        drop(a);
-        if let Some(s) = self.stored.as_mut() {
-            s.insert(oid.to_string());
-        }
-        Ok(())
-    }
-
-    // An upload may run for hours: the repository is looked up again before
-    // the first part and every few hundred MB, and once more at the end; one
-    // gone private since takes nothing more in the clear, and what this
-    // object put in the clear is taken back.
-    fn upload_public(&mut self, oid: &str, path: &Path) -> Result<(), String> {
-        let size = crate::area::check_object(oid, path)?;
-        let mut p = Public::of(&self.c, &self.repo);
-        let (c, name) = (&mut self.c, self.repo.clone());
-        let mut still = || repo::locate(c, &name).1;
-        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        p.lfs_put_while(oid, size, f, &mut still)?;
-        if !still() {
-            let _ = p.lfs_delete(oid);
-            return Err("the repository went private while this ran: what it wrote in the clear was taken back".into());
-        }
-        Ok(())
+        let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let size = f.metadata().map_err(|e| e.to_string())?.len();
+        let req = Request::GitLfsUpload { repo: self.repo.clone(), oid: oid.to_string(), size };
+        self.agent.call_with(&req, &mut f).map(|_| ())
     }
 
     fn download(&mut self, oid: &str, size: u64) -> Result<PathBuf, String> {
@@ -233,18 +230,21 @@ impl Agent {
             return Err(format!("{oid}: not a Git LFS object id"));
         }
         let dest = self.tmp.join(format!("commonty-{oid}"));
-        let r = repo::area(&mut self.c, &self.repo, self.public).lfs_get(oid, size, &dest);
-        let r = match r {
-            // pushed from another device since this one last synced
-            Err(_) if !self.synced => {
-                self.synced = true;
-                let _ = self.c.sync();
-                repo::area(&mut self.c, &self.repo, self.public).lfs_get(oid, size, &dest)
+        let req = Request::GitLfsDownload { repo: self.repo.clone(), oid: oid.to_string(), size };
+        let r = self.agent.call(&req).and_then(|_| {
+            let mut f = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+            self.agent.take(&mut f, size)?;
+            f.flush().map_err(|e| e.to_string())?;
+            drop(f);
+            // the app checked it; checked again here before git-lfs takes it
+            let got = crate::area::check_object(oid, &dest)?;
+            if got != size {
+                return Err("the object is not its pointer's size".into());
             }
-            r => r,
-        };
+            Ok(())
+        });
         match r {
-            Ok(_) => Ok(dest),
+            Ok(()) => Ok(dest),
             Err(e) => {
                 let _ = std::fs::remove_file(&dest);
                 Err(e)
@@ -254,7 +254,7 @@ impl Agent {
 }
 
 pub fn run(input: impl BufRead, out: &mut impl Write) -> Result<(), String> {
-    let mut agent: Option<Agent> = None;
+    let mut agent: Option<Transfer> = None;
     let send = |out: &mut dyn Write, v: Value| -> Result<(), String> {
         writeln!(out, "{v}").and_then(|_| out.flush()).map_err(|e| e.to_string())
     };
@@ -266,7 +266,7 @@ pub fn run(input: impl BufRead, out: &mut impl Write) -> Result<(), String> {
         let m: Value = serde_json::from_str(&line).map_err(|e| format!("git-lfs sent something else: {e}"))?;
         let oid = m["oid"].as_str().unwrap_or("").to_string();
         match m["event"].as_str() {
-            Some("init") => match Agent::init(&m) {
+            Some("init") => match Transfer::init(&m) {
                 Ok(a) => {
                     agent = Some(a);
                     send(out, json!({}))?;

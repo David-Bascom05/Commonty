@@ -51,6 +51,11 @@ impl Lock {
         matches!(self.state, State::Unlocked { .. })
     }
 
+    /// Bumped by every lock: while unlocked, which sitting this is
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub fn set_idle_minutes(&mut self, minutes: u64) {
         self.idle = minutes.max(1) * 60;
     }

@@ -3,6 +3,7 @@ import Storage
 import Accounts
 import Mail
 import Git
+import Agent
 import Fleet
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
@@ -300,6 +301,17 @@ import Fleet
 #print axioms Accounts.Removals.target_disputes_nothing_of_its_own
 #print axioms Accounts.Removals.disputed_decided_by_root
 #print axioms Accounts.Removals.dispute_removes_nothing
+#print axioms Agent.Edge.edge_spec
+#print axioms Agent.Edge.parse_listed
+#print axioms Agent.Edge.edge_runs_listed
+#print axioms Agent.Edge.edge_never_account
+#print axioms Agent.Edge.locked_serves_nothing
+#print axioms Agent.Edge.stale_serves_nothing
+#print axioms Agent.Edge.runs_only_allowed
+#print axioms Agent.Edge.risky_asks
+#print axioms Agent.Edge.lock_clears
+#print axioms Agent.Edge.account_names_refused
+
 
 #print axioms Control.execution_conserved
 #print axioms Control.no_receipt_no_release
@@ -314,6 +326,19 @@ import Fleet
 #print axioms Storage.Membership.RootGate.replacement_retires
 #print axioms Storage.Membership.RootGate.stale_table_not_member
 #print axioms Storage.Membership.RootGate.provisional_not_member
+
+#print axioms Agent.Authorization.missed_cleanup_refuses_old_consent
+#print axioms Agent.Authorization.phase_requires_current_epoch
+#print axioms Agent.Authorization.locked_refuses_phase
+#print axioms Agent.Authorization.stop_reapprove_refuses_old_ticket
+#print axioms Agent.Authorization.withdrawal_during_confirmation_aborts
+#print axioms Agent.Authorization.canceled_no_commit
+#print axioms Agent.Authorization.later_withdrawal_refuses_commit
+#print axioms Agent.Authorization.turned_off_refuses_phase
+#print axioms Agent.Authorization.idle_expiry_refuses_queued_phase
+#print axioms Agent.Authorization.pending_lock_refuses_queued_phase
+#print axioms Agent.Authorization.withdrawn_scope_refuses_queued_phase
+
 #print axioms Fleet.RolloutIdentity.identity_mismatch_refused
 #print axioms Fleet.RolloutIdentity.newer_failure_not_acknowledged
 #print axioms Fleet.RolloutIdentity.legacy_acknowledges_nothing

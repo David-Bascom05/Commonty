@@ -4,6 +4,7 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    commonty_agent::mark();
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     match commonty_git::lfs::run(stdin.lock(), &mut stdout.lock()) {

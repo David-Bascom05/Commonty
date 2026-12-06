@@ -1,5 +1,5 @@
 // A device publishes a repository to a box (a directory) with stock git and
-// commonty-git; the box serves it: cloned over smart HTTP, read through the
+// its agent (commonty_git_testing, as the app answers); the box serves it: cloned over smart HTTP, read through the
 // API, found by search. A tip taken away, an older one put back, or one no
 // device of the owner signed changes nothing served; a name that is not the
 // owner's is not served; going private stops it and removes the box's copy.
@@ -27,7 +27,7 @@ fn run(cwd: &Path, home: &Path, storage: &Path, prog: &str, args: &[&str]) -> (b
         .env("GIT_AUTHOR_EMAIL", "ann@example.org")
         .env("GIT_COMMITTER_NAME", "Ann")
         .env("GIT_COMMITTER_EMAIL", "ann@example.org")
-        .env("COMMONTY_STORAGE_DIR", storage)
+        .env("COMMONTY_AGENT", commonty_git_testing::agent_for(storage, "ann"))
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
@@ -78,7 +78,6 @@ fn a_public_repository_served_from_signed_tips_only() {
         assert!(ok, "{prog} {args:?}: {out}");
         out
     };
-    sh(t.path(), "commonty-git", &["name", "ann"]);
     sh(t.path(), "git", &["init", "-q", "-b", "main", "w"]);
     let w = p("w");
     std::fs::write(w.join("README.md"), "# Demo\n\nSigned tips only.\n").unwrap();
@@ -88,8 +87,8 @@ fn a_public_repository_served_from_signed_tips_only() {
     sh(&w, "git", &["commit", "-q", "-m", "First"]);
     sh(&w, "git", &["remote", "add", "origin", "commonty://ann/demo"]);
     sh(&w, "git", &["push", "-q", "origin", "main"]);
-    sh(t.path(), "commonty-git", &["describe", "demo", "--description", "A demo of signed tips", "--topics", "git"]);
-    sh(t.path(), "commonty-git", &["public", "demo"]);
+    commonty_git_testing::command(&storage, "ann", &["describe", "demo", "--description", "A demo of signed tips", "--topics", "git"]).unwrap();
+    commonty_git_testing::command(&storage, "ann", &["public", "demo"]).unwrap();
 
     // the box: names from a file, which first gives "ann" to someone else
     let names = p("names");
@@ -245,7 +244,7 @@ fn a_public_repository_served_from_signed_tips_only() {
     assert!(!ok, "fetched a commit no tip reaches");
 
     // going private: the box stops and its own copy goes, and search forgets it
-    sh(t.path(), "commonty-git", &["private", "demo"]);
+    commonty_git_testing::command(&storage, "ann", &["private", "demo"]).unwrap();
     s.scan();
     assert!(shared.entry("ann", "demo").is_none());
     assert_eq!(get(&format!("{url}/api/v1/repos/ann/demo")).0, 404);

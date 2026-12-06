@@ -35,3 +35,10 @@ body.frame-app #view { overflow: auto; }
   .print-this, .print-this * { visibility: visible; }
   .print-this { position: absolute; left: 0; top: 0; width: 100%; }
 }
+
+/* a program on this computer asks: over everything, until answered */
+.agent-ask { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(20, 24, 28, 0.42); padding: 16px; }
+.agent-card { width: 460px; max-width: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-card); padding: 28px; display: flex; flex-direction: column; gap: 10px; }
+.agent-card .words { margin: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.agent-card .path { margin: 0; font: 13px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.agent-card .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }

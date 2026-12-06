@@ -7,19 +7,20 @@ use commonty_app_core::settings::Settings;
 use tauri::State;
 use zeroize::Zeroizing;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
     crate::frametest::seen_status();
+    crate::agenttest::seen_status();
     device.status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_things(device: State<'_, Device>) -> Result<Vec<Thing>, String> {
     device.things()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_thing(device: State<'_, Device>, name: String) -> Result<View, String> {
     device.view(&name)
 }
@@ -39,12 +40,14 @@ pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Ze
     device.change_pin(&pin, &new_pin)
 }
 
-#[tauri::command]
+/// Off the window's thread: a program's request under way may hold the
+/// state a while, and the window never waits on it
+#[tauri::command(async)]
 pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()
 }
@@ -62,7 +65,7 @@ pub fn manage(device: State<'_, Device>, action: Manage) -> Result<Step, String>
     device.manage(&action)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_setting(
     app: tauri::AppHandle,
     device: State<'_, Device>,
@@ -205,5 +208,41 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
     #[cfg(not(target_os = "android"))]
     {
         Err("no camera to read the code with here".into())
+    }
+}
+
+/// Developer settings (docs/design/agent.md): on or off, the programs that
+/// used Commonty, the question showing and its answer, Stop. Turning it on
+/// asks the PIN again, which arrives in memory that is wiped
+#[tauri::command(async)]
+pub fn agent(
+    app: tauri::AppHandle,
+    device: State<'_, Device>,
+    agent: State<'_, crate::agent::Agent>,
+    action: serde_json::Value,
+    pin: Option<Zeroizing<String>>,
+) -> Result<serde_json::Value, String> {
+    use commonty_app_core::agent::Agent as Do;
+    let action = Do::parse(action)?;
+    match action {
+        Do::State => Ok(agent.state(&device)),
+        Do::TurnOn => {
+            device.activity();
+            crate::agent::turn_on(&app, pin.as_ref().map(|p| p.as_str())).inspect_err(|e| eprintln!("developer settings: not turned on: {e}"))
+        }
+        Do::TurnOff => {
+            device.activity();
+            crate::agent::turn_off(&app)
+        }
+        Do::Answer { id, allow } => {
+            device.activity();
+            agent.answer(id, allow);
+            Ok(agent.state(&device))
+        }
+        Do::Stop { key } => {
+            device.activity();
+            agent.stop(&key);
+            Ok(agent.state(&device))
+        }
     }
 }

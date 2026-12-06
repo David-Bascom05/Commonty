@@ -226,6 +226,26 @@ impl Loaded {
     }
 }
 
+// what a device saw of each ref, kept in a file: "<seq> <id> <ref>" a line
+pub fn read_marks(file: &Path) -> BTreeMap<String, Mark> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let mut p = l.splitn(3, ' ');
+            let seq = p.next()?.parse().ok()?;
+            let id = unhex32(p.next()?)?;
+            Some((p.next()?.to_string(), Mark { seq, id }))
+        })
+        .collect()
+}
+
+pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String> {
+    let text: String = marks.iter().map(|(r, m)| format!("{} {} {r}\n", m.seq, hex(&m.id))).collect();
+    let dir = file.parent().ok_or("no folder")?;
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+    commonty_storage::boxes::atomic_write(dir, name, text.as_bytes(), None).map_err(|e| e.to_string())
+}
+
 // The newest repository record of the two places, and which it names.
 pub fn locate(c: &mut Client, repo: &str) -> (Option<(Id, Meta)>, bool) {
     let owner = c.owner();
@@ -312,6 +332,7 @@ pub fn push(
     listed: &BTreeMap<String, String>,
     fresh: &Fresh,
     kept: &Path,
+    allow: &dyn Fn(&str, Option<u64>) -> bool,
 ) -> (Answers, Loaded) {
     let owner = c.owner();
     let signers = c.signers();
@@ -331,7 +352,26 @@ pub fn push(
     let mut want = Vec::new();
     let time = now();
     for u in updates {
-        let r = check(git, &l, u, &owner, repo, time);
+        let r = check(git, &l, u, &owner, repo, time).and_then(|rec| match &rec {
+            // a force-push goes only as the person allowed it, for the
+            // commits it replaces now; a ref deleted only as allowed
+            Some(t) if t.force => {
+                let n = replaced(git, &l, u)?;
+                if allow(&u.dst, Some(n)) {
+                    Ok(rec)
+                } else {
+                    Err("a force-push that was not allowed".into())
+                }
+            }
+            Some(_) if u.src.is_none() => {
+                if allow(&u.dst, None) {
+                    Ok(rec)
+                } else {
+                    Err("a delete that was not allowed".into())
+                }
+            }
+            _ => Ok(rec),
+        });
         match r {
             Ok(Some(rec)) => {
                 if let Some(t) = &rec.target {
@@ -475,6 +515,37 @@ pub fn push(
     (answers, l)
 }
 
+// How many commits a forced update takes out of its ref: those its tip
+// reaches that the new one does not. A device without them cannot say,
+// and refuses the force
+fn replaced(git: &Git, l: &Loaded, u: &Update) -> Result<u64, String> {
+    let Some(old) = l.target(&u.dst) else { return Ok(0) };
+    if !git.has(&old) {
+        return Err("fetch first: this device does not have the commits a force-push would replace".into());
+    }
+    git.count(&old, u.src.as_deref())
+}
+
+// The forced updates of a push and the commits each replaces (None: a ref
+// deleted), before anything is written: what the person is asked about
+pub fn forced(c: &mut Client, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, Option<u64>)>, String> {
+    let owner = c.owner();
+    let signers = c.signers();
+    let (_, public) = locate(c, repo);
+    let l = Loaded::load(area(c, repo, public).as_mut(), &owner, repo, &signers).with_kept(kept, &owner, repo, &signers);
+    let mut out = Vec::new();
+    for u in updates {
+        if let Ok(Some(rec)) = check(git, &l, u, &owner, repo, now()) {
+            if rec.force {
+                out.push((u.dst.clone(), Some(replaced(git, &l, u)?)));
+            } else if u.src.is_none() {
+                out.push((u.dst.clone(), None));
+            }
+        }
+    }
+    Ok(out)
+}
+
 // one ref's update as a record to sign, None when nothing changes
 fn check(git: &Git, l: &Loaded, u: &Update, owner: &Key, repo: &str, time: u64) -> Result<Option<TipRecord>, String> {
     // deleting a conflict branch settles it; it cannot be pushed to
@@ -506,7 +577,8 @@ fn check(git: &Git, l: &Loaded, u: &Update, owner: &Key, repo: &str, time: u64) 
                 return Err("non-fast-forward".into());
             }
         }
-        (Some(c), Some(n)) => forced = !(git.has(c) && git.is_ancestor(c, n)?),
+        // a tag moved is always a force, asked about like one
+        (Some(c), Some(n)) => forced = tag || !(git.has(c) && git.is_ancestor(c, n)?),
         _ => {}
     }
     if let Some(n) = &u.src {
@@ -523,7 +595,10 @@ fn check(git: &Git, l: &Loaded, u: &Update, owner: &Key, repo: &str, time: u64) 
         .into_iter()
         .filter(|(_, c)| match (&u.src, &c.target) {
             (None, _) | (_, None) => true,
-            _ if u.force => true,
+            // a force settles every conflict only when it really replaces
+            // commits, which the person is asked about; a forced
+            // fast-forward settles only those it contains
+            _ if forced => true,
             (Some(n), Some(t)) => git.has(t) && git.is_ancestor(t, n).unwrap_or(false),
         })
         .map(|(id, _)| *id)
@@ -564,8 +639,8 @@ fn record(
 // private). The old place is emptied after; a public copy left on a box
 // that was away is cleaned on a later run.
 //
-// Going private, a Git LFS object no box gives back whole (nor this
-// repository's own .git/lfs, when run in one) stops it, naming the objects,
+// Going private, a Git LFS object no box gives back whole stops it, naming
+// the objects,
 // unless `lose_missing`: then it goes private without them, and they are
 // gone. A copy left in the clear is never the way out.
 pub fn move_to(c: &mut Client, repo: &str, public: bool, fresh: &Fresh) -> Result<Meta, String> {
@@ -765,13 +840,7 @@ fn transfer_lfs(
             continue;
         }
         let file = tmp.join(format!("{oid}-{}", std::process::id()));
-        let mut got = area(c, from.0, from.1).lfs_get(oid, *size, &file);
-        // from the boxes, this repository's own copy when they fail
-        if got.is_err() && from.1 {
-            if let Some(local) = local_object(oid) {
-                got = std::fs::copy(&local, &file).map_err(|e| e.to_string()).map(|_| *size);
-            }
-        }
+        let got = area(c, from.0, from.1).lfs_get(oid, *size, &file);
         if let Err(e) = &got {
             if from.1 && !to.1 {
                 let _ = std::fs::remove_file(&file);
@@ -789,23 +858,12 @@ fn transfer_lfs(
     }
     if !missing.is_empty() {
         return Err(format!(
-            "no box gives back {} Git LFS object(s): {}. The repository stays public; run it in a clone that has them (git lfs fetch --all), or with --lose-missing to go private without them",
+            "no box gives back {} Git LFS object(s): {}. The repository stays public; push them again from a clone that has them (git lfs push --all), or go private with --lose-missing without them",
             missing.len(),
             missing.join(", ")
         ));
     }
     Ok(())
-}
-
-// this repository's own copy of an object, when run in one, checked
-fn local_object(oid: &str) -> Option<std::path::PathBuf> {
-    let o = Git::default().cmd().args(["rev-parse", "--git-common-dir"]).output().ok()?;
-    if !o.status.success() {
-        return None;
-    }
-    let dir = std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
-    let p = dir.join("lfs").join("objects").join(&oid[..2]).join(&oid[2..4]).join(oid);
-    crate::area::check_object(oid, &p).ok().map(|_| p)
 }
 
 // a newer repository record with what changed

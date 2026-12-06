@@ -37,6 +37,8 @@ pub(crate) struct Inner {
     network: Option<String>,
     // files attached to the message being written, as the person picked them
     pub(crate) draft: Vec<commonty_app_core::message::Attached>,
+    // the sitting as last read (0: locked), shared with Device::session
+    seen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct Device {
@@ -57,12 +59,23 @@ pub struct Device {
     pub(crate) security: Option<Box<dyn Authenticator>>,
     pub(crate) passkey: Option<Box<dyn Authenticator>>,
     pub(crate) online: crate::online::Online,
+    // A pending lock denies new client work and closes IPC immediately.
+    // Backend work already in flight may finish before releasing the state.
+    pub(crate) locking: std::sync::atomic::AtomicUsize,
+    // the sitting as last read, for when the state is held (0: locked)
+    seen_session: Arc<std::sync::atomic::AtomicU64>,
+    // the settings as last written, read without waiting on the state
+    settings_copy: Mutex<Settings>,
+    #[cfg(test)]
+    before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
 }
 
 impl Inner {
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
-            // the files' keys go with the client, and what was attached
+            // the files' keys go with the client, and what was attached;
+            // and no program is served from the sitting before
+            self.seen.store(0, std::sync::atomic::Ordering::SeqCst);
             self.client = None;
             self.draft.clear();
         }
@@ -106,6 +119,8 @@ impl Device {
         let settings = fs::read(dir.join("settings.json"))
             .map(|b| Settings::parse(&b))
             .unwrap_or_default();
+        let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
+        let settings_copy = settings.clone();
         Device {
             dir: dir.to_path_buf(),
             store,
@@ -117,6 +132,7 @@ impl Device {
                 synced: 0,
                 network: None,
                 draft: Vec::new(),
+                seen: seen.clone(),
             }),
             cfg,
             users: Mutex::new(None),
@@ -126,6 +142,11 @@ impl Device {
             security,
             passkey,
             online: Default::default(),
+            locking: Default::default(),
+            seen_session: seen.clone(),
+            settings_copy: Mutex::new(settings_copy),
+            #[cfg(test)]
+            before_client_lock: Mutex::new(None),
         }
     }
 
@@ -146,8 +167,9 @@ impl Device {
         d.join("account").exists() || d.join("key").exists()
     }
 
+    /// Never waits on a program's request under way
     pub fn settings(&self) -> Settings {
-        self.inner().settings.clone()
+        self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn status(&self) -> Status {
@@ -175,6 +197,7 @@ impl Device {
             offline: unlocked && self.online.offline(),
             can_scan: cfg!(target_os = "android"),
             git_read_only: cfg!(target_os = "android"),
+            developer: cfg!(desktop),
         }
     }
 
@@ -332,10 +355,18 @@ impl Device {
         crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
     }
 
+    /// Locked: programs are cut off at once (`session` says locked from
+    /// now on), and the key goes as soon as a request under way lets go
     pub fn lock(&self, why: Why) {
+        use std::sync::atomic::Ordering;
+        self.locking.fetch_add(1, Ordering::SeqCst);
+        self.seen_session.store(0, Ordering::SeqCst);
         let mut inner = self.inner();
         let why = inner.lock.lock(why);
         inner.locked(why);
+        self.seen_session.store(0, Ordering::SeqCst);
+        drop(inner);
+        self.locking.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// Unlocked now, without locking for idleness first (the idle tick does)
@@ -364,10 +395,36 @@ impl Device {
         why.is_some()
     }
 
-    pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+    /// Both read and write requests recheck after waiting for the state. A
+    /// lock request must take precedence over work queued behind another call;
+    /// crossing the idle deadline while queued also drops the client first.
+    pub(crate) fn client_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
+        #[cfg(test)]
+        {
+            let pause = self.before_client_lock.lock().unwrap().clone();
+            if let Some(pause) = pause {
+                pause.wait();
+                pause.wait();
+            }
+        }
         let mut inner = self.inner();
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
         let why = inner.lock.tick(now());
         inner.locked(why);
+        if !commonty_agent::server::request_authorized() {
+            return Err("the program's authorization ended".into());
+        }
+        Ok(inner)
+    }
+
+    pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+        let inner = self.client_inner()?;
         match &inner.client {
             Some(c) if inner.lock.is_unlocked() => f(c),
             _ => Err("locked".into()),
@@ -417,6 +474,47 @@ impl Device {
             .map_err(|e| e.to_string())
     }
 
+    /// The sitting while unlocked (the lock's epoch), None while locked: a
+    /// program is served only within the sitting it was allowed in
+    /// Never waits on a request under way: then it answers as last read,
+    /// and locked once a lock is asked for
+    pub fn session(&self) -> Option<u64> {
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        let mut inner = match self.inner.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return self.seen_session.load(Ordering::SeqCst).checked_sub(1);
+            }
+        };
+        let why = inner.lock.tick(now());
+        inner.locked(why);
+        let s = (inner.lock.is_unlocked() && inner.client.is_some()).then(|| inner.lock.epoch());
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        // stored while the state is held: a lock that comes after resets it
+        self.seen_session.store(s.map_or(0, |e| e + 1), Ordering::SeqCst);
+        drop(inner);
+        s
+    }
+
+    /// Developer settings on or off, kept; only agent.rs, after the PIN
+    pub(crate) fn set_developer(&self, on: bool) -> Result<(), String> {
+        let mut inner = self.inner();
+        let mut next = inner.settings.clone();
+        next.developer = on;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
     pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
@@ -426,6 +524,7 @@ impl Device {
         fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
         inner.lock.set_idle_minutes(next.idle_minutes);
         inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
         Ok(next)
     }
 }
@@ -504,6 +603,71 @@ mod tests {
 
     fn device(dir: &Path) -> Device {
         Device::with_store(dir, Box::new(FileStore::new(dir.join("keys"))))
+    }
+
+    #[test]
+    fn pending_lock_refuses_queued_reads_and_writes() {
+        use std::sync::atomic::Ordering;
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        for write in [false, true] {
+            let pause = Arc::new(std::sync::Barrier::new(2));
+            *d.before_client_lock.lock().unwrap() = Some(pause.clone());
+            // Another request holds the state while this call passes its
+            // initial check. Lock's pending flag is set before it can acquire
+            // the mutex, exactly the window while lock() waits for that state.
+            let held = d.inner();
+            let queued = d.clone();
+            let waiter = std::thread::spawn(move || {
+                if write {
+                    queued.with_client_mut(|_| Ok("ran"))
+                } else {
+                    queued.with_client(|_| Ok("ran"))
+                }
+            });
+            pause.wait();
+            d.locking.fetch_add(1, Ordering::SeqCst);
+            pause.wait();
+            drop(held);
+            assert_eq!(waiter.join().unwrap(), Err("locked".into()));
+            d.locking.fetch_sub(1, Ordering::SeqCst);
+            *d.before_client_lock.lock().unwrap() = None;
+        }
+        assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
+        assert_eq!(d.with_client_mut(|_| Ok("ran")), Ok("ran"));
+    }
+
+    #[test]
+    fn idle_expiry_refuses_queued_reads_and_writes() {
+        for write in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            old_device(tmp.path());
+            let d = Arc::new(device(tmp.path()));
+            d.unlock(Some("654321")).unwrap();
+            let pause = Arc::new(std::sync::Barrier::new(2));
+            *d.before_client_lock.lock().unwrap() = Some(pause.clone());
+            let mut held = d.inner();
+            let queued = d.clone();
+            let waiter = std::thread::spawn(move || {
+                if write {
+                    queued.with_client_mut(|_| Ok("ran"))
+                } else {
+                    queued.with_client(|_| Ok("ran"))
+                }
+            });
+            pause.wait();
+            // The holder has crossed the idle deadline before the queued
+            // operation acquires the mutex; no background tick runs first.
+            held.lock.set_idle_minutes(1);
+            let ticket = held.lock.begin_unlock();
+            assert!(held.lock.finish_unlock(ticket, now() - 61));
+            pause.wait();
+            drop(held);
+            assert_eq!(waiter.join().unwrap(), Err("locked".into()));
+            assert!(d.inner().client.is_none());
+        }
     }
 
     #[test]
