@@ -134,30 +134,47 @@ pub struct JobAssignment {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BoxTransport {
-    pub protocol: u32,
     pub fleet: String,
     pub box_key: String,
     pub box_epoch: u64,
     pub release: String,
     pub encryption_key: String,
-    pub endpoint: String,
+    pub protocol: u32,
     pub signature: String,
 }
 impl BoxTransport {
-    pub fn bytes(&self) -> Result<Vec<u8>,String> {
-        let mut transport=self.clone();transport.signature.clear();
-        let mut bytes=b"commonty box encrypted job transport v1\0".to_vec();
-        bytes.extend_from_slice(&serde_json::to_vec(&transport).map_err(|e|e.to_string())?);Ok(bytes)
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        let mut transport = self.clone();
+        transport.signature.clear();
+        let mut bytes = b"commonty-ci/transport/v1\0".to_vec();
+        bytes.extend_from_slice(&serde_json::to_vec(&transport).map_err(|e| e.to_string())?);
+        Ok(bytes)
     }
-    pub fn verify(&self,fleet:&str,box_key:&str,epoch:u64,release:&str)->Result<(),String>{
-        if self.protocol!=1||self.fleet!=fleet||self.box_key!=box_key||self.box_epoch!=epoch||self.release!=release
-            ||!reference(&self.encryption_key)||self.encryption_key=="0".repeat(64)||!self.endpoint.starts_with("https://")
-            ||self.endpoint.ends_with('/')||self.endpoint[8..].contains(['/', '@', '?', '#', '\\'])||self.endpoint.len()>256 {
+    pub fn verify(
+        &self,
+        fleet: &str,
+        box_key: &str,
+        epoch: u64,
+        release: &str,
+    ) -> Result<(), String> {
+        if self.protocol != 1
+            || self.fleet != fleet
+            || self.box_key != box_key
+            || self.box_epoch != epoch
+            || self.release != release
+            || !reference(&self.encryption_key)
+            || self.encryption_key == "0".repeat(64)
+        {
             return Err("invalid or wrong target encryption attestation".into());
         }
-        let sig=ed25519_dalek::Signature::from_slice(&hex::decode(&self.signature).map_err(|_|"transport signature encoding")?).map_err(|_|"transport signature size")?;
-        ed25519_dalek::VerifyingKey::from_bytes(&crate::authority::key(box_key)?).map_err(|_|"transport identity key")?
-            .verify_strict(&self.bytes()?,&sig).map_err(|_|"transport signature invalid".into())
+        let sig = ed25519_dalek::Signature::from_slice(
+            &hex::decode(&self.signature).map_err(|_| "transport signature encoding")?,
+        )
+        .map_err(|_| "transport signature size")?;
+        ed25519_dalek::VerifyingKey::from_bytes(&crate::authority::key(box_key)?)
+            .map_err(|_| "transport identity key")?
+            .verify_strict(&self.bytes()?, &sig)
+            .map_err(|_| "transport signature invalid".into())
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -212,13 +229,20 @@ pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<Str
 mod authorization_bytes {
     use base64::Engine;
     use serde::{Deserialize, Deserializer, Serializer};
-    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok,S::Error> {
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
     }
-    pub fn deserialize<'de,D: Deserializer<'de>>(deserializer:D)->Result<Vec<u8>,D::Error>{
-        let encoded=String::deserialize(deserializer)?;
-        if encoded.len()>4*super::MAX_PROOF.div_ceil(3){return Err(serde::de::Error::custom("authorization bounds"))}
-        let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
-        if bytes.len()>super::MAX_PROOF{return Err(serde::de::Error::custom("authorization bounds"))}Ok(bytes)
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        if encoded.len() > 4 * super::MAX_PROOF.div_ceil(3) {
+            return Err(serde::de::Error::custom("authorization bounds"));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(serde::de::Error::custom)?;
+        if bytes.len() > super::MAX_PROOF {
+            return Err(serde::de::Error::custom("authorization bounds"));
+        }
+        Ok(bytes)
     }
 }

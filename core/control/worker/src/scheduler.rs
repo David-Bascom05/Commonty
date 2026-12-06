@@ -22,6 +22,9 @@ pub struct Node {
     pub id: u64,
     pub epoch: u64,
     pub key: String,
+    /// Routing hint only; clients independently verify box-signed encryption metadata.
+    #[serde(default)]
+    pub endpoint: Option<String>,
     /// Coarse observed home, never an owner/group identity or trust label.
     pub home: String,
     pub architecture: String,
@@ -249,6 +252,21 @@ impl State {
         scope: Option<&JobScope>,
         now: u64,
     ) -> Result<(), String> {
+        let wire_used: usize = self
+            .assignments
+            .values()
+            .filter(|a| a.box_id == node.id && a.desired)
+            .map(|a| serde_json::to_vec(a).map_or(usize::MAX, |b| b.len()))
+            .try_fold(0_usize, |sum, n| sum.checked_add(n))
+            .unwrap_or(usize::MAX);
+        let estimate = serde_json::to_vec(request)
+            .map_err(|e| e.to_string())?
+            .len()
+            .saturating_mul(2)
+            .saturating_add(2048);
+        if wire_used.saturating_add(estimate) > 24 * 1024 {
+            return Err("per-box plan wire budget".into());
+        }
         if core::reserve_resources(self.remaining(node.id)?, scalar(request)).is_none() {
             return Err("cpu/memory/scratch capacity or headroom".into());
         }
@@ -284,6 +302,15 @@ impl State {
         scope: Option<&JobScope>,
         now: u64,
     ) -> Result<(), String> {
+        if self
+            .assignments
+            .values()
+            .filter(|a| a.box_id == node.id && a.desired)
+            .count()
+            >= 32
+        {
+            return Err("agent assignment budget exhausted".into());
+        }
         if node.lifecycle != Lifecycle::Active {
             return Err("box departing or revoked".into());
         }
@@ -906,6 +933,13 @@ impl State {
             return Err("result outside authenticated box assignment".into());
         }
         let job = self.jobs.get_mut(&result.job).ok_or("unknown result job")?;
+        if let Some(accepted) = &job.accepted {
+            return if accepted.verification_bytes()? == result.verification_bytes()? {
+                Ok(())
+            } else {
+                Err("conflicting accepted result candidate".into())
+            };
+        }
         if job.assignment != Some(result.assignment) || job.status != JobStatus::Running {
             return Err("obsolete result candidate".into());
         }

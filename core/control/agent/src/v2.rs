@@ -2,10 +2,10 @@
 //! authorization of private inputs and effects remains at their recipients.
 use commonty_control_worker::{
     contracts::{Adapter, ServiceContract},
-    engine::{BoxPlan, Report},
+    engine::{BoxPlan, FailedAttempt, Report},
     protocol::{AttemptResult, JobAssignment, ResourceRequest},
     scheduler::Assignment,
-    wire::{digest, Envelope},
+    wire::{Envelope, digest},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
@@ -18,6 +18,8 @@ pub struct Config {
     pub box_epoch: u64,
     pub controller_epoch: u64,
     pub controller_key: String,
+    pub authority_key: String,
+    pub pair_endpoint: Option<String>,
     pub endpoint: String,
     pub box_name: String,
     pub release_keys: Vec<String>,
@@ -36,6 +38,7 @@ pub struct Journal {
     pub desired: Option<BoxPlan>,
     pub applied: BTreeMap<u64, Assignment>,
     pub stopped: Vec<u64>,
+    pub failed: Vec<FailedAttempt>,
     pub candidates: Vec<AttemptResult>,
     pub events: Vec<u64>,
 }
@@ -171,13 +174,25 @@ pub fn verify(
     }
     Ok(plan)
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionState {
+    AwaitingInput,
+    Prepared,
+    Running,
+    Candidate,
+    Unknown,
+    Accepted,
+    Cancelled,
+}
+#[derive(Clone, Debug)]
+pub struct Observation {
+    pub state: ExecutionState,
+    pub candidate: Option<AttemptResult>,
+}
 pub trait Driver {
     fn service(&mut self, adapter: Adapter, running: bool) -> Result<(), String>;
-    fn job(
-        &mut self,
-        assignment: &JobAssignment,
-        action: &str,
-    ) -> Result<Option<AttemptResult>, String>;
+    fn job(&mut self, assignment: &JobAssignment, action: &str) -> Result<Observation, String>;
 }
 /// Desired journal must be durable before calling this. Partial applies remain
 /// retryable; the CI executor's exact-attempt journal prevents duplicate start.
@@ -214,7 +229,18 @@ pub fn apply(
             .find(|c| c.id == assignment.service)
             .ok_or("installed adapter disappeared")?;
         if let Some(job) = &assignment.job {
-            if let Some(candidate) = driver.job(job, "ensure")? {
+            let observed = driver.job(job, "ensure")?;
+            if matches!(
+                observed.state,
+                ExecutionState::Unknown | ExecutionState::Cancelled
+            ) && !journal.failed.iter().any(|f| f.assignment == job.id)
+            {
+                journal.failed.push(FailedAttempt {
+                    assignment: job.id,
+                    generation: job.generation,
+                });
+            }
+            if let Some(candidate) = observed.candidate {
                 if candidate.job != job.job
                     || candidate.assignment != job.id
                     || candidate.attempt != job.attempt
@@ -254,6 +280,7 @@ pub fn report(
         .checked_add(1)
         .ok_or("report sequence exhausted")?;
     let payload = Report {
+        failed: journal.failed.clone(),
         applied: journal.applied.keys().copied().collect(),
         stopped: journal.stopped.clone(),
         candidates: journal.candidates.clone(),
@@ -286,6 +313,7 @@ pub fn receive(
     journal.desired = Some(plan);
     journal.pending = None;
     journal.stopped.clear();
+    journal.failed.clear();
     journal.candidates.clear();
     journal.events.clear();
     Ok(())

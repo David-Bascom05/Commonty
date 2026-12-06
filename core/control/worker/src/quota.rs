@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub struct Ledger {
     pub buckets: BTreeMap<String, Bucket>,
     pub holds: BTreeMap<String, Hold>,
+    pub revision: u64,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Bucket {
@@ -19,6 +20,9 @@ pub struct Hold {
     pub minutes: u64,
     pub started: bool,
     pub settled: bool,
+    pub started_at: Option<u64>,
+    pub charged_minutes: Option<u64>,
+    pub final_revision: Option<u64>,
 }
 pub fn hold_id(job: &str, attempt: u64) -> String {
     format!("{job}/{attempt}")
@@ -57,19 +61,23 @@ impl Ledger {
                 minutes: quota.reserved_minutes,
                 started: false,
                 settled: false,
+                started_at: None,
+                charged_minutes: None,
+                final_revision: None,
             },
         );
         Ok(())
     }
-    pub fn start(&mut self, id: &str) -> Result<u64, String> {
+    pub fn start(&mut self, id: &str, now: u64) -> Result<u64, String> {
         let hold = self
             .holds
             .get_mut(id)
             .ok_or("execution has no quota hold")?;
-        if hold.settled || hold.started {
+        if hold.settled {
             return Err("quota hold already used".into());
         }
         hold.started = true;
+        hold.started_at.get_or_insert(now);
         Ok(hold.minutes)
     }
     /// Only independent verifier-approved usage may refund a started attempt.
@@ -87,6 +95,10 @@ impl Ledger {
         if spent > hold.minutes {
             return Err("usage exceeds grant".into());
         }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("quota revision exhausted")?;
         if let Some(key) = &hold.bucket {
             let bucket = self.buckets.get_mut(key).ok_or("quota bucket missing")?;
             let reserved = bucket
@@ -101,6 +113,79 @@ impl Ledger {
             bucket.spent = used;
         }
         hold.settled = true;
+        hold.charged_minutes = Some(spent);
+        hold.final_revision = Some(revision);
+        self.revision = revision;
         Ok(())
+    }
+}
+
+/// Authenticated controller wall time, never host-reported runtime. Only call
+/// after owner-verifier acceptance; loss and ambiguous outcomes settle full.
+pub fn terminal_minutes(hold: &Hold, now: u64) -> Result<u64, String> {
+    let start = hold
+        .started_at
+        .ok_or("attempt has no accepted execution start")?;
+    let seconds = now
+        .checked_sub(start)
+        .ok_or("controller clock moved backwards")?;
+    Ok((seconds / 60 + u64::from(seconds % 60 != 0))
+        .max(1)
+        .min(hold.minutes))
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finalized {
+    pub fleet: String,
+    pub hold: String,
+    pub subject: String,
+    pub bucket: String,
+    pub period: u64,
+    pub reserved_minutes: u64,
+    pub charged_minutes: u64,
+    pub revision: u64,
+    pub signature: String,
+}
+impl Finalized {
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        let mut record = self.clone();
+        record.signature.clear();
+        let mut bytes = b"commonty controller finalized quota hold v1\0".to_vec();
+        bytes.extend(serde_json::to_vec(&record).map_err(|e| e.to_string())?);
+        Ok(bytes)
+    }
+}
+impl Ledger {
+    pub fn finalized(
+        &self,
+        fleet: &str,
+        id: &str,
+        subject: &str,
+        signer: &ed25519_dalek::SigningKey,
+    ) -> Result<Finalized, String> {
+        use ed25519_dalek::Signer;
+        let hold = self.holds.get(id).ok_or("quota hold absent")?;
+        if !hold.settled {
+            return Err("quota hold is not final".into());
+        }
+        let (bucket, period) = hold
+            .bucket
+            .as_ref()
+            .ok_or("own-hardware quota does not mint refunds")?
+            .split_once('/')
+            .ok_or("quota bucket encoding")?;
+        let mut record = Finalized {
+            fleet: fleet.into(),
+            hold: id.into(),
+            subject: subject.into(),
+            bucket: bucket.into(),
+            period: period.parse().map_err(|_| "quota period")?,
+            reserved_minutes: hold.minutes,
+            charged_minutes: hold.charged_minutes.ok_or("quota settlement absent")?,
+            revision: hold.final_revision.ok_or("quota revision absent")?,
+            signature: String::new(),
+        };
+        record.signature = hex::encode(signer.sign(&record.bytes()?).to_bytes());
+        Ok(record)
     }
 }

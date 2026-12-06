@@ -74,6 +74,7 @@ impl Deployment {
                 now,
             )?;
             let mut node = pin.node.clone();
+            node.endpoint = pin.origins.get(&crate::protocol::CI_SERVICE).cloned();
             node.release = admitted.release.clone();
             node.release_counter = admitted.counter;
             node.installed.clear();

@@ -6,7 +6,7 @@ use crate::{
     quota::{self, Ledger},
     releases::ReleaseState,
     scheduler::{Assignment, JobStatus, State},
-    wire::{digest, Envelope},
+    wire::{Envelope, digest},
 };
 use commonty_accounts_worker::fleet::Authorization;
 use ed25519_dalek::SigningKey;
@@ -52,6 +52,7 @@ pub struct Engine {
 #[serde(deny_unknown_fields)]
 pub struct StartPermit {
     pub assignment: u64,
+    pub execute: bool,
     pub input: String,
     pub authorization: Authorization,
 }
@@ -70,7 +71,15 @@ pub struct Approval {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct FailedAttempt {
+    pub assignment: u64,
+    pub generation: u64,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Report {
+    #[serde(default)]
+    pub failed: Vec<FailedAttempt>,
     pub applied: Vec<u64>,
     pub stopped: Vec<u64>,
     pub candidates: Vec<AttemptResult>,
@@ -261,8 +270,8 @@ impl Engine {
                         engine.reconcile(now)?;
                         "\"queued\"".into()
                     }
-                    "start" => {
-                        let permit: StartPermit = serde_json::from_str(&req.payload)
+                    "start" | "prepare" => {
+                        let mut permit: StartPermit = serde_json::from_str(&req.payload)
                             .map_err(|_| "start permit encoding")?;
                         let assignment = engine
                             .state
@@ -292,6 +301,10 @@ impl Engine {
                             return Err(
                                 "assigned box or resource grant is no longer eligible".into()
                             );
+                        }
+                        permit.execute=req.operation=="start";
+                        if permit.execute {
+                            if engine.quota.start(&quota::hold_id(&job.job,job.attempt),now)? != job.budget_minutes {return Err("execution budget differs from quota hold".into())}
                         }
                         engine.state.authority_revision = engine
                             .state
@@ -390,13 +403,31 @@ impl Engine {
                         if !current_scope.permits(assigned) {
                             return Err("result target or grant no longer eligible".into());
                         }
+                        let hold_id=quota::hold_id(&approval.result.job,approval.result.attempt);
+                        let hold=engine.quota.holds.get(&hold_id).ok_or("result quota hold absent")?;
+                        let minutes=if approval.result.effect_outcome==crate::protocol::EffectOutcome::Unknown {hold.minutes}else{quota::terminal_minutes(hold,now)?};
                         let result = engine.state.accept_result(approval.result)?;
+                        engine.quota.settle(&hold_id,Some(minutes))?;
                         engine.state.authority_revision = engine
                             .state
                             .authority_revision
                             .max(approval.authorization.policy_revision);
                         engine.settle_retired()?;
                         serde_json::to_string(&result).map_err(|e| e.to_string())?
+                    }
+                    "target" => {
+                        let id:u64=serde_json::from_str(&req.payload).map_err(|_|"assignment ID encoding")?;
+                        let a=engine.state.assignments.get(&id).ok_or("assignment absent")?;
+                        let job=a.job.as_ref().ok_or("not a job assignment")?;
+                        if job.subject!=req.subject{return Err("not this job subject".into())}
+                        let node=engine.state.nodes.get(&a.box_id).ok_or("target absent")?;
+                        serde_json::to_string(&serde_json::json!({"assignment":job,"box_key":node.key,"endpoint":node.endpoint})).map_err(|e|e.to_string())?
+                    }
+                    "quota-refund" => {
+                        let id:String=serde_json::from_str(&req.payload).map_err(|_|"hold ID encoding")?;
+                        let (job_id,_)=id.split_once('/').ok_or("hold ID")?;
+                        if engine.state.jobs.get(job_id).is_none_or(|j|j.scope.result_key!=req.subject){return Err("not this quota subject".into())}
+                        serde_json::to_string(&engine.quota.finalized(&config.fleet,&id,&req.subject,signer)?).map_err(|e|e.to_string())?
                     }
                     "inspect" | "cancel" => {
                         let id: String =
@@ -513,20 +544,6 @@ impl Engine {
             }
             let generation = engine.state.generation;
             engine.state.reconcile(now)?;
-            for assignment in engine
-                .state
-                .assignments
-                .values()
-                .filter(|a| a.generation > generation)
-            {
-                if let Some(job) = &assignment.job {
-                    if engine.quota.start(&quota::hold_id(&job.job, job.attempt))?
-                        != job.budget_minutes
-                    {
-                        return Err("execution budget differs from quota hold".into());
-                    }
-                }
-            }
             let replacements: Vec<_> = engine
                 .state
                 .assignments
@@ -578,9 +595,10 @@ impl Engine {
             return Err("replayed box report".into());
         }
         let report: Report = serde_json::from_str(&req.payload).map_err(|_| "invalid report")?;
-        if report.applied.len() > 64
+        if report.failed.len() > 32
+            || report.applied.len() > 64
             || report.stopped.len() > 64
-            || report.candidates.len() > 8
+            || report.candidates.len() > 32
             || report.acknowledged_events.len() > 64
         {
             return Err("report bounds".into());
@@ -588,15 +606,21 @@ impl Engine {
         self.transaction(|engine| {
             let node = engine.state.nodes.get_mut(&req.sender).ok_or("box missing")?;
             node.sequence = req.sequence; node.seen = now;
+            let unknown_applied: Vec<_> = report.applied.iter().copied().filter(|id|!engine.state.assignments.contains_key(id)).collect();
             for id in report.applied {
-                let a = engine.state.assignments.get_mut(&id).ok_or("unknown applied assignment")?;
+                let Some(a) = engine.state.assignments.get_mut(&id) else { continue };
                 if a.box_id != req.sender || a.box_epoch != req.epoch { return Err("wrong applied assignment".into()); }
                 if a.desired { a.applied = true; }
             }
+            for failed in report.failed {
+                let Some(a) = engine.state.assignments.get(&failed.assignment) else { continue };
+                if a.box_id != req.sender || a.box_epoch != req.epoch || a.generation != failed.generation || a.job.is_none() { return Err("failed attempt outside box scope".into()); }
+                engine.state.retire(failed.assignment,"executor lost execution; outcome unknown")?;
+            }
             for id in report.stopped { engine.state.stopped(req.sender, req.epoch, id)?; }
-            for result in report.candidates { engine.state.result_candidate(req.sender, req.epoch, result)?; }
+            for result in report.candidates { if engine.state.assignments.get(&result.assignment).is_some_and(|a|a.desired) { engine.state.result_candidate(req.sender, req.epoch, result)?; } }
             for id in report.acknowledged_events {
-                let event = engine.state.outbox.iter_mut().find(|e| e.id == id).ok_or("unknown event")?;
+                let Some(event) = engine.state.outbox.iter_mut().find(|e| e.id == id) else { continue };
                 match event.kind {
                     crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == req.sender => event.acknowledged = true,
                     _ => return Err("event belongs to another recipient".into()),
@@ -608,7 +632,7 @@ impl Engine {
                 .map(|r|digest(r.signed.message.as_bytes())).unwrap_or_default();
             let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
                 assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),
-                stops: engine.state.assignments.values().filter(|a| a.box_id == req.sender && !a.desired).map(|a| a.id).collect(),
+                stops: engine.state.assignments.values().filter(|a| a.box_id == req.sender && !a.desired).map(|a| a.id).chain(unknown_applied).take(64).collect(),
                 events: engine.state.outbox.iter().filter(|e| !e.acknowledged && matches!(e.kind, crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == req.sender)).map(|e| e.id).take(64).collect() };
             let reply = engine.reply(config, format!("box/{}", req.sender), "plan-v2".into(), serde_json::to_string(&plan).map_err(|e| e.to_string())?, now, signer)?;
             engine.record(journal, fingerprint, reply, now)
@@ -690,5 +714,33 @@ impl Engine {
                 now,
             )
         })
+    }
+}
+
+impl Engine {
+    pub fn heartbeat_only(&self, box_id: u64, payload: &str) -> bool {
+        let Ok(report) = serde_json::from_str::<Report>(payload) else {
+            return false;
+        };
+        if report.pressure
+            || !report.failed.is_empty()
+            || !report.stopped.is_empty()
+            || !report.candidates.is_empty()
+            || !report.acknowledged_events.is_empty()
+            || report.applied.len() > 64
+        {
+            return false;
+        }
+        let current: std::collections::BTreeSet<_> = self
+            .state
+            .assignments
+            .values()
+            .filter(|a| a.box_id == box_id && a.desired && a.applied)
+            .map(|a| a.id)
+            .collect();
+        let reported: std::collections::BTreeSet<_> = report.applied.iter().copied().collect();
+        reported.len()==report.applied.len() && reported==current
+            && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired))
+            && !self.state.outbox.iter().any(|e|!e.acknowledged&&matches!(e.kind,crate::scheduler::EventKind::Assign{box_id:id,..}|crate::scheduler::EventKind::Stop{box_id:id,..} if id==box_id))
     }
 }

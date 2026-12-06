@@ -1,4 +1,4 @@
-use commonty_accounts_worker::fleet::{authorization_bytes, Authorization, Quota, Target};
+use commonty_accounts_worker::fleet::{Authorization, Quota, Target, authorization_bytes};
 use commonty_control_worker::{
     authority::{Challenge, ClientRequest},
     contracts::*,
@@ -99,6 +99,7 @@ fn setup() -> (Engine, Config) {
                 id,
                 epoch: 1,
                 key: public(id as u8 + 10),
+                endpoint: Some(format!("https://box{id}.example.test")),
                 home: format!("home{id}"),
                 architecture: "x86_64".into(),
                 capabilities: vec![],
@@ -198,6 +199,35 @@ fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
     e.client(c, &r, now, &key(1)).unwrap();
     s
 }
+fn permit(
+    e: &mut Engine,
+    c: &Config,
+    id: &str,
+    operation: &str,
+    now: u64,
+) -> commonty_control_worker::engine::StartPermit {
+    let a = e.state.assignments[&e.state.jobs[id].assignment.unwrap()]
+        .job
+        .clone()
+        .unwrap();
+    let nonce = challenge(e, c, now);
+    let input = hash(99);
+    let authorization = proof(e, c, &nonce, &start_scope(&a, &input).unwrap(), now);
+    let permit = commonty_control_worker::engine::StartPermit {
+        assignment: a.id,
+        execute: operation != "start",
+        input,
+        authorization,
+    };
+    let r = request(
+        c,
+        &nonce,
+        operation,
+        serde_json::to_string(&permit).unwrap(),
+        now,
+    );
+    serde_json::from_str(&e.client(c, &r, now, &key(1)).unwrap().payload).unwrap()
+}
 #[test]
 fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
     let (mut e, c) = setup();
@@ -233,6 +263,7 @@ fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
 fn lost_attempt_requires_fresh_scope_and_charges_once() {
     let (mut e, c) = setup();
     let mut submission = submit(&mut e, &c, 31, 100);
+    permit(&mut e, &c, &hash(31), "start", 100);
     let a = e.state.jobs[&hash(31)].assignment.unwrap();
     let box_id = e.state.assignments[&a].box_id;
     for n in e.state.nodes.values_mut() {
@@ -267,6 +298,7 @@ fn lost_attempt_requires_fresh_scope_and_charges_once() {
 fn result_is_candidate_until_subject_approves_exact_bytes() {
     let (mut e, c) = setup();
     submit(&mut e, &c, 32, 100);
+    permit(&mut e, &c, &hash(32), "start", 100);
     let a = e.state.assignments[&e.state.jobs[&hash(32)].assignment.unwrap()].clone();
     let mut result = AttemptResult {
         job: hash(32),
@@ -404,10 +436,11 @@ fn named_uncertainty_blocks_reuse_without_recipient_release() {
         .stopped(e.state.assignments[&id].box_id, 1, id)
         .unwrap();
     assert_eq!(e.state.assignments[&id].resources.named.len(), 1);
-    assert!(e
-        .state
-        .resource_released(id, &resource, "lying-box")
-        .is_err());
+    assert!(
+        e.state
+            .resource_released(id, &resource, "lying-box")
+            .is_err()
+    );
     e.state
         .resource_released(id, &resource, "license-authority")
         .unwrap();
@@ -417,56 +450,293 @@ fn named_uncertainty_blocks_reuse_without_recipient_release() {
 
 #[test]
 fn fresh_start_receipt_cannot_substitute_another_owned_target() {
-    let (mut e,c)=setup();submit(&mut e,&c,35,100);
-    let assignment=e.state.assignments[&e.state.jobs[&hash(35)].assignment.unwrap()].job.clone().unwrap();
-    let nonce=challenge(&mut e,&c,101);let input=hash(99);
-    let mut authorization=proof(&e,&c,&nonce,&start_scope(&assignment,&input).unwrap(),101);
-    let assigned_key=hex::decode(&e.state.nodes[&assignment.box_id].key).unwrap();
-    authorization.targets.retain(|target|target.box_key.as_slice()!=assigned_key.as_slice());
-    authorization.signature=hex::encode(key(2).sign(&authorization_bytes(&authorization)).to_bytes());
-    let permit=commonty_control_worker::engine::StartPermit{assignment:assignment.id,input,authorization};
-    let req=request(&c,&nonce,"start",serde_json::to_string(&permit).unwrap(),101);
-    assert!(e.client(&c,&req,101,&key(1)).unwrap_err().contains("no longer eligible"));
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 35, 100);
+    let assignment = e.state.assignments[&e.state.jobs[&hash(35)].assignment.unwrap()]
+        .job
+        .clone()
+        .unwrap();
+    let nonce = challenge(&mut e, &c, 101);
+    let input = hash(99);
+    let mut authorization = proof(
+        &e,
+        &c,
+        &nonce,
+        &start_scope(&assignment, &input).unwrap(),
+        101,
+    );
+    let assigned_key = hex::decode(&e.state.nodes[&assignment.box_id].key).unwrap();
+    authorization
+        .targets
+        .retain(|target| target.box_key.as_slice() != assigned_key.as_slice());
+    authorization.signature =
+        hex::encode(key(2).sign(&authorization_bytes(&authorization)).to_bytes());
+    let permit = commonty_control_worker::engine::StartPermit {
+        assignment: assignment.id,
+        execute: true,
+        input,
+        authorization,
+    };
+    let req = request(
+        &c,
+        &nonce,
+        "start",
+        serde_json::to_string(&permit).unwrap(),
+        101,
+    );
+    assert!(
+        e.client(&c, &req, 101, &key(1))
+            .unwrap_err()
+            .contains("no longer eligible")
+    );
     assert!(e.challenges.pending.contains_key(&nonce));
 }
 #[test]
 fn lost_unknown_effect_is_held_even_with_an_available_box() {
-    let (mut e,c)=setup();let nonce=challenge(&mut e,&c,100);
-    let mut submission=JobSubmission{id:hash(36),service:4,manifest:hash(20),requirements:resources(100),effect:EffectClass::Unknown,authorization:vec![]};
-    submission.authorization=serde_json::to_vec(&proof(&e,&c,&nonce,&submission.scope_digest().unwrap(),100)).unwrap();
-    let req=request(&c,&nonce,"submit",serde_json::to_string(&submission).unwrap(),100);e.client(&c,&req,100,&key(1)).unwrap();
-    let assignment=e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].clone();
-    for node in e.state.nodes.values_mut(){if node.id!=assignment.box_id{node.seen=230;}}
-    e.reconcile(230).unwrap();assert_eq!(e.state.jobs[&submission.id].status,JobStatus::Held);
-    assert_eq!(e.state.jobs[&submission.id].attempt,1);
+    let (mut e, c) = setup();
+    let nonce = challenge(&mut e, &c, 100);
+    let mut submission = JobSubmission {
+        id: hash(36),
+        service: 4,
+        manifest: hash(20),
+        requirements: resources(100),
+        effect: EffectClass::Unknown,
+        authorization: vec![],
+    };
+    submission.authorization = serde_json::to_vec(&proof(
+        &e,
+        &c,
+        &nonce,
+        &submission.scope_digest().unwrap(),
+        100,
+    ))
+    .unwrap();
+    let req = request(
+        &c,
+        &nonce,
+        "submit",
+        serde_json::to_string(&submission).unwrap(),
+        100,
+    );
+    e.client(&c, &req, 100, &key(1)).unwrap();
+    let assignment = e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].clone();
+    for node in e.state.nodes.values_mut() {
+        if node.id != assignment.box_id {
+            node.seen = 230;
+        }
+    }
+    e.reconcile(230).unwrap();
+    assert_eq!(e.state.jobs[&submission.id].status, JobStatus::Held);
+    assert_eq!(e.state.jobs[&submission.id].attempt, 1);
 }
 #[test]
 fn departed_box_gets_stops_even_when_reporting_old_applied_work() {
-    let (mut e,c)=setup();e.reconcile(100).unwrap();let assignment=e.state.assignments.values().next().unwrap().clone();
-    e.state.exclude(assignment.box_id,assignment.box_epoch,1,Lifecycle::Departing).unwrap();
-    let report=commonty_control_worker::engine::Report{applied:vec![assignment.id],..Default::default()};
-    let req=commonty_control_worker::wire::Envelope{fleet:c.fleet.clone(),audience:"control-v2".into(),sender:assignment.box_id,epoch:assignment.box_epoch,sequence:1,expires:190,operation:"report-v2".into(),payload:serde_json::to_string(&report).unwrap(),signature:String::new()}.sign(&key(assignment.box_id as u8+10)).unwrap();
-    let response=e.report(&c,&req,101,&key(1)).unwrap();let plan:commonty_control_worker::engine::BoxPlan=serde_json::from_str(&response.payload).unwrap();
-    assert!(plan.stops.contains(&assignment.id));assert!(plan.assignments.is_empty());
+    let (mut e, c) = setup();
+    e.reconcile(100).unwrap();
+    let assignment = e.state.assignments.values().next().unwrap().clone();
+    e.state
+        .exclude(
+            assignment.box_id,
+            assignment.box_epoch,
+            1,
+            Lifecycle::Departing,
+        )
+        .unwrap();
+    let report = commonty_control_worker::engine::Report {
+        applied: vec![assignment.id],
+        ..Default::default()
+    };
+    let req = commonty_control_worker::wire::Envelope {
+        fleet: c.fleet.clone(),
+        audience: "control-v2".into(),
+        sender: assignment.box_id,
+        epoch: assignment.box_epoch,
+        sequence: 1,
+        expires: 190,
+        operation: "report-v2".into(),
+        payload: serde_json::to_string(&report).unwrap(),
+        signature: String::new(),
+    }
+    .sign(&key(assignment.box_id as u8 + 10))
+    .unwrap();
+    let response = e.report(&c, &req, 101, &key(1)).unwrap();
+    let plan: commonty_control_worker::engine::BoxPlan =
+        serde_json::from_str(&response.payload).unwrap();
+    assert!(plan.stops.contains(&assignment.id));
+    assert!(plan.assignments.is_empty());
 }
 #[test]
 fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
-    let (mut e,c)=setup();e.state.services.get_mut(&4).unwrap().contract.required_features.push("artifact-receiver-v1".into());
-    let nonce=challenge(&mut e,&c,100);
-    let mut submission=JobSubmission{id:hash(37),service:4,manifest:hash(20),requirements:resources(100),effect:EffectClass::Fenced,authorization:vec![]};
-    submission.authorization=serde_json::to_vec(&proof(&e,&c,&nonce,&submission.scope_digest().unwrap(),100)).unwrap();
-    e.client(&c,&request(&c,&nonce,"submit",serde_json::to_string(&submission).unwrap(),100),100,&key(1)).unwrap();
-    let assignment=e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].job.clone().unwrap();
-    let bytes=b"verified output manifest".to_vec();
-    let mut grant=commonty_control_worker::receiver::Grant{fleet:c.fleet.clone(),recipient:commonty_control_worker::receiver::RECIPIENT.into(),job:submission.id.clone(),assignment:assignment.id,attempt:1,epoch:1,generation:assignment.generation,operation:commonty_control_worker::receiver::operation_id(&submission.id),object:digest(&bytes),expires:130,signature:String::new()};
-    grant.signature=hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());
-    let object=e.receiver.commit(&e.state,&c.fleet,&grant,bytes.clone(),101).unwrap();assert_eq!(e.receiver.commit(&e.state,&c.fleet,&grant,bytes.clone(),101).unwrap(),object);
-    let mut fabricated=grant.clone();fabricated.generation+=1;fabricated.signature=hex::encode(key(3).sign(&fabricated.bytes().unwrap()).to_bytes());assert!(e.receiver.commit(&e.state,&c.fleet,&fabricated,bytes.clone(),101).is_err());
-    for node in e.state.nodes.values_mut(){if node.id!=assignment.box_id{node.seen=230;}}
-    e.reconcile(230).unwrap();assert_eq!(e.state.jobs[&submission.id].status,JobStatus::Queued);
-    let nonce=challenge(&mut e,&c,231);submission.authorization=serde_json::to_vec(&proof(&e,&c,&nonce,&submission.scope_digest().unwrap(),231)).unwrap();
-    e.client(&c,&request(&c,&nonce,"renew",serde_json::to_string(&submission).unwrap(),231),231,&key(1)).unwrap();
-    let next=e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].job.as_ref().unwrap();assert!(e.receiver.fences[&submission.id].generation>grant.generation);assert_eq!(e.receiver.fences[&submission.id].generation,next.generation);
-    grant.expires=260;grant.signature=hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());assert!(e.receiver.commit(&e.state,&c.fleet,&grant,bytes,231).is_err());
-    assert_eq!(e.receiver.commits.len(),1);
+    let (mut e, c) = setup();
+    e.state
+        .services
+        .get_mut(&4)
+        .unwrap()
+        .contract
+        .required_features
+        .push("artifact-receiver-v1".into());
+    let nonce = challenge(&mut e, &c, 100);
+    let mut submission = JobSubmission {
+        id: hash(37),
+        service: 4,
+        manifest: hash(20),
+        requirements: resources(100),
+        effect: EffectClass::Fenced,
+        authorization: vec![],
+    };
+    submission.authorization = serde_json::to_vec(&proof(
+        &e,
+        &c,
+        &nonce,
+        &submission.scope_digest().unwrap(),
+        100,
+    ))
+    .unwrap();
+    e.client(
+        &c,
+        &request(
+            &c,
+            &nonce,
+            "submit",
+            serde_json::to_string(&submission).unwrap(),
+            100,
+        ),
+        100,
+        &key(1),
+    )
+    .unwrap();
+    let assignment = e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()]
+        .job
+        .clone()
+        .unwrap();
+    let bytes = b"verified output manifest".to_vec();
+    let mut grant = commonty_control_worker::receiver::Grant {
+        fleet: c.fleet.clone(),
+        recipient: commonty_control_worker::receiver::RECIPIENT.into(),
+        job: submission.id.clone(),
+        assignment: assignment.id,
+        attempt: 1,
+        epoch: 1,
+        generation: assignment.generation,
+        operation: commonty_control_worker::receiver::operation_id(&submission.id),
+        object: digest(&bytes),
+        expires: 130,
+        signature: String::new(),
+    };
+    grant.signature = hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());
+    let object = e
+        .receiver
+        .commit(&e.state, &c.fleet, &grant, bytes.clone(), 101)
+        .unwrap();
+    assert_eq!(
+        e.receiver
+            .commit(&e.state, &c.fleet, &grant, bytes.clone(), 101)
+            .unwrap(),
+        object
+    );
+    let mut fabricated = grant.clone();
+    fabricated.generation += 1;
+    fabricated.signature = hex::encode(key(3).sign(&fabricated.bytes().unwrap()).to_bytes());
+    assert!(
+        e.receiver
+            .commit(&e.state, &c.fleet, &fabricated, bytes.clone(), 101)
+            .is_err()
+    );
+    for node in e.state.nodes.values_mut() {
+        if node.id != assignment.box_id {
+            node.seen = 230;
+        }
+    }
+    e.reconcile(230).unwrap();
+    assert_eq!(e.state.jobs[&submission.id].status, JobStatus::Queued);
+    let nonce = challenge(&mut e, &c, 231);
+    submission.authorization = serde_json::to_vec(&proof(
+        &e,
+        &c,
+        &nonce,
+        &submission.scope_digest().unwrap(),
+        231,
+    ))
+    .unwrap();
+    e.client(
+        &c,
+        &request(
+            &c,
+            &nonce,
+            "renew",
+            serde_json::to_string(&submission).unwrap(),
+            231,
+        ),
+        231,
+        &key(1),
+    )
+    .unwrap();
+    let next = e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()]
+        .job
+        .as_ref()
+        .unwrap();
+    assert!(e.receiver.fences[&submission.id].generation > grant.generation);
+    assert_eq!(
+        e.receiver.fences[&submission.id].generation,
+        next.generation
+    );
+    grant.expires = 260;
+    grant.signature = hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());
+    assert!(
+        e.receiver
+            .commit(&e.state, &c.fleet, &grant, bytes, 231)
+            .is_err()
+    );
+    assert_eq!(e.receiver.commits.len(), 1);
+}
+
+#[test]
+fn prepare_does_not_bill_start_refresh_never_resets_and_refund_is_immutable() {
+    let (mut e, c) = setup();
+    let submission = submit(&mut e, &c, 39, 100);
+    let hold = commonty_control_worker::quota::hold_id(&submission.id, 1);
+    assert!(!permit(&mut e, &c, &submission.id, "prepare", 101).execute);
+    assert!(!e.quota.holds[&hold].started);
+    assert!(permit(&mut e, &c, &submission.id, "start", 102).execute);
+    assert!(permit(&mut e, &c, &submission.id, "start", 120).execute);
+    assert_eq!(e.quota.holds[&hold].started_at, Some(102));
+    let charge =
+        commonty_control_worker::quota::terminal_minutes(&e.quota.holds[&hold], 163).unwrap();
+    assert_eq!(charge, 2);
+    e.quota.settle(&hold, Some(charge)).unwrap();
+    let a = e
+        .quota
+        .finalized(&c.fleet, &hold, &public(3), &key(1))
+        .unwrap();
+    e.quota.settle(&hold, Some(0)).unwrap();
+    let b = e
+        .quota
+        .finalized(&c.fleet, &hold, &public(3), &key(1))
+        .unwrap();
+    assert_eq!(a.bytes().unwrap(), b.bytes().unwrap());
+    assert_eq!(a.signature, b.signature);
+    assert_eq!(a.charged_minutes, 2);
+    let sig = ed25519_dalek::Signature::from_slice(&hex::decode(a.signature).unwrap()).unwrap();
+    key(1)
+        .verifying_key()
+        .verify_strict(&b.bytes().unwrap(), &sig)
+        .unwrap();
+}
+#[test]
+fn cancelled_without_execution_refunds_all_reserved_minutes() {
+    let (mut e, c) = setup();
+    let s = submit(&mut e, &c, 40, 100);
+    permit(&mut e, &c, &s.id, "prepare", 101);
+    let nonce = challenge(&mut e, &c, 102);
+    let r = request(
+        &c,
+        &nonce,
+        "cancel",
+        serde_json::to_string(&s.id).unwrap(),
+        102,
+    );
+    e.client(&c, &r, 102, &key(1)).unwrap();
+    let h = &e.quota.holds[&commonty_control_worker::quota::hold_id(&s.id, 1)];
+    assert!(h.settled);
+    assert_eq!(h.charged_minutes, Some(0));
 }

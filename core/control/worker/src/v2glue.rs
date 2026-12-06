@@ -17,6 +17,13 @@ struct SqlStore<'a>(&'a State);
 struct TextRow {
     value: String,
 }
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Connection {
+    box_id: u64,
+    epoch: u64,
+    sequence: u64,
+    seen: u64,
+}
 impl SqlStore<'_> {
     fn initialize(&self) -> Result<()> {
         let sql = self.0.storage().sql();
@@ -92,15 +99,26 @@ impl ControllerV2 {
     fn load(&self, config: &Deployment, now: u64) -> Result<Engine> {
         let store = SqlStore(&self.state);
         store.initialize()?;
-        match durable::load(&store).map_err(fault)? {
+        let mut engine = match durable::load(&store).map_err(fault)? {
             Some(engine) => {
                 if engine.state.epoch != config.control.epoch {
                     return Err(fault("explicit authenticated epoch recovery required"));
                 }
-                Ok(engine)
+                engine
             }
-            None => config.initialize(now).map_err(fault),
+            None => config.initialize(now).map_err(fault)?,
+        };
+        for socket in self.state.get_websockets() {
+            if let Some(connection) = socket.deserialize_attachment::<Connection>()? {
+                if let Some(node) = engine.state.nodes.get_mut(&connection.box_id) {
+                    if node.epoch == connection.epoch {
+                        node.seen = node.seen.max(connection.seen);
+                        node.sequence = node.sequence.max(connection.sequence);
+                    }
+                }
+            }
         }
+        Ok(engine)
     }
     fn save(&self, engine: &Engine) -> Result<()> {
         let mut store = SqlStore(&self.state);
@@ -340,7 +358,7 @@ impl ControllerV2 {
                 Ok(response) if response.status_code() < 500 || !safe_retry => return Ok(response),
                 Ok(_) | Err(_) if safe_retry => {}
                 Err(_) => {
-                    return Response::error("origin outcome unknown; request was not retried", 502)
+                    return Response::error("origin outcome unknown; request was not retried", 502);
                 }
                 Ok(response) => return Ok(response),
             }
@@ -431,8 +449,12 @@ impl DurableObject for ControllerV2 {
                 socket.close(Some(1000), Some("superseded by authenticated reconnect"))?;
             }
             let pair = WebSocketPair::new()?;
-            pair.server
-                .serialize_attachment((envelope.sender, envelope.epoch))?;
+            pair.server.serialize_attachment(Connection {
+                box_id: envelope.sender,
+                epoch: envelope.epoch,
+                sequence: envelope.sequence,
+                seen: Date::now().as_millis() / 1000,
+            })?;
             self.state.accept_websocket_with_tags(&pair.server, &[&tag]);
             pair.server.send(&reply)?;
             self.arm().await?;
@@ -490,6 +512,18 @@ impl DurableObject for ControllerV2 {
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         let mut engine = self.load(&config, now)?;
+        // Verified idle heartbeats live in hibernatable socket attachments and
+        // are checkpointed together, rather than rewriting SQLite per box.
+        for socket in self.state.get_websockets() {
+            if let Some(connection) = socket.deserialize_attachment::<Connection>()? {
+                if let Some(node) = engine.state.nodes.get_mut(&connection.box_id) {
+                    if node.epoch == connection.epoch {
+                        node.seen = node.seen.max(connection.seen);
+                        node.sequence = node.sequence.max(connection.sequence);
+                    }
+                }
+            }
+        }
         engine.reconcile(now).map_err(fault)?;
         self.save(&engine)?;
         // A wakeup is only a hint. The box sends a fresh signed report before
@@ -505,15 +539,45 @@ impl DurableObject for ControllerV2 {
         socket: WebSocket,
         message: WebSocketIncomingMessage,
     ) -> Result<()> {
-        let identity = socket
-            .deserialize_attachment::<(u64, u64)>()?
+        let mut connection = socket
+            .deserialize_attachment::<Connection>()?
             .ok_or_else(|| fault("socket admission absent"))?;
         let bytes = match message {
             WebSocketIncomingMessage::String(s) => s.into_bytes(),
             WebSocketIncomingMessage::Binary(b) => b,
         };
-        match self.report(&bytes, Some(identity)) {
+        // This path acknowledges only an unchanged applied set. Stops, results,
+        // authority, resource pressure and new plans always use durable engine
+        // transactions. An `alive` response carries no command authority.
+        if bytes.len() <= MAX_WIRE {
+            if let Ok(req) = serde_json::from_slice::<Envelope>(&bytes) {
+                let config = self.config()?;
+                let now = Date::now().as_millis() / 1000;
+                let engine = self.load(&config, now)?;
+                if let Some(node) = engine.state.nodes.get(&connection.box_id) {
+                    if req.sender == connection.box_id
+                        && req.epoch == connection.epoch
+                        && req.sequence >= connection.sequence
+                        && req.operation == "report-v2"
+                        && req
+                            .verify(&node.key, &config.control.fleet, "control-v2", now)
+                            .is_ok()
+                        && engine.heartbeat_only(connection.box_id, &req.payload)
+                    {
+                        connection.sequence = req.sequence;
+                        connection.seen = now;
+                        socket.serialize_attachment(connection)?;
+                        return socket.send_with_str("alive-v2");
+                    }
+                }
+            }
+        }
+        match self.report(&bytes, Some((connection.box_id, connection.epoch))) {
             Ok(reply) => {
+                let req: Envelope = serde_json::from_slice(&bytes).map_err(fault)?;
+                connection.sequence = req.sequence;
+                connection.seen = Date::now().as_millis() / 1000;
+                socket.serialize_attachment(connection)?;
                 socket.send(&reply)?;
                 self.arm().await
             }

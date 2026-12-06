@@ -1,4 +1,4 @@
-use commonty_control_agent::v2::{self, Config, Driver, Journal};
+use commonty_control_agent::v2::{self, Config, Driver, ExecutionState, Journal, Observation};
 use commonty_control_worker::{
     contracts::Adapter,
     protocol::{AttemptResult, JobAssignment},
@@ -11,7 +11,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use tungstenite::{client::IntoClientRequest, Message};
+use tungstenite::{Message, client::IntoClientRequest};
 struct Installed;
 impl Driver for Installed {
     fn service(&mut self, adapter: Adapter, running: bool) -> Result<(), String> {
@@ -36,18 +36,14 @@ impl Driver for Installed {
             Err("installed service transition failed".into())
         }
     }
-    fn job(
-        &mut self,
-        assignment: &JobAssignment,
-        action: &str,
-    ) -> Result<Option<AttemptResult>, String> {
+    fn job(&mut self, assignment: &JobAssignment, action: &str) -> Result<Observation, String> {
         #[derive(serde::Deserialize)]
         struct Answer {
             job: String,
             assignment: u64,
             attempt: u64,
             generation: u64,
-            state: String,
+            state: ExecutionState,
             candidate: Option<AttemptResult>,
         }
         let mut child = Command::new("/run/current-system/sw/bin/commonty-ci-executor")
@@ -85,24 +81,13 @@ impl Driver for Installed {
             || answer.assignment != assignment.id
             || answer.attempt != assignment.attempt
             || answer.generation != assignment.generation
-            || !matches!(
-                answer.state.as_str(),
-                "awaiting_input"
-                    | "prepared"
-                    | "running"
-                    | "candidate"
-                    | "unknown"
-                    | "accepted"
-                    | "cancelled"
-            )
         {
             return Err("executor response identity or state".into());
         }
-        if answer.state == "candidate" {
-            Ok(answer.candidate)
-        } else {
-            Ok(None)
-        }
+        Ok(Observation {
+            state: answer.state,
+            candidate: answer.candidate,
+        })
     }
 }
 fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> Result<(), String> {
@@ -181,6 +166,9 @@ fn connect(
     path: &Path,
     key: &ed25519_dalek::SigningKey,
 ) -> Result<(), String> {
+    // Reconnect gets a fresh sequence. Every consequential report member is
+    // idempotent by assignment/event identity, including lost acknowledgements.
+    journal.pending = None;
     let req = v2::report(config, journal, super::now()?, key)?;
     v2::save(path, journal)?;
     let endpoint = config.endpoint.replacen("https://", "wss://", 1) + "/v2/connect";
@@ -209,6 +197,11 @@ fn connect(
     };
     loop {
         match socket.read() {
+            Ok(Message::Text(text)) if text == "alive-v2" => {
+                journal.pending = None;
+                v2::save(path, journal)?;
+                continue;
+            }
             Ok(Message::Text(text)) if text == "report-v2" => {}
             Ok(Message::Text(text)) => {
                 receive(config, journal, path, &text)?;
@@ -242,6 +235,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let config: Config = serde_json::from_slice(&fs::read(&args[2]).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     config.validate()?;
+    if matches!(args[1].as_str(), "pair-console" | "pair-serve") {
+        return super::pair_server::run(args, &config);
+    }
     let path = Path::new(&args[3]);
     if args[1] == "init" {
         if path.exists() {

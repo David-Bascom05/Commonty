@@ -13,6 +13,8 @@ let
     box_name = config.networking.hostName;
     release_keys = config.commonty.fleet.releaseKeys;
     contracts = cfg.contracts;
+    authority_key = config.commonty.fleet.usersNamesKey;
+    pair_endpoint = cfg.pairEndpoint;
   };
   settings = pkgs.writeText "commonty-control.json" (builtins.toJSON installed);
   contracts = pkgs.writeText "commonty-control-contracts.json" (builtins.toJSON cfg.contracts);
@@ -44,6 +46,11 @@ in
       default = [ ];
       description = "Repository-defined v2 service contracts bound by the signed release descriptor.";
     };
+    pairEndpoint = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Dedicated HTTPS per-box /v1/enroll endpoint routed to loopback port 9142; app uses isolated Tor transport.";
+    };
     tunnelTokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -60,6 +67,10 @@ in
   };
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        assertion = config.commonty.fleet.usersNamesKey != null;
+        message = "Control and physical pairing require the pinned users authority key.";
+      }
       {
         assertion = cfg.contracts != [ ];
         message = "Control requires at least one repository-defined installed service contract.";
@@ -94,7 +105,7 @@ in
             wantedBy = lib.mkIf (c.adapter != "Storage") (lib.mkForce [ ]);
             serviceConfig = {
               MemoryMax = c.resources.memory_bytes;
-              CPUQuota = "${toString (c.resources.cpu_millis / 10)}%";
+              CPUQuota = "${toString ((c.resources.cpu_millis + 9) / 10)}%";
               TemporaryFileSystem = lib.optional (
                 c.resources.scratch_bytes > 0
               ) "/tmp:size=${toString c.resources.scratch_bytes},mode=1777";
@@ -128,6 +139,7 @@ in
             ]
             ++ lib.optionals (has "Ci") [
               (lib.attrByPath [ "commonty" "ci" "stateDir" ] "/var/lib/commonty-ci" config)
+              (lib.attrByPath [ "commonty" "ci" "privateDir" ] "/var/lib/commonty-ci-private" config)
               "/run/commonty-ci"
             ];
             PrivateTmp = true;
@@ -145,6 +157,50 @@ in
             LockPersonality = true;
             MemoryDenyWriteExecute = true;
             CapabilityBoundingSet = "";
+          };
+        };
+        commonty-control-pair = lib.mkIf (cfg.pairEndpoint != null || has "Ci") {
+          description = "Box enrollment and encrypted job gateway";
+          wantedBy = [ "multi-user.target" ];
+          after = [
+            "systemd-tmpfiles-setup.service"
+          ]
+          ++ lib.optional (has "Ci") "commonty-ci-transport.service";
+          requires = lib.optional (has "Ci") "commonty-ci-transport.service";
+          unitConfig.RequiresMountsFor = [ cfg.stateDir ];
+          serviceConfig = {
+            ExecStart = "${lib.getExe cfg.package} pair-serve ${settings} ${cfg.stateDir}/pairing.json %d/box-key";
+            LoadCredential = [ "box-key:${cfg.keyFile}" ];
+            Restart = "on-failure";
+            UMask = "0077";
+            MemoryMax = "512M";
+            CPUQuota = "100%";
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            ReadWritePaths = [
+              cfg.stateDir
+            ]
+            ++ lib.optionals (has "Ci") [
+              (lib.attrByPath [ "commonty" "ci" "stateDir" ] "/data/ci" config)
+              (lib.attrByPath [ "commonty" "ci" "privateDir" ] "/var/lib/commonty-ci-private" config)
+              "/run/commonty-ci"
+            ];
+            PrivateDevices = true;
+            PrivateTmp = true;
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
+          };
+        };
+        commonty-control-pair-console = lib.mkIf (cfg.pairEndpoint != null) {
+          description = "Show physical pairing secret on this box's console";
+          path = [ pkgs.qrencode ];
+          unitConfig.RequiresMountsFor = [ cfg.stateDir ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${lib.getExe cfg.package} pair-console ${settings} ${cfg.stateDir}/pairing.json %d/box-key";
+            LoadCredential = [ "box-key:${cfg.keyFile}" ];
+            UMask = "0077";
+            StandardOutput = "null";
           };
         };
         commonty-control-tunnel = lib.mkIf (cfg.tunnelTokenFile != null) {
