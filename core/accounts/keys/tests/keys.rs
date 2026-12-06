@@ -549,9 +549,47 @@ fn small_bundles_have_budgets_of_their_own_and_a_removal_still_lands() {
     let big = post_junk(&w, w.david, &key(2), &FILES, 380_000).unwrap_err();
     assert!(big.contains("Full"), "{big}");
     post_junk(&w, w.david, &key(2), &FILES, 0).unwrap();
-    w.local.service.lock().unwrap().mls.set_limits(limits(|l| l.all = 1));
-    let small = post_junk(&w, w.david, &key(2), &FILES, 0).unwrap_err();
-    assert!(small.contains("Full"), "{small}");
+}
+
+#[test]
+fn accounts_flooding_small_bundles_never_block_anothers_removal() {
+    let w = world();
+    let rec = w.record;
+    let mut people = Vec::new();
+    for (i, name) in [(10u8, "ravi"), (20, "carol"), (30, "mia")] {
+        let p = w.person(i, name, i + 1, i + 2);
+        w.change(json!({"do": "add", "key": hex::encode(p), "role": "member"}));
+        people.push((p, key(i + 2)));
+    }
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    let mut others: Vec<Device> = people.iter().map(|(p, k)| w.honest("someone's", *p, k.clone())).collect();
+    let mut all: Vec<&mut Device> = vec![&mut d1, &mut d2];
+    all.extend(others.iter_mut());
+    settle(&mut all, &rec);
+    let e = w.epoch(&GIT);
+    let (before, _) = d1.ring.newest(&rec, &GIT, e).unwrap();
+    // the object's memory is all but full, and three accounts flood Files
+    // with small bundles until their own budgets end
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.small_way = 8 << 10;
+        l.small_account = 8 << 10;
+        l.all = 1;
+        l.reserve = 0;
+    }));
+    for (p, k) in &people {
+        let mut n = 0;
+        while post_junk(&w, *p, k, &FILES, 0).is_ok() {
+            n += 1;
+            assert!(n < 100, "never full");
+        }
+        assert!(n > 0);
+    }
+    // david revokes his second device: the removal in Git lands
+    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    let s = sync(&mut d1, &rec);
+    assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
+    assert!(d1.ring.newest(&rec, &GIT, e).unwrap().0 > before);
 }
 
 #[test]
