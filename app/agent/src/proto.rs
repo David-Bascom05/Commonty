@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn only_listed_requests_parse_and_account_actions_are_for_the_app() {
         for action in [
-            "manage", "revoke", "addPasskey", "addSecurityKey", "setPassword", "recovery", "approve",
+            "manage", "revoke", "addPasskey", "addSecurityKey", "setPassword", "recovery", "approve", "org",
             "isThisYou", "admin", "invite", "removeBox", "addBox", "changePin", "unlock", "signIn",
             "git.shell", "files.move", "mail.alias", "",
         ] {

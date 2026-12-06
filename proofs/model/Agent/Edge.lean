@@ -5,7 +5,7 @@ this computer may have the Commonty app do.
 A request arrives as its name on the wire. `parse` is the hard allow-list: the listed requests by
 name, nothing else (`proto::parse`; a name not on it is answered "Do this in the Commonty app").
 The app's actions are the listed requests served, or an account action (devices, passkeys, the
-recovery key, removing ways in, "Is this you?", members, the PIN), which only the window reaches.
+recovery key, removing ways in, "Is this you?", members, the PIN and organisations), which only the window reaches.
 The state is the lock (the sitting's epoch while unlocked), the programs allowed per service, and
 the connections, each opened in a sitting. `edge` is what one request on one connection comes to.
 
@@ -65,7 +65,7 @@ def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)
 /-- What only the app's window does. -/
 inductive Account where
   | addDevice | revoke | addPasskey | addSecurityKey | setPassword | recoveryKey | removeWay
-  | isThisYou | changePin | members | invite | addBox | removeBox | signIn
+  | isThisYou | changePin | members | invite | addBox | removeBox | signIn | organisations
   deriving DecidableEq, Repr
 
 def Account.name : Account → String
@@ -74,10 +74,11 @@ def Account.name : Account → String
   | .recoveryKey => "recovery" | .removeWay => "manage" | .isThisYou => "isThisYou"
   | .changePin => "changePin" | .members => "admin" | .invite => "invite"
   | .addBox => "addBox" | .removeBox => "removeBox" | .signIn => "signIn"
+  | .organisations => "org"
 
 def accounts : List Account :=
   [.addDevice, .revoke, .addPasskey, .addSecurityKey, .setPassword, .recoveryKey, .removeWay,
-   .isThisYou, .changePin, .members, .invite, .addBox, .removeBox, .signIn]
+   .isThisYou, .changePin, .members, .invite, .addBox, .removeBox, .signIn, .organisations]
 
 /-- Everything the app can do. -/
 inductive Action where
