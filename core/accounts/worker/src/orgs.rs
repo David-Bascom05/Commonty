@@ -548,6 +548,15 @@ fn check_signature(owner: &Key, c: &Change) -> Result<(Key, Key, Key), Failure> 
 // The rules for one change, against the names log `st` as it stands: the
 // signer speaks for a person of the fleet, the people it names are persons of
 // the fleet, and the record's rules take it. Returns the record after it.
+// Sharing changes obey the same pending-removal policy as names changes.
+// Taking access away asks for Remove; every other change asks for Grant.
+fn change_power(op: &Parsed) -> signin::Power {
+    match op {
+        Parsed::Op(op) if takes_back(op) => signin::Power::Remove,
+        _ => signin::Power::Grant,
+    }
+}
+
 pub fn admit(
     owner: &Key,
     st: &State,
@@ -563,6 +572,7 @@ pub fn admit(
         return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
     }
     let parsed = op_from(&c.op)?;
+    signin::may_in(&st.signin, &account, &[], &by, change_power(&parsed)).map_err(Failure::SignIn)?;
     match (chain, parsed) {
         (None, Parsed::Create(cr)) => {
             if c.index != 0 {
@@ -744,7 +754,7 @@ impl Book {
 
     // A new change from a device: checked whole first, so nothing about which
     // records exist is said to anyone who is not a member speaking.
-    pub fn post(&mut self, owner: &Key, st: &State, names: &[Record], body: &[u8], now: u64) -> Result<Reply, Failure> {
+    pub fn post(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], names: &[Record], body: &[u8], now: u64) -> Result<Reply, Failure> {
         if body.len() > OP_MAX * 2 + 1024 {
             return Err(bad());
         }
@@ -755,6 +765,9 @@ impl Book {
         // who signs, and that they speak for a member, before anything else
         // is said about the record
         let (cr, a) = admit(owner, st, ch, &c, c.at)?;
+        let account = hex32(&c.account).map_err(Failure::Malformed)?;
+        let by = hex32(&c.by).map_err(Failure::Malformed)?;
+        crate::held::permits(st, holds.iter(), &account, &by, change_power(&op_from(&c.op)?))?;
         // never ahead of the Worker: the log records after it come later, so
         // every check after takes it as the Worker did
         if c.at > now || now - c.at > AT_SLACK {
@@ -851,7 +864,7 @@ impl Book {
     // A page of a record, to someone who belongs to it now, signed for by
     // one of their ways. Natively answered here; on Cloudflare the object
     // reads the page from storage (`Reply::page`).
-    pub fn read(&self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    pub fn read(&self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure> {
         #[derive(Deserialize)]
         struct Req {
             record: String,
@@ -879,6 +892,7 @@ impl Book {
         {
             return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
         }
+        crate::held::permits(st, holds.iter(), &account, &by, signin::Power::Use)?;
         // the same answer whether the record is not there or not theirs
         let held = self
             .chains
@@ -906,7 +920,7 @@ impl Book {
     }
 
     // the records an account belongs to, signed for by one of its ways
-    pub fn mine(&mut self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    pub fn mine(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure> {
         #[derive(Deserialize)]
         struct Req {
             account: String,
@@ -931,6 +945,7 @@ impl Book {
         {
             return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
         }
+        crate::held::permits(st, holds.iter(), &account, &by, signin::Power::Use)?;
         // the account's marks: natively here, on Cloudflare listed for this
         // request from storage
         let prefix = mark_prefix(&account);

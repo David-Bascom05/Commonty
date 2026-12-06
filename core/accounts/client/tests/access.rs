@@ -26,7 +26,9 @@ fn an_organisation_from_founding_to_a_contractor() {
     let local = Local::new(Worker::new(fleet, admins.clone()));
     // the Worker's clock is this machine's: changes carry the device's time
     *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    local.service.lock().unwrap().set_names_key(key(77));
     let u = Users::new(Box::new(local.clone()), fleet, admins);
+    u.set_names_key(Some(Speaker::public(&key(77))));
     // the first account, by the admin key's first invite
     let (david, david_dev, ravi, ravi_dev) = (key(1), key(2), key(3), key(4));
     let st = u.state().unwrap();
@@ -111,9 +113,13 @@ fn another_history_of_the_same_length_is_refused_even_after_a_restart() {
     let b = Local::new(Worker::new(fleet, admins.clone()));
     *a.now.lock().unwrap() = real;
     *b.now.lock().unwrap() = real;
+    a.service.lock().unwrap().set_names_key(key(77));
+    b.service.lock().unwrap().set_names_key(key(77));
     let lie = Arc::new(AtomicBool::new(false));
     let ua = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins.clone());
     let ub = Users::new(Box::new(b.clone()), fleet, admins.clone());
+    ua.set_names_key(Some(Speaker::public(&key(77))));
+    ub.set_names_key(Some(Speaker::public(&key(77))));
     // the same names log at both
     let (d, dev) = fleet_with(&ua, &admin());
     assert_eq!(fleet_with(&ub, &admin()).0, d);
@@ -129,6 +135,7 @@ fn another_history_of_the_same_length_is_refused_even_after_a_restart() {
     // a restarted device remembers what it saw
     let kept = ua.access_seen();
     let again = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins);
+    again.set_names_key(Some(Speaker::public(&key(77))));
     again.remember_access(&kept);
     assert!(again.access_read(&rec, &d, &dev).unwrap_err().contains("not the one seen before"));
     lie.store(false, Ordering::SeqCst);
@@ -159,4 +166,29 @@ fn a_device_takes_access_changes_only_with_the_workers_word_on_their_place() {
             (false, Err(_)) => {}
         }
     }
+}
+
+#[test]
+fn missing_or_changed_names_anchor_never_reuses_an_unattested_prefix() {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    local.service.lock().unwrap().set_names_key(key(77));
+    let u = Users::new(Box::new(local), fleet, admins);
+    let (d, dev) = fleet_with(&u, &admin());
+    let rec = commonty_accounts_worker::orgs::record_id(&fleet, &d);
+    u.access_change(&rec, 0, &d, &dev, &json!({"do": "create", "kind": "personal", "whose": hex::encode(d)})).unwrap();
+    assert!(u.access_read(&rec, &d, &dev).unwrap_err().contains("no pinned users names key"));
+    u.set_names_key(Some(Speaker::public(&key(78))));
+    assert!(u.access_read(&rec, &d, &dev).is_err());
+    u.set_names_key(Some(Speaker::public(&key(77))));
+    assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1);
+    // The already cached prefix must not make another key appear valid.
+    u.set_names_key(Some(Speaker::public(&key(78))));
+    assert!(u.access_read(&rec, &d, &dev).is_err());
+    u.set_names_key(None);
+    assert!(u.access_read(&rec, &d, &dev).unwrap_err().contains("no pinned users names key"));
+    u.set_names_key(Some(Speaker::public(&key(77))));
+    assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1);
 }

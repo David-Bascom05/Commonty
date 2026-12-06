@@ -80,6 +80,7 @@ struct World {
 impl World {
     fn device(&self, name: &'static str, account: Key, way: SigningKey, t: Arc<dyn Transport>) -> Device {
         let users = Users::new(Box::new(t.clone()), self.fleet, self.admins.clone());
+        users.set_names_key(Some(Speaker::public(&key(77))));
         let mut ring = KeyRing::new(self.fleet, account, Arc::new(way));
         ring.publish(t.as_ref()).unwrap();
         Device { name, ring, users, t }
@@ -92,6 +93,21 @@ impl World {
     fn change(&self, op: Value) {
         let (_, next) = self.u.access_state(&self.record, &self.david, &self.david_dev).unwrap();
         self.u.access_change(&self.record, next, &self.david, &self.david_dev, &op).unwrap();
+    }
+
+    fn revoke_second(&self) {
+        let target = Speaker::public(&key(3));
+        self.u.remove_way(&self.david, &key(2), &target).unwrap();
+        let waiting = self.u.state().unwrap();
+        let a = waiting.signin.accounts.iter().find(|a| a.account == self.david).unwrap();
+        assert!(a.ways.iter().any(|w| w.key == target));
+        assert!(a.pending.iter().any(|p| p.key == target));
+        // A device asks first. The recovery key may finish that device's
+        // ask immediately, without advancing clocks or resetting quotas.
+        self.u.remove_way(&self.david, &key(5), &target).unwrap();
+        let removed = self.u.state().unwrap();
+        let a = removed.signin.accounts.iter().find(|a| a.account == self.david).unwrap();
+        assert!(!a.ways.iter().any(|w| w.key == target));
     }
 
     fn epoch(&self, at: &Where) -> u64 {
@@ -126,7 +142,9 @@ fn world() -> World {
     let admins = vec![admin().public_key().to_openssh().unwrap()];
     let local = Local::new(Worker::new(fleet, admins.clone()));
     *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    local.service.lock().unwrap().set_names_key(key(77));
     let u = Users::new(Box::new(local.clone()), fleet, admins.clone());
+    u.set_names_key(Some(Speaker::public(&key(77))));
     let (david, david_dev) = (key(1), key(2));
     let st = u.state().unwrap();
     let act = Act::Names(Entry {
@@ -329,7 +347,7 @@ fn a_revoked_device_never_gets_the_key_new_data_is_sealed_under() {
 
     // david revokes his second device: the record's epoch stays, the key
     // moves to the next generation without it
-    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    w.revoke_second();
     settle(&mut [&mut d1, &mut r1], &rec);
     let _ = d2.ring.sync(&d2.users, d2.t.as_ref(), &rec);
     assert_eq!(w.epoch(&FILES), e);
@@ -495,7 +513,7 @@ fn a_device_filling_its_room_never_blocks_its_own_removal() {
     assert!(full);
 
     // david revokes it from his first device, whose commit removing it lands
-    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    w.revoke_second();
     let s = sync(&mut d1, &rec);
     assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
     let (after, _) = d1.ring.newest(&rec, &FILES, e).unwrap();
@@ -544,7 +562,7 @@ fn small_bundles_have_budgets_of_their_own_and_a_removal_still_lands() {
     };
     assert!(err.contains("Full"), "{err}");
     // revoked, its account's first device still removes it
-    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    w.revoke_second();
     let s = sync(&mut d1, &rec);
     assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
     assert!(d1.ring.newest(&rec, &FILES, e).unwrap().0 > before);
@@ -600,7 +618,7 @@ fn accounts_flooding_small_bundles_never_block_anothers_removal() {
         assert!(n > 0);
     }
     // david revokes his second device: the removal in Git lands
-    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    w.revoke_second();
     // (Files' junk claimed the epochs the evicted entries would have had:
     // david's device may only ask to be added again there)
     let s = sync(&mut d1, &rec);
@@ -630,7 +648,7 @@ fn an_accounts_bytes_and_posts_outlive_its_ways() {
     w.local.service.lock().unwrap().mls.set_limits(limits(|l| l.account_bytes = 1_500_000));
     post_junk(&w, w.david, &key(3), &FILES, 380_000).unwrap();
     // the way goes; what it posted still counts for its account
-    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    w.revoke_second();
     let e = post_junk(&w, w.david, &key(2), &FILES, 380_000).unwrap_err();
     assert!(e.contains("Full"), "{e}");
     // posts an hour are per account too

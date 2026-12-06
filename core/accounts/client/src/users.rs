@@ -110,7 +110,12 @@ impl Users {
     // fleet.json's usersNamesKey: from now on every access change must
     // carry the users Worker's signature on its place
     pub fn set_names_key(&self, k: Option<Key>) {
-        *self.names_key.lock().unwrap_or_else(|e| e.into_inner()) = k;
+        let mut pinned = self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        if *pinned != k {
+            // A prefix checked against another anchor must be checked again.
+            self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *pinned = k;
+        }
     }
 
     pub fn owner(&self) -> Key {

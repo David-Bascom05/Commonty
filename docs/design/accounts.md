@@ -175,6 +175,11 @@ about them. Git (git.md) and storage (storage.md) build on it.
   contest, dispute, remove (asking or completing), grant (a new way, a
   password, any names-log step but the heartbeat) and redirect (the
   outside address, the mail key), and witnessing the recovery key's rotation.
+  Sharing uses the same table: removing access uses remove; other access
+  changes and MLS commits or package-taking use grant. Access reads,
+  discovery, publishing one's own packages and rejoin requests use use.
+  Clients also check pending-removal restrictions when replaying access
+  history; private email holds are enforced by the users Worker.
 
   ```
   state of the way             use  sign-in  contest  dispute  remove  grant  redirect  witness

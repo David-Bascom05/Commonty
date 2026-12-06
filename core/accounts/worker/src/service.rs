@@ -1722,14 +1722,15 @@ impl Service {
                 if let Some(r) = self.record_needed(body) {
                     return r;
                 }
-                got(self.access.post(&self.owner, &self.state, &self.records, body, now))
+                let holds = self.held();
+                got(self.access.post(&self.owner, &self.state, &holds, &self.records, body, now))
             }
-            "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, body, now)),
+            "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, &self.held(), body, now)),
             "access/read" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {
                     return r;
                 }
-                got(self.access.read(&self.owner, &self.state, body, now))
+                got(self.access.read(&self.owner, &self.state, &self.held(), body, now))
             }
             _ => {
                 // the key ring's routes stay off until the app uses it
@@ -1737,7 +1738,8 @@ impl Service {
                     if let Some(r) = self.record_needed(body) {
                         return r;
                     }
-                    return self.mls.handle(&self.owner, &self.state, &self.access, self.records.len() as u64, method, r, query, body, now);
+                    let holds = self.held();
+                    return self.mls.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, method, r, query, body, now);
                 }
 
                 if let Some(account) = rest.strip_prefix("mail-key/") {

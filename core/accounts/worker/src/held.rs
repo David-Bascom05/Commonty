@@ -129,7 +129,7 @@ fn escape(s: &str) -> String {
 }
 
 fn page(status: u16, body: String) -> Reply {
-    Reply { status, body, writes: Writes::default(), events: Vec::new() }
+    Reply { status, body, writes: Writes::default(), events: Vec::new(), page: None, need: Vec::new(), list: None }
 }
 
 pub fn at_utc(t: u64) -> String {
@@ -217,19 +217,10 @@ impl Service {
         Ok(())
     }
 
-    // the account's asks on hold, as the core's permission table reads them
-    pub(crate) fn holds_of(&self, account: &Key) -> Vec<signin::HoldRef> {
-        self.held
-            .values()
-            .filter(|h| h.account == *account && !h.dead)
-            .map(|h| signin::HoldRef { key: h.key, by: h.by, since: h.since })
-            .collect()
-    }
-
     // what `by` may do on `account`, holds included: the core's one table
     // (signin::may, accounts.md, Who may do what)
     pub(crate) fn permits(&self, state: &State, account: &Key, by: &Key, power: signin::Power) -> Result<(), Failure> {
-        signin::may_in(&state.signin, account, &self.holds_of(account), by, power).map_err(Failure::SignIn)
+        permits(state, self.held.values(), account, by, power)
     }
 
     // holds of asks no longer waiting, whose links have expired: gone
@@ -289,4 +280,19 @@ pub fn held_key(n: u64) -> String {
 // the hold of an ask, as the app shows it: on hold, or not
 pub fn is_held(held: &[Held], account: &Key, p: &Pending) -> bool {
     held.iter().any(|h| h.account == *account && h.key == p.key && h.by == p.by && h.since == p.since)
+}
+
+// Shared by the account, access-record and MLS endpoints after authentication.
+pub(crate) fn permits<'a>(
+    state: &State,
+    held: impl Iterator<Item = &'a Held>,
+    account: &Key,
+    by: &Key,
+    power: signin::Power,
+) -> Result<(), Failure> {
+    let holds: Vec<signin::HoldRef> = held
+        .filter(|h| h.account == *account && !h.dead)
+        .map(|h| signin::HoldRef { key: h.key, by: h.by, since: h.since })
+        .collect();
+    signin::may_in(&state.signin, account, &holds, by, power).map_err(Failure::SignIn)
 }

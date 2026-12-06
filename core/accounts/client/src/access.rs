@@ -123,12 +123,14 @@ impl Users {
     // Read a page at a time, each asked for with one of the account's ways:
     // only people in the record read it.
     pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String> {
+        // Keep the anchor stable for the whole check, including cached prefixes.
+        let pinned = self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        let names_key = pinned.ok_or("the fleet has no pinned users names key")?;
         self.state()?;
         // taken out while it is extended: a record that fails is checked
         // from its start next time
         let kept = self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(record);
-        let names_key = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
-        let mut ck = kept.unwrap_or_else(|| Checker::new(&self.owner(), Some(self.admins()), record).attested_by(names_key));
+        let mut ck = kept.unwrap_or_else(|| Checker::new(&self.owner(), Some(self.admins()), record).attested_by(Some(names_key)));
         let names = self.records();
         let start = ck.len();
         // the last change kept is asked for again: another history of the

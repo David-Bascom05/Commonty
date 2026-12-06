@@ -9759,6 +9759,7 @@ def signin.entry_power (a : log.Action) : Result signin.Power := do
   | log.Action.CancelInvite _ => ok signin.Power.Grant
   | log.Action.Demote _ => ok signin.Power.Grant
   | log.Action.Remove _ => ok signin.Power.Grant
+  | log.Action.Found _ _ => ok signin.Power.Grant
 
 /-- [commonty_accounts_core::signin::held_is]:
     Source: 'core/accounts/core/src/signin.rs', lines 532:0-534:1 -/

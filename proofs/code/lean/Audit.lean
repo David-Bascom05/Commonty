@@ -238,3 +238,9 @@ open StorageCore
 #print axioms MailCore.stream.fits_spec
 #print axioms MailCore.stream.start_spec
 #print axioms MailCore.directory.new_directory_spec
+
+-- Extracted sharing permissions: no escalation, and all changes preserve closure.
+#print axioms AccountsCore.access.may_grant_sound
+#print axioms AccountsCore.access.act_grant
+#print axioms AccountsCore.access.act_join
+#print axioms AccountsCore.access.act_closed

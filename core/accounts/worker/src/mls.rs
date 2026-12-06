@@ -260,7 +260,8 @@ fn unb64(s: &str, max: usize) -> Result<Vec<u8>, Failure> {
 }
 
 // the way's signature over the request, and that it speaks for its account now
-fn checked<T>(owner: &Key, st: &State, verb: &str, r: &Signed<T>, payload: &[u8], now: u64) -> Result<Key, Failure> {
+#[allow(clippy::too_many_arguments)]
+fn checked<T>(owner: &Key, st: &State, holds: &[crate::held::Held], verb: &str, r: &Signed<T>, payload: &[u8], now: u64) -> Result<Key, Failure> {
     let account = hex32(&r.account).map_err(Failure::Malformed)?;
     let by = hex32(&r.by).map_err(Failure::Malformed)?;
     let mut sig = [0u8; 64];
@@ -277,6 +278,11 @@ fn checked<T>(owner: &Key, st: &State, verb: &str, r: &Signed<T>, payload: &[u8]
     if !log::is_member(&st.names, &account) || !signin::listed(&st.signin.accounts[i].ways, &by) {
         return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
     }
+    let power = match verb {
+        "post" | "take" => signin::Power::Grant,
+        _ => signin::Power::Use,
+    };
+    crate::held::permits(st, holds.iter(), &account, &by, power)?;
     Ok(account)
 }
 
@@ -646,6 +652,7 @@ impl Store {
         &mut self,
         owner: &Key,
         st: &State,
+        holds: &[crate::held::Held],
         book: &Book,
         names_len: u64,
         method: &str,
@@ -659,16 +666,16 @@ impl Store {
             return got(Err(f));
         }
         match (method, rest) {
-            ("POST", "keypackages") => got(self.publish(owner, st, body, now)),
-            ("POST", "keypackages/take") => got(self.take(owner, st, book, body, now)),
-            ("POST", "post") => got(self.post(owner, st, book, names_len, body, now)),
-            ("POST", "behind") => got(self.behind(owner, st, book, body, now)),
+            ("POST", "keypackages") => got(self.publish(owner, st, holds, body, now)),
+            ("POST", "keypackages/take") => got(self.take(owner, st, holds, book, body, now)),
+            ("POST", "post") => got(self.post(owner, st, holds, book, names_len, body, now)),
+            ("POST", "behind") => got(self.behind(owner, st, holds, book, body, now)),
             ("GET", _) if rest.starts_with("log/") => self.read(&rest[4..], query),
             _ => Reply::error(404, "not found"),
         }
     }
 
-    fn publish(&mut self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    fn publish(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], body: &[u8], now: u64) -> Result<Reply, Failure> {
         let r: Signed<Publish> = serde_json::from_slice(body).map_err(|_| bad())?;
         if r.body.kps.len() > KPS_PER_WAY {
             return Err(bad());
@@ -678,7 +685,7 @@ impl Store {
         if kps.iter().any(|k| k.is_empty()) || last.as_ref().is_some_and(|k| k.is_empty()) {
             return Err(bad());
         }
-        checked(owner, st, "publish", &r, &publish_payload(&kps, last.as_deref()), now)?;
+        checked(owner, st, holds, "publish", &r, &publish_payload(&kps, last.as_deref()), now)?;
         let way = hex32(&r.by).map_err(Failure::Malformed)?;
         let p = self.packages.entry(way).or_default();
         for k in &r.body.kps {
@@ -697,7 +704,7 @@ impl Store {
 
     // one package for each way asked, the oldest first, else its last resort:
     // asked by a holder of the set, for ways of accounts holding it too
-    fn take(&mut self, owner: &Key, st: &State, book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    fn take(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let r: Signed<Take> = serde_json::from_slice(body).map_err(|_| bad())?;
         if r.body.ways.len() > TAKE_MAX {
             return Err(bad());
@@ -706,10 +713,10 @@ impl Store {
         let place = hex::decode(&r.body.place).map_err(|_| bad())?;
         let at = place_from(&place).ok_or_else(bad)?;
         let ways = r.body.ways.iter().map(|w| hex32(w).map_err(Failure::Malformed)).collect::<Result<Vec<_>, _>>()?;
-        let account = checked(owner, st, "take", &r, &take_payload(&record, &place, &ways), now)?;
+        let account = checked(owner, st, holds, "take", &r, &take_payload(&record, &place, &ways), now)?;
         let ch = book.chains.get(&record).ok_or_else(|| Failure::Access("NotHolder".into()))?;
-        let holds = |k: &Key| keys_for(&ch.access, k).iter().any(|s| same_where(&s.at, &at));
-        if !holds(&account) {
+        let has_keys = |k: &Key| keys_for(&ch.access, k).iter().any(|s| same_where(&s.at, &at));
+        if !has_keys(&account) {
             return Err(Failure::Access("NotHolder".into()));
         }
         let g = group_id(&record, &at);
@@ -717,7 +724,8 @@ impl Store {
         let mut out = Vec::new();
         for way in ways {
             let holder = st.signin.accounts.iter().any(|a| {
-                signin::listed(&a.ways, &way) && log::is_member(&st.names, &a.account) && holds(&a.account)
+                signin::listed(&a.ways, &way) && log::is_member(&st.names, &a.account) && has_keys(&a.account)
+                    && crate::held::permits(st, holds.iter(), &a.account, &way, signin::Power::Use).is_ok()
             });
             if !holder {
                 continue;
@@ -753,13 +761,14 @@ impl Store {
 
     // one bundle appended to a set's group, by a way of an account holding
     // the set in the newest record, at the place its sender expects
-    fn post(&mut self, owner: &Key, st: &State, book: &Book, names_len: u64, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    #[allow(clippy::too_many_arguments)]
+    fn post(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], book: &Book, names_len: u64, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let r: Signed<Post> = serde_json::from_slice(body).map_err(|_| bad())?;
         let bundle = unb64(&r.body.bundle, BUNDLE_MAX)?;
         let record = hex32(&r.body.record).map_err(Failure::Malformed)?;
         let place = hex::decode(&r.body.place).map_err(|_| bad())?;
         let at = place_from(&place).ok_or_else(bad)?;
-        let account = checked(owner, st, "post", &r, &post_payload(&record, &place, r.body.after, &bundle), now)?;
+        let account = checked(owner, st, holds, "post", &r, &post_payload(&record, &place, r.body.after, &bundle), now)?;
         let ch = book.chains.get(&record).ok_or_else(|| Failure::Access("NotHolder".into()))?;
         if !keys_for(&ch.access, &account).iter().any(|k| same_where(&k.at, &at)) {
             return Err(Failure::Access("NotHolder".into()));
@@ -867,12 +876,12 @@ impl Store {
     // Welcome or commits it needs are gone): the next holder who commits
     // removes its leaf and adds it again. Kept until a holder takes one of
     // its packages for that.
-    fn behind(&mut self, owner: &Key, st: &State, book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    fn behind(&mut self, owner: &Key, st: &State, holds: &[crate::held::Held], book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let r: Signed<Behind> = serde_json::from_slice(body).map_err(|_| bad())?;
         let record = hex32(&r.body.record).map_err(Failure::Malformed)?;
         let place = hex::decode(&r.body.place).map_err(|_| bad())?;
         let at = place_from(&place).ok_or_else(bad)?;
-        let account = checked(owner, st, "behind", &r, &behind_payload(&record, &place), now)?;
+        let account = checked(owner, st, holds, "behind", &r, &behind_payload(&record, &place), now)?;
         let ch = book.chains.get(&record).ok_or_else(|| Failure::Access("NotHolder".into()))?;
         if !keys_for(&ch.access, &account).iter().any(|k| same_where(&k.at, &at)) {
             return Err(Failure::Access("NotHolder".into()));

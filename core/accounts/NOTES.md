@@ -311,3 +311,27 @@
   past; the device asks to be added again only when the next commit shows
   it missed a real one. When every holder has fallen behind, the first of
   them by way starts the group anew at the log's end and adds the others.
+
+## Organisations integration review (2026-12-06)
+
+- Sharing changes now use `signin::may_in`: taking access away uses Remove,
+  other changes use Grant. The access-history checker applies the same
+  names-log-visible pending-removal rules. Live access reads and discovery
+  use Use, and the Worker also supplies current email holds. MLS posting
+  and taking packages use Grant; publishing a way's own packages and asking
+  to rejoin use Use. A held target's packages are not handed to another way.
+  Email holds remain private Worker state; they are not independently
+  reconstructible from the public names log.
+- Public client access reads require the configured `usersNamesKey` before
+  accepting any history. Missing anchors fail closed. Changing the anchor
+  clears checked prefixes and requires all attestation signatures to check
+  again; remembered heads still prevent accepting a fork. This does not
+  define a names-key rotation protocol.
+- The extracted account proofs are regenerated against the rebased core.
+  The axiom audit includes access grant authority, team joining and closure.
+  The existing permission-table proofs cover the core policy; service and
+  client regression tests cover its HTTP routing and attestation wiring,
+  which are outside the extracted core's proof boundary.
+- Production organisation and MLS gates remain closed. End-to-end content
+  ownership, storage sealing and cross-device access to actual organisation
+  content remain unfinished, as listed in `docs/design/accounts.md`.

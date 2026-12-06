@@ -55,7 +55,11 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
     let (admin, admin_public) = crate::e2e::ssh_key(tmp.path());
-    let (addr, _svc) = serve(Service::new(owner_key, vec![admin_public.clone()])).unwrap();
+    let names = SigningKey::from_bytes(&[77; 32]);
+    let names_key = Speaker::public(&names);
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_names_key(names);
+    let (addr, _svc) = serve(service).unwrap();
     let url = format!("http://{addr}");
     let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
     let first = invite_key(&new_secret().unwrap());
@@ -75,7 +79,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
                 boxes: vec![],
                 mail_url: None,
                 mail_keys: vec![],
-                names_key: None,
+                names_key: Some(names_key),
                 users_url: None,
                 storage_url: None,
                 domain: "commonty.org".into(),

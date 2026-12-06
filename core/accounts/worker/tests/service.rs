@@ -2101,8 +2101,9 @@ fn a_removed_devices_change_is_refused_however_old_its_place() {
     // ann's device 51 is removed from her account
     let st = check_log(fleet(), &admins(), &before).unwrap();
     let seq = st.signin.accounts.iter().find(|a| a.account == public(1)).unwrap().last + 1;
-    let act = Act::SignIn(Step { account: public(1), by: public(1), seq, change: Change::Remove(public(51)), proven: true });
-    w.one(signed(&act, 1)).unwrap();
+    w.one(remove_way(1, 1, seq, 51)).unwrap();
+    w.now += commonty_accounts_core::signin::WAIT;
+    w.one(remove_way(1, 1, seq + 1, 51)).unwrap();
     // signed as if before the removal: still judged after it
     let n = before.len() as u64;
     refused(
@@ -2196,4 +2197,66 @@ fn records_are_read_by_their_people_a_page_at_a_time_and_keep_their_place() {
     assert!(check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &all, now).is_ok());
     // a device whose clock is far behind the changes refuses them
     assert!(check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &all, 0).is_err());
+}
+
+// Sharing and MLS use the same recovery permission table as the names
+// log. A pending device may read, but cannot grant; an emailed hold freezes
+// its use as well, without stopping the recovery key from deciding.
+#[test]
+fn sharing_and_key_distribution_obey_pending_removals_and_email_holds() {
+    use commonty_accounts_worker::{mls, orgs, mailside::MailSide};
+    use commonty_accounts_core::access::Where;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({"email": "david@example.org"})).unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER)).unwrap();
+    w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1)).unwrap();
+    w.one(register(1, 2, 1, 51)).unwrap();
+    let (s, acme) = found(3, "acme");
+    w.one(s).unwrap();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    w.one(add_way(OWNER, 50, 2, 52, DEVICE)).unwrap();
+    w.one(remove_way(OWNER, 52, 3, 50)).unwrap();
+    let grant = json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "write", "at": {"service": "git"}});
+    refused(w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, grant.clone())), "Waiting");
+    assert_eq!(read_as(&mut w, &rec, OWNER, 50).unwrap()["count"], 1);
+    assert_eq!(mine(&mut w, OWNER, 50).as_array().unwrap().len(), 1);
+    let sign_mls = |w: &World, verb: &str, payload: &[u8], mut body: Value| {
+        let sig = signing(50).sign(&mls::request_bytes(&fleet(), verb, &public(OWNER), &public(50), w.now, payload));
+        body["account"] = json!(hex::encode(public(OWNER)));
+        body["by"] = json!(hex::encode(public(50)));
+        body["at"] = json!(w.now);
+        body["signature"] = json!(hex::encode(sig.to_bytes()));
+        body
+    };
+    let publish = |w: &World| sign_mls(w, "publish", &mls::publish_payload(&[vec![1]], None), json!({"kps": [B64.encode([1])]}));
+    w.post("/v1/mls/keypackages", publish(&w)).unwrap();
+    let place = mls::place_bytes(&Where::Everything);
+    let take = sign_mls(&w, "take", &mls::take_payload(&rec, &place, &[public(50)]), json!({"record": hex::encode(rec), "place": hex::encode(&place), "ways": [hex::encode(public(50))]}));
+    refused(w.post("/v1/mls/keypackages/take", take), "Waiting");
+    // Checking a record received from an untrusted relay also rejects the
+    // pending way's signed grant, even when it references the newest log.
+    let denied: orgs::Change = serde_json::from_value(change(&w, &rec, 1, OWNER, 50, grant.clone())).unwrap();
+    assert!(format!("{:?}", orgs::admit(&fleet(), w.s.state(), None, &denied, w.now)).contains("Waiting"));
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let notice = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap();
+    let token = notice["hold"].as_str().unwrap();
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes()).status, 200);
+    refused(read_as(&mut w, &rec, OWNER, 50), "Held");
+    let sig = signing(50).sign(&orgs::mine_bytes(&fleet(), &public(OWNER), &public(50), w.now));
+    refused(w.post("/v1/access/mine", json!({"account": hex::encode(public(OWNER)), "by": hex::encode(public(50)), "at": w.now, "signature": hex::encode(sig.to_bytes())})), "Held");
+    refused(w.post("/v1/mls/keypackages", publish(&w)), "Held");
+    refused(w.post("/v1/access", change(&w, &rec, 1, OWNER, 52, grant.clone())), "Held");
+    // A hold survives restart, and the recovery key remains authoritative.
+    w.s = w.restarted();
+    refused(read_as(&mut w, &rec, OWNER, 50), "Held");
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, OWNER, grant)).unwrap();
+    w.one(cancel_removal(OWNER, OWNER, 4, 50)).unwrap();
+    assert_eq!(read_as(&mut w, &rec, OWNER, 50).unwrap()["count"], 2);
+    w.post("/v1/mls/keypackages", publish(&w)).unwrap();
 }
