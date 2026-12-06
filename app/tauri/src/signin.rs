@@ -43,6 +43,9 @@ pub struct Config {
     /// mail from outside is believed only under them
     pub mail_url: Option<String>,
     pub mail_keys: Vec<Key>,
+    /// the users Worker's names key (fleet.json `usersNamesKey`): access
+    /// changes are taken only with its signature on their place
+    pub names_key: Option<Key>,
     /// the users Worker and the storage Worker (fleet.json `storageUrl`),
     /// asked only whether they answer (online.rs)
     pub users_url: Option<String>,
@@ -80,6 +83,7 @@ impl Config {
             boxes: Vec::new(),
             mail_url: fleet["mailUrl"].as_str().map(String::from),
             mail_keys,
+            names_key: fleet["usersNamesKey"].as_str().and_then(|h| commonty_accounts::users::hex32(h).ok()),
             users_url: Some(url.to_string()),
             storage_url: fleet["storageUrl"].as_str().map(String::from),
             storage_key: fleet["storageWorkerKey"]

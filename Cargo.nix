@@ -73,6 +73,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-keys" = rec {
+      packageId = "commonty-accounts-keys";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-keys";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-worker" = rec {
       packageId = "commonty-accounts-worker";
       build = internal.buildRustCrateWithFeatures {
@@ -3638,6 +3648,73 @@ rec {
         ];
 
       };
+      "commonty-accounts-keys" = rec {
+        crateName = "commonty-accounts-keys";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/keys; };
+        libName = "commonty_accounts_keys";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "openmls";
+            packageId = "openmls";
+          }
+          {
+            name = "openmls_rust_crypto";
+            packageId = "openmls_rust_crypto";
+          }
+          {
+            name = "openmls_traits";
+            packageId = "openmls_traits";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+        ];
+
+      };
       "commonty-accounts-worker" = rec {
         crateName = "commonty-accounts-worker";
         version = "0.1.0";
@@ -5216,6 +5293,31 @@ rec {
           "link" = [ "core-foundation/link" ];
         };
         resolvedDefaultFeatures = [ "link" ];
+      };
+      "core-models" = rec {
+        crateName = "core-models";
+        version = "0.0.5";
+        edition = "2021";
+        sha256 = "1x6s20q7gkvl53rabyrmgbwgxj9wmrsq7l25jxvnz431ydgn4zv5";
+        libName = "core_models";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "hax-lib";
+            packageId = "hax-lib";
+          }
+          {
+            name = "pastey";
+            packageId = "pastey";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+          }
+        ];
+
       };
       "core_detect" = rec {
         crateName = "core_detect";
@@ -7332,6 +7434,12 @@ rec {
             usesDefaultFeatures = false;
           }
           {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
             name = "serde";
             packageId = "serde";
             optional = true;
@@ -7362,6 +7470,11 @@ rec {
             features = [ "digest" "rand_core" ];
           }
           {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            usesDefaultFeatures = false;
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -7384,7 +7497,7 @@ rec {
           "std" = [ "alloc" "ed25519/std" "serde?/std" "sha2/std" ];
           "zeroize" = [ "dep:zeroize" "curve25519-dalek/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "fast" "std" "zeroize" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "fast" "rand_core" "std" "zeroize" ];
       };
       "either" = rec {
         crateName = "either";
@@ -7442,6 +7555,12 @@ rec {
             usesDefaultFeatures = false;
           }
           {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
             name = "pem-rfc7468";
             packageId = "pem-rfc7468";
             optional = true;
@@ -7494,7 +7613,7 @@ rec {
           "std" = [ "alloc" "rand_core/std" "pkcs8?/std" "sec1?/std" ];
           "voprf" = [ "digest" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ff" "group" "hash2curve" "hazmat" "pem" "pkcs8" "sec1" "std" "voprf" ];
+        resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdh" "ff" "group" "hash2curve" "hazmat" "pem" "pkcs8" "sec1" "std" "voprf" ];
       };
       "embed-resource" = rec {
         crateName = "embed-resource";
@@ -12633,6 +12752,120 @@ rec {
         features = {
         };
       };
+      "hax-lib" = rec {
+        crateName = "hax-lib";
+        version = "0.3.6";
+        edition = "2021";
+        sha256 = "1z5r8z4rv4mcciwcf8qv8b394g59szlzq6r0d42z1crj3lj96gsl";
+        libName = "hax_lib";
+        authors = [
+          "hax Authors"
+        ];
+        dependencies = [
+          {
+            name = "hax-lib-macros";
+            packageId = "hax-lib-macros";
+            optional = true;
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint";
+            usesDefaultFeatures = false;
+            target = { target, features }: (target."hax" or false);
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+            usesDefaultFeatures = false;
+            target = { target, features }: (target."hax" or false);
+          }
+        ];
+        features = {
+          "default" = [ "macros" ];
+          "macros" = [ "dep:hax-lib-macros" ];
+        };
+        resolvedDefaultFeatures = [ "default" "macros" ];
+      };
+      "hax-lib-macros" = rec {
+        crateName = "hax-lib-macros";
+        version = "0.3.6";
+        edition = "2021";
+        sha256 = "03vvaf7n6y909jhkm7wdd114gqn4lss4rc2vfqhi1cb0wx8mfxgq";
+        procMacro = true;
+        libName = "hax_lib_macros";
+        authors = [
+          "hax Authors"
+        ];
+        dependencies = [
+          {
+            name = "hax-lib-macros-types";
+            packageId = "hax-lib-macros-types";
+            target = { target, features }: (target."hax" or false);
+          }
+          {
+            name = "proc-macro-error2";
+            packageId = "proc-macro-error2";
+            target = { target, features }: (target."hax" or false);
+          }
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "full" "visit" "visit-mut" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            target = { target, features }: (target."hax" or false);
+            features = [ "full" "visit-mut" "visit" ];
+          }
+        ];
+
+      };
+      "hax-lib-macros-types" = rec {
+        crateName = "hax-lib-macros-types";
+        version = "0.3.6";
+        edition = "2021";
+        sha256 = "18imj0bbmmbclnxzqcsil1rgfr24px3ymhgk3zvy4mm4ispcjxzi";
+        libName = "hax_lib_macros_types";
+        authors = [
+          "hax Authors"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" "rc" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            features = [ "v4" ];
+          }
+        ];
+        features = {
+          "schemars" = [ "dep:schemars" ];
+        };
+      };
       "heck" = rec {
         crateName = "heck";
         version = "0.5.0";
@@ -12869,7 +13102,7 @@ rec {
           }
           {
             name = "x25519-dalek";
-            packageId = "x25519-dalek";
+            packageId = "x25519-dalek 3.0.0";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "static_secrets" "zeroize" ];
@@ -12894,6 +13127,286 @@ rec {
           "x25519" = [ "dep:x25519-dalek" "hkdfsha2" ];
         };
         resolvedDefaultFeatures = [ "aes" "alloc" "getrandom" "hkdfsha2" "x25519" ];
+      };
+      "hpke-rs" = rec {
+        crateName = "hpke-rs";
+        version = "0.6.1";
+        edition = "2021";
+        sha256 = "0dq8yy2cwckphjjj1j4v3pxdr2p919vskixzx05y63iyxdc6mbdn";
+        libName = "hpke_rs";
+        authors = [
+          "Franziskus Kiefer <franziskuskiefer@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "hpke-rs-crypto";
+            packageId = "hpke-rs-crypto";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hpke-rs-libcrux";
+            packageId = "hpke-rs-libcrux";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hpke-rs-rust-crypto";
+            packageId = "hpke-rs-rust-crypto";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-sha3";
+            packageId = "libcrux-sha3";
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.9.5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            features = [ "derive" ];
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tls_codec";
+            packageId = "tls_codec";
+            optional = true;
+            features = [ "derive" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "zeroize_derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "hpke-rs-crypto";
+            packageId = "hpke-rs-crypto";
+            features = [ "std" ];
+          }
+          {
+            name = "hpke-rs-libcrux";
+            packageId = "hpke-rs-libcrux";
+          }
+          {
+            name = "hpke-rs-rust-crypto";
+            packageId = "hpke-rs-rust-crypto";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        features = {
+          "experimental" = [ "hpke-rs-rust-crypto?/experimental" ];
+          "hpke-test" = [ "std" ];
+          "hpke-test-prng" = [ "hpke-rs-rust-crypto?/deterministic-prng" "hpke-rs-libcrux?/deterministic-prng" ];
+          "libcrux" = [ "dep:hpke-rs-libcrux" ];
+          "rustcrypto" = [ "dep:hpke-rs-rust-crypto" ];
+          "serde" = [ "dep:serde" ];
+          "serialization" = [ "serde" "tls_codec" "tls_codec/serde" "std" ];
+          "std" = [ "rand_core/std" "hpke-rs-crypto/std" "hpke-rs-rust-crypto?/std" "hpke-rs-libcrux?/std" ];
+          "tls_codec" = [ "dep:tls_codec" ];
+        };
+        resolvedDefaultFeatures = [ "hazmat" "serde" "serialization" "std" "tls_codec" ];
+      };
+      "hpke-rs-crypto" = rec {
+        crateName = "hpke-rs-crypto";
+        version = "0.6.1";
+        edition = "2021";
+        sha256 = "0zxw3cxlcl5l268hxxpa0j6gn53f7xd36hcz51rhs088j2fsjwqa";
+        libName = "hpke_rs_crypto";
+        authors = [
+          "Franziskus Kiefer <franziskuskiefer@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.9.5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+          "std" = [ "rand_core/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "hpke-rs-libcrux" = rec {
+        crateName = "hpke-rs-libcrux";
+        version = "0.6.1";
+        edition = "2021";
+        sha256 = "1pzib5n7v167f9p7rdkcx92dxgjkw9zccsg8mq7m9gmfaiz6pkn0";
+        libName = "hpke_rs_libcrux";
+        authors = [
+          "Franziskus Kiefer <franziskuskiefer@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "hpke-rs-crypto";
+            packageId = "hpke-rs-crypto";
+          }
+          {
+            name = "libcrux-aead";
+            packageId = "libcrux-aead";
+          }
+          {
+            name = "libcrux-ecdh";
+            packageId = "libcrux-ecdh";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-hkdf";
+            packageId = "libcrux-hkdf";
+          }
+          {
+            name = "libcrux-kem";
+            packageId = "libcrux-kem";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+            usesDefaultFeatures = false;
+            features = [ "sys_rng" ];
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.10.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        features = {
+          "std" = [ "rand/std" "rand_chacha/std" "libcrux-ecdh/std" "libcrux-kem/std" "hpke-rs-crypto/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "hpke-rs-rust-crypto" = rec {
+        crateName = "hpke-rs-rust-crypto";
+        version = "0.6.1";
+        edition = "2021";
+        sha256 = "0w58f52jyy9y14g4r2z7k2bh4059q98isrd2xmziq259rgk8pchl";
+        libName = "hpke_rs_rust_crypto";
+        authors = [
+          "Franziskus Kiefer <franziskuskiefer@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+            usesDefaultFeatures = false;
+            features = [ "aes" ];
+          }
+          {
+            name = "chacha20poly1305";
+            packageId = "chacha20poly1305";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+          }
+          {
+            name = "hpke-rs-crypto";
+            packageId = "hpke-rs-crypto";
+          }
+          {
+            name = "k256";
+            packageId = "k256";
+            usesDefaultFeatures = false;
+            features = [ "arithmetic" "ecdh" ];
+          }
+          {
+            name = "p256";
+            packageId = "p256";
+            usesDefaultFeatures = false;
+            features = [ "arithmetic" "ecdh" ];
+          }
+          {
+            name = "p384";
+            packageId = "p384";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.8.8";
+            rename = "rand_old";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.3.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            rename = "rand_core_new";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            features = [ "getrandom" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "x25519-dalek";
+            packageId = "x25519-dalek 2.0.1";
+            features = [ "static_secrets" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        features = {
+          "deterministic-prng" = [ "hpke-rs-crypto/std" "rand_core/std" ];
+          "experimental" = [ "dep:x-wing" "dep:ml-kem" ];
+          "std" = [ "rand_core/std" "rand_old/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
       };
       "html5ever" = rec {
         crateName = "html5ever";
@@ -14838,6 +15351,55 @@ rec {
         };
         resolvedDefaultFeatures = [ "assign" "default" "delete" "json" "resolve" "serde" "std" ];
       };
+      "k256" = rec {
+        crateName = "k256";
+        version = "0.13.4";
+        edition = "2021";
+        sha256 = "06s1lxjp49zgmbxnfdy2kajyklbkl4s3jvdvy0amg552padr3qzn";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve";
+            usesDefaultFeatures = false;
+            features = [ "hazmat" "sec1" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "ecdsa-core?/alloc" "elliptic-curve/alloc" ];
+          "arithmetic" = [ "elliptic-curve/arithmetic" ];
+          "bits" = [ "arithmetic" "elliptic-curve/bits" ];
+          "critical-section" = [ "once_cell/critical-section" "precomputed-tables" ];
+          "default" = [ "arithmetic" "ecdsa" "pkcs8" "precomputed-tables" "schnorr" "std" ];
+          "digest" = [ "ecdsa-core/digest" "ecdsa-core/hazmat" ];
+          "ecdh" = [ "arithmetic" "elliptic-curve/ecdh" ];
+          "ecdsa" = [ "arithmetic" "ecdsa-core/signing" "ecdsa-core/verifying" "sha256" ];
+          "ecdsa-core" = [ "dep:ecdsa-core" ];
+          "expose-field" = [ "arithmetic" ];
+          "hash2curve" = [ "arithmetic" "elliptic-curve/hash2curve" ];
+          "hex-literal" = [ "dep:hex-literal" ];
+          "jwk" = [ "elliptic-curve/jwk" ];
+          "once_cell" = [ "dep:once_cell" ];
+          "pem" = [ "ecdsa-core/pem" "elliptic-curve/pem" "pkcs8" ];
+          "pkcs8" = [ "ecdsa-core/pkcs8" "elliptic-curve/pkcs8" ];
+          "precomputed-tables" = [ "arithmetic" "once_cell" ];
+          "schnorr" = [ "arithmetic" "sha256" "signature" ];
+          "serde" = [ "ecdsa-core/serde" "elliptic-curve/serde" "serdect" ];
+          "serdect" = [ "dep:serdect" ];
+          "sha2" = [ "dep:sha2" ];
+          "sha256" = [ "digest" "sha2" ];
+          "signature" = [ "dep:signature" ];
+          "std" = [ "alloc" "ecdsa-core?/std" "elliptic-curve/std" "once_cell?/std" ];
+          "test-vectors" = [ "hex-literal" ];
+        };
+        resolvedDefaultFeatures = [ "arithmetic" "ecdh" ];
+      };
       "keyboard-types" = rec {
         crateName = "keyboard-types";
         version = "0.8.3";
@@ -14945,6 +15507,637 @@ rec {
           "use_std" = [ "std" ];
         };
         resolvedDefaultFeatures = [ "default" "extra_traits" "std" ];
+      };
+      "libcrux-aead" = rec {
+        crateName = "libcrux-aead";
+        version = "0.0.7";
+        edition = "2021";
+        sha256 = "0xmlnd812fqw43ci4dw4kbwqpy651xxq6y03mgnw19b9k3i7qa8k";
+        libName = "libcrux_aead";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-aesgcm";
+            packageId = "libcrux-aesgcm";
+            optional = true;
+          }
+          {
+            name = "libcrux-chacha20poly1305";
+            packageId = "libcrux-chacha20poly1305";
+            optional = true;
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            optional = true;
+          }
+        ];
+        features = {
+          "aesgcm128" = [ "dep:libcrux-aesgcm" "dep:libcrux-traits" ];
+          "aesgcm256" = [ "dep:libcrux-aesgcm" "dep:libcrux-traits" ];
+          "chacha20poly1305" = [ "dep:libcrux-chacha20poly1305" "dep:libcrux-traits" ];
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" "libcrux-traits/check-secret-independence" ];
+          "default" = [ "chacha20poly1305" "xchacha20poly1305" "aesgcm128" "aesgcm256" ];
+          "xchacha20poly1305" = [ "dep:libcrux-chacha20poly1305" "dep:libcrux-traits" ];
+        };
+        resolvedDefaultFeatures = [ "aesgcm128" "aesgcm256" "chacha20poly1305" "default" "xchacha20poly1305" ];
+      };
+      "libcrux-aesgcm" = rec {
+        crateName = "libcrux-aesgcm";
+        version = "0.0.7";
+        edition = "2021";
+        sha256 = "1rillcfmxqqcrg25nsmi53kd2v74xggbkxflly2pa2dlv8cs1wlr";
+        libName = "libcrux_aesgcm";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-intrinsics";
+            packageId = "libcrux-intrinsics";
+          }
+          {
+            name = "libcrux-platform";
+            packageId = "libcrux-platform";
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+        ];
+        features = {
+          "rand" = [ "dep:rand" ];
+          "simd128" = [ "libcrux-intrinsics/simd128" ];
+          "simd256" = [ "libcrux-intrinsics/simd256" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
+      "libcrux-chacha20poly1305" = rec {
+        crateName = "libcrux-chacha20poly1305";
+        version = "0.0.7";
+        edition = "2021";
+        sha256 = "06yvvyxj3lnfg3s9sg50cp7vbnwqz88q961bnd1i7wkacx2d026c";
+        libName = "libcrux_chacha20poly1305";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+          {
+            name = "libcrux-poly1305";
+            packageId = "libcrux-poly1305";
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+        ];
+        features = {
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" ];
+        };
+      };
+      "libcrux-curve25519" = rec {
+        crateName = "libcrux-curve25519";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "169j8ag4k7ys28jgjm6hcmy9zydnbbp2mx2fs84xcvka8zc5y7mv";
+        libName = "libcrux_curve25519";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            features = [ "generic-tests" ];
+          }
+        ];
+        features = {
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" "libcrux-traits/check-secret-independence" ];
+        };
+      };
+      "libcrux-ecdh" = rec {
+        crateName = "libcrux-ecdh";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "0pnl2h46833m2aw031cf677n17lv9hgckflbncp7cz1kg7776pxn";
+        libName = "libcrux_ecdh";
+        libPath = "src/ecdh.rs";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-curve25519";
+            packageId = "libcrux-curve25519";
+          }
+          {
+            name = "libcrux-p256";
+            packageId = "libcrux-p256";
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "codec" = [ "dep:tls_codec" ];
+          "default" = [ "std" ];
+          "std" = [ "rand/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "libcrux-hacl-rs" = rec {
+        crateName = "libcrux-hacl-rs";
+        version = "0.0.4";
+        edition = "2021";
+        sha256 = "1ri2dp8k9dcpv0l91rjdxpym6hg88dj256zxa2sz3qaqs63xqdr6";
+        libName = "libcrux_hacl_rs";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+        ];
+
+      };
+      "libcrux-hkdf" = rec {
+        crateName = "libcrux-hkdf";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "1vvkvnp6p92fpwz5wzr6yynkp1xpbw84f7lji8k3mgl91k58j6lc";
+        libName = "libcrux_hkdf";
+        libPath = "src/hkdf.rs";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-hmac";
+            packageId = "libcrux-hmac";
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+        ];
+        features = {
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" ];
+        };
+      };
+      "libcrux-hmac" = rec {
+        crateName = "libcrux-hmac";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "0fv4g848vnw7910dsxvpjq5xyax9317lxqfp1dvn0nfn0wkj8yla";
+        libName = "libcrux_hmac";
+        libPath = "src/hmac.rs";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+          {
+            name = "libcrux-sha2";
+            packageId = "libcrux-sha2";
+            features = [ "expose-hacl" ];
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "expose-hacl" ];
+      };
+      "libcrux-intrinsics" = rec {
+        crateName = "libcrux-intrinsics";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "19dgkwmgsrdfcxd93qghbzngighvx0p899kkdc11w07qbw0dpddi";
+        libName = "libcrux_intrinsics";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "core-models";
+            packageId = "core-models";
+            target = { target, features }: (target."hax" or false);
+          }
+          {
+            name = "hax-lib";
+            packageId = "hax-lib";
+          }
+        ];
+        features = {
+        };
+      };
+      "libcrux-kem" = rec {
+        crateName = "libcrux-kem";
+        version = "0.0.7";
+        edition = "2021";
+        sha256 = "0yvk5anpkypqjnfpx66kiycp7dnzdqn2plvnl78jzlliyj91aqqj";
+        libName = "libcrux_kem";
+        libPath = "src/kem.rs";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-curve25519";
+            packageId = "libcrux-curve25519";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-ecdh";
+            packageId = "libcrux-ecdh";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-ml-kem";
+            packageId = "libcrux-ml-kem";
+            usesDefaultFeatures = false;
+            features = [ "default-no-std" ];
+          }
+          {
+            name = "libcrux-p256";
+            packageId = "libcrux-p256";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-sha3";
+            packageId = "libcrux-sha3";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            features = [ "generic-tests" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            features = [ "os_rng" ];
+          }
+        ];
+        features = {
+          "codec" = [ "dep:tls_codec" "libcrux-ml-kem/codec" "libcrux-ecdh/codec" ];
+          "default" = [ "std" ];
+          "std" = [ "rand/std" "libcrux-ecdh/std" "libcrux-ml-kem/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "libcrux-macros" = rec {
+        crateName = "libcrux-macros";
+        version = "0.0.3";
+        edition = "2021";
+        sha256 = "0f03rmjm958c1d3iydijkbaccs8m7x4ivf0141k83rjvrlnsmmpz";
+        procMacro = true;
+        libName = "libcrux_macros";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "full" ];
+          }
+        ];
+
+      };
+      "libcrux-ml-kem" = rec {
+        crateName = "libcrux-ml-kem";
+        version = "0.0.8";
+        edition = "2021";
+        sha256 = "0zd6jhzp9caw9q60f84jrab4jb7niw0i98bk2bpgd7fyfzjb6jm1";
+        libName = "libcrux_ml_kem";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "hax-lib";
+            packageId = "hax-lib";
+          }
+          {
+            name = "libcrux-intrinsics";
+            packageId = "libcrux-intrinsics";
+          }
+          {
+            name = "libcrux-platform";
+            packageId = "libcrux-platform";
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "libcrux-sha3";
+            packageId = "libcrux-sha3";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tls_codec";
+            packageId = "tls_codec";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            features = [ "generic-tests" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            features = [ "thread_rng" ];
+          }
+        ];
+        features = {
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" "libcrux-traits/check-secret-independence" ];
+          "codec" = [ "dep:tls_codec" ];
+          "default" = [ "default-no-std" "std" ];
+          "default-no-std" = [ "mlkem512" "mlkem768" "mlkem1024" "rand" ];
+          "rand" = [ "dep:rand" ];
+          "simd128" = [ "libcrux-sha3/simd128" "libcrux-intrinsics/simd128" ];
+          "simd256" = [ "libcrux-sha3/simd256" "libcrux-intrinsics/simd256" ];
+          "std" = [ "alloc" "rand/std" "tls_codec/std" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default-no-std" "mlkem1024" "mlkem512" "mlkem768" "rand" "std" ];
+      };
+      "libcrux-p256" = rec {
+        crateName = "libcrux-p256";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "1g4rvnr444726rh1gzcqf4rpikxfv6gf206idflvi2xhbji8nxzl";
+        libName = "libcrux_p256";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "libcrux-sha2";
+            packageId = "libcrux-sha2";
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            features = [ "generic-tests" ];
+          }
+        ];
+        features = {
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" "libcrux-traits/check-secret-independence" ];
+        };
+        resolvedDefaultFeatures = [ "expose-hacl" ];
+      };
+      "libcrux-platform" = rec {
+        crateName = "libcrux-platform";
+        version = "0.0.3";
+        edition = "2021";
+        sha256 = "1i7cp16f4dkhwafd3lkj724fx0xif34shsdx772jma9ixpbj37hx";
+        libName = "libcrux_platform";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+        ];
+
+      };
+      "libcrux-poly1305" = rec {
+        crateName = "libcrux-poly1305";
+        version = "0.0.5";
+        edition = "2021";
+        sha256 = "1ygwgpf8fxqcq12xjygixr5vcbc1pvh4mmpscp5vi7avxq41hj82";
+        libName = "libcrux_poly1305";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "expose-hacl" ];
+      };
+      "libcrux-secrets" = rec {
+        crateName = "libcrux-secrets";
+        version = "0.0.5";
+        edition = "2021";
+        sha256 = "02yl7w6f3cn8ysk5dj0wkp6x4z00gls54f16si0bli0v0krm1rhw";
+        libName = "libcrux_secrets";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "hax-lib";
+            packageId = "hax-lib";
+          }
+        ];
+        features = {
+        };
+      };
+      "libcrux-sha2" = rec {
+        crateName = "libcrux-sha2";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "1dyl57shgisd4d14k2zjpm53fzjg8sfg4hqc515cg7r57x3m7lp9";
+        libName = "libcrux_sha2";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            features = [ "generic-tests" ];
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "expose-hacl" ];
+      };
+      "libcrux-sha3" = rec {
+        crateName = "libcrux-sha3";
+        version = "0.0.8";
+        edition = "2021";
+        sha256 = "1mxh2xjchjrxk9hhqxr3wnxgm8xklcngzl4zc0x7ki0w1ryhpbmi";
+        libName = "libcrux_sha3";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "hax-lib";
+            packageId = "hax-lib";
+          }
+          {
+            name = "libcrux-intrinsics";
+            packageId = "libcrux-intrinsics";
+          }
+          {
+            name = "libcrux-platform";
+            packageId = "libcrux-platform";
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+          }
+        ];
+        features = {
+          "simd128" = [ "libcrux-intrinsics/simd128" ];
+          "simd256" = [ "libcrux-intrinsics/simd256" ];
+        };
+      };
+      "libcrux-traits" = rec {
+        crateName = "libcrux-traits";
+        version = "0.0.6";
+        edition = "2021";
+        sha256 = "0pynb60i4pv3vf1zbc93xkaa15c3nyqj52wjgys38pizkyl4ybl1";
+        libName = "libcrux_traits";
+        authors = [
+          "Cryspen"
+        ];
+        dependencies = [
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "check-secret-independence" = [ "libcrux-secrets/check-secret-independence" ];
+        };
       };
       "libdbus-sys" = rec {
         crateName = "libdbus-sys";
@@ -18772,6 +19965,221 @@ rec {
         };
         resolvedDefaultFeatures = [ "shellexecute-on-windows" ];
       };
+      "openmls" = rec {
+        crateName = "openmls";
+        version = "0.8.3";
+        edition = "2021";
+        sha256 = "1qmkzwl5vhqjn0p4gypqmhg8yy9ir378lkl33avrh8cjpnirj09q";
+        authors = [
+          "OpenMLS Authors"
+        ];
+        dependencies = [
+          {
+            name = "log";
+            packageId = "log";
+            features = [ "std" ];
+          }
+          {
+            name = "openmls_traits";
+            packageId = "openmls_traits";
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_bytes";
+            packageId = "serde_bytes";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "tls_codec";
+            packageId = "tls_codec";
+            features = [ "derive" "serde" "mls" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "openmls_traits";
+            packageId = "openmls_traits";
+            features = [ "test-utils" ];
+          }
+        ];
+        features = {
+          "backtrace" = [ "dep:backtrace" ];
+          "extensions-draft-08" = [ "openmls_traits/extensions-draft-08" "openmls_memory_storage?/extensions-draft-08" "openmls_sqlite_storage?/extensions-draft-08" "openmls_libcrux_crypto?/extensions-draft-08" ];
+          "js" = [ "dep:getrandom" "dep:fluvio-wasm-timer" "getrandom/wasm_js" ];
+          "js-test" = [ "dep:getrandom_old" "getrandom_old/js" ];
+          "libcrux-provider" = [ "dep:openmls_libcrux_crypto" "openmls_test?/libcrux-provider" ];
+          "openmls_rust_crypto" = [ "dep:openmls_rust_crypto" ];
+          "sqlite-provider" = [ "dep:openmls_sqlite_storage" "openmls_test?/sqlite-provider" ];
+          "test-utils" = [ "dep:serde_json" "dep:itertools" "openmls_rust_crypto/test-utils" "dep:rand" "dep:wasm-bindgen-test" "dep:openmls_basic_credential" "dep:openmls_memory_storage" "dep:openmls_test" "dep:once_cell" "backtrace" ];
+        };
+      };
+      "openmls_memory_storage" = rec {
+        crateName = "openmls_memory_storage";
+        version = "0.5.0";
+        edition = "2021";
+        sha256 = "1qxb2sz2qgzv4ab61rhrf4f6174b9gayn6nmjv5hm55rvlkwjlhs";
+        authors = [
+          "OpenMLS Authors"
+        ];
+        dependencies = [
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "openmls_traits";
+            packageId = "openmls_traits";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+        ];
+        features = {
+          "base64" = [ "dep:base64" ];
+          "extensions-draft-08" = [ "openmls_traits/extensions-draft-08" ];
+          "hex" = [ "dep:hex" ];
+          "persistence" = [ "base64" ];
+          "test-utils" = [ "hex" "openmls_traits/test-utils" ];
+        };
+      };
+      "openmls_rust_crypto" = rec {
+        crateName = "openmls_rust_crypto";
+        version = "0.5.1";
+        edition = "2021";
+        sha256 = "03y0jlfmnr76lydg86d8dj11w21l3apwqz3mmfrzn41baniwiz7s";
+        authors = [
+          "OpenMLS Authors"
+        ];
+        dependencies = [
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+          }
+          {
+            name = "chacha20poly1305";
+            packageId = "chacha20poly1305";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+            features = [ "rand_core" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+          }
+          {
+            name = "hpke-rs";
+            packageId = "hpke-rs";
+            rename = "hpke";
+            usesDefaultFeatures = false;
+            features = [ "hazmat" "serialization" ];
+          }
+          {
+            name = "hpke-rs-crypto";
+            packageId = "hpke-rs-crypto";
+          }
+          {
+            name = "hpke-rs-rust-crypto";
+            packageId = "hpke-rs-rust-crypto";
+          }
+          {
+            name = "openmls_memory_storage";
+            packageId = "openmls_memory_storage";
+          }
+          {
+            name = "openmls_traits";
+            packageId = "openmls_traits";
+          }
+          {
+            name = "p256";
+            packageId = "p256";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.8.8";
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.3.1";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "tls_codec";
+            packageId = "tls_codec";
+            features = [ "derive" "serde" "mls" ];
+          }
+        ];
+        features = {
+          "test-utils" = [ "openmls_memory_storage/test-utils" ];
+        };
+      };
+      "openmls_traits" = rec {
+        crateName = "openmls_traits";
+        version = "0.5.0";
+        edition = "2021";
+        sha256 = "0mnxxr0knbnfp9r82hb6p7yiii17wnj8pnmqlnzzv3a4agfwr22g";
+        libPath = "src/traits.rs";
+        authors = [
+          "OpenMLS Authors"
+        ];
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "tls_codec";
+            packageId = "tls_codec";
+            features = [ "derive" "serde" "mls" ];
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
       "openssl-probe" = rec {
         crateName = "openssl-probe";
         version = "0.2.2";
@@ -18990,7 +20398,7 @@ rec {
           "test-vectors" = [ "dep:hex-literal" ];
           "voprf" = [ "elliptic-curve/voprf" "sha2" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdsa" "ecdsa-core" "pem" "pkcs8" "sha2" "sha256" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdh" "ecdsa" "ecdsa-core" "pem" "pkcs8" "sha2" "sha256" "std" ];
       };
       "p384" = rec {
         crateName = "p384";
@@ -19421,6 +20829,18 @@ rec {
           "std" = [ "alloc" "base64ct/std" "rand_core/std" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "rand_core" ];
+      };
+      "pastey" = rec {
+        crateName = "pastey";
+        version = "0.2.3";
+        edition = "2018";
+        sha256 = "1d1mk45ma9w54ppws8x096q96qhqirxmj9j3hchj7fmi1087zrif";
+        procMacro = true;
+        authors = [
+          "Aditya Kumar <git@adityais.dev>"
+          "David Tolnay <dtolnay@gmail.com>"
+        ];
+
       };
       "pbkdf2" = rec {
         crateName = "pbkdf2";
@@ -20287,6 +21707,72 @@ rec {
         ];
 
       };
+      "proc-macro-error-attr2" = rec {
+        crateName = "proc-macro-error-attr2";
+        version = "2.0.0";
+        edition = "2021";
+        sha256 = "1ifzi763l7swl258d8ar4wbpxj4c9c2im7zy89avm6xv6vgl5pln";
+        procMacro = true;
+        libName = "proc_macro_error_attr2";
+        authors = [
+          "CreepySkeleton <creepy-skeleton@yandex.ru>"
+          "GnomedDev <david2005thomas@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+        ];
+
+      };
+      "proc-macro-error2" = rec {
+        crateName = "proc-macro-error2";
+        version = "2.0.1";
+        edition = "2021";
+        sha256 = "00lq21vgh7mvyx51nwxwf822w2fpww1x0z8z0q47p8705g2hbv0i";
+        libName = "proc_macro_error2";
+        authors = [
+          "CreepySkeleton <creepy-skeleton@yandex.ru>"
+          "GnomedDev <david2005thomas@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro-error-attr2";
+            packageId = "proc-macro-error-attr2";
+          }
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "full" ];
+          }
+        ];
+        features = {
+          "default" = [ "syn-error" ];
+          "syn-error" = [ "dep:syn" ];
+        };
+        resolvedDefaultFeatures = [ "default" "syn-error" ];
+      };
       "proc-macro2" = rec {
         crateName = "proc-macro2";
         version = "1.0.107";
@@ -20584,6 +22070,13 @@ rec {
         ];
         dependencies = [
           {
+            name = "libc";
+            packageId = "libc";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: (target."unix" or false);
+          }
+          {
             name = "rand_chacha";
             packageId = "rand_chacha 0.3.1";
             optional = true;
@@ -20605,7 +22098,7 @@ rec {
           "std" = [ "rand_core/std" "rand_chacha/std" "alloc" "getrandom" "libc" ];
           "std_rng" = [ "rand_chacha" ];
         };
-        resolvedDefaultFeatures = [ "rand_chacha" "std_rng" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "getrandom" "libc" "rand_chacha" "std" "std_rng" ];
       };
       "rand 0.9.5" = rec {
         crateName = "rand";
@@ -20639,6 +22132,35 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "default" "os_rng" "small_rng" "std" "std_rng" "thread_rng" ];
       };
+      "rand_chacha 0.10.0" = rec {
+        crateName = "rand_chacha";
+        version = "0.10.0";
+        edition = "2024";
+        sha256 = "1nxf7lj1r2nn5rwq2cigdj4lazh45npv3q7l3p255vaxwbrzfsiy";
+        authors = [
+          "The Rand Project Developers"
+          "The Rust Project Developers"
+          "The CryptoCorrosion Contributors"
+        ];
+        dependencies = [
+          {
+            name = "ppv-lite86";
+            packageId = "ppv-lite86";
+            usesDefaultFeatures = false;
+            features = [ "simd" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+          "serde" = [ "dep:serde" ];
+          "std" = [ "ppv-lite86/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
       "rand_chacha 0.3.1" = rec {
         crateName = "rand_chacha";
         version = "0.3.1";
@@ -20667,6 +22189,7 @@ rec {
           "serde1" = [ "serde" ];
           "std" = [ "ppv-lite86/std" ];
         };
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "rand_chacha 0.9.0" = rec {
         crateName = "rand_chacha";
@@ -27086,6 +28609,74 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "default" "grab_spare_slice" "std" ];
       };
+      "tls_codec" = rec {
+        crateName = "tls_codec";
+        version = "0.4.2";
+        edition = "2021";
+        sha256 = "0sxzj0pdinn7fsc8aihqgfylsqi7z9jca0aqy3b8kfz28l9f1qhd";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            features = [ "derive" ];
+          }
+          {
+            name = "tls_codec_derive";
+            packageId = "tls_codec_derive";
+            optional = true;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "zeroize_derive" ];
+          }
+        ];
+        features = {
+          "arbitrary" = [ "std" "dep:arbitrary" ];
+          "conditional_deserialization" = [ "derive" "tls_codec_derive/conditional_deserialization" ];
+          "default" = [ "std" ];
+          "derive" = [ "tls_codec_derive" ];
+          "serde" = [ "std" "dep:serde" ];
+          "std" = [ "tls_codec_derive?/std" ];
+          "tls_codec_derive" = [ "dep:tls_codec_derive" ];
+        };
+        resolvedDefaultFeatures = [ "default" "derive" "mls" "serde" "std" "tls_codec_derive" ];
+      };
+      "tls_codec_derive" = rec {
+        crateName = "tls_codec_derive";
+        version = "0.4.2";
+        edition = "2021";
+        sha256 = "1gglj5cxkpv7i3jazffksrfy5h5242kdvsqawjm2yh1915lpcbid";
+        procMacro = true;
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "parsing" ];
+          }
+        ];
+        features = {
+          "conditional_deserialization" = [ "syn/full" ];
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
       "tokio" = rec {
         crateName = "tokio";
         version = "1.54.1";
@@ -33054,7 +34645,62 @@ rec {
         ];
 
       };
-      "x25519-dalek" = rec {
+      "x25519-dalek 2.0.1" = rec {
+        crateName = "x25519-dalek";
+        version = "2.0.1";
+        edition = "2021";
+        sha256 = "0xyjgqpsa0q6pprakdp58q1hy45rf8wnqqscgzx0gyw13hr6ir67";
+        libName = "x25519_dalek";
+        authors = [
+          "Isis Lovecruft <isis@patternsinthevoid.net>"
+          "DebugSteven <debugsteven@gmail.com>"
+          "Henry de Valence <hdevalence@hdevalence.ca>"
+        ];
+        dependencies = [
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "zeroize_derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            usesDefaultFeatures = false;
+            features = [ "getrandom" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "curve25519-dalek/alloc" "serde?/alloc" "zeroize?/alloc" ];
+          "default" = [ "alloc" "precomputed-tables" "zeroize" ];
+          "getrandom" = [ "rand_core/getrandom" ];
+          "precomputed-tables" = [ "curve25519-dalek/precomputed-tables" ];
+          "serde" = [ "dep:serde" "curve25519-dalek/serde" ];
+          "zeroize" = [ "dep:zeroize" "curve25519-dalek/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" "precomputed-tables" "static_secrets" "zeroize" ];
+      };
+      "x25519-dalek 3.0.0" = rec {
         crateName = "x25519-dalek";
         version = "3.0.0";
         edition = "2024";

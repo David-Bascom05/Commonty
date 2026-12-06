@@ -4,6 +4,7 @@
 
 import { el, icon } from "../kit/dom.js";
 import { invoke, status, go, when, fail } from "../app.js";
+import { inOrg, hasService, spaceList } from "../space.js";
 
 function greeting() {
   const h = new Date().getHours();
@@ -15,17 +16,20 @@ export const home = {
   service: "Commonty",
   search: false,
   render() {
-    const query = el("input", { type: "search", ariaLabel: "Search everything", placeholder: "Search mail and files", autocomplete: "off", autofocus: true,
+    // in an organisation's space: its services only (docs/design/app.md, Spaces)
+    const org = inOrg();
+    const words = "Search";
+    const query = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off", autofocus: true,
       onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) go("search", { query: query.value.trim() }); } });
     const count = el("span", { className: "count", hidden: true });
     const app = (name, label, tile, to, ...extra) =>
       el("button", { type: "button", className: "app", onclick: () => go(to) },
         el("span", { className: `tile ${tile}` }, icon(name), ...extra), el("span", { text: label }));
     const apps = el("div", { className: "apps" },
-      status.account ? app("mail", "Mail", "", "mail", count) : null,
-      app("folder", "Files", "files", "files"),
-      app("branch", "Git", "git", "git"));
-    if (status.account) {
+      status.account && !org ? app("mail", "Mail", "", "mail", count) : null,
+      hasService("files") ? app("folder", "Files", "files", "files") : null,
+      hasService("git") ? app("branch", "Git", "git", "git") : null);
+    if (status.account && !org) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
         .catch(() => {});
@@ -46,15 +50,35 @@ export const home = {
   },
 };
 
+// Search looks in every space; each result says which, and a filter
+// narrows to one (docs/design/app.md, Spaces)
 export const search = {
   frame: "app",
   service: "Commonty",
   render(p) {
     const q = (p.query ?? "").trim();
+    const spaces = spaceList();
+    const own = spaces[0] ?? null;
+    // "all", or one space's id ("" for the person's own)
+    const only = p.only ?? "all";
+    const filter = spaces.length > 1
+      ? el("c-tabs", { className: "where", active: only, tabs: [{ key: "all", label: "Everywhere" }, ...spaces.map((s) => ({ key: s.id ?? "", label: s.title }))] })
+      : null;
+    filter?.addEventListener("change", (e) => go("search", { query: q, only: e.detail }));
+    const page = (...parts) => el("div", { className: "results" }, el("h1", { text: `Results for “${q}”` }), filter, ...parts);
+    if (only !== "all" && only !== "") {
+      // an organisation's own things: they own no files or repositories yet
+      const s = spaces.find((x) => x.id === only);
+      const part = (title) => el("section", { className: "sect" }, el("h2", { text: title }), el("div", { className: "card" }, el("div", { className: "empty", text: "Nothing found" })));
+      return page(s?.sections.includes("files") ? part("Files") : null, s?.sections.includes("git") ? part("Git") : null);
+    }
     const mailList = el("div", { className: "card" }, el("div", { className: "empty", text: "Searching…" }));
     const fileList = el("div", { className: "card" }, el("div", { className: "empty", text: "Searching…" }));
+    // which space a result is from, once there is more than one
+    const from = own && spaces.length > 1 ? own.title : null;
     const hit = (name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
-      icon(name), el("span", { className: "what" }, el("b", { text: title }), el("span", { text: sub })), el("span", { className: "at", text: at }));
+      icon(name), el("span", { className: "what" }, el("b", { text: title }), el("span", { text: sub }), from ? el("c-badge", { text: from, tone: "grey", className: "space-of" }) : null),
+      el("span", { className: "at", text: at }));
     const none = (list) => list.replaceChildren(el("div", { className: "empty", text: "Nothing found" }));
     if (status.account) {
       invoke("mail", { action: { do: "list", filter: { text: q } } }).then((l) => {
@@ -73,8 +97,7 @@ export const search = {
         return hit("file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), () => go("file", { name: t.name }));
       }));
     }).catch((e) => { none(fileList); fail(e); });
-    return el("div", { className: "results" },
-      el("h1", { text: `Results for “${q}”` }),
+    return page(
       status.account ? el("section", { className: "sect" }, el("h2", { text: "Mail" }), mailList) : null,
       el("section", { className: "sect" }, el("h2", { text: "Files" }), fileList));
   },

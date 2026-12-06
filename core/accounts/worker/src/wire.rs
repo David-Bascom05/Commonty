@@ -46,6 +46,8 @@ pub enum Kind {
     Contest,
     CancelRemoval,
     DisputeRemoval,
+    // an organisation's name (docs/design/accounts.md, Organisations)
+    Found,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -67,6 +69,7 @@ pub const KINDS: &[Kind] = &[
     Kind::Contest,
     Kind::CancelRemoval,
     Kind::DisputeRemoval,
+    Kind::Found,
 ];
 
 impl Kind {
@@ -94,6 +97,7 @@ impl Kind {
             Kind::Contest => "contest",
             Kind::CancelRemoval => "cancel-removal",
             Kind::DisputeRemoval => "dispute-removal",
+            Kind::Found => "found",
         }
     }
 
@@ -117,6 +121,8 @@ impl Kind {
             Kind::Contest => 16,
             Kind::CancelRemoval => 17,
             Kind::DisputeRemoval => 18,
+            // kept clear of the sign-in kinds that come after 14
+            Kind::Found => 32,
         }
     }
 
@@ -134,6 +140,7 @@ impl Kind {
                 Action::CancelInvite(_) => Kind::CancelInvite,
                 Action::Demote(_) => Kind::Demote,
                 Action::Remove(_) => Kind::RemoveMember,
+                Action::Found(..) => Kind::Found,
             },
             Act::SignIn(s) => match s.change {
                 Change::Register(..) => Kind::Register,
@@ -306,6 +313,24 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 signer,
                 seq: s.seq,
                 action: Action::Heartbeat,
+                at,
+            })
+        }
+        Kind::Found => {
+            let raw = s.name.as_deref().ok_or(Malformed::Name)?;
+            let n = Name::stored(raw.as_bytes()).ok_or(Malformed::Name)?;
+            // the organisation's key is made from the founding, never chosen:
+            // nobody holds a secret for it or can aim it at a key in use
+            let k = org_key(owner, &signer, s.seq, n.bytes());
+            if let Some(sent) = &s.key {
+                if key(&Some(sent.clone()))? != k {
+                    return Err(Malformed::Key);
+                }
+            }
+            Act::Names(Entry {
+                signer,
+                seq: s.seq,
+                action: Action::Found(n, k),
                 at,
             })
         }
@@ -513,6 +538,11 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
             | Action::Demote(k)
             | Action::Remove(k) => b.extend_from_slice(k),
             Action::Heartbeat => {}
+            Action::Found(n, k) => {
+                b.push(n.bytes().len() as u8);
+                b.extend_from_slice(n.bytes());
+                b.extend_from_slice(k);
+            }
         },
         Act::SignIn(s) => match &s.change {
             Change::Register(root, w) => {
@@ -654,6 +684,10 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             | Action::Demote(k)
             | Action::Remove(k) => s.key = Some(hex::encode(k)),
             Action::Heartbeat => {}
+            Action::Found(n, k) => {
+                s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned());
+                s.key = Some(hex::encode(k));
+            }
         },
         Act::SignIn(st) => match &st.change {
             Change::Register(root, w) => {
@@ -750,6 +784,7 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             | Action::CancelInvite(k)
             | Action::Demote(k)
             | Action::Remove(k) => vec![*k],
+            Action::Found(_, k) => vec![*k],
             _ => vec![],
         },
         Act::SignIn(st) => match &st.change {
@@ -761,7 +796,11 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Cancel(k) | Change::Dispute(k) => vec![*k],
         },
     };
-    if named.iter().chain(p.proofs.iter().map(|(k, _, _)| k)).any(|k| k == owner) {
+    if named
+        .iter()
+        .chain(p.proofs.iter().map(|(k, _, _)| k))
+        .any(|k| k == owner)
+    {
         return false;
     }
     let invite = matches!(&p.act, Act::Names(e) if matches!(e.action, Action::Invite(_)));
@@ -786,6 +825,21 @@ pub struct Record {
 // in Crockford base32, upper case, in groups of five; and the invite key it
 // gives. Anything else is refused, so an invite email carries nothing else.
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub const ORG_KEY_DOMAIN: &[u8] = b"commonty-org-key/v1\0";
+
+// an organisation's key: a hash of the fleet, its founder, the founding's
+// sequence number and its first name
+pub fn org_key(owner: &Key, founder: &Key, seq: u64, name: &[u8]) -> Key {
+    let mut h = Sha256::new();
+    h.update(ORG_KEY_DOMAIN);
+    h.update(owner);
+    h.update(founder);
+    h.update(seq.to_be_bytes());
+    h.update([name.len() as u8]);
+    h.update(name);
+    h.finalize().into()
+}
+
 pub const INVITE_KEY_DOMAIN: &[u8] = b"commonty-invite-key/v1\0";
 
 pub fn invite_code_key(code: &str) -> Option<Key> {
@@ -814,5 +868,9 @@ pub fn invite_code_key(code: &str) -> Option<Key> {
     h.update(INVITE_KEY_DOMAIN);
     h.update(&bytes[..16]);
     let seed: [u8; 32] = h.finalize().into();
-    Some(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes())
+    Some(
+        ed25519_dalek::SigningKey::from_bytes(&seed)
+            .verifying_key()
+            .to_bytes(),
+    )
 }

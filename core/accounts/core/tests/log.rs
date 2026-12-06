@@ -1,6 +1,6 @@
 use commonty_accounts_core::log::{
     admit, apply, check, fresh_at, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
-    Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP,
+    Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP, is_admin, is_member, Kind, MAX_FOUNDED,
 };
 use commonty_accounts_core::username::{valid, Name};
 use proptest::prelude::*;
@@ -623,4 +623,84 @@ fn admins_cancel_invites_make_members_and_remove_but_never_the_owner() {
     );
     // the owner's account stays an admin throughout
     assert!(s.accounts[0].admin);
+}
+
+#[test]
+fn organisations_take_names_from_the_same_space() {
+    let owner = key(1);
+    let mut s = new_names(owner);
+    let acme = key(200);
+    apply(&mut s, &entry(owner, 1, Action::Claim(name("david")))).unwrap();
+    // a name held by a person is refused, and so is a key already in the log
+    assert_eq!(
+        apply(&mut s, &entry(owner, 2, Action::Found(name("david"), acme))),
+        Err(Refused::NameHeld)
+    );
+    assert_eq!(
+        apply(&mut s, &entry(owner, 2, Action::Found(name("acme"), owner))),
+        Err(Refused::KeyInUse)
+    );
+    apply(&mut s, &entry(owner, 2, Action::Found(name("acme"), acme))).unwrap();
+    let i = s.accounts.iter().position(|a| a.key == acme).unwrap();
+    assert_eq!(s.accounts[i].kind, Kind::Organisation(owner));
+    // an organisation is no member: it signs nothing, is never made an admin
+    assert!(!is_member(&s, &acme));
+    assert!(!is_admin(&s, &acme));
+    assert_eq!(
+        apply(&mut s, &entry(acme, 1, Action::Heartbeat)),
+        Err(Refused::NoAccount)
+    );
+    assert_eq!(
+        apply(&mut s, &entry(acme, 1, Action::Rename(name("acme2")))),
+        Err(Refused::NoAccount)
+    );
+    assert_eq!(
+        apply(&mut s, &entry(owner, 3, Action::ProposeAdmin(acme))),
+        Err(Refused::NoAccount)
+    );
+    assert_eq!(
+        apply(
+            &mut s,
+            &entry(acme, 1, Action::Found(name("acme3"), key(201)))
+        ),
+        Err(Refused::NoAccount)
+    );
+    // nobody claims its name
+    apply(&mut s, &entry(owner, 3, Action::Invite(key(2)))).unwrap();
+    assert_eq!(
+        apply(&mut s, &entry(key(2), 1, Action::Claim(name("acme")))),
+        Err(Refused::NameHeld)
+    );
+    // a bad name is refused before anything else
+    assert_eq!(
+        admit(
+            &s,
+            &entry(
+                owner,
+                4,
+                Action::Found(Name::stored(b"admin2").unwrap(), key(202))
+            )
+        )
+        .err(),
+        Some(Refused::BadName)
+    );
+    // at most MAX_FOUNDED each
+    for i in 0..(MAX_FOUNDED as u8 - 1) {
+        apply(
+            &mut s,
+            &entry(
+                owner,
+                4 + i as u64,
+                Action::Found(name(&format!("org-{i}")), key(210 + i)),
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        apply(
+            &mut s,
+            &entry(owner, 20, Action::Found(name("one-more"), key(250)))
+        ),
+        Err(Refused::TooManyFounded)
+    );
 }

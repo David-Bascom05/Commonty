@@ -8,7 +8,7 @@
 // due for the mail Worker is sent after each request and at the alarm.
 
 use crate::mailside::MailSide;
-use crate::service::{Service, Writes};
+use crate::service::{Page, Service, Writes};
 use std::cell::RefCell;
 use worker::*;
 
@@ -51,7 +51,9 @@ impl Users {
         if self.service.borrow().is_some() {
             return Ok(());
         }
-        let map = self.state.storage().list().await?;
+        // everything but access records' changes, which sort last ("~a:")
+        // and are read a page at a time when asked for
+        let map = self.state.storage().list_with_options(ListOptions::new().end("~")).await?;
         let mut stored = Vec::new();
         for key in map.keys() {
             let key = key?
@@ -73,18 +75,39 @@ impl Users {
         Ok(())
     }
 
+    // a page of an access record's changes, from storage
+    async fn page(&self, p: &Page) -> Result<String> {
+        let map = self
+            .state
+            .storage()
+            .list_with_options(ListOptions::new().start(&p.start).end(&p.end))
+            .await?;
+        let mut changes = Vec::new();
+        for key in map.keys() {
+            let key = key?;
+            if let Some(v) = map.get(&key).as_string() {
+                if let Ok(c) = serde_json::from_str::<serde_json::Value>(&v) {
+                    changes.push(c);
+                }
+            }
+        }
+        Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes }).to_string())
+    }
+
     async fn store(&self, w: Writes) -> Result<()> {
-        if !w.put.is_empty() {
+        // storage takes at most 128 keys a call
+        let puts: Vec<(&String, &String)> = w.put.iter().collect();
+        for chunk in puts.chunks(128) {
             // a plain object: put_multiple would serialise the map as a JS Map,
             // which storage takes without error and stores nothing from
             let obj = js_sys::Object::new();
-            for (k, v) in &w.put {
+            for (k, v) in chunk {
                 js_sys::Reflect::set(&obj, &k.as_str().into(), &v.as_str().into())?;
             }
             self.state.storage().put_multiple_raw(obj).await?;
         }
-        if !w.delete.is_empty() {
-            self.state.storage().delete_multiple(w.delete).await?;
+        for chunk in w.delete.chunks(128) {
+            self.state.storage().delete_multiple(chunk.to_vec()).await?;
         }
         Ok(())
     }
@@ -186,13 +209,48 @@ impl DurableObject for Users {
         };
         let now = Date::now().as_millis() / 1000;
         let mut rng = rand_core::OsRng;
-        let reply = {
-            let mut slot = self.service.borrow_mut();
-            let s = slot
-                .as_mut()
-                .ok_or_else(|| Error::RustError("not loaded".into()))?;
-            s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
-        };
+        // an answer may first ask for what a cold start does not load (an
+        // access record's snapshot, a listing): read, handed over, asked again
+        let mut reply;
+        let mut tries = 0;
+        loop {
+            reply = {
+                let mut slot = self.service.borrow_mut();
+                let s = slot
+                    .as_mut()
+                    .ok_or_else(|| Error::RustError("not loaded".into()))?;
+                s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
+            };
+            if reply.need.is_empty() && reply.list.is_none() {
+                break;
+            }
+            if tries >= 3 {
+                reply = crate::service::Reply::error(503, "busy: try again");
+                break;
+            }
+            tries += 1;
+            for k in std::mem::take(&mut reply.need) {
+                // a read that fails is an error, never a value that is not there
+                let v: Option<String> = self.state.storage().get::<String>(&k).await?;
+                if let Some(s) = self.service.borrow_mut().as_mut() {
+                    s.supply(&k, v);
+                }
+            }
+            if let Some(prefix) = reply.list.take() {
+                let mut end = prefix.clone();
+                end.push('\u{10ffff}');
+                let map = self.state.storage().list_with_options(ListOptions::new().start(&prefix).end(&end)).await?;
+                let mut keys = Vec::new();
+                for key in map.keys() {
+                    if let Some(k) = key?.as_string() {
+                        keys.push(k);
+                    }
+                }
+                if let Some(s) = self.service.borrow_mut().as_mut() {
+                    s.supply_list(&prefix, keys);
+                }
+            }
+        }
         // stored before the answer goes out; if storing fails, memory is
         // dropped and read again from storage
         if let Err(e) = self.store(reply.writes).await {
@@ -202,6 +260,10 @@ impl DurableObject for Users {
         if let Err(e) = self.send_mail().await {
             console_error!("the mail Worker: {e}");
         }
+        let body = match &reply.page {
+            Some(p) => self.page(p).await?,
+            None => reply.body,
+        };
         let headers = Headers::new();
         if url.path() == crate::held::PAGE_PATH {
             for (k, v) in crate::held::PAGE_HEADERS {
@@ -210,7 +272,7 @@ impl DurableObject for Users {
         } else {
             headers.set("content-type", "application/json")?;
         }
-        Ok(Response::ok(reply.body)?
+        Ok(Response::ok(body)?
             .with_status(reply.status)
             .with_headers(headers))
     }

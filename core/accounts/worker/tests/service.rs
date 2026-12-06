@@ -376,7 +376,7 @@ fn a_name_refused_now_still_replays() {
     assert!(r.index >= 3);
     let mut records = w.records();
     records.push(r.clone());
-    assert!(matches!(check_log(fleet(), &admins(), &records), Err(_)));
+    assert!(check_log(fleet(), &admins(), &records).is_err());
     w.store.0.insert(record_key(r.index), serde_json::to_string(&r).unwrap());
     let stored = w.store.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     assert!(Service::restore(fleet(), vec![], stored).is_err());
@@ -1855,4 +1855,408 @@ fn the_signup_address_stays_no_ones() {
     let asks: Vec<(String, bool)> = w.s.outbox().into_iter().filter(|e| e.event == "removal-asked")
         .map(|e| (e.to, e.removal.unwrap().hold)).collect();
     assert!(asks.contains(&("o@example.org".to_string(), true)), "{asks:?}");
+}
+
+// an organisation's founding: its key made from the founding, never sent
+fn found(seq: u64, n: &str) -> (Signed, Key) {
+    let k = commonty_accounts_worker::wire::org_key(&fleet(), &public(OWNER), seq, n.as_bytes());
+    (signed(&names_act(OWNER, seq, Action::Found(name(n), k)), OWNER), k)
+}
+
+#[test]
+fn founding_an_organisation_takes_a_name_and_a_made_key() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    // a key the client picks is refused: the Worker makes it
+    let mine = signed(&names_act(OWNER, 2, Action::Found(name("acme"), public(77))), OWNER);
+    refused(w.one(mine), "malformed");
+    let (s, k) = found(2, "acme");
+    w.one(s).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(st.names.accounts.iter().any(|a| a.key == k));
+    // the names table follows the new name
+    assert_eq!(w.store.0.get("s:dir").map(String::as_str), Some("1"));
+    // the same name again is held
+    let (again, _) = found(3, "acme");
+    refused(w.one(again), "NameHeld");
+}
+
+#[test]
+fn a_held_name_is_not_founded_over() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER)).unwrap();
+    w.hold(1, "acme").unwrap();
+    let (s, _) = found(3, "acme");
+    refused(w.one(s), "HeldByOther");
+}
+
+#[test]
+fn the_fleet_key_founds_nothing() {
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    let k = commonty_accounts_worker::wire::org_key(&fleet(), &fleet(), 2, b"acme");
+    refused(w.one(by_admin(&admin(), &fleet_act(2, Action::Found(name("acme"), k)))), "bad signature");
+}
+
+// access records (orgs.rs): a change signed by device `by` of `account`,
+// at the names log's end as `w` holds it
+fn change(w: &World, record: &Key, index: u64, account: u8, by: u8, op: Value) -> Value {
+    let recs = w.records();
+    let head = recs.last().map(|r| r.hash.clone()).unwrap_or_default();
+    change_at(record, index, account, by, op, recs.len() as u64, &head, w.now)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn change_at(record: &Key, index: u64, account: u8, by: u8, op: Value, names: u64, head: &str, at: u64) -> Value {
+    use commonty_accounts_worker::orgs::{change_bytes, Seen};
+    let op = op.to_string();
+    let h = if head.is_empty() { [0u8; 32] } else { commonty_accounts_worker::wire::hex32(head).unwrap() };
+    let seen = Seen { names, head: h, at };
+    let sig = signing(by).sign(&change_bytes(&fleet(), record, index, &public(account), &public(by), &op, &seen));
+    json!({ "record": hex::encode(record), "index": index, "account": hex::encode(public(account)),
+            "by": hex::encode(public(by)), "op": op, "names": names, "head": head, "at": at,
+            "signature": hex::encode(sig.to_bytes()) })
+}
+
+// a record read as `account` (a page signed by its way `by`)
+fn read_as(w: &mut World, rec: &Key, account: u8, by: u8) -> Result<Value, (u16, String)> {
+    use commonty_accounts_worker::orgs::page_bytes;
+    let at = w.now;
+    let sig = signing(by).sign(&page_bytes(&fleet(), rec, 0, &public(account), &public(by), at));
+    w.post("/v1/access/read", json!({ "record": hex::encode(rec), "from": 0, "account": hex::encode(public(account)),
+        "by": hex::encode(public(by)), "at": at, "signature": hex::encode(sig.to_bytes()) }))
+}
+
+fn org_rec(whose: &Key) -> Key {
+    commonty_accounts_worker::orgs::record_id(&fleet(), whose)
+}
+
+fn mine(w: &mut World, account: u8, by: u8) -> Value {
+    use commonty_accounts_worker::orgs::mine_bytes;
+    let at = w.now;
+    let sig = signing(by).sign(&mine_bytes(&fleet(), &public(account), &public(by), at));
+    w.post("/v1/access/mine", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
+        "at": at, "signature": hex::encode(sig.to_bytes()) })).unwrap()
+}
+
+// the owner, ann (registered with device 51) and the organisation acme
+fn org_world() -> (World, Key) {
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER)).unwrap();
+    w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1)).unwrap();
+    w.one(register(1, 2, 1, 51)).unwrap();
+    let (s, acme) = found(3, "acme");
+    w.one(s).unwrap();
+    (w, acme)
+}
+
+#[test]
+fn an_organisations_access_record_is_kept_checked_and_restored() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    // only the founder starts it
+    refused(w.post("/v1/access", change(&w, &rec, 0, 1, 51, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "NotAllowed");
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    // one record per organisation
+    // one record per organisation: no other id is taken for it
+    refused(w.post("/v1/access", change(&w, &[0x43; 32], 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "Record");
+    // ann gets Write on Git only
+    let g = json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "write", "at": {"service": "git"}});
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, g.clone())).unwrap();
+    // the same index again, a key nobody has, a signature by someone else's device
+    refused(w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "leave"}))), "Index");
+    refused(w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, json!({"do": "add", "key": hex::encode([9u8; 32]), "role": "member"}))), "NoAccount");
+    refused(w.post("/v1/access", change(&w, &rec, 2, OWNER, 51, json!({"do": "addTeam", "name": "Ops"}))), "NotSpeaker");
+    // ann may not raise herself
+    refused(w.post("/v1/access", change(&w, &rec, 2, 1, 51, json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "manage", "at": "everything"}))), "Itself");
+    w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, json!({"do": "addTeam", "name": "Ops"}))).unwrap();
+    // ann lists it as hers
+    let list = mine(&mut w, 1, 51);
+    assert_eq!(list[0]["record"], hex::encode(rec));
+    assert_eq!(list[0]["kind"], "work");
+
+    // its people read it, and check it whole against the names log; a
+    // stranger to it is told nothing
+    let v = read_as(&mut w, &rec, 1, 51).unwrap();
+    assert_eq!(v["count"], 3);
+    let changes: Vec<commonty_accounts_worker::orgs::Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    let ch = commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &changes, w.now).unwrap();
+    use commonty_accounts_core::access::{allows, Rung, Service, Where};
+    assert!(allows(&ch.access, &public(1), &Where::Service(Service::Git), Rung::Write));
+    assert!(!allows(&ch.access, &public(1), &Where::Service(Service::Files), Rung::Read));
+    // a change altered after the fact does not check
+    let mut bad = changes.clone();
+    bad[1].change.op = bad[1].change.op.replace("write", "manage");
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &bad, w.now).is_err());
+
+    // the object restarts with it, from its snapshot, and takes the next change
+    let back = w.restarted();
+    let mut w2 = World { s: back, store: Store(w.store.0.clone()), now: w.now };
+    assert_eq!(read_as(&mut w2, &rec, 1, 51).unwrap()["changes"], v["changes"]);
+    w2.post("/v1/access", change(&w2, &rec, 3, OWNER, 50, json!({"do": "addTeam", "name": "Two"}))).unwrap();
+    // a record whose snapshot does not read is quarantined: never changed,
+    // read by nobody it cannot vouch for, and its id never taken again; the
+    // rest serve on
+    let mut broken = w.store.0.clone();
+    broken.insert(format!("~s:{}", hex::encode(rec)), json!({ "whose": hex::encode(acme) }).to_string());
+    let back = commonty_accounts_worker::service::Service::restore(fleet(), vec![], broken.into_iter().collect()).unwrap();
+    let mut w3 = World { s: back, store: Store::default(), now: w.now };
+    refused(read_as(&mut w3, &rec, 1, 51), "NotHolder");
+    assert!(w3.records().len() == w.records().len());
+    refused(w3.post("/v1/access", change(&w3, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))), "Index");
+    refused(w3.post("/v1/access", change(&w3, &rec, 0, OWNER, 50, json!({"do": "addTeam", "name": "Two"}))), "Quarantined");
+}
+
+#[test]
+fn a_records_snapshot_keeps_room_for_take_backs() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    w.s.access.snapshot_max = Some(12_000);
+    // grants on things until the snapshot and its room would not fit
+    let mut i = 1;
+    let err = loop {
+        let mut t = [0u8; 32];
+        t[0] = i as u8;
+        let g = json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "read", "at": {"thing": ["files", hex::encode(t)]}});
+        match w.post("/v1/access", change(&w, &rec, i, OWNER, 50, g)) {
+            Ok(_) => i += 1,
+            Err(e) => break e,
+        }
+        assert!(i < 100, "never full");
+    };
+    assert!(err.1.contains("Full"), "{err:?}");
+    // a take-back still goes through, whatever room it takes
+    w.post("/v1/access", change(&w, &rec, i, OWNER, 50, json!({"do": "remove", "key": hex::encode(public(1))}))).unwrap();
+}
+
+#[test]
+fn a_personal_record_is_its_persons_own() {
+    let (mut w, _) = org_world();
+    let rec = org_rec(&public(1));
+    refused(w.post("/v1/access", change(&w, &org_rec(&public(OWNER)), 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(OWNER))}))), "NotAllowed");
+    w.post("/v1/access", change(&w, &rec, 0, 1, 51, json!({"do": "create", "kind": "personal", "whose": hex::encode(public(1))}))).unwrap();
+    // ann shares one repository with the owner: a grant on one thing
+    let repo = [0xaa; 32];
+    w.post("/v1/access", change(&w, &rec, 1, 1, 51, json!({"do": "grant", "who": {"person": hex::encode(public(OWNER))}, "rung": "comment", "at": {"thing": ["git", hex::encode(repo)]}}))).unwrap();
+    let list = mine(&mut w, OWNER, 50);
+    assert!(list.as_array().unwrap().iter().any(|r| r["record"] == hex::encode(rec)));
+    // malformed changes are refused before any rule
+    refused(w.post("/v1/access", change(&w, &rec, 2, 1, 51, json!({"do": "grant", "who": {"person": "zz"}, "rung": "write", "at": "everything"}))), "malformed");
+    refused(w.post("/v1/access", change(&w, &rec, 2, 1, 51, json!({"do": "nothing"}))), "malformed");
+}
+
+#[test]
+fn nobody_unproven_learns_which_records_exist() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    // a stranger's key (not a member) asking to start acme's record again, and
+    // another organisation that has none: the same answer
+    let stranger = |w: &World, whose: Key| change(w, &org_rec(&whose), 0, 9, 9, json!({"do": "create", "kind": "work", "whose": hex::encode(whose)}));
+    let a = w.post("/v1/access", stranger(&w, acme)).unwrap_err();
+    let b = w.post("/v1/access", stranger(&w, [0x99; 32])).unwrap_err();
+    assert_eq!(a, b);
+    // a signature that does not check: the same answer whatever it names
+    let mut bad = change(&w, &org_rec(&acme), 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}));
+    bad["signature"] = json!(hex::encode([0u8; 64]));
+    let c = w.post("/v1/access", bad.clone()).unwrap_err();
+    bad["op"] = json!(json!({"do": "create", "kind": "work", "whose": hex::encode([0x99; 32])}).to_string());
+    assert_eq!(c, w.post("/v1/access", bad).unwrap_err());
+}
+
+#[test]
+fn a_change_is_judged_where_its_signer_stood_or_later() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    let recs = w.records();
+    // a head that is not the log's, a position beyond it, a time far off
+    let op = json!({"do": "addTeam", "name": "Ops"});
+    refused(w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op.clone(), recs.len() as u64, &hex::encode([1u8; 32]), w.now)), "Names");
+    refused(w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op.clone(), recs.len() as u64 + 1, "", w.now)), "Names");
+    let head = recs.last().unwrap().hash.clone();
+    refused(w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op.clone(), recs.len() as u64, &head, w.now + 10_000)), "Time");
+    // an older position is fine: the Worker judges it at the log's end
+    let older = recs.len() as u64 - 1;
+    w.post("/v1/access", change_at(&rec, 1, OWNER, 50, op, older, &recs[older as usize - 1].hash, w.now)).unwrap();
+
+    // a Worker that judged a change before its place: the record does not check
+    let v = read_as(&mut w, &rec, OWNER, 50).unwrap();
+    let mut changes: Vec<commonty_accounts_worker::orgs::Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &recs, &rec, &changes, w.now).is_ok());
+    changes[1].names_at = older - 1;
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &recs, &rec, &changes, w.now).is_err());
+}
+
+#[test]
+fn a_removed_devices_change_is_refused_however_old_its_place() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "add", "key": hex::encode(public(1)), "role": "admin"}))).unwrap();
+    let before = w.records();
+    // ann's device 51 is removed from her account
+    let st = check_log(fleet(), &admins(), &before).unwrap();
+    let seq = st.signin.accounts.iter().find(|a| a.account == public(1)).unwrap().last + 1;
+    w.one(remove_way(1, 1, seq, 51)).unwrap();
+    w.now += commonty_accounts_core::signin::WAIT;
+    w.one(remove_way(1, 1, seq + 1, 51)).unwrap();
+    // signed as if before the removal: still judged after it
+    let n = before.len() as u64;
+    refused(
+        w.post("/v1/access", change_at(&rec, 2, 1, 51, json!({"do": "addTeam", "name": "x"}), n, &before[n as usize - 1].hash, w.now)),
+        "NotSpeaker",
+    );
+}
+
+#[test]
+fn a_change_dated_after_the_workers_time_is_refused() {
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    let recs = w.records();
+    let head = recs.last().unwrap().hash.clone();
+    let create = json!({"do": "create", "kind": "work", "whose": hex::encode(acme)});
+    refused(w.post("/v1/access", change_at(&rec, 0, OWNER, 50, create.clone(), recs.len() as u64, &head, w.now + 1)), "Time");
+    w.post("/v1/access", change_at(&rec, 0, OWNER, 50, create, recs.len() as u64, &head, w.now)).unwrap();
+    // what it took checks for everyone after, a later names record included
+    w.now += 10;
+    w.one(signed(&names_act(OWNER, 4, Action::Invite(public(7))), OWNER)).unwrap();
+    let v = read_as(&mut w, &rec, OWNER, 50).unwrap();
+    let changes: Vec<commonty_accounts_worker::orgs::Stored> = serde_json::from_value(v["changes"].clone()).unwrap();
+    assert!(commonty_accounts_worker::orgs::check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &changes, w.now).is_ok());
+}
+
+#[test]
+fn a_day_of_changes_is_bounded_but_take_backs_never_are() {
+    use commonty_accounts_worker::orgs::{day_full, Change, Stored, DAY, DAY_CHANGES};
+    let at = 10 * DAY;
+    let mk = |op: Value, at: u64| Stored {
+        change: Change {
+            record: String::new(),
+            index: 0,
+            account: String::new(),
+            by: String::new(),
+            op: op.to_string(),
+            names: 0,
+            head: String::new(),
+            at,
+            signature: String::new(),
+        },
+        names_at: 0,
+        hash: String::new(),
+        attest: String::new(),
+    };
+    let team = json!({"do": "addTeam", "name": "x"});
+    let back = json!({"do": "leave"});
+    let mut changes: Vec<Stored> = (0..DAY_CHANGES - 1).map(|_| mk(team.clone(), at)).collect();
+    assert!(!day_full(&changes, at));
+    changes.extend((0..5000).map(|_| mk(back.clone(), at)));
+    assert!(!day_full(&changes, at));
+    changes.push(mk(team.clone(), at));
+    assert!(day_full(&changes, at));
+    // a day later there is room again
+    assert!(!day_full(&changes, at + DAY + 1));
+}
+
+#[test]
+fn records_are_read_by_their_people_a_page_at_a_time_and_keep_their_place() {
+    use commonty_accounts_worker::orgs::{check_chain, Stored, PAGE};
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    // more changes than a page
+    for i in 1..=PAGE + 2 {
+        let op = if i % 2 == 1 { json!({"do": "addTeam", "name": format!("t{i}")}) } else { json!({"do": "dropTeam", "team": i / 2 - 1}) };
+        w.post("/v1/access", change(&w, &rec, i, OWNER, 50, op)).unwrap();
+    }
+    let first = read_as(&mut w, &rec, OWNER, 50).unwrap();
+    assert_eq!(first["count"], PAGE + 3);
+    assert_eq!(first["changes"].as_array().unwrap().len() as u64, PAGE);
+    // someone not in it is told nothing, a member of the fleet or not
+    refused(read_as(&mut w, &rec, 1, 51), "NotHolder");
+    refused(read_as(&mut w, &rec, 9, 9), "NotSpeaker");
+
+    // the Worker's clock goes back: the next names record still comes after
+    // every access change, so the record keeps checking
+    w.now -= 100;
+    w.one(signed(&names_act(OWNER, 4, Action::Invite(public(7))), OWNER)).unwrap();
+    let mut all: Vec<Stored> = Vec::new();
+    let sign = |w: &World, from: u64| {
+        let sig = signing(50).sign(&commonty_accounts_worker::orgs::page_bytes(&fleet(), &rec, from, &public(OWNER), &public(50), w.now));
+        json!({ "record": hex::encode(rec), "from": from, "account": hex::encode(public(OWNER)), "by": hex::encode(public(50)), "at": w.now, "signature": hex::encode(sig.to_bytes()) })
+    };
+    while (all.len() as u64) < PAGE + 3 {
+        let body = sign(&w, all.len() as u64);
+        let v = w.post("/v1/access/read", body).unwrap();
+        all.extend(serde_json::from_value::<Vec<Stored>>(v["changes"].clone()).unwrap());
+    }
+    let now = w.now + 100;
+    assert!(check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &all, now).is_ok());
+    // a device whose clock is far behind the changes refuses them
+    assert!(check_chain(&fleet(), Some(&admins()), &w.records(), &rec, &all, 0).is_err());
+}
+
+// Sharing and MLS use the same recovery permission table as the names
+// log. A pending device may read, but cannot grant; an emailed hold freezes
+// its use as well, without stopping the recovery key from deciding.
+#[test]
+fn sharing_and_key_distribution_obey_pending_removals_and_email_holds() {
+    use commonty_accounts_worker::{mls, orgs, mailside::MailSide};
+    use commonty_accounts_core::access::Where;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({"email": "david@example.org"})).unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(1))), OWNER)).unwrap();
+    w.one(signed(&names_act(1, 1, Action::Claim(name("ann"))), 1)).unwrap();
+    w.one(register(1, 2, 1, 51)).unwrap();
+    let (s, acme) = found(3, "acme");
+    w.one(s).unwrap();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    w.one(add_way(OWNER, 50, 2, 52, DEVICE)).unwrap();
+    w.one(remove_way(OWNER, 52, 3, 50)).unwrap();
+    let grant = json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": "write", "at": {"service": "git"}});
+    refused(w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, grant.clone())), "Waiting");
+    assert_eq!(read_as(&mut w, &rec, OWNER, 50).unwrap()["count"], 1);
+    assert_eq!(mine(&mut w, OWNER, 50).as_array().unwrap().len(), 1);
+    let sign_mls = |w: &World, verb: &str, payload: &[u8], mut body: Value| {
+        let sig = signing(50).sign(&mls::request_bytes(&fleet(), verb, &public(OWNER), &public(50), w.now, payload));
+        body["account"] = json!(hex::encode(public(OWNER)));
+        body["by"] = json!(hex::encode(public(50)));
+        body["at"] = json!(w.now);
+        body["signature"] = json!(hex::encode(sig.to_bytes()));
+        body
+    };
+    let publish = |w: &World| sign_mls(w, "publish", &mls::publish_payload(&[vec![1]], None), json!({"kps": [B64.encode([1])]}));
+    w.post("/v1/mls/keypackages", publish(&w)).unwrap();
+    let place = mls::place_bytes(&Where::Everything);
+    let take = sign_mls(&w, "take", &mls::take_payload(&rec, &place, &[public(50)]), json!({"record": hex::encode(rec), "place": hex::encode(&place), "ways": [hex::encode(public(50))]}));
+    refused(w.post("/v1/mls/keypackages/take", take), "Waiting");
+    // Checking a record received from an untrusted relay also rejects the
+    // pending way's signed grant, even when it references the newest log.
+    let denied: orgs::Change = serde_json::from_value(change(&w, &rec, 1, OWNER, 50, grant.clone())).unwrap();
+    assert!(format!("{:?}", orgs::admit(&fleet(), w.s.state(), None, &denied, w.now)).contains("Waiting"));
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let notice = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "removal").unwrap();
+    let token = notice["hold"].as_str().unwrap();
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={token}").as_bytes()).status, 200);
+    refused(read_as(&mut w, &rec, OWNER, 50), "Held");
+    let sig = signing(50).sign(&orgs::mine_bytes(&fleet(), &public(OWNER), &public(50), w.now));
+    refused(w.post("/v1/access/mine", json!({"account": hex::encode(public(OWNER)), "by": hex::encode(public(50)), "at": w.now, "signature": hex::encode(sig.to_bytes())})), "Held");
+    refused(w.post("/v1/mls/keypackages", publish(&w)), "Held");
+    refused(w.post("/v1/access", change(&w, &rec, 1, OWNER, 52, grant.clone())), "Held");
+    // A hold survives restart, and the recovery key remains authoritative.
+    w.s = w.restarted();
+    refused(read_as(&mut w, &rec, OWNER, 50), "Held");
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, OWNER, grant)).unwrap();
+    w.one(cancel_removal(OWNER, OWNER, 4, 50)).unwrap();
+    assert_eq!(read_as(&mut w, &rec, OWNER, 50).unwrap()["count"], 2);
+    w.post("/v1/mls/keypackages", publish(&w)).unwrap();
 }

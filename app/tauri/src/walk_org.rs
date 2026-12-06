@@ -1,0 +1,266 @@
+//! The walk's organisations (walk.rs): real access records in memory, made
+//! and changed by the same rules the users Worker runs, and shown through
+//! the same views and changes as the app's own (org.rs). The walk's account
+//! is david: owner of acme (work) and of a family, with grants only at studio.
+use crate::org::{change, spaces, summary_view, view, Names, Read, Records};
+use commonty_accounts_core::access::{act, belongs, new_access, Access, Grant, Kind, Op, Rung, Service, Where, Who};
+use commonty_accounts_core::log::Key;
+use commonty_accounts_core::org::Role;
+use commonty_accounts_worker::orgs::{op_from, Parsed};
+use commonty_app_core::org::Org;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+const DAVID: Key = [1; 32];
+const LINGYUN: Key = [2; 32];
+const SAM: Key = [3; 32];
+const RAVI: Key = [4; 32];
+const TOM: Key = [5; 32];
+const MIRA: Key = [6; 32];
+
+struct World {
+    // (record, its rules' fold, whose)
+    records: Vec<(Key, Access, Key)>,
+    // (account, name, a person)
+    names: Vec<(Key, String, bool)>,
+    made: u8,
+}
+
+static WORLD: Mutex<Option<World>> = Mutex::new(None);
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn did(a: &mut Access, by: Key, op: Op) {
+    act(a, &by, &op, now(), &[]).expect("the walk's organisations follow the rules");
+}
+
+fn grant(who: Who, rung: Rung, at: Where) -> Op {
+    Op::Grant(Grant { who, rung, at })
+}
+
+fn made() -> World {
+    let docs = Where::Thing(Service::Git, [0xd0; 32]);
+    let design = Where::Thing(Service::Files, [0xd1; 32]);
+    let mut acme = new_access(DAVID, Kind::Work, now());
+    did(&mut acme, DAVID, Op::Add(LINGYUN, Role::Admin));
+    did(&mut acme, DAVID, Op::Add(SAM, Role::Member));
+    did(&mut acme, DAVID, Op::AddTeam(b"Design".to_vec()));
+    did(&mut acme, DAVID, grant(Who::Team(0), Rung::Write, design));
+    did(&mut acme, DAVID, Op::Join(0, LINGYUN));
+    did(&mut acme, DAVID, Op::Join(0, SAM));
+    // a team david is in, granted by an admin before he joined
+    did(&mut acme, LINGYUN, Op::AddTeam(b"Ops".to_vec()));
+    did(&mut acme, LINGYUN, grant(Who::Team(1), Rung::Manage, Where::Service(Service::Git)));
+    did(&mut acme, LINGYUN, Op::Join(1, DAVID));
+    did(&mut acme, DAVID, grant(Who::Person(RAVI), Rung::Write, Where::Service(Service::Git)));
+    did(&mut acme, DAVID, grant(Who::Person(RAVI), Rung::Comment, docs));
+
+    let mut family = new_access(DAVID, Kind::Family, now());
+    did(&mut family, DAVID, Op::Add(LINGYUN, Role::Owner));
+    did(&mut family, DAVID, Op::Add(SAM, Role::Member));
+    did(&mut family, DAVID, Op::AddTeam(b"Parents".to_vec()));
+    did(&mut family, DAVID, grant(Who::Team(0), Rung::Manage, Where::Service(Service::Photos)));
+    did(&mut family, LINGYUN, Op::Join(0, DAVID));
+    did(&mut family, DAVID, Op::Join(0, LINGYUN));
+
+    // david with grants only: a contractor on studio's Git
+    let mut studio = new_access(MIRA, Kind::Work, now());
+    did(&mut studio, MIRA, grant(Who::Person(DAVID), Rung::Write, Where::Service(Service::Git)));
+
+    let name = |k: Key, n: &str, person: bool| (k, n.to_string(), person);
+    World {
+        records: vec![([0xb1; 32], acme, [0xa1; 32]), ([0xb2; 32], family, [0xa2; 32]), ([0xb3; 32], studio, [0xa3; 32])],
+        names: vec![
+            name(DAVID, "david", true),
+            name(LINGYUN, "lingyun", true),
+            name(SAM, "sam", true),
+            name(RAVI, "ravi", true),
+            name(TOM, "tom", true),
+            name(MIRA, "mira", true),
+            name([0xa1; 32], "acme", false),
+            name([0xa2; 32], "bascoms", false),
+            name([0xa3; 32], "studio", false),
+        ],
+        made: 0,
+    }
+}
+
+fn with<T>(f: impl FnOnce(&mut World) -> T) -> T {
+    let mut w = WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    f(w.get_or_insert_with(made))
+}
+
+struct Mem;
+
+impl Records for Mem {
+    fn read(&self, id: &Key) -> Result<Read, String> {
+        with(|w| {
+            let (_, a, whose) = w.records.iter().find(|(i, _, _)| i == id).ok_or("no such record")?;
+            Ok(Read { access: a.clone(), whose: *whose, next: 0 })
+        })
+    }
+    fn change(&self, id: &Key, _: u64, op: &Value) -> Result<(), String> {
+        let Ok(Parsed::Op(op)) = op_from(&op.to_string()) else {
+            return Err("not a change the users service takes".into());
+        };
+        with(|w| {
+            let (_, a, _) = w.records.iter_mut().find(|(i, _, _)| i == id).ok_or("no such record")?;
+            act(a, &DAVID, &op, now(), &[]).map_err(|r| format!("{r:?}"))
+        })
+    }
+}
+
+fn name_of(k: &Key) -> Option<String> {
+    with(|w| w.names.iter().find(|(x, _, _)| x == k).map(|(_, n, _)| n.clone()))
+}
+
+fn person(u: &str) -> Option<Key> {
+    with(|w| w.names.iter().find(|(_, n, p)| *p && n == u).map(|(k, _, _)| *k))
+}
+
+fn shown(id: &Key) -> Result<Value, String> {
+    let r = Mem.read(id)?;
+    let names = Names { name_of: &name_of, person: &person };
+    Ok(view(id, &name_of(&r.whose).unwrap_or_default(), &r.access, &DAVID, &names))
+}
+
+/// The `org` command, answered from the walk's organisations; `needs_pin`:
+/// asking again wants the device PIN typed, as the walk's key store does
+pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
+    let a: Org = serde_json::from_value(action).map_err(|e| format!("not an organisation action: {e}"))?;
+    a.check()?;
+    match &a {
+        Org::List => Ok(json!(with(|w| w
+            .records
+            .iter()
+            .filter(|(_, a, _)| belongs(a, &DAVID))
+            .map(|(id, a, whose)| {
+                let name = w.names.iter().find(|(k, _, _)| k == whose).map(|(_, n, _)| n.clone()).unwrap_or_default();
+                summary_view(id, &name, a, &DAVID)
+            })
+            .collect::<Vec<_>>()))),
+        Org::Read { id } => shown(&commonty_accounts::users::hex32(id)?),
+        Org::Spaces => {
+            let orgs = org(json!({ "do": "list" }), needs_pin)?;
+            Ok(spaces("david", orgs.as_array().map(Vec::as_slice).unwrap_or_default(), None))
+        }
+        Org::Found { name, kind } => {
+            if with(|w| w.names.iter().any(|(_, n, _)| n == name)) {
+                return Err("that name is taken".into());
+            }
+            let id = with(|w| {
+                w.made += 1;
+                let (id, whose) = ([0xc0 + w.made; 32], [0xe0 + w.made; 32]);
+                let kind = if kind == "family" { Kind::Family } else { Kind::Work };
+                w.records.push((id, new_access(DAVID, kind, now()), whose));
+                w.names.push((whose, name.clone(), false));
+                id
+            });
+            shown(&id)
+        }
+        _ => {
+            let names = Names { name_of: &name_of, person: &person };
+            let again = |pin: &Option<zeroize::Zeroizing<String>>| {
+                if needs_pin && pin.as_ref().is_none_or(|p| p.is_empty()) {
+                    return Err("type the device PIN".to_string());
+                }
+                Ok(())
+            };
+            let id = change(&a, &Mem, &DAVID, &names, &again)?;
+            shown(&id)
+        }
+    }
+}
+
+/// The walk's steps through the Organisations tab, an organisation's page, a person's page, adding
+/// a person and a grant, a team made and removed, the settings, a family,
+/// grants only, founding one, and the spaces (walk.rs puts them before Locked)
+#[cfg(not(target_os = "android"))]
+pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
+    ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
+     "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'Family,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
+    ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",
+     "=document.querySelectorAll('.org-tab .sect')[0]?.querySelectorAll('c-row').length === 4 && document.querySelectorAll('.org-tab c-choice').length === 2"),
+    ("OrgPerson", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ravi').querySelector('.act').click()",
+     "=document.querySelectorAll('.org-tab c-choice .opt').length === 5 && document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 2"),
+    ("OrgTakeBack", "[...document.querySelectorAll('.org-tab .sect')[1].querySelectorAll('c-row .act')].find((b) => b.textContent === 'Remove').click()", ".org-tab c-row .ask"),
+    ("OrgTakenBack", "__w.type('.org-tab c-row #again input', '123456'); document.querySelector('.org-tab c-row .act.danger').click()",
+     "=document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 1"),
+    ("OrgRole", "__w.click('.org-tab c-choice .opt', 'Guest')", ".org-ask:not([hidden]) c-pin#again"),
+    ("OrgRoleSet", "__w.type('.org-ask #again input', '123456'); __w.click('.org-ask c-button button', 'Make ravi a guest')",
+     "=document.querySelector('.org-ask[hidden]') && document.querySelector('.org-tab c-choice .opt.on')?.textContent.startsWith('Guest')"),
+    ("OrgAddGrant", "__w.click('c-button button', 'Add a grant')", "=document.querySelector('.org-flow h1')?.textContent === 'Add a grant for ravi'"),
+    ("OrgGrantAdded", "__w.click('.org-flow c-choice .opt', 'Files'); __w.click('.org-flow c-choice .opt', 'Read'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Save')",
+     "=document.querySelectorAll('.org-tab .sect')[1]?.querySelectorAll('c-row').length === 2"),
+    ("OrgAddPerson", "__w.click('.org-who .back-link'); setTimeout(() => __w.click('c-button button', 'Add a person'), 400)", "c-field#org-username"),
+    ("OrgPersonAdded", "__w.type('#org-username input', 'tom'); __w.click('.org-flow c-choice .opt', 'Everything'); setTimeout(() => { __w.click('.org-flow c-choice .opt', 'Member'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Add'); }, 300)",
+     "=[...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'tom')"),
+    ("OrgNewTeam", "__w.click('c-button button', 'New team')", "c-field#team-name"),
+    ("OrgTeamMade", "(() => { __w.type('#team-name input', 'Web'); const i = document.querySelector('c-chips input'); i.value = 'tom'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); __w.click('.org-flow c-choice .opt', 'Files'); __w.click('.org-flow c-choice .opt', 'Read'); __w.type('#again input', '123456'); __w.click('.org-flow c-button button', 'Create team'); })()",
+     "=[...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Web')"),
+    ("OrgTeamDrop", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Web').querySelectorAll('.act')[1].click()", ".org-tab c-row .ask"),
+    ("OrgTeamDropped", "__w.type('.org-tab c-row #again input', '123456'); document.querySelector('.org-tab c-row .act.danger').click()",
+     "=document.querySelector('.org-tab') && ![...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Web')"),
+    ("OrgShared", "__w.click('.org-tab c-choice .opt', 'Shared')", "=document.querySelector('.org-tab c-choice .opt.on')?.textContent.startsWith('Shared')"),
+    ("OrgFamily", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Family').querySelector('.act').click(), 400)",
+     "=document.querySelector('.org-mark.family') && [...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Shared')"),
+    ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-pair c-choice"),
+    ("OrgGrantsOnly", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'studio').querySelector('.act').click(), 400)",
+     "=document.querySelector('.org-tab h2')?.textContent === 'Your access' && !document.querySelector('.org-tab c-choice') && document.querySelectorAll('.org-tab c-row').length === 2"),
+    ("OrgFound", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list .sect')].find((x) => x.querySelector('h2').textContent === 'Organisations').querySelector('c-button button').click(), 400)", "=document.querySelector('.org-flow h1')?.textContent === 'New organisation' && document.querySelector('c-field#org-name')"),
+    ("OrgFounded", "__w.type('#org-name input', 'garden-club'); __w.click('.org-flow c-button button', 'Create')",
+     "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Organisations' && document.querySelector('.org-head .org-name')?.textContent === 'garden-club'"),
+    // spaces (docs/design/app.md, Spaces), picked through space.js while the
+    // header's switcher is held: Home, Files and Git scoped to one; Search
+    // in every space, a filter narrowing it
+    ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git' && document.querySelector('.big-search input').placeholder === 'Search'"),
+    ("SpaceFiles", "__w.click('.home-page .app', 'Files')", ".no-files"),
+    ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",
+     "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet' && !document.querySelector('.git-home .head a.gbtn')"),
+    ("SpaceSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)",
+     "=[...document.querySelectorAll('.results c-tabs button')].map((b) => b.textContent).join().startsWith('Everywhere,david,Family,acme,studio') && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files' && document.querySelector('.results .hit .space-of')?.textContent === 'david'"),
+    ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
+     "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
+    ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
+    ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Git'"),
+    // the header's switcher (header A): a pill beside the initial, its menu
+    // the person's own space, then Family, then Organisations
+    ("SpaceSwitcher", "__w.click('c-header .space')", "=!document.querySelector('c-header .spaces').hidden && [...document.querySelectorAll('c-header .spaces .group')].map((g) => g.textContent).join() === 'Family,Organisations' && document.querySelector('c-header .spaces [role=menuitemradio] .sname').textContent === 'david'"),
+    ("SpaceSwitched", "[...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'acme').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'acme' && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
+    // The remaining desktop and phone steps visit the person's own Mail
+    // and Files. Exercise the reverse switch through the header as well.
+    ("SpaceSwitchedHome", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'david' && [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Git'"),
+];
+
+/// At phone width: an organisation's page, one column (before PhoneLocked)
+#[cfg(not(target_os = "android"))]
+pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
+    "PhoneOrg",
+    "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
+    "=document.querySelectorAll('.org-tab c-row').length >= 4 && document.querySelector('.org-pair').getBoundingClientRect().width <= 390",
+)];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_walks_organisations() {
+        let l = org(json!({ "do": "list" }), false).unwrap();
+        let titles: Vec<_> = l.as_array().unwrap().iter().map(|o| o["title"].as_str().unwrap().to_string()).collect();
+        assert_eq!(titles, ["acme", "Family", "studio"]);
+        assert_eq!(l[2]["grantsOnly"], true);
+        assert_eq!(l[2]["sections"], json!(["git"]));
+        let acme = hex::encode([0xb1; 32]);
+        let v = org(json!({ "do": "read", "id": acme }), false).unwrap();
+        assert_eq!(v["people"].as_array().unwrap().len(), 4);
+        assert_eq!(v["teams"].as_array().unwrap().len(), 2);
+        let ravi = v["people"].as_array().unwrap().iter().find(|p| p["username"] == "ravi").unwrap();
+        assert_eq!(ravi["grants"].as_array().unwrap().len(), 2);
+        // asked again: no PIN, nothing added
+        assert!(org(json!({ "do": "add", "id": acme, "username": "tom", "rung": "read", "at": "everything" }), true).is_err());
+    }
+}

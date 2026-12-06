@@ -20,14 +20,14 @@ set_option maxRecDepth 2048
 
 namespace MailCore
 
-/-- [commonty_mail_core::address::Kind]
+/-- [commonty_mail_core::address::AddressKind]
     Source: 'core/mail/core/src/address.rs', lines 15:0-19:1
     Visibility: public -/
 @[discriminant isize]
-inductive address.Kind where
-| Username : address.Kind
-| Alias : address.Kind
-| Neither : address.Kind
+inductive address.AddressKind where
+| Username : address.AddressKind
+| Alias : address.AddressKind
+| Neither : address.AddressKind
 
 /-- [commonty_mail_core::directory::Name]
     Source: 'core/mail/core/src/directory.rs', lines 19:0-22:1

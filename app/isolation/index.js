@@ -22,6 +22,7 @@ const allowed = new Set([
   "add_box",
   "git",
   "scan_code",
+  "org",
   "agent",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {

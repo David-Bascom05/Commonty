@@ -431,3 +431,44 @@ read there; mirroring runs git, so git must be installed. Each action is
 checked at the window's edge first (`core/src/git.rs`). Other members'
 public repositories are read from the site by the app (`do: "public"`, only
 the site's own GETs), never by the window.
+
+## Organisations and spaces
+
+The window's `org` command (`core/src/org.rs` checks every action at the
+window's edge; `tauri/src/org.rs` answers it). Records come from the users
+Worker through `Users::access_read`, checked whole against the names log;
+the newest of each seen is kept in `access-seen.json`, so a Worker cannot
+show an older or another history after a restart. What the window shows and
+what the person may change is worked out on the device from the checked
+record: every change is tried on a copy with `access::act` before it is
+signed and sent; when another change took its place first (the Worker
+answers "Index") it is read and sent again, up to four times more. Usernames
+are found in the checked names log. Every change to who reaches what asks
+again (the key store's own check, as `manage` does for revokes), checked in
+Rust whatever the window sends: a role, a grant, a team and its people,
+handing over ownership, and every take-back; only the settings, leaving and
+founding do not. A role is never given to someone not in the organisation
+(add them instead). Each organisation's record is the one this device first
+saw for it (`access-orgs.json`): another record the Worker lists for it
+later is refused and shown as an error, never read in its place.
+Someone with grants only is sent their own grants and nothing of anyone
+else.
+
+Settings, Organisations: families, then the other organisations, each with
+its own New; an organisation's page has People, Teams, Storage and a
+leaver's things; a person's page has their role, grants and removal; Add a
+person (or a grant) and New team are pages of their own. Not done: naming
+a single thing (a repository, folder or album) for a grant, as services do
+not yet name the things organisations own (a grant's thing shows a short
+id); renaming a team (the record has no renaming); taking someone's role
+away while keeping their grants ("No role" for a role holder).
+
+Spaces (`web/space.js`; docs/design/app.md, Spaces): `org` `spaces` gives
+the person's own space, then families, then the other organisations, each
+with the services they reach, and the current one; the last is the `space`
+setting. Home, Files and Git show the current space's services; organisations
+own no files or repositories yet, so theirs show the empty states, and there
+is no Photos screen. Search looks everywhere, each result marked with its
+space, with a filter to one. The header's switcher is built
+(`kit/header.js`, `switcher`) and held off (`SWITCHER` in `app.js`) until
+its look is chosen.

@@ -36,6 +36,8 @@ pub enum Failure {
     Held,
     // the stored log does not replay: never expected, the object refuses to serve
     Corrupt(u64),
+    // an access record's rules refused the change (orgs.rs)
+    Access(String),
 }
 
 impl Failure {
@@ -43,7 +45,7 @@ impl Failure {
         match self {
             Failure::Malformed(_) => 400,
             Failure::BadSignature => 403,
-            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) | Failure::Held => 409,
+            Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) | Failure::Held | Failure::Access(_) => 409,
             Failure::Corrupt(_) => 500,
         }
     }
@@ -57,6 +59,7 @@ impl Failure {
             Failure::Hold(r) => format!("refused: {r:?}"),
             Failure::Held => "refused: Held".into(),
             Failure::Corrupt(i) => format!("stored log does not replay at {i}"),
+            Failure::Access(r) => format!("refused: {r}"),
         }
     }
 }
@@ -279,6 +282,23 @@ pub struct Reply {
     pub writes: Writes,
     // new events, for the object to hand to the mail side if it is bound
     pub events: Vec<Event>,
+    // an access record's page for the object to read from storage (orgs.rs)
+    pub page: Option<Box<Page>>,
+    // stored values to read and hand back (`supply`) before asking again,
+    // and a prefix to list (`supply_list`): what this request needs that a
+    // cold start does not load (orgs.rs, Book::ensure)
+    pub need: Vec<String>,
+    pub list: Option<String>,
+}
+
+// changes `start`..`end` of a record, read from storage and sent as
+// { record, count, changes }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub record: String,
+    pub start: String,
+    pub end: String,
+    pub count: u64,
 }
 
 impl Reply {
@@ -288,7 +308,10 @@ impl Reply {
             body: v.to_string(),
             writes: Writes::default(),
             events: Vec::new(),
-        }
+            page: None,
+            need: Vec::new(),
+            list: None,
+}
     }
 
     pub(crate) fn error(status: u16, message: &str) -> Reply {
@@ -297,7 +320,10 @@ impl Reply {
             body: json!({ "error": message }).to_string(),
             writes: Writes::default(),
             events: Vec::new(),
-        }
+            page: None,
+            need: Vec::new(),
+            list: None,
+}
     }
 
     fn failure(f: Failure) -> Reply {
@@ -414,6 +440,11 @@ pub struct Service {
     // the way (or root) that added each way, and when, from the log: rebuilt
     // at restore
     added_by: BTreeMap<Key, (Key, u64)>,
+    // the access records (orgs.rs)
+    #[doc(hidden)]
+    pub access: crate::orgs::Book,
+    #[doc(hidden)]
+    pub mls: crate::mls::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -461,6 +492,8 @@ impl Service {
             email_set: BTreeMap::new(),
             signup_email: BTreeMap::new(),
             added_by: BTreeMap::new(),
+            access: crate::orgs::Book::default(),
+            mls: crate::mls::Store::default(),
         }
     }
 
@@ -564,13 +597,46 @@ impl Service {
         self.outbox.values().cloned().collect()
     }
 
+    // A request naming an access record whose snapshot is not in memory:
+    // the answer asks the object to read it first (None: nothing needed)
+    fn record_needed(&mut self, body: &[u8]) -> Option<Reply> {
+        let v: Value = serde_json::from_slice(body).ok()?;
+        let id = hex32(v["record"].as_str()?).ok()?;
+        let key = self.access.ensure(&id).err()?;
+        let mut r = Reply::json(Value::Null);
+        r.need = vec![key];
+        Some(r)
+    }
+
+    // a stored value read because an answer asked for it (None: not there)
+    pub fn supply(&mut self, key: &str, value: Option<String>) {
+        self.access.supply(key, value);
+    }
+
+    // the keys under a prefix an answer asked to list
+    pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        self.access.listed = Some((prefix.to_string(), keys));
+    }
+
     // The object's storage, every key and value, as `handle`'s writes left
     // it. Records replay through the rules and the chain without checking
     // signatures again (each was checked when taken in).
     pub fn restore(owner: Key, admins: Vec<String>, stored: Vec<(String, String)>) -> Result<Service, Failure> {
         let mut s = Service::new(owner, admins);
         let mut records = Vec::new();
+        let mut access = Vec::new();
         for (k, v) in stored {
+            if s.mls.restore_one(&k, &v)? {
+                continue;
+            }
+            if k.starts_with(crate::orgs::STORED)
+                || k.starts_with(crate::orgs::SNAPSHOT)
+                || k.starts_with(crate::orgs::MARK)
+                || k.starts_with(crate::orgs::INDEX)
+            {
+                access.push((k, v));
+                continue;
+            }
             let bad = || Failure::Corrupt(u64::MAX);
             if k.starts_with("e:") {
                 let r: Record = serde_json::from_str(&v).map_err(|_| bad())?;
@@ -669,6 +735,7 @@ impl Service {
             s.records.push(r);
             s.head = head;
         }
+        s.access = crate::orgs::Book::restore(access);
         Ok(s)
     }
 
@@ -714,7 +781,8 @@ impl Service {
                 return Err(Failure::Malformed(Malformed::Key));
             }
         }
-        let at = now.max(self.state.names.now);
+        // never before the latest access change, so every change keeps its place
+        let at = now.max(self.state.names.now).max(self.access.latest_at);
         let mut state = self.state.clone();
         let mut holds = self.holds.clone();
         let mut head = self.head;
@@ -727,7 +795,11 @@ impl Service {
                 return Err(Failure::BadSignature);
             }
             if let Act::Names(e) = &p.act {
-                if let Action::Claim(n) | Action::Rename(n) = &e.action {
+                // organisations are founded once they open (orgs::ROUTES)
+                if matches!(e.action, Action::Found(..)) && !crate::orgs::ROUTES {
+                    return Err(Failure::Access("NotOpen".into()));
+                }
+                if let Action::Claim(n) | Action::Rename(n) | Action::Found(n, _) = &e.action {
                     // a held name goes only to the invite holding it, by a claim or a rename
                     if !hold::may_claim(&holds, &e.signer, n.bytes(), at) {
                         return Err(Failure::Hold(HoldRefused::HeldByOther));
@@ -750,6 +822,14 @@ impl Service {
             if let Act::SignIn(st) = &p.act {
                 if let Change::Root(_, witness) = st.change {
                     self.permits(&state, &account, &witness, signin::Power::Witness)?;
+                }
+            }
+            // an organisation's key is no key the sign-in records use either
+            if let Act::Names(e) = &p.act {
+                if let Action::Found(_, k) = &e.action {
+                    if signin::taken(&state.signin, k) || signin::named(&state.names, k) {
+                        return Err(Failure::Refused(log::Refused::KeyInUse));
+                    }
                 }
             }
             state.apply(&p.act, &p.by)?;
@@ -1069,7 +1149,7 @@ impl Service {
         }
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
-            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_)),
+            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..)),
             Act::SignIn(_) => true,
         }) {
             self.dir_dirty = true;
@@ -1093,7 +1173,10 @@ impl Service {
             body: json!({ "entries": made }).to_string(),
             writes: w,
             events,
-        })
+            page: None,
+            need: Vec::new(),
+            list: None,
+})
     }
 
     // POST /v1/hold {invite, name, signature}: 30 minutes, never in the log
@@ -1116,7 +1199,8 @@ impl Service {
         if !crate::wire::ed_ok(&invite, &hold_bytes(&self.owner, &invite, name.bytes()), &sig) {
             return Err(Failure::BadSignature);
         }
-        let at = now.max(self.state.names.now);
+        // never before the latest access change, so every change keeps its place
+        let at = now.max(self.state.names.now).max(self.access.latest_at);
         let holds = hold::place(&self.state.names, &self.holds, &invite, &name, at).map_err(Failure::Hold)?;
         self.holds = holds;
         let until = hold::hold_of(&self.holds, &invite, at).map(|i| self.holds[i].until).unwrap_or(at);
@@ -1146,13 +1230,13 @@ impl Service {
             return Reply {
                 writes: w,
                 ..Reply::error(409, "already written")
-            };
+};
         }
         if self.mailbox.len() >= MAILBOX_MAX {
             return Reply {
                 writes: w,
                 ..Reply::error(503, "the mailbox is full: try again in a few minutes")
-            };
+};
         }
         let m = Mail {
             at: now,
@@ -1163,7 +1247,7 @@ impl Service {
         Reply {
             writes: w,
             ..Reply::json(json!({ "ok": true }))
-        }
+}
     }
 
     // POST /v1/email {account, email, by, seq, signature}: an account's
@@ -1327,7 +1411,7 @@ impl Service {
             writes: w,
             events,
             ..Reply::json(json!({ "ok": true }))
-        })
+})
     }
 
     // the log record of the newest invite of `k`
@@ -1402,7 +1486,10 @@ impl Service {
                 body: m.body.clone(),
                 writes: Writes::default(),
                 events: Vec::new(),
-            },
+                page: None,
+                need: Vec::new(),
+                list: None,
+},
             _ => Reply::error(404, "nothing there"),
         }
     }
@@ -1426,13 +1513,13 @@ impl Service {
 
     // A guess spent, or refused while the account's password is locked: every
     // OPRF evaluation counts, registering included
-    fn spend_guess(&mut self, account: &Key, now: u64, w: &mut Writes) -> Result<Guesses, Reply> {
+    fn spend_guess(&mut self, account: &Key, now: u64, w: &mut Writes) -> Result<Guesses, Box<Reply>> {
         let g = self.guesses.get(account).copied().unwrap_or_else(|| guess::fresh(account));
         if !guess::may_guess(&g, now) {
-            return Err(Reply::error(
+            return Err(Box::new(Reply::error(
                 429,
                 &format!("too many tries: the password is locked until {}", g.locked_until),
-            ));
+            )));
         }
         let g = guess::guessed(&g, now);
         w.put.insert(
@@ -1481,7 +1568,7 @@ impl Service {
             .map_err(|_| Failure::Malformed(Malformed::Json))?;
         let mut w = Writes::default();
         if let Err(r) = self.spend_guess(&account, now, &mut w) {
-            return Ok(r);
+            return Ok(*r);
         }
         w.put.insert(format!("r:{}", hex::encode(account)), seq.to_string());
         w.put.insert(format!("c:{}", hex::encode(account)), hex::encode(&cid));
@@ -1490,7 +1577,7 @@ impl Service {
         Ok(Reply {
             writes: w,
             ..Reply::json(json!({ "response": B64.encode(answer), "cid": hex::encode(cid) }))
-        })
+})
     }
 
     // POST /v1/password/login {name, request}: one guess, counted now
@@ -1520,7 +1607,7 @@ impl Service {
         let mut w = Writes::default();
         let g = match self.spend_guess(&account, now, &mut w) {
             Ok(g) => g,
-            Err(r) => return Ok(r),
+            Err(r) => return Ok(*r),
         };
         let mut id = [0u8; 16];
         rng.fill_bytes(&mut id);
@@ -1535,7 +1622,7 @@ impl Service {
                 "response": B64.encode(answer),
                 "left": guess::FREE_GUESSES.saturating_sub(g.spent),
             }))
-        })
+})
     }
 
     // POST /v1/password/finish {id, finalization}: a right password starts the count again
@@ -1596,6 +1683,8 @@ impl Service {
         match rest {
             "info" if method == "GET" => Reply::json(json!({
                 "owner": hex::encode(self.owner),
+                // the Worker's time: a device dates its access changes no later
+                "now": now,
                 "count": self.len(),
                 "head": hex::encode(self.head),
             })),
@@ -1629,7 +1718,30 @@ impl Service {
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
+            "access" if post && crate::orgs::ROUTES => {
+                if let Some(r) = self.record_needed(body) {
+                    return r;
+                }
+                let holds = self.held();
+                got(self.access.post(&self.owner, &self.state, &holds, &self.records, body, now))
+            }
+            "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, &self.held(), body, now)),
+            "access/read" if post && crate::orgs::ROUTES => {
+                if let Some(r) = self.record_needed(body) {
+                    return r;
+                }
+                got(self.access.read(&self.owner, &self.state, &self.held(), body, now))
+            }
             _ => {
+                // the key ring's routes stay off until the app uses it
+                if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {
+                    if let Some(r) = self.record_needed(body) {
+                        return r;
+                    }
+                    let holds = self.held();
+                    return self.mls.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, method, r, query, body, now);
+                }
+
                 if let Some(account) = rest.strip_prefix("mail-key/") {
                     if method != "GET" {
                         return Reply::error(405, "method not allowed");

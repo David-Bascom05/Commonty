@@ -223,3 +223,115 @@
   one repeated byte (`b"www"`) do not translate: small helper functions instead.
 - The module is `username`, not `name`: a field called `name` of type
   `name::Name` clashed in the generated Lean.
+
+## Access records (core/src/access.rs, worker/src/orgs.rs; 2026-12-05)
+
+- An organisation and a person each have one record, its id a hash of the
+  fleet and whose it is (`orgs::record_id`): the Worker cannot serve a
+  second one for them, and the first change must name that id.
+- Only its people read a record: `POST /v1/access/read` (a page of at most
+  500 changes from `from`), signed by one of their ways with the time, for
+  someone the record reaches now. Anyone else, a removed person included,
+  gets the same refusal whether the record exists or not. Boxes do not read
+  records yet; a box key the record lists is the way in when they do.
+  `POST /v1/access/mine` lists a person's records. Team names are plain to
+  the record's people.
+- An organisation's key is a hash of the fleet, its founder, the founding's
+  sequence number and its name (`wire::org_key`): no secret exists for it,
+  and it cannot be aimed at a key in use. A held name is not founded over.
+- Each change is signed with the names log's length and head its signer saw
+  and the signer's own time, never after the Worker's. The Worker judges it
+  at the log's end, at most 16 records past what the signer saw
+  (`NAMES_BEHIND`), and every check after does the same with the position
+  stored. Devices refuse changes dated more than five minutes past their
+  own clock. Names records are never dated before the latest access change,
+  so a clock going back moves nothing out of place. Time rules (the daily
+  window for new key sets, succession) use the signed time.
+  What stays: a lying Worker with a removed device's key can place that
+  device's change up to 16 names records before its removal.
+- The Worker keeps each record's folded state, never its changes: a
+  snapshot (`~s:<id>`) is written with every change, beside a small index
+  entry (`R:<id>`: whose, kind, last time) and a mark per person the record
+  reaches (`~m:<account>:<id>`, for `access/mine`). A cold start loads only
+  the index; a request naming a record has its snapshot read first
+  (`Book::ensure`, `Reply::need`), at most `LOADED` (256) held at once, and
+  `mine` lists the marks (`Reply::list`). Changes are kept under
+  `~a:<id>:<index>` and read a page at a time. Everything under `~` sorts
+  after what a cold start lists. A snapshot that does not read quarantines
+  its record: its id stays taken (no one starts it again), it takes no
+  change, and only whose it is reads it; never the names log or other
+  records.
+- Each stored change carries `attest`: the names key's signature over its
+  place (`attest_bytes`: the fleet, the record, the index, its hash, the
+  hash before). Devices given fleet.json's usersNamesKey (`set_names_key`)
+  and boxes (`users_names_key`) take a change only with it; the box keeps
+  what it kept at its indexes and fails closed on two signed changes at
+  one (`Record::Fork`). Without NAMES_SEED the Worker signs nothing.
+- A snapshot is one stored value (Durable Objects take at most 2 MB): a
+  change other than a take-back is refused (`Full`) when the snapshot after
+  it, with room for a key set per grant, would pass `SNAPSHOT_MAX`
+  (1,900,000 bytes), so a take-back always fits.
+- Devices keep each record as checked (`Checker`) and fetch and check only
+  the changes after it, asking for the last kept one again so another
+  history of the same length shows; `act` changes a record in place, never
+  copying it (a refused grant's sets put back what it changed).
+- Changes are refused only by rules and bounds that leave take-backs free:
+  a day's changes per record (`DAY_CHANGES`) and a record's changes in all
+  (`RECORD_CHANGES`, 200,000) count everything but take-backs, which need
+  something before them to take back. New thing key sets from grants are
+  bounded per account and per record per day (`MAX_MADE`, `MAX_MADE_ALL`);
+  grants, teams and people have bounds far above honest use, for the
+  Worker's time (a benchmark in core/tests/access.rs).
+- The people a change names must be members of the fleet.
+
+## Key sets (keys/, worker/src/mls.rs; 2026-12-05)
+
+- A commit's tag names the log position it was posted at; the Worker takes
+  a bundle only there (and no MLS epoch past one a commit per entry, and no
+  place past its record or names log), so a device that sees one elsewhere
+  knows the Worker moved it and waits: a reordered log forks no device. A
+  Worker showing different bundles at one position to different devices
+  can still split them into two groups: availability only, since every
+  commit's membership is checked against the record.
+- Keys are named (record epoch, generation): a new epoch starts generation
+  0, a commit removing a leaf starts the next, so a revoked device or a
+  removed account never derives the key new data is sealed under. `key`
+  gives the newest, `key_at` one generation.
+- A commit past the device's epoch, read with every entry before it, is
+  junk and refused; the log reads on.
+- A device too far behind (its entries left the window, a joiner whose
+  Welcome did, a Welcome that did not check, or its own commit lost before
+  it saved) says so (`POST /v1/mls/behind`) at every sync until a Welcome
+  comes; the next holder to commit removes its leaf and adds it again (only
+  when it can put it back), and the mark goes when a commit lands from an
+  account that took one of its packages. A commit or Welcome whose keys
+  message does not open or agree is refused whole; a joiner derives the key
+  a commit started itself. Last-resort packages declare their extension in
+  the leaf's capabilities, or nobody could add them. An entry evicted for room is read
+  past; the device asks to be added again only when the next commit shows
+  it missed a real one. When every holder has fallen behind, the first of
+  them by way starts the group anew at the log's end and adds the others.
+
+## Organisations integration review (2026-12-06)
+
+- Sharing changes now use `signin::may_in`: taking access away uses Remove,
+  other changes use Grant. The access-history checker applies the same
+  names-log-visible pending-removal rules. Live access reads and discovery
+  use Use, and the Worker also supplies current email holds. MLS posting
+  and taking packages use Grant; publishing a way's own packages and asking
+  to rejoin use Use. A held target's packages are not handed to another way.
+  Email holds remain private Worker state; they are not independently
+  reconstructible from the public names log.
+- Public client access reads require the configured `usersNamesKey` before
+  accepting any history. Missing anchors fail closed. Changing the anchor
+  clears checked prefixes and requires all attestation signatures to check
+  again; remembered heads still prevent accepting a fork. This does not
+  define a names-key rotation protocol.
+- The extracted account proofs are regenerated against the rebased core.
+  The axiom audit includes access grant authority, team joining and closure.
+  The existing permission-table proofs cover the core policy; service and
+  client regression tests cover its HTTP routing and attestation wiring,
+  which are outside the extracted core's proof boundary.
+- Production organisation and MLS gates remain closed. End-to-end content
+  ownership, storage sealing and cross-device access to actual organisation
+  content remain unfinished, as listed in `docs/design/accounts.md`.

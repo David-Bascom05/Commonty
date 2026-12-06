@@ -7,6 +7,7 @@ pub mod commands;
 pub mod git;
 pub mod lock;
 pub mod message;
+pub mod org;
 pub mod release;
 pub mod settings;
 pub mod spam;

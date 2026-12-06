@@ -4,6 +4,7 @@
 //! Only tips the owner's devices signed are served, and never an older one
 //! than the box has served.
 
+pub mod access;
 pub mod http;
 pub mod names;
 pub mod scan;
@@ -30,6 +31,10 @@ pub struct Config {
     #[serde(default)]
     pub admin_keys: Vec<String>,
     pub names_file: Option<PathBuf>,
+    // the users Worker's names key (fleet.json usersNamesKey), hex: access
+    // records of organisations' repositories are taken only under it
+    #[serde(default)]
+    pub users_names_key: Option<String>,
     // the site's page and files: site/git.html is the page, the rest under /_/
     #[serde(default)]
     pub site: Option<PathBuf>,
@@ -48,7 +53,11 @@ impl Config {
         match (&self.users_url, &self.users_owner, &self.names_file) {
             (Some(url), Some(owner), _) => {
                 let owner = commonty_git::record::unhex32(owner).ok_or("users_owner is a key")?;
-                Ok(Box::new(names::Log::new(url, owner, self.admin_keys.clone())))
+                let names_key = match &self.users_names_key {
+                    Some(k) => Some(commonty_git::record::unhex32(k).ok_or("users_names_key is a key")?),
+                    None => None,
+                };
+                Ok(Box::new(names::Log::new(url, owner, self.admin_keys.clone(), names_key)))
             }
             (_, _, Some(f)) => Ok(Box::new(names::File::new(f.clone()))),
             _ => Err("no names: set users_url and users_owner, or names_file".into()),

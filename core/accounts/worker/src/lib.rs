@@ -10,11 +10,18 @@
 pub mod local;
 pub mod held;
 pub mod mailside;
+pub mod mls;
+pub mod orgs;
 pub mod password;
 pub mod removed;
 pub mod service;
+pub mod snapshot;
 pub mod sshsig;
 pub mod wire;
 
 #[cfg(target_arch = "wasm32")]
 mod glue;
+
+// for tests elsewhere that sign the first invite with an admin key
+#[doc(hidden)]
+pub use ssh_key;

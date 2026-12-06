@@ -128,6 +128,8 @@ fn status_now() -> Value {
         "offline": w.offline && w.unlocked,
         "canScan": true,
         "gitReadOnly": cfg!(target_os = "android"),
+        // the walk shows organisations, which the app keeps hidden for now
+        "organisations": true,
         "developer": cfg!(desktop),
     })
 }
@@ -277,6 +279,10 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "git" => git(args["action"].clone()),
+        "org" => {
+            let pin = world().needs_pin;
+            crate::walk_org::org(args["action"].clone(), pin)
+        }
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
         "try_now" => {
@@ -756,12 +762,30 @@ fn android() -> Vec<Step> {
     steps
 }
 
+// the organisation steps (walk_org.rs), before the step named `at`
+#[cfg(not(target_os = "android"))]
+fn with_orgs(mut steps: Vec<Step>, at: &str, more: &[(&'static str, &'static str, &'static str)]) -> Vec<Step> {
+    let i = steps.iter().position(|st| st.name == at).unwrap_or(steps.len());
+    steps.splice(i..i, more.iter().map(|(n, a, e)| s(n, a, e)));
+    steps
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_all() -> Vec<Step> {
+    with_orgs(desktop(), "Locked", crate::walk_org::DESKTOP)
+}
+
+#[cfg(not(target_os = "android"))]
+fn phone_all() -> Vec<Step> {
+    with_orgs(phone(), "PhoneLocked", crate::walk_org::PHONE)
+}
+
 /// How many steps a whole walk reports
 fn total() -> usize {
     #[cfg(target_os = "android")]
     return android().len();
     #[cfg(not(target_os = "android"))]
-    return desktop().len() + phone().len();
+    return desktop_all().len() + phone_all().len();
 }
 
 fn shot(name: &str) {
@@ -843,10 +867,10 @@ pub fn run(app: tauri::AppHandle) {
         };
         #[cfg(not(target_os = "android"))]
         {
-            walk(desktop());
+            walk(desktop_all());
             let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
             std::thread::sleep(Duration::from_millis(800));
-            walk(phone());
+            walk(phone_all());
         }
         #[cfg(target_os = "android")]
         walk(android());

@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod access;
 pub mod codes;
 pub mod strength;
 pub mod transport;
@@ -13,3 +14,5 @@ pub mod users;
 pub mod ways;
 
 pub use users::{Speaker, Users};
+// the users Worker's types a checker needs (records, access chains)
+pub use commonty_accounts_worker as worker;

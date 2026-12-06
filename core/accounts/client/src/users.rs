@@ -46,6 +46,13 @@ pub struct Users {
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
+    // the longest each access record was seen: a shorter one is refused (access.rs)
+    pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
+    // the users Worker's names key (fleet.json usersNamesKey): access
+    // changes are taken only with its word on their place
+    pub(crate) names_key: Mutex<Option<Key>>,
+    // each record as checked so far: only what is new is checked again
+    pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_worker::orgs::Checker>>,
 }
 
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
@@ -90,6 +97,9 @@ impl Users {
             admins,
             known: Mutex::new(Vec::new()),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
+            access_seen: Mutex::new(std::collections::BTreeMap::new()),
+            access_checked: Mutex::new(std::collections::BTreeMap::new()),
+            names_key: Mutex::new(None),
         }
     }
 
@@ -97,8 +107,27 @@ impl Users {
         Users::new(Box::new(Http::new(base)), owner, admins)
     }
 
+    // fleet.json's usersNamesKey: from now on every access change must
+    // carry the users Worker's signature on its place
+    pub fn set_names_key(&self, k: Option<Key>) {
+        let mut pinned = self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        if *pinned != k {
+            // A prefix checked against another anchor must be checked again.
+            self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *pinned = k;
+        }
+    }
+
     pub fn owner(&self) -> Key {
         self.owner
+    }
+
+    pub fn admins(&self) -> &[String] {
+        &self.admins
+    }
+
+    pub(crate) fn raw(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
+        self.call(method, path, body)
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {

@@ -70,6 +70,7 @@ impl World {
                 boxes: self.boxes.clone(),
                 mail_url: None,
                 mail_keys: vec![],
+                names_key: None,
                 users_url: None,
                 storage_url: None,
                 storage_key: None,

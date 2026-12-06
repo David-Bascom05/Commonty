@@ -495,7 +495,7 @@ Smaller notes:
 ## Accounts (`Accounts/`, docs/design/accounts.md "What is proved")
 
 Same project, library `Accounts`; `Axioms.lean` lists its theorems too (all on `propext`,
-`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 4, 6, 7 and 8 are modelled here, and the
+`Classical.choice`, `Quot.sound` only). Items 1, 2, 3, 4, 6, 7, 8 and 9 to 12 are modelled here, and the
 sign-in parts of 3 and 5 (holds, ways in, revokes, password guesses, below). The model follows `core/accounts/core` rule for rule, except that it has
 no CancelInvite, Demote or Remove (admins taking back an invite, making an admin a member again,
 removing an account) and no removed accounts in sign-in: those are proved only of the Rust, in
@@ -599,6 +599,57 @@ every message carrying an honest key was signed by it.
   `demoted_cannot_write` (a guest's signatures stop counting as writes at once),
   `guest_writes_refused`, `role_change_keeps_epoch` (no read-key change for a demotion;
   `left_cannot_open` covers leaving).
+- The order of an access record (`Accounts/Order.lean`): the users Worker signs each change's
+  place, and devices and boxes take a history only with those signatures, what they kept
+  winning at its own indexes. With a Worker that signs one change per index, any two
+  histories anyone takes agree wherever both reach (`comparable`, `takings_agree`), a holder's
+  kept history stays the start of what it takes (`takes_keep`), and two signed changes at one
+  index are the Worker's own two histories (`two_words`).
+- Items 9 to 12, access (`Accounts/Access.lean`): the record of `access::act` (roles by
+  `Accounts.Organisation`'s rules, teams, grants of a rung up to Manage on everything, a
+  service or a thing, key sets with one epoch counter that only goes up), checked as `change`
+  checks and applied as `act` applies: the change, a fresh epoch for every set someone in
+  `affected` stopped reaching (`bump`, `move_epochs`), a thing's set dropped when its last
+  grant goes (`freeUnused`), sets made at fresh epochs for things someone now needs
+  (`makeSets`), then every person handed `keysFor`; `got` records each hand-out. Any change by
+  anyone, in any order; `Succeed` is modelled as any new roles for the same people (the code's
+  is a fixed function of the names log, so this covers it). `Full` and `Exhausted` refusals are
+  left out of `step`, so the model takes a superset of what the code takes and every safety
+  theorem holds of the code's runs. `Inv` (`init_inv`, `run_inv`): roles listed once, one set
+  per place, every epoch held or handed out below the counter, grants at most Manage, and every
+  set a service's or a thing's with a grant on it.
+  - Item 9: `holds_iff` (a person holds a set exactly when the record is open and their role,
+    or a grant to them or a team they are in, covers all of it), `keysFor_spec` (`keys_for`
+    gives exactly the sets held), `given_reached` (every hand-out in any run happened in a
+    state of that run where `keysFor` gave that set at that epoch), `keys_inside_service` (no
+    role and grants only inside one service: only that service's set and its things' sets).
+  - Item 10: `lost_in_affected` (whoever stops reaching a set in an accepted change, the record
+    staying open, is in `affected`: the case analysis over every change), `stop_step` (after
+    that change every epoch they were given for the set is below the counter before it, and the
+    set is at or above it), `stopped_cannot_open` (through any later run in which nothing grants
+    them again (`Quiet`: no Add or Join of them, no grant reaching them), they reach the set no
+    more, are given nothing new for it, and every set at that place, the same or one dropped and
+    made again, stays at or above that counter), `counter_mono` (epochs never go back).
+  - Item 11: `no_self_raise`: no change but `Succeed` raises its signer's rung anywhere
+    (`SetRole` on oneself by `Organisation.no_self_promotion`; grants and joins that would reach
+    the signer are refused; everything else only lowers). `owner_rung_needs_role`: the Owner
+    rung comes only with the owner role.
+  - Item 12: `last_owner_stays`: the last owner keeps the owner role through every change but
+    `Succeed` (`Organisation.last_owner_stays` on the role part).
+  - Room: `keys_le` (sets never outnumber services plus grants), `revocation_never_full` (a
+    taking back, Ungrant, Remove, Leave, Part or DropTeam, is never refused for room: `Full`
+    is the code's conditions, the actor's window only for sets the change gives),
+    `revocation_fits`, `revocation_fits_caps` (an allowed taking back takes at most
+    `keys + grants` fresh epochs, so it fits whenever the counter is below its bound by
+    `SERVICES + 2 * MAX_GRANTS`). Not modelled: the window's clock (an abstract `windowFull`),
+    the org epoch's own overflow on Remove/Leave, team names and `next_team`'s overflow.
+  Faithfulness: the model finds people, teams and grants by membership where the code takes
+  the first match; they agree because ids, roles and (who, where) pairs are unique in the code
+  (`Inv` proves it for roles; teams' ids come from `next_team` and grants are changed in place,
+  not proved here). `Reach` (`reach_of`, `reach_level`), the code's fast form of `rung_level`,
+  is taken to equal it. New sets are made in the order the needs are listed, the code's in
+  sorted order: only which fresh epoch each gets differs.
+
 - Heartbeats (`Log.heartbeat_signed`): an account's last-seen time moves only by its own
   signed heartbeat, at most once a day.
 - Succession (`Accounts/Succession.lean`): `successor_spec`, `successor_eq_iff` (the computed

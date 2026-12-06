@@ -12,6 +12,22 @@ pub trait Names {
     // fetch again what may have changed; errors leave the last answer
     fn refresh(&mut self);
     fn root_of(&self, username: &str) -> Option<Key>;
+    // the names log as checked, for access records (None: not known here)
+    fn log(&self) -> Option<&Checked> {
+        None
+    }
+}
+
+// the names log as the box checked it: the fleet's key and admin keys, its
+// records, and the state they make
+pub struct Checked {
+    pub fleet: Key,
+    // the users Worker's names key (fleet.json usersNamesKey): access record
+    // changes count only with its signature on their place
+    pub names_key: Option<Key>,
+    pub admins: Vec<String>,
+    pub records: Vec<commonty_accounts::worker::wire::Record>,
+    pub state: commonty_accounts::worker::service::State,
 }
 
 // The users Worker's log, checked here whole (the client's check_log), so a
@@ -19,13 +35,19 @@ pub trait Names {
 pub struct Log {
     users: commonty_accounts::users::Users,
     roots: BTreeMap<String, Key>,
+    admins: Vec<String>,
+    names_key: Option<Key>,
+    checked: Option<Checked>,
 }
 
 impl Log {
-    pub fn new(url: &str, owner: Key, admins: Vec<String>) -> Log {
+    pub fn new(url: &str, owner: Key, admins: Vec<String>, names_key: Option<Key>) -> Log {
         Log {
-            users: commonty_accounts::users::Users::http(url, owner, admins),
+            users: commonty_accounts::users::Users::http(url, owner, admins.clone()),
             roots: BTreeMap::new(),
+            admins,
+            names_key,
+            checked: None,
         }
     }
 }
@@ -46,12 +68,22 @@ impl Names for Log {
                     }
                 }
                 self.roots = roots;
+                self.checked = Some(Checked {
+                    fleet: self.users.owner(),
+                    names_key: self.names_key,
+                    admins: self.admins.clone(),
+                    records: self.users.records(),
+                    state: st,
+                });
             }
             Err(e) => eprintln!("commonty-git-box: the names log: {e}"),
         }
     }
     fn root_of(&self, username: &str) -> Option<Key> {
         self.roots.get(username).copied()
+    }
+    fn log(&self) -> Option<&Checked> {
+        self.checked.as_ref()
     }
 }
 

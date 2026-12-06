@@ -100,6 +100,7 @@ impl Device {
             owner,
             self.cfg.admins.clone(),
         ));
+        u.set_names_key(self.cfg.names_key);
         *slot = Some(u.clone());
         Ok(u)
     }
@@ -898,7 +899,7 @@ impl Device {
 
     /// The device key again, through the key store's own check, for what
     /// asks again even while unlocked; it must be the key in use
-    fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String> {
+    pub(crate) fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String> {
         // a phone's key store asks no PIN: the phone checks the person itself
         #[cfg(target_os = "android")]
         crate::android::confirm_presence("Confirm it is you")?;

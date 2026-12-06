@@ -25,10 +25,23 @@ pub const MAX_OPEN_REQUESTS: usize = 5;
 pub const RENAME_GAP: u64 = 30 * 24 * 60 * 60;
 // seconds between two heartbeats of one account: the log grows by at most one a day each
 pub const HEARTBEAT_GAP: u64 = 24 * 60 * 60;
+// organisations one account may found, ever: names are never freed
+pub const MAX_FOUNDED: usize = 5;
+
+// What an account is (docs/design/accounts.md, Access). An organisation's key
+// is an id with no secret behind it: nobody signs as it; its access record
+// says who acts for it. A guest kind (self-sign-up) is the next one, not built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Person,
+    // founded by this person's account
+    Organisation(Key),
+}
 
 #[derive(Clone, Debug)]
 pub struct Account {
     pub key: Key,
+    pub kind: Kind,
     pub name: Name,
     // earlier names: still this account's, so links redirect and nobody else
     // can take them
@@ -95,6 +108,8 @@ pub enum Action {
     Demote(Key),
     // an admin removes this account from the fleet (never the owner)
     Remove(Key),
+    // a member founds an organisation: its name, and its key (an unused id)
+    Found(Name, Key),
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +155,10 @@ pub enum Refused {
     NotAnAdmin,
     // the account was removed
     Removed,
+    // the key is already in the log
+    KeyInUse,
+    // MAX_FOUNDED organisations already
+    TooManyFounded,
 }
 
 pub fn new_names(owner: Key) -> Names {
@@ -278,10 +297,47 @@ pub fn is_removed(s: &Names, k: &Key) -> bool {
     contains_key(&s.removed, k)
 }
 
-// a member: an account, and not removed. Every check of membership asks this,
-// so none can miss a removal (an account's key stays in `accounts` for good)
+pub fn is_person(a: &Account) -> bool {
+    matches!(a.kind, Kind::Person)
+}
+
+// a member: a person's account, and not removed. Every check of membership
+// asks this, so none can miss a removal (an account's key stays in `accounts`
+// for good) and no organisation counts as one
 pub fn is_member(s: &Names, k: &Key) -> bool {
-    !matches!(account_of(&s.accounts, k), None) && !is_removed(s, k)
+    match account_of(&s.accounts, k) {
+        Some(i) => is_person(&s.accounts[i]) && !is_removed(s, k),
+        None => false,
+    }
+}
+
+// the organisations `k` founded
+pub fn founded(accounts: &[Account], k: &Key) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < accounts.len() {
+        let kind = accounts[i].kind;
+        match kind {
+            Kind::Organisation(f) => {
+                if same_key(&f, k) {
+                    n += 1;
+                }
+            }
+            Kind::Person => {}
+        }
+        i += 1;
+    }
+    n
+}
+
+// whether the log names `k` anywhere: the owner, an account, an invite, a
+// request, a proposal
+pub fn key_in_log(s: &Names, k: &Key) -> bool {
+    same_key(&s.owner, k)
+        || !matches!(account_of(&s.accounts, k), None)
+        || contains_key(&s.invited, k)
+        || requested(&s.requests, k)
+        || contains_key(&s.proposed, k)
 }
 
 // the owner's key, or an admin's account
@@ -342,6 +398,9 @@ fn check_rename(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refuse
         Some(a) => a,
         None => return Err(Refused::NoAccount),
     };
+    if !is_person(&s.accounts[a]) {
+        return Err(Refused::NoAccount);
+    }
     if is_removed(s, signer) {
         return Err(Refused::Removed);
     }
@@ -356,6 +415,28 @@ fn check_rename(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refuse
             }
         }
         None => {}
+    }
+    Ok(())
+}
+
+fn check_found(s: &Names, signer: &Key, n: &Name, org: &Key) -> Result<(), Refused> {
+    if !is_member(s, signer) {
+        if is_removed(s, signer) {
+            return Err(Refused::Removed);
+        }
+        return Err(Refused::NoAccount);
+    }
+    if !standing(n.bytes()) {
+        return Err(Refused::BadName);
+    }
+    if key_in_log(s, org) {
+        return Err(Refused::KeyInUse);
+    }
+    if !matches!(holder(&s.accounts, n.bytes()), None) {
+        return Err(Refused::NameHeld);
+    }
+    if founded(&s.accounts, signer) >= MAX_FOUNDED {
+        return Err(Refused::TooManyFounded);
     }
     Ok(())
 }
@@ -412,6 +493,9 @@ fn check_heartbeat(s: &Names, signer: &Key, at: u64) -> Result<(), Refused> {
         Some(a) => a,
         None => return Err(Refused::NoAccount),
     };
+    if !is_person(&s.accounts[a]) {
+        return Err(Refused::NoAccount);
+    }
     if is_removed(s, signer) {
         return Err(Refused::Removed);
     }
@@ -436,6 +520,9 @@ fn check_propose(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
         Some(a) => a,
         None => return Err(Refused::NoAccount),
     };
+    if !is_person(&s.accounts[a]) {
+        return Err(Refused::NoAccount);
+    }
     if s.accounts[a].admin {
         return Err(Refused::AlreadyAdmin);
     }
@@ -535,6 +622,7 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         Action::CancelInvite(k) => check_cancel(s, &e.signer, k),
         Action::Demote(k) => check_demote(s, &e.signer, k),
         Action::Remove(k) => check_remove(s, &e.signer, k),
+        Action::Found(n, k) => check_found(s, &e.signer, n, k),
     }
 }
 
@@ -548,6 +636,11 @@ pub fn fresh(e: &Entry) -> Result<(), Refused> {
             }
         }
         Action::Rename(n) => {
+            if !valid(n.bytes()) {
+                return Err(Refused::BadName);
+            }
+        }
+        Action::Found(n, _) => {
             if !valid(n.bytes()) {
                 return Err(Refused::BadName);
             }
@@ -642,6 +735,7 @@ fn effect(s: &mut Names, e: &Entry) {
             let admin = same_key(&s.owner, &e.signer);
             s.accounts.push(Account {
                 key: e.signer,
+                kind: Kind::Person,
                 name: n.clone(),
                 old: Vec::new(),
                 admin,
@@ -694,6 +788,15 @@ fn effect(s: &mut Names, e: &Entry) {
             s.proposed = without_key(&s.proposed, k);
             s.removed.push(*k);
         }
+        Action::Found(n, k) => s.accounts.push(Account {
+            key: *k,
+            kind: Kind::Organisation(e.signer),
+            name: n.clone(),
+            old: Vec::new(),
+            admin: false,
+            renamed_at: 0,
+            seen: e.at,
+        }),
     }
 }
 

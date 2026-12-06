@@ -211,6 +211,18 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
     }
 }
 
+/// Settings, an organisation (docs/design/accounts.md, Organisations): the
+/// action is checked at the window's edge (core's org.rs), and who may do
+/// what is worked out from the checked record (org.rs)
+#[tauri::command(async)]
+pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String> {
+    if !crate::org::ORGANISATIONS {
+        return Err("organisations are not open yet".into());
+    }
+    device.activity();
+    device.org(&action)
+}
+
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
 /// asks the PIN again, which arrives in memory that is wiped

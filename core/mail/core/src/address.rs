@@ -12,7 +12,7 @@ pub const MIN_ALIAS: usize = 3;
 pub const MAX_ALIAS: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub enum AddressKind {
     Username,
     Alias,
     Neither,
@@ -76,13 +76,13 @@ pub fn alias_ok(s: &[u8]) -> bool {
         && bytes_ok(s)
 }
 
-pub fn kind(s: &[u8]) -> Kind {
+pub fn kind(s: &[u8]) -> AddressKind {
     if username_ok(s) {
-        Kind::Username
+        AddressKind::Username
     } else if alias_ok(s) {
-        Kind::Alias
+        AddressKind::Alias
     } else {
-        Kind::Neither
+        AddressKind::Neither
     }
 }
 

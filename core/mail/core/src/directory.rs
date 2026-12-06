@@ -7,7 +7,7 @@
 // What is proved (proofs/model/Mail, proofs/code/mail-lean): an address has
 // at most one holder, and once it has one, no step gives it another.
 
-use crate::address::{alias_ok, kind, lower, same, username_ok, Kind};
+use crate::address::{alias_ok, kind, lower, same, username_ok, AddressKind};
 
 pub type Key = [u8; 32];
 
@@ -111,11 +111,11 @@ pub fn holder(d: &Directory, s: &[u8]) -> Option<Key> {
 pub fn deliver(d: &Directory, to: &[u8]) -> Option<Key> {
     let s = lower(to);
     match kind(&s) {
-        Kind::Username => match name_at(&d.names, &s) {
+        AddressKind::Username => match name_at(&d.names, &s) {
             Some(i) => Some(d.names[i].account),
             None => None,
         },
-        Kind::Alias => match alias_at(&d.aliases, &s) {
+        AddressKind::Alias => match alias_at(&d.aliases, &s) {
             Some(j) => {
                 if d.aliases[j].on {
                     Some(d.aliases[j].account)
@@ -125,7 +125,7 @@ pub fn deliver(d: &Directory, to: &[u8]) -> Option<Key> {
             }
             None => None,
         },
-        Kind::Neither => None,
+        AddressKind::Neither => None,
     }
 }
 

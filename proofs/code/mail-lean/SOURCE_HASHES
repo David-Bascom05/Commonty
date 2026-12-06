@@ -1,5 +1,5 @@
-f2176425e3d1efeaab2f338e664aeb838807909688c1828ac5d4570d78fe9663  core/mail/core/src/address.rs
-545694291ad9492bcc59d74e924f463969d8410a0fc8388d1299545b4c015efb  core/mail/core/src/directory.rs
+b30a3646012b8963265043c7349165617924a88bb444d94e389c94676408d1c2  core/mail/core/src/address.rs
+cbbf1a62ece0f1e3443ede1426967a149ee710f0908ec9a42a62f3ddfc435f8c  core/mail/core/src/directory.rs
 598ccba1c13a038dd5cbebce8df7e0b38c800d164f0896301c70552cab78efa3  core/mail/core/src/hold.rs
 81d41963313ac6b525a942bf9201d3680b3642066edf7147ac41d8d553a07395  core/mail/core/src/lib.rs
 993a27f5c4c81e9fd5fa95947e397cb3f3af2bad6128020b44ea63e6f724dc50  core/mail/core/src/stream.rs

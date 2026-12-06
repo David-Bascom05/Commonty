@@ -197,6 +197,7 @@ impl Device {
             offline: unlocked && self.online.offline(),
             can_scan: cfg!(target_os = "android"),
             git_read_only: cfg!(target_os = "android"),
+            organisations: crate::org::ORGANISATIONS,
             developer: cfg!(desktop),
         }
     }

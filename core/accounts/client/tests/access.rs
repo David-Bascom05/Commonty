@@ -1,0 +1,194 @@
+// Organisations end to end through the client and the users Worker's logic:
+// founding a name, the access record made and changed by devices, read back
+// and checked whole, a grant that reaches one service only, and a record the
+// Worker shortens refused.
+use commonty_accounts::transport::Local;
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::access::{allows, keys_for, sections, Kind, Rung, Service, Where};
+use commonty_accounts_core::log::{Action, Entry};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use ed25519_dalek::SigningKey;
+use serde_json::json;
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+
+fn key(i: u8) -> SigningKey {
+    SigningKey::from_bytes(&[i; 32])
+}
+
+#[test]
+fn an_organisation_from_founding_to_a_contractor() {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    // the Worker's clock is this machine's: changes carry the device's time
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    local.service.lock().unwrap().set_names_key(key(77));
+    let u = Users::new(Box::new(local.clone()), fleet, admins);
+    u.set_names_key(Some(Speaker::public(&key(77))));
+    // the first account, by the admin key's first invite
+    let (david, david_dev, ravi, ravi_dev) = (key(1), key(2), key(3), key(4));
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry {
+        signer: fleet,
+        seq: Users::next_names_seq(&st, &fleet),
+        action: Action::Invite(Speaker::public(&david)),
+        at: 0,
+    });
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let d = u.sign_up(&david, "david", &key(5), &david_dev, None).unwrap();
+    u.invite(&d, &david_dev, &Speaker::public(&ravi), None, None).unwrap();
+    let r = u.sign_up(&ravi, "ravi", &key(6), &ravi_dev, None).unwrap();
+
+    let acme = u.found(&d, &david_dev, "acme").unwrap();
+    // ravi can not start acme's record; david can
+    assert!(u.access_create(&r, &ravi_dev, &acme, Kind::Work).is_err());
+    let rec = u.access_create(&d, &david_dev, &acme, Kind::Work).unwrap();
+    let (_, next) = u.access_state(&rec, &d, &david_dev).unwrap();
+    u.access_change(&rec, next, &d, &david_dev, &json!({"do": "grant", "who": {"person": hex::encode(r)}, "rung": "write", "at": {"service": "git"}})).unwrap();
+
+    let (a, _) = u.access_state(&rec, &d, &david_dev).unwrap();
+    assert_eq!(sections(&a, &r), vec![Service::Git]);
+    assert!(allows(&a, &r, &Where::Thing(Service::Git, [5; 32]), Rung::Write));
+    assert_eq!(keys_for(&a, &r).len(), 1);
+    let t = *local.now.lock().unwrap();
+    let mine = u.access_mine(&r, &ravi_dev, t).unwrap();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].whose, acme);
+
+    // taking it back moves Git's keys on
+    let (_, next) = u.access_state(&rec, &d, &david_dev).unwrap();
+    u.access_change(&rec, next, &d, &david_dev, &json!({"do": "ungrant", "who": {"person": hex::encode(r)}, "at": {"service": "git"}})).unwrap();
+    let (a, _) = u.access_state(&rec, &d, &david_dev).unwrap();
+    assert!(keys_for(&a, &r).is_empty());
+    assert!(a.keys.iter().find(|k| k.at == Where::Service(Service::Git)).unwrap().epoch > 2);
+}
+
+// Answers from Worker `a`, but the access records from `b` once `lie` is set:
+// a Worker showing one device another history of the same length.
+struct Fork {
+    a: Local,
+    b: Local,
+    lie: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl commonty_accounts::transport::Transport for Fork {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
+        use std::sync::atomic::Ordering;
+        if path == "/v1/access/read" && self.lie.load(Ordering::SeqCst) {
+            return self.b.call(method, path, body);
+        }
+        self.a.call(method, path, body)
+    }
+}
+
+fn fleet_with(u: &Users, admins_key: &ssh_key::PrivateKey) -> (commonty_accounts_core::log::Key, SigningKey) {
+    let fleet = u.owner();
+    let (david, david_dev) = (key(1), key(2));
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry {
+        signer: fleet,
+        seq: Users::next_names_seq(&st, &fleet),
+        action: Action::Invite(Speaker::public(&david)),
+        at: 0,
+    });
+    let sig = ssh_key::SshSig::sign(admins_key, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let d = u.sign_up(&david, "david", &key(5), &david_dev, None).unwrap();
+    (d, david_dev)
+}
+
+#[test]
+fn another_history_of_the_same_length_is_refused_even_after_a_restart() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let a = Local::new(Worker::new(fleet, admins.clone()));
+    let b = Local::new(Worker::new(fleet, admins.clone()));
+    *a.now.lock().unwrap() = real;
+    *b.now.lock().unwrap() = real;
+    a.service.lock().unwrap().set_names_key(key(77));
+    b.service.lock().unwrap().set_names_key(key(77));
+    let lie = Arc::new(AtomicBool::new(false));
+    let ua = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins.clone());
+    let ub = Users::new(Box::new(b.clone()), fleet, admins.clone());
+    ua.set_names_key(Some(Speaker::public(&key(77))));
+    ub.set_names_key(Some(Speaker::public(&key(77))));
+    // the same names log at both
+    let (d, dev) = fleet_with(&ua, &admin());
+    assert_eq!(fleet_with(&ub, &admin()).0, d);
+    assert_eq!(ua.records().last().unwrap().hash, ub.records().last().unwrap().hash);
+    let rec = ua.access_create(&d, &dev, &d, Kind::Personal).unwrap();
+    ub.access_change(&rec, 0, &d, &dev, &json!({"do": "create", "kind": "personal", "whose": hex::encode(d)})).unwrap();
+    // then two histories: a grant at one, another at the other
+    ua.access_change(&rec, 1, &d, &dev, &json!({"do": "addTeam", "name": "one"})).unwrap();
+    ub.access_change(&rec, 1, &d, &dev, &json!({"do": "addTeam", "name": "two"})).unwrap();
+    assert_eq!(ua.access_read(&rec, &d, &dev).unwrap().changes.len(), 2);
+    lie.store(true, Ordering::SeqCst);
+    assert!(ua.access_read(&rec, &d, &dev).unwrap_err().contains("not the one seen before"));
+    // a restarted device remembers what it saw
+    let kept = ua.access_seen();
+    let again = Users::new(Box::new(Fork { a: a.clone(), b: b.clone(), lie: lie.clone() }), fleet, admins);
+    again.set_names_key(Some(Speaker::public(&key(77))));
+    again.remember_access(&kept);
+    assert!(again.access_read(&rec, &d, &dev).unwrap_err().contains("not the one seen before"));
+    lie.store(false, Ordering::SeqCst);
+    assert_eq!(again.access_read(&rec, &d, &dev).unwrap().changes.len(), 2);
+}
+
+#[test]
+fn a_device_takes_access_changes_only_with_the_workers_word_on_their_place() {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for signs in [false, true] {
+        let local = Local::new(Worker::new(fleet, admins.clone()));
+        *local.now.lock().unwrap() = real;
+        if signs {
+            local.service.lock().unwrap().set_names_key(key(77));
+        }
+        let u = Users::new(Box::new(local), fleet, admins.clone());
+        u.set_names_key(Some(Speaker::public(&key(77))));
+        let (d, dev) = fleet_with(&u, &admin());
+        let rec = u.access_create(&d, &dev, &d, Kind::Personal);
+        // the create itself reads the record back for its time: refused
+        // there already when the Worker does not sign
+        match (signs, rec) {
+            (true, Ok(rec)) => assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1),
+            (false, Ok(rec)) => assert!(u.access_read(&rec, &d, &dev).is_err()),
+            (true, Err(e)) => panic!("{e}"),
+            (false, Err(_)) => {}
+        }
+    }
+}
+
+#[test]
+fn missing_or_changed_names_anchor_never_reuses_an_unattested_prefix() {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    local.service.lock().unwrap().set_names_key(key(77));
+    let u = Users::new(Box::new(local), fleet, admins);
+    let (d, dev) = fleet_with(&u, &admin());
+    let rec = commonty_accounts_worker::orgs::record_id(&fleet, &d);
+    u.access_change(&rec, 0, &d, &dev, &json!({"do": "create", "kind": "personal", "whose": hex::encode(d)})).unwrap();
+    assert!(u.access_read(&rec, &d, &dev).unwrap_err().contains("no pinned users names key"));
+    u.set_names_key(Some(Speaker::public(&key(78))));
+    assert!(u.access_read(&rec, &d, &dev).is_err());
+    u.set_names_key(Some(Speaker::public(&key(77))));
+    assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1);
+    // The already cached prefix must not make another key appear valid.
+    u.set_names_key(Some(Speaker::public(&key(78))));
+    assert!(u.access_read(&rec, &d, &dev).is_err());
+    u.set_names_key(None);
+    assert!(u.access_read(&rec, &d, &dev).unwrap_err().contains("no pinned users names key"));
+    u.set_names_key(Some(Speaker::public(&key(77))));
+    assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1);
+}

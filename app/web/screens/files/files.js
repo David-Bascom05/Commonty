@@ -4,6 +4,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, size, when } from "../../app.js";
+import { inOrg } from "../../space.js";
 
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
@@ -60,7 +61,8 @@ export const files = {
     };
     const empty = el("div", { className: "no-files" }, icon("folder"), el("b", { text: "No files yet" }));
     find.addEventListener("input", draw);
-    invoke("list_things").then((t) => { things = t; draw(); }).catch(fail);
+    // an organisation's space: organisations own no files yet (space.js)
+    (inOrg() ? Promise.resolve([]) : invoke("list_things")).then((t) => { things = t; draw(); }).catch(fail);
     const crumbs = [];
     if (folder) {
       const parts = folder.split("/");

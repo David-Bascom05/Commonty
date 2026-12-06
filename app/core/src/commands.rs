@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "add_box",
     "git",
     "scan_code",
+    "org",
     "agent",
 ];
 
@@ -76,6 +77,8 @@ pub struct Status {
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
     pub git_read_only: bool,
+    /// organisations and spaces are shown (`org::ORGANISATIONS`)
+    pub organisations: bool,
     /// Developer settings is offered: a computer, whose terminal can use the
     /// app (docs/design/agent.md); phones have none
     pub developer: bool,
@@ -447,7 +450,9 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 21);
+        assert_eq!(COMMANDS.len(), 22);
+        assert!(COMMANDS.contains(&"org"));
+        assert!(COMMANDS.contains(&"agent"));
     }
 
     #[test]

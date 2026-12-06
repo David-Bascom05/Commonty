@@ -24,6 +24,7 @@
     "allow-add-box",
     "allow-git",
     "allow-scan-code",
+    "allow-org",
     "allow-agent"
   ]
 }

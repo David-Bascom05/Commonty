@@ -20,6 +20,244 @@ set_option maxRecDepth 2048
 
 namespace AccountsCore
 
+/-- [commonty_accounts_core::access::Rung]
+    Source: 'core/accounts/core/src/access.rs', lines 18:0-29:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Rung where
+| Read : access.Rung
+| Comment : access.Rung
+| Write : access.Rung
+| Manage : access.Rung
+| Owner : access.Rung
+
+/-- [commonty_accounts_core::org::Role]
+    Source: 'core/accounts/core/src/org.rs', lines 10:0-19:1
+    Visibility: public -/
+@[discriminant isize]
+inductive org.Role where
+| Owner : org.Role
+| Admin : org.Role
+| Member : org.Role
+| Guest : org.Role
+
+/-- [commonty_accounts_core::access::Service]
+    Source: 'core/accounts/core/src/access.rs', lines 52:0-56:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Service where
+| Files : access.Service
+| Git : access.Service
+| Photos : access.Service
+
+/-- [commonty_accounts_core::access::Where]
+    Source: 'core/accounts/core/src/access.rs', lines 81:0-85:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Where where
+| Everything : access.Where
+| Service : access.Service → access.Where
+| Thing : access.Service → Array Std.U8 32#usize → access.Where
+
+/-- [commonty_accounts_core::access::Who]
+    Source: 'core/accounts/core/src/access.rs', lines 108:0-111:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Who where
+| Person : Array Std.U8 32#usize → access.Who
+| Team : Std.U64 → access.Who
+
+/-- [commonty_accounts_core::access::Grant]
+    Source: 'core/accounts/core/src/access.rs', lines 122:0-126:1
+    Visibility: public -/
+structure access.Grant where
+  who : access.Who
+  rung : access.Rung
+  «at» : access.Where
+
+/-- [commonty_accounts_core::access::Team]
+    Source: 'core/accounts/core/src/access.rs', lines 129:0-134:1
+    Visibility: public -/
+structure access.Team where
+  id : Std.U64
+  «name» : alloc.vec.Vec Std.U8
+  people : alloc.vec.Vec (Array Std.U8 32#usize)
+
+/-- [commonty_accounts_core::access::KeySet]
+    Source: 'core/accounts/core/src/access.rs', lines 140:0-143:1
+    Visibility: public -/
+structure access.KeySet where
+  «at» : access.Where
+  epoch : Std.U64
+
+/-- [commonty_accounts_core::access::Made]
+    Source: 'core/accounts/core/src/access.rs', lines 147:0-151:1
+    Visibility: public -/
+structure access.Made where
+  «by» : Array Std.U8 32#usize
+  since : Std.U64
+  sets : Std.U64
+
+/-- [commonty_accounts_core::access::Kind]
+    Source: 'core/accounts/core/src/access.rs', lines 154:0-159:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Kind where
+| Family : access.Kind
+| Work : access.Kind
+| Personal : access.Kind
+
+/-- [commonty_accounts_core::org::Member]
+    Source: 'core/accounts/core/src/org.rs', lines 69:0-74:1
+    Visibility: public -/
+structure org.Member where
+  key : Array Std.U8 32#usize
+  role : org.Role
+  since : Std.U64
+
+/-- [commonty_accounts_core::org::Removers]
+    Source: 'core/accounts/core/src/org.rs', lines 38:0-43:1
+    Visibility: public -/
+@[discriminant isize]
+inductive org.Removers where
+| Owners : org.Removers
+| OwnersAndAdmins : org.Removers
+
+/-- [commonty_accounts_core::org::Leaving]
+    Source: 'core/accounts/core/src/org.rs', lines 30:0-35:1
+    Visibility: public -/
+@[discriminant isize]
+inductive org.Leaving where
+| Go : org.Leaving
+| Stay : org.Leaving
+
+/-- [commonty_accounts_core::org::StorageMode]
+    Source: 'core/accounts/core/src/org.rs', lines 22:0-27:1
+    Visibility: public -/
+@[discriminant isize]
+inductive org.StorageMode where
+| Shared : org.StorageMode
+| Owners : org.StorageMode
+
+/-- [commonty_accounts_core::org::Settings]
+    Source: 'core/accounts/core/src/org.rs', lines 46:0-50:1
+    Visibility: public -/
+structure org.Settings where
+  storage : org.StorageMode
+  leaving : org.Leaving
+  removers : org.Removers
+
+/-- [commonty_accounts_core::org::Org]
+    Source: 'core/accounts/core/src/org.rs', lines 77:0-81:1
+    Visibility: public -/
+structure org.Org where
+  members : alloc.vec.Vec org.Member
+  epoch : Std.U64
+  settings : org.Settings
+
+/-- [commonty_accounts_core::access::Access]
+    Source: 'core/accounts/core/src/access.rs', lines 162:0-176:1
+    Visibility: public -/
+structure access.Access where
+  kind : access.Kind
+  org : org.Org
+  teams : alloc.vec.Vec access.Team
+  grants : alloc.vec.Vec access.Grant
+  keys : alloc.vec.Vec access.KeySet
+  next_epoch : Std.U64
+  made : alloc.vec.Vec access.Made
+  made_all : access.Made
+  next_team : Std.U64
+  closed : Bool
+
+/-- [commonty_accounts_core::access::Op]
+    Source: 'core/accounts/core/src/access.rs', lines 197:0-216:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Op where
+| Add : Array Std.U8 32#usize → org.Role → access.Op
+| SetRole : Array Std.U8 32#usize → org.Role → access.Op
+| Remove : Array Std.U8 32#usize → access.Op
+| Leave : access.Op
+| Configure : org.Settings → access.Op
+| Grant : access.Grant → access.Op
+| Ungrant : access.Who → access.Where → access.Op
+| AddTeam : alloc.vec.Vec Std.U8 → access.Op
+| DropTeam : Std.U64 → access.Op
+| Join : Std.U64 → Array Std.U8 32#usize → access.Op
+| Part : Std.U64 → Array Std.U8 32#usize → access.Op
+| Succeed : access.Op
+| Close : access.Op
+
+/-- [commonty_accounts_core::org::Refused]
+    Source: 'core/accounts/core/src/org.rs', lines 97:0-107:1
+    Visibility: public -/
+@[discriminant isize]
+inductive org.Refused where
+| NotMember : org.Refused
+| NotAllowed : org.Refused
+| AlreadyMember : org.Refused
+| LastOwner : org.Refused
+| Exhausted : org.Refused
+| NoSuccessor : org.Refused
+
+/-- [commonty_accounts_core::access::Refused]
+    Source: 'core/accounts/core/src/access.rs', lines 219:0-235:1
+    Visibility: public -/
+@[discriminant isize]
+inductive access.Refused where
+| Closed : access.Refused
+| NotPerson : access.Refused
+| NotAllowed : access.Refused
+| Itself : access.Refused
+| NoSuchTeam : access.Refused
+| NoSuchGrant : access.Refused
+| AlreadyMember : access.Refused
+| LastOwner : access.Refused
+| BadName : access.Refused
+| Full : access.Refused
+| Exhausted : access.Refused
+| NoSuccessor : access.Refused
+| Org : org.Refused → access.Refused
+
+/-- [commonty_accounts_core::access::ThingReach]
+    Source: 'core/accounts/core/src/access.rs', lines 478:0-482:1
+    Visibility: public -/
+structure access.ThingReach where
+  svc : Std.U8
+  id : Array Std.U8 32#usize
+  level : Std.U8
+
+/-- [commonty_accounts_core::access::Reach]
+    Source: 'core/accounts/core/src/access.rs', lines 485:0-490:1
+    Visibility: public -/
+structure access.Reach where
+  ever : Std.U8
+  svc : Array Std.U8 3#usize
+  things : alloc.vec.Vec access.ThingReach
+
+/-- [commonty_accounts_core::org::Op]
+    Source: 'core/accounts/core/src/org.rs', lines 84:0-94:1
+    Visibility: public -/
+@[discriminant isize]
+inductive org.Op where
+| Write : org.Op
+| Add : Array Std.U8 32#usize → org.Role → org.Op
+| SetRole : Array Std.U8 32#usize → org.Role → org.Op
+| Remove : Array Std.U8 32#usize → org.Op
+| Leave : org.Op
+| Configure : org.Settings → org.Op
+| Delete : org.Op
+
+/-- [commonty_accounts_core::access::Undo]
+    Source: 'core/accounts/core/src/access.rs', lines 1362:0-1367:1 -/
+@[discriminant isize]
+inductive access.Undo where
+| Nothing : access.Undo
+| Pushed : access.Undo
+| Rung : Std.Usize → access.Rung → access.Undo
+| Joined : Std.Usize → Array Std.U8 32#usize → access.Undo
+
 /-- [commonty_accounts_core::guess::Guesses]
     Source: 'core/accounts/core/src/guess.rs', lines 15:0-21:1
     Visibility: public -/
@@ -55,24 +293,33 @@ inductive hold.HoldRefused where
 | Clock : hold.HoldRefused
 
 /-- [commonty_accounts_core::log::Request]
-    Source: 'core/accounts/core/src/log.rs', lines 51:0-54:1
+    Source: 'core/accounts/core/src/log.rs', lines 64:0-67:1
     Visibility: public -/
 structure log.Request where
   «by» : Array Std.U8 32#usize
   key : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::log::Counter]
-    Source: 'core/accounts/core/src/log.rs', lines 44:0-47:1
+    Source: 'core/accounts/core/src/log.rs', lines 57:0-60:1
     Visibility: public -/
 structure log.Counter where
   key : Array Std.U8 32#usize
   last : Std.U64
 
+/-- [commonty_accounts_core::log::Kind]
+    Source: 'core/accounts/core/src/log.rs', lines 35:0-39:1
+    Visibility: public -/
+@[discriminant isize]
+inductive log.Kind where
+| Person : log.Kind
+| Organisation : Array Std.U8 32#usize → log.Kind
+
 /-- [commonty_accounts_core::log::Account]
-    Source: 'core/accounts/core/src/log.rs', lines 30:0-41:1
+    Source: 'core/accounts/core/src/log.rs', lines 42:0-54:1
     Visibility: public -/
 structure log.Account where
   key : Array Std.U8 32#usize
+  kind : log.Kind
   «name» : username.Name
   old : alloc.vec.Vec username.Name
   admin : Bool
@@ -80,7 +327,7 @@ structure log.Account where
   seen : Std.U64
 
 /-- [commonty_accounts_core::log::Names]
-    Source: 'core/accounts/core/src/log.rs', lines 57:0-71:1
+    Source: 'core/accounts/core/src/log.rs', lines 70:0-84:1
     Visibility: public -/
 structure log.Names where
   owner : Array Std.U8 32#usize
@@ -93,7 +340,7 @@ structure log.Names where
   now : Std.U64
 
 /-- [commonty_accounts_core::log::Action]
-    Source: 'core/accounts/core/src/log.rs', lines 74:0-98:1
+    Source: 'core/accounts/core/src/log.rs', lines 87:0-113:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Action where
@@ -108,9 +355,10 @@ inductive log.Action where
 | CancelInvite : Array Std.U8 32#usize → log.Action
 | Demote : Array Std.U8 32#usize → log.Action
 | Remove : Array Std.U8 32#usize → log.Action
+| Found : username.Name → Array Std.U8 32#usize → log.Action
 
 /-- [commonty_accounts_core::log::Entry]
-    Source: 'core/accounts/core/src/log.rs', lines 101:0-110:1
+    Source: 'core/accounts/core/src/log.rs', lines 116:0-125:1
     Visibility: public -/
 structure log.Entry where
   signer : Array Std.U8 32#usize
@@ -119,7 +367,7 @@ structure log.Entry where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::log::Refused]
-    Source: 'core/accounts/core/src/log.rs', lines 113:0-143:1
+    Source: 'core/accounts/core/src/log.rs', lines 128:0-162:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Refused where
@@ -144,89 +392,8 @@ inductive log.Refused where
 | IsOwner : log.Refused
 | NotAnAdmin : log.Refused
 | Removed : log.Refused
-
-/-- [commonty_accounts_core::org::Role]
-    Source: 'core/accounts/core/src/org.rs', lines 10:0-19:1
-    Visibility: public -/
-@[discriminant isize]
-inductive org.Role where
-| Owner : org.Role
-| Admin : org.Role
-| Member : org.Role
-| Guest : org.Role
-
-/-- [commonty_accounts_core::org::StorageMode]
-    Source: 'core/accounts/core/src/org.rs', lines 22:0-27:1
-    Visibility: public -/
-@[discriminant isize]
-inductive org.StorageMode where
-| Shared : org.StorageMode
-| Owners : org.StorageMode
-
-/-- [commonty_accounts_core::org::Leaving]
-    Source: 'core/accounts/core/src/org.rs', lines 30:0-35:1
-    Visibility: public -/
-@[discriminant isize]
-inductive org.Leaving where
-| Go : org.Leaving
-| Stay : org.Leaving
-
-/-- [commonty_accounts_core::org::Removers]
-    Source: 'core/accounts/core/src/org.rs', lines 38:0-43:1
-    Visibility: public -/
-@[discriminant isize]
-inductive org.Removers where
-| Owners : org.Removers
-| OwnersAndAdmins : org.Removers
-
-/-- [commonty_accounts_core::org::Settings]
-    Source: 'core/accounts/core/src/org.rs', lines 46:0-50:1
-    Visibility: public -/
-structure org.Settings where
-  storage : org.StorageMode
-  leaving : org.Leaving
-  removers : org.Removers
-
-/-- [commonty_accounts_core::org::Member]
-    Source: 'core/accounts/core/src/org.rs', lines 69:0-74:1
-    Visibility: public -/
-structure org.Member where
-  key : Array Std.U8 32#usize
-  role : org.Role
-  since : Std.U64
-
-/-- [commonty_accounts_core::org::Org]
-    Source: 'core/accounts/core/src/org.rs', lines 77:0-81:1
-    Visibility: public -/
-structure org.Org where
-  members : alloc.vec.Vec org.Member
-  epoch : Std.U64
-  settings : org.Settings
-
-/-- [commonty_accounts_core::org::Op]
-    Source: 'core/accounts/core/src/org.rs', lines 84:0-94:1
-    Visibility: public -/
-@[discriminant isize]
-inductive org.Op where
-| Write : org.Op
-| Add : Array Std.U8 32#usize → org.Role → org.Op
-| SetRole : Array Std.U8 32#usize → org.Role → org.Op
-| Remove : Array Std.U8 32#usize → org.Op
-| Leave : org.Op
-| Configure : org.Settings → org.Op
-| Delete : org.Op
-
-/-- [commonty_accounts_core::org::Refused]
-    Source: 'core/accounts/core/src/org.rs', lines 97:0-107:1
-    Visibility: public -/
-@[discriminant isize]
-inductive org.Refused where
-| NotMember : org.Refused
-| NotAllowed : org.Refused
-| AlreadyMember : org.Refused
-| LastOwner : org.Refused
-| Exhausted : org.Refused
-| NoSuccessor : org.Refused
+| KeyInUse : log.Refused
+| TooManyFounded : log.Refused
 
 /-- [commonty_accounts_core::signin::AskCount]
     Source: 'core/accounts/core/src/signin.rs', lines 69:0-72:1

@@ -1,0 +1,792 @@
+// Key sets end to end, the users Worker's logic in this process: an
+// organisation with an owner on two devices, a member, and a contractor with
+// Write on Git only. Each device keeps its own KeyRing and syncs against the
+// access record and names log it checked itself.
+use commonty_accounts::transport::{Answer, Local, Transport};
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::access::{Service, Where};
+use commonty_accounts_core::log::{Action, Entry, Key};
+use commonty_accounts_core::signin::DEVICE;
+use commonty_accounts_keys::{KeyRing, SetState};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use ed25519_dalek::SigningKey;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+
+const FILES: Where = Where::Service(Service::Files);
+const GIT: Where = Where::Service(Service::Git);
+const PHOTOS: Where = Where::Service(Service::Photos);
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+
+fn key(i: u8) -> SigningKey {
+    SigningKey::from_bytes(&[i; 32])
+}
+
+// how a device's view of the group logs is bent: 0 honest, 1 withhold the
+// newest entry, 2 the newest two swapped
+struct Liar {
+    real: Local,
+    mode: Arc<AtomicU8>,
+}
+
+impl Transport for Liar {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        let mode = self.mode.load(Ordering::SeqCst);
+        let Some(rest) = path.strip_prefix("/v1/mls/log/").filter(|_| mode != 0) else {
+            return self.real.call(method, path, body);
+        };
+        let group = rest.split('?').next().unwrap_or_default();
+        let whole = self.real.call("GET", &format!("/v1/mls/log/{group}?from=0"), b"")?;
+        let mut v: Value = serde_json::from_slice(&whole.body).unwrap();
+        let mut all: Vec<Value> = v["bundles"].as_array().unwrap().clone();
+        if mode == 1 {
+            all.pop();
+        } else if all.len() >= 2 {
+            let n = all.len();
+            all.swap(n - 1, n - 2);
+        }
+        let from: usize = rest.split("from=").nth(1).and_then(|f| f.parse().ok()).unwrap_or(0);
+        v["count"] = json!(all.len());
+        v["bundles"] = json!(all.iter().skip(from).cloned().collect::<Vec<_>>());
+        Ok(Answer {
+            status: 200,
+            body: v.to_string().into_bytes(),
+        })
+    }
+}
+
+struct Device {
+    name: &'static str,
+    ring: KeyRing,
+    users: Users,
+    t: Arc<dyn Transport>,
+}
+
+struct World {
+    local: Local,
+    fleet: Key,
+    admins: Vec<String>,
+    u: Users,
+    record: Key,
+    david: Key,
+    david_dev: SigningKey,
+}
+
+impl World {
+    fn device(&self, name: &'static str, account: Key, way: SigningKey, t: Arc<dyn Transport>) -> Device {
+        let users = Users::new(Box::new(t.clone()), self.fleet, self.admins.clone());
+        users.set_names_key(Some(Speaker::public(&key(77))));
+        let mut ring = KeyRing::new(self.fleet, account, Arc::new(way));
+        ring.publish(t.as_ref()).unwrap();
+        Device { name, ring, users, t }
+    }
+
+    fn honest(&self, name: &'static str, account: Key, way: SigningKey) -> Device {
+        self.device(name, account, way, Arc::new(self.local.clone()))
+    }
+
+    fn change(&self, op: Value) {
+        let (_, next) = self.u.access_state(&self.record, &self.david, &self.david_dev).unwrap();
+        self.u.access_change(&self.record, next, &self.david, &self.david_dev, &op).unwrap();
+    }
+
+    fn revoke_second(&self) {
+        let target = Speaker::public(&key(3));
+        self.u.remove_way(&self.david, &key(2), &target).unwrap();
+        let waiting = self.u.state().unwrap();
+        let a = waiting.signin.accounts.iter().find(|a| a.account == self.david).unwrap();
+        assert!(a.ways.iter().any(|w| w.key == target));
+        assert!(a.pending.iter().any(|p| p.key == target));
+        // A device asks first. The recovery key may finish that device's
+        // ask immediately, without advancing clocks or resetting quotas.
+        self.u.remove_way(&self.david, &key(5), &target).unwrap();
+        let removed = self.u.state().unwrap();
+        let a = removed.signin.accounts.iter().find(|a| a.account == self.david).unwrap();
+        assert!(!a.ways.iter().any(|w| w.key == target));
+    }
+
+    fn epoch(&self, at: &Where) -> u64 {
+        let (a, _) = self.u.access_state(&self.record, &self.david, &self.david_dev).unwrap();
+        a.keys.iter().find(|k| k.at == *at).unwrap().epoch
+    }
+
+    fn person(&self, invite: u8, name: &str, root: u8, dev: u8) -> Key {
+        self.u
+            .invite(&self.david, &self.david_dev, &Speaker::public(&key(invite)), None, None)
+            .unwrap();
+        self.u.sign_up(&key(invite), name, &key(root), &key(dev), None).unwrap()
+    }
+}
+
+fn sync(d: &mut Device, record: &Key) -> Vec<(Where, SetState)> {
+    let s = d.ring.sync(&d.users, d.t.as_ref(), record).unwrap_or_else(|e| panic!("{}: {e}", d.name));
+    s.sets
+}
+
+// every device synced in turn until nothing changes
+fn settle(ds: &mut [&mut Device], record: &Key) {
+    for _ in 0..3 {
+        for d in ds.iter_mut() {
+            sync(d, record);
+        }
+    }
+}
+
+fn world() -> World {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    local.service.lock().unwrap().set_names_key(key(77));
+    let u = Users::new(Box::new(local.clone()), fleet, admins.clone());
+    u.set_names_key(Some(Speaker::public(&key(77))));
+    let (david, david_dev) = (key(1), key(2));
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry {
+        signer: fleet,
+        seq: Users::next_names_seq(&st, &fleet),
+        action: Action::Invite(Speaker::public(&david)),
+        at: 0,
+    });
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let d = u.sign_up(&david, "david", &key(5), &david_dev, None).unwrap();
+    u.add_way(&d, &david_dev, &key(3), DEVICE, None).unwrap();
+    let acme = u.found(&d, &david_dev, "acme").unwrap();
+    let record = u.access_create(&d, &david_dev, &acme, commonty_accounts_core::access::Kind::Work).unwrap();
+    World {
+        local,
+        fleet,
+        admins,
+        u,
+        record,
+        david: d,
+        david_dev,
+    }
+}
+
+// Open (security review 2026-12-05, docs/design/accounts.md Not yet): a
+// device that was away, shown the two newest commits swapped by a lying
+// Worker, ends with a key for an epoch that is not the others'; and a
+// revoked device keeps the key until the record's epoch moves. Organisations
+// stay hidden in the app (app/tauri/src/org.rs ORGANISATIONS) until both
+// are fixed and this passes again.
+#[test]
+fn keys_follow_grants() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    let carol = w.person(20, "carol", 21, 22);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    w.change(json!({"do": "grant", "who": {"person": hex::encode(carol)}, "rung": "write", "at": {"service": "git"}}));
+
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    let mut c1 = w.honest("carol's", carol, key(22));
+    settle(&mut [&mut d1, &mut d2, &mut r1, &mut c1], &rec);
+
+    // the owner's and member's devices hold every set, alike
+    for at in [FILES, GIT, PHOTOS] {
+        let e = w.epoch(&at);
+        let k = d1.ring.key(&rec, &at, e).expect("david's first holds it");
+        assert_eq!(d2.ring.key(&rec, &at, e), Some(k));
+        assert_eq!(r1.ring.key(&rec, &at, e), Some(k));
+    }
+    // the contractor's only Git's
+    let git0 = w.epoch(&GIT);
+    assert_eq!(c1.ring.key(&rec, &GIT, git0), d1.ring.key(&rec, &GIT, git0));
+    assert_eq!(c1.ring.key(&rec, &FILES, w.epoch(&FILES)), None);
+    assert_eq!(c1.ring.key(&rec, &PHOTOS, w.epoch(&PHOTOS)), None);
+    assert_eq!(sync(&mut c1, &rec).len(), 1);
+
+    // the grant taken back: Git moves on without the contractor
+    w.change(json!({"do": "ungrant", "who": {"person": hex::encode(carol)}, "at": {"service": "git"}}));
+    let git1 = w.epoch(&GIT);
+    assert!(git1 > git0);
+    settle(&mut [&mut d1, &mut r1, &mut c1], &rec);
+    let k1 = d1.ring.key(&rec, &GIT, git1).expect("the owner derives the new key");
+    assert_ne!(Some(k1), d1.ring.key(&rec, &GIT, git0));
+    assert_eq!(r1.ring.key(&rec, &GIT, git1), Some(k1));
+    assert_eq!(c1.ring.key(&rec, &GIT, git1), None);
+    // and it can not catch up: it holds no set and is in no group
+    assert!(sync(&mut c1, &rec).is_empty());
+    assert_eq!(c1.ring.key(&rec, &GIT, git1), None);
+    // what it had before stays what it was
+    assert_eq!(c1.ring.key(&rec, &GIT, git0), d1.ring.key(&rec, &GIT, git0));
+
+    // david's second device was away; the Worker first withholds the
+    // newest commit from it: it waits, and holds no wrong key
+    let mode = Arc::new(AtomicU8::new(1));
+    let mut d2 = Device {
+        t: Arc::new(Liar {
+            real: w.local.clone(),
+            mode: mode.clone(),
+        }),
+        ..d2
+    };
+    let s = sync(&mut d2, &rec);
+    assert!(s.iter().any(|(at, st)| *at == GIT && matches!(st, SetState::Waiting(_))), "{s:?}");
+    assert_eq!(d2.ring.key(&rec, &GIT, git1), None);
+    mode.store(0, Ordering::SeqCst);
+    sync(&mut d2, &rec);
+    assert_eq!(d2.ring.key(&rec, &GIT, git1), Some(k1));
+
+    // a new member reads what came before: every epoch of every set
+    let mia = w.person(30, "mia", 31, 32);
+    w.change(json!({"do": "add", "key": hex::encode(mia), "role": "member"}));
+    let mut m1 = w.honest("mia's", mia, key(32));
+    sync(&mut m1, &rec);
+    settle(&mut [&mut d1, &mut d2, &mut r1, &mut m1], &rec);
+    for (at, e) in [(GIT, git0), (GIT, git1), (FILES, w.epoch(&FILES)), (PHOTOS, w.epoch(&PHOTOS))] {
+        assert_eq!(m1.ring.key(&rec, &at, e), d1.ring.key(&rec, &at, e), "{at:?} {e}");
+        assert!(m1.ring.key(&rec, &at, e).is_some());
+    }
+
+    // ravi adds a device of someone outside to Git's group: the others
+    // refuse that commit and carry on without it
+    let eve = w.person(40, "eve", 41, 42);
+    let eve_dev = w.honest("eve's", eve, key(42));
+    let eve_way = eve_dev.ring.way();
+    // the Worker gives no package of a way whose account does not hold the
+    // set, so there is nothing to add (were there one, the others would
+    // refuse the commit: `members_ok`)
+    assert!(!r1.ring.commit_adding(&r1.users, r1.t.as_ref(), &rec, &GIT, &[eve_way]).unwrap());
+    let synced = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
+    assert!(synced.refused.is_empty(), "{:?}", synced.refused);
+    // the honest devices still move on together
+    w.change(json!({"do": "grant", "who": {"person": hex::encode(carol)}, "rung": "read", "at": {"service": "git"}}));
+    w.change(json!({"do": "ungrant", "who": {"person": hex::encode(carol)}, "at": {"service": "git"}}));
+    let git2 = w.epoch(&GIT);
+    assert!(git2 > git1);
+    settle(&mut [&mut d1, &mut m1], &rec);
+    let k2 = d1.ring.key(&rec, &GIT, git2).expect("the owner moves on");
+    assert_eq!(m1.ring.key(&rec, &GIT, git2), Some(k2));
+
+    // the Worker swaps the two newest commits for the device that was away:
+    // it refuses or waits, and every key it does hold is the right one
+    mode.store(2, Ordering::SeqCst);
+    let _ = d2.ring.sync(&d2.users, d2.t.as_ref(), &rec);
+    for (at, e) in [(GIT, git0), (GIT, git1), (GIT, git2)] {
+        if let Some(k) = d2.ring.key(&rec, &at, e) {
+            assert_eq!(Some(k), d1.ring.key(&rec, &at, e));
+        }
+    }
+    mode.store(0, Ordering::SeqCst);
+    sync(&mut d2, &rec);
+    assert_eq!(d2.ring.key(&rec, &GIT, git2), Some(k2));
+
+    // a member plants keys for epochs to come in its next commit's keys
+    // message, then loses the set: nobody takes them, and the new key is
+    // the group's own
+    let (a, _) = w.u.access_state(&rec, &w.david, &w.david_dev).unwrap();
+    let planted = [9u8; 32];
+    for e in a.next_epoch..a.next_epoch + 4 {
+        m1.ring.plant(&rec, &GIT, e, planted);
+    }
+    // mia's new device gives her ring a commit to send them with
+    w.u.add_way(&mia, &key(32), &key(33), DEVICE, None).unwrap();
+    let mut m2 = w.honest("mia's second", mia, key(33));
+    settle(&mut [&mut m1, &mut m2, &mut d1, &mut d2], &rec);
+    // the commit came with keys past its epoch: everyone refuses it, her new
+    // device its Welcome too, and an honest member adds that device: it
+    // holds the group's key, never a planted one
+    assert_eq!(m2.ring.key(&rec, &GIT, git2), d1.ring.key(&rec, &GIT, git2));
+    for e in a.next_epoch..a.next_epoch + 4 {
+        assert_ne!(m2.ring.key(&rec, &GIT, e), Some(planted));
+        assert_ne!(d1.ring.key(&rec, &GIT, e), Some(planted));
+    }
+    w.change(json!({"do": "remove", "key": hex::encode(mia)}));
+    let git3 = w.epoch(&GIT);
+    assert!(git3 > git2 && git3 < a.next_epoch + 4);
+    settle(&mut [&mut d1, &mut d2, &mut m1, &mut m2], &rec);
+    let k3 = d1.ring.key(&rec, &GIT, git3).expect("the owner moves on");
+    assert_ne!(k3, planted);
+    assert_eq!(d2.ring.key(&rec, &GIT, git3), Some(k3));
+    assert_eq!(m1.ring.key(&rec, &GIT, git3).filter(|k| *k == k3), None);
+    assert_eq!(m2.ring.key(&rec, &GIT, git3), None);
+}
+
+#[test]
+fn a_ring_saved_and_loaded_carries_on() {
+    let w = world();
+    let rec = w.record;
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    sync(&mut d1, &rec);
+    let e = w.epoch(&FILES);
+    let k = d1.ring.key(&rec, &FILES, e).unwrap();
+    let saved = d1.ring.save();
+    let ring = KeyRing::load_saved(w.fleet, w.david, Arc::new(key(2)), &saved).unwrap();
+    let mut d1 = Device { ring, ..d1 };
+    assert_eq!(d1.ring.key(&rec, &FILES, e), Some(k));
+    // a second device joins through the loaded ring's commit
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    sync(&mut d1, &rec);
+    sync(&mut d2, &rec);
+    assert_eq!(d2.ring.key(&rec, &FILES, e), Some(k));
+}
+
+#[test]
+fn a_revoked_device_never_gets_the_key_new_data_is_sealed_under() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut d2, &mut r1], &rec);
+    let e = w.epoch(&FILES);
+    let (first, k0) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    assert_eq!(d2.ring.newest(&rec, &FILES, e), Some((first, k0)));
+
+    // david revokes his second device: the record's epoch stays, the key
+    // moves to the next generation without it
+    w.revoke_second();
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let _ = d2.ring.sync(&d2.users, d2.t.as_ref(), &rec);
+    assert_eq!(w.epoch(&FILES), e);
+    let (next, k1) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    assert_eq!(next, (e, first.1 + 1));
+    assert_ne!(k1, k0);
+    assert_eq!(r1.ring.newest(&rec, &FILES, e), Some((next, k1)));
+    assert_eq!(d2.ring.key_at(&rec, &FILES, next), None);
+    assert_eq!(d2.ring.key(&rec, &FILES, e), Some(k0));
+    // what was sealed before still opens for everyone who stayed
+    assert_eq!(r1.ring.key_at(&rec, &FILES, first), Some(k0));
+}
+
+// an MLS PrivateMessage of `group` claiming `epoch`, with a tag naming the
+// log position `after`: its body is nothing anyone can open
+fn junk(group: &Key, epoch: u64, after: u64) -> Vec<u8> {
+    let tag = commonty_accounts_keys::Tag { record: 1, names: 1, epoch: 0, gen: 0, after, starts: false }.bytes();
+    let mut m = vec![0, 1, 0, 2, 32];
+    m.extend_from_slice(group);
+    m.extend_from_slice(&epoch.to_be_bytes());
+    m.push(3);
+    m.push(tag.len() as u8);
+    m.extend_from_slice(&tag);
+    m.extend_from_slice(&[4, 0, 0, 0, 0, 4, 0, 0, 0, 0]);
+    m
+}
+
+#[test]
+fn junk_from_a_holder_is_read_past_and_the_next_real_commit_taken() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+
+    // ravi posts junk at the log's end: one at the group's epoch, then one
+    // claiming an epoch nobody has reached
+    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let ravi_way = key(12);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &ravi_way };
+    // one claiming a stale epoch, then one an epoch nobody has reached
+    for stale in [true, false] {
+        let count = net.read(&gid, 0).unwrap().count;
+        let j = junk(&gid, if stale { 0 } else { count }, count);
+        let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+        assert!(matches!(net.post(&rec, &FILES, count, &b.encode()).unwrap(), commonty_accounts_keys::Posted::At(c) if c == count));
+    }
+    // and the Worker takes no epoch past one a commit for every entry
+    let count = net.read(&gid, 0).unwrap().count;
+    let j = junk(&gid, count + 1, count);
+    let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+    assert!(net.post(&rec, &FILES, count, &b.encode()).is_err());
+
+    let s = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
+    assert_eq!(s.refused.len(), 1, "{:?}", s.refused);
+    assert!(s.sets.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{:?}", s.sets);
+
+    // a real commit after the junk: everyone takes it
+    let mia = w.person(30, "mia", 31, 32);
+    w.change(json!({"do": "add", "key": hex::encode(mia), "role": "member"}));
+    let mut m1 = w.honest("mia's", mia, key(32));
+    settle(&mut [&mut d1, &mut r1, &mut m1], &rec);
+    let e = w.epoch(&FILES);
+    let k = d1.ring.key(&rec, &FILES, e).expect("the owner holds it");
+    assert_eq!(r1.ring.key(&rec, &FILES, e), Some(k));
+    assert_eq!(m1.ring.key(&rec, &FILES, e), Some(k));
+}
+
+#[test]
+fn a_device_too_far_behind_is_added_again() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    w.local.service.lock().unwrap().mls.set_group_keep(2);
+
+    // ravi's device is away while people come and go: the commits it
+    // needs leave the Worker's window
+    for (i, name) in [(30u8, "mia"), (40, "tom")] {
+        let p = w.person(i, name, i + 1, i + 2);
+        w.change(json!({"do": "add", "key": hex::encode(p), "role": "member"}));
+        let mut pd = w.honest(name, p, key(i + 2));
+        settle(&mut [&mut d1, &mut pd], &rec);
+        w.change(json!({"do": "remove", "key": hex::encode(p)}));
+        settle(&mut [&mut d1], &rec);
+    }
+    let e = w.epoch(&FILES);
+    let (id, k) = d1.ring.newest(&rec, &FILES, e).expect("the owner moves on");
+    let s = sync(&mut r1, &rec);
+    assert!(s.iter().any(|(at, st)| *at == FILES && matches!(st, SetState::Waiting(_))), "{s:?}");
+    assert_eq!(r1.ring.key(&rec, &FILES, e), None);
+    // the next holder to commit removes its leaf and adds it again: a new
+    // generation, and the keys before it come with the Welcome
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let (now, k2) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    assert!(now > id);
+    assert_eq!(r1.ring.newest(&rec, &FILES, e), Some((now, k2)));
+    assert_eq!(r1.ring.key_at(&rec, &FILES, id), Some(k));
+
+    // a joiner whose Welcome left the window before it came online
+    let zoe = w.person(50, "zoe", 51, 52);
+    w.change(json!({"do": "add", "key": hex::encode(zoe), "role": "member"}));
+    let mut z1 = w.honest("zoe's", zoe, key(52));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    for (i, name) in [(60u8, "ann"), (70, "bob")] {
+        let p = w.person(i, name, i + 1, i + 2);
+        w.change(json!({"do": "add", "key": hex::encode(p), "role": "member"}));
+        let mut pd = w.honest(name, p, key(i + 2));
+        settle(&mut [&mut d1, &mut pd], &rec);
+        w.change(json!({"do": "remove", "key": hex::encode(p)}));
+        settle(&mut [&mut d1], &rec);
+    }
+    let s = sync(&mut z1, &rec);
+    assert!(s.iter().any(|(at, st)| *at == FILES && matches!(st, SetState::Waiting(_))), "{s:?}");
+    settle(&mut [&mut d1, &mut z1], &rec);
+    let e = w.epoch(&FILES);
+    assert!(z1.ring.key(&rec, &FILES, e).is_some());
+    assert_eq!(z1.ring.newest(&rec, &FILES, e), d1.ring.newest(&rec, &FILES, e));
+}
+
+// junk with `n` bytes of body
+fn big_junk(group: &Key, epoch: u64, after: u64, n: usize) -> Vec<u8> {
+    let mut m = junk(group, epoch, after);
+    m.truncate(m.len() - 5);
+    m.extend_from_slice(&[0x80 | (n >> 24) as u8 & 0x3f, (n >> 16) as u8, (n >> 8) as u8, n as u8]);
+    m.resize(m.len() + n, 7);
+    m
+}
+
+#[test]
+fn a_device_filling_its_room_never_blocks_its_own_removal() {
+    let w = world();
+    let rec = w.record;
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    settle(&mut [&mut d1, &mut d2], &rec);
+    let e = w.epoch(&FILES);
+    let (before, _) = d1.ring.newest(&rec, &FILES, e).unwrap();
+
+    // the second device fills its room in the group with junk
+    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let way = key(3);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: w.david, way: &way };
+    let mut full = false;
+    for _ in 0..8 {
+        let count = net.read(&gid, 0).unwrap().count;
+        let j = big_junk(&gid, 0, count, 380_000);
+        let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+        match net.post(&rec, &FILES, count, &b.encode()) {
+            Ok(_) => {}
+            Err(e) => {
+                assert!(e.contains("Full"), "{e}");
+                full = true;
+                break;
+            }
+        }
+    }
+    assert!(full);
+
+    // david revokes it from his first device, whose commit removing it lands
+    w.revoke_second();
+    let s = sync(&mut d1, &rec);
+    assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
+    let (after, _) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    assert!(after > before);
+    let _ = d2.ring.sync(&d2.users, d2.t.as_ref(), &rec);
+    assert_eq!(d2.ring.key_at(&rec, &FILES, after), None);
+}
+
+fn post_junk(w: &World, account: Key, way: &SigningKey, at: &Where, size: usize) -> Result<(), String> {
+    let gid = commonty_accounts_worker::mls::group_id(&w.record, at);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account, way };
+    let count = net.read(&gid, 0)?.count;
+    // a stale epoch: devices read it past as nothing of theirs
+    let j = if size == 0 { junk(&gid, 0, count) } else { big_junk(&gid, 0, count, size) };
+    let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+    net.post(&w.record, at, count, &b.encode()).map(|_| ())
+}
+
+fn limits(f: impl FnOnce(&mut commonty_accounts_worker::mls::Limits)) -> commonty_accounts_worker::mls::Limits {
+    let mut l = commonty_accounts_worker::mls::Limits::default();
+    f(&mut l);
+    l
+}
+
+#[test]
+fn small_bundles_have_budgets_of_their_own_and_a_removal_still_lands() {
+    let w = world();
+    let rec = w.record;
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    settle(&mut [&mut d1, &mut d2], &rec);
+    let e = w.epoch(&FILES);
+    let (before, _) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.small_way = 16 << 10;
+        l.small_account = 256 << 10;
+    }));
+    // the second device floods small bundles: its own small budget runs out
+    let mut n = 0;
+    let err = loop {
+        match post_junk(&w, w.david, &key(3), &FILES, 0) {
+            Ok(()) => n += 1,
+            Err(e) => break e,
+        }
+        assert!(n < 200, "never full");
+    };
+    assert!(err.contains("Full"), "{err}");
+    // revoked, its account's first device still removes it
+    w.revoke_second();
+    let s = sync(&mut d1, &rec);
+    assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
+    assert!(d1.ring.newest(&rec, &FILES, e).unwrap().0 > before);
+
+    // the object's memory: a reserve only small bundles use, and then nothing
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.all = 8 << 20;
+        l.reserve = 8 << 20;
+    }));
+    let big = post_junk(&w, w.david, &key(2), &FILES, 380_000).unwrap_err();
+    assert!(big.contains("Full"), "{big}");
+    post_junk(&w, w.david, &key(2), &FILES, 0).unwrap();
+}
+
+#[test]
+fn accounts_flooding_small_bundles_never_block_anothers_removal() {
+    let w = world();
+    let rec = w.record;
+    let mut people = Vec::new();
+    for (i, name) in [(10u8, "ravi"), (20, "carol"), (30, "mia")] {
+        let p = w.person(i, name, i + 1, i + 2);
+        w.change(json!({"do": "add", "key": hex::encode(p), "role": "member"}));
+        people.push((p, key(i + 2)));
+    }
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    let mut others: Vec<Device> = people.iter().map(|(p, k)| w.honest("someone's", *p, k.clone())).collect();
+    let mut all: Vec<&mut Device> = vec![&mut d1, &mut d2];
+    all.extend(others.iter_mut());
+    settle(&mut all, &rec);
+    let e = w.epoch(&GIT);
+    let (before, _) = d1.ring.newest(&rec, &GIT, e).unwrap();
+    // the object's memory is all but full, and three accounts flood Files
+    // with small bundles
+    let ceiling = w.local.service.lock().unwrap().mls.bytes() + (12 << 10);
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.small_way = 8 << 10;
+        l.small_account = 8 << 10;
+        l.all = ceiling;
+        l.reserve = 0;
+        l.need_keep = 1;
+    }));
+    // (each flood makes room from itself once it uses the most: the object
+    // stays under its ceiling whatever comes)
+    for (p, k) in &people {
+        let mut n = 0;
+        for _ in 0..40 {
+            if post_junk(&w, *p, k, &FILES, 0).is_ok() {
+                n += 1;
+            }
+            assert!(w.local.service.lock().unwrap().mls.bytes() <= ceiling);
+        }
+        assert!(n > 0);
+    }
+    // david revokes his second device: the removal in Git lands
+    w.revoke_second();
+    // (Files' junk claimed the epochs the evicted entries would have had:
+    // david's device may only ask to be added again there)
+    let s = sync(&mut d1, &rec);
+    assert!(s.iter().any(|(at, st)| *at == GIT && matches!(st, SetState::Ready(_))), "{s:?}");
+    assert!(d1.ring.newest(&rec, &GIT, e).unwrap().0 > before);
+    assert!(w.local.service.lock().unwrap().mls.bytes() <= ceiling);
+    // whoever's entries went to make room is added again and catches up
+    w.local.service.lock().unwrap().mls.set_limits(limits(|_| {}));
+    let mut all: Vec<&mut Device> = vec![&mut d1];
+    all.extend(others.iter_mut());
+    settle(&mut all, &rec);
+    let f = w.epoch(&FILES);
+    for d in &others {
+        assert_eq!(d.ring.newest(&rec, &GIT, e), d1.ring.newest(&rec, &GIT, e));
+        assert_eq!(d.ring.newest(&rec, &FILES, f), d1.ring.newest(&rec, &FILES, f), "{}", d.name);
+    }
+    assert!(d1.ring.key(&rec, &FILES, f).is_some());
+}
+
+#[test]
+fn an_accounts_bytes_and_posts_outlive_its_ways() {
+    let w = world();
+    let rec = w.record;
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    settle(&mut [&mut d1, &mut d2], &rec);
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| l.account_bytes = 1_500_000));
+    post_junk(&w, w.david, &key(3), &FILES, 380_000).unwrap();
+    // the way goes; what it posted still counts for its account
+    w.revoke_second();
+    let e = post_junk(&w, w.david, &key(2), &FILES, 380_000).unwrap_err();
+    assert!(e.contains("Full"), "{e}");
+    // posts an hour are per account too
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.posts_way = 1000;
+        l.posts_account = 8;
+    }));
+    w.u.add_way(&w.david, &key(2), &key(4), DEVICE, None).unwrap();
+    // two ways of one account together stop at the account's limit
+    // (the devices' own commits to Git this hour count too)
+    let (mut ok, mut refused) = (0, 0);
+    for i in 0..20 {
+        let way = if i % 2 == 0 { key(2) } else { key(4) };
+        match post_junk(&w, w.david, &way, &GIT, 0) {
+            Ok(()) => ok += 1,
+            Err(e) => {
+                assert!(e.contains("TooMany"), "{e}");
+                refused += 1;
+            }
+        }
+    }
+    assert!((4..=8).contains(&ok) && refused == 20 - ok, "{ok}");
+}
+
+#[test]
+fn a_group_whose_every_member_fell_behind_starts_again() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let e = w.epoch(&FILES);
+    let (before, k) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    // while both are away the window moves past everything they read
+    w.local.service.lock().unwrap().mls.set_group_keep(2);
+    for _ in 0..4 {
+        post_junk(&w, ravi, &key(12), &FILES, 0).unwrap();
+    }
+    for d in [&mut d1, &mut r1] {
+        let s = sync(d, &rec);
+        assert!(s.iter().any(|(at, st)| *at == FILES && matches!(st, SetState::Waiting(_))), "{s:?}");
+    }
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let now = d1.ring.newest(&rec, &FILES, e).expect("started again");
+    assert_eq!(r1.ring.newest(&rec, &FILES, e), Some(now));
+    // what was sealed before still opens
+    assert_eq!(r1.ring.key_at(&rec, &FILES, before), Some(k));
+}
+
+#[test]
+fn a_device_that_lost_its_own_commit_is_added_again() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    // david's device keeps its ring just before each commit of its own,
+    // commits a new member in, and crashes before it saves again
+    let kept = Arc::new(std::sync::Mutex::new(None));
+    let k2 = kept.clone();
+    d1.ring.set_persist(Arc::new(move |b| *k2.lock().unwrap() = Some(b)));
+    let mia = w.person(30, "mia", 31, 32);
+    w.change(json!({"do": "add", "key": hex::encode(mia), "role": "member"}));
+    let mut m1 = w.honest("mia's", mia, key(32));
+    sync(&mut d1, &rec);
+    let saved = kept.lock().unwrap().take().expect("kept before its commit");
+    let ring = KeyRing::load_saved(w.fleet, w.david, Arc::new(key(2)), &saved).unwrap();
+    let mut d1 = Device { ring, ..d1 };
+    // the others move on past its commit
+    w.change(json!({"do": "remove", "key": hex::encode(mia)}));
+    settle(&mut [&mut r1, &mut m1], &rec);
+    // reading its own commit back it cannot, and the next is past it: it
+    // asks to be added again, and is
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let e = w.epoch(&FILES);
+    assert!(d1.ring.key(&rec, &FILES, e).is_some());
+    assert_eq!(d1.ring.newest(&rec, &FILES, e), r1.ring.newest(&rec, &FILES, e));
+}
+
+#[test]
+fn the_worker_takes_no_place_past_its_logs_and_a_take_alone_clears_no_mark() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let way = key(12);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &way };
+    // a commit naming a place past the names log, which devices would wait for
+    let count = net.read(&gid, 0).unwrap().count;
+    let tag = commonty_accounts_keys::Tag { record: 1, names: u64::MAX, epoch: 0, gen: 0, after: count, starts: false }.bytes();
+    let mut j = junk(&gid, 0, count);
+    let at = j.len() - 10 - tag.len();
+    j[at..at + tag.len()].copy_from_slice(&tag);
+    let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+    assert!(net.post(&rec, &FILES, count, &b.encode()).unwrap_err().contains("Place"));
+    // ravi's device says it is behind; david takes one of its packages and
+    // posts nothing: the mark stays
+    net.behind(&rec, &FILES).unwrap();
+    let dn = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: w.david, way: &key(2) as &dyn Speaker };
+    let ravi_way = Speaker::public(&key(12));
+    assert!(!dn.take(&rec, &FILES, &[ravi_way]).unwrap().is_empty());
+    assert_eq!(net.read(&gid, 0).unwrap().behind, vec![ravi_way]);
+    // its next sync, and david's commit adding it again, clear it
+    settle(&mut [&mut r1, &mut d1], &rec);
+    assert!(net.read(&gid, 0).unwrap().behind.is_empty());
+    let e = w.epoch(&FILES);
+    assert_eq!(r1.ring.newest(&rec, &FILES, e), d1.ring.newest(&rec, &FILES, e));
+}
+
+#[test]
+fn junk_at_a_devices_epoch_then_past_it_changes_nothing() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let way = key(12);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &way };
+    // one at the epoch the group is at (it does not open), one past it
+    let mine = net.read(&gid, 0).unwrap().count;
+    for e in [mine, mine + 1] {
+        let count = net.read(&gid, 0).unwrap().count;
+        let j = junk(&gid, e, count);
+        let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+        net.post(&rec, &FILES, count, &b.encode()).unwrap();
+    }
+    let s = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
+    assert!(s.sets.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{:?}", s.sets);
+    assert!(net.read(&gid, 0).unwrap().behind.is_empty());
+}

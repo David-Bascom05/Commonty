@@ -132,6 +132,11 @@ theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
     exact frame_memberAt hm hok.1 hok.2.1 (Or.inl heq)
   · obtain ⟨v, w, u, rfl, hm, -⟩ := he
     exact frame_memberAt hm hok.1 hok.2.2.1 (Or.inr heq)
+  · obtain ⟨v, rfl, hv⟩ := he
+    intro j hj
+    refine ⟨by simp [hv]; omega, ?_⟩
+    simp only [hv, List.getElem_append_left hj]
+    exact ⟨by simp, by simp, fun h1 h2 => by simp_all, fun h1 h2 => by simp_all, by simp⟩
 
 /-- Item 3 for the code: an applied entry changes the names of no account but its signer's
 (by its Rename), makes an admin only by the owner's approval, and makes an admin a member only
@@ -252,6 +257,9 @@ theorem effect_sizes {s s1 : log.Names} {e : log.Entry} {n : ℕ} (hs : Sizes s 
     · show v.val.length ≤ n + 1; rw [mlen hm]; omega
     · show w.val.length ≤ n + 1; rw [hw]; exact (flen _ _).trans (by omega)
     · show u.val.length ≤ n + 1; rw [hu]; simp; omega
+  · obtain ⟨v, rfl, hv⟩ := he
+    exact ⟨by simp [hv]; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega,
+      by simp; omega⟩
 
 theorem caps_of {s : log.Names} {n : ℕ} (hi : NamesInv s) (hs : Sizes s n) (hn : n < Usize.max) :
     Caps s := by
@@ -363,7 +371,7 @@ theorem not_allowed_removed {s : log.Names} {e : log.Entry} (h : ByOrForRemoved 
   unfold ActionOK at ha
   rcases h with ⟨hs, ⟨n, h⟩ | ⟨k, h⟩ | h⟩ | ⟨k, hk, h | h | h⟩ <;> simp only [h] at ha
   · exact ha.2.1 hs
-  · exact ha.2.1 hs
+  · exact ha.1.1 hs
   · exact ha.1 hs
   · exact ha.2.2.1 hk
   · exact ha.2.2.1 hk
