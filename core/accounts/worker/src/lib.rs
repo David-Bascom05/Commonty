@@ -30,3 +30,5 @@ mod glue;
 // for tests elsewhere that sign the first invite with an admin key
 #[doc(hidden)]
 pub use ssh_key;
+
+pub mod pairing;
