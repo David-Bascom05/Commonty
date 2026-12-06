@@ -130,12 +130,12 @@ pub fn extend_record(
 }
 
 // whether `whose` (a person, or an organisation by its founder) is the
-// account whose root owns the space
+// account whose first root names the space, including after recovery rotation
 pub fn owns(names: &log::Names, si: &SignIn, whose: &Key, space_owner: &Key) -> bool {
-    let root = |k: &Key| signin::find(si, k).map(|i| si.accounts[i].root);
+    let storage = |k: &Key| signin::find(si, k).map(|i| si.accounts[i].storage);
     match log::account_of(&names.accounts, whose).map(|i| names.accounts[i].kind) {
-        Some(Kind::Organisation(founder)) => root(&founder) == Some(*space_owner),
-        Some(Kind::Person) => root(whose) == Some(*space_owner),
+        Some(Kind::Organisation(founder)) => storage(&founder) == Some(*space_owner),
+        Some(Kind::Person) => storage(whose) == Some(*space_owner),
         None => false,
     }
 }
@@ -151,7 +151,8 @@ pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, rung: Rung
             devices.extend(acc.ways.iter().map(|w| w.key));
         }
     }
-    Signers { owner: *owner, devices }
+    // The space identifier grants no override of the access record.
+    Signers { owner: *owner, root: None, devices }
 }
 
 // a repository's thing id in its owner's access record
@@ -222,9 +223,19 @@ mod tests {
         Ways {
             account,
             root: account,
+            storage: account,
             ways: vec![Way { key: device, kind: DEVICE }],
             removed: Vec::new(),
             last: 1,
+            vouched: vec![device],
+            pending: Vec::new(),
+            vouched_adds: 1,
+            other_adds: 0,
+            rotations: 0,
+            asked_at: 0,
+            endorsed: vec![device],
+            contested: Vec::new(),
+            asks: Vec::new(),
         }
     }
 
@@ -286,6 +297,7 @@ mod tests {
         // the owner's and the contractor's devices sign for it, the guest's not
         let s = repo_signers(&a, &si, &space, "site", Rung::Write);
         assert_eq!(s.devices, vec![k(20), k(40)]);
+        assert!(!s.accepts(&space), "the space key is not an access override");
         // the repository's own record (settings, visibility): Manage only
         assert_eq!(repo_signers(&a, &si, &space, "site", Rung::Manage).devices, vec![k(20)]);
         // with main protected only the owner's tip there counts
@@ -318,11 +330,14 @@ mod tests {
         names.accounts.push(acct(other, AK::Person, "bob"));
         let mut si = new_sign_in();
         let mut w = ways(person, k(20));
-        w.root = k(9);
+        w.storage = k(9);
+        w.root = k(90); // a rotated recovery key does not move the space
         si.accounts.push(w);
         si.accounts.push(ways(other, k(30)));
         assert!(owns(&names, &si, &person, &k(9)));
         assert!(owns(&names, &si, &org, &k(9)));
+        assert!(!owns(&names, &si, &person, &k(90)));
+        assert!(!owns(&names, &si, &org, &k(90)));
         assert!(!owns(&names, &si, &other, &k(9)));
         assert!(!owns(&names, &si, &k(7), &k(9)));
     }
