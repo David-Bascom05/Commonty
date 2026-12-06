@@ -14,7 +14,10 @@ pub fn reserve(free: Capacity, request: Capacity) -> Option<Capacity> {
     if request.cpu > free.cpu || request.memory > free.memory {
         None
     } else {
-        Some(Capacity { cpu: free.cpu - request.cpu, memory: free.memory - request.memory })
+        Some(Capacity {
+            cpu: free.cpu - request.cpu,
+            memory: free.memory - request.memory,
+        })
     }
 }
 
@@ -32,12 +35,17 @@ pub struct Issued {
 /// The actual assignment admission transition, used by the Worker immediately
 /// before appending the durable reservation. No mutation is returned on denial.
 pub fn issue(free: Capacity, request: Capacity, generation: u64, allowed: bool) -> Option<Issued> {
-    if !allowed { return None; }
+    if !allowed {
+        return None;
+    }
     match reserve(free, request) {
         None => None,
         Some(remaining) => match successor(generation) {
             None => None,
-            Some(next) => Some(Issued { remaining, generation: next }),
+            Some(next) => Some(Issued {
+                remaining,
+                generation: next,
+            }),
         },
     }
 }
@@ -62,7 +70,14 @@ pub fn retry_allowed(effect: Effect, receiver_receipt: bool) -> bool {
 
 /// The runtime derives each input from authenticated records, not box claims.
 /// A closed interface is represented by false, never a development default.
-pub fn eligible(admitted: bool, active: bool, compatible: bool, ready: bool, private: bool, owner_grant: bool) -> bool {
+pub fn eligible(
+    admitted: bool,
+    active: bool,
+    compatible: bool,
+    ready: bool,
+    private: bool,
+    owner_grant: bool,
+) -> bool {
     admitted && active && compatible && ready && (!private || owner_grant)
 }
 
@@ -80,38 +95,72 @@ pub fn first_acceptance(accepted: bool, current: bool, verified: bool) -> bool {
 
 /// Agent replay gate. Equality is an idempotent reapplication only when the
 /// adapter also verifies the persisted payload digest and assignment identity.
-pub fn plan_allowed(pinned_epoch: u64, plan_epoch: u64, high_water: u64, generation: u64, matching: bool) -> bool {
+pub fn plan_allowed(
+    pinned_epoch: u64,
+    plan_epoch: u64,
+    high_water: u64,
+    generation: u64,
+    matching: bool,
+) -> bool {
     matching && pinned_epoch == plan_epoch && generation >= high_water
 }
 
 /// Recovery is authorized for one missing node only after recovery grace and
 /// the failure window. Time regression or a fleet-wide incident stays unknown.
 pub fn lost(last_seen: u64, now: u64, recovery_until: u64, incident: bool) -> bool {
-    if incident || now < recovery_until || now < last_seen { false }
-    else { now - last_seen >= 120 }
+    if incident || now < recovery_until || now < last_seen {
+        false
+    } else {
+        now - last_seen >= 120
+    }
 }
 
 /// Stable choice: existing eligible assignments beat new homes; different
 /// observed homes beat same-home additions; box id provides deterministic ties.
-pub fn prefer(existing: bool, independent: bool, id: u64, best_existing: bool, best_independent: bool, best_id: u64) -> bool {
-    if existing != best_existing { existing }
-    else if independent != best_independent { independent }
-    else { id < best_id }
+pub fn prefer(
+    existing: bool,
+    independent: bool,
+    id: u64,
+    best_existing: bool,
+    best_independent: bool,
+    best_id: u64,
+) -> bool {
+    if existing != best_existing {
+        existing
+    } else if independent != best_independent {
+        independent
+    } else {
+        id < best_id
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn reservations_fail_without_wrapping() {
-        assert_eq!(reserve(Capacity{cpu:1,memory:2},Capacity{cpu:2,memory:1}), None);
-        assert_eq!(reserve(Capacity{cpu:1,memory:2},Capacity{cpu:1,memory:2}), Some(Capacity{cpu:0,memory:0}));
-        assert_eq!(successor(u64::MAX),None);
+    #[test]
+    fn reservations_fail_without_wrapping() {
+        assert_eq!(
+            reserve(
+                Capacity { cpu: 1, memory: 2 },
+                Capacity { cpu: 2, memory: 1 }
+            ),
+            None
+        );
+        assert_eq!(
+            reserve(
+                Capacity { cpu: 1, memory: 2 },
+                Capacity { cpu: 1, memory: 2 }
+            ),
+            Some(Capacity { cpu: 0, memory: 0 })
+        );
+        assert_eq!(successor(u64::MAX), None);
     }
-    #[test] fn no_authority_from_timeout_or_private_claim() {
-        assert!(!retry_allowed(Effect::Unknown,true));
-        assert!(!retry_allowed(Effect::ReceiverFenced,false));
-        assert!(!eligible(true,true,true,true,true,false));
-        assert!(!lost(500,1,0,false));
-        assert!(!lost(1,500,0,true));
+    #[test]
+    fn no_authority_from_timeout_or_private_claim() {
+        assert!(!retry_allowed(Effect::Unknown, true));
+        assert!(!retry_allowed(Effect::ReceiverFenced, false));
+        assert!(!eligible(true, true, true, true, true, false));
+        assert!(!lost(500, 1, 0, false));
+        assert!(!lost(1, 500, 0, true));
     }
 }

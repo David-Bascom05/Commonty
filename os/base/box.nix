@@ -56,6 +56,7 @@
         ../services/storage
         ../services/mail
         ../services/git
+        ../services/control
         (
           { config, ... }:
           {

@@ -61,6 +61,8 @@
         git = nixpkgs.legacyPackages.${system}.callPackage ./core/git/package.nix { };
         git-box = nixpkgs.legacyPackages.${system}.callPackage ./core/git/package.nix { forBox = true; };
         # the users Worker as Cloudflare runs it: wasm and its JavaScript shim
+        control-agent = nixpkgs.legacyPackages.${system}.callPackage ./core/control/package.nix { };
+        control-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/control/worker.nix { };
         accounts-worker = nixpkgs.legacyPackages.${system}.callPackage ./core/accounts/worker.nix { };
         # the app for Linux (docs/design/app.md); other systems build on GitHub
         commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };

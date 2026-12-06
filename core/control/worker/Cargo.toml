@@ -1,0 +1,18 @@
+[package]
+name = "commonty-control-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[lib]
+crate-type = ["cdylib", "rlib"]
+[dependencies]
+commonty-control-core = { path = "../core" }
+ed25519-dalek = "2"
+sha2 = "0.10"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = "=0.8.3"
+futures-util = "0.3"
+wasm-bindgen = "=0.2.121"
