@@ -258,6 +258,63 @@ inductive access.Undo where
 | Rung : Std.Usize → access.Rung → access.Undo
 | Joined : Std.Usize → Array Std.U8 32#usize → access.Undo
 
+/-- [commonty_accounts_core::admission::Lifecycle]
+    Source: 'core/accounts/core/src/admission.rs', lines 4:0-4:55
+    Visibility: public -/
+@[discriminant isize]
+inductive admission.Lifecycle where
+| Active : admission.Lifecycle
+| Paused : admission.Lifecycle
+| Retired : admission.Lifecycle
+| Revoked : admission.Lifecycle
+
+/-- [commonty_accounts_core::admission::Change]
+    Source: 'core/accounts/core/src/admission.rs', lines 6:0-6:41
+    Visibility: public -/
+@[discriminant isize]
+inductive admission.Change where
+| Pause : admission.Change
+| Retire : admission.Change
+| Resume : admission.Change
+
+/-- [commonty_accounts_core::content::Operation]
+    Source: 'core/accounts/core/src/content.rs', lines 10:0-16:1
+    Visibility: public -/
+@[discriminant isize]
+inductive content.Operation where
+| Edit : content.Operation
+| Reseal : content.Operation
+| Delete : content.Operation
+
+/-- [commonty_accounts_core::content::Head]
+    Source: 'core/accounts/core/src/content.rs', lines 19:0-34:1
+    Visibility: public -/
+structure content.Head where
+  sequence : Std.U64
+  ciphertext : Array Std.U8 32#usize
+  blob_root : Array Std.U8 32#usize
+  blob_bytes : Std.U64
+  blob_count : Std.U64
+  logical : Array Std.U8 32#usize
+  «protected» : Array Std.U8 32#usize
+  keyset : access.Where
+  epoch : Std.U64
+  generation : Std.U64
+  names : Std.U64
+  access : Std.U64
+  deleted : Bool
+
+/-- [commonty_accounts_core::content::Refused]
+    Source: 'core/accounts/core/src/content.rs', lines 37:0-43:1
+    Visibility: public -/
+@[discriminant isize]
+inductive content.Refused where
+| Stale : content.Refused
+| Permission : content.Refused
+| Keyset : content.Refused
+| Changed : content.Refused
+| Overflow : content.Refused
+
 /-- [commonty_accounts_core::guess::Guesses]
     Source: 'core/accounts/core/src/guess.rs', lines 15:0-21:1
     Visibility: public -/
@@ -394,6 +451,85 @@ inductive log.Refused where
 | Removed : log.Refused
 | KeyInUse : log.Refused
 | TooManyFounded : log.Refused
+
+/-- [commonty_accounts_core::policy::Purpose]
+    Source: 'core/accounts/core/src/policy.rs', lines 11:0-19:1
+    Visibility: public -/
+@[discriminant isize]
+inductive policy.Purpose where
+| ReadExisting : policy.Purpose
+| ContentWrite : policy.Purpose
+| CredentialMaintenance : policy.Purpose
+| InternalRepair : policy.Purpose
+| JobSubmit : policy.Purpose
+| ManageContent : policy.Purpose
+| FleetParticipation : policy.Purpose
+
+/-- [commonty_accounts_core::policy::Status]
+    Source: 'core/accounts/core/src/policy.rs', lines 22:0-26:1
+    Visibility: public -/
+@[discriminant isize]
+inductive policy.Status where
+| Active : policy.Status
+| Export : Std.U64 → Std.U64 → policy.Status
+| Purged : Std.U64 → Std.U64 → policy.Status
+
+/-- [commonty_accounts_core::policy::Policy]
+    Source: 'core/accounts/core/src/policy.rs', lines 29:0-33:1
+    Visibility: public -/
+structure policy.Policy where
+  account : Array Std.U8 32#usize
+  revision : Std.U64
+  status : policy.Status
+
+/-- [commonty_accounts_core::policy::Change]
+    Source: 'core/accounts/core/src/policy.rs', lines 36:0-42:1
+    Visibility: public -/
+@[discriminant isize]
+inductive policy.Change where
+| Ban : Std.U64 → policy.Change
+| Extend : Std.U64 → policy.Change
+| Purge : Std.U64 → policy.Change
+
+/-- [commonty_accounts_core::policy::Entry]
+    Source: 'core/accounts/core/src/policy.rs', lines 45:0-52:1
+    Visibility: public -/
+structure policy.Entry where
+  signer : Array Std.U8 32#usize
+  target : Array Std.U8 32#usize
+  seq : Std.U64
+  change : policy.Change
+
+/-- [commonty_accounts_core::policy::Refused]
+    Source: 'core/accounts/core/src/policy.rs', lines 55:0-55:93
+    Visibility: public -/
+@[discriminant isize]
+inductive policy.Refused where
+| NotAdmin : policy.Refused
+| Revision : policy.Refused
+| Overflow : policy.Refused
+| AlreadyBanned : policy.Refused
+| NotBanned : policy.Refused
+| Deadline : policy.Refused
+| Purged : policy.Refused
+
+/-- [commonty_accounts_core::quota::Mint]
+    Source: 'core/accounts/core/src/quota.rs', lines 6:0-6:54
+    Visibility: public -/
+structure quota.Mint where
+  sequence : Std.U64
+  issued : Std.U64
+
+/-- [commonty_accounts_core::quota::Refused]
+    Source: 'core/accounts/core/src/quota.rs', lines 8:0-8:71
+    Visibility: public -/
+@[discriminant isize]
+inductive quota.Refused where
+| Sequence : quota.Refused
+| Capacity : quota.Refused
+| Overflow : quota.Refused
+| Amount : quota.Refused
+| AlreadyFinal : quota.Refused
 
 /-- [commonty_accounts_core::signin::AskCount]
     Source: 'core/accounts/core/src/signin.rs', lines 69:0-72:1
