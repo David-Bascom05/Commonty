@@ -274,21 +274,6 @@ pub fn run(app: tauri::AppHandle) {
         let mut paths = vec![bin.clone()];
         paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let path = std::env::join_paths(paths).unwrap_or_else(|e| fail(e.to_string()));
-        // the build sandbox's own store is writable by the build user, so its
-        // git and shell would count as the user's own files: in this test
-        // alone, the git, shells and terminal stand-ins on PATH are trusted
-        // as installed (the app's own rule stays fail-closed)
-        let tools: Vec<PathBuf> = ["git", "sh", "bash", "script", "env"]
-            .iter()
-            .flat_map(|n| std::env::split_paths(&path).map(move |d| d.join(n)))
-            .filter(|p| p.is_file())
-            .collect();
-        let exec = std::process::Command::new("git").arg("--exec-path").env("PATH", &path).output().ok()
-            .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
-            .into_iter()
-            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
-            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("git")));
-        commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(tools.into_iter().chain(exec)));
         let t = T { app, work, path };
         t.wait("the page loaded", 60, || LOADED.load(Ordering::SeqCst));
         std::thread::sleep(Duration::from_secs(1));
@@ -314,6 +299,24 @@ fn steps(t: &T) {
     t.wait("turned on with the PIN; the commands on PATH", 60, || {
         t.device().settings().developer && ["commonty", "git-remote-commonty", "git-lfs-commonty"].iter().all(|c| bin.join(c).is_file())
     });
+
+    // Snapshot only after the UI installs the helpers. Known keeps canonical
+    // paths that exist, so an earlier snapshot cannot recognize these copies.
+    // the build sandbox's own store is writable by the build user, so its
+    // git and shell would count as the user's own files: in this test
+    // alone, the git, shells and terminal stand-ins on PATH are trusted
+    // as installed (the app's own rule stays fail-closed)
+    let tools: Vec<PathBuf> = ["git", "sh", "bash", "script", "env"]
+        .iter()
+        .flat_map(|n| std::env::split_paths(&t.path).map(move |d| d.join(n)))
+        .filter(|p| p.is_file())
+        .collect();
+    let exec = std::process::Command::new("git").arg("--exec-path").env("PATH", &t.path).output().ok()
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+        .into_iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("git")));
+    assert!(commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(tools.into_iter().chain(exec))), "peer identities must be initialized before the first agent connection");
 
     // a program pushes and clones: asked once, for all the git it runs
     let before = t.asked();

@@ -277,7 +277,9 @@ fn stock_git_end_to_end() {
     let asked = w.agents.borrow()["laptop"].asked();
     assert_eq!(asked.last(), Some(&format!("{} wants to make demo public, readable by anyone", program())), "going public is asked");
     assert!(boxes_hold(&w, &secret[1000..1064]), "the public copy holds the files");
+    w.git("desktop", "b", &["fsck", "--full"]);
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
+    w.git("desktop", "b", &["fsck", "--full"]);
     let pubpush = w.commit("desktop", "b", "public.txt", b"in public\n");
     w.git("desktop", "b", &["push", "-q", "origin", "main"]);
     let list = w.ask("laptop", Request::GitRepos).unwrap();
