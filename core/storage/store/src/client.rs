@@ -1103,6 +1103,12 @@ impl Client {
         (taken, why)
     }
 
+    /// Whether this device knows any box to push the account to: a way in
+    /// added with none would be made at its key or service and then refused
+    pub fn knows_boxes(&self) -> bool {
+        !self.stores.is_empty()
+    }
+
     // "no box took <what>", with each box's reason
     fn untaken(&self, what: &str, why: &[String]) -> Error {
         Error::Refused(format!("no box took {what} ({})", why.join("; ")))

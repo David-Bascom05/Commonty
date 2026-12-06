@@ -1015,12 +1015,14 @@ impl Device {
             }
             Manage::AddSecurityKey { pin, key_pin } => {
                 self.ask_again(pin)?;
+                self.boxes_first()?;
                 let a = self.security.as_ref().ok_or("no security key here")?;
                 let out = a.enroll(&account, &b.username, &salt(&users.owner(), SECURITY_KEY), key_pin.as_ref().map(|p| p.as_str()))?;
                 self.add_way(&users, &account, me.as_ref(), SECURITY_KEY, way_secret(SECURITY_KEY, out.secret.as_ref()), None)?
             }
             Manage::AddPasskey { pin } => {
                 self.ask_again(pin)?;
+                self.boxes_first()?;
                 let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
                 let out = a.enroll(&account, &b.username, &salt(&users.owner(), PASSKEY), None)?;
                 self.add_way(&users, &account, me.as_ref(), PASSKEY, way_secret(PASSKEY, out.secret.as_ref()), None)?
@@ -1103,6 +1105,7 @@ impl Device {
             }
             Manage::SetPassword { password, pin } => {
                 self.ask_again(pin)?;
+                self.boxes_first()?;
                 strength::check(password, &[&b.username]).map_err(|w| w.say().to_string())?;
                 // one password at a time: the old one goes
                 let st = self.fresh_state()?;
@@ -1124,6 +1127,16 @@ impl Device {
         };
         let _ = self.fresh_state();
         Ok(step)
+    }
+
+    // a way in is a member at the boxes: none known, refused before a passkey,
+    // security key or password is made for it
+    fn boxes_first(&self) -> Result<(), String> {
+        if self.with_client(|c| Ok(c.knows_boxes()))? {
+            Ok(())
+        } else {
+            Err("this device knows no boxes to keep the new way in: none of the fleet's boxes stores this account yet".into())
+        }
     }
 
     // a way that is not a device: a member at the boxes, then a way at the users service
