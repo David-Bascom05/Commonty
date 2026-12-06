@@ -9,6 +9,7 @@
 // account's outside email address (private) and the outbox of emails to send.
 
 use crate::password;
+use commonty_accounts_core::policy::{self, Purpose};
 use crate::wire::{
     chain, email_bytes, hex32, hold_bytes, invites_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
     Record, Sig, Signed,
@@ -67,6 +68,7 @@ impl Failure {
 // What the log builds: names, and who speaks for each account
 #[derive(Clone, Debug)]
 pub struct State {
+    pub policies: Vec<policy::Policy>,
     pub names: Names,
     pub signin: SignIn,
 }
@@ -74,6 +76,7 @@ pub struct State {
 impl State {
     pub fn new(owner: Key) -> State {
         State {
+            policies: Vec::new(),
             names: new_names(owner),
             signin: new_sign_in(),
         }
@@ -83,7 +86,17 @@ impl State {
     // log's or the sign-in rules. Holds are the Worker's own, checked apart.
     pub fn apply(&mut self, act: &Act, by: &Key) -> Result<(), Failure> {
         match act {
+            Act::Policy(e) => {
+                if !log::is_member(&self.names, &e.target) { return Err(Failure::Refused(Refused::NoAccount)); }
+                if e.target == self.names.owner { return Err(Failure::Refused(Refused::IsOwner)); }
+                signin::may_in(&self.signin, &e.signer, &[], by, signin::Power::Grant).map_err(Failure::SignIn)?;
+                let admin = self.current_admin(&e.signer);
+                policy::apply(&mut self.policies, e, admin).map_err(|r| Failure::Access(format!("policy: {r:?}")))
+            }
             Act::Names(e) => {
+                if !matches!(e.action, Action::Heartbeat) && !self.access(&e.signer, Purpose::ContentWrite, e.at) && log::is_member(&self.names, &e.signer) {
+                    return Err(Failure::Access("account is export-only".into()));
+                }
                 signin::check_entry(&self.signin, &self.names, e, by).map_err(Failure::SignIn)?;
                 log::apply(&mut self.names, e).map_err(Failure::Refused)?;
                 // a removed account's ways go with it, never to speak again
@@ -98,9 +111,18 @@ impl State {
         }
     }
 
+    pub fn access(&self, account: &Key, purpose: Purpose, now: u64) -> bool {
+        log::is_member(&self.names, account) && policy::allows(policy::current(&self.policies, account).status, purpose, now)
+    }
+
+    pub fn current_admin(&self, account: &Key) -> bool {
+        log::is_admin(&self.names, account) && self.access(account, Purpose::FleetParticipation, 0)
+    }
+
     // the record at `index` of the log: its rules, and the name rule of its place in the log
     pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
         match act {
+            Act::Policy(_) => self.apply(act, by),
             Act::SignIn(st) => {
                 signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
             }
@@ -810,10 +832,12 @@ impl Service {
                 self.held_refuses(&state, st)?;
             }
             let account = match &p.act {
+                Act::Policy(e) => e.signer,
                 Act::Names(e) => e.signer,
                 Act::SignIn(st) => st.account,
             };
             let power = match &p.act {
+                Act::Policy(_) => signin::Power::Grant,
                 Act::Names(e) => signin::entry_power(&e.action),
                 Act::SignIn(st) => signin::step_power(&state.signin, st),
             };
@@ -830,6 +854,14 @@ impl Service {
                     if signin::taken(&state.signin, k) || signin::named(&state.names, k) {
                         return Err(Failure::Refused(log::Refused::KeyInUse));
                     }
+                }
+            }
+            if let Act::Policy(e) = &p.act {
+                match e.change {
+                    policy::Change::Ban { at: signed_at } | policy::Change::Purge { at: signed_at } => {
+                        if signed_at > now || now - signed_at > 60 { return Err(Failure::Access("policy timestamp is not current".into())); }
+                    }
+                    policy::Change::Extend { .. } => {}
                 }
             }
             state.apply(&p.act, &p.by)?;
@@ -944,6 +976,7 @@ impl Service {
         }
         for (r, act) in made.iter().zip(&acts) {
             let ev = match act {
+                Act::Policy(_) => None,
                 Act::Names(e) => match e.action {
                     Action::Invite(k) => self.emails.get(&k).map(|to| {
                         ("invite-created", to.clone(), None, state.username(&e.signer), b.code.clone(), None)
@@ -1150,7 +1183,7 @@ impl Service {
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
             Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..)),
-            Act::SignIn(_) => true,
+            Act::SignIn(_) | Act::Policy(_) => true,
         }) {
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());

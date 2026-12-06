@@ -8,6 +8,7 @@
 // only invites. The rules let it invite only before the first account.
 
 use crate::sshsig;
+use commonty_accounts_core::policy;
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::signin::{Change, Step, Way};
 use commonty_accounts_core::username::Name;
@@ -28,6 +29,9 @@ pub type Signature = [u8; 64];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    Ban,
+    ExtendExport,
+    Purge,
     Claim,
     Rename,
     Invite,
@@ -51,6 +55,7 @@ pub enum Kind {
 }
 
 pub const KINDS: &[Kind] = &[
+    Kind::Ban, Kind::ExtendExport, Kind::Purge,
     Kind::Claim,
     Kind::Rename,
     Kind::Invite,
@@ -79,6 +84,9 @@ impl Kind {
 
     pub fn path(self) -> &'static str {
         match self {
+            Kind::Ban => "ban",
+            Kind::ExtendExport => "extend-export",
+            Kind::Purge => "purge",
             Kind::Claim => "claim",
             Kind::Rename => "rename",
             Kind::Invite => "invite",
@@ -103,6 +111,9 @@ impl Kind {
 
     fn tag(self) -> u8 {
         match self {
+            Kind::Ban => 40,
+            Kind::ExtendExport => 41,
+            Kind::Purge => 42,
             Kind::Claim => 1,
             Kind::Rename => 2,
             Kind::Invite => 3,
@@ -128,6 +139,11 @@ impl Kind {
 
     pub fn of(a: &Act) -> Kind {
         match a {
+            Act::Policy(e) => match e.change {
+                policy::Change::Ban { .. } => Kind::Ban,
+                policy::Change::Extend { .. } => Kind::ExtendExport,
+                policy::Change::Purge { .. } => Kind::Purge,
+            },
             Act::Names(e) => match &e.action {
                 Action::Claim(_) => Kind::Claim,
                 Action::Rename(_) => Kind::Rename,
@@ -158,6 +174,7 @@ impl Kind {
 // one record's content: a names-log entry or a sign-in step
 #[derive(Clone, Debug)]
 pub enum Act {
+    Policy(policy::Entry),
     Names(Entry),
     SignIn(Step),
 }
@@ -166,6 +183,7 @@ impl Act {
     // the names-log key the record is about
     pub fn signer(&self) -> Key {
         match self {
+            Act::Policy(e) => e.signer,
             Act::Names(e) => e.signer,
             Act::SignIn(s) => s.account,
         }
@@ -173,6 +191,7 @@ impl Act {
 
     pub fn seq(&self) -> u64 {
         match self {
+            Act::Policy(e) => e.seq,
             Act::Names(e) => e.seq,
             Act::SignIn(s) => s.seq,
         }
@@ -182,6 +201,9 @@ impl Act {
 // a request body, and a log record (with `index` and `hash` filled in)
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Signed {
+    // Signed policy timestamp/deadline; never the Worker-stamped log time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_time: Option<u64>,
     pub action: String,
     pub signer: String,
     pub seq: u64,
@@ -305,7 +327,18 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     let root_proof = sig64(&s.root_proof)?;
     let mut proofs = Vec::new();
     let mut proven = true;
+    if !matches!(kind, Kind::Ban | Kind::ExtendExport | Kind::Purge) { none(&s.policy_time)?; }
     let act = match kind {
+        Kind::Ban | Kind::ExtendExport | Kind::Purge => {
+            none(&s.name)?;
+            let time = s.policy_time.ok_or(Malformed::Action)?;
+            let change = match kind {
+                Kind::Ban => policy::Change::Ban { at: time },
+                Kind::ExtendExport => policy::Change::Extend { deadline: time },
+                _ => policy::Change::Purge { at: time },
+            };
+            Act::Policy(policy::Entry { signer, target: key(&s.key)?, seq: s.seq, change })
+        }
         Kind::Heartbeat => {
             none(&s.name)?;
             none(&s.key)?;
@@ -524,6 +557,11 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
     b.extend_from_slice(&act.seq().to_be_bytes());
     b.push(Kind::of(act).tag());
     match act {
+        Act::Policy(e) => {
+            b.extend_from_slice(&e.target);
+            let time = match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline };
+            b.extend_from_slice(&time.to_be_bytes());
+        }
         Act::Names(e) => match &e.action {
             Action::Claim(n) | Action::Rename(n) => {
                 b.push(n.bytes().len() as u8);
@@ -671,6 +709,10 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
         ..Signed::default()
     };
     match act {
+        Act::Policy(e) => {
+            s.key = Some(hex::encode(e.target));
+            s.policy_time = Some(match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline });
+        }
         Act::Names(e) => match &e.action {
             Action::Claim(n) | Action::Rename(n) => {
                 s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned())
@@ -775,6 +817,7 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
 // invited: it signs invites, by an admin key, and nothing else.
 fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
     let named: Vec<Key> = match &p.act {
+        Act::Policy(e) => vec![e.target],
         Act::Names(e) => match &e.action {
             Action::Invite(k)
             | Action::RequestInvite(k)
