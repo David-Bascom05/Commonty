@@ -142,7 +142,7 @@ fn signature(key: &Key, bytes: &[u8], sig: &str) -> Result<(), String> {
 }
 
 fn fresh(issued: u64, expires: u64, now: u64) -> bool {
-    issued <= now && now < expires && expires.checked_sub(issued).is_some_and(|n| n <= FRESH_SECONDS)
+    commonty_accounts_core::admission::fresh(issued, expires, now, FRESH_SECONDS)
 }
 
 /// The caller consumes the challenge once and persists its revision floor.
