@@ -127,6 +127,39 @@ pub struct JobAssignment {
     /// Enforced execution ceiling from the signed quota hold.
     pub budget_minutes: u64,
 }
+
+/// Dedicated target encryption key authenticated by the already enrolled box
+/// signing identity. Neither a controller signature nor a TLS certificate may
+/// replace this attestation when the client releases private job material.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BoxTransport {
+    pub protocol: u32,
+    pub fleet: String,
+    pub box_key: String,
+    pub box_epoch: u64,
+    pub release: String,
+    pub encryption_key: String,
+    pub endpoint: String,
+    pub signature: String,
+}
+impl BoxTransport {
+    pub fn bytes(&self) -> Result<Vec<u8>,String> {
+        let mut transport=self.clone();transport.signature.clear();
+        let mut bytes=b"commonty box encrypted job transport v1\0".to_vec();
+        bytes.extend_from_slice(&serde_json::to_vec(&transport).map_err(|e|e.to_string())?);Ok(bytes)
+    }
+    pub fn verify(&self,fleet:&str,box_key:&str,epoch:u64,release:&str)->Result<(),String>{
+        if self.protocol!=1||self.fleet!=fleet||self.box_key!=box_key||self.box_epoch!=epoch||self.release!=release
+            ||!reference(&self.encryption_key)||self.encryption_key=="0".repeat(64)||!self.endpoint.starts_with("https://")
+            ||self.endpoint.ends_with('/')||self.endpoint[8..].contains(['/', '@', '?', '#', '\\'])||self.endpoint.len()>256 {
+            return Err("invalid or wrong target encryption attestation".into());
+        }
+        let sig=ed25519_dalek::Signature::from_slice(&hex::decode(&self.signature).map_err(|_|"transport signature encoding")?).map_err(|_|"transport signature size")?;
+        ed25519_dalek::VerifyingKey::from_bytes(&crate::authority::key(box_key)?).map_err(|_|"transport identity key")?
+            .verify_strict(&self.bytes()?,&sig).map_err(|_|"transport signature invalid".into())
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AttemptResult {
