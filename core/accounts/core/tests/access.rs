@@ -477,27 +477,31 @@ fn full_record() -> (Access, Key) {
 fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let (a, p) = full_record();
     let o = key(1);
-    let t = std::time::Instant::now();
+    // the Worker allows 30 s of CPU a request; each of the worst changes,
+    // one request each, takes far less
+    let timed = |x: &mut Access, op: Op| {
+        let t = std::time::Instant::now();
+        run(x, &o, op).unwrap();
+        let took = t.elapsed();
+        assert!(took.as_secs() < 10, "a worst change took {took:?}");
+    };
     let mut x = a.clone();
-    run(&mut x, &o, Op::Part(0, p)).unwrap();
+    timed(&mut x, Op::Part(0, p));
     assert!(keys_for(&x, &p).is_empty());
     let mut y = a.clone();
-    run(&mut y, &o, Op::DropTeam(0)).unwrap();
+    timed(&mut y, Op::DropTeam(0));
     assert!(keys_for(&y, &p).is_empty());
     assert_eq!(y.keys.len(), SERVICES);
     let mut z = a.clone();
     let g = z.grants[0];
-    run(&mut z, &o, Op::Ungrant(g.who, g.at)).unwrap();
+    timed(&mut z, Op::Ungrant(g.who, g.at));
     assert_eq!(z.keys.len(), a.keys.len() - 1);
     // removing someone from a full record: their reach worked out once
     // before and once after
     let mut r = a.clone();
-    run(&mut r, &o, Op::Remove(p)).unwrap();
+    timed(&mut r, Op::Remove(p));
     assert!(keys_for(&r, &p).is_empty());
     assert!(!r.teams[0].people.contains(&p));
-    // the Worker allows 30 s of CPU a request; the worst changes take far less
-    let took = t.elapsed();
-    assert!(took.as_secs() < 10, "the worst changes took {took:?}");
     // making is what runs out, never taking back
     let mut w = a;
     assert_eq!(
