@@ -258,7 +258,8 @@ impl Scanner {
         repo: &str,
     ) -> Result<Option<commonty_accounts_core::access::Access>, String> {
         type Stored = commonty_accounts::worker::orgs::Stored;
-        let read = |area: &mut Public| -> Vec<Stored> {
+        // (its name, the change, its bytes)
+        let read = |area: &mut Public| -> Vec<(String, Stored, Vec<u8>)> {
             let mut out = Vec::new();
             for n in area.names("access") {
                 let Ok(b) = area.get(&format!("access/{n}")) else { continue };
@@ -266,13 +267,15 @@ impl Scanner {
                     continue;
                 }
                 if let Ok(s) = serde_json::from_slice::<Stored>(&b) {
-                    out.push(s);
+                    out.push((n, s, b));
                 }
             }
             out
         };
-        let had = read(&mut Public::new(vec![kept.clone()], repo));
-        let brought = read(live);
+        let had_all = read(&mut Public::new(vec![kept.clone()], repo));
+        let brought_all = read(live);
+        let had: Vec<Stored> = had_all.iter().map(|x| x.1.clone()).collect();
+        let brought: Vec<Stored> = brought_all.iter().map(|x| x.1.clone()).collect();
         if had.is_empty() && brought.is_empty() {
             return Ok(None);
         }
@@ -280,15 +283,24 @@ impl Scanner {
             return Err("an access record, and no names log to check it against".into());
         };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let Some((access, taken)) = crate::access::extend_record(log, &had, &brought, owner, now) else {
-            return Err("its access record is not this space's, or does not check out".into());
+        let (access, taken, aside) = match crate::access::extend_record(log, &had, &brought, owner, now) {
+            crate::access::Record::Checked { access, taken, aside } => (access, taken, aside),
+            crate::access::Record::Fork(i) => return Err(format!("its access record has two histories at change {i}: served again once a device sets it right")),
+            crate::access::Record::None => return Err("its access record is not this space's, or does not check out".into()),
         };
         let base = format!("git/pub/{repo}/");
         for s in taken {
-            let b = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
-            let name = format!("{base}access/{}", hex(&commonty_git::record::id_of(&b)));
+            let Some((n, _, b)) = brought_all.iter().find(|x| x.1 == s) else { continue };
+            let name = format!("{base}access/{n}");
             if !kept.exists(&name).unwrap_or(false) {
-                kept.put(&name, &b).map_err(|e| e.to_string())?;
+                kept.put(&name, b).map_err(|e| e.to_string())?;
+            }
+        }
+        // kept changes that never check move aside, out of the record
+        for s in aside {
+            for (n, _, b) in had_all.iter().filter(|x| x.1 == s) {
+                kept.put(&format!("{base}access-aside/{n}"), b).map_err(|e| e.to_string())?;
+                kept.delete(&format!("{base}access/{n}")).map_err(|e| e.to_string())?;
             }
         }
         Ok(Some(access))

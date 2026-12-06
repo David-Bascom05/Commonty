@@ -14,53 +14,76 @@ use commonty_storage::keys::Signers;
 
 // An organisation's or sharing person's repository in a person's space: the
 // access record the pushing devices keep beside it (`access/<hash>`, each
-// change as the users Worker stores it), checked here against the names log.
-// What the box kept before is the record's start and is never replaced: a
-// change a device brings is taken only at the next index, chained by hash to
-// what is kept, and checked under the rules; a malformed or conflicting one
-// is passed over. The record must be the space owner's (the account whose
-// root that is) or an organisation that account founded. Returns the record
-// and the changes newly taken, for the box to keep; None when there is no
-// record or it is not this space's.
+// change as the users Worker stores it), checked here against the names log,
+// in order, each change chained by hash to the one before. What the box kept
+// is the record's start and is never replaced; a device's change is taken
+// only at the next index. Two changes at one index that both check are two
+// histories: the record fails closed (as a device refuses another history
+// than the one it saw) until a device puts the box right. A kept or brought
+// change that never checks is set aside. The record must be the space
+// owner's (the account whose root that is) or an organisation that account
+// founded.
+#[derive(Debug)]
+pub enum Record {
+    // no record, or not this space's
+    None,
+    // two histories
+    Fork(u64),
+    // the record, the brought changes newly taken, and the kept ones that
+    // never checked
+    Checked { access: Access, taken: Vec<Stored>, aside: Vec<Stored> },
+}
+
 pub fn extend_record(
     log: &crate::names::Checked,
     kept: &[Stored],
     live: &[Stored],
     space_owner: &Key,
     now: u64,
-) -> Option<(Access, Vec<Stored>)> {
-    let mut kept: Vec<&Stored> = kept.iter().collect();
-    kept.sort_by_key(|s| s.change.index);
-    let first = kept.first().copied().or_else(|| live.iter().find(|s| s.change.index == 0))?;
-    let id = commonty_accounts::users::hex32(&first.change.record).ok()?;
+) -> Record {
+    let Some(first) = kept.iter().chain(live).find(|s| s.change.index == 0) else {
+        return Record::None;
+    };
+    let Ok(id) = commonty_accounts::users::hex32(&first.change.record) else {
+        return Record::None;
+    };
     let mut ck = Checker::new(&log.fleet, Some(&log.admins), &id);
-    for s in &kept {
-        if ck.feed(&log.records, s, now).is_err() {
-            break;
-        }
-    }
     let mut taken = Vec::new();
+    let mut used: Vec<&Stored> = Vec::new();
     loop {
         let next = ck.len();
-        let mut moved = false;
-        for s in live.iter().filter(|s| s.change.index == next) {
+        // the kept first, then the brought; every distinct one that checks
+        let mut passing: Vec<(Checker, &Stored, bool)> = Vec::new();
+        for (s, brought) in kept.iter().map(|s| (s, false)).chain(live.iter().map(|s| (s, true))) {
+            if s.change.index != next || passing.iter().any(|(_, p, _)| *p == s) {
+                continue;
+            }
             let mut c = ck.clone();
             if c.feed(&log.records, s, now).is_ok() {
-                ck = c;
-                taken.push(s.clone());
-                moved = true;
-                break;
+                passing.push((c, s, brought));
             }
         }
-        if !moved {
-            break;
+        match passing.len() {
+            0 => break,
+            1 => {
+                let (c, s, brought) = passing.pop().unwrap_or_else(|| unreachable!());
+                ck = c;
+                used.push(s);
+                if brought && !kept.contains(s) {
+                    taken.push(s.clone());
+                }
+            }
+            _ => return Record::Fork(next),
         }
     }
-    let ch = ck.chain().ok()?;
-    if record_id(&log.fleet, &ch.create.whose) != id {
-        return None;
+    let aside: Vec<Stored> = kept.iter().filter(|s| !used.contains(s)).cloned().collect();
+    let Ok(ch) = ck.chain() else {
+        return Record::None;
+    };
+    if record_id(&log.fleet, &ch.create.whose) != id || !owns(&log.state.names, &log.state.signin, &ch.create.whose, space_owner) {
+        return Record::None;
     }
-    owns(&log.state.names, &log.state.signin, &ch.create.whose, space_owner).then_some((ch.access, taken))
+    Record::Checked { access: ch.access, taken, aside }
 }
 
 // whether `whose` (a person, or an organisation by its founder) is the
