@@ -104,6 +104,29 @@ header or connection. Device privacy keys are prepublished separately from
 enrollment, and requests use common enrollment windows and padded bodies.
 These measures reduce timing signals; they do not prove traffic anonymity.
 
+The installed client uses Arti 0.48.0 with app-owned state/cache directories,
+a fresh isolated Tor client for each request, exit-side DNS and authenticated
+TLS to the configured users hostname. It has no direct fallback, cookies or
+redirect following. Ownership submissions are padded to 600000 bytes and
+released on common 30-second windows; other request bodies use 4096-byte
+buckets. It fetches the public log from zero with common page sizes rather
+than exposing a named client's unique cached suffix. Tor bootstrap, circuit
+construction and network delay can still separate arrivals. No dummy-user
+cover traffic or guaranteed batch anonymity is claimed. Linux and Android
+dependency wiring is separate from desktop macOS/Windows; each supported
+app target must pass its build/test checks before exposing this flow.
+
+The full roster is derived from checked signed history, not a caller-chosen
+subset, and saved count/head pins reject rollback or an extended fork through
+that prefix. Freshness still assumes honest Cloudflare ordering/checkpoints.
+A new or recovered client without a recent inherited pin can be shown a
+valid old/forked prefix by an actively malicious ordering authority, shrinking
+its anonymity set. There is no independent checkpoint witness/gossip in this
+protocol. Recent inherited pins should be retained across recovery; the UI
+must show the eligible-account count and explain a singleton before enrollment.
+These protections address a stored-data thief and a live metadata observer
+under that ordering assumption, not an actively equivocating Cloudflare.
+
 An independently routed encrypted transport is necessary to hide the
 originating IP from the users backend. Relaying through another
 Cloudflare-fronted service does **not** hide it from Cloudflare. A privacy
@@ -145,3 +168,17 @@ a controller-chosen single-use nonce. Admin commands additionally carry the
 current admin client's signature over the exact action and checked accounts
 revision. Neither a receipt nor admin role replaces the independent OS
 release signature.
+
+Owner-only job targets use a scoped proof of equality between the registered
+job ciphertext and target box ciphertext: prove knowledge of `ra,rb` with
+`C1a=raG`, `C1b=rbG`, and `C2a-C2b=raYa-rbYb`. Fiat–Shamir binds both admin
+epoch keys/ciphertexts, exact action and immutable enrollment scopes, job key,
+box lifecycle revision, current registry/names positions, execution-minute
+bound and the consuming controller nonce. This reveals a contextual same-owner
+relationship, not a named identity; overlapping jobs may link target groups.
+The job key also signs the request. Owner-only billing is unlimited, while
+each execution is bounded to 1–10080 minutes. Box control enrollment instead
+uses the current enrolled box signature over its exact control scope. Neither
+request can revive a paused, retired or revoked subject. Complete signed
+lifecycle snapshots include job subjects as well as boxes, so a submitter ban
+can stop a job running on somebody else's innocent box.

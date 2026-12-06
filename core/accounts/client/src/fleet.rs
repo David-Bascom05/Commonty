@@ -9,6 +9,15 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 pub struct DevicePrivacy { pub signing: Secret, recipient: crypto_box::SecretKey }
+#[derive(serde::Deserialize)]
+pub struct Moderation {
+    pub revision: u64,
+    pub records: std::collections::BTreeMap<String, Owned>,
+    pub epochs: Vec<Epoch>,
+    pub next_sequence: u64,
+}
+pub struct VerifiedModeration(Moderation);
+impl VerifiedModeration { pub fn registry(&self) -> &Moderation { &self.0 } }
 impl DevicePrivacy {
     pub fn generate() -> Self { Self { signing: Secret::random(&mut OsRng), recipient: crypto_box::SecretKey::generate(&mut OsRng) } }
     pub fn protected_bytes(&self) -> Zeroizing<Vec<u8>> {
@@ -122,6 +131,40 @@ pub fn partition(fleet: &Key, revision: u64, signed_action: &[u8], target: &Key,
 }
 
 impl Users {
+    pub fn moderation(&self, account: &Key, by: &dyn Speaker) -> Result<Moderation, String> {
+        self.state()?;
+        let now = self.info()?["now"].as_u64().ok_or("users clock unavailable")?;
+        let command = command(self.owner(), *account, by, self.records().len() as u64, 1, admission::records_scope(&self.owner(), None), now)?;
+        serde_json::from_value(self.raw("POST", "/v1/fleet/records", &serde_json::to_vec(&json!({ "command": command })).map_err(|e| e.to_string())?)?).map_err(|_| "invalid moderation registry".into())
+    }
+    pub fn verify_moderation(&self, account: &Key, by: &dyn Speaker, moderation: Moderation) -> Result<VerifiedModeration, String> {
+        let records = self.records();
+        for record in moderation.records.values() {
+            let now = self.info()?["now"].as_u64().ok_or("users clock unavailable")?;
+            let command = command(self.owner(), *account, by, records.len() as u64, 1, admission::records_scope(&self.owner(), Some(&record.key)), now)?;
+            let value = self.raw("POST", "/v1/fleet/records", &serde_json::to_vec(&json!({ "command": command, "evidence": record.key })).map_err(|e| e.to_string())?)?;
+            let proof = value["proof"].as_str().ok_or("missing ownership evidence")?;
+            let epoch = moderation.epochs.iter().find(|e| e.id == record.context.admin_epoch).ok_or("missing ownership epoch")?;
+            verify_owned(&self.owner(), self.admins(), &records, epoch, record, proof)?;
+        } Ok(VerifiedModeration(moderation))
+    }
+    pub fn install_epoch(&self, account: &Key, by: &dyn Speaker, epoch: Epoch, sequence: u64) -> Result<(), String> {
+        self.state()?;
+        let now = self.info()?["now"].as_u64().ok_or("users clock unavailable")?;
+        let c = command(self.owner(), *account, by, self.records().len() as u64, sequence, admission::epoch_scope(&self.owner(), &epoch), now)?;
+        self.raw("POST", "/v1/fleet/epoch", &serde_json::to_vec(&json!({ "epoch": epoch, "command": c })).map_err(|e| e.to_string())?)?; Ok(())
+    }
+    /// Returns local grouping only after checking the original enrollment
+    /// evidence. The mapping is never uploaded or included in controller data.
+    pub fn resolve_moderation(&self, moderation: &VerifiedModeration, secrets: &[(u64, Secret)]) -> Result<Vec<(Key, Key)>, String> {
+        let state = self.state()?; let mut out = Vec::new();
+        for record in moderation.0.records.values() {
+            let secret = &secrets.iter().find(|(epoch, _)| *epoch == record.context.admin_epoch).ok_or("historical epoch key unavailable")?.1;
+            let opened = ownership::open(secret, &record.ciphertext).map_err(|_| "invalid ownership ciphertext")?;
+            let account = state.names.accounts.iter().find(|a| ownership::account_point(&self.owner(), &a.key) == opened).ok_or("verified owner is absent from account history")?;
+            out.push((record.key, account.key));
+        } Ok(out)
+    }
     pub fn ban_with_partition(&self, account: &Key, by: &dyn Speaker, target: &Key, revision: u64, records: &[Owned], secrets: &[(u64, Secret)]) -> Result<(), String> {
         let state = self.state()?;
         let at = self.info()?["now"].as_u64().ok_or("users clock unavailable")?;
