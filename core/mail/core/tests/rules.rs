@@ -21,10 +21,10 @@ fn name(r: Refusal) -> &'static str {
 #[test]
 fn usernames_and_aliases() {
     for ok in ["david", "d2", "a-b", "x".repeat(39).as_str()] {
-        assert!(kind(ok.as_bytes()) == Kind::Username, "{ok}");
+        assert!(kind(ok.as_bytes()) == AddressKind::Username, "{ok}");
     }
     for ok in ["shop.x7f2", "a.b", "a-b.c-d", "news.2026.dec"] {
-        assert!(kind(ok.as_bytes()) == Kind::Alias, "{ok}");
+        assert!(kind(ok.as_bytes()) == AddressKind::Alias, "{ok}");
     }
     for bad in [
         "",
@@ -42,7 +42,7 @@ fn usernames_and_aliases() {
         "é",
         &"x".repeat(40),
     ] {
-        assert!(kind(bad.as_bytes()) != Kind::Username, "{bad}");
+        assert!(kind(bad.as_bytes()) != AddressKind::Username, "{bad}");
     }
     for bad in [
         "ab",
@@ -54,7 +54,7 @@ fn usernames_and_aliases() {
         "a@b.c",
         &format!("{}.b", "x".repeat(63)),
     ] {
-        assert!(kind(bad.as_bytes()) != Kind::Alias, "{bad}");
+        assert!(kind(bad.as_bytes()) != AddressKind::Alias, "{bad}");
     }
     assert_eq!(lower(b"Shop.X7F2"), b"shop.x7f2");
 }
