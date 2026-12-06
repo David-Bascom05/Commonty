@@ -1580,9 +1580,8 @@ fn a_removed_owner_is_served_nothing_then_erased_and_the_other_owner_is_not() {
     assert!(held.iter().filter(|h| **h).count() >= 2, "{held:?}");
     let a_before: Vec<Vec<String>> = (0..3).map(|i| w.boxes[i].store.list("").unwrap()).collect();
 
-    let owners = [w.keys.owner(), other.owner()];
     for bx in &w.boxes {
-        assert_eq!(bx.removed.note(&[other.owner()], &owners, now()).unwrap(), vec![other.owner()]);
+        assert_eq!(bx.removed.note(&[other.owner()], now()).unwrap(), vec![other.owner()]);
         assert!(!bx.server.serves(&other.owner()) && bx.server.serves(&w.keys.owner()));
     }
     // its device: no read, no write, not even how full a box is
@@ -1836,6 +1835,68 @@ fn boxes_take_chains_only_at_the_root_the_users_log_holds() {
     assert_eq!(w.boxes[0].store.get(commonty_storage::account::ACCOUNT).unwrap(), later.encode());
     let space = Scoped::new(Arc::new(w.remote_as(1, Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([77; 32])))), &owner);
     assert!(space.put(commonty_storage::account::ACCOUNT, &made_up.encode()).is_err());
+}
+
+// A box serves the current members of the users log besides its own list
+// (docs/design/storage.md, Placement): a member it was never told of stores
+// and reads once the log holds them, from a device that knows no box but the
+// network; refused before; refused at once when the log says an admin removed
+// them; the first member served throughout. No list names the second.
+#[test]
+fn boxes_serve_the_members_the_users_log_holds_and_no_one_else() {
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let w = World::gated(3, &[], Some(gate.clone()));
+    // the World's owner is on the boxes' own list, and a member besides
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let mut a = w.device("a");
+    let fa = data(200_000, 41);
+    a.put("mine", &fa).unwrap();
+    a.sync().unwrap();
+    // a new member, on no box's list: refused while the log does not hold them
+    let other = Keys::generate().unwrap();
+    let mut b = Client::create(&w.dir.path().join("b"), "b", other.clone()).unwrap();
+    for (i, bx) in w.boxes.iter().enumerate() {
+        let space = Scoped::new(Arc::new(w.remote_as(i, b.access().signer)), &other.owner());
+        b.attach(place_id(&bx.key.verifying_key().to_bytes()), &bx.region, &bx.home, &format!("box{i}"), Arc::new(space));
+    }
+    for bx in &w.boxes {
+        assert!(!bx.server.serves(&other.owner()));
+    }
+    let fb = data(150_000, 42);
+    b.put("theirs", &fb).unwrap();
+    // (offline first: kept on the device for a later sync)
+    let _ = b.sync();
+    assert!(w.boxes.iter().all(|bx| !bx.disk.root().join(owner_prefix(&other.owner())).exists()));
+    // signed up: the log holds them, and every box serves them
+    table.lock().unwrap().as_mut().unwrap().insert(other.owner(), other.owner());
+    b.sync().unwrap();
+    assert_eq!(b.get("theirs").unwrap(), fb);
+    assert!(w.boxes.iter().filter(|bx| bx.disk.root().join(owner_prefix(&other.owner())).join("pieces").exists()).count() >= 2);
+    // removed by an admin: the log's root for them is no key, refused at once
+    table.lock().unwrap().as_mut().unwrap().insert(other.owner(), [0; 32]);
+    // the next read of the log, whatever asks for it (a repair round at least)
+    gate.refresh(now() + 1);
+    for (i, bx) in w.boxes.iter().enumerate() {
+        assert!(!bx.server.serves(&other.owner()));
+        let its = Scoped::new(Arc::new(w.remote_as(i, b.device_key())), &other.owner());
+        assert!(its.list("stripes/").is_err());
+        assert!(its.put("pieces/zz/new", b"more").is_err());
+        assert!(w.remote_as(i, b.device_key()).free().is_err());
+        assert!(bx.server.serves(&w.keys.owner()));
+    }
+    // signed again with the same storage name: a removal stays once seen
+    for bx in &w.boxes {
+        bx.removed.note(&[other.owner()], now()).unwrap();
+    }
+    table.lock().unwrap().as_mut().unwrap().insert(other.owner(), other.owner());
+    for bx in &w.boxes {
+        assert!(!bx.server.serves(&other.owner()));
+    }
+    // the first member as before
+    assert_eq!(a.get("mine").unwrap(), fa);
+    a.put("later", &data(50_000, 43)).unwrap();
+    a.sync().unwrap();
 }
 
 // A box with no users log takes the first root's chains only: no hand-over,

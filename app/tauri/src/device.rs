@@ -249,6 +249,7 @@ impl Device {
         let key = HeldKey::load(self.store.as_ref(), pin)?;
         let mut client =
             Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.net.locate(&mut client);
         if let Err(e) = client.take_inbox() {
@@ -285,7 +286,9 @@ impl Device {
         if client.account().member(&me).is_none() && !by_recovery {
             return Err("this device was removed from the account".into());
         }
-        // boxes another device added, and this device's own key once listed
+        // boxes another device added, the fleet's new ones, and this
+        // device's own key once listed
+        self.learn_boxes(client);
         self.net.connect(client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);

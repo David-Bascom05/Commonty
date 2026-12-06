@@ -384,7 +384,8 @@ Nobody should be able to put an account, a box and a place together.
   bank and disks by their partitions' random ids, its public keys and its
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails
-  on them. The storage owners' keys are in each storing box's sealed secrets. The
+  on them. Boxes learn their members from the users log (storage.md,
+  Placement); storage keys from before it are only in a box's sealed secrets. The
   owner's own name for a box is in their "this box is mine" record, seen only
   by them. Another person's box is in neither (os.md, Other people's boxes).
 
@@ -467,7 +468,9 @@ Built:
   the person verified, a password, the recovery key, the reminder, revoking
   a device or way at the users Worker and the boxes, asked again for
   revokes and changes to the ways in, and replacing the recovery key
-  (Settings, Account; `rotate-root` at the users Worker).
+  (Settings, Account; `rotate-root` at the users Worker). Every device,
+  the first of a new member's included, learns the fleet's boxes from the
+  storage Worker, signed with its key (storage.md, Placement).
 - A test from end to end, headless: the command makes the first invite, the
   first person signs up with it and invites, a device signs up with a held
   name, a second joins by code
@@ -499,16 +502,14 @@ Not yet:
 - Security keys and passkeys on real hardware: compile-checked for Linux,
   Windows and Android, tested with a stand-in key only; Mac compiles on
   GitHub's runners only.
-- A new device signing in with a security key, a passkey, a password or the
-  recovery key learns its boxes from the storage Worker, which is not
-  deployed; approval by a device already in brings the boxes with it.
 - Asking again before deleting for good and before sharing with someone new:
   with those features.
 - The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
 - Closing an account.
 - Organisations' MLS keys, and teams.
-- Upload tokens; boxes serve a list of owners meanwhile (storage.md).
+- Upload tokens, which bound what each member stores; boxes serve every
+  current member of the users log meanwhile, with no limit (storage.md).
 - Who may say a box is theirs: any member's device may add any box of the
   fleet to its account. Nothing proves a new slot at the storage Worker is a
   member's: that needs a proof of membership that does not say which
