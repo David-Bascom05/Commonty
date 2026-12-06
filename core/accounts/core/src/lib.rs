@@ -33,6 +33,7 @@ pub mod guess;
 pub mod hold;
 pub mod log;
 pub mod org;
+pub mod policy;
 pub mod signin;
 pub mod usage;
 pub mod username;
