@@ -28,7 +28,7 @@ theorem log.Account.Insts.CoreCloneClone.clone_spec (a : log.Account) :
     unfold alloc.vec.CloneVec.clone
     apply WP.spec_bind (Slice.clone_spec (fun x _ => name_clone x))
     intro s hs; simp [← hs]
-  simp only [key_clone, name_clone, bind_ok, lift]
+  simp only [key_clone, log.Kind.Insts.CoreCloneClone.clone, name_clone, bind_ok, lift]
   step with hc as ⟨ v, hv ⟩
   simp [hv, core.clone.impls.CloneU64.clone]
 

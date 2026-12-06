@@ -195,8 +195,13 @@ theorem len_eq_zero_iff (s : log.Names) :
     scalar_tac
 
 def newAccount (s : log.Names) (e : log.Entry) (n : username.Name) : log.Account :=
-  { key := e.signer, «name» := n, old := alloc.vec.Vec.new username.Name,
+  { key := e.signer, kind := .Person, «name» := n, old := alloc.vec.Vec.new username.Name,
     admin := decide (claimOwner s e = e.signer), renamed_at := 0#u64, seen := e.at }
+
+/-- The account a Found entry adds: the organisation's key and name, its founder the signer. -/
+def foundAccount (e : log.Entry) (n : username.Name) (k : Key) : log.Account :=
+  { key := k, kind := .Organisation e.signer, «name» := n, old := alloc.vec.Vec.new username.Name,
+    admin := false, renamed_at := 0#u64, seen := e.at }
 
 /-- `make_member` at the first account with key `k`, if there is one. -/
 def MemberAt (l l' : List log.Account) (k : Key) : Prop :=
@@ -230,6 +235,7 @@ def EffectPost (s : log.Names) (e : log.Entry) (s' : log.Names) : Prop :=
   | .Remove k => ∃ v w u, s' = { s with accounts := v, proposed := w, removed := u } ∧
       MemberAt s.accounts.val v.val k ∧ w.val = s.proposed.val.filter (fun x => decide (x ≠ k)) ∧
       u.val = s.removed.val ++ [k]
+  | .Found n k => ∃ v, s' = { s with accounts := v } ∧ v.val = s.accounts.val ++ [foundAccount e n k]
 
 @[step]
 theorem log.mark_seen_spec (l : alloc.vec.Vec log.Account) (a : Usize) (t : U64)
@@ -313,6 +319,11 @@ theorem log.effect_spec (s : log.Names) (e : log.Entry) (hc : Caps s) :
       exact Or.inr ⟨x.val, ⟨hx, hxk, hxb⟩, v, rfl, hx, hv⟩
   · step as ⟨ v, hv ⟩
     exact ⟨v, rfl, by simpa using hv⟩
+  pick_goal 3
+  · step as ⟨ n1, hn1 ⟩
+    step with alloc.vec.Vec.push_spec _ _ h1 as ⟨ v, hv ⟩
+    refine ⟨v, rfl, ?_⟩
+    rw [hv, hn1]; rfl
   all_goals
     step as ⟨ o, ho ⟩
     simp only [Vec.deref_val] at ho
