@@ -107,10 +107,23 @@ impl TestAgent {
         // the commands as cargo built them, beside the test, count as installed
         if let Some(deps) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
             let target = deps.parent().map(Path::to_path_buf).unwrap_or(deps.clone());
-            let built = ["git-remote-commonty", "git-lfs-commonty", "commonty-cli"]
+            let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+            // and the tools on PATH, which a build sandbox's own store (that
+            // its build user can write) would otherwise make the user's
+            let names = ["git-remote-commonty", "git-lfs-commonty", "commonty-cli", "git", "git-lfs", "sh", "bash"];
+            let built: Vec<PathBuf> = names
                 .iter()
-                .flat_map(|n| [deps.join(n), target.join(n)]);
-            commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built));
+                .flat_map(|n| [deps.join(n), target.join(n)].into_iter().chain(path.iter().map(move |d| d.join(n))))
+                .filter(|p| p.is_file())
+                .collect();
+            let exec = std::process::Command::new("git")
+                .arg("--exec-path")
+                .output()
+                .ok()
+                .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+                .into_iter()
+                .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()));
+            commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(built.into_iter().chain(exec)));
         }
         let backend = Arc::new(FileBackend {
             storage: storage.to_path_buf(),
