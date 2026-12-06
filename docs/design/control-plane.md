@@ -72,6 +72,42 @@ is genuinely necessary to protect the box or essential services.
 - Abuse bans, explicit cancellation and physical disappearance are separate
   causes; emergency-only resource preemption does not weaken those rules.
 
+## Controller authority and hostile boxes
+
+David's requirement: a malicious device must not gain control of the fleet.
+Treat ordinary member boxes as untrusted even when they claim to run an
+approved image. A physical owner controls the machine; a signed report
+proves which identity sent it, not that its health or capacity claims are
+true.
+
+- A box's credential authorizes only its own narrowly scoped reports and
+  assigned work. It is not an admin, controller, release-signing or fleet
+  provisioning credential. Joining more boxes never creates voting power
+  to appoint a controller or change the trust root.
+- Placement is not permission to access secrets or private data. The
+  relevant authority must independently check target eligibility and issue
+  only the scoped grants needed by that authorized instance or job.
+- Boxes validate commands against signed installed service contracts and
+  current authority. A plan cannot change admin membership, publish code,
+  bypass a ban or grant an arbitrary shell command.
+- Validate and bound reports and requests from hostile boxes. Cross-check
+  service readiness where possible; false metrics must not become new
+  privileges. Define availability/denial-of-service limits separately from
+  authorization guarantees.
+
+Proposed, not yet selected: place authoritative scheduling/coordination in
+Cloudflare Workers and Durable Objects, outside member hardware, alongside
+existing management services. Keep release/admin authority separate from
+routine scheduling. This trusts the deployed controller and its Cloudflare
+administration for availability and authorized scheduling, not individual
+member boxes. Deployment-account compromise remains a separate threat.
+
+If self-hosting is selected instead, specify an explicitly authorized
+controller set and its membership changes; do not elect authority from
+arbitrary member boxes. Under either model, a controller outage must not
+promote an untrusted worker. Specify which existing work continues and
+which exclusive operations stop when their grants expire.
+
 ## Requirement model to implement
 
 Each repository-defined service declares requirements in a structured
