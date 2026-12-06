@@ -493,3 +493,24 @@ test('a later box going silent halts the first box even if its alarm is delayed'
   later(16 * 60);
   assert.match((await may('first', 5, [])).why, /later.*entire rollout paused/);
 });
+
+test('rollback outcomes are per box, survive restart and retry mail failures', async () => {
+  const [s, k] = await fleet('a', 'b');
+  const rollback = { counter: 9, target: 4, withdrawn: 8 };
+  s.env.MAIL.broken = true;
+  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
+  s.env.MAIL.broken = false;
+  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
+  s.env.FLEET.get('fleet').restart();
+  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
+  await s.report('a', k.a, [...well, release(9, { authorized: 9, rollback })]);
+  await s.report('b', k.b, [...well, release(8, { authorized: 9, rollback, failed: 9 })]);
+  const outcomes = s.mail.filter((m) => /: rollback/.test(m.subject));
+  assert.deepEqual(outcomes.map((m) => m.subject), [
+    'Commonty: a: rollback 0.9 pending', 'Commonty: a: rollback 0.9 kept', 'Commonty: b: rollback 0.9 failed',
+  ]);
+  const [status, body] = await s.order('status');
+  assert.equal(status, 200);
+  assert.equal(JSON.parse(body).find((b) => b.box === 'b').release.failed, 9);
+  assert.equal((await s.report('a', k.a, [...well, release(9, { rollback: { ...rollback, target: 9 } })]))[0], 400);
+});

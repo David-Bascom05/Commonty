@@ -99,6 +99,10 @@ remain possible under the existing boot-failure limits. The agent starts the
 rollback without the nightly window or rollout delay, and boots the selected
 system immediately when its software changes. It does not restore user data.
 An offline box follows the newest signed authorization when it returns.
+Each box retains the rollback intent and reports pending, on-trial, kept, failed
+or superseded outcomes. Those transitions are emailed to configured admins,
+retrying after mail failure; `commonty alerts status --key <admin-key>` shows the
+last reported outcome for each box and separately marks silence.
 
 A release regression pauses the entire rollout durably, including its first
 box, and emails every configured admin recipient. A mail outage does not clear

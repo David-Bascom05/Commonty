@@ -144,7 +144,7 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
     }
     state.authorize(release.counter);
     if let Some(rollback) = &release.rollback {
-        state.withdraw(rollback);
+        state.withdraw(release.counter, rollback);
         println!(
             "release {} withdraws {} and restores software from {}",
             release.counter, rollback.withdrawn, rollback.target

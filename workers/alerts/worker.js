@@ -69,12 +69,16 @@ function checksOf(report) {
   if (!Array.isArray(list) || list.length > MOST_CHECKS) throw new Error('not a report');
   let release = null;
   const checks = [];
-  for (const { name, ok, detail, kept, trial, booted, failed, bootId } of list) {
+  for (const { name, ok, detail, kept, trial, booted, failed, bootId, authorized, rollback } of list) {
     if (typeof name !== 'string' || !NAME.test(name) || typeof ok !== 'boolean') throw new Error('not a check');
     if (name === 'release') {
       if (![kept, trial, failed].every(counter) || typeof booted !== 'boolean') throw new Error('not a release');
       if (bootId !== undefined && (typeof bootId !== 'string' || !/^[a-f0-9-]{36}$/.test(bootId))) throw new Error('not a boot identifier');
-      release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null, bootId: bootId ?? null };
+      if (!counter(authorized)) throw new Error('not an authorization');
+      if (rollback != null && (![rollback.counter, rollback.target, rollback.withdrawn].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+          !(rollback.target < rollback.withdrawn && rollback.withdrawn < rollback.counter))) throw new Error('not a rollback');
+      release = { kept: kept ?? null, trial: trial ?? null, booted, failed: failed ?? null, bootId: bootId ?? null,
+        authorized: authorized ?? null, rollback: rollback ?? null };
     } else {
       checks.push({ name, ok, detail: plain(detail ?? '') });
     }
@@ -213,6 +217,15 @@ export class Box {
       const box = await this.storage.get('box');
       await tell(this.env.FLEET, 'fleet', '/observed', { box: box.name, failure: recorded });
     }
+    if (release.rollback) {
+      const box = await this.storage.get('box');
+      const { counter, target, withdrawn } = release.rollback;
+      const outcome = release.authorized > counter ? 'superseded'
+        : release.failed === counter ? 'failed'
+          : release.trial === counter ? 'on trial'
+            : release.kept === counter && release.booted ? 'kept' : 'pending';
+      await tell(this.env.FLEET, 'fleet', '/outcome', { box: box.name, counter, target, withdrawn, outcome });
+    }
   }
 
   // May this box start a release? Asked as a report is: signed with its TPM
@@ -335,6 +348,7 @@ export class Fleet {
     if (path === '/boxes') return this.boxes(body);
     if (path === '/rollout') return this.rollout(body);
     if (path === '/observed') return this.observed(body);
+    if (path === '/outcome') return this.outcome(body);
     return this.admin(body);
   }
 
@@ -450,6 +464,28 @@ export class Fleet {
     const resumed = (await this.storage.get('resumed')) ?? {};
     if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && failure.at > (resumed[failure.counter] ?? 0)) {
       await this.pause(failure.counter, [[box, failure.why]]);
+    }
+    return text(200);
+  }
+
+  async outcome({ box, counter, target, withdrawn, outcome }) {
+    const list = await this.storage.get('list');
+    if (!list?.boxes?.[box]) return text(403);
+    const told = (await this.storage.get('outcomes')) ?? [];
+    const key = `${counter}:${box}:${outcome}`;
+    if (!told.includes(key)) {
+      try {
+        for (const owner of Object.keys(JSON.parse(this.env.OWNERS))) {
+          await send(this.env, owner, `${box}: rollback 0.${counter} ${outcome}`, [
+            `${box}: rollback order 0.${counter} restoring software from 0.${target}, withdrawing 0.${withdrawn}: ${outcome}.`,
+            'User data is not restored. Other boxes may have different outcomes; check fleet status.',
+          ]);
+        }
+        told.push(key);
+        await this.storage.put('outcomes', told.slice(-128));
+      } catch (error) {
+        console.error(`not mailed: ${error.message}`);
+      }
     }
     return text(200);
   }

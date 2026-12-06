@@ -27,6 +27,8 @@ pub struct State {
     /// Releases explicitly withdrawn by a signed rollback. Kept separate
     /// from local boot failures so reporting does not blame this machine.
     pub withdrawn: Vec<u64>,
+    /// Last signed rollback accepted here, for per-box outcome reporting.
+    pub rollback: Option<RollbackIntent>,
     /// releases that went away before their system ever ran, and how often
     unreached: BTreeMap<u64, u32>,
     /// the trial release whose system has run
@@ -35,6 +37,13 @@ pub struct State {
     /// is not healthy until it has (docs/design/os.md, Update order and
     /// reboots), and if booting it fails the release before it comes back
     pub unbooted: Option<Unbooted>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct RollbackIntent {
+    pub counter: u64,
+    pub target: u64,
+    pub withdrawn: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -109,7 +118,12 @@ impl State {
     /// Called only after signature/shape validation and plan == Try. Persist
     /// before touching software so an interrupted rollback still blocks the
     /// withdrawn manifest. The replacement's new counter remains monotonic.
-    pub fn withdraw(&mut self, rollback: &crate::release::Rollback) {
+    pub fn withdraw(&mut self, counter: u64, rollback: &crate::release::Rollback) {
+        self.rollback = Some(RollbackIntent {
+            counter,
+            target: rollback.target,
+            withdrawn: rollback.withdrawn,
+        });
         if !self.withdrawn.contains(&rollback.withdrawn) {
             self.withdrawn.push(rollback.withdrawn);
         }
@@ -257,11 +271,12 @@ mod tests {
             withdrawn: 8,
             target: 4,
         };
-        state.withdraw(&rollback);
-        state.withdraw(&rollback);
+        state.withdraw(9, &rollback);
+        state.withdraw(9, &rollback);
         state.save(dir.path()).unwrap();
         let mut state = State::load(dir.path()).unwrap();
         assert_eq!(state.withdrawn, [8]);
+        assert_eq!(state.rollback.as_ref().unwrap().counter, 9);
         assert_eq!(state.plan(8), Plan::Failed);
         assert_eq!(state.plan(9), Plan::Try);
         // Restoring release 4's software is release 9, not a lower counter.
@@ -277,7 +292,7 @@ mod tests {
         // release becomes eligible again, even though software stayed old.
         let mut failed = State::default();
         failed.kept(&trial(4, true));
-        failed.withdraw(&rollback);
+        failed.withdraw(9, &rollback);
         failed.authorize(9);
         failed.reached(9);
         failed.gave_up(&trial(9, true));

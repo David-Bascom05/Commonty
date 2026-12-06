@@ -125,7 +125,8 @@ checks() {
   boot_id=$(cat /proc/sys/kernel/random/boot_id)
   if [ -s "$state" ]; then
     jq -c --arg bootId "$boot_id" '{name: "release", ok: true, detail: "", kept: .counter, trial: .trial.counter,
-      booted: (.unbooted == null), bootId: $bootId, failed: (.failed | max)}' "$state"
+      booted: (.unbooted == null), bootId: $bootId, failed: (.failed | max),
+      authorized: .authorized, rollback: .rollback}' "$state"
   else
     jq -cn --arg bootId "$boot_id" '{name: "release", ok: true, detail: "", kept: null, trial: null, booted: true, bootId: $bootId, failed: null}'
   fi
