@@ -680,6 +680,7 @@ impl Service {
         for (k, v) in stored {
             if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) {
                 s.content.supply(&k, Some(v));
+                continue;
             } else if k == crate::admission::STORED {
                 s.fleet = serde_json::from_str(&v).map_err(|_| Failure::Corrupt(u64::MAX))?;
                 continue;
