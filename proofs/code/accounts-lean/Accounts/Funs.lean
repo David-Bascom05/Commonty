@@ -25,6 +25,4650 @@ noncomputable section
 
 namespace AccountsCore
 
+/-- Trait implementation: [core::array::equality::{impl core::cmp::PartialEq<[U; N]> for [T; N]}]
+    Source: '/rustc/library/core/src/array/equality.rs', lines 5:0-7:28
+    Name pattern: [core::cmp::PartialEq<[@T; @N], [@U; @N]>] -/
+@[reducible, rust_trait_impl "core::cmp::PartialEq<[@T; @N], [@U; @N]>"]
+def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
+  (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Array T N)
+  (Array U N) := {
+  eq := core.array.equality.PartialEqArray.eq cmpPartialEqInst
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Rung}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 17:9-17:14
+    Visibility: public -/
+def access.Rung.Insts.CoreCloneClone.clone
+  (self : access.Rung) : Result access.Rung := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Rung}]
+    Source: 'core/accounts/core/src/access.rs', lines 17:9-17:14 -/
+@[reducible]
+def access.Rung.Insts.CoreCloneClone : core.clone.Clone access.Rung := {
+  clone := access.Rung.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Rung}]
+    Source: 'core/accounts/core/src/access.rs', lines 17:16-17:20 -/
+@[reducible]
+def access.Rung.Insts.CoreMarkerCopy : core.marker.Copy access.Rung := {
+  cloneInst := access.Rung.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Rung}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 17:22-17:27
+    Visibility: public -/
+def access.Rung.Insts.CoreFmtDebug.fmt
+  (self : access.Rung) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Rung.Read =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Read Comment Write Manage Owner") 0#usize
+  | access.Rung.Comment =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Read Comment Write Manage Owner") 5#usize
+  | access.Rung.Write =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Read Comment Write Manage Owner") 13#usize
+  | access.Rung.Manage =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Read Comment Write Manage Owner") 19#usize
+  | access.Rung.Owner =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Read Comment Write Manage Owner") 26#usize
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Rung}]
+    Source: 'core/accounts/core/src/access.rs', lines 17:22-17:27 -/
+@[reducible]
+def access.Rung.Insts.CoreFmtDebug : core.fmt.Debug access.Rung := {
+  fmt := access.Rung.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Rung> for commonty_accounts_core::access::Rung}::eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 17:29-17:38
+    Visibility: public -/
+def access.Rung.Insts.CoreCmpPartialEqRung.eq
+  (self : access.Rung) (other : access.Rung) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Rung> for commonty_accounts_core::access::Rung}]
+    Source: 'core/accounts/core/src/access.rs', lines 17:29-17:38 -/
+@[reducible]
+def access.Rung.Insts.CoreCmpPartialEqRung : core.cmp.PartialEq access.Rung
+  access.Rung := {
+  eq := access.Rung.Insts.CoreCmpPartialEqRung.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Rung}]
+    Source: 'core/accounts/core/src/access.rs', lines 17:29-17:38 -/
+@[reducible]
+def access.Rung.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq access.Rung := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Rung}]
+    Source: 'core/accounts/core/src/access.rs', lines 17:40-17:42 -/
+@[reducible]
+impl_def access.Rung.Insts.CoreCmpEq : core.cmp.Eq access.Rung := {
+  partialEqInst := access.Rung.Insts.CoreCmpPartialEqRung
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    access.Rung.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::access::level]:
+    Source: 'core/accounts/core/src/access.rs', lines 31:0-39:1
+    Visibility: public -/
+def access.level (r : access.Rung) : Result Std.U8 := do
+  match r with
+  | access.Rung.Read => ok 1#u8
+  | access.Rung.Comment => ok 2#u8
+  | access.Rung.Write => ok 3#u8
+  | access.Rung.Manage => ok 4#u8
+  | access.Rung.Owner => ok 5#u8
+
+/-- [commonty_accounts_core::access::default_rung]:
+    Source: 'core/accounts/core/src/access.rs', lines 42:0-49:1
+    Visibility: public -/
+def access.default_rung (r : org.Role) : Result access.Rung := do
+  match r with
+  | org.Role.Owner => ok access.Rung.Owner
+  | org.Role.Admin => ok access.Rung.Manage
+  | org.Role.Member => ok access.Rung.Write
+  | org.Role.Guest => ok access.Rung.Read
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Service}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 51:9-51:14
+    Visibility: public -/
+def access.Service.Insts.CoreCloneClone.clone
+  (self : access.Service) : Result access.Service := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Service}]
+    Source: 'core/accounts/core/src/access.rs', lines 51:9-51:14 -/
+@[reducible]
+def access.Service.Insts.CoreCloneClone : core.clone.Clone access.Service := {
+  clone := access.Service.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Service}]
+    Source: 'core/accounts/core/src/access.rs', lines 51:16-51:20 -/
+@[reducible]
+def access.Service.Insts.CoreMarkerCopy : core.marker.Copy access.Service := {
+  cloneInst := access.Service.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Service}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 51:22-51:27
+    Visibility: public -/
+def access.Service.Insts.CoreFmtDebug.fmt
+  (self : access.Service) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Service.Files => core.fmt.Formatter.write_str f (toStr "Files")
+  | access.Service.Git => core.fmt.Formatter.write_str f (toStr "Git")
+  | access.Service.Photos => core.fmt.Formatter.write_str f (toStr "Photos")
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Service}]
+    Source: 'core/accounts/core/src/access.rs', lines 51:22-51:27 -/
+@[reducible]
+def access.Service.Insts.CoreFmtDebug : core.fmt.Debug access.Service := {
+  fmt := access.Service.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Service> for commonty_accounts_core::access::Service}::eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 51:29-51:38
+    Visibility: public -/
+def access.Service.Insts.CoreCmpPartialEqService.eq
+  (self : access.Service) (other : access.Service) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Service> for commonty_accounts_core::access::Service}]
+    Source: 'core/accounts/core/src/access.rs', lines 51:29-51:38 -/
+@[reducible]
+def access.Service.Insts.CoreCmpPartialEqService : core.cmp.PartialEq
+  access.Service access.Service := {
+  eq := access.Service.Insts.CoreCmpPartialEqService.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Service}]
+    Source: 'core/accounts/core/src/access.rs', lines 51:29-51:38 -/
+@[reducible]
+def access.Service.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq access.Service := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Service}]
+    Source: 'core/accounts/core/src/access.rs', lines 51:40-51:42 -/
+@[reducible]
+impl_def access.Service.Insts.CoreCmpEq : core.cmp.Eq access.Service := {
+  partialEqInst := access.Service.Insts.CoreCmpPartialEqService
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    access.Service.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::access::SERVICES]
+    Source: 'core/accounts/core/src/access.rs', lines 58:0-58:30
+    Visibility: public -/
+@[global_simps, irreducible] def access.SERVICES : Std.Usize := 3#usize
+
+/-- [commonty_accounts_core::access::service_at]:
+    Source: 'core/accounts/core/src/access.rs', lines 60:0-66:1
+    Visibility: public -/
+def access.service_at (i : Std.Usize) : Result access.Service := do
+  match i.val with
+  | 0 => ok access.Service.Files
+  | 1 => ok access.Service.Git
+  | _ => ok access.Service.Photos
+
+/-- [commonty_accounts_core::access::same_service]:
+    Source: 'core/accounts/core/src/access.rs', lines 68:0-75:1
+    Visibility: public -/
+def access.same_service
+  (a : access.Service) (b : access.Service) : Result Bool := do
+  match a with
+  | access.Service.Files =>
+    match b with
+    | access.Service.Files => ok true
+    | access.Service.Git => ok false
+    | access.Service.Photos => ok false
+  | access.Service.Git =>
+    match b with
+    | access.Service.Files => ok false
+    | access.Service.Git => ok true
+    | access.Service.Photos => ok false
+  | access.Service.Photos =>
+    match b with
+    | access.Service.Files => ok false
+    | access.Service.Git => ok false
+    | access.Service.Photos => ok true
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Where}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 80:9-80:14
+    Visibility: public -/
+def access.Where.Insts.CoreCloneClone.clone
+  (self : access.Where) : Result access.Where := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Where}]
+    Source: 'core/accounts/core/src/access.rs', lines 80:9-80:14 -/
+@[reducible]
+def access.Where.Insts.CoreCloneClone : core.clone.Clone access.Where := {
+  clone := access.Where.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Where}]
+    Source: 'core/accounts/core/src/access.rs', lines 80:16-80:20 -/
+@[reducible]
+def access.Where.Insts.CoreMarkerCopy : core.marker.Copy access.Where := {
+  cloneInst := access.Where.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Where}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 80:22-80:27
+    Visibility: public -/
+def access.Where.Insts.CoreFmtDebug.fmt
+  (self : access.Where) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Where.Everything =>
+    core.fmt.Formatter.write_str f (toStr "Everything")
+  | access.Where.Service __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared access.Service.Insts.CoreFmtDebug)
+        __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Service") __self_01
+  | access.Where.Thing __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ access.Service.Insts.CoreFmtDebug __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Thing") __self_01
+      __self_11
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Where}]
+    Source: 'core/accounts/core/src/access.rs', lines 80:22-80:27 -/
+@[reducible]
+def access.Where.Insts.CoreFmtDebug : core.fmt.Debug access.Where := {
+  fmt := access.Where.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Where> for commonty_accounts_core::access::Where}::eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 80:29-80:38
+    Visibility: public -/
+def access.Where.Insts.CoreCmpPartialEqWhere.eq
+  (self : access.Where) (other : access.Where) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | access.Where.Everything => ok true
+    | access.Where.Service __self_0 =>
+      match other with
+      | access.Where.Everything => ok true
+      | access.Where.Service __arg1_0 =>
+        access.Service.Insts.CoreCmpPartialEqService.eq __self_0 __arg1_0
+      | access.Where.Thing _ _ => ok true
+    | access.Where.Thing __self_0 __self_1 =>
+      match other with
+      | access.Where.Everything => ok true
+      | access.Where.Service _ => ok true
+      | access.Where.Thing __arg1_0 __arg1_1 =>
+        let b ←
+          access.Service.Insts.CoreCmpPartialEqService.eq __self_0 __arg1_0
+        if b
+        then
+          core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 __self_1
+            __arg1_1
+        else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Where> for commonty_accounts_core::access::Where}]
+    Source: 'core/accounts/core/src/access.rs', lines 80:29-80:38 -/
+@[reducible]
+def access.Where.Insts.CoreCmpPartialEqWhere : core.cmp.PartialEq access.Where
+  access.Where := {
+  eq := access.Where.Insts.CoreCmpPartialEqWhere.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Where}]
+    Source: 'core/accounts/core/src/access.rs', lines 80:29-80:38 -/
+@[reducible]
+def access.Where.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq access.Where := {
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Where}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 80:40-80:42
+    Visibility: public -/
+def access.Where.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : access.Where) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Where}]
+    Source: 'core/accounts/core/src/access.rs', lines 80:40-80:42 -/
+@[reducible]
+def access.Where.Insts.CoreCmpEq : core.cmp.Eq access.Where := {
+  partialEqInst := access.Where.Insts.CoreCmpPartialEqWhere
+  assert_fields_are_eq := access.Where.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::log::same_key]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 179:4-186:1
+    Visibility: public -/
+@[rust_loop]
+def log.same_key_loop
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  if i < 32#usize
+  then
+    let i1 ← Array.index_usize a i
+    let i2 ← Array.index_usize b i
+    if i1 != i2
+    then ok false
+    else let i3 ← i + 1#usize
+         log.same_key_loop a b i3
+  else ok true
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::same_key]:
+    Source: 'core/accounts/core/src/log.rs', lines 177:0-186:1
+    Visibility: public -/
+@[reducible]
+def log.same_key
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) : Result Bool := do
+  log.same_key_loop a b 0#usize
+
+/-- [commonty_accounts_core::access::covers]:
+    Source: 'core/accounts/core/src/access.rs', lines 88:0-101:1
+    Visibility: public -/
+def access.covers
+  (outer : access.Where) (inner : access.Where) : Result Bool := do
+  match outer with
+  | access.Where.Everything => ok true
+  | access.Where.Service s =>
+    match inner with
+    | access.Where.Everything => ok false
+    | access.Where.Service t => access.same_service s t
+    | access.Where.Thing t _ => access.same_service s t
+  | access.Where.Thing s a =>
+    match inner with
+    | access.Where.Everything => ok false
+    | access.Where.Service _ => ok false
+    | access.Where.Thing t b =>
+      let b1 ← access.same_service s t
+      if b1
+      then log.same_key a b
+      else ok false
+
+/-- [commonty_accounts_core::access::same_where]:
+    Source: 'core/accounts/core/src/access.rs', lines 103:0-105:1
+    Visibility: public -/
+def access.same_where (a : access.Where) (b : access.Where) : Result Bool := do
+  let b1 ← access.covers a b
+  if b1
+  then access.covers b a
+  else ok false
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Who}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 107:9-107:14
+    Visibility: public -/
+def access.Who.Insts.CoreCloneClone.clone
+  (self : access.Who) : Result access.Who := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Who}]
+    Source: 'core/accounts/core/src/access.rs', lines 107:9-107:14 -/
+@[reducible]
+def access.Who.Insts.CoreCloneClone : core.clone.Clone access.Who := {
+  clone := access.Who.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Who}]
+    Source: 'core/accounts/core/src/access.rs', lines 107:16-107:20 -/
+@[reducible]
+def access.Who.Insts.CoreMarkerCopy : core.marker.Copy access.Who := {
+  cloneInst := access.Who.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Who}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 107:22-107:27
+    Visibility: public -/
+def access.Who.Insts.CoreFmtDebug.fmt
+  (self : access.Who) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Who.Person __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Person") __self_01
+  | access.Who.Team __self_0 =>
+    let __self_01 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Team") __self_01
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Who}]
+    Source: 'core/accounts/core/src/access.rs', lines 107:22-107:27 -/
+@[reducible]
+def access.Who.Insts.CoreFmtDebug : core.fmt.Debug access.Who := {
+  fmt := access.Who.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Who> for commonty_accounts_core::access::Who}::eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 107:29-107:38
+    Visibility: public -/
+def access.Who.Insts.CoreCmpPartialEqWho.eq
+  (self : access.Who) (other : access.Who) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | access.Who.Person __self_0 =>
+      match other with
+      | access.Who.Person __arg1_0 =>
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 __self_0
+          __arg1_0
+      | access.Who.Team _ => fail panic
+    | access.Who.Team __self_0 =>
+      match other with
+      | access.Who.Person _ => fail panic
+      | access.Who.Team __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Who> for commonty_accounts_core::access::Who}]
+    Source: 'core/accounts/core/src/access.rs', lines 107:29-107:38 -/
+@[reducible]
+def access.Who.Insts.CoreCmpPartialEqWho : core.cmp.PartialEq access.Who
+  access.Who := {
+  eq := access.Who.Insts.CoreCmpPartialEqWho.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Who}]
+    Source: 'core/accounts/core/src/access.rs', lines 107:29-107:38 -/
+@[reducible]
+def access.Who.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq access.Who := {
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Who}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 107:40-107:42
+    Visibility: public -/
+def access.Who.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : access.Who) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Who}]
+    Source: 'core/accounts/core/src/access.rs', lines 107:40-107:42 -/
+@[reducible]
+def access.Who.Insts.CoreCmpEq : core.cmp.Eq access.Who := {
+  partialEqInst := access.Who.Insts.CoreCmpPartialEqWho
+  assert_fields_are_eq := access.Who.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::access::same_who]:
+    Source: 'core/accounts/core/src/access.rs', lines 113:0-119:1
+    Visibility: public -/
+def access.same_who (a : access.Who) (b : access.Who) : Result Bool := do
+  match a with
+  | access.Who.Person x =>
+    match b with
+    | access.Who.Person y => log.same_key x y
+    | access.Who.Team _ => ok false
+  | access.Who.Team x =>
+    match b with
+    | access.Who.Person _ => ok false
+    | access.Who.Team y => ok (x = y)
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Grant}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 121:9-121:14
+    Visibility: public -/
+def access.Grant.Insts.CoreCloneClone.clone
+  (self : access.Grant) : Result access.Grant := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Grant}]
+    Source: 'core/accounts/core/src/access.rs', lines 121:9-121:14 -/
+@[reducible]
+def access.Grant.Insts.CoreCloneClone : core.clone.Clone access.Grant := {
+  clone := access.Grant.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Grant}]
+    Source: 'core/accounts/core/src/access.rs', lines 121:16-121:20 -/
+@[reducible]
+def access.Grant.Insts.CoreMarkerCopy : core.marker.Copy access.Grant := {
+  cloneInst := access.Grant.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Grant}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 121:22-121:27
+    Visibility: public -/
+def access.Grant.Insts.CoreFmtDebug.fmt
+  (self : access.Grant) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ access.Who.Insts.CoreFmtDebug self.who
+  let dyn1 := Dyn.mk _ access.Rung.Insts.CoreFmtDebug self.rung
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared access.Where.Insts.CoreFmtDebug) self.at
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr "Grant who rung at")
+    dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Grant}]
+    Source: 'core/accounts/core/src/access.rs', lines 121:22-121:27 -/
+@[reducible]
+def access.Grant.Insts.CoreFmtDebug : core.fmt.Debug access.Grant := {
+  fmt := access.Grant.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Team}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 128:9-128:14
+    Visibility: public -/
+def access.Team.Insts.CoreCloneClone.clone
+  (self : access.Team) : Result access.Team := do
+  let i ← lift (core.clone.impls.CloneU64.clone self.id)
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU8 self.name
+  let v1 ←
+    alloc.vec.CloneVec.clone (core.clone.CloneArray 32#usize
+      core.clone.CloneU8) self.people
+  ok { id := i, «name» := v, people := v1 }
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Team}]
+    Source: 'core/accounts/core/src/access.rs', lines 128:9-128:14 -/
+@[reducible]
+def access.Team.Insts.CoreCloneClone : core.clone.Clone access.Team := {
+  clone := access.Team.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Team}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 128:16-128:21
+    Visibility: public -/
+def access.Team.Insts.CoreFmtDebug.fmt
+  (self : access.Team) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.id
+  let dyn1 := Dyn.mk _ (core.fmt.DebugVec core.fmt.DebugU8) self.name
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec (Array.Insts.CoreFmtDebug
+      32#usize core.fmt.DebugU8))) self.people
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr "Team id name people")
+    dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Team}]
+    Source: 'core/accounts/core/src/access.rs', lines 128:16-128:21 -/
+@[reducible]
+def access.Team.Insts.CoreFmtDebug : core.fmt.Debug access.Team := {
+  fmt := access.Team.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::KeySet}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 139:9-139:14
+    Visibility: public -/
+def access.KeySet.Insts.CoreCloneClone.clone
+  (self : access.KeySet) : Result access.KeySet := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::KeySet}]
+    Source: 'core/accounts/core/src/access.rs', lines 139:9-139:14 -/
+@[reducible]
+def access.KeySet.Insts.CoreCloneClone : core.clone.Clone access.KeySet := {
+  clone := access.KeySet.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::KeySet}]
+    Source: 'core/accounts/core/src/access.rs', lines 139:16-139:20 -/
+@[reducible]
+def access.KeySet.Insts.CoreMarkerCopy : core.marker.Copy access.KeySet := {
+  cloneInst := access.KeySet.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::KeySet}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 139:22-139:27
+    Visibility: public -/
+def access.KeySet.Insts.CoreFmtDebug.fmt
+  (self : access.KeySet) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ access.Where.Insts.CoreFmtDebug self.at
+  let dyn1 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.epoch
+  core.fmt.Formatter.debug_struct_field2_finish f (toStr "KeySet at epoch") dyn
+    dyn1
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::KeySet}]
+    Source: 'core/accounts/core/src/access.rs', lines 139:22-139:27 -/
+@[reducible]
+def access.KeySet.Insts.CoreFmtDebug : core.fmt.Debug access.KeySet := {
+  fmt := access.KeySet.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Made}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 146:9-146:14
+    Visibility: public -/
+def access.Made.Insts.CoreCloneClone.clone
+  (self : access.Made) : Result access.Made := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Made}]
+    Source: 'core/accounts/core/src/access.rs', lines 146:9-146:14 -/
+@[reducible]
+def access.Made.Insts.CoreCloneClone : core.clone.Clone access.Made := {
+  clone := access.Made.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Made}]
+    Source: 'core/accounts/core/src/access.rs', lines 146:16-146:20 -/
+@[reducible]
+def access.Made.Insts.CoreMarkerCopy : core.marker.Copy access.Made := {
+  cloneInst := access.Made.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Made}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 146:22-146:27
+    Visibility: public -/
+def access.Made.Insts.CoreFmtDebug.fmt
+  (self : access.Made) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.by
+  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.since
+  let dyn2 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.sets
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr "Made by since sets")
+    dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Made}]
+    Source: 'core/accounts/core/src/access.rs', lines 146:22-146:27 -/
+@[reducible]
+def access.Made.Insts.CoreFmtDebug : core.fmt.Debug access.Made := {
+  fmt := access.Made.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Kind}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 153:9-153:14
+    Visibility: public -/
+def access.Kind.Insts.CoreCloneClone.clone
+  (self : access.Kind) : Result access.Kind := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Kind}]
+    Source: 'core/accounts/core/src/access.rs', lines 153:9-153:14 -/
+@[reducible]
+def access.Kind.Insts.CoreCloneClone : core.clone.Clone access.Kind := {
+  clone := access.Kind.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Kind}]
+    Source: 'core/accounts/core/src/access.rs', lines 153:16-153:20 -/
+@[reducible]
+def access.Kind.Insts.CoreMarkerCopy : core.marker.Copy access.Kind := {
+  cloneInst := access.Kind.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Kind}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 153:22-153:27
+    Visibility: public -/
+def access.Kind.Insts.CoreFmtDebug.fmt
+  (self : access.Kind) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Kind.Family => core.fmt.Formatter.write_str f (toStr "Family")
+  | access.Kind.Work => core.fmt.Formatter.write_str f (toStr "Work")
+  | access.Kind.Personal => core.fmt.Formatter.write_str f (toStr "Personal")
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Kind}]
+    Source: 'core/accounts/core/src/access.rs', lines 153:22-153:27 -/
+@[reducible]
+def access.Kind.Insts.CoreFmtDebug : core.fmt.Debug access.Kind := {
+  fmt := access.Kind.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Kind> for commonty_accounts_core::access::Kind}::eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 153:29-153:38
+    Visibility: public -/
+def access.Kind.Insts.CoreCmpPartialEqKind.eq
+  (self : access.Kind) (other : access.Kind) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Kind> for commonty_accounts_core::access::Kind}]
+    Source: 'core/accounts/core/src/access.rs', lines 153:29-153:38 -/
+@[reducible]
+def access.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq access.Kind
+  access.Kind := {
+  eq := access.Kind.Insts.CoreCmpPartialEqKind.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Kind}]
+    Source: 'core/accounts/core/src/access.rs', lines 153:29-153:38 -/
+@[reducible]
+def access.Kind.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq access.Kind := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Kind}]
+    Source: 'core/accounts/core/src/access.rs', lines 153:40-153:42 -/
+@[reducible]
+impl_def access.Kind.Insts.CoreCmpEq : core.cmp.Eq access.Kind := {
+  partialEqInst := access.Kind.Insts.CoreCmpPartialEqKind
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    access.Kind.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Member}::clone]:
+    Source: 'core/accounts/core/src/org.rs', lines 68:9-68:14
+    Visibility: public -/
+def org.Member.Insts.CoreCloneClone.clone
+  (self : org.Member) : Result org.Member := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Member}]
+    Source: 'core/accounts/core/src/org.rs', lines 68:9-68:14 -/
+@[reducible]
+def org.Member.Insts.CoreCloneClone : core.clone.Clone org.Member := {
+  clone := org.Member.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Settings}::clone]:
+    Source: 'core/accounts/core/src/org.rs', lines 45:9-45:14
+    Visibility: public -/
+def org.Settings.Insts.CoreCloneClone.clone
+  (self : org.Settings) : Result org.Settings := do
+  ok self
+
+/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Org}::clone]:
+    Source: 'core/accounts/core/src/org.rs', lines 76:9-76:14
+    Visibility: public -/
+def org.Org.Insts.CoreCloneClone.clone (self : org.Org) : Result org.Org := do
+  let v ←
+    alloc.vec.CloneVec.clone org.Member.Insts.CoreCloneClone self.members
+  let i ← lift (core.clone.impls.CloneU64.clone self.epoch)
+  let s ← org.Settings.Insts.CoreCloneClone.clone self.settings
+  ok { members := v, epoch := i, settings := s }
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Access}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 161:9-161:14
+    Visibility: public -/
+def access.Access.Insts.CoreCloneClone.clone
+  (self : access.Access) : Result access.Access := do
+  let k ← access.Kind.Insts.CoreCloneClone.clone self.kind
+  let o ← org.Org.Insts.CoreCloneClone.clone self.org
+  let v ←
+    alloc.vec.CloneVec.clone access.Team.Insts.CoreCloneClone self.teams
+  let v1 ←
+    alloc.vec.CloneVec.clone access.Grant.Insts.CoreCloneClone self.grants
+  let v2 ←
+    alloc.vec.CloneVec.clone access.KeySet.Insts.CoreCloneClone self.keys
+  let i ← lift (core.clone.impls.CloneU64.clone self.next_epoch)
+  let v3 ←
+    alloc.vec.CloneVec.clone access.Made.Insts.CoreCloneClone self.made
+  let m ← access.Made.Insts.CoreCloneClone.clone self.made_all
+  let i1 ← lift (core.clone.impls.CloneU64.clone self.next_team)
+  let b ← lift (core.clone.impls.CloneBool.clone self.closed)
+  ok
+    {
+      kind := k,
+      org := o,
+      teams := v,
+      grants := v1,
+      keys := v2,
+      next_epoch := i,
+      made := v3,
+      made_all := m,
+      next_team := i1,
+      closed := b
+    }
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Access}]
+    Source: 'core/accounts/core/src/access.rs', lines 161:9-161:14 -/
+@[reducible]
+def access.Access.Insts.CoreCloneClone : core.clone.Clone access.Access := {
+  clone := access.Access.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Role}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 9:22-9:27
+    Visibility: public -/
+def org.Role.Insts.CoreFmtDebug.fmt
+  (self : org.Role) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | org.Role.Owner => core.fmt.Formatter.write_str f (toStr "Owner")
+  | org.Role.Admin => core.fmt.Formatter.write_str f (toStr "Admin")
+  | org.Role.Member => core.fmt.Formatter.write_str f (toStr "Member")
+  | org.Role.Guest => core.fmt.Formatter.write_str f (toStr "Guest")
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Role}]
+    Source: 'core/accounts/core/src/org.rs', lines 9:22-9:27 -/
+@[reducible]
+def org.Role.Insts.CoreFmtDebug : core.fmt.Debug org.Role := {
+  fmt := org.Role.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Member}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 68:22-68:27
+    Visibility: public -/
+def org.Member.Insts.CoreFmtDebug.fmt
+  (self : org.Member) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.key
+  let dyn1 := Dyn.mk _ org.Role.Insts.CoreFmtDebug self.role
+  let dyn2 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.since
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "Member key role since") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Member}]
+    Source: 'core/accounts/core/src/org.rs', lines 68:22-68:27 -/
+@[reducible]
+def org.Member.Insts.CoreFmtDebug : core.fmt.Debug org.Member := {
+  fmt := org.Member.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Removers}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 37:22-37:27
+    Visibility: public -/
+def org.Removers.Insts.CoreFmtDebug.fmt
+  (self : org.Removers) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | org.Removers.Owners => core.fmt.Formatter.write_str f (toStr "Owners")
+  | org.Removers.OwnersAndAdmins =>
+    core.fmt.Formatter.write_str f (toStr "OwnersAndAdmins")
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Removers}]
+    Source: 'core/accounts/core/src/org.rs', lines 37:22-37:27 -/
+@[reducible]
+def org.Removers.Insts.CoreFmtDebug : core.fmt.Debug org.Removers := {
+  fmt := org.Removers.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Leaving}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 29:22-29:27
+    Visibility: public -/
+def org.Leaving.Insts.CoreFmtDebug.fmt
+  (self : org.Leaving) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | org.Leaving.Go => core.fmt.Formatter.write_str f (toStr "Go")
+  | org.Leaving.Stay => core.fmt.Formatter.write_str f (toStr "Stay")
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Leaving}]
+    Source: 'core/accounts/core/src/org.rs', lines 29:22-29:27 -/
+@[reducible]
+def org.Leaving.Insts.CoreFmtDebug : core.fmt.Debug org.Leaving := {
+  fmt := org.Leaving.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::StorageMode}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 21:22-21:27
+    Visibility: public -/
+def org.StorageMode.Insts.CoreFmtDebug.fmt
+  (self : org.StorageMode) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | org.StorageMode.Shared => core.fmt.Formatter.write_str f (toStr "Shared")
+  | org.StorageMode.Owners => core.fmt.Formatter.write_str f (toStr "Owners")
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::StorageMode}]
+    Source: 'core/accounts/core/src/org.rs', lines 21:22-21:27 -/
+@[reducible]
+def org.StorageMode.Insts.CoreFmtDebug : core.fmt.Debug org.StorageMode := {
+  fmt := org.StorageMode.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Settings}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 45:22-45:27
+    Visibility: public -/
+def org.Settings.Insts.CoreFmtDebug.fmt
+  (self : org.Settings) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ org.StorageMode.Insts.CoreFmtDebug self.storage
+  let dyn1 := Dyn.mk _ org.Leaving.Insts.CoreFmtDebug self.leaving
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared org.Removers.Insts.CoreFmtDebug)
+      self.removers
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "Settings storage leaving removers") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Settings}]
+    Source: 'core/accounts/core/src/org.rs', lines 45:22-45:27 -/
+@[reducible]
+def org.Settings.Insts.CoreFmtDebug : core.fmt.Debug org.Settings := {
+  fmt := org.Settings.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Org}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 76:16-76:21
+    Visibility: public -/
+def org.Org.Insts.CoreFmtDebug.fmt
+  (self : org.Org) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (core.fmt.DebugVec org.Member.Insts.CoreFmtDebug) self.members
+  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.epoch
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared org.Settings.Insts.CoreFmtDebug)
+      self.settings
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "Org members epoch settings") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Org}]
+    Source: 'core/accounts/core/src/org.rs', lines 76:16-76:21 -/
+@[reducible]
+def org.Org.Insts.CoreFmtDebug : core.fmt.Debug org.Org := {
+  fmt := org.Org.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Access}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 161:16-161:21
+    Visibility: public -/
+def access.Access.Insts.CoreFmtDebug.fmt
+  (self : access.Access) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ access.Kind.Insts.CoreFmtDebug self.kind
+  let dyn1 := Dyn.mk _ org.Org.Insts.CoreFmtDebug self.org
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugVec access.Team.Insts.CoreFmtDebug) self.teams
+  let dyn3 :=
+    Dyn.mk _ (core.fmt.DebugVec access.Grant.Insts.CoreFmtDebug) self.grants
+  let dyn4 :=
+    Dyn.mk _ (core.fmt.DebugVec access.KeySet.Insts.CoreFmtDebug) self.keys
+  let dyn5 := Dyn.mk _ core.fmt.DebugU64 self.next_epoch
+  let dyn6 :=
+    Dyn.mk _ (core.fmt.DebugVec access.Made.Insts.CoreFmtDebug) self.made
+  let dyn7 := Dyn.mk _ access.Made.Insts.CoreFmtDebug self.made_all
+  let dyn8 := Dyn.mk _ core.fmt.DebugU64 self.next_team
+  let dyn9 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugBool) self.closed
+  let s :=
+    Array.to_slice
+      (Array.make 10#usize [
+        dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6, dyn7, dyn8, dyn9
+        ])
+  core.fmt.Formatter.debug_struct_fields_finish f (toStr
+    "Access kind org teams grants keys next_epoch made made_all next_team closed")
+    s
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Access}]
+    Source: 'core/accounts/core/src/access.rs', lines 161:16-161:21 -/
+@[reducible]
+def access.Access.Insts.CoreFmtDebug : core.fmt.Debug access.Access := {
+  fmt := access.Access.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::MAX_GRANTS]
+    Source: 'core/accounts/core/src/access.rs', lines 184:0-184:36
+    Visibility: public -/
+@[global_simps, irreducible] def access.MAX_GRANTS : Std.Usize := 16384#usize
+
+/-- [commonty_accounts_core::access::MAX_TEAMS]
+    Source: 'core/accounts/core/src/access.rs', lines 185:0-185:34
+    Visibility: public -/
+@[global_simps, irreducible] def access.MAX_TEAMS : Std.Usize := 1024#usize
+
+/-- [commonty_accounts_core::access::MAX_TEAM_PEOPLE]
+    Source: 'core/accounts/core/src/access.rs', lines 186:0-186:39
+    Visibility: public -/
+@[global_simps, irreducible]
+def access.MAX_TEAM_PEOPLE : Std.Usize := 256#usize
+
+/-- [commonty_accounts_core::access::MAX_ROLES]
+    Source: 'core/accounts/core/src/access.rs', lines 187:0-187:35
+    Visibility: public -/
+@[global_simps, irreducible] def access.MAX_ROLES : Std.Usize := 16384#usize
+
+/-- [commonty_accounts_core::access::MAX_MADE]
+    Source: 'core/accounts/core/src/access.rs', lines 190:0-190:31
+    Visibility: public -/
+@[global_simps, irreducible] def access.MAX_MADE : Std.U64 := 4096#u64
+
+/-- [commonty_accounts_core::access::MAX_MADE_ALL]
+    Source: 'core/accounts/core/src/access.rs', lines 192:0-192:36
+    Visibility: public -/
+@[global_simps, irreducible] def access.MAX_MADE_ALL : Std.U64 := 16384#u64
+
+/-- [commonty_accounts_core::access::MADE_WINDOW]
+    Source: 'core/accounts/core/src/access.rs', lines 193:0-193:42
+    Visibility: public -/
+@[global_simps, irreducible]
+def access.MADE_WINDOW : Result Std.U64 := do
+  let i ← 24#u64 * 60#u64
+  i * 60#u64
+
+/-- [commonty_accounts_core::access::TEAM_NAME]
+    Source: 'core/accounts/core/src/access.rs', lines 194:0-194:32
+    Visibility: public -/
+@[global_simps, irreducible] def access.TEAM_NAME : Std.Usize := 64#usize
+
+/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Role}::clone]:
+    Source: 'core/accounts/core/src/org.rs', lines 9:9-9:14
+    Visibility: public -/
+def org.Role.Insts.CoreCloneClone.clone
+  (self : org.Role) : Result org.Role := do
+  ok self
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Op}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 196:9-196:14
+    Visibility: public -/
+def access.Op.Insts.CoreCloneClone.clone
+  (self : access.Op) : Result access.Op := do
+  match self with
+  | access.Op.Add __self_0 __self_1 =>
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_0
+    let r ← org.Role.Insts.CoreCloneClone.clone __self_1
+    ok (access.Op.Add a r)
+  | access.Op.SetRole __self_0 __self_1 =>
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_0
+    let r ← org.Role.Insts.CoreCloneClone.clone __self_1
+    ok (access.Op.SetRole a r)
+  | access.Op.Remove __self_0 =>
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_0
+    ok (access.Op.Remove a)
+  | access.Op.Leave => ok access.Op.Leave
+  | access.Op.Configure __self_0 =>
+    let s ← org.Settings.Insts.CoreCloneClone.clone __self_0
+    ok (access.Op.Configure s)
+  | access.Op.Grant __self_0 =>
+    let g ← access.Grant.Insts.CoreCloneClone.clone __self_0
+    ok (access.Op.Grant g)
+  | access.Op.Ungrant __self_0 __self_1 =>
+    let w ← access.Who.Insts.CoreCloneClone.clone __self_0
+    let w1 ← access.Where.Insts.CoreCloneClone.clone __self_1
+    ok (access.Op.Ungrant w w1)
+  | access.Op.AddTeam __self_0 =>
+    let v ← alloc.vec.CloneVec.clone core.clone.CloneU8 __self_0
+    ok (access.Op.AddTeam v)
+  | access.Op.DropTeam __self_0 =>
+    let i ← lift (core.clone.impls.CloneU64.clone __self_0)
+    ok (access.Op.DropTeam i)
+  | access.Op.Join __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU64.clone __self_0)
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_1
+    ok (access.Op.Join i a)
+  | access.Op.Part __self_0 __self_1 =>
+    let i ← lift (core.clone.impls.CloneU64.clone __self_0)
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_1
+    ok (access.Op.Part i a)
+  | access.Op.Succeed => ok access.Op.Succeed
+  | access.Op.Close => ok access.Op.Close
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Op}]
+    Source: 'core/accounts/core/src/access.rs', lines 196:9-196:14 -/
+@[reducible]
+def access.Op.Insts.CoreCloneClone : core.clone.Clone access.Op := {
+  clone := access.Op.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Op}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 196:16-196:21
+    Visibility: public -/
+def access.Op.Insts.CoreFmtDebug.fmt
+  (self : access.Op) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Op.Add __self_0 __self_1 =>
+    let __self_01 :=
+      Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared org.Role.Insts.CoreFmtDebug) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Add") __self_01
+      __self_11
+  | access.Op.SetRole __self_0 __self_1 =>
+    let __self_01 :=
+      Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared org.Role.Insts.CoreFmtDebug) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "SetRole") __self_01
+      __self_11
+  | access.Op.Remove __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Remove") __self_01
+  | access.Op.Leave => core.fmt.Formatter.write_str f (toStr "Leave")
+  | access.Op.Configure __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared org.Settings.Insts.CoreFmtDebug) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Configure")
+      __self_01
+  | access.Op.Grant __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared access.Grant.Insts.CoreFmtDebug) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Grant") __self_01
+  | access.Op.Ungrant __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ access.Who.Insts.CoreFmtDebug __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared access.Where.Insts.CoreFmtDebug) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Ungrant") __self_01
+      __self_11
+  | access.Op.AddTeam __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec core.fmt.DebugU8))
+        __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "AddTeam") __self_01
+  | access.Op.DropTeam __self_0 =>
+    let __self_01 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "DropTeam")
+      __self_01
+  | access.Op.Join __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ core.fmt.DebugU64 __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Join") __self_01
+      __self_11
+  | access.Op.Part __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ core.fmt.DebugU64 __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Part") __self_01
+      __self_11
+  | access.Op.Succeed => core.fmt.Formatter.write_str f (toStr "Succeed")
+  | access.Op.Close => core.fmt.Formatter.write_str f (toStr "Close")
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Op}]
+    Source: 'core/accounts/core/src/access.rs', lines 196:16-196:21 -/
+@[reducible]
+def access.Op.Insts.CoreFmtDebug : core.fmt.Debug access.Op := {
+  fmt := access.Op.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Refused}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 218:9-218:14
+    Visibility: public -/
+def access.Refused.Insts.CoreCloneClone.clone
+  (self : access.Refused) : Result access.Refused := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Refused}]
+    Source: 'core/accounts/core/src/access.rs', lines 218:9-218:14 -/
+@[reducible]
+def access.Refused.Insts.CoreCloneClone : core.clone.Clone access.Refused := {
+  clone := access.Refused.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Refused}]
+    Source: 'core/accounts/core/src/access.rs', lines 218:16-218:20 -/
+@[reducible]
+def access.Refused.Insts.CoreMarkerCopy : core.marker.Copy access.Refused := {
+  cloneInst := access.Refused.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Refused}::fmt]:
+    Source: 'core/accounts/core/src/org.rs', lines 96:22-96:27
+    Visibility: public -/
+def org.Refused.Insts.CoreFmtDebug.fmt
+  (self : org.Refused) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | org.Refused.NotMember =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
+      0#usize
+  | org.Refused.NotAllowed =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
+      10#usize
+  | org.Refused.AlreadyMember =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
+      21#usize
+  | org.Refused.LastOwner =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
+      35#usize
+  | org.Refused.Exhausted =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
+      45#usize
+  | org.Refused.NoSuccessor =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
+      55#usize
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Refused}]
+    Source: 'core/accounts/core/src/org.rs', lines 96:22-96:27 -/
+@[reducible]
+def org.Refused.Insts.CoreFmtDebug : core.fmt.Debug org.Refused := {
+  fmt := org.Refused.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Refused}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 218:22-218:27
+    Visibility: public -/
+def access.Refused.Insts.CoreFmtDebug.fmt
+  (self : access.Refused) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | access.Refused.Closed => core.fmt.Formatter.write_str f (toStr "Closed")
+  | access.Refused.NotPerson =>
+    core.fmt.Formatter.write_str f (toStr "NotPerson")
+  | access.Refused.NotAllowed =>
+    core.fmt.Formatter.write_str f (toStr "NotAllowed")
+  | access.Refused.Itself => core.fmt.Formatter.write_str f (toStr "Itself")
+  | access.Refused.NoSuchTeam =>
+    core.fmt.Formatter.write_str f (toStr "NoSuchTeam")
+  | access.Refused.NoSuchGrant =>
+    core.fmt.Formatter.write_str f (toStr "NoSuchGrant")
+  | access.Refused.AlreadyMember =>
+    core.fmt.Formatter.write_str f (toStr "AlreadyMember")
+  | access.Refused.LastOwner =>
+    core.fmt.Formatter.write_str f (toStr "LastOwner")
+  | access.Refused.BadName => core.fmt.Formatter.write_str f (toStr "BadName")
+  | access.Refused.Full => core.fmt.Formatter.write_str f (toStr "Full")
+  | access.Refused.Exhausted =>
+    core.fmt.Formatter.write_str f (toStr "Exhausted")
+  | access.Refused.NoSuccessor =>
+    core.fmt.Formatter.write_str f (toStr "NoSuccessor")
+  | access.Refused.Org __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared org.Refused.Insts.CoreFmtDebug) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Org") __self_01
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Refused}]
+    Source: 'core/accounts/core/src/access.rs', lines 218:22-218:27 -/
+@[reducible]
+def access.Refused.Insts.CoreFmtDebug : core.fmt.Debug access.Refused := {
+  fmt := access.Refused.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Refused> for commonty_accounts_core::org::Refused}::eq]:
+    Source: 'core/accounts/core/src/org.rs', lines 96:29-96:38
+    Visibility: public -/
+def org.Refused.Insts.CoreCmpPartialEqRefused.eq
+  (self : org.Refused) (other : org.Refused) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Refused> for commonty_accounts_core::org::Refused}]
+    Source: 'core/accounts/core/src/org.rs', lines 96:29-96:38 -/
+@[reducible]
+def org.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq org.Refused
+  org.Refused := {
+  eq := org.Refused.Insts.CoreCmpPartialEqRefused.eq
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Refused> for commonty_accounts_core::access::Refused}::eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 218:29-218:38
+    Visibility: public -/
+def access.Refused.Insts.CoreCmpPartialEqRefused.eq
+  (self : access.Refused) (other : access.Refused) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | access.Refused.Closed => ok true
+    | access.Refused.NotPerson => ok true
+    | access.Refused.NotAllowed => ok true
+    | access.Refused.Itself => ok true
+    | access.Refused.NoSuchTeam => ok true
+    | access.Refused.NoSuchGrant => ok true
+    | access.Refused.AlreadyMember => ok true
+    | access.Refused.LastOwner => ok true
+    | access.Refused.BadName => ok true
+    | access.Refused.Full => ok true
+    | access.Refused.Exhausted => ok true
+    | access.Refused.NoSuccessor => ok true
+    | access.Refused.Org __self_0 =>
+      match other with
+      | access.Refused.Closed => ok true
+      | access.Refused.NotPerson => ok true
+      | access.Refused.NotAllowed => ok true
+      | access.Refused.Itself => ok true
+      | access.Refused.NoSuchTeam => ok true
+      | access.Refused.NoSuchGrant => ok true
+      | access.Refused.AlreadyMember => ok true
+      | access.Refused.LastOwner => ok true
+      | access.Refused.BadName => ok true
+      | access.Refused.Full => ok true
+      | access.Refused.Exhausted => ok true
+      | access.Refused.NoSuccessor => ok true
+      | access.Refused.Org __arg1_0 =>
+        org.Refused.Insts.CoreCmpPartialEqRefused.eq __self_0 __arg1_0
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Refused> for commonty_accounts_core::access::Refused}]
+    Source: 'core/accounts/core/src/access.rs', lines 218:29-218:38 -/
+@[reducible]
+def access.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
+  access.Refused access.Refused := {
+  eq := access.Refused.Insts.CoreCmpPartialEqRefused.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Refused}]
+    Source: 'core/accounts/core/src/access.rs', lines 218:29-218:38 -/
+@[reducible]
+def access.Refused.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq access.Refused := {
+}
+
+/-- [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Refused}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/access.rs', lines 218:40-218:42
+    Visibility: public -/
+def access.Refused.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : access.Refused) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Refused}]
+    Source: 'core/accounts/core/src/access.rs', lines 218:40-218:42 -/
+@[reducible]
+def access.Refused.Insts.CoreCmpEq : core.cmp.Eq access.Refused := {
+  partialEqInst := access.Refused.Insts.CoreCmpPartialEqRefused
+  assert_fields_are_eq := access.Refused.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::org::new_org]:
+    Source: 'core/accounts/core/src/org.rs', lines 165:0-177:1
+    Visibility: public -/
+def org.new_org
+  (owner : Array Std.U8 32#usize) (settings : org.Settings) (now : Std.U64) :
+  Result org.Org
+  := do
+  let members ←
+    alloc.vec.Vec.push (alloc.vec.Vec.new org.Member)
+      ({ key := owner, role := org.Role.Owner, since := now } : org.Member)
+  ok { members, epoch := 0#u64, settings }
+
+/-- [commonty_accounts_core::org::work]:
+    Source: 'core/accounts/core/src/org.rs', lines 60:0-66:1
+    Visibility: public -/
+def org.work : Result org.Settings := do
+  ok
+    {
+      storage := org.StorageMode.Owners,
+      leaving := org.Leaving.Stay,
+      removers := org.Removers.OwnersAndAdmins
+    }
+
+/-- [commonty_accounts_core::org::family]:
+    Source: 'core/accounts/core/src/org.rs', lines 52:0-58:1
+    Visibility: public -/
+def org.family : Result org.Settings := do
+  ok
+    {
+      storage := org.StorageMode.Shared,
+      leaving := org.Leaving.Go,
+      removers := org.Removers.Owners
+    }
+
+/-- [commonty_accounts_core::access::new_access]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 245:4-251:5
+    Visibility: public -/
+@[rust_loop]
+def access.new_access_loop
+  (keys : alloc.vec.Vec access.KeySet) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.KeySet)
+  := do
+  if i < access.SERVICES
+  then
+    let s ← access.service_at i
+    let i1 ← lift (UScalar.cast .U64 i)
+    let keys1 ←
+      alloc.vec.Vec.push keys
+        ({ «at» := (access.Where.Service s), epoch := i1 } : access.KeySet)
+    let i2 ← i + 1#usize
+    access.new_access_loop keys1 i2
+  else ok keys
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::new_access]:
+    Source: 'core/accounts/core/src/access.rs', lines 237:0-268:1
+    Visibility: public -/
+def access.new_access
+  (founder : Array Std.U8 32#usize) (kind : access.Kind) (now : Std.U64) :
+  Result access.Access
+  := do
+  let settings ←
+    match kind with
+    | access.Kind.Family => org.family
+    | access.Kind.Work => org.work
+    | access.Kind.Personal => org.work
+  let keys ← access.new_access_loop (alloc.vec.Vec.new access.KeySet) 0#usize
+  let o ← org.new_org founder settings now
+  let i ← lift (UScalar.cast .U64 access.SERVICES)
+  let a := Array.repeat 32#usize 0#u8
+  ok
+    {
+      kind,
+      org := o,
+      teams := (alloc.vec.Vec.new access.Team),
+      grants := (alloc.vec.Vec.new access.Grant),
+      keys,
+      next_epoch := i,
+      made := (alloc.vec.Vec.new access.Made),
+      made_all := { «by» := a, since := now, sets := 0#u64 },
+      next_team := 0#u64,
+      closed := false
+    }
+
+/-- [commonty_accounts_core::access::team_index]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 272:4-279:1 -/
+@[rust_loop]
+def access.team_index_loop
+  (teams : Slice access.Team) (id : Std.U64) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len teams
+  if i < i1
+  then
+    let t ← Slice.index_usize teams i
+    if t.id = id
+    then ok (some i)
+    else let i2 ← i + 1#usize
+         access.team_index_loop teams id i2
+  else ok none
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::team_index]:
+    Source: 'core/accounts/core/src/access.rs', lines 270:0-279:1 -/
+@[reducible]
+def access.team_index
+  (teams : Slice access.Team) (id : Std.U64) : Result (Option Std.Usize) := do
+  access.team_index_loop teams id 0#usize
+
+/-- [commonty_accounts_core::access::key_in]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 283:4-290:1 -/
+@[rust_loop]
+def access.key_in_loop
+  (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let a ← Slice.index_usize v i
+    let b ← log.same_key a k
+    if b
+    then ok true
+    else let i2 ← i + 1#usize
+         access.key_in_loop v k i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::key_in]:
+    Source: 'core/accounts/core/src/access.rs', lines 281:0-290:1 -/
+@[reducible]
+def access.key_in
+  (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  access.key_in_loop v k 0#usize
+
+/-- [commonty_accounts_core::access::in_team]:
+    Source: 'core/accounts/core/src/access.rs', lines 293:0-298:1
+    Visibility: public -/
+def access.in_team
+  (teams : Slice access.Team) (id : Std.U64) (k : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let o ← access.team_index teams id
+  match o with
+  | none => ok false
+  | some t =>
+    let t1 ← Slice.index_usize teams t
+    let s := alloc.vec.Vec.deref t1.people
+    access.key_in s k
+
+/-- [commonty_accounts_core::access::reaches_person]:
+    Source: 'core/accounts/core/src/access.rs', lines 301:0-306:1
+    Visibility: public -/
+def access.reaches_person
+  (teams : Slice access.Team) (who : access.Who) (k : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  match who with
+  | access.Who.Person p => log.same_key p k
+  | access.Who.Team t => access.in_team teams t k
+
+/-- [commonty_accounts_core::org::member_of]: loop 0:
+    Source: 'core/accounts/core/src/org.rs', lines 181:4-188:1
+    Visibility: public -/
+@[rust_loop]
+def org.member_of_loop
+  (members : Slice org.Member) (k : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len members
+  if i < i1
+  then
+    let m ← Slice.index_usize members i
+    let b ← log.same_key m.key k
+    if b
+    then ok (some i)
+    else let i2 ← i + 1#usize
+         org.member_of_loop members k i2
+  else ok none
+partial_fixpoint
+
+/-- [commonty_accounts_core::org::member_of]:
+    Source: 'core/accounts/core/src/org.rs', lines 179:0-188:1
+    Visibility: public -/
+@[reducible]
+def org.member_of
+  (members : Slice org.Member) (k : Array Std.U8 32#usize) :
+  Result (Option Std.Usize)
+  := do
+  org.member_of_loop members k 0#usize
+
+/-- [commonty_accounts_core::access::role_of]:
+    Source: 'core/accounts/core/src/access.rs', lines 308:0-313:1
+    Visibility: public -/
+def access.role_of
+  (a : access.Access) (k : Array Std.U8 32#usize) :
+  Result (Option org.Role)
+  := do
+  let s := alloc.vec.Vec.deref a.org.members
+  let o ← org.member_of s k
+  match o with
+  | none => ok none
+  | some i =>
+    let m ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice org.Member)
+        a.org.members i
+    ok (some m.role)
+
+/-- [commonty_accounts_core::access::higher]:
+    Source: 'core/accounts/core/src/access.rs', lines 315:0-326:1 -/
+def access.higher
+  (best : Option access.Rung) (r : access.Rung) :
+  Result (Option access.Rung)
+  := do
+  match best with
+  | none => ok (some r)
+  | some b =>
+    let i ← access.level r
+    let i1 ← access.level b
+    if i > i1
+    then ok (some r)
+    else ok best
+
+/-- [commonty_accounts_core::access::rung_at]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 336:4-341:5
+    Visibility: public -/
+@[rust_loop]
+def access.rung_at_loop
+  (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where)
+  (best : Option access.Rung) (i : Std.Usize) :
+  Result (Option access.Rung)
+  := do
+  let i1 := alloc.vec.Vec.len a.grants
+  if i < i1
+  then
+    let g ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Grant)
+        a.grants i
+    let b ← access.covers g.at «at»
+    let best1 ←
+      if b
+      then
+        do
+        let s := alloc.vec.Vec.deref a.teams
+        let b1 ← access.reaches_person s g.who k
+        if b1
+        then access.higher best g.rung
+        else ok best
+      else ok best
+    let i2 ← i + 1#usize
+    access.rung_at_loop a k «at» best1 i2
+  else ok best
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::rung_at]:
+    Source: 'core/accounts/core/src/access.rs', lines 330:0-343:1
+    Visibility: public -/
+def access.rung_at
+  (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where) :
+  Result (Option access.Rung)
+  := do
+  let o ← access.role_of a k
+  let best ←
+    match o with
+    | none => ok none
+    | some r => do
+                let r1 ← access.default_rung r
+                ok (some r1)
+  access.rung_at_loop a k «at» best 0#usize
+
+/-- [commonty_accounts_core::access::rung_level]:
+    Source: 'core/accounts/core/src/access.rs', lines 345:0-350:1
+    Visibility: public -/
+def access.rung_level
+  (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where) :
+  Result Std.U8
+  := do
+  let o ← access.rung_at a k «at»
+  match o with
+  | none => ok 0#u8
+  | some r => access.level r
+
+/-- [commonty_accounts_core::access::allows]:
+    Source: 'core/accounts/core/src/access.rs', lines 353:0-355:1
+    Visibility: public -/
+def access.allows
+  (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where)
+  (need : access.Rung) :
+  Result Bool
+  := do
+  if a.closed
+  then ok false
+  else
+    let i ← access.rung_level a k «at»
+    let i1 ← access.level need
+    ok (i >= i1)
+
+/-- [commonty_accounts_core::access::direct_grants]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 378:4-384:5 -/
+@[rust_loop]
+def access.direct_grants_loop
+  (grants : Slice access.Grant) (k : Array Std.U8 32#usize) (n : Std.Usize)
+  (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := Slice.len grants
+  if i < i1
+  then
+    let g ← Slice.index_usize grants i
+    let b ← access.same_who g.who (access.Who.Person k)
+    let n1 ← if b
+               then n + 1#usize
+               else ok n
+    let i2 ← i + 1#usize
+    access.direct_grants_loop grants k n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::direct_grants]:
+    Source: 'core/accounts/core/src/access.rs', lines 375:0-386:1 -/
+@[reducible]
+def access.direct_grants
+  (grants : Slice access.Grant) (k : Array Std.U8 32#usize) :
+  Result Std.Usize
+  := do
+  access.direct_grants_loop grants k 0#usize 0#usize
+
+/-- [commonty_accounts_core::access::belongs]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 366:4-373:1
+    Visibility: public -/
+@[rust_loop]
+def access.belongs_loop
+  (v : alloc.vec.Vec access.Team) (k : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let t ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Team) v
+        i
+    let s := alloc.vec.Vec.deref t.people
+    let b ← access.key_in s k
+    if b
+    then ok true
+    else let i2 ← i + 1#usize
+         access.belongs_loop v k i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::belongs]:
+    Source: 'core/accounts/core/src/access.rs', lines 358:0-373:1
+    Visibility: public -/
+def access.belongs
+  (a : access.Access) (k : Array Std.U8 32#usize) : Result Bool := do
+  let o ← access.role_of a k
+  let b ← match o with
+            | none => ok true
+            | some _ => ok false
+  if b
+  then
+    let s := alloc.vec.Vec.deref a.grants
+    let i ← access.direct_grants s k
+    if i > 0#usize
+    then ok true
+    else access.belongs_loop a.teams k 0#usize
+  else ok true
+
+/-- [commonty_accounts_core::access::holds]:
+    Source: 'core/accounts/core/src/access.rs', lines 391:0-393:1
+    Visibility: public -/
+def access.holds
+  (a : access.Access) (k : Array Std.U8 32#usize) (set : access.Where) :
+  Result Bool
+  := do
+  if a.closed
+  then ok false
+  else
+    let i ← access.rung_level a k set
+    let i1 ← access.level access.Rung.Read
+    ok (i >= i1)
+
+/-- [commonty_accounts_core::access::cmp_id]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 556:4-566:1 -/
+@[rust_loop]
+def access.cmp_id_loop
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  if i < 32#usize
+  then
+    let i1 ← Array.index_usize a i
+    let i2 ← Array.index_usize b i
+    if i1 < i2
+    then ok 0#u8
+    else
+      if i1 > i2
+      then ok 2#u8
+      else let i3 ← i + 1#usize
+           access.cmp_id_loop a b i3
+  else ok 1#u8
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::cmp_id]:
+    Source: 'core/accounts/core/src/access.rs', lines 554:0-566:1 -/
+@[reducible]
+def access.cmp_id
+  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) : Result Std.U8 := do
+  access.cmp_id_loop a b 0#usize
+
+/-- [commonty_accounts_core::access::cmp_thing]:
+    Source: 'core/accounts/core/src/access.rs', lines 544:0-552:1 -/
+def access.cmp_thing
+  (a : access.ThingReach) (b : access.ThingReach) : Result Std.U8 := do
+  if a.svc < b.svc
+  then ok 0#u8
+  else if a.svc > b.svc
+       then ok 2#u8
+       else access.cmp_id a.id b.id
+
+/-- [commonty_accounts_core::access::thing_level]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 654:4-667:1 -/
+@[rust_loop]
+def access.thing_level_loop
+  (things : Slice access.ThingReach) (want : access.ThingReach)
+  (lo : Std.Usize) (hi : Std.Usize) :
+  Result Std.U8
+  := do
+  if lo < hi
+  then
+    let i ← hi - lo
+    let i1 ← i / 2#usize
+    let mid ← lo + i1
+    let tr ← Slice.index_usize things mid
+    let c ← access.cmp_thing tr want
+    if c = 1#u8
+    then ok tr.level
+    else
+      if c = 0#u8
+      then let lo1 ← mid + 1#usize
+           access.thing_level_loop things want lo1 hi
+      else access.thing_level_loop things want lo mid
+  else ok 0#u8
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::thing_level]:
+    Source: 'core/accounts/core/src/access.rs', lines 651:0-667:1 -/
+def access.thing_level
+  (things : Slice access.ThingReach) (want : access.ThingReach) :
+  Result Std.U8
+  := do
+  let hi := Slice.len things
+  access.thing_level_loop things want 0#usize hi
+
+/-- [commonty_accounts_core::access::max_u8]:
+    Source: 'core/accounts/core/src/access.rs', lines 535:0-541:1 -/
+def access.max_u8 (a : Std.U8) (b : Std.U8) : Result Std.U8 := do
+  if a > b
+  then ok a
+  else ok b
+
+/-- [commonty_accounts_core::access::svc_index]:
+    Source: 'core/accounts/core/src/access.rs', lines 492:0-498:1
+    Visibility: public -/
+def access.svc_index (s : access.Service) : Result Std.U8 := do
+  match s with
+  | access.Service.Files => ok 0#u8
+  | access.Service.Git => ok 1#u8
+  | access.Service.Photos => ok 2#u8
+
+/-- [commonty_accounts_core::access::reach_level]:
+    Source: 'core/accounts/core/src/access.rs', lines 669:0-691:1
+    Visibility: public -/
+def access.reach_level
+  (r : access.Reach) («at» : access.Where) : Result Std.U8 := do
+  match «at» with
+  | access.Where.Everything => ok r.ever
+  | access.Where.Service s =>
+    let i ← access.svc_index s
+    let x ← lift (UScalar.cast .Usize i)
+    if x < 3#usize
+    then let i1 ← Array.index_usize r.svc x
+         access.max_u8 r.ever i1
+    else ok r.ever
+  | access.Where.Thing s t =>
+    let i ← access.svc_index s
+    let x ← lift (UScalar.cast .Usize i)
+    let base ←
+      if x < 3#usize
+      then do
+           let i1 ← Array.index_usize r.svc x
+           access.max_u8 r.ever i1
+      else ok r.ever
+    let s1 := alloc.vec.Vec.deref r.things
+    let i1 ← access.thing_level s1 { svc := i, id := t, level := 0#u8 }
+    access.max_u8 base i1
+
+/-- [commonty_accounts_core::access::dedup_things]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 598:4-606:5 -/
+@[rust_loop]
+def access.dedup_things_loop
+  (v : Slice access.ThingReach) (out : alloc.vec.Vec access.ThingReach)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let n := alloc.vec.Vec.len out
+    let out1 ←
+      if n > 0#usize
+      then
+        do
+        let i2 ← n - 1#usize
+        let tr ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            access.ThingReach) out i2
+        let tr1 ← Slice.index_usize v i
+        let i3 ← access.cmp_thing tr tr1
+        if i3 = 1#u8
+        then
+          let tr2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              access.ThingReach) out i2
+          let i4 ← access.max_u8 tr2.level tr1.level
+          let (tr3, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              access.ThingReach) out i2
+          ok (index_mut_back { tr3 with level := i4 })
+        else alloc.vec.Vec.push out tr1
+      else do
+           let tr ← Slice.index_usize v i
+           alloc.vec.Vec.push out tr
+    let i2 ← i + 1#usize
+    access.dedup_things_loop v out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::dedup_things]:
+    Source: 'core/accounts/core/src/access.rs', lines 595:0-608:1 -/
+@[reducible]
+def access.dedup_things
+  (v : Slice access.ThingReach) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  access.dedup_things_loop v (alloc.vec.Vec.new access.ThingReach) 0#usize
+
+/-- [commonty_accounts_core::access::merge]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 572:4-580:5 -/
+@[rust_loop]
+def access.merge_loop
+  (x : Slice access.ThingReach) (y : Slice access.ThingReach)
+  (out : alloc.vec.Vec access.ThingReach) (i : Std.Usize) (j : Std.Usize) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  let i1 := Slice.len x
+  if i < i1
+  then
+    let i2 := Slice.len y
+    if j >= i2
+    then
+      let tr ← Slice.index_usize x i
+      let out1 ← alloc.vec.Vec.push out tr
+      let i3 ← i + 1#usize
+      access.merge_loop x y out1 i3 j
+    else
+      let i3 := Slice.len x
+      if i < i3
+      then
+        let tr ← Slice.index_usize x i
+        let tr1 ← Slice.index_usize y j
+        let i4 ← access.cmp_thing tr tr1
+        if i4 != 2#u8
+        then
+          let out1 ← alloc.vec.Vec.push out tr
+          let i5 ← i + 1#usize
+          access.merge_loop x y out1 i5 j
+        else
+          let out1 ← alloc.vec.Vec.push out tr1
+          let j1 ← j + 1#usize
+          access.merge_loop x y out1 i j1
+      else
+        let tr ← Slice.index_usize y j
+        let out1 ← alloc.vec.Vec.push out tr
+        let j1 ← j + 1#usize
+        access.merge_loop x y out1 i j1
+  else
+    let i2 := Slice.len y
+    if j < i2
+    then
+      let i3 := Slice.len y
+      if j >= i3
+      then
+        let tr ← Slice.index_usize x i
+        let out1 ← alloc.vec.Vec.push out tr
+        let i4 ← i + 1#usize
+        access.merge_loop x y out1 i4 j
+      else
+        let i4 := Slice.len x
+        if i < i4
+        then
+          let tr ← Slice.index_usize x i
+          let tr1 ← Slice.index_usize y j
+          let i5 ← access.cmp_thing tr tr1
+          if i5 != 2#u8
+          then
+            let out1 ← alloc.vec.Vec.push out tr
+            let i6 ← i + 1#usize
+            access.merge_loop x y out1 i6 j
+          else
+            let out1 ← alloc.vec.Vec.push out tr1
+            let j1 ← j + 1#usize
+            access.merge_loop x y out1 i j1
+        else
+          let tr ← Slice.index_usize y j
+          let out1 ← alloc.vec.Vec.push out tr
+          let j1 ← j + 1#usize
+          access.merge_loop x y out1 i j1
+    else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::merge]:
+    Source: 'core/accounts/core/src/access.rs', lines 568:0-582:1 -/
+@[reducible]
+def access.merge
+  (x : Slice access.ThingReach) (y : Slice access.ThingReach) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  access.merge_loop x y (alloc.vec.Vec.new access.ThingReach) 0#usize 0#usize
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::ThingReach}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 477:9-477:14
+    Visibility: public -/
+def access.ThingReach.Insts.CoreCloneClone.clone
+  (self : access.ThingReach) : Result access.ThingReach := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::ThingReach}]
+    Source: 'core/accounts/core/src/access.rs', lines 477:9-477:14 -/
+@[reducible]
+def access.ThingReach.Insts.CoreCloneClone : core.clone.Clone access.ThingReach
+  := {
+  clone := access.ThingReach.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::access::sort_things]:
+    Source: 'core/accounts/core/src/access.rs', lines 584:0-592:1 -/
+def access.sort_things
+  (v : Slice access.ThingReach) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  let i := Slice.len v
+  if i <= 1#usize
+  then alloc.slice.Slice.to_vec access.ThingReach.Insts.CoreCloneClone v
+  else
+    let i1 := Slice.len v
+    let m ← i1 / 2#usize
+    let s ←
+      core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+        access.ThingReach) v { start := 0#usize, «end» := m }
+    let left ← access.sort_things s
+    let i2 := Slice.len v
+    let s1 ←
+      core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice
+        access.ThingReach) v { start := m, «end» := i2 }
+    let right ← access.sort_things s1
+    let s2 := alloc.vec.Vec.deref left
+    let s3 := alloc.vec.Vec.deref right
+    access.merge s2 s3
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::id_in]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 519:4-526:1 -/
+@[rust_loop]
+def access.id_in_loop
+  (ids : Slice Std.U64) (id : Std.U64) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len ids
+  if i < i1
+  then
+    let i2 ← Slice.index_usize ids i
+    if i2 = id
+    then ok true
+    else let i3 ← i + 1#usize
+         access.id_in_loop ids id i3
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::id_in]:
+    Source: 'core/accounts/core/src/access.rs', lines 517:0-526:1 -/
+@[reducible]
+def access.id_in (ids : Slice Std.U64) (id : Std.U64) : Result Bool := do
+  access.id_in_loop ids id 0#usize
+
+/-- [commonty_accounts_core::access::reaches_with]:
+    Source: 'core/accounts/core/src/access.rs', lines 528:0-533:1 -/
+def access.reaches_with
+  (who : access.Who) (k : Array Std.U8 32#usize) (mine : Slice Std.U64) :
+  Result Bool
+  := do
+  match who with
+  | access.Who.Person p => log.same_key p k
+  | access.Who.Team t => access.id_in mine t
+
+/-- [commonty_accounts_core::access::team_has]:
+    Source: 'core/accounts/core/src/access.rs', lines 500:0-502:1 -/
+def access.team_has
+  (t : access.Team) (k : Array Std.U8 32#usize) : Result Bool := do
+  let s := alloc.vec.Vec.deref t.people
+  access.key_in s k
+
+/-- [commonty_accounts_core::access::teams_of]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 508:4-513:5
+    Visibility: public -/
+@[rust_loop]
+def access.teams_of_loop
+  (teams : Slice access.Team) (k : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len teams
+  if i < i1
+  then
+    let t ← Slice.index_usize teams i
+    let b ← access.team_has t k
+    let out1 ← if b
+                 then alloc.vec.Vec.push out t.id
+                 else ok out
+    let i2 ← i + 1#usize
+    access.teams_of_loop teams k out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::teams_of]:
+    Source: 'core/accounts/core/src/access.rs', lines 505:0-515:1
+    Visibility: public -/
+@[reducible]
+def access.teams_of
+  (teams : Slice access.Team) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  access.teams_of_loop teams k (alloc.vec.Vec.new Std.U64) 0#usize
+
+/-- [commonty_accounts_core::access::reach_of]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 626:4-646:5
+    Visibility: public -/
+@[rust_loop]
+def access.reach_of_loop
+  (v : alloc.vec.Vec access.Grant) (k : Array Std.U8 32#usize) (i : Std.U8)
+  (a : Array Std.U8 3#usize) (mine : alloc.vec.Vec Std.U64)
+  (raw : alloc.vec.Vec access.ThingReach) (i1 : Std.Usize) :
+  Result (Std.U8 × (Array Std.U8 3#usize) × (alloc.vec.Vec
+    access.ThingReach))
+  := do
+  let i2 := alloc.vec.Vec.len v
+  if i1 < i2
+  then
+    let g ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Grant)
+        v i1
+    let s := alloc.vec.Vec.deref mine
+    let b ← access.reaches_with g.who k s
+    let (i3, a1, raw1) ←
+      if b
+      then
+        do
+        let l ← access.level g.rung
+        match g.at with
+        | access.Where.Everything =>
+          let i4 ← access.max_u8 i l
+          ok (i4, a, raw)
+        | access.Where.Service s1 =>
+          let i4 ← access.svc_index s1
+          let x ← lift (UScalar.cast .Usize i4)
+          let a2 ←
+            if x < 3#usize
+            then
+              do
+              let i5 ← Array.index_usize a x
+              let i6 ← access.max_u8 i5 l
+              Array.update a x i6
+            else ok a
+          ok (i, a2, raw)
+        | access.Where.Thing s1 t =>
+          let i4 ← access.svc_index s1
+          let raw2 ←
+            alloc.vec.Vec.push raw ({ svc := i4, id := t, level := l } :
+              access.ThingReach)
+          ok (i, a, raw2)
+      else ok (i, a, raw)
+    let i4 ← i1 + 1#usize
+    access.reach_of_loop v k i3 a1 mine raw1 i4
+  else ok (i, a, raw)
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::reach_of]:
+    Source: 'core/accounts/core/src/access.rs', lines 610:0-649:1
+    Visibility: public -/
+def access.reach_of
+  (a : access.Access) (k : Array Std.U8 32#usize) : Result access.Reach := do
+  let a1 := Array.repeat 3#usize 0#u8
+  if a.closed
+  then
+    ok
+      {
+        ever := 0#u8,
+        svc := a1,
+        things := (alloc.vec.Vec.new access.ThingReach)
+      }
+  else
+    let o ← access.role_of a k
+    let i ←
+      match o with
+      | none => ok 0#u8
+      | some role => do
+                     let r ← access.default_rung role
+                     access.level r
+    let s := alloc.vec.Vec.deref a.teams
+    let mine ← access.teams_of s k
+    let (i1, a2, raw) ←
+      access.reach_of_loop a.grants k i a1 mine (alloc.vec.Vec.new
+        access.ThingReach) 0#usize
+    let s1 := alloc.vec.Vec.deref raw
+    let v ← access.sort_things s1
+    let s2 := alloc.vec.Vec.deref v
+    let v1 ← access.dedup_things s2
+    ok { ever := i1, svc := a2, things := v1 }
+
+/-- [commonty_accounts_core::access::keys_for]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 400:4-405:5
+    Visibility: public -/
+@[rust_loop]
+def access.keys_for_loop
+  (a : access.Access) (out : alloc.vec.Vec access.KeySet) (r : access.Reach)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec access.KeySet)
+  := do
+  let i1 := alloc.vec.Vec.len a.keys
+  if i < i1
+  then
+    let ks ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.KeySet)
+        a.keys i
+    let i2 ← access.reach_level r ks.at
+    let i3 ← access.level access.Rung.Read
+    let out1 ← if i2 >= i3
+                 then alloc.vec.Vec.push out ks
+                 else ok out
+    let i4 ← i + 1#usize
+    access.keys_for_loop a out1 r i4
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::keys_for]:
+    Source: 'core/accounts/core/src/access.rs', lines 396:0-407:1
+    Visibility: public -/
+def access.keys_for
+  (a : access.Access) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec access.KeySet)
+  := do
+  let r ← access.reach_of a k
+  access.keys_for_loop a (alloc.vec.Vec.new access.KeySet) r 0#usize
+
+/-- [commonty_accounts_core::access::keyset_index]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 411:4-418:1 -/
+@[rust_loop]
+def access.keyset_index_loop
+  (keys : Slice access.KeySet) («at» : access.Where) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len keys
+  if i < i1
+  then
+    let ks ← Slice.index_usize keys i
+    let b ← access.same_where ks.at «at»
+    if b
+    then ok (some i)
+    else let i2 ← i + 1#usize
+         access.keyset_index_loop keys «at» i2
+  else ok none
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::keyset_index]:
+    Source: 'core/accounts/core/src/access.rs', lines 409:0-418:1 -/
+@[reducible]
+def access.keyset_index
+  (keys : Slice access.KeySet) («at» : access.Where) :
+  Result (Option Std.Usize)
+  := do
+  access.keyset_index_loop keys «at» 0#usize
+
+/-- [commonty_accounts_core::access::keyset_of]:
+    Source: 'core/accounts/core/src/access.rs', lines 422:0-433:1
+    Visibility: public -/
+def access.keyset_of
+  (a : access.Access) (s : access.Service) (t : Array Std.U8 32#usize) :
+  Result access.KeySet
+  := do
+  let s1 := alloc.vec.Vec.deref a.keys
+  let o ← access.keyset_index s1 (access.Where.Thing s t)
+  match o with
+  | none =>
+    let s2 := alloc.vec.Vec.deref a.keys
+    let o1 ← access.keyset_index s2 (access.Where.Service s)
+    match o1 with
+    | none => ok { «at» := (access.Where.Service s), epoch := 0#u64 }
+    | some i =>
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.KeySet)
+        a.keys i
+  | some i =>
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.KeySet)
+      a.keys i
+
+/-- [commonty_accounts_core::access::grant_in_service]:
+    Source: 'core/accounts/core/src/access.rs', lines 449:0-455:1 -/
+def access.grant_in_service
+  (g : access.Grant) (s : access.Service) : Result Bool := do
+  match g.at with
+  | access.Where.Everything => ok true
+  | access.Where.Service t => access.same_service s t
+  | access.Where.Thing t _ => access.same_service s t
+
+/-- [commonty_accounts_core::access::reaches_service]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 465:4-472:1
+    Visibility: public -/
+@[rust_loop]
+def access.reaches_service_loop
+  (v : alloc.vec.Vec access.Team) (v1 : alloc.vec.Vec access.Grant)
+  (k : Array Std.U8 32#usize) (s : access.Service) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := alloc.vec.Vec.len v1
+  if i < i1
+  then
+    let g ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Grant)
+        v1 i
+    let b ← access.grant_in_service g s
+    if b
+    then
+      let s1 := alloc.vec.Vec.deref v
+      let b1 ← access.reaches_person s1 g.who k
+      if b1
+      then ok true
+      else let i2 ← i + 1#usize
+           access.reaches_service_loop v v1 k s i2
+    else let i2 ← i + 1#usize
+         access.reaches_service_loop v v1 k s i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::reaches_service]:
+    Source: 'core/accounts/core/src/access.rs', lines 457:0-472:1
+    Visibility: public -/
+def access.reaches_service
+  (a : access.Access) (k : Array Std.U8 32#usize) (s : access.Service) :
+  Result Bool
+  := do
+  if a.closed
+  then ok false
+  else
+    let o ← access.role_of a k
+    let b ← match o with
+              | none => ok true
+              | some _ => ok false
+    if b
+    then access.reaches_service_loop a.teams a.grants k s 0#usize
+    else ok true
+
+/-- [commonty_accounts_core::access::sections]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 439:4-445:5
+    Visibility: public -/
+@[rust_loop]
+def access.sections_loop
+  (a : access.Access) (k : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec access.Service) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Service)
+  := do
+  if i < access.SERVICES
+  then
+    let s ← access.service_at i
+    let b ← access.reaches_service a k s
+    let out1 ← if b
+                 then alloc.vec.Vec.push out s
+                 else ok out
+    let i1 ← i + 1#usize
+    access.sections_loop a k out1 i1
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::sections]:
+    Source: 'core/accounts/core/src/access.rs', lines 436:0-447:1
+    Visibility: public -/
+@[reducible]
+def access.sections
+  (a : access.Access) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec access.Service)
+  := do
+  access.sections_loop a k (alloc.vec.Vec.new access.Service) 0#usize
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::ThingReach}]
+    Source: 'core/accounts/core/src/access.rs', lines 477:16-477:20 -/
+@[reducible]
+def access.ThingReach.Insts.CoreMarkerCopy : core.marker.Copy access.ThingReach
+  := {
+  cloneInst := access.ThingReach.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::ThingReach}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 477:22-477:27
+    Visibility: public -/
+def access.ThingReach.Insts.CoreFmtDebug.fmt
+  (self : access.ThingReach) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU8 self.svc
+  let dyn1 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.id
+  let dyn2 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU8) self.level
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "ThingReach svc id level") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::ThingReach}]
+    Source: 'core/accounts/core/src/access.rs', lines 477:22-477:27 -/
+@[reducible]
+def access.ThingReach.Insts.CoreFmtDebug : core.fmt.Debug access.ThingReach
+  := {
+  fmt := access.ThingReach.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Reach}::clone]:
+    Source: 'core/accounts/core/src/access.rs', lines 484:9-484:14
+    Visibility: public -/
+def access.Reach.Insts.CoreCloneClone.clone
+  (self : access.Reach) : Result access.Reach := do
+  let i ← lift (core.clone.impls.CloneU8.clone self.ever)
+  let a ← core.array.CloneArray.clone core.clone.CloneU8 self.svc
+  let v ←
+    alloc.vec.CloneVec.clone access.ThingReach.Insts.CoreCloneClone self.things
+  ok { ever := i, svc := a, things := v }
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Reach}]
+    Source: 'core/accounts/core/src/access.rs', lines 484:9-484:14 -/
+@[reducible]
+def access.Reach.Insts.CoreCloneClone : core.clone.Clone access.Reach := {
+  clone := access.Reach.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Reach}::fmt]:
+    Source: 'core/accounts/core/src/access.rs', lines 484:16-484:21
+    Visibility: public -/
+def access.Reach.Insts.CoreFmtDebug.fmt
+  (self : access.Reach) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU8 self.ever
+  let dyn1 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 3#usize core.fmt.DebugU8) self.svc
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec
+      access.ThingReach.Insts.CoreFmtDebug)) self.things
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "Reach ever svc things") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Reach}]
+    Source: 'core/accounts/core/src/access.rs', lines 484:16-484:21 -/
+@[reducible]
+def access.Reach.Insts.CoreFmtDebug : core.fmt.Debug access.Reach := {
+  fmt := access.Reach.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::access::grant_index]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 697:4-704:1 -/
+@[rust_loop]
+def access.grant_index_loop
+  (grants : Slice access.Grant) (who : access.Who) («at» : access.Where)
+  (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len grants
+  if i < i1
+  then
+    let g ← Slice.index_usize grants i
+    let b ← access.same_who g.who who
+    if b
+    then
+      let b1 ← access.same_where g.at «at»
+      if b1
+      then ok (some i)
+      else let i2 ← i + 1#usize
+           access.grant_index_loop grants who «at» i2
+    else let i2 ← i + 1#usize
+         access.grant_index_loop grants who «at» i2
+  else ok none
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::grant_index]:
+    Source: 'core/accounts/core/src/access.rs', lines 695:0-704:1 -/
+@[reducible]
+def access.grant_index
+  (grants : Slice access.Grant) (who : access.Who) («at» : access.Where) :
+  Result (Option Std.Usize)
+  := do
+  access.grant_index_loop grants who «at» 0#usize
+
+/-- [commonty_accounts_core::access::who_exists]:
+    Source: 'core/accounts/core/src/access.rs', lines 707:0-712:1 -/
+def access.who_exists
+  (teams : Slice access.Team) (who : access.Who) : Result Bool := do
+  match who with
+  | access.Who.Person _ => ok true
+  | access.Who.Team t =>
+    let o ← access.team_index teams t
+    let b ← match o with
+              | none => ok true
+              | some _ => ok false
+    ok (¬ b)
+
+/-- [commonty_accounts_core::access::reaches_actor]:
+    Source: 'core/accounts/core/src/access.rs', lines 715:0-717:1 -/
+def access.reaches_actor
+  (teams : Slice access.Team) (who : access.Who)
+  (actor : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  access.reaches_person teams who actor
+
+/-- [commonty_accounts_core::access::may_grant]:
+    Source: 'core/accounts/core/src/access.rs', lines 720:0-723:1 -/
+def access.may_grant
+  (a : access.Access) (actor : Array Std.U8 32#usize) («at» : access.Where)
+  (r : access.Rung) :
+  Result Bool
+  := do
+  let mine ← access.rung_level a actor «at»
+  let i ← access.level access.Rung.Manage
+  if mine >= i
+  then let i1 ← access.level r
+       if i1 <= mine
+       then ok (i1 <= i)
+       else ok false
+  else ok false
+
+/-- [commonty_accounts_core::access::may_manage]:
+    Source: 'core/accounts/core/src/access.rs', lines 729:0-731:1 -/
+def access.may_manage
+  (a : access.Access) (actor : Array Std.U8 32#usize) («at» : access.Where) :
+  Result Bool
+  := do
+  let i ← access.rung_level a actor «at»
+  let i1 ← access.level access.Rung.Manage
+  ok (i >= i1)
+
+/-- [commonty_accounts_core::access::may_ungrant]:
+    Source: 'core/accounts/core/src/access.rs', lines 725:0-727:1 -/
+def access.may_ungrant
+  (a : access.Access) (actor : Array Std.U8 32#usize) («at» : access.Where)
+  (r : access.Rung) :
+  Result Bool
+  := do
+  let b ← access.may_manage a actor «at»
+  if b
+  then
+    let i ← access.level r
+    let i1 ← access.rung_level a actor «at»
+    ok (i <= i1)
+  else ok false
+
+/-- [commonty_accounts_core::access::grants_without_who]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 736:4-742:5 -/
+@[rust_loop]
+def access.grants_without_who_loop
+  (grants : Slice access.Grant) (who : access.Who)
+  (out : alloc.vec.Vec access.Grant) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Grant)
+  := do
+  let i1 := Slice.len grants
+  if i < i1
+  then
+    let g ← Slice.index_usize grants i
+    let b ← access.same_who g.who who
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out g
+    let i2 ← i + 1#usize
+    access.grants_without_who_loop grants who out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::grants_without_who]:
+    Source: 'core/accounts/core/src/access.rs', lines 733:0-744:1 -/
+@[reducible]
+def access.grants_without_who
+  (grants : Slice access.Grant) (who : access.Who) :
+  Result (alloc.vec.Vec access.Grant)
+  := do
+  access.grants_without_who_loop grants who (alloc.vec.Vec.new access.Grant)
+    0#usize
+
+/-- [commonty_accounts_core::access::grants_without]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 749:4-754:5 -/
+@[rust_loop]
+def access.grants_without_loop
+  (grants : Slice access.Grant) (j : Std.Usize)
+  (out : alloc.vec.Vec access.Grant) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Grant)
+  := do
+  let i1 := Slice.len grants
+  if i < i1
+  then
+    let out1 ←
+      if i != j
+      then do
+           let g ← Slice.index_usize grants i
+           alloc.vec.Vec.push out g
+      else ok out
+    let i2 ← i + 1#usize
+    access.grants_without_loop grants j out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::grants_without]:
+    Source: 'core/accounts/core/src/access.rs', lines 746:0-756:1 -/
+@[reducible]
+def access.grants_without
+  (grants : Slice access.Grant) (j : Std.Usize) :
+  Result (alloc.vec.Vec access.Grant)
+  := do
+  access.grants_without_loop grants j (alloc.vec.Vec.new access.Grant) 0#usize
+
+/-- [commonty_accounts_core::access::keys_without]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 761:4-766:5 -/
+@[rust_loop]
+def access.keys_without_loop
+  (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec (Array Std.U8 32#usize)) (i : Std.Usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let a ← Slice.index_usize v i
+    let b ← log.same_key a k
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out a
+    let i2 ← i + 1#usize
+    access.keys_without_loop v k out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::keys_without]:
+    Source: 'core/accounts/core/src/access.rs', lines 758:0-768:1 -/
+@[reducible]
+def access.keys_without
+  (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  access.keys_without_loop v k (alloc.vec.Vec.new (Array Std.U8 32#usize))
+    0#usize
+
+/-- [commonty_accounts_core::access::teams_without_person]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 773:4-780:5 -/
+@[rust_loop]
+def access.teams_without_person_loop
+  (teams : Slice access.Team) (k : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec access.Team) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Team)
+  := do
+  let i1 := Slice.len teams
+  if i < i1
+  then
+    let t ← Slice.index_usize teams i
+    let v ← alloc.vec.CloneVec.clone core.clone.CloneU8 t.name
+    let s := alloc.vec.Vec.deref t.people
+    let v1 ← access.keys_without s k
+    let out1 ← alloc.vec.Vec.push out { t with «name» := v, people := v1 }
+    let i2 ← i + 1#usize
+    access.teams_without_person_loop teams k out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::teams_without_person]:
+    Source: 'core/accounts/core/src/access.rs', lines 770:0-782:1 -/
+@[reducible]
+def access.teams_without_person
+  (teams : Slice access.Team) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec access.Team)
+  := do
+  access.teams_without_person_loop teams k (alloc.vec.Vec.new access.Team)
+    0#usize
+
+/-- [commonty_accounts_core::access::teams_without]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 787:4-792:5 -/
+@[rust_loop]
+def access.teams_without_loop
+  (teams : Slice access.Team) (id : Std.U64) (out : alloc.vec.Vec access.Team)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Team)
+  := do
+  let i1 := Slice.len teams
+  if i < i1
+  then
+    let t ← Slice.index_usize teams i
+    let out1 ←
+      if t.id != id
+      then
+        do
+        let t1 ← access.Team.Insts.CoreCloneClone.clone t
+        alloc.vec.Vec.push out t1
+      else ok out
+    let i2 ← i + 1#usize
+    access.teams_without_loop teams id out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::teams_without]:
+    Source: 'core/accounts/core/src/access.rs', lines 784:0-794:1 -/
+@[reducible]
+def access.teams_without
+  (teams : Slice access.Team) (id : Std.U64) :
+  Result (alloc.vec.Vec access.Team)
+  := do
+  access.teams_without_loop teams id (alloc.vec.Vec.new access.Team) 0#usize
+
+/-- [commonty_accounts_core::access::in_any_team]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 815:4-822:1 -/
+@[rust_loop]
+def access.in_any_team_loop
+  (teams : Slice access.Team) (k : Array Std.U8 32#usize) (t : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len teams
+  if t < i
+  then
+    let t1 ← Slice.index_usize teams t
+    let s := alloc.vec.Vec.deref t1.people
+    let b ← access.key_in s k
+    if b
+    then ok true
+    else let t2 ← t + 1#usize
+         access.in_any_team_loop teams k t2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::in_any_team]:
+    Source: 'core/accounts/core/src/access.rs', lines 813:0-822:1 -/
+@[reducible]
+def access.in_any_team
+  (teams : Slice access.Team) (k : Array Std.U8 32#usize) : Result Bool := do
+  access.in_any_team_loop teams k 0#usize
+
+/-- [commonty_accounts_core::access::own_grants_managed]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 803:4-811:1 -/
+@[rust_loop]
+def access.own_grants_managed_loop
+  (a : access.Access) (actor : Array Std.U8 32#usize)
+  (k : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := alloc.vec.Vec.len a.grants
+  if i < i1
+  then
+    let g ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Grant)
+        a.grants i
+    let b ← access.same_who g.who (access.Who.Person k)
+    if b
+    then
+      let b1 ← access.may_manage a actor g.at
+      if b1
+      then let i2 ← i + 1#usize
+           access.own_grants_managed_loop a actor k i2
+      else ok false
+    else let i2 ← i + 1#usize
+         access.own_grants_managed_loop a actor k i2
+  else ok true
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::own_grants_managed]:
+    Source: 'core/accounts/core/src/access.rs', lines 801:0-811:1 -/
+@[reducible]
+def access.own_grants_managed
+  (a : access.Access) (actor : Array Std.U8 32#usize)
+  (k : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  access.own_grants_managed_loop a actor k 0#usize
+
+/-- [commonty_accounts_core::access::may_remove_grantee]:
+    Source: 'core/accounts/core/src/access.rs', lines 797:0-799:1 -/
+def access.may_remove_grantee
+  (a : access.Access) (actor : Array Std.U8 32#usize)
+  (k : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let b ← access.own_grants_managed a actor k
+  if b
+  then
+    let s := alloc.vec.Vec.deref a.teams
+    let b1 ← access.in_any_team s k
+    if b1
+    then access.may_manage a actor access.Where.Everything
+    else ok true
+  else ok false
+
+/-- [commonty_accounts_core::access::drop_person]:
+    Source: 'core/accounts/core/src/access.rs', lines 825:0-828:1 -/
+def access.drop_person
+  (a : access.Access) (k : Array Std.U8 32#usize) : Result access.Access := do
+  let s := alloc.vec.Vec.deref a.grants
+  let v ← access.grants_without_who s (access.Who.Person k)
+  let s1 := alloc.vec.Vec.deref a.teams
+  let v1 ← access.teams_without_person s1 k
+  ok { a with teams := v1, grants := v }
+
+/-- [commonty_accounts_core::org::member_is]:
+    Source: 'core/accounts/core/src/org.rs', lines 202:0-204:1 -/
+def org.member_is
+  (m : org.Member) (k : Array Std.U8 32#usize) : Result Bool := do
+  log.same_key m.key k
+
+/-- [commonty_accounts_core::org::without]: loop 0:
+    Source: 'core/accounts/core/src/org.rs', lines 210:4-215:5 -/
+@[rust_loop]
+def org.without_loop
+  (members : Slice org.Member) (k : Array Std.U8 32#usize)
+  (v : alloc.vec.Vec org.Member) (i : Std.Usize) :
+  Result (alloc.vec.Vec org.Member)
+  := do
+  let i1 := Slice.len members
+  if i < i1
+  then
+    let m ← Slice.index_usize members i
+    let b ← org.member_is m k
+    let v1 ← if b
+               then ok v
+               else alloc.vec.Vec.push v m
+    let i2 ← i + 1#usize
+    org.without_loop members k v1 i2
+  else ok v
+partial_fixpoint
+
+/-- [commonty_accounts_core::org::without]:
+    Source: 'core/accounts/core/src/org.rs', lines 207:0-217:1 -/
+@[reducible]
+def org.without
+  (members : Slice org.Member) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec org.Member)
+  := do
+  org.without_loop members k (alloc.vec.Vec.new org.Member) 0#usize
+
+/-- [commonty_accounts_core::org::drop_member]:
+    Source: 'core/accounts/core/src/org.rs', lines 224:0-232:1 -/
+def org.drop_member
+  (o : org.Org) (k : Array Std.U8 32#usize) :
+  Result ((core.result.Result Unit org.Refused) × org.Org)
+  := do
+  let o1 ← lift (U64.checked_add o.epoch 1#u64)
+  match o1 with
+  | none => ok (core.result.Result.Err org.Refused.Exhausted, o)
+  | some e =>
+    let s := alloc.vec.Vec.deref o.members
+    let v ← org.without s k
+    ok (core.result.Result.Ok (), { o with members := v, epoch := e })
+
+/-- [commonty_accounts_core::org::is_owner]:
+    Source: 'core/accounts/core/src/org.rs', lines 109:0-111:1
+    Visibility: public -/
+def org.is_owner (r : org.Role) : Result Bool := do
+  match r with
+  | org.Role.Owner => ok true
+  | org.Role.Admin => ok false
+  | org.Role.Member => ok false
+  | org.Role.Guest => ok false
+
+/-- [commonty_accounts_core::org::owners]: loop 0:
+    Source: 'core/accounts/core/src/org.rs', lines 193:4-198:5
+    Visibility: public -/
+@[rust_loop]
+def org.owners_loop
+  (members : Slice org.Member) (n : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := Slice.len members
+  if i < i1
+  then
+    let m ← Slice.index_usize members i
+    let b ← org.is_owner m.role
+    let n1 ← if b
+               then n + 1#usize
+               else ok n
+    let i2 ← i + 1#usize
+    org.owners_loop members n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_accounts_core::org::owners]:
+    Source: 'core/accounts/core/src/org.rs', lines 190:0-200:1
+    Visibility: public -/
+@[reducible]
+def org.owners (members : Slice org.Member) : Result Std.Usize := do
+  org.owners_loop members 0#usize 0#usize
+
+/-- [commonty_accounts_core::org::last_owner]:
+    Source: 'core/accounts/core/src/org.rs', lines 220:0-222:1 -/
+def org.last_owner
+  (members : Slice org.Member) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len members
+  if i < i1
+  then
+    let m ← Slice.index_usize members i
+    let b ← org.is_owner m.role
+    if b
+    then let i2 ← org.owners members
+         ok (i2 <= 1#usize)
+    else ok false
+  else ok false
+
+/-- [commonty_accounts_core::org::is_manager]:
+    Source: 'core/accounts/core/src/org.rs', lines 113:0-115:1
+    Visibility: public -/
+def org.is_manager (r : org.Role) : Result Bool := do
+  match r with
+  | org.Role.Owner => ok true
+  | org.Role.Admin => ok true
+  | org.Role.Member => ok false
+  | org.Role.Guest => ok false
+
+/-- [commonty_accounts_core::org::may_remove]:
+    Source: 'core/accounts/core/src/org.rs', lines 121:0-126:1
+    Visibility: public -/
+def org.may_remove (actor : org.Role) (s : org.Settings) : Result Bool := do
+  match s.removers with
+  | org.Removers.Owners => org.is_owner actor
+  | org.Removers.OwnersAndAdmins => org.is_manager actor
+
+/-- [commonty_accounts_core::org::may_write]:
+    Source: 'core/accounts/core/src/org.rs', lines 117:0-119:1
+    Visibility: public -/
+def org.may_write (r : org.Role) : Result Bool := do
+  let b ←
+    match r with
+    | org.Role.Owner => ok false
+    | org.Role.Admin => ok false
+    | org.Role.Member => ok false
+    | org.Role.Guest => ok true
+  ok (¬ b)
+
+/-- [commonty_accounts_core::org::may]:
+    Source: 'core/accounts/core/src/org.rs', lines 153:0-163:1
+    Visibility: public -/
+def org.may
+  (actor : org.Role) (op : org.Op) (s : org.Settings) : Result Bool := do
+  match op with
+  | org.Op.Write => org.may_write actor
+  | org.Op.Add _ _ => org.is_manager actor
+  | org.Op.SetRole _ _ => org.is_manager actor
+  | org.Op.Remove _ => org.may_remove actor s
+  | org.Op.Leave => ok true
+  | org.Op.Configure _ => org.is_manager actor
+  | org.Op.Delete => org.is_owner actor
+
+/-- [commonty_accounts_core::org::rank]:
+    Source: 'core/accounts/core/src/org.rs', lines 128:0-135:1
+    Visibility: public -/
+def org.rank (r : org.Role) : Result Std.U8 := do
+  match r with
+  | org.Role.Owner => ok 3#u8
+  | org.Role.Admin => ok 2#u8
+  | org.Role.Member => ok 1#u8
+  | org.Role.Guest => ok 0#u8
+
+/-- [commonty_accounts_core::org::may_assign]:
+    Source: 'core/accounts/core/src/org.rs', lines 139:0-150:1
+    Visibility: public -/
+def org.may_assign
+  (actor : org.Role) (current : org.Role) (new : org.Role) (itself : Bool) :
+  Result Bool
+  := do
+  let b ← org.is_owner new
+  if b
+  then
+    let b1 ← org.is_owner actor
+    if b1
+    then
+      let b2 ← org.is_owner current
+      if b2
+      then
+        if b1
+        then
+          if itself
+          then
+            let i ← org.rank new
+            let i1 ← org.rank current
+            if i > i1
+            then ok false
+            else ok true
+          else ok true
+        else ok false
+      else
+        if itself
+        then
+          let i ← org.rank new
+          let i1 ← org.rank current
+          if i > i1
+          then ok false
+          else ok true
+        else ok true
+    else ok false
+  else
+    let b1 ← org.is_owner current
+    if b1
+    then
+      let b2 ← org.is_owner actor
+      if b2
+      then
+        if itself
+        then
+          let i ← org.rank new
+          let i1 ← org.rank current
+          if i > i1
+          then ok false
+          else ok true
+        else ok true
+      else ok false
+    else
+      if itself
+      then
+        let i ← org.rank new
+        let i1 ← org.rank current
+        if i > i1
+        then ok false
+        else ok true
+      else ok true
+
+/-- [commonty_accounts_core::org::act]:
+    Source: 'core/accounts/core/src/org.rs', lines 235:0-303:1
+    Visibility: public -/
+def org.act
+  (o : org.Org) (actor : Array Std.U8 32#usize) (op : org.Op) (now : Std.U64) :
+  Result ((core.result.Result Unit org.Refused) × org.Org)
+  := do
+  let s := alloc.vec.Vec.deref o.members
+  let o1 ← org.member_of s actor
+  match o1 with
+  | none => ok (core.result.Result.Err org.Refused.NotMember, o)
+  | some a =>
+    let m ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice org.Member)
+        o.members a
+    let b ← org.may m.role op o.settings
+    if b
+    then
+      match op with
+      | org.Op.Write => ok (core.result.Result.Ok (), o)
+      | org.Op.Add k r =>
+        let s1 := alloc.vec.Vec.deref o.members
+        let o2 ← org.member_of s1 k
+        let b1 ← match o2 with
+                   | none => ok true
+                   | some _ => ok false
+        if b1
+        then
+          let b2 ← org.is_owner r
+          if b2
+          then
+            let b3 ← org.is_owner m.role
+            if b3
+            then
+              let v ←
+                alloc.vec.Vec.push o.members
+                  ({ key := k, role := r, since := now } : org.Member)
+              ok (core.result.Result.Ok (), { o with members := v })
+            else ok (core.result.Result.Err org.Refused.NotAllowed, o)
+          else
+            let v ←
+              alloc.vec.Vec.push o.members
+                ({ key := k, role := r, since := now } : org.Member)
+            ok (core.result.Result.Ok (), { o with members := v })
+        else ok (core.result.Result.Err org.Refused.AlreadyMember, o)
+      | org.Op.SetRole k r =>
+        let s1 := alloc.vec.Vec.deref o.members
+        let o2 ← org.member_of s1 k
+        match o2 with
+        | none => ok (core.result.Result.Err org.Refused.NotMember, o)
+        | some t =>
+          let m1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              org.Member) o.members t
+          let b1 ← log.same_key k actor
+          let b2 ← org.may_assign m.role m1.role r b1
+          if b2
+          then
+            let b3 ← org.is_owner r
+            if b3
+            then
+              let i ← org.rank m1.role
+              let i1 ← org.rank r
+              if i != i1
+              then
+                let (m2, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice org.Member)
+                    o.members t
+                let v := index_mut_back { m2 with role := r }
+                let (m3, index_mut_back1) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice org.Member) v t
+                let v1 := index_mut_back1 { m3 with since := now }
+                ok (core.result.Result.Ok (), { o with members := v1 })
+              else ok (core.result.Result.Ok (), o)
+            else
+              let s2 := alloc.vec.Vec.deref o.members
+              let b4 ← org.last_owner s2 t
+              if b4
+              then ok (core.result.Result.Err org.Refused.LastOwner, o)
+              else
+                let i ← org.rank m1.role
+                let i1 ← org.rank r
+                if i != i1
+                then
+                  let (m2, index_mut_back) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice org.Member)
+                      o.members t
+                  let v := index_mut_back { m2 with role := r }
+                  let (m3, index_mut_back1) ←
+                    alloc.vec.Vec.index_mut
+                      (core.slice.index.SliceIndexUsizeSlice org.Member) v t
+                  let v1 := index_mut_back1 { m3 with since := now }
+                  ok (core.result.Result.Ok (), { o with members := v1 })
+                else ok (core.result.Result.Ok (), o)
+          else ok (core.result.Result.Err org.Refused.NotAllowed, o)
+      | org.Op.Remove k =>
+        let s1 := alloc.vec.Vec.deref o.members
+        let o2 ← org.member_of s1 k
+        match o2 with
+        | none => ok (core.result.Result.Err org.Refused.NotMember, o)
+        | some t =>
+          let m1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              org.Member) o.members t
+          let b1 ← org.is_owner m1.role
+          if b1
+          then
+            let b2 ← org.is_owner m.role
+            if b2
+            then
+              let s2 := alloc.vec.Vec.deref o.members
+              let b3 ← org.last_owner s2 t
+              if b3
+              then ok (core.result.Result.Err org.Refused.LastOwner, o)
+              else org.drop_member o k
+            else ok (core.result.Result.Err org.Refused.NotAllowed, o)
+          else
+            let s2 := alloc.vec.Vec.deref o.members
+            let b2 ← org.last_owner s2 t
+            if b2
+            then ok (core.result.Result.Err org.Refused.LastOwner, o)
+            else org.drop_member o k
+      | org.Op.Leave =>
+        let s1 := alloc.vec.Vec.deref o.members
+        let b1 ← org.last_owner s1 a
+        if b1
+        then ok (core.result.Result.Err org.Refused.LastOwner, o)
+        else org.drop_member o actor
+      | org.Op.Configure s1 =>
+        ok (core.result.Result.Ok (), { o with settings := s1 })
+      | org.Op.Delete => ok (core.result.Result.Ok (), o)
+    else ok (core.result.Result.Err org.Refused.NotAllowed, o)
+
+/-- [commonty_accounts_core::access::role_op]:
+    Source: 'core/accounts/core/src/access.rs', lines 830:0-836:1 -/
+def access.role_op
+  (a : access.Access) (actor : Array Std.U8 32#usize) (op : org.Op)
+  (now : Std.U64) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  let (r, o) ← org.act a.org actor op now
+  match r with
+  | core.result.Result.Ok _ =>
+    ok (core.result.Result.Ok (), { a with org := o })
+  | core.result.Result.Err r1 =>
+    match r1 with
+    | org.Refused.NotMember =>
+      ok (core.result.Result.Err (access.Refused.Org org.Refused.NotMember),
+        { a with org := o })
+    | org.Refused.NotAllowed =>
+      ok (core.result.Result.Err (access.Refused.Org org.Refused.NotAllowed),
+        { a with org := o })
+    | org.Refused.AlreadyMember =>
+      ok (core.result.Result.Err (access.Refused.Org
+        org.Refused.AlreadyMember), { a with org := o })
+    | org.Refused.LastOwner =>
+      ok (core.result.Result.Err access.Refused.LastOwner, { a with org := o })
+    | org.Refused.Exhausted =>
+      ok (core.result.Result.Err (access.Refused.Org org.Refused.Exhausted),
+        { a with org := o })
+    | org.Refused.NoSuccessor =>
+      ok (core.result.Result.Err (access.Refused.Org org.Refused.NoSuccessor),
+        { a with org := o })
+
+/-- [commonty_accounts_core::access::roll]:
+    Source: 'core/accounts/core/src/access.rs', lines 839:0-848:1 -/
+def access.roll (m : access.Made) (now : Std.U64) : Result access.Made := do
+  let i ← access.MADE_WINDOW
+  let o ← lift (U64.checked_add m.since i)
+  let fresh ←
+    match o with
+    | none => ok false
+    | some «end» => ok (now >= «end»)
+  if fresh
+  then ok { m with since := now, sets := 0#u64 }
+  else ok m
+
+/-- [commonty_accounts_core::access::may_make]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 858:4-867:1 -/
+@[rust_loop]
+def access.may_make_loop
+  (v : alloc.vec.Vec access.Made) (k : Array Std.U8 32#usize) (now : Std.U64)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let m ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Made) v
+        i
+    let b ← log.same_key m.by k
+    if b
+    then let m1 ← access.roll m now
+         ok (m1.sets < access.MAX_MADE)
+    else let i2 ← i + 1#usize
+         access.may_make_loop v k now i2
+  else ok true
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::may_make]:
+    Source: 'core/accounts/core/src/access.rs', lines 851:0-867:1 -/
+def access.may_make
+  (a : access.Access) (k : Array Std.U8 32#usize) (now : Std.U64) :
+  Result Bool
+  := do
+  let all ← access.roll a.made_all now
+  if all.sets >= access.MAX_MADE_ALL
+  then ok false
+  else access.may_make_loop a.made k now 0#usize
+
+/-- [commonty_accounts_core::access::count_made]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 878:4-891:1 -/
+@[rust_loop]
+def access.count_made_loop
+  (a : access.Access) (k : Array Std.U8 32#usize) (now : Std.U64)
+  (i : Std.Usize) :
+  Result (access.Kind × org.Org × (alloc.vec.Vec access.Team) ×
+    (alloc.vec.Vec access.Grant) × (alloc.vec.Vec access.KeySet) × Std.U64 ×
+    (alloc.vec.Vec access.Made) × access.Made × Std.U64 × Bool)
+  := do
+  let i1 := alloc.vec.Vec.len a.made
+  if i < i1
+  then
+    let m ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Made)
+        a.made i
+    let b ← log.same_key m.by k
+    if b
+    then
+      let (m1, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          access.Made) a.made i
+      let m2 ← access.roll m1 now
+      let v := index_mut_back m2
+      let m3 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Made)
+          v i
+      let i2 ← lift (core.num.U64.saturating_add m3.sets 1#u64)
+      let (m4, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          access.Made) v i
+      let v1 := index_mut_back1 { m4 with sets := i2 }
+      ok (a.kind, a.org, a.teams, a.grants, a.keys, a.next_epoch, v1,
+        a.made_all, a.next_team, a.closed)
+    else let i2 ← i + 1#usize
+         access.count_made_loop a k now i2
+  else
+    let v ←
+      alloc.vec.Vec.push a.made ({ «by» := k, since := now, sets := 1#u64 } :
+        access.Made)
+    ok (a.kind, a.org, a.teams, a.grants, a.keys, a.next_epoch, v, a.made_all,
+      a.next_team, a.closed)
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::count_made]:
+    Source: 'core/accounts/core/src/access.rs', lines 872:0-891:1 -/
+def access.count_made
+  (a : access.Access) (k : Array Std.U8 32#usize) (strict : Bool)
+  (now : Std.U64) :
+  Result access.Access
+  := do
+  let a1 ←
+    if strict
+    then
+      do
+      let m ← access.roll a.made_all now
+      let i ← lift (core.num.U64.saturating_add m.sets 1#u64)
+      ok { a with made_all := { m with sets := i } }
+    else ok a
+  let (k1, o, v, v1, v2, i, v3, m, i1, b) ←
+    access.count_made_loop a1 k now 0#usize
+  ok
+    {
+      kind := k1,
+      org := o,
+      teams := v,
+      grants := v1,
+      keys := v2,
+      next_epoch := i,
+      made := v3,
+      made_all := m,
+      next_team := i1,
+      closed := b
+    }
+
+/-- [commonty_accounts_core::access::fresh_epoch]:
+    Source: 'core/accounts/core/src/access.rs', lines 893:0-900:1 -/
+def access.fresh_epoch
+  (a : access.Access) :
+  Result ((core.result.Result Std.U64 access.Refused) × access.Access)
+  := do
+  let o ← lift (U64.checked_add a.next_epoch 1#u64)
+  match o with
+  | none => ok (core.result.Result.Err access.Refused.Exhausted, a)
+  | some n =>
+    ok (core.result.Result.Ok a.next_epoch, { a with next_epoch := n })
+
+/-- [commonty_accounts_core::access::needed_by]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 908:4-919:5 -/
+@[rust_loop]
+def access.needed_by_loop
+  (v : alloc.vec.Vec access.Grant) (p : Array Std.U8 32#usize)
+  (mine : alloc.vec.Vec Std.U64) (r : access.Reach)
+  (out : alloc.vec.Vec access.Where) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let g ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Grant)
+        v i
+    let out1 ←
+      match g.at with
+      | access.Where.Everything => ok out
+      | access.Where.Service _ => ok out
+      | access.Where.Thing s _ =>
+        do
+        let s1 := alloc.vec.Vec.deref mine
+        let b ← access.reaches_with g.who p s1
+        if b
+        then
+          let i2 ← access.reach_level r (access.Where.Service s)
+          if i2 = 0#u8
+          then alloc.vec.Vec.push out g.at
+          else ok out
+        else ok out
+    let i2 ← i + 1#usize
+    access.needed_by_loop v p mine r out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::needed_by]:
+    Source: 'core/accounts/core/src/access.rs', lines 903:0-921:1 -/
+def access.needed_by
+  (a : access.Access) (p : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  let s := alloc.vec.Vec.deref a.teams
+  let mine ← access.teams_of s p
+  let r ← access.reach_of a p
+  access.needed_by_loop a.grants p mine r (alloc.vec.Vec.new access.Where)
+    0#usize
+
+/-- [commonty_accounts_core::access::needed_by_all]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 926:4-930:5 -/
+@[rust_loop]
+def access.needed_by_all_loop
+  (a : access.Access) (people : Slice (Array Std.U8 32#usize))
+  (out : alloc.vec.Vec access.Where) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  let i1 := Slice.len people
+  if i < i1
+  then
+    let a1 ← Slice.index_usize people i
+    let more ← access.needed_by a a1
+    let s := alloc.vec.Vec.deref more
+    let out1 ←
+      alloc.vec.Vec.extend_from_slice access.Where.Insts.CoreCloneClone out s
+    let i2 ← i + 1#usize
+    access.needed_by_all_loop a people out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::needed_by_all]:
+    Source: 'core/accounts/core/src/access.rs', lines 923:0-932:1 -/
+@[reducible]
+def access.needed_by_all
+  (a : access.Access) (people : Slice (Array Std.U8 32#usize)) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  access.needed_by_all_loop a people (alloc.vec.Vec.new access.Where) 0#usize
+
+/-- [commonty_accounts_core::access::thing_list]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 975:4-986:5 -/
+@[rust_loop]
+def access.thing_list_loop
+  (places : Slice access.Where) (raw : alloc.vec.Vec access.ThingReach)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let «at» ← Slice.index_usize places i
+    let raw1 ←
+      match «at» with
+      | access.Where.Everything => ok raw
+      | access.Where.Service _ => ok raw
+      | access.Where.Thing s t =>
+        do
+        let i2 ← access.svc_index s
+        alloc.vec.Vec.push raw ({ svc := i2, id := t, level := 1#u8 } :
+          access.ThingReach)
+    let i2 ← i + 1#usize
+    access.thing_list_loop places raw1 i2
+  else ok raw
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::thing_list]:
+    Source: 'core/accounts/core/src/access.rs', lines 972:0-988:1 -/
+def access.thing_list
+  (places : Slice access.Where) :
+  Result (alloc.vec.Vec access.ThingReach)
+  := do
+  let raw ←
+    access.thing_list_loop places (alloc.vec.Vec.new access.ThingReach) 0#usize
+  let s := alloc.vec.Vec.deref raw
+  let v ← access.sort_things s
+  let s1 := alloc.vec.Vec.deref v
+  access.dedup_things s1
+
+/-- [commonty_accounts_core::access::keyset_places]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 963:4-967:5 -/
+@[rust_loop]
+def access.keyset_places_loop
+  (keys : Slice access.KeySet) (out : alloc.vec.Vec access.Where)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  let i1 := Slice.len keys
+  if i < i1
+  then
+    let k ← Slice.index_usize keys i
+    let out1 ← alloc.vec.Vec.push out k.at
+    let i2 ← i + 1#usize
+    access.keyset_places_loop keys out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::keyset_places]:
+    Source: 'core/accounts/core/src/access.rs', lines 960:0-969:1 -/
+@[reducible]
+def access.keyset_places
+  (keys : Slice access.KeySet) : Result (alloc.vec.Vec access.Where) := do
+  access.keyset_places_loop keys (alloc.vec.Vec.new access.Where) 0#usize
+
+/-- [commonty_accounts_core::access::make_sets]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 942:4-958:1 -/
+@[rust_loop]
+def access.make_sets_loop
+  (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
+  (v1 : alloc.vec.Vec access.Grant) (v2 : alloc.vec.Vec access.KeySet)
+  (i : Std.U64) (v3 : alloc.vec.Vec access.Made) (m : access.Made)
+  (i1 : Std.U64) (b : Bool) (actor : Array Std.U8 32#usize) (strict : Bool)
+  (now : Std.U64) (want : alloc.vec.Vec access.ThingReach)
+  («have» : alloc.vec.Vec access.ThingReach) (i2 : Std.Usize) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  let i3 := alloc.vec.Vec.len want
+  if i2 < i3
+  then
+    let t ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        access.ThingReach) want i2
+    let s := alloc.vec.Vec.deref «have»
+    let i4 ← access.thing_level s t
+    if i4 = 0#u8
+    then
+      if strict
+      then
+        let b1 ←
+          access.may_make
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            } actor now
+        if b1
+        then
+          let a ←
+            access.count_made
+              {
+                kind := k,
+                org := o,
+                teams := v,
+                grants := v1,
+                keys := v2,
+                next_epoch := i,
+                made := v3,
+                made_all := m,
+                next_team := i1,
+                closed := b
+              } actor strict now
+          let (r, a1) ← access.fresh_epoch a
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let i5 ← lift (UScalar.cast .Usize t.svc)
+            let s1 ← access.service_at i5
+            let v4 ←
+              alloc.vec.Vec.push a1.keys
+                ({ «at» := (access.Where.Thing s1 t.id), epoch := val } :
+                access.KeySet)
+            let i6 ← i2 + 1#usize
+            access.make_sets_loop a1.kind a1.org a1.teams a1.grants v4
+              a1.next_epoch a1.made a1.made_all a1.next_team a1.closed actor
+              strict now want «have» i6
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame access.Refused) residual
+            ok (r1, a1)
+        else
+          ok (core.result.Result.Err access.Refused.Full,
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            })
+      else
+        let a ←
+          access.count_made
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            } actor strict now
+        let (r, a1) ← access.fresh_epoch a
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let i5 ← lift (UScalar.cast .Usize t.svc)
+          let s1 ← access.service_at i5
+          let v4 ←
+            alloc.vec.Vec.push a1.keys
+              ({ «at» := (access.Where.Thing s1 t.id), epoch := val } :
+              access.KeySet)
+          let i6 ← i2 + 1#usize
+          access.make_sets_loop a1.kind a1.org a1.teams a1.grants v4
+            a1.next_epoch a1.made a1.made_all a1.next_team a1.closed actor
+            strict now want «have» i6
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame access.Refused) residual
+          ok (r1, a1)
+    else
+      let i5 ← i2 + 1#usize
+      access.make_sets_loop k o v v1 v2 i v3 m i1 b actor strict now want
+        «have» i5
+  else
+    ok (core.result.Result.Ok (),
+      {
+        kind := k,
+        org := o,
+        teams := v,
+        grants := v1,
+        keys := v2,
+        next_epoch := i,
+        made := v3,
+        made_all := m,
+        next_team := i1,
+        closed := b
+      })
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::make_sets]:
+    Source: 'core/accounts/core/src/access.rs', lines 938:0-958:1 -/
+def access.make_sets
+  (a : access.Access) (places : Slice access.Where)
+  (actor : Array Std.U8 32#usize) (strict : Bool) (now : Std.U64) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  let want ← access.thing_list places
+  let s := alloc.vec.Vec.deref a.keys
+  let v ← access.keyset_places s
+  let s1 := alloc.vec.Vec.deref v
+  let «have» ← access.thing_list s1
+  access.make_sets_loop a.kind a.org a.teams a.grants a.keys a.next_epoch
+    a.made a.made_all a.next_team a.closed actor strict now want «have»
+    0#usize
+
+/-- [commonty_accounts_core::access::grant_places]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 993:4-997:5 -/
+@[rust_loop]
+def access.grant_places_loop
+  (grants : Slice access.Grant) (out : alloc.vec.Vec access.Where)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  let i1 := Slice.len grants
+  if i < i1
+  then
+    let g ← Slice.index_usize grants i
+    let out1 ← alloc.vec.Vec.push out g.at
+    let i2 ← i + 1#usize
+    access.grant_places_loop grants out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::grant_places]:
+    Source: 'core/accounts/core/src/access.rs', lines 990:0-999:1 -/
+@[reducible]
+def access.grant_places
+  (grants : Slice access.Grant) : Result (alloc.vec.Vec access.Where) := do
+  access.grant_places_loop grants (alloc.vec.Vec.new access.Where) 0#usize
+
+/-- [commonty_accounts_core::access::set_unused]:
+    Source: 'core/accounts/core/src/access.rs', lines 1021:0-1033:1 -/
+def access.set_unused
+  (set : access.KeySet) (gone : Slice access.ThingReach)
+  (still : Slice access.ThingReach) :
+  Result Bool
+  := do
+  match set.at with
+  | access.Where.Everything => ok false
+  | access.Where.Service _ => ok false
+  | access.Where.Thing s t =>
+    let i ← access.svc_index s
+    let i1 ← access.thing_level gone { svc := i, id := t, level := 0#u8 }
+    if i1 > 0#u8
+    then
+      let i2 ← access.thing_level still { svc := i, id := t, level := 0#u8 }
+      ok (i2 = 0#u8)
+    else ok false
+
+/-- [commonty_accounts_core::access::free_unused]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 1011:4-1017:5 -/
+@[rust_loop]
+def access.free_unused_loop
+  (v : alloc.vec.Vec access.KeySet) (gone : alloc.vec.Vec access.ThingReach)
+  (still : alloc.vec.Vec access.ThingReach)
+  (kept : alloc.vec.Vec access.KeySet) (k : Std.Usize) :
+  Result (alloc.vec.Vec access.KeySet)
+  := do
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let set ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.KeySet)
+        v k
+    let s := alloc.vec.Vec.deref gone
+    let s1 := alloc.vec.Vec.deref still
+    let b ← access.set_unused set s s1
+    let kept1 ← if b
+                  then ok kept
+                  else alloc.vec.Vec.push kept set
+    let k1 ← k + 1#usize
+    access.free_unused_loop v gone still kept1 k1
+  else ok kept
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::free_unused]:
+    Source: 'core/accounts/core/src/access.rs', lines 1003:0-1019:1 -/
+def access.free_unused
+  (a : access.Access) (places : Slice access.Where) :
+  Result access.Access
+  := do
+  let gone ← access.thing_list places
+  let i := alloc.vec.Vec.len gone
+  if i = 0#usize
+  then ok a
+  else
+    let s := alloc.vec.Vec.deref a.grants
+    let v ← access.grant_places s
+    let s1 := alloc.vec.Vec.deref v
+    let still ← access.thing_list s1
+    let kept ←
+      access.free_unused_loop a.keys gone still (alloc.vec.Vec.new
+        access.KeySet) 0#usize
+    ok { a with keys := kept }
+
+/-- [commonty_accounts_core::access::same_removers]:
+    Source: 'core/accounts/core/src/access.rs', lines 1035:0-1040:1 -/
+def access.same_removers
+  (x : org.Removers) (y : org.Removers) : Result Bool := do
+  match x with
+  | org.Removers.Owners =>
+    match y with
+    | org.Removers.Owners => ok true
+    | org.Removers.OwnersAndAdmins => ok false
+  | org.Removers.OwnersAndAdmins =>
+    match y with
+    | org.Removers.Owners => ok false
+    | org.Removers.OwnersAndAdmins => ok true
+
+/-- [commonty_accounts_core::access::is_owner_of]:
+    Source: 'core/accounts/core/src/access.rs', lines 1042:0-1047:1 -/
+def access.is_owner_of
+  (a : access.Access) (k : Array Std.U8 32#usize) : Result Bool := do
+  let o ← access.role_of a k
+  match o with
+  | none => ok false
+  | some r =>
+    match r with
+    | org.Role.Owner => ok true
+    | org.Role.Admin => ok false
+    | org.Role.Member => ok false
+    | org.Role.Guest => ok false
+
+/-- [commonty_accounts_core::org::ACTIVE_FOR]
+    Source: 'core/accounts/core/src/org.rs', lines 335:0-335:47
+    Visibility: public -/
+@[global_simps, irreducible]
+def org.ACTIVE_FOR : Result Std.U64 := do
+  let i ← 365#u64 * 24#u64
+  let i1 ← i * 60#u64
+  i1 * 60#u64
+
+/-- [commonty_accounts_core::org::active]:
+    Source: 'core/accounts/core/src/org.rs', lines 337:0-342:1
+    Visibility: public -/
+def org.active (seen : Std.U64) (now : Std.U64) : Result Bool := do
+  let i ← org.ACTIVE_FOR
+  let o ← lift (U64.checked_add seen i)
+  match o with
+  | none => ok true
+  | some t => ok (t > now)
+
+/-- [commonty_accounts_core::org::active_at]:
+    Source: 'core/accounts/core/src/org.rs', lines 344:0-346:1 -/
+def org.active_at
+  (seen : Slice Std.U64) (i : Std.Usize) (now : Std.U64) : Result Bool := do
+  let i1 := Slice.len seen
+  if i < i1
+  then let i2 ← Slice.index_usize seen i
+       org.active i2 now
+  else ok false
+
+/-- [commonty_accounts_core::org::retire_owners]: loop 0:
+    Source: 'core/accounts/core/src/org.rs', lines 391:4-397:5 -/
+@[rust_loop]
+def org.retire_owners_loop
+  (members : alloc.vec.Vec org.Member) (seen : Slice Std.U64) (now : Std.U64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec org.Member)
+  := do
+  let i1 := alloc.vec.Vec.len members
+  if i < i1
+  then
+    let m ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice org.Member)
+        members i
+    let b ← org.is_owner m.role
+    let members1 ←
+      if b
+      then
+        do
+        let b1 ← org.active_at seen i now
+        if b1
+        then ok members
+        else
+          let (m1, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              org.Member) members i
+          let members2 := index_mut_back { m1 with role := org.Role.Member }
+          let (m2, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              org.Member) members2 i
+          ok (index_mut_back1 { m2 with since := now })
+      else ok members
+    let i2 ← i + 1#usize
+    org.retire_owners_loop members1 seen now i2
+  else ok members
+partial_fixpoint
+
+/-- [commonty_accounts_core::org::retire_owners]:
+    Source: 'core/accounts/core/src/org.rs', lines 389:0-398:1 -/
+@[reducible]
+def org.retire_owners
+  (members : alloc.vec.Vec org.Member) (seen : Slice Std.U64) (now : Std.U64) :
+  Result (alloc.vec.Vec org.Member)
+  := do
+  org.retire_owners_loop members seen now 0#usize
+
+/-- [commonty_accounts_core::org::has_active_owner]: loop 0:
+    Source: 'core/accounts/core/src/org.rs', lines 379:4-386:1
+    Visibility: public -/
+@[rust_loop]
+def org.has_active_owner_loop
+  (members : Slice org.Member) (seen : Slice Std.U64) (now : Std.U64)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len members
+  if i < i1
+  then
+    let m ← Slice.index_usize members i
+    let b ← org.is_owner m.role
+    if b
+    then
+      let b1 ← org.active_at seen i now
+      if b1
+      then ok true
+      else let i2 ← i + 1#usize
+           org.has_active_owner_loop members seen now i2
+    else let i2 ← i + 1#usize
+         org.has_active_owner_loop members seen now i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::org::has_active_owner]:
+    Source: 'core/accounts/core/src/org.rs', lines 377:0-386:1
+    Visibility: public -/
+@[reducible]
+def org.has_active_owner
+  (members : Slice org.Member) (seen : Slice Std.U64) (now : Std.U64) :
+  Result Bool
+  := do
+  org.has_active_owner_loop members seen now 0#usize
+
+/-- [commonty_accounts_core::org::oldest_active]: loop 0:
+    Source: 'core/accounts/core/src/org.rs', lines 352:4-366:5
+    Visibility: public -/
+@[rust_loop]
+def org.oldest_active_loop
+  (members : Slice org.Member) (seen : Slice Std.U64) (want : org.Role)
+  (now : Std.U64) (best : Option Std.Usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len members
+  if i < i1
+  then
+    let m ← Slice.index_usize members i
+    let i2 ← org.rank m.role
+    let i3 ← org.rank want
+    let best1 ←
+      if i2 = i3
+      then
+        do
+        let b ← org.active_at seen i now
+        if b
+        then
+          let i4 ←
+            match best with
+            | none => ok i
+            | some b1 =>
+              let i5 := Slice.len members
+              if b1 < i5
+              then
+                do
+                let m1 ← Slice.index_usize members b1
+                if m.since < m1.since
+                then ok i
+                else ok b1
+              else ok b1
+          ok (some i4)
+        else ok best
+      else ok best
+    let i4 ← i + 1#usize
+    org.oldest_active_loop members seen want now best1 i4
+  else ok best
+partial_fixpoint
+
+/-- [commonty_accounts_core::org::oldest_active]:
+    Source: 'core/accounts/core/src/org.rs', lines 349:0-368:1
+    Visibility: public -/
+@[reducible]
+def org.oldest_active
+  (members : Slice org.Member) (seen : Slice Std.U64) (want : org.Role)
+  (now : Std.U64) :
+  Result (Option Std.Usize)
+  := do
+  org.oldest_active_loop members seen want now none 0#usize
+
+/-- [commonty_accounts_core::org::successor]:
+    Source: 'core/accounts/core/src/org.rs', lines 370:0-375:1
+    Visibility: public -/
+def org.successor
+  (members : Slice org.Member) (seen : Slice Std.U64) (now : Std.U64) :
+  Result (Option Std.Usize)
+  := do
+  let o ← org.oldest_active members seen org.Role.Admin now
+  match o with
+  | none => org.oldest_active members seen org.Role.Member now
+  | some _ => ok o
+
+/-- [commonty_accounts_core::org::succeed]:
+    Source: 'core/accounts/core/src/org.rs', lines 402:0-416:1
+    Visibility: public -/
+def org.succeed
+  (o : org.Org) (seen : Slice Std.U64) (now : Std.U64) :
+  Result ((core.result.Result Std.Usize org.Refused) × org.Org)
+  := do
+  let s := alloc.vec.Vec.deref o.members
+  let b ← org.has_active_owner s seen now
+  if b
+  then ok (core.result.Result.Err org.Refused.NotAllowed, o)
+  else
+    let s1 := alloc.vec.Vec.deref o.members
+    let o1 ← org.successor s1 seen now
+    match o1 with
+    | none => ok (core.result.Result.Err org.Refused.NoSuccessor, o)
+    | some i =>
+      let v ← org.retire_owners o.members seen now
+      let i1 := alloc.vec.Vec.len v
+      if i < i1
+      then
+        let (m, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            org.Member) v i
+        let v1 := index_mut_back { m with role := org.Role.Owner }
+        let (m1, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            org.Member) v1 i
+        let v2 := index_mut_back1 { m1 with since := now }
+        ok (core.result.Result.Ok i, { o with members := v2 })
+      else ok (core.result.Result.Ok i, { o with members := v })
+
+/-- [commonty_accounts_core::access::change]:
+    Source: 'core/accounts/core/src/access.rs', lines 1050:0-1232:1 -/
+def access.change
+  (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op)
+  (now : Std.U64) (seen : Slice Std.U64) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  match op with
+  | access.Op.Add k r =>
+    let i := alloc.vec.Vec.len a.org.members
+    if i >= access.MAX_ROLES
+    then ok (core.result.Result.Err access.Refused.Full, a)
+    else
+      let b ← log.same_key k actor
+      if b
+      then ok (core.result.Result.Err access.Refused.Itself, a)
+      else access.role_op a actor (org.Op.Add k r) now
+  | access.Op.SetRole k r => access.role_op a actor (org.Op.SetRole k r) now
+  | access.Op.Remove k =>
+    let b ← log.same_key k actor
+    if b
+    then ok (core.result.Result.Err access.Refused.Itself, a)
+    else
+      let o ← access.role_of a k
+      match o with
+      | none =>
+        let b1 ← access.belongs a k
+        if b1
+        then
+          let b2 ← access.may_remove_grantee a actor k
+          if b2
+          then
+            let a1 ← access.drop_person a k
+            ok (core.result.Result.Ok (), a1)
+          else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+        else ok (core.result.Result.Err access.Refused.NotPerson, a)
+      | some _ =>
+        let (r, a1) ← access.role_op a actor (org.Op.Remove k) now
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let a2 ← access.drop_person a1 k
+          ok (core.result.Result.Ok (), a2)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame access.Refused) residual
+          ok (r1, a1)
+  | access.Op.Leave =>
+    let b ← access.belongs a actor
+    if b
+    then
+      let o ← access.role_of a actor
+      match o with
+      | none =>
+        let a1 ← access.drop_person a actor
+        ok (core.result.Result.Ok (), a1)
+      | some _ =>
+        let (r, a1) ← access.role_op a actor org.Op.Leave now
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let a2 ← access.drop_person a1 actor
+          ok (core.result.Result.Ok (), a2)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame access.Refused) residual
+          ok (r1, a1)
+    else ok (core.result.Result.Err access.Refused.NotPerson, a)
+  | access.Op.Configure s =>
+    let b ← access.same_removers s.removers a.org.settings.removers
+    if b
+    then access.role_op a actor (org.Op.Configure s) now
+    else
+      let b1 ← access.is_owner_of a actor
+      if b1
+      then access.role_op a actor (org.Op.Configure s) now
+      else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+  | access.Op.Grant g =>
+    let s := alloc.vec.Vec.deref a.teams
+    let b ← access.reaches_actor s g.who actor
+    if b
+    then ok (core.result.Result.Err access.Refused.Itself, a)
+    else
+      let s1 := alloc.vec.Vec.deref a.teams
+      let b1 ← access.who_exists s1 g.who
+      if b1
+      then
+        let b2 ← access.may_grant a actor g.at g.rung
+        if b2
+        then
+          let s2 := alloc.vec.Vec.deref a.grants
+          let o ← access.grant_index s2 g.who g.at
+          match o with
+          | none =>
+            let i := alloc.vec.Vec.len a.grants
+            if i >= access.MAX_GRANTS
+            then ok (core.result.Result.Err access.Refused.Full, a)
+            else
+              let v ← alloc.vec.Vec.push a.grants g
+              ok (core.result.Result.Ok (), { a with grants := v })
+          | some i =>
+            let g1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                access.Grant) a.grants i
+            let i1 ← access.level g1.rung
+            let i2 ← access.rung_level a actor g.at
+            if i1 > i2
+            then ok (core.result.Result.Err access.Refused.NotAllowed, a)
+            else
+              let i3 := alloc.vec.Vec.len a.grants
+              if i < i3
+              then
+                let (g2, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice access.Grant)
+                    a.grants i
+                let v := index_mut_back { g2 with rung := g.rung }
+                ok (core.result.Result.Ok (), { a with grants := v })
+              else ok (core.result.Result.Ok (), a)
+        else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+      else ok (core.result.Result.Err access.Refused.NoSuchTeam, a)
+  | access.Op.Ungrant who «at» =>
+    let s := alloc.vec.Vec.deref a.grants
+    let o ← access.grant_index s who «at»
+    match o with
+    | none => ok (core.result.Result.Err access.Refused.NoSuchGrant, a)
+    | some i =>
+      let own ←
+        match who with
+        | access.Who.Person p => log.same_key p actor
+        | access.Who.Team _ => ok false
+      if own
+      then
+        let s1 := alloc.vec.Vec.deref a.grants
+        let v ← access.grants_without s1 i
+        ok (core.result.Result.Ok (), { a with grants := v })
+      else
+        let g ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            access.Grant) a.grants i
+        let b ← access.may_ungrant a actor «at» g.rung
+        if b
+        then
+          let s1 := alloc.vec.Vec.deref a.grants
+          let v ← access.grants_without s1 i
+          ok (core.result.Result.Ok (), { a with grants := v })
+        else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+  | access.Op.AddTeam «name» =>
+    let b ← access.may_manage a actor access.Where.Everything
+    if b
+    then
+      let i := alloc.vec.Vec.len «name»
+      if i = 0#usize
+      then ok (core.result.Result.Err access.Refused.BadName, a)
+      else
+        let i1 := alloc.vec.Vec.len «name»
+        if i1 > access.TEAM_NAME
+        then ok (core.result.Result.Err access.Refused.BadName, a)
+        else
+          let i2 := alloc.vec.Vec.len a.teams
+          if i2 >= access.MAX_TEAMS
+          then ok (core.result.Result.Err access.Refused.Full, a)
+          else
+            let o ← lift (U64.checked_add a.next_team 1#u64)
+            match o with
+            | none => ok (core.result.Result.Err access.Refused.Exhausted, a)
+            | some n =>
+              let v ← alloc.vec.CloneVec.clone core.clone.CloneU8 «name»
+              let v1 ←
+                alloc.vec.Vec.push a.teams
+                  ({
+                     id := a.next_team,
+                     «name» := v,
+                     people := (alloc.vec.Vec.new (Array Std.U8 32#usize))
+                   } : access.Team)
+              ok (core.result.Result.Ok (),
+                { a with teams := v1, next_team := n })
+    else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+  | access.Op.DropTeam id =>
+    let b ← access.may_manage a actor access.Where.Everything
+    if b
+    then
+      let s := alloc.vec.Vec.deref a.teams
+      let o ← access.team_index s id
+      let b1 ← match o with
+                 | none => ok true
+                 | some _ => ok false
+      if b1
+      then ok (core.result.Result.Err access.Refused.NoSuchTeam, a)
+      else
+        let s1 := alloc.vec.Vec.deref a.grants
+        let v ← access.grants_without_who s1 (access.Who.Team id)
+        let s2 := alloc.vec.Vec.deref a.teams
+        let v1 ← access.teams_without s2 id
+        ok (core.result.Result.Ok (), { a with teams := v1, grants := v })
+    else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+  | access.Op.Join id k =>
+    let b ← log.same_key k actor
+    if b
+    then ok (core.result.Result.Err access.Refused.Itself, a)
+    else
+      let b1 ← access.may_manage a actor access.Where.Everything
+      if b1
+      then
+        let s := alloc.vec.Vec.deref a.teams
+        let o ← access.team_index s id
+        match o with
+        | none => ok (core.result.Result.Err access.Refused.NoSuchTeam, a)
+        | some t =>
+          let t1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              access.Team) a.teams t
+          let s1 := alloc.vec.Vec.deref t1.people
+          let b2 ← access.key_in s1 k
+          if b2
+          then ok (core.result.Result.Err access.Refused.AlreadyMember, a)
+          else
+            let i := alloc.vec.Vec.len t1.people
+            if i >= access.MAX_TEAM_PEOPLE
+            then ok (core.result.Result.Err access.Refused.Full, a)
+            else
+              let (t2, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  access.Team) a.teams t
+              let v ← alloc.vec.Vec.push t2.people k
+              let v1 := index_mut_back { t2 with people := v }
+              ok (core.result.Result.Ok (), { a with teams := v1 })
+      else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+  | access.Op.Part id k =>
+    let b ← log.same_key k actor
+    if b
+    then
+      let s := alloc.vec.Vec.deref a.teams
+      let o ← access.team_index s id
+      match o with
+      | none => ok (core.result.Result.Err access.Refused.NoSuchTeam, a)
+      | some t =>
+        let t1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            access.Team) a.teams t
+        let s1 := alloc.vec.Vec.deref t1.people
+        let b1 ← access.key_in s1 k
+        if b1
+        then
+          let s2 := alloc.vec.Vec.deref t1.people
+          let left ← access.keys_without s2 k
+          let (t2, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              access.Team) a.teams t
+          let v := index_mut_back { t2 with people := left }
+          ok (core.result.Result.Ok (), { a with teams := v })
+        else ok (core.result.Result.Err access.Refused.NotPerson, a)
+    else
+      let b1 ← access.may_manage a actor access.Where.Everything
+      if b1
+      then
+        let s := alloc.vec.Vec.deref a.teams
+        let o ← access.team_index s id
+        match o with
+        | none => ok (core.result.Result.Err access.Refused.NoSuchTeam, a)
+        | some t =>
+          let t1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              access.Team) a.teams t
+          let s1 := alloc.vec.Vec.deref t1.people
+          let b2 ← access.key_in s1 k
+          if b2
+          then
+            let s2 := alloc.vec.Vec.deref t1.people
+            let left ← access.keys_without s2 k
+            let (t2, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                access.Team) a.teams t
+            let v := index_mut_back { t2 with people := left }
+            ok (core.result.Result.Ok (), { a with teams := v })
+          else ok (core.result.Result.Err access.Refused.NotPerson, a)
+      else ok (core.result.Result.Err access.Refused.NotAllowed, a)
+  | access.Op.Succeed =>
+    let b ← access.belongs a actor
+    if b
+    then
+      let (r, o) ← org.succeed a.org seen now
+      match r with
+      | core.result.Result.Ok _ =>
+        ok (core.result.Result.Ok (), { a with org := o })
+      | core.result.Result.Err r1 =>
+        match r1 with
+        | org.Refused.NotMember =>
+          ok (core.result.Result.Err (access.Refused.Org
+            org.Refused.NotMember), { a with org := o })
+        | org.Refused.NotAllowed =>
+          ok (core.result.Result.Err (access.Refused.Org
+            org.Refused.NotAllowed), { a with org := o })
+        | org.Refused.AlreadyMember =>
+          ok (core.result.Result.Err (access.Refused.Org
+            org.Refused.AlreadyMember), { a with org := o })
+        | org.Refused.LastOwner =>
+          ok (core.result.Result.Err (access.Refused.Org
+            org.Refused.LastOwner), { a with org := o })
+        | org.Refused.Exhausted =>
+          ok (core.result.Result.Err (access.Refused.Org
+            org.Refused.Exhausted), { a with org := o })
+        | org.Refused.NoSuccessor =>
+          ok (core.result.Result.Err access.Refused.NoSuccessor,
+            { a with org := o })
+    else ok (core.result.Result.Err access.Refused.NotPerson, a)
+  | access.Op.Close =>
+    let o ← access.role_of a actor
+    match o with
+    | none => ok (core.result.Result.Err access.Refused.NotAllowed, a)
+    | some r =>
+      match r with
+      | org.Role.Owner =>
+        ok (core.result.Result.Ok (), { a with closed := true })
+      | org.Role.Admin =>
+        ok (core.result.Result.Err access.Refused.NotAllowed, a)
+      | org.Role.Member =>
+        ok (core.result.Result.Err access.Refused.NotAllowed, a)
+      | org.Role.Guest =>
+        ok (core.result.Result.Err access.Refused.NotAllowed, a)
+
+/-- [commonty_accounts_core::access::affected]:
+    Source: 'core/accounts/core/src/access.rs', lines 1235:0-1257:1
+    Visibility: public -/
+def access.affected
+  (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  match op with
+  | access.Op.Add _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.SetRole _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Remove k =>
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Array Std.U8 32#usize)) k
+  | access.Op.Leave =>
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Array Std.U8 32#usize)) actor
+  | access.Op.Configure _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Grant _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Ungrant who _ =>
+    match who with
+    | access.Who.Person p =>
+      alloc.vec.Vec.push (alloc.vec.Vec.new (Array Std.U8 32#usize)) p
+    | access.Who.Team t =>
+      let s := alloc.vec.Vec.deref a.teams
+      let o ← access.team_index s t
+      match o with
+      | none => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+      | some i =>
+        let t1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            access.Team) a.teams i
+        alloc.vec.CloneVec.clone (core.clone.CloneArray 32#usize
+          core.clone.CloneU8) t1.people
+  | access.Op.AddTeam _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.DropTeam t =>
+    let s := alloc.vec.Vec.deref a.teams
+    let o ← access.team_index s t
+    match o with
+    | none => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+    | some i =>
+      let t1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Team)
+          a.teams i
+      alloc.vec.CloneVec.clone (core.clone.CloneArray 32#usize
+        core.clone.CloneU8) t1.people
+  | access.Op.Join _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Part _ k =>
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Array Std.U8 32#usize)) k
+  | access.Op.Succeed => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Close => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+
+/-- [commonty_accounts_core::access::gaining]:
+    Source: 'core/accounts/core/src/access.rs', lines 1261:0-1275:1 -/
+def access.gaining
+  (a : access.Access) (op : access.Op) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  match op with
+  | access.Op.Add _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.SetRole _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Remove _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Leave => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Configure _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Grant g =>
+    match g.who with
+    | access.Who.Person p =>
+      alloc.vec.Vec.push (alloc.vec.Vec.new (Array Std.U8 32#usize)) p
+    | access.Who.Team t =>
+      let s := alloc.vec.Vec.deref a.teams
+      let o ← access.team_index s t
+      match o with
+      | none => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+      | some i =>
+        let t1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            access.Team) a.teams i
+        alloc.vec.CloneVec.clone (core.clone.CloneArray 32#usize
+          core.clone.CloneU8) t1.people
+  | access.Op.Ungrant _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.AddTeam _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.DropTeam _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Join _ k =>
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Array Std.U8 32#usize)) k
+  | access.Op.Part _ _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Succeed => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+  | access.Op.Close => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
+
+/-- [commonty_accounts_core::access::places_of]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 1293:4-1299:5 -/
+@[rust_loop]
+def access.places_of_loop
+  (grants : Slice access.Grant) (who : access.Who)
+  (out : alloc.vec.Vec access.Where) (i : Std.Usize) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  let i1 := Slice.len grants
+  if i < i1
+  then
+    let g ← Slice.index_usize grants i
+    let b ← access.same_who g.who who
+    let out1 ← if b
+                 then alloc.vec.Vec.push out g.at
+                 else ok out
+    let i2 ← i + 1#usize
+    access.places_of_loop grants who out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::places_of]:
+    Source: 'core/accounts/core/src/access.rs', lines 1290:0-1301:1 -/
+@[reducible]
+def access.places_of
+  (grants : Slice access.Grant) (who : access.Who) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  access.places_of_loop grants who (alloc.vec.Vec.new access.Where) 0#usize
+
+/-- [commonty_accounts_core::access::emptied]:
+    Source: 'core/accounts/core/src/access.rs', lines 1278:0-1288:1 -/
+def access.emptied
+  (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op) :
+  Result (alloc.vec.Vec access.Where)
+  := do
+  match op with
+  | access.Op.Add _ _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.SetRole _ _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.Remove k =>
+    let s := alloc.vec.Vec.deref a.grants
+    access.places_of s (access.Who.Person k)
+  | access.Op.Leave =>
+    let s := alloc.vec.Vec.deref a.grants
+    access.places_of s (access.Who.Person actor)
+  | access.Op.Configure _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.Grant _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.Ungrant _ «at» =>
+    alloc.vec.Vec.push (alloc.vec.Vec.new access.Where) «at»
+  | access.Op.AddTeam _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.DropTeam t =>
+    let s := alloc.vec.Vec.deref a.grants
+    access.places_of s (access.Who.Team t)
+  | access.Op.Join _ _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.Part _ _ => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.Succeed => ok (alloc.vec.Vec.new access.Where)
+  | access.Op.Close => ok (alloc.vec.Vec.new access.Where)
+
+/-- [commonty_accounts_core::access::mark_lost]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 1332:4-1338:5 -/
+@[rust_loop]
+def access.mark_lost_loop
+  (rb : access.Reach) (ra : access.Reach) (keys : Slice access.KeySet)
+  (lost : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  let i := Slice.len keys
+  if k < i
+  then
+    let ks ← Slice.index_usize keys k
+    let i1 ← access.reach_level rb ks.at
+    let lost1 ←
+      if i1 > 0#u8
+      then
+        do
+        let i2 ← access.reach_level ra ks.at
+        if i2 = 0#u8
+        then
+          let i3 := alloc.vec.Vec.len lost
+          if k < i3
+          then
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Bool) lost k
+            ok (index_mut_back true)
+          else ok lost
+        else ok lost
+      else ok lost
+    let k1 ← k + 1#usize
+    access.mark_lost_loop rb ra keys lost1 k1
+  else ok lost
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::mark_lost]:
+    Source: 'core/accounts/core/src/access.rs', lines 1330:0-1339:1 -/
+@[reducible]
+def access.mark_lost
+  (rb : access.Reach) (ra : access.Reach) (keys : Slice access.KeySet)
+  (lost : alloc.vec.Vec Bool) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  access.mark_lost_loop rb ra keys lost 0#usize
+
+/-- [commonty_accounts_core::access::move_epochs]: loop 0:
+    Source: 'core/accounts/core/src/access.rs', lines 1308:4-1311:5 -/
+@[rust_loop]
+def access.move_epochs_loop0
+  (after : access.Access) (lost : alloc.vec.Vec Bool) (i : Std.Usize) :
+  Result (access.Kind × org.Org × (alloc.vec.Vec access.Team) ×
+    (alloc.vec.Vec access.Grant) × (alloc.vec.Vec access.KeySet) × Std.U64 ×
+    (alloc.vec.Vec access.Made) × access.Made × Std.U64 × Bool ×
+    (alloc.vec.Vec Bool))
+  := do
+  let i1 := alloc.vec.Vec.len after.keys
+  if i < i1
+  then
+    let lost1 ← alloc.vec.Vec.push lost false
+    let i2 ← i + 1#usize
+    access.move_epochs_loop0 after lost1 i2
+  else
+    ok (after.kind, after.org, after.teams, after.grants, after.keys,
+      after.next_epoch, after.made, after.made_all, after.next_team,
+      after.closed, lost)
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::move_epochs]: loop 1:
+    Source: 'core/accounts/core/src/access.rs', lines 1313:4-1318:5 -/
+@[rust_loop]
+def access.move_epochs_loop1
+  (before : access.Access) (k : access.Kind) (o : org.Org)
+  (v : alloc.vec.Vec access.Team) (v1 : alloc.vec.Vec access.Grant)
+  (v2 : alloc.vec.Vec access.KeySet) (i : Std.U64)
+  (v3 : alloc.vec.Vec access.Made) (m : access.Made) (i1 : Std.U64) (b : Bool)
+  (people : Slice (Array Std.U8 32#usize)) (lost : alloc.vec.Vec Bool)
+  (p : Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  let i2 := Slice.len people
+  if p < i2
+  then
+    let a ← Slice.index_usize people p
+    let rb ← access.reach_of before a
+    let ra ←
+      access.reach_of
+        {
+          kind := k,
+          org := o,
+          teams := v,
+          grants := v1,
+          keys := v2,
+          next_epoch := i,
+          made := v3,
+          made_all := m,
+          next_team := i1,
+          closed := b
+        } a
+    let s := alloc.vec.Vec.deref v2
+    let lost1 ← access.mark_lost rb ra s lost
+    let p1 ← p + 1#usize
+    access.move_epochs_loop1 before k o v v1 v2 i v3 m i1 b people lost1 p1
+  else ok lost
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::move_epochs]: loop 2:
+    Source: 'core/accounts/core/src/access.rs', lines 1320:4-1328:1 -/
+@[rust_loop]
+def access.move_epochs_loop2
+  (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
+  (v1 : alloc.vec.Vec access.Grant) (v2 : alloc.vec.Vec access.KeySet)
+  (i : Std.U64) (v3 : alloc.vec.Vec access.Made) (m : access.Made)
+  (i1 : Std.U64) (b : Bool) (lost : alloc.vec.Vec Bool) (k1 : Std.Usize) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  let i2 := alloc.vec.Vec.len v2
+  if k1 < i2
+  then
+    let i3 := alloc.vec.Vec.len lost
+    if k1 < i3
+    then
+      let b1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) lost
+          k1
+      if b1
+      then
+        let (r, after) ←
+          access.fresh_epoch
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            }
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let (ks, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              access.KeySet) after.keys k1
+          let k2 ← k1 + 1#usize
+          let v4 := index_mut_back { ks with epoch := val }
+          access.move_epochs_loop2 after.kind after.org after.teams
+            after.grants v4 after.next_epoch after.made after.made_all
+            after.next_team after.closed lost k2
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame access.Refused) residual
+          ok (r1, after)
+      else
+        let k2 ← k1 + 1#usize
+        access.move_epochs_loop2 k o v v1 v2 i v3 m i1 b lost k2
+    else
+      let k2 ← k1 + 1#usize
+      access.move_epochs_loop2 k o v v1 v2 i v3 m i1 b lost k2
+  else
+    ok (core.result.Result.Ok (),
+      {
+        kind := k,
+        org := o,
+        teams := v,
+        grants := v1,
+        keys := v2,
+        next_epoch := i,
+        made := v3,
+        made_all := m,
+        next_team := i1,
+        closed := b
+      })
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::move_epochs]:
+    Source: 'core/accounts/core/src/access.rs', lines 1305:0-1328:1 -/
+def access.move_epochs
+  (before : access.Access) (after : access.Access)
+  (people : Slice (Array Std.U8 32#usize)) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  let (k, o, v, v1, v2, i, v3, m, i1, b, lost) ←
+    access.move_epochs_loop0 after (alloc.vec.Vec.new Bool) 0#usize
+  let lost1 ←
+    access.move_epochs_loop1 before k o v v1 v2 i v3 m i1 b people lost 0#usize
+  access.move_epochs_loop2 k o v v1 v2 i v3 m i1 b lost1 0#usize
+
+/-- [commonty_accounts_core::access::act]:
+    Source: 'core/accounts/core/src/access.rs', lines 1344:0-1364:1
+    Visibility: public -/
+def access.act
+  (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op)
+  (now : Std.U64) (seen : Slice Std.U64) :
+  Result ((core.result.Result Unit access.Refused) × access.Access)
+  := do
+  if a.closed
+  then ok (core.result.Result.Err access.Refused.Closed, a)
+  else
+    let before ← access.Access.Insts.CoreCloneClone.clone a
+    let people ← access.affected before actor op
+    let more ← access.gaining before op
+    let places ← access.emptied before actor op
+    let (r, next) ← access.change before actor op now seen
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let s := alloc.vec.Vec.deref people
+      let (r1, next1) ← access.move_epochs before next s
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let s1 := alloc.vec.Vec.deref places
+        let next2 ← access.free_unused next1 s1
+        let s2 := alloc.vec.Vec.deref people
+        let lost_need ← access.needed_by_all next2 s2
+        let s3 := alloc.vec.Vec.deref lost_need
+        let (r2, next3) ← access.make_sets next2 s3 actor false now
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s4 := alloc.vec.Vec.deref more
+          let gave ← access.needed_by_all next3 s4
+          let s5 := alloc.vec.Vec.deref gave
+          let (r3, next4) ← access.make_sets next3 s5 actor true now
+          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            ok (core.result.Result.Ok (), next4)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r4 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame access.Refused) residual
+            ok (r4, a)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame access.Refused) residual
+          ok (r3, a)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame access.Refused) residual
+        ok (r2, a)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame access.Refused) residual
+      ok (r1, a)
+
 /-- [commonty_accounts_core::guess::FREE_GUESSES]
     Source: 'core/accounts/core/src/guess.rs', lines 10:0-10:32
     Visibility: public -/
@@ -194,33 +4838,6 @@ def guess.guessed
     Visibility: public -/
 def guess.finished (g : guess.Guesses) : Result guess.Guesses := do
   guess.fresh g.account
-
-/-- [commonty_accounts_core::log::same_key]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 160:4-167:1
-    Visibility: public -/
-@[rust_loop]
-def log.same_key_loop
-  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) (i : Std.Usize) :
-  Result Bool
-  := do
-  if i < 32#usize
-  then
-    let i1 ← Array.index_usize a i
-    let i2 ← Array.index_usize b i
-    if i1 != i2
-    then ok false
-    else let i3 ← i + 1#usize
-         log.same_key_loop a b i3
-  else ok true
-partial_fixpoint
-
-/-- [commonty_accounts_core::log::same_key]:
-    Source: 'core/accounts/core/src/log.rs', lines 158:0-167:1
-    Visibility: public -/
-@[reducible]
-def log.same_key
-  (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) : Result Bool := do
-  log.same_key_loop a b 0#usize
 
 /-- [commonty_accounts_core::guess::find]: loop 0:
     Source: 'core/accounts/core/src/guess.rs', lines 75:4-82:1
@@ -553,7 +5170,7 @@ def hold.hold_of
   hold.hold_of_loop holds invite now 0#usize
 
 /-- [commonty_accounts_core::log::contains_key]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 171:4-178:1
+    Source: 'core/accounts/core/src/log.rs', lines 190:4-197:1
     Visibility: public -/
 @[rust_loop]
 def log.contains_key_loop
@@ -574,7 +5191,7 @@ def log.contains_key_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::contains_key]:
-    Source: 'core/accounts/core/src/log.rs', lines 169:0-178:1
+    Source: 'core/accounts/core/src/log.rs', lines 188:0-197:1
     Visibility: public -/
 @[reducible]
 def log.contains_key
@@ -1474,7 +6091,7 @@ def username.valid (s : Slice Std.U8) : Result Bool := do
   else ok false
 
 /-- [commonty_accounts_core::log::account_of]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 210:4-217:1
+    Source: 'core/accounts/core/src/log.rs', lines 229:4-236:1
     Visibility: public -/
 @[rust_loop]
 def log.account_of_loop
@@ -1494,7 +6111,7 @@ def log.account_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::account_of]:
-    Source: 'core/accounts/core/src/log.rs', lines 208:0-217:1
+    Source: 'core/accounts/core/src/log.rs', lines 227:0-236:1
     Visibility: public -/
 @[reducible]
 def log.account_of
@@ -1504,7 +6121,7 @@ def log.account_of
   log.account_of_loop accounts k 0#usize
 
 /-- [commonty_accounts_core::log::in_names]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 182:4-189:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 201:4-208:1 -/
 @[rust_loop]
 def log.in_names_loop
   (v : Slice username.Name) (n : Slice Std.U8) (i : Std.Usize) :
@@ -1524,14 +6141,14 @@ def log.in_names_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::in_names]:
-    Source: 'core/accounts/core/src/log.rs', lines 180:0-189:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 199:0-208:1 -/
 @[reducible]
 def log.in_names
   (v : Slice username.Name) (n : Slice Std.U8) : Result Bool := do
   log.in_names_loop v n 0#usize
 
 /-- [commonty_accounts_core::log::holds]:
-    Source: 'core/accounts/core/src/log.rs', lines 192:0-194:1
+    Source: 'core/accounts/core/src/log.rs', lines 211:0-213:1
     Visibility: public -/
 def log.holds (a : log.Account) (n : Slice Std.U8) : Result Bool := do
   let s ← username.Name.impl.bytes a.name
@@ -1542,7 +6159,7 @@ def log.holds (a : log.Account) (n : Slice Std.U8) : Result Bool := do
        log.in_names s1 n
 
 /-- [commonty_accounts_core::log::holder]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 199:4-206:1
+    Source: 'core/accounts/core/src/log.rs', lines 218:4-225:1
     Visibility: public -/
 @[rust_loop]
 def log.holder_loop
@@ -1562,7 +6179,7 @@ def log.holder_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::holder]:
-    Source: 'core/accounts/core/src/log.rs', lines 197:0-206:1
+    Source: 'core/accounts/core/src/log.rs', lines 216:0-225:1
     Visibility: public -/
 @[reducible]
 def log.holder
@@ -1746,6 +6363,104 @@ def log.HEARTBEAT_GAP : Result Std.U64 := do
   let i ← 24#u64 * 60#u64
   i * 60#u64
 
+/-- [commonty_accounts_core::log::MAX_FOUNDED]
+    Source: 'core/accounts/core/src/log.rs', lines 29:0-29:33
+    Visibility: public -/
+@[global_simps, irreducible] def log.MAX_FOUNDED : Std.Usize := 5#usize
+
+/-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Kind}::clone]:
+    Source: 'core/accounts/core/src/log.rs', lines 34:9-34:14
+    Visibility: public -/
+def log.Kind.Insts.CoreCloneClone.clone
+  (self : log.Kind) : Result log.Kind := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Kind}]
+    Source: 'core/accounts/core/src/log.rs', lines 34:9-34:14 -/
+@[reducible]
+def log.Kind.Insts.CoreCloneClone : core.clone.Clone log.Kind := {
+  clone := log.Kind.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Kind}]
+    Source: 'core/accounts/core/src/log.rs', lines 34:16-34:20 -/
+@[reducible]
+def log.Kind.Insts.CoreMarkerCopy : core.marker.Copy log.Kind := {
+  cloneInst := log.Kind.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Kind}::fmt]:
+    Source: 'core/accounts/core/src/log.rs', lines 34:22-34:27
+    Visibility: public -/
+def log.Kind.Insts.CoreFmtDebug.fmt
+  (self : log.Kind) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | log.Kind.Person => core.fmt.Formatter.write_str f (toStr "Person")
+  | log.Kind.Organisation __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Organisation")
+      __self_01
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Kind}]
+    Source: 'core/accounts/core/src/log.rs', lines 34:22-34:27 -/
+@[reducible]
+def log.Kind.Insts.CoreFmtDebug : core.fmt.Debug log.Kind := {
+  fmt := log.Kind.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Kind> for commonty_accounts_core::log::Kind}::eq]:
+    Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38
+    Visibility: public -/
+def log.Kind.Insts.CoreCmpPartialEqKind.eq
+  (self : log.Kind) (other : log.Kind) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | log.Kind.Person => ok true
+    | log.Kind.Organisation __self_0 =>
+      match other with
+      | log.Kind.Person => ok true
+      | log.Kind.Organisation __arg1_0 =>
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 __self_0
+          __arg1_0
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Kind> for commonty_accounts_core::log::Kind}]
+    Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38 -/
+@[reducible]
+def log.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq log.Kind log.Kind
+  := {
+  eq := log.Kind.Insts.CoreCmpPartialEqKind.eq
+}
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::StructuralPartialEq for commonty_accounts_core::log::Kind}]
+    Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38 -/
+@[reducible]
+def log.Kind.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq log.Kind := {
+}
+
+/-- [commonty_accounts_core::log::{impl core::cmp::Eq for commonty_accounts_core::log::Kind}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/log.rs', lines 34:40-34:42
+    Visibility: public -/
+def log.Kind.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : log.Kind) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::Eq for commonty_accounts_core::log::Kind}]
+    Source: 'core/accounts/core/src/log.rs', lines 34:40-34:42 -/
+@[reducible]
+def log.Kind.Insts.CoreCmpEq : core.cmp.Eq log.Kind := {
+  partialEqInst := log.Kind.Insts.CoreCmpPartialEqKind
+  assert_fields_are_eq := log.Kind.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
 /-- Trait implementation: [commonty_accounts_core::username::{impl core::clone::Clone for commonty_accounts_core::username::Name}]
     Source: 'core/accounts/core/src/username.rs', lines 287:9-287:14 -/
 @[reducible]
@@ -1754,11 +6469,12 @@ def username.Name.Insts.CoreCloneClone : core.clone.Clone username.Name := {
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Account}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 29:9-29:14
+    Source: 'core/accounts/core/src/log.rs', lines 41:9-41:14
     Visibility: public -/
 def log.Account.Insts.CoreCloneClone.clone
   (self : log.Account) : Result log.Account := do
   let a ← core.array.CloneArray.clone core.clone.CloneU8 self.key
+  let k ← log.Kind.Insts.CoreCloneClone.clone self.kind
   let n ← username.Name.Insts.CoreCloneClone.clone self.name
   let v ←
     alloc.vec.CloneVec.clone username.Name.Insts.CoreCloneClone self.old
@@ -1768,6 +6484,7 @@ def log.Account.Insts.CoreCloneClone.clone
   ok
     {
       key := a,
+      kind := k,
       «name» := n,
       old := v,
       admin := b,
@@ -1776,14 +6493,14 @@ def log.Account.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Account}]
-    Source: 'core/accounts/core/src/log.rs', lines 29:9-29:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 41:9-41:14 -/
 @[reducible]
 def log.Account.Insts.CoreCloneClone : core.clone.Clone log.Account := {
   clone := log.Account.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Account}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 29:16-29:21
+    Source: 'core/accounts/core/src/log.rs', lines 41:16-41:21
     Visibility: public -/
 def log.Account.Insts.CoreFmtDebug.fmt
   (self : log.Account) (f : core.fmt.Formatter) :
@@ -1791,47 +6508,49 @@ def log.Account.Insts.CoreFmtDebug.fmt
   := do
   let dyn :=
     Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.key
-  let dyn1 := Dyn.mk _ username.Name.Insts.CoreFmtDebug self.name
-  let dyn2 :=
+  let dyn1 := Dyn.mk _ log.Kind.Insts.CoreFmtDebug self.kind
+  let dyn2 := Dyn.mk _ username.Name.Insts.CoreFmtDebug self.name
+  let dyn3 :=
     Dyn.mk _ (core.fmt.DebugVec username.Name.Insts.CoreFmtDebug) self.old
-  let dyn3 := Dyn.mk _ core.fmt.DebugBool self.admin
-  let dyn4 := Dyn.mk _ core.fmt.DebugU64 self.renamed_at
-  let dyn5 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.seen
+  let dyn4 := Dyn.mk _ core.fmt.DebugBool self.admin
+  let dyn5 := Dyn.mk _ core.fmt.DebugU64 self.renamed_at
+  let dyn6 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.seen
   let s :=
-    Array.to_slice (Array.make 6#usize [ dyn, dyn1, dyn2, dyn3, dyn4, dyn5 ])
+    Array.to_slice
+      (Array.make 7#usize [ dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6 ])
   core.fmt.Formatter.debug_struct_fields_finish f (toStr
-    "Account key name old admin renamed_at seen") s
+    "Account key kind name old admin renamed_at seen") s
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Account}]
-    Source: 'core/accounts/core/src/log.rs', lines 29:16-29:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 41:16-41:21 -/
 @[reducible]
 def log.Account.Insts.CoreFmtDebug : core.fmt.Debug log.Account := {
   fmt := log.Account.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Counter}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 43:9-43:14
+    Source: 'core/accounts/core/src/log.rs', lines 56:9-56:14
     Visibility: public -/
 def log.Counter.Insts.CoreCloneClone.clone
   (self : log.Counter) : Result log.Counter := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Counter}]
-    Source: 'core/accounts/core/src/log.rs', lines 43:9-43:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 56:9-56:14 -/
 @[reducible]
 def log.Counter.Insts.CoreCloneClone : core.clone.Clone log.Counter := {
   clone := log.Counter.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Counter}]
-    Source: 'core/accounts/core/src/log.rs', lines 43:16-43:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 56:16-56:20 -/
 @[reducible]
 def log.Counter.Insts.CoreMarkerCopy : core.marker.Copy log.Counter := {
   cloneInst := log.Counter.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Counter}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 43:22-43:27
+    Source: 'core/accounts/core/src/log.rs', lines 56:22-56:27
     Visibility: public -/
 def log.Counter.Insts.CoreFmtDebug.fmt
   (self : log.Counter) (f : core.fmt.Formatter) :
@@ -1844,35 +6563,35 @@ def log.Counter.Insts.CoreFmtDebug.fmt
     dyn dyn1
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Counter}]
-    Source: 'core/accounts/core/src/log.rs', lines 43:22-43:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 56:22-56:27 -/
 @[reducible]
 def log.Counter.Insts.CoreFmtDebug : core.fmt.Debug log.Counter := {
   fmt := log.Counter.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Request}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 50:9-50:14
+    Source: 'core/accounts/core/src/log.rs', lines 63:9-63:14
     Visibility: public -/
 def log.Request.Insts.CoreCloneClone.clone
   (self : log.Request) : Result log.Request := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Request}]
-    Source: 'core/accounts/core/src/log.rs', lines 50:9-50:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 63:9-63:14 -/
 @[reducible]
 def log.Request.Insts.CoreCloneClone : core.clone.Clone log.Request := {
   clone := log.Request.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Request}]
-    Source: 'core/accounts/core/src/log.rs', lines 50:16-50:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 63:16-63:20 -/
 @[reducible]
 def log.Request.Insts.CoreMarkerCopy : core.marker.Copy log.Request := {
   cloneInst := log.Request.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Request}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 50:22-50:27
+    Source: 'core/accounts/core/src/log.rs', lines 63:22-63:27
     Visibility: public -/
 def log.Request.Insts.CoreFmtDebug.fmt
   (self : log.Request) (f : core.fmt.Formatter) :
@@ -1887,14 +6606,14 @@ def log.Request.Insts.CoreFmtDebug.fmt
     dyn1
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Request}]
-    Source: 'core/accounts/core/src/log.rs', lines 50:22-50:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 63:22-63:27 -/
 @[reducible]
 def log.Request.Insts.CoreFmtDebug : core.fmt.Debug log.Request := {
   fmt := log.Request.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Names}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 56:9-56:14
+    Source: 'core/accounts/core/src/log.rs', lines 69:9-69:14
     Visibility: public -/
 def log.Names.Insts.CoreCloneClone.clone
   (self : log.Names) : Result log.Names := do
@@ -1928,14 +6647,14 @@ def log.Names.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Names}]
-    Source: 'core/accounts/core/src/log.rs', lines 56:9-56:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 69:9-69:14 -/
 @[reducible]
 def log.Names.Insts.CoreCloneClone : core.clone.Clone log.Names := {
   clone := log.Names.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Names}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 56:16-56:21
+    Source: 'core/accounts/core/src/log.rs', lines 69:16-69:21
     Visibility: public -/
 def log.Names.Insts.CoreFmtDebug.fmt
   (self : log.Names) (f : core.fmt.Formatter) :
@@ -1966,14 +6685,14 @@ def log.Names.Insts.CoreFmtDebug.fmt
     "Names owner accounts invited requests proposed removed counters now") s
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Names}]
-    Source: 'core/accounts/core/src/log.rs', lines 56:16-56:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 69:16-69:21 -/
 @[reducible]
 def log.Names.Insts.CoreFmtDebug : core.fmt.Debug log.Names := {
   fmt := log.Names.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Action}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 73:9-73:14
+    Source: 'core/accounts/core/src/log.rs', lines 86:9-86:14
     Visibility: public -/
 def log.Action.Insts.CoreCloneClone.clone
   (self : log.Action) : Result log.Action := do
@@ -2009,16 +6728,20 @@ def log.Action.Insts.CoreCloneClone.clone
   | log.Action.Remove __self_0 =>
     let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_0
     ok (log.Action.Remove a)
+  | log.Action.Found __self_0 __self_1 =>
+    let n ← username.Name.Insts.CoreCloneClone.clone __self_0
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_1
+    ok (log.Action.Found n a)
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Action}]
-    Source: 'core/accounts/core/src/log.rs', lines 73:9-73:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 86:9-86:14 -/
 @[reducible]
 def log.Action.Insts.CoreCloneClone : core.clone.Clone log.Action := {
   clone := log.Action.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Action}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 73:16-73:21
+    Source: 'core/accounts/core/src/log.rs', lines 86:16-86:21
     Visibility: public -/
 def log.Action.Insts.CoreFmtDebug.fmt
   (self : log.Action) (f : core.fmt.Formatter) :
@@ -2079,16 +6802,23 @@ def log.Action.Insts.CoreFmtDebug.fmt
       Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
         core.fmt.DebugU8)) __self_0
     core.fmt.Formatter.debug_struct_field1_finish f (toStr "Remove") __self_01
+  | log.Action.Found __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ username.Name.Insts.CoreFmtDebug __self_0
+    let __self_11 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr "Found") __self_01
+      __self_11
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Action}]
-    Source: 'core/accounts/core/src/log.rs', lines 73:16-73:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 86:16-86:21 -/
 @[reducible]
 def log.Action.Insts.CoreFmtDebug : core.fmt.Debug log.Action := {
   fmt := log.Action.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Entry}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 100:9-100:14
+    Source: 'core/accounts/core/src/log.rs', lines 115:9-115:14
     Visibility: public -/
 def log.Entry.Insts.CoreCloneClone.clone
   (self : log.Entry) : Result log.Entry := do
@@ -2099,14 +6829,14 @@ def log.Entry.Insts.CoreCloneClone.clone
   ok { signer := a, seq := i, action := a1, «at» := i1 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Entry}]
-    Source: 'core/accounts/core/src/log.rs', lines 100:9-100:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 115:9-115:14 -/
 @[reducible]
 def log.Entry.Insts.CoreCloneClone : core.clone.Clone log.Entry := {
   clone := log.Entry.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Entry}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 100:16-100:21
+    Source: 'core/accounts/core/src/log.rs', lines 115:16-115:21
     Visibility: public -/
 def log.Entry.Insts.CoreFmtDebug.fmt
   (self : log.Entry) (f : core.fmt.Formatter) :
@@ -2121,35 +6851,35 @@ def log.Entry.Insts.CoreFmtDebug.fmt
     "Entry signer seq action at") dyn dyn1 dyn2 dyn3
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Entry}]
-    Source: 'core/accounts/core/src/log.rs', lines 100:16-100:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 115:16-115:21 -/
 @[reducible]
 def log.Entry.Insts.CoreFmtDebug : core.fmt.Debug log.Entry := {
   fmt := log.Entry.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Refused}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 112:9-112:14
+    Source: 'core/accounts/core/src/log.rs', lines 127:9-127:14
     Visibility: public -/
 def log.Refused.Insts.CoreCloneClone.clone
   (self : log.Refused) : Result log.Refused := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 112:9-112:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 127:9-127:14 -/
 @[reducible]
 def log.Refused.Insts.CoreCloneClone : core.clone.Clone log.Refused := {
   clone := log.Refused.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 112:16-112:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 127:16-127:20 -/
 @[reducible]
 def log.Refused.Insts.CoreMarkerCopy : core.marker.Copy log.Refused := {
   cloneInst := log.Refused.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Refused}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 112:22-112:27
+    Source: 'core/accounts/core/src/log.rs', lines 127:22-127:27
     Visibility: public -/
 def log.Refused.Insts.CoreFmtDebug.fmt
   (self : log.Refused) (f : core.fmt.Formatter) :
@@ -2158,98 +6888,106 @@ def log.Refused.Insts.CoreFmtDebug.fmt
   match self with
   | log.Refused.Replayed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       0#usize
   | log.Refused.BadName =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       9#usize
   | log.Refused.NameHeld =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       17#usize
   | log.Refused.NotInvited =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       26#usize
   | log.Refused.HasAccount =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       37#usize
   | log.Refused.NoAccount =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       48#usize
   | log.Refused.NotAdmin =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       58#usize
   | log.Refused.NotOwner =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       67#usize
   | log.Refused.NotProposed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       76#usize
   | log.Refused.AlreadyAdmin =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       88#usize
   | log.Refused.AlreadyInvited =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       101#usize
   | log.Refused.AlreadyRequested =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       116#usize
   | log.Refused.SameName =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       133#usize
   | log.Refused.Stale =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       142#usize
   | log.Refused.TooSoon =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       148#usize
   | log.Refused.TooManyNames =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       156#usize
   | log.Refused.TooManyRequests =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       169#usize
   | log.Refused.NotRequested =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       185#usize
   | log.Refused.IsOwner =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       198#usize
   | log.Refused.NotAnAdmin =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       206#usize
   | log.Refused.Removed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
       217#usize
+  | log.Refused.KeyInUse =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      225#usize
+  | log.Refused.TooManyFounded =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      234#usize
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 112:22-112:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 127:22-127:27 -/
 @[reducible]
 def log.Refused.Insts.CoreFmtDebug : core.fmt.Debug log.Refused := {
   fmt := log.Refused.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Refused> for commonty_accounts_core::log::Refused}::eq]:
-    Source: 'core/accounts/core/src/log.rs', lines 112:29-112:38
+    Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38
     Visibility: public -/
 def log.Refused.Insts.CoreCmpPartialEqRefused.eq
   (self : log.Refused) (other : log.Refused) : Result Bool := do
@@ -2258,7 +6996,7 @@ def log.Refused.Insts.CoreCmpPartialEqRefused.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Refused> for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 112:29-112:38 -/
+    Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38 -/
 @[reducible]
 def log.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq log.Refused
   log.Refused := {
@@ -2266,14 +7004,14 @@ def log.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq log.Refused
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::StructuralPartialEq for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 112:29-112:38 -/
+    Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38 -/
 @[reducible]
 def log.Refused.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq log.Refused := {
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::Eq for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 112:40-112:42 -/
+    Source: 'core/accounts/core/src/log.rs', lines 127:40-127:42 -/
 @[reducible]
 impl_def log.Refused.Insts.CoreCmpEq : core.cmp.Eq log.Refused := {
   partialEqInst := log.Refused.Insts.CoreCmpPartialEqRefused
@@ -2282,7 +7020,7 @@ impl_def log.Refused.Insts.CoreCmpEq : core.cmp.Eq log.Refused := {
 }
 
 /-- [commonty_accounts_core::log::new_names]:
-    Source: 'core/accounts/core/src/log.rs', lines 145:0-156:1
+    Source: 'core/accounts/core/src/log.rs', lines 164:0-175:1
     Visibility: public -/
 def log.new_names (owner : Array Std.U8 32#usize) : Result log.Names := do
   ok
@@ -2298,7 +7036,7 @@ def log.new_names (owner : Array Std.U8 32#usize) : Result log.Names := do
     }
 
 /-- [commonty_accounts_core::log::last_seq]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 221:4-228:1
+    Source: 'core/accounts/core/src/log.rs', lines 240:4-247:1
     Visibility: public -/
 @[rust_loop]
 def log.last_seq_loop
@@ -2318,7 +7056,7 @@ def log.last_seq_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::last_seq]:
-    Source: 'core/accounts/core/src/log.rs', lines 219:0-228:1
+    Source: 'core/accounts/core/src/log.rs', lines 238:0-247:1
     Visibility: public -/
 @[reducible]
 def log.last_seq
@@ -2328,19 +7066,19 @@ def log.last_seq
   log.last_seq_loop counters k 0#usize
 
 /-- [commonty_accounts_core::log::request_by]:
-    Source: 'core/accounts/core/src/log.rs', lines 231:0-233:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 250:0-252:1 -/
 def log.request_by
   (r : log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key r.by k
 
 /-- [commonty_accounts_core::log::request_for]:
-    Source: 'core/accounts/core/src/log.rs', lines 235:0-237:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 254:0-256:1 -/
 def log.request_for
   (r : log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key r.key k
 
 /-- [commonty_accounts_core::log::open_requests]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 243:4-248:5
+    Source: 'core/accounts/core/src/log.rs', lines 262:4-267:5
     Visibility: public -/
 @[rust_loop]
 def log.open_requests_loop
@@ -2362,7 +7100,7 @@ def log.open_requests_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::open_requests]:
-    Source: 'core/accounts/core/src/log.rs', lines 240:0-250:1
+    Source: 'core/accounts/core/src/log.rs', lines 259:0-269:1
     Visibility: public -/
 @[reducible]
 def log.open_requests
@@ -2372,7 +7110,7 @@ def log.open_requests
   log.open_requests_loop v «by» 0#usize 0#usize
 
 /-- [commonty_accounts_core::log::without_requests]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 256:4-261:5 -/
+    Source: 'core/accounts/core/src/log.rs', lines 275:4-280:5 -/
 @[rust_loop]
 def log.without_requests_loop
   (v : Slice log.Request) (k : Array Std.U8 32#usize)
@@ -2393,7 +7131,7 @@ def log.without_requests_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::without_requests]:
-    Source: 'core/accounts/core/src/log.rs', lines 253:0-263:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 272:0-282:1 -/
 @[reducible]
 def log.without_requests
   (v : Slice log.Request) (k : Array Std.U8 32#usize) :
@@ -2402,7 +7140,7 @@ def log.without_requests
   log.without_requests_loop v k (alloc.vec.Vec.new log.Request) 0#usize
 
 /-- [commonty_accounts_core::log::requested]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 267:4-274:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 286:4-293:1 -/
 @[rust_loop]
 def log.requested_loop
   (v : Slice log.Request) (k : Array Std.U8 32#usize) (i : Std.Usize) :
@@ -2421,37 +7159,115 @@ def log.requested_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::requested]:
-    Source: 'core/accounts/core/src/log.rs', lines 265:0-274:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 284:0-293:1 -/
 @[reducible]
 def log.requested
   (v : Slice log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.requested_loop v k 0#usize
 
 /-- [commonty_accounts_core::log::is_removed]:
-    Source: 'core/accounts/core/src/log.rs', lines 277:0-279:1
+    Source: 'core/accounts/core/src/log.rs', lines 296:0-298:1
     Visibility: public -/
 def log.is_removed
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
   let s1 := alloc.vec.Vec.deref s.removed
   log.contains_key s1 k
 
+/-- [commonty_accounts_core::log::is_person]:
+    Source: 'core/accounts/core/src/log.rs', lines 300:0-302:1
+    Visibility: public -/
+def log.is_person (a : log.Account) : Result Bool := do
+  match a.kind with
+  | log.Kind.Person => ok true
+  | log.Kind.Organisation _ => ok false
+
 /-- [commonty_accounts_core::log::is_member]:
-    Source: 'core/accounts/core/src/log.rs', lines 283:0-285:1
+    Source: 'core/accounts/core/src/log.rs', lines 307:0-312:1
     Visibility: public -/
 def log.is_member
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
   let s1 := alloc.vec.Vec.deref s.accounts
   let o ← log.account_of s1 k
-  let b ← match o with
-            | none => ok true
-            | some _ => ok false
+  match o with
+  | none => ok false
+  | some i =>
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+        s.accounts i
+    let b ← log.is_person a
+    if b
+    then let b1 ← log.is_removed s k
+         ok (¬ b1)
+    else ok false
+
+/-- [commonty_accounts_core::log::founded]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 318:4-329:5
+    Visibility: public -/
+@[rust_loop]
+def log.founded_loop
+  (accounts : Slice log.Account) (k : Array Std.U8 32#usize) (n : Std.Usize)
+  (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := Slice.len accounts
+  if i < i1
+  then
+    let a ← Slice.index_usize accounts i
+    let n1 ←
+      match a.kind with
+      | log.Kind.Person => ok n
+      | log.Kind.Organisation f =>
+        do
+        let b ← log.same_key f k
+        if b
+        then n + 1#usize
+        else ok n
+    let i2 ← i + 1#usize
+    log.founded_loop accounts k n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::founded]:
+    Source: 'core/accounts/core/src/log.rs', lines 315:0-331:1
+    Visibility: public -/
+@[reducible]
+def log.founded
+  (accounts : Slice log.Account) (k : Array Std.U8 32#usize) :
+  Result Std.Usize
+  := do
+  log.founded_loop accounts k 0#usize 0#usize
+
+/-- [commonty_accounts_core::log::key_in_log]:
+    Source: 'core/accounts/core/src/log.rs', lines 335:0-341:1
+    Visibility: public -/
+def log.key_in_log
+  (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
+  let b ← log.same_key s.owner k
   if b
-  then ok false
-  else let b1 ← log.is_removed s k
-       ok (¬ b1)
+  then ok true
+  else
+    let s1 := alloc.vec.Vec.deref s.accounts
+    let o ← log.account_of s1 k
+    let b1 ← match o with
+               | none => ok true
+               | some _ => ok false
+    if b1
+    then
+      let s2 := alloc.vec.Vec.deref s.invited
+      let b2 ← log.contains_key s2 k
+      if b2
+      then ok true
+      else
+        let s3 := alloc.vec.Vec.deref s.requests
+        let b3 ← log.requested s3 k
+        if b3
+        then ok true
+        else let s4 := alloc.vec.Vec.deref s.proposed
+             log.contains_key s4 k
+    else ok true
 
 /-- [commonty_accounts_core::log::is_admin]:
-    Source: 'core/accounts/core/src/log.rs', lines 288:0-296:1
+    Source: 'core/accounts/core/src/log.rs', lines 344:0-352:1
     Visibility: public -/
 def log.is_admin
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -2470,7 +7286,7 @@ def log.is_admin
       ok a.admin
 
 /-- [commonty_accounts_core::log::may_join]:
-    Source: 'core/accounts/core/src/log.rs', lines 299:0-301:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 355:0-357:1 -/
 def log.may_join
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
   let b ← log.same_key s.owner k
@@ -2496,7 +7312,7 @@ def username.standing (s : Slice Std.U8) : Result Bool := do
   else ok false
 
 /-- [commonty_accounts_core::log::check_claim]:
-    Source: 'core/accounts/core/src/log.rs', lines 303:0-317:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 359:0-373:1 -/
 def log.check_claim
   (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name) :
   Result (core.result.Result Unit log.Refused)
@@ -2528,7 +7344,7 @@ def log.check_claim
   else ok (core.result.Result.Err log.Refused.BadName)
 
 /-- [commonty_accounts_core::log::rename_allowed]:
-    Source: 'core/accounts/core/src/log.rs', lines 320:0-335:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 376:0-391:1 -/
 def log.rename_allowed
   (a : log.Account) («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
@@ -2551,7 +7367,7 @@ def log.rename_allowed
     else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::log::check_rename]:
-    Source: 'core/accounts/core/src/log.rs', lines 337:0-361:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 393:0-420:1 -/
 def log.check_rename
   (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name)
   («at» : Std.U64) :
@@ -2566,37 +7382,79 @@ def log.check_rename
     match o with
     | none => ok (core.result.Result.Err log.Refused.NoAccount)
     | some a =>
-      let b1 ← log.is_removed s signer
+      let a1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+          s.accounts a
+      let b1 ← log.is_person a1
       if b1
-      then ok (core.result.Result.Err log.Refused.Removed)
-      else
-        let a1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            log.Account) s.accounts a
-        let s3 ← username.Name.impl.bytes a1.name
-        let b2 ← username.same s3 s1
+      then
+        let b2 ← log.is_removed s signer
         if b2
-        then ok (core.result.Result.Err log.Refused.SameName)
+        then ok (core.result.Result.Err log.Refused.Removed)
         else
-          let r ← log.rename_allowed a1 «at»
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let s4 := alloc.vec.Vec.deref s.accounts
-            let o1 ← log.holder s4 s1
-            match o1 with
-            | none => ok (core.result.Result.Ok ())
-            | some h =>
-              if h != a
-              then ok (core.result.Result.Err log.Refused.NameHeld)
-              else ok (core.result.Result.Ok ())
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame log.Refused) residual
+          let s3 ← username.Name.impl.bytes a1.name
+          let b3 ← username.same s3 s1
+          if b3
+          then ok (core.result.Result.Err log.Refused.SameName)
+          else
+            let r ← log.rename_allowed a1 «at»
+            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let s4 := alloc.vec.Vec.deref s.accounts
+              let o1 ← log.holder s4 s1
+              match o1 with
+              | none => ok (core.result.Result.Ok ())
+              | some h =>
+                if h != a
+                then ok (core.result.Result.Err log.Refused.NameHeld)
+                else ok (core.result.Result.Ok ())
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame log.Refused) residual
+      else ok (core.result.Result.Err log.Refused.NoAccount)
   else ok (core.result.Result.Err log.Refused.BadName)
 
+/-- [commonty_accounts_core::log::check_found]:
+    Source: 'core/accounts/core/src/log.rs', lines 422:0-442:1 -/
+def log.check_found
+  (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name)
+  (org : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit log.Refused)
+  := do
+  let b ← log.is_member s signer
+  if b
+  then
+    let s1 ← username.Name.impl.bytes n
+    let b1 ← username.standing s1
+    if b1
+    then
+      let b2 ← log.key_in_log s org
+      if b2
+      then ok (core.result.Result.Err log.Refused.KeyInUse)
+      else
+        let s2 := alloc.vec.Vec.deref s.accounts
+        let o ← log.holder s2 s1
+        let b3 ← match o with
+                   | none => ok true
+                   | some _ => ok false
+        if b3
+        then
+          let s3 := alloc.vec.Vec.deref s.accounts
+          let i ← log.founded s3 signer
+          if i >= log.MAX_FOUNDED
+          then ok (core.result.Result.Err log.Refused.TooManyFounded)
+          else ok (core.result.Result.Ok ())
+        else ok (core.result.Result.Err log.Refused.NameHeld)
+    else ok (core.result.Result.Err log.Refused.BadName)
+  else
+    let b1 ← log.is_removed s signer
+    if b1
+    then ok (core.result.Result.Err log.Refused.Removed)
+    else ok (core.result.Result.Err log.Refused.NoAccount)
+
 /-- [commonty_accounts_core::log::check_invite]:
-    Source: 'core/accounts/core/src/log.rs', lines 363:0-374:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 444:0-455:1 -/
 def log.check_invite
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2621,7 +7479,7 @@ def log.check_invite
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_request]:
-    Source: 'core/accounts/core/src/log.rs', lines 376:0-396:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 457:0-477:1 -/
 def log.check_request
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2660,7 +7518,7 @@ def log.check_request
     else ok (core.result.Result.Err log.Refused.NoAccount)
 
 /-- [commonty_accounts_core::log::heartbeat_allowed]:
-    Source: 'core/accounts/core/src/log.rs', lines 398:0-408:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 479:0-489:1 -/
 def log.heartbeat_allowed
   (a : log.Account) («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
@@ -2675,7 +7533,7 @@ def log.heartbeat_allowed
     else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::log::check_heartbeat]:
-    Source: 'core/accounts/core/src/log.rs', lines 410:0-419:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 491:0-503:1 -/
 def log.check_heartbeat
   (s : log.Names) (signer : Array Std.U8 32#usize) («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
@@ -2685,17 +7543,20 @@ def log.check_heartbeat
   match o with
   | none => ok (core.result.Result.Err log.Refused.NoAccount)
   | some a =>
-    let b ← log.is_removed s signer
+    let a1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+        s.accounts a
+    let b ← log.is_person a1
     if b
-    then ok (core.result.Result.Err log.Refused.Removed)
-    else
-      let a1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
-          s.accounts a
-      log.heartbeat_allowed a1 «at»
+    then
+      let b1 ← log.is_removed s signer
+      if b1
+      then ok (core.result.Result.Err log.Refused.Removed)
+      else log.heartbeat_allowed a1 «at»
+    else ok (core.result.Result.Err log.Refused.NoAccount)
 
 /-- [commonty_accounts_core::log::check_decline]:
-    Source: 'core/accounts/core/src/log.rs', lines 421:0-429:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 505:0-513:1 -/
 def log.check_decline
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2712,7 +7573,7 @@ def log.check_decline
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_propose]:
-    Source: 'core/accounts/core/src/log.rs', lines 431:0-449:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 515:0-536:1 -/
 def log.check_propose
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2729,22 +7590,26 @@ def log.check_propose
       let a1 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
           s.accounts a
-      if a1.admin
-      then ok (core.result.Result.Err log.Refused.AlreadyAdmin)
-      else
-        let b1 ← log.is_removed s k
-        if b1
-        then ok (core.result.Result.Err log.Refused.Removed)
+      let b1 ← log.is_person a1
+      if b1
+      then
+        if a1.admin
+        then ok (core.result.Result.Err log.Refused.AlreadyAdmin)
         else
-          let s2 := alloc.vec.Vec.deref s.proposed
-          let b2 ← log.contains_key s2 k
+          let b2 ← log.is_removed s k
           if b2
-          then ok (core.result.Result.Err log.Refused.AlreadyRequested)
-          else ok (core.result.Result.Ok ())
+          then ok (core.result.Result.Err log.Refused.Removed)
+          else
+            let s2 := alloc.vec.Vec.deref s.proposed
+            let b3 ← log.contains_key s2 k
+            if b3
+            then ok (core.result.Result.Err log.Refused.AlreadyRequested)
+            else ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Err log.Refused.NoAccount)
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_approve]:
-    Source: 'core/accounts/core/src/log.rs', lines 451:0-469:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 538:0-556:1 -/
 def log.check_approve
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2776,7 +7641,7 @@ def log.check_approve
   else ok (core.result.Result.Err log.Refused.NotOwner)
 
 /-- [commonty_accounts_core::log::check_cancel]:
-    Source: 'core/accounts/core/src/log.rs', lines 471:0-483:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 558:0-570:1 -/
 def log.check_cancel
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2798,7 +7663,7 @@ def log.check_cancel
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_demote]:
-    Source: 'core/accounts/core/src/log.rs', lines 485:0-500:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 572:0-587:1 -/
 def log.check_demote
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2825,7 +7690,7 @@ def log.check_demote
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_remove]:
-    Source: 'core/accounts/core/src/log.rs', lines 502:0-516:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 589:0-603:1 -/
 def log.check_remove
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -2853,7 +7718,7 @@ def log.check_remove
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check]:
-    Source: 'core/accounts/core/src/log.rs', lines 519:0-539:1
+    Source: 'core/accounts/core/src/log.rs', lines 606:0-627:1
     Visibility: public -/
 def log.check
   (s : log.Names) (e : log.Entry) :
@@ -2879,9 +7744,10 @@ def log.check
       | log.Action.CancelInvite k => log.check_cancel s e.signer k
       | log.Action.Demote k => log.check_demote s e.signer k
       | log.Action.Remove k => log.check_remove s e.signer k
+      | log.Action.Found n k => log.check_found s e.signer n k
 
 /-- [commonty_accounts_core::log::fresh]:
-    Source: 'core/accounts/core/src/log.rs', lines 543:0-558:1
+    Source: 'core/accounts/core/src/log.rs', lines 631:0-651:1
     Visibility: public -/
 def log.fresh
   (e : log.Entry) : Result (core.result.Result Unit log.Refused) := do
@@ -2907,14 +7773,20 @@ def log.fresh
   | log.Action.CancelInvite _ => ok (core.result.Result.Ok ())
   | log.Action.Demote _ => ok (core.result.Result.Ok ())
   | log.Action.Remove _ => ok (core.result.Result.Ok ())
+  | log.Action.Found n _ =>
+    let s ← username.Name.impl.bytes n
+    let b ← username.valid s
+    if b
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err log.Refused.BadName)
 
 /-- [commonty_accounts_core::log::RULE_CUTOVER]
-    Source: 'core/accounts/core/src/log.rs', lines 563:0-563:32
+    Source: 'core/accounts/core/src/log.rs', lines 656:0-656:32
     Visibility: public -/
 @[global_simps, irreducible] def log.RULE_CUTOVER : Std.U64 := 3#u64
 
 /-- [commonty_accounts_core::log::fresh_at]:
-    Source: 'core/accounts/core/src/log.rs', lines 566:0-572:1
+    Source: 'core/accounts/core/src/log.rs', lines 659:0-665:1
     Visibility: public -/
 def log.fresh_at
   (e : log.Entry) (index : Std.U64) :
@@ -2925,7 +7797,7 @@ def log.fresh_at
   else log.fresh e
 
 /-- [commonty_accounts_core::log::admit]:
-    Source: 'core/accounts/core/src/log.rs', lines 575:0-578:1
+    Source: 'core/accounts/core/src/log.rs', lines 668:0-671:1
     Visibility: public -/
 def log.admit
   (s : log.Names) (e : log.Entry) :
@@ -2940,7 +7812,7 @@ def log.admit
       Unit (core.convert.FromSame log.Refused) residual
 
 /-- [commonty_accounts_core::log::set_seq]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 582:4-590:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 675:4-683:1 -/
 @[rust_loop]
 def log.set_seq_loop
   (counters : alloc.vec.Vec log.Counter) (k : Array Std.U8 32#usize)
@@ -2966,7 +7838,7 @@ def log.set_seq_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::set_seq]:
-    Source: 'core/accounts/core/src/log.rs', lines 580:0-590:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 673:0-683:1 -/
 @[reducible]
 def log.set_seq
   (counters : alloc.vec.Vec log.Counter) (k : Array Std.U8 32#usize)
@@ -2976,7 +7848,7 @@ def log.set_seq
   log.set_seq_loop counters k seq 0#usize
 
 /-- [commonty_accounts_core::log::rename_account]:
-    Source: 'core/accounts/core/src/log.rs', lines 592:0-599:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 685:0-692:1 -/
 def log.rename_account
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) (n : username.Name)
   («at» : Std.U64) :
@@ -3006,7 +7878,7 @@ def log.rename_account
   else ok accounts
 
 /-- [commonty_accounts_core::log::mark_seen]:
-    Source: 'core/accounts/core/src/log.rs', lines 601:0-605:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 694:0-698:1 -/
 def log.mark_seen
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) («at» : Std.U64) :
   Result (alloc.vec.Vec log.Account)
@@ -3021,7 +7893,7 @@ def log.mark_seen
   else ok accounts
 
 /-- [commonty_accounts_core::log::make_admin]:
-    Source: 'core/accounts/core/src/log.rs', lines 607:0-611:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 700:0-704:1 -/
 def log.make_admin
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) :
   Result (alloc.vec.Vec log.Account)
@@ -3036,7 +7908,7 @@ def log.make_admin
   else ok accounts
 
 /-- [commonty_accounts_core::log::make_member]:
-    Source: 'core/accounts/core/src/log.rs', lines 613:0-617:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 706:0-710:1 -/
 def log.make_member
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) :
   Result (alloc.vec.Vec log.Account)
@@ -3051,7 +7923,7 @@ def log.make_member
   else ok accounts
 
 /-- [commonty_accounts_core::log::without_key]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 623:4-628:5 -/
+    Source: 'core/accounts/core/src/log.rs', lines 716:4-721:5 -/
 @[rust_loop]
 def log.without_key_loop
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
@@ -3072,7 +7944,7 @@ def log.without_key_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::without_key]:
-    Source: 'core/accounts/core/src/log.rs', lines 620:0-630:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 713:0-723:1 -/
 @[reducible]
 def log.without_key
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
@@ -3081,7 +7953,7 @@ def log.without_key
   log.without_key_loop v k (alloc.vec.Vec.new (Array Std.U8 32#usize)) 0#usize
 
 /-- [commonty_accounts_core::log::effect]:
-    Source: 'core/accounts/core/src/log.rs', lines 633:0-698:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 726:0-801:1 -/
 def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
   match e.action with
   | log.Action.Claim n =>
@@ -3096,6 +7968,7 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
       alloc.vec.Vec.push s.accounts
         ({
            key := e.signer,
+           kind := log.Kind.Person,
            «name» := n1,
            old := (alloc.vec.Vec.new username.Name),
            admin,
@@ -3174,9 +8047,23 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
     let v1 ← log.without_key s2 k
     let v2 ← alloc.vec.Vec.push s.removed k
     ok { s with accounts := v, proposed := v1, removed := v2 }
+  | log.Action.Found n k =>
+    let n1 ← username.Name.Insts.CoreCloneClone.clone n
+    let v ←
+      alloc.vec.Vec.push s.accounts
+        ({
+           key := k,
+           kind := (log.Kind.Organisation e.signer),
+           «name» := n1,
+           old := (alloc.vec.Vec.new username.Name),
+           admin := false,
+           renamed_at := 0#u64,
+           seen := e.at
+         } : log.Account)
+    ok { s with accounts := v }
 
 /-- [commonty_accounts_core::log::apply]:
-    Source: 'core/accounts/core/src/log.rs', lines 701:0-707:1
+    Source: 'core/accounts/core/src/log.rs', lines 804:0-810:1
     Visibility: public -/
 def log.apply
   (s : log.Names) (e : log.Entry) :
@@ -3196,7 +8083,7 @@ def log.apply
     ok (r1, s)
 
 /-- [commonty_accounts_core::log::replay]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 713:4-721:1
+    Source: 'core/accounts/core/src/log.rs', lines 816:4-824:1
     Visibility: public -/
 @[rust_loop]
 def log.replay_loop
@@ -3217,7 +8104,7 @@ def log.replay_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::replay]:
-    Source: 'core/accounts/core/src/log.rs', lines 710:0-721:1
+    Source: 'core/accounts/core/src/log.rs', lines 813:0-824:1
     Visibility: public -/
 def log.replay
   (owner : Array Std.U8 32#usize) (entries : Slice log.Entry) :
@@ -3225,13 +8112,6 @@ def log.replay
   := do
   let s ← log.new_names owner
   log.replay_loop entries s 0#usize
-
-/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Role}::clone]:
-    Source: 'core/accounts/core/src/org.rs', lines 9:9-9:14
-    Visibility: public -/
-def org.Role.Insts.CoreCloneClone.clone
-  (self : org.Role) : Result org.Role := do
-  ok self
 
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Role}]
     Source: 'core/accounts/core/src/org.rs', lines 9:9-9:14 -/
@@ -3245,26 +8125,6 @@ def org.Role.Insts.CoreCloneClone : core.clone.Clone org.Role := {
 @[reducible]
 def org.Role.Insts.CoreMarkerCopy : core.marker.Copy org.Role := {
   cloneInst := org.Role.Insts.CoreCloneClone
-}
-
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Role}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 9:22-9:27
-    Visibility: public -/
-def org.Role.Insts.CoreFmtDebug.fmt
-  (self : org.Role) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | org.Role.Owner => core.fmt.Formatter.write_str f (toStr "Owner")
-  | org.Role.Admin => core.fmt.Formatter.write_str f (toStr "Admin")
-  | org.Role.Member => core.fmt.Formatter.write_str f (toStr "Member")
-  | org.Role.Guest => core.fmt.Formatter.write_str f (toStr "Guest")
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Role}]
-    Source: 'core/accounts/core/src/org.rs', lines 9:22-9:27 -/
-@[reducible]
-def org.Role.Insts.CoreFmtDebug : core.fmt.Debug org.Role := {
-  fmt := org.Role.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Role> for commonty_accounts_core::org::Role}::eq]:
@@ -3323,24 +8183,6 @@ def org.StorageMode.Insts.CoreMarkerCopy : core.marker.Copy org.StorageMode
   cloneInst := org.StorageMode.Insts.CoreCloneClone
 }
 
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::StorageMode}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 21:22-21:27
-    Visibility: public -/
-def org.StorageMode.Insts.CoreFmtDebug.fmt
-  (self : org.StorageMode) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | org.StorageMode.Shared => core.fmt.Formatter.write_str f (toStr "Shared")
-  | org.StorageMode.Owners => core.fmt.Formatter.write_str f (toStr "Owners")
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::StorageMode}]
-    Source: 'core/accounts/core/src/org.rs', lines 21:22-21:27 -/
-@[reducible]
-def org.StorageMode.Insts.CoreFmtDebug : core.fmt.Debug org.StorageMode := {
-  fmt := org.StorageMode.Insts.CoreFmtDebug.fmt
-}
-
 /-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::StorageMode> for commonty_accounts_core::org::StorageMode}::eq]:
     Source: 'core/accounts/core/src/org.rs', lines 21:29-21:38
     Visibility: public -/
@@ -3393,24 +8235,6 @@ def org.Leaving.Insts.CoreCloneClone : core.clone.Clone org.Leaving := {
 @[reducible]
 def org.Leaving.Insts.CoreMarkerCopy : core.marker.Copy org.Leaving := {
   cloneInst := org.Leaving.Insts.CoreCloneClone
-}
-
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Leaving}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 29:22-29:27
-    Visibility: public -/
-def org.Leaving.Insts.CoreFmtDebug.fmt
-  (self : org.Leaving) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | org.Leaving.Go => core.fmt.Formatter.write_str f (toStr "Go")
-  | org.Leaving.Stay => core.fmt.Formatter.write_str f (toStr "Stay")
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Leaving}]
-    Source: 'core/accounts/core/src/org.rs', lines 29:22-29:27 -/
-@[reducible]
-def org.Leaving.Insts.CoreFmtDebug : core.fmt.Debug org.Leaving := {
-  fmt := org.Leaving.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Leaving> for commonty_accounts_core::org::Leaving}::eq]:
@@ -3467,25 +8291,6 @@ def org.Removers.Insts.CoreMarkerCopy : core.marker.Copy org.Removers := {
   cloneInst := org.Removers.Insts.CoreCloneClone
 }
 
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Removers}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 37:22-37:27
-    Visibility: public -/
-def org.Removers.Insts.CoreFmtDebug.fmt
-  (self : org.Removers) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | org.Removers.Owners => core.fmt.Formatter.write_str f (toStr "Owners")
-  | org.Removers.OwnersAndAdmins =>
-    core.fmt.Formatter.write_str f (toStr "OwnersAndAdmins")
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Removers}]
-    Source: 'core/accounts/core/src/org.rs', lines 37:22-37:27 -/
-@[reducible]
-def org.Removers.Insts.CoreFmtDebug : core.fmt.Debug org.Removers := {
-  fmt := org.Removers.Insts.CoreFmtDebug.fmt
-}
-
 /-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Removers> for commonty_accounts_core::org::Removers}::eq]:
     Source: 'core/accounts/core/src/org.rs', lines 37:29-37:38
     Visibility: public -/
@@ -3519,13 +8324,6 @@ impl_def org.Removers.Insts.CoreCmpEq : core.cmp.Eq org.Removers := {
     org.Removers.Insts.CoreCmpEq
 }
 
-/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Settings}::clone]:
-    Source: 'core/accounts/core/src/org.rs', lines 45:9-45:14
-    Visibility: public -/
-def org.Settings.Insts.CoreCloneClone.clone
-  (self : org.Settings) : Result org.Settings := do
-  ok self
-
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Settings}]
     Source: 'core/accounts/core/src/org.rs', lines 45:9-45:14 -/
 @[reducible]
@@ -3538,28 +8336,6 @@ def org.Settings.Insts.CoreCloneClone : core.clone.Clone org.Settings := {
 @[reducible]
 def org.Settings.Insts.CoreMarkerCopy : core.marker.Copy org.Settings := {
   cloneInst := org.Settings.Insts.CoreCloneClone
-}
-
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Settings}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 45:22-45:27
-    Visibility: public -/
-def org.Settings.Insts.CoreFmtDebug.fmt
-  (self : org.Settings) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  let dyn := Dyn.mk _ org.StorageMode.Insts.CoreFmtDebug self.storage
-  let dyn1 := Dyn.mk _ org.Leaving.Insts.CoreFmtDebug self.leaving
-  let dyn2 :=
-    Dyn.mk _ (core.fmt.DebugShared org.Removers.Insts.CoreFmtDebug)
-      self.removers
-  core.fmt.Formatter.debug_struct_field3_finish f (toStr
-    "Settings storage leaving removers") dyn dyn1 dyn2
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Settings}]
-    Source: 'core/accounts/core/src/org.rs', lines 45:22-45:27 -/
-@[reducible]
-def org.Settings.Insts.CoreFmtDebug : core.fmt.Debug org.Settings := {
-  fmt := org.Settings.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Settings> for commonty_accounts_core::org::Settings}::eq]:
@@ -3611,42 +8387,6 @@ def org.Settings.Insts.CoreCmpEq : core.cmp.Eq org.Settings := {
   assert_fields_are_eq := org.Settings.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
-/-- [commonty_accounts_core::org::family]:
-    Source: 'core/accounts/core/src/org.rs', lines 52:0-58:1
-    Visibility: public -/
-def org.family : Result org.Settings := do
-  ok
-    {
-      storage := org.StorageMode.Shared,
-      leaving := org.Leaving.Go,
-      removers := org.Removers.Owners
-    }
-
-/-- [commonty_accounts_core::org::work]:
-    Source: 'core/accounts/core/src/org.rs', lines 60:0-66:1
-    Visibility: public -/
-def org.work : Result org.Settings := do
-  ok
-    {
-      storage := org.StorageMode.Owners,
-      leaving := org.Leaving.Stay,
-      removers := org.Removers.OwnersAndAdmins
-    }
-
-/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Member}::clone]:
-    Source: 'core/accounts/core/src/org.rs', lines 68:9-68:14
-    Visibility: public -/
-def org.Member.Insts.CoreCloneClone.clone
-  (self : org.Member) : Result org.Member := do
-  ok self
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Member}]
-    Source: 'core/accounts/core/src/org.rs', lines 68:9-68:14 -/
-@[reducible]
-def org.Member.Insts.CoreCloneClone : core.clone.Clone org.Member := {
-  clone := org.Member.Insts.CoreCloneClone.clone
-}
-
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::Copy for commonty_accounts_core::org::Member}]
     Source: 'core/accounts/core/src/org.rs', lines 68:16-68:20 -/
 @[reducible]
@@ -3654,65 +8394,11 @@ def org.Member.Insts.CoreMarkerCopy : core.marker.Copy org.Member := {
   cloneInst := org.Member.Insts.CoreCloneClone
 }
 
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Member}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 68:22-68:27
-    Visibility: public -/
-def org.Member.Insts.CoreFmtDebug.fmt
-  (self : org.Member) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  let dyn :=
-    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.key
-  let dyn1 := Dyn.mk _ org.Role.Insts.CoreFmtDebug self.role
-  let dyn2 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.since
-  core.fmt.Formatter.debug_struct_field3_finish f (toStr
-    "Member key role since") dyn dyn1 dyn2
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Member}]
-    Source: 'core/accounts/core/src/org.rs', lines 68:22-68:27 -/
-@[reducible]
-def org.Member.Insts.CoreFmtDebug : core.fmt.Debug org.Member := {
-  fmt := org.Member.Insts.CoreFmtDebug.fmt
-}
-
-/-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Org}::clone]:
-    Source: 'core/accounts/core/src/org.rs', lines 76:9-76:14
-    Visibility: public -/
-def org.Org.Insts.CoreCloneClone.clone (self : org.Org) : Result org.Org := do
-  let v ←
-    alloc.vec.CloneVec.clone org.Member.Insts.CoreCloneClone self.members
-  let i ← lift (core.clone.impls.CloneU64.clone self.epoch)
-  let s ← org.Settings.Insts.CoreCloneClone.clone self.settings
-  ok { members := v, epoch := i, settings := s }
-
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Org}]
     Source: 'core/accounts/core/src/org.rs', lines 76:9-76:14 -/
 @[reducible]
 def org.Org.Insts.CoreCloneClone : core.clone.Clone org.Org := {
   clone := org.Org.Insts.CoreCloneClone.clone
-}
-
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Org}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 76:16-76:21
-    Visibility: public -/
-def org.Org.Insts.CoreFmtDebug.fmt
-  (self : org.Org) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  let dyn :=
-    Dyn.mk _ (core.fmt.DebugVec org.Member.Insts.CoreFmtDebug) self.members
-  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.epoch
-  let dyn2 :=
-    Dyn.mk _ (core.fmt.DebugShared org.Settings.Insts.CoreFmtDebug)
-      self.settings
-  core.fmt.Formatter.debug_struct_field3_finish f (toStr
-    "Org members epoch settings") dyn dyn1 dyn2
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Org}]
-    Source: 'core/accounts/core/src/org.rs', lines 76:16-76:21 -/
-@[reducible]
-def org.Org.Insts.CoreFmtDebug : core.fmt.Debug org.Org := {
-  fmt := org.Org.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::org::{impl core::clone::Clone for commonty_accounts_core::org::Op}::clone]:
@@ -3799,63 +8485,6 @@ def org.Refused.Insts.CoreMarkerCopy : core.marker.Copy org.Refused := {
   cloneInst := org.Refused.Insts.CoreCloneClone
 }
 
-/-- [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Refused}::fmt]:
-    Source: 'core/accounts/core/src/org.rs', lines 96:22-96:27
-    Visibility: public -/
-def org.Refused.Insts.CoreFmtDebug.fmt
-  (self : org.Refused) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | org.Refused.NotMember =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
-      0#usize
-  | org.Refused.NotAllowed =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
-      10#usize
-  | org.Refused.AlreadyMember =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
-      21#usize
-  | org.Refused.LastOwner =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
-      35#usize
-  | org.Refused.Exhausted =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
-      45#usize
-  | org.Refused.NoSuccessor =>
-    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "NotMember NotAllowed AlreadyMember LastOwner Exhausted NoSuccessor")
-      55#usize
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::fmt::Debug for commonty_accounts_core::org::Refused}]
-    Source: 'core/accounts/core/src/org.rs', lines 96:22-96:27 -/
-@[reducible]
-def org.Refused.Insts.CoreFmtDebug : core.fmt.Debug org.Refused := {
-  fmt := org.Refused.Insts.CoreFmtDebug.fmt
-}
-
-/-- [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Refused> for commonty_accounts_core::org::Refused}::eq]:
-    Source: 'core/accounts/core/src/org.rs', lines 96:29-96:38
-    Visibility: public -/
-def org.Refused.Insts.CoreCmpPartialEqRefused.eq
-  (self : org.Refused) (other : org.Refused) : Result Bool := do
-  let self1 := read_discriminant self
-  let other1 := read_discriminant other
-  ok (self1 = other1)
-
-/-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Refused> for commonty_accounts_core::org::Refused}]
-    Source: 'core/accounts/core/src/org.rs', lines 96:29-96:38 -/
-@[reducible]
-def org.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq org.Refused
-  org.Refused := {
-  eq := org.Refused.Insts.CoreCmpPartialEqRefused.eq
-}
-
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::StructuralPartialEq for commonty_accounts_core::org::Refused}]
     Source: 'core/accounts/core/src/org.rs', lines 96:29-96:38 -/
 @[reducible]
@@ -3871,404 +8500,6 @@ impl_def org.Refused.Insts.CoreCmpEq : core.cmp.Eq org.Refused := {
   assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
     org.Refused.Insts.CoreCmpEq
 }
-
-/-- [commonty_accounts_core::org::is_owner]:
-    Source: 'core/accounts/core/src/org.rs', lines 109:0-111:1
-    Visibility: public -/
-def org.is_owner (r : org.Role) : Result Bool := do
-  match r with
-  | org.Role.Owner => ok true
-  | org.Role.Admin => ok false
-  | org.Role.Member => ok false
-  | org.Role.Guest => ok false
-
-/-- [commonty_accounts_core::org::is_manager]:
-    Source: 'core/accounts/core/src/org.rs', lines 113:0-115:1
-    Visibility: public -/
-def org.is_manager (r : org.Role) : Result Bool := do
-  match r with
-  | org.Role.Owner => ok true
-  | org.Role.Admin => ok true
-  | org.Role.Member => ok false
-  | org.Role.Guest => ok false
-
-/-- [commonty_accounts_core::org::may_write]:
-    Source: 'core/accounts/core/src/org.rs', lines 117:0-119:1
-    Visibility: public -/
-def org.may_write (r : org.Role) : Result Bool := do
-  let b ←
-    match r with
-    | org.Role.Owner => ok false
-    | org.Role.Admin => ok false
-    | org.Role.Member => ok false
-    | org.Role.Guest => ok true
-  ok (¬ b)
-
-/-- [commonty_accounts_core::org::may_remove]:
-    Source: 'core/accounts/core/src/org.rs', lines 121:0-126:1
-    Visibility: public -/
-def org.may_remove (actor : org.Role) (s : org.Settings) : Result Bool := do
-  match s.removers with
-  | org.Removers.Owners => org.is_owner actor
-  | org.Removers.OwnersAndAdmins => org.is_manager actor
-
-/-- [commonty_accounts_core::org::rank]:
-    Source: 'core/accounts/core/src/org.rs', lines 128:0-135:1
-    Visibility: public -/
-def org.rank (r : org.Role) : Result Std.U8 := do
-  match r with
-  | org.Role.Owner => ok 3#u8
-  | org.Role.Admin => ok 2#u8
-  | org.Role.Member => ok 1#u8
-  | org.Role.Guest => ok 0#u8
-
-/-- [commonty_accounts_core::org::may_assign]:
-    Source: 'core/accounts/core/src/org.rs', lines 139:0-150:1
-    Visibility: public -/
-def org.may_assign
-  (actor : org.Role) (current : org.Role) (new : org.Role) (itself : Bool) :
-  Result Bool
-  := do
-  let b ← org.is_owner new
-  if b
-  then
-    let b1 ← org.is_owner actor
-    if b1
-    then
-      let b2 ← org.is_owner current
-      if b2
-      then
-        if b1
-        then
-          if itself
-          then
-            let i ← org.rank new
-            let i1 ← org.rank current
-            if i > i1
-            then ok false
-            else ok true
-          else ok true
-        else ok false
-      else
-        if itself
-        then
-          let i ← org.rank new
-          let i1 ← org.rank current
-          if i > i1
-          then ok false
-          else ok true
-        else ok true
-    else ok false
-  else
-    let b1 ← org.is_owner current
-    if b1
-    then
-      let b2 ← org.is_owner actor
-      if b2
-      then
-        if itself
-        then
-          let i ← org.rank new
-          let i1 ← org.rank current
-          if i > i1
-          then ok false
-          else ok true
-        else ok true
-      else ok false
-    else
-      if itself
-      then
-        let i ← org.rank new
-        let i1 ← org.rank current
-        if i > i1
-        then ok false
-        else ok true
-      else ok true
-
-/-- [commonty_accounts_core::org::may]:
-    Source: 'core/accounts/core/src/org.rs', lines 153:0-163:1
-    Visibility: public -/
-def org.may
-  (actor : org.Role) (op : org.Op) (s : org.Settings) : Result Bool := do
-  match op with
-  | org.Op.Write => org.may_write actor
-  | org.Op.Add _ _ => org.is_manager actor
-  | org.Op.SetRole _ _ => org.is_manager actor
-  | org.Op.Remove _ => org.may_remove actor s
-  | org.Op.Leave => ok true
-  | org.Op.Configure _ => org.is_manager actor
-  | org.Op.Delete => org.is_owner actor
-
-/-- [commonty_accounts_core::org::new_org]:
-    Source: 'core/accounts/core/src/org.rs', lines 165:0-177:1
-    Visibility: public -/
-def org.new_org
-  (owner : Array Std.U8 32#usize) (settings : org.Settings) (now : Std.U64) :
-  Result org.Org
-  := do
-  let members ←
-    alloc.vec.Vec.push (alloc.vec.Vec.new org.Member)
-      ({ key := owner, role := org.Role.Owner, since := now } : org.Member)
-  ok { members, epoch := 0#u64, settings }
-
-/-- [commonty_accounts_core::org::member_of]: loop 0:
-    Source: 'core/accounts/core/src/org.rs', lines 181:4-188:1
-    Visibility: public -/
-@[rust_loop]
-def org.member_of_loop
-  (members : Slice org.Member) (k : Array Std.U8 32#usize) (i : Std.Usize) :
-  Result (Option Std.Usize)
-  := do
-  let i1 := Slice.len members
-  if i < i1
-  then
-    let m ← Slice.index_usize members i
-    let b ← log.same_key m.key k
-    if b
-    then ok (some i)
-    else let i2 ← i + 1#usize
-         org.member_of_loop members k i2
-  else ok none
-partial_fixpoint
-
-/-- [commonty_accounts_core::org::member_of]:
-    Source: 'core/accounts/core/src/org.rs', lines 179:0-188:1
-    Visibility: public -/
-@[reducible]
-def org.member_of
-  (members : Slice org.Member) (k : Array Std.U8 32#usize) :
-  Result (Option Std.Usize)
-  := do
-  org.member_of_loop members k 0#usize
-
-/-- [commonty_accounts_core::org::owners]: loop 0:
-    Source: 'core/accounts/core/src/org.rs', lines 193:4-198:5
-    Visibility: public -/
-@[rust_loop]
-def org.owners_loop
-  (members : Slice org.Member) (n : Std.Usize) (i : Std.Usize) :
-  Result Std.Usize
-  := do
-  let i1 := Slice.len members
-  if i < i1
-  then
-    let m ← Slice.index_usize members i
-    let b ← org.is_owner m.role
-    let n1 ← if b
-               then n + 1#usize
-               else ok n
-    let i2 ← i + 1#usize
-    org.owners_loop members n1 i2
-  else ok n
-partial_fixpoint
-
-/-- [commonty_accounts_core::org::owners]:
-    Source: 'core/accounts/core/src/org.rs', lines 190:0-200:1
-    Visibility: public -/
-@[reducible]
-def org.owners (members : Slice org.Member) : Result Std.Usize := do
-  org.owners_loop members 0#usize 0#usize
-
-/-- [commonty_accounts_core::org::member_is]:
-    Source: 'core/accounts/core/src/org.rs', lines 202:0-204:1 -/
-def org.member_is
-  (m : org.Member) (k : Array Std.U8 32#usize) : Result Bool := do
-  log.same_key m.key k
-
-/-- [commonty_accounts_core::org::without]: loop 0:
-    Source: 'core/accounts/core/src/org.rs', lines 210:4-215:5 -/
-@[rust_loop]
-def org.without_loop
-  (members : Slice org.Member) (k : Array Std.U8 32#usize)
-  (v : alloc.vec.Vec org.Member) (i : Std.Usize) :
-  Result (alloc.vec.Vec org.Member)
-  := do
-  let i1 := Slice.len members
-  if i < i1
-  then
-    let m ← Slice.index_usize members i
-    let b ← org.member_is m k
-    let v1 ← if b
-               then ok v
-               else alloc.vec.Vec.push v m
-    let i2 ← i + 1#usize
-    org.without_loop members k v1 i2
-  else ok v
-partial_fixpoint
-
-/-- [commonty_accounts_core::org::without]:
-    Source: 'core/accounts/core/src/org.rs', lines 207:0-217:1 -/
-@[reducible]
-def org.without
-  (members : Slice org.Member) (k : Array Std.U8 32#usize) :
-  Result (alloc.vec.Vec org.Member)
-  := do
-  org.without_loop members k (alloc.vec.Vec.new org.Member) 0#usize
-
-/-- [commonty_accounts_core::org::last_owner]:
-    Source: 'core/accounts/core/src/org.rs', lines 220:0-222:1 -/
-def org.last_owner
-  (members : Slice org.Member) (i : Std.Usize) : Result Bool := do
-  let i1 := Slice.len members
-  if i < i1
-  then
-    let m ← Slice.index_usize members i
-    let b ← org.is_owner m.role
-    if b
-    then let i2 ← org.owners members
-         ok (i2 <= 1#usize)
-    else ok false
-  else ok false
-
-/-- [commonty_accounts_core::org::drop_member]:
-    Source: 'core/accounts/core/src/org.rs', lines 224:0-232:1 -/
-def org.drop_member
-  (o : org.Org) (k : Array Std.U8 32#usize) :
-  Result ((core.result.Result Unit org.Refused) × org.Org)
-  := do
-  let o1 ← lift (U64.checked_add o.epoch 1#u64)
-  match o1 with
-  | none => ok (core.result.Result.Err org.Refused.Exhausted, o)
-  | some e =>
-    let s := alloc.vec.Vec.deref o.members
-    let v ← org.without s k
-    ok (core.result.Result.Ok (), { o with members := v, epoch := e })
-
-/-- [commonty_accounts_core::org::act]:
-    Source: 'core/accounts/core/src/org.rs', lines 235:0-303:1
-    Visibility: public -/
-def org.act
-  (o : org.Org) (actor : Array Std.U8 32#usize) (op : org.Op) (now : Std.U64) :
-  Result ((core.result.Result Unit org.Refused) × org.Org)
-  := do
-  let s := alloc.vec.Vec.deref o.members
-  let o1 ← org.member_of s actor
-  match o1 with
-  | none => ok (core.result.Result.Err org.Refused.NotMember, o)
-  | some a =>
-    let m ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice org.Member)
-        o.members a
-    let b ← org.may m.role op o.settings
-    if b
-    then
-      match op with
-      | org.Op.Write => ok (core.result.Result.Ok (), o)
-      | org.Op.Add k r =>
-        let s1 := alloc.vec.Vec.deref o.members
-        let o2 ← org.member_of s1 k
-        let b1 ← match o2 with
-                   | none => ok true
-                   | some _ => ok false
-        if b1
-        then
-          let b2 ← org.is_owner r
-          if b2
-          then
-            let b3 ← org.is_owner m.role
-            if b3
-            then
-              let v ←
-                alloc.vec.Vec.push o.members
-                  ({ key := k, role := r, since := now } : org.Member)
-              ok (core.result.Result.Ok (), { o with members := v })
-            else ok (core.result.Result.Err org.Refused.NotAllowed, o)
-          else
-            let v ←
-              alloc.vec.Vec.push o.members
-                ({ key := k, role := r, since := now } : org.Member)
-            ok (core.result.Result.Ok (), { o with members := v })
-        else ok (core.result.Result.Err org.Refused.AlreadyMember, o)
-      | org.Op.SetRole k r =>
-        let s1 := alloc.vec.Vec.deref o.members
-        let o2 ← org.member_of s1 k
-        match o2 with
-        | none => ok (core.result.Result.Err org.Refused.NotMember, o)
-        | some t =>
-          let m1 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-              org.Member) o.members t
-          let b1 ← log.same_key k actor
-          let b2 ← org.may_assign m.role m1.role r b1
-          if b2
-          then
-            let b3 ← org.is_owner r
-            if b3
-            then
-              let i ← org.rank m1.role
-              let i1 ← org.rank r
-              if i != i1
-              then
-                let (m2, index_mut_back) ←
-                  alloc.vec.Vec.index_mut
-                    (core.slice.index.SliceIndexUsizeSlice org.Member)
-                    o.members t
-                let v := index_mut_back { m2 with role := r }
-                let (m3, index_mut_back1) ←
-                  alloc.vec.Vec.index_mut
-                    (core.slice.index.SliceIndexUsizeSlice org.Member) v t
-                let v1 := index_mut_back1 { m3 with since := now }
-                ok (core.result.Result.Ok (), { o with members := v1 })
-              else ok (core.result.Result.Ok (), o)
-            else
-              let s2 := alloc.vec.Vec.deref o.members
-              let b4 ← org.last_owner s2 t
-              if b4
-              then ok (core.result.Result.Err org.Refused.LastOwner, o)
-              else
-                let i ← org.rank m1.role
-                let i1 ← org.rank r
-                if i != i1
-                then
-                  let (m2, index_mut_back) ←
-                    alloc.vec.Vec.index_mut
-                      (core.slice.index.SliceIndexUsizeSlice org.Member)
-                      o.members t
-                  let v := index_mut_back { m2 with role := r }
-                  let (m3, index_mut_back1) ←
-                    alloc.vec.Vec.index_mut
-                      (core.slice.index.SliceIndexUsizeSlice org.Member) v t
-                  let v1 := index_mut_back1 { m3 with since := now }
-                  ok (core.result.Result.Ok (), { o with members := v1 })
-                else ok (core.result.Result.Ok (), o)
-          else ok (core.result.Result.Err org.Refused.NotAllowed, o)
-      | org.Op.Remove k =>
-        let s1 := alloc.vec.Vec.deref o.members
-        let o2 ← org.member_of s1 k
-        match o2 with
-        | none => ok (core.result.Result.Err org.Refused.NotMember, o)
-        | some t =>
-          let m1 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-              org.Member) o.members t
-          let b1 ← org.is_owner m1.role
-          if b1
-          then
-            let b2 ← org.is_owner m.role
-            if b2
-            then
-              let s2 := alloc.vec.Vec.deref o.members
-              let b3 ← org.last_owner s2 t
-              if b3
-              then ok (core.result.Result.Err org.Refused.LastOwner, o)
-              else org.drop_member o k
-            else ok (core.result.Result.Err org.Refused.NotAllowed, o)
-          else
-            let s2 := alloc.vec.Vec.deref o.members
-            let b2 ← org.last_owner s2 t
-            if b2
-            then ok (core.result.Result.Err org.Refused.LastOwner, o)
-            else org.drop_member o k
-      | org.Op.Leave =>
-        let s1 := alloc.vec.Vec.deref o.members
-        let b1 ← org.last_owner s1 a
-        if b1
-        then ok (core.result.Result.Err org.Refused.LastOwner, o)
-        else org.drop_member o actor
-      | org.Op.Configure s1 =>
-        ok (core.result.Result.Ok (), { o with settings := s1 })
-      | org.Op.Delete => ok (core.result.Result.Ok (), o)
-    else ok (core.result.Result.Err org.Refused.NotAllowed, o)
 
 /-- [commonty_accounts_core::org::accepts_write]:
     Source: 'core/accounts/core/src/org.rs', lines 308:0-313:1
@@ -4303,215 +8534,6 @@ def org.things_leave (s : org.Settings) : Result Bool := do
   match s.leaving with
   | org.Leaving.Go => ok true
   | org.Leaving.Stay => ok false
-
-/-- [commonty_accounts_core::org::ACTIVE_FOR]
-    Source: 'core/accounts/core/src/org.rs', lines 335:0-335:47
-    Visibility: public -/
-@[global_simps, irreducible]
-def org.ACTIVE_FOR : Result Std.U64 := do
-  let i ← 365#u64 * 24#u64
-  let i1 ← i * 60#u64
-  i1 * 60#u64
-
-/-- [commonty_accounts_core::org::active]:
-    Source: 'core/accounts/core/src/org.rs', lines 337:0-342:1
-    Visibility: public -/
-def org.active (seen : Std.U64) (now : Std.U64) : Result Bool := do
-  let i ← org.ACTIVE_FOR
-  let o ← lift (U64.checked_add seen i)
-  match o with
-  | none => ok true
-  | some t => ok (t > now)
-
-/-- [commonty_accounts_core::org::active_at]:
-    Source: 'core/accounts/core/src/org.rs', lines 344:0-346:1 -/
-def org.active_at
-  (seen : Slice Std.U64) (i : Std.Usize) (now : Std.U64) : Result Bool := do
-  let i1 := Slice.len seen
-  if i < i1
-  then let i2 ← Slice.index_usize seen i
-       org.active i2 now
-  else ok false
-
-/-- [commonty_accounts_core::org::oldest_active]: loop 0:
-    Source: 'core/accounts/core/src/org.rs', lines 352:4-366:5
-    Visibility: public -/
-@[rust_loop]
-def org.oldest_active_loop
-  (members : Slice org.Member) (seen : Slice Std.U64) (want : org.Role)
-  (now : Std.U64) (best : Option Std.Usize) (i : Std.Usize) :
-  Result (Option Std.Usize)
-  := do
-  let i1 := Slice.len members
-  if i < i1
-  then
-    let m ← Slice.index_usize members i
-    let i2 ← org.rank m.role
-    let i3 ← org.rank want
-    let best1 ←
-      if i2 = i3
-      then
-        do
-        let b ← org.active_at seen i now
-        if b
-        then
-          let i4 ←
-            match best with
-            | none => ok i
-            | some b1 =>
-              let i5 := Slice.len members
-              if b1 < i5
-              then
-                do
-                let m1 ← Slice.index_usize members b1
-                if m.since < m1.since
-                then ok i
-                else ok b1
-              else ok b1
-          ok (some i4)
-        else ok best
-      else ok best
-    let i4 ← i + 1#usize
-    org.oldest_active_loop members seen want now best1 i4
-  else ok best
-partial_fixpoint
-
-/-- [commonty_accounts_core::org::oldest_active]:
-    Source: 'core/accounts/core/src/org.rs', lines 349:0-368:1
-    Visibility: public -/
-@[reducible]
-def org.oldest_active
-  (members : Slice org.Member) (seen : Slice Std.U64) (want : org.Role)
-  (now : Std.U64) :
-  Result (Option Std.Usize)
-  := do
-  org.oldest_active_loop members seen want now none 0#usize
-
-/-- [commonty_accounts_core::org::successor]:
-    Source: 'core/accounts/core/src/org.rs', lines 370:0-375:1
-    Visibility: public -/
-def org.successor
-  (members : Slice org.Member) (seen : Slice Std.U64) (now : Std.U64) :
-  Result (Option Std.Usize)
-  := do
-  let o ← org.oldest_active members seen org.Role.Admin now
-  match o with
-  | none => org.oldest_active members seen org.Role.Member now
-  | some _ => ok o
-
-/-- [commonty_accounts_core::org::has_active_owner]: loop 0:
-    Source: 'core/accounts/core/src/org.rs', lines 379:4-386:1
-    Visibility: public -/
-@[rust_loop]
-def org.has_active_owner_loop
-  (members : Slice org.Member) (seen : Slice Std.U64) (now : Std.U64)
-  (i : Std.Usize) :
-  Result Bool
-  := do
-  let i1 := Slice.len members
-  if i < i1
-  then
-    let m ← Slice.index_usize members i
-    let b ← org.is_owner m.role
-    if b
-    then
-      let b1 ← org.active_at seen i now
-      if b1
-      then ok true
-      else let i2 ← i + 1#usize
-           org.has_active_owner_loop members seen now i2
-    else let i2 ← i + 1#usize
-         org.has_active_owner_loop members seen now i2
-  else ok false
-partial_fixpoint
-
-/-- [commonty_accounts_core::org::has_active_owner]:
-    Source: 'core/accounts/core/src/org.rs', lines 377:0-386:1
-    Visibility: public -/
-@[reducible]
-def org.has_active_owner
-  (members : Slice org.Member) (seen : Slice Std.U64) (now : Std.U64) :
-  Result Bool
-  := do
-  org.has_active_owner_loop members seen now 0#usize
-
-/-- [commonty_accounts_core::org::retire_owners]: loop 0:
-    Source: 'core/accounts/core/src/org.rs', lines 391:4-397:5 -/
-@[rust_loop]
-def org.retire_owners_loop
-  (members : alloc.vec.Vec org.Member) (seen : Slice Std.U64) (now : Std.U64)
-  (i : Std.Usize) :
-  Result (alloc.vec.Vec org.Member)
-  := do
-  let i1 := alloc.vec.Vec.len members
-  if i < i1
-  then
-    let m ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice org.Member)
-        members i
-    let b ← org.is_owner m.role
-    let members1 ←
-      if b
-      then
-        do
-        let b1 ← org.active_at seen i now
-        if b1
-        then ok members
-        else
-          let (m1, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              org.Member) members i
-          let members2 := index_mut_back { m1 with role := org.Role.Member }
-          let (m2, index_mut_back1) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              org.Member) members2 i
-          ok (index_mut_back1 { m2 with since := now })
-      else ok members
-    let i2 ← i + 1#usize
-    org.retire_owners_loop members1 seen now i2
-  else ok members
-partial_fixpoint
-
-/-- [commonty_accounts_core::org::retire_owners]:
-    Source: 'core/accounts/core/src/org.rs', lines 389:0-398:1 -/
-@[reducible]
-def org.retire_owners
-  (members : alloc.vec.Vec org.Member) (seen : Slice Std.U64) (now : Std.U64) :
-  Result (alloc.vec.Vec org.Member)
-  := do
-  org.retire_owners_loop members seen now 0#usize
-
-/-- [commonty_accounts_core::org::succeed]:
-    Source: 'core/accounts/core/src/org.rs', lines 402:0-416:1
-    Visibility: public -/
-def org.succeed
-  (o : org.Org) (seen : Slice Std.U64) (now : Std.U64) :
-  Result ((core.result.Result Std.Usize org.Refused) × org.Org)
-  := do
-  let s := alloc.vec.Vec.deref o.members
-  let b ← org.has_active_owner s seen now
-  if b
-  then ok (core.result.Result.Err org.Refused.NotAllowed, o)
-  else
-    let s1 := alloc.vec.Vec.deref o.members
-    let o1 ← org.successor s1 seen now
-    match o1 with
-    | none => ok (core.result.Result.Err org.Refused.NoSuccessor, o)
-    | some i =>
-      let v ← org.retire_owners o.members seen now
-      let i1 := alloc.vec.Vec.len v
-      if i < i1
-      then
-        let (m, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            org.Member) v i
-        let v1 := index_mut_back { m with role := org.Role.Owner }
-        let (m1, index_mut_back1) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            org.Member) v1 i
-        let v2 := index_mut_back1 { m1 with since := now }
-        ok (core.result.Result.Ok i, { o with members := v2 })
-      else ok (core.result.Result.Ok i, { o with members := v })
 
 /-- [commonty_accounts_core::signin::DEVICE]
     Source: 'core/accounts/core/src/signin.rs', lines 33:0-33:25
@@ -5941,6 +9963,7 @@ def signin.check_entry
       | log.Action.CancelInvite _ => ok (core.result.Result.Ok ())
       | log.Action.Demote _ => ok (core.result.Result.Ok ())
       | log.Action.Remove _ => ok (core.result.Result.Ok ())
+      | log.Action.Found _ _ => ok (core.result.Result.Ok ())
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame signin.SignInRefused) residual
