@@ -97,8 +97,9 @@ with subtest("the box waits until first has been healthy on the release a while"
     first(n)
     assert update() == 0
     said(f"release {n} waits: waiting for first to stay healthy a while")
-    time.sleep(41)
-    first(n)
+    for _ in range(3):
+        time.sleep(15)
+        first(n)
     assert update() == 0
     assert running() == RELEASES["good"], running()
     assert state()["counter"] == n, state()
@@ -141,8 +142,9 @@ with subtest("a release switched to is not healthy until the box has booted it")
     assert running() == RELEASES["boot-proof-2"]
     assert state()["unbooted"] is None and state()["counter"] == n, state()
     report()
-    time.sleep(41)
-    report()
+    for _ in range(3):
+        time.sleep(15)
+        report()
     assert may(n, ["box", "first"]) == {"go": True, "why": ""}
     # unsigned, the same question changes nothing and is refused
     unsigned = json.dumps({"box": "first", "counter": n + 50, "before": []})
