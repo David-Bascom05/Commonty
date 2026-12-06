@@ -623,9 +623,10 @@ Not yet:
   end to end: keys by record epoch and generation, a revoked device or a
   removed account cut off from the next key, a Worker that reorders,
   withholds or holds junk waited out or read past, a device too far behind
-  added again. Sharing and revokes use the same per-action confirmation:
-  the device PIN on Linux, Windows Hello, Mac LocalAuthentication or
-  Android's presence prompt. Real hardware still needs exercising, as
+  added again. Sharing and revokes use the same confirmation path:
+  the device PIN where the key store requires it, Windows Hello, Mac
+  LocalAuthentication or Android's presence prompt. Linux's keyring fallback
+  has no fresh presence check; real hardware still needs exercising, as
   described above. Older data is not yet re-encrypted after a set moves on.
 - The users Worker's MLS memory (worker/src/mls.rs, 2026-12-05): bytes are
   counted per way in each group and per account across groups, for the
