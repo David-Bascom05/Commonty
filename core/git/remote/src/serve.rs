@@ -55,7 +55,7 @@ fn reading(path: PathBuf) -> Result<Box<dyn Read + Send>, String> {
 // the closure's answer out of `with`
 fn run<T>(with: With, mut f: impl FnMut(&mut Client) -> Result<T, String>) -> Result<T, String> {
     let mut out = None;
-    with(&mut |c| out = Some(f(c)))?;
+    with(&mut |c| out = Some(commonty_agent::server::require_authorized().and_then(|()| f(c))))?;
     out.unwrap_or_else(|| Err("locked".into()))
 }
 
@@ -71,7 +71,7 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
 }
 
 /// One git request from a program
-pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> bool) -> Result<Reply, String> {
+pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     match req {
         Request::GitRepos => run(with, |c| {
             if let Err(e) = c.sync() {
@@ -125,6 +125,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
         Request::GitPrivate { repo, lose_missing } => visibility(with, local, &repo, false, lose_missing),
         Request::GitDescribe { repo, description, topics, default_branch } => run(with, |c| {
             let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            commonty_agent::server::require_authorized()?;
             let m = repo::describe(c, &repo, description.clone(), topics.clone(), default_branch.clone(), &fresh)?;
             Settings::remember(&local.dir, &repo, m.seq)?;
             Ok(Reply::Json(card(local, &m)))
@@ -141,6 +142,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
 fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {
     run(with, |c| {
         let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        commonty_agent::server::require_authorized()?;
         let m = repo::move_to_with(c, repo, public, &fresh, lose)?;
         Settings::remember(&local.dir, repo, m.seq)?;
         Ok(Reply::Json(card(local, &m)))
@@ -184,7 +186,7 @@ fn push(
     listed: &std::collections::BTreeMap<String, String>,
     size: u64,
     input: Option<&Path>,
-    confirm: &mut dyn FnMut(Risk) -> bool,
+    confirm: &mut dyn FnMut(Risk) -> Result<bool, String>,
 ) -> Result<Reply, String> {
     let updates: Vec<Update> = updates.into_iter().map(|u| Update { src: u.src, dst: u.dst, force: u.force }).collect();
     let git = Git::at(&local.bare(repo));
@@ -203,12 +205,15 @@ fn push(
             Some(replaces) => Risk::ForcePush { repo: repo.to_string(), branch: name, replaces },
             None => Risk::DeleteRef { repo: repo.to_string(), name },
         };
-        if confirm(risk) {
+        if confirm(risk)? {
             allowed.insert((dst, n));
         }
     }
     let answers = run(with, |c| {
         let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        // Sync can block on the network. Recheck before beginning publication,
+        // including ordinary refs in a push that also needed confirmation.
+        commonty_agent::server::require_authorized()?;
         let allow = |dst: &str, n: Option<u64>| allowed.contains(&(dst.to_string(), n));
         let (answers, l): (repo::Answers, Loaded) =
             repo::push(c, &git, repo, &local.username, &updates, listed, &fresh, &kept, &allow);

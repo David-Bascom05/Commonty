@@ -73,12 +73,13 @@ impl Backend for FileBackend {
         self.asked.lock().unwrap_or_else(|e| e.into_inner()).push(q.words());
         !self.deny.load(Ordering::SeqCst)
     }
-    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> bool) -> Result<Reply, String> {
+    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         if req.service() != Service::Git {
             return Err("the test agent answers git only".into());
         }
         let with = |f: &mut dyn FnMut(&mut Client)| -> Result<(), String> {
             let _one = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+            if !commonty_agent::server::request_authorized() { return Err("authorization ended".into()); }
             let mut c = open(&self.storage)?;
             f(&mut c);
             Ok(())

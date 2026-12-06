@@ -61,7 +61,7 @@ pub trait Backend: Send + Sync + 'static {
     fn ask(&self, q: &Question) -> bool;
     /// One request, already checked. `input`: the bytes that came with it,
     /// in a file. `confirm` asks the person about a risk found on the way
-    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> bool) -> Result<Reply, String>;
+    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>;
     /// Developer settings' list changed
     fn changed(&self) {}
     /// The account's username, told to each program that is allowed in
@@ -70,10 +70,52 @@ pub trait Backend: Send + Sync + 'static {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Permit {
+    epoch: u64,
+    revision: u64,
+}
+
+// Synchronous backend phases inherit this scope. It is restored even on
+// unwind; a backend spawning work must explicitly carry its authorization.
+type Authorization = Arc<dyn Fn() -> bool + Send + Sync>;
+thread_local! {
+    static AUTHORIZATION: std::cell::RefCell<Option<Authorization>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The device checks this after acquiring its client mutex. Normal app calls
+/// have no agent scope. A scoped request must remain authorized at every phase.
+pub fn request_authorized() -> bool {
+    let check = AUTHORIZATION.with(|slot| slot.borrow().clone());
+    check.is_none_or(|check| check())
+}
+
+pub fn require_authorized() -> Result<(), String> {
+    if request_authorized() { Ok(()) } else { Err("the program's authorization ended".into()) }
+}
+
+fn authorized_scope<T>(check: Authorization, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Authorization>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            AUTHORIZATION.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = AUTHORIZATION.with(|slot| slot.borrow().clone());
+    let combined: Authorization = match previous.clone() {
+        Some(parent) => Arc::new(move || parent() && check()),
+        None => check,
+    };
+    AUTHORIZATION.with(|slot| *slot.borrow_mut() = Some(combined));
+    let _restore = Restore(previous);
+    f()
+}
+
 struct Conn {
     id: u64,
     program: Program,
     closer: Closer,
+    epoch: u64,
 }
 
 pub struct Server {
@@ -159,20 +201,21 @@ impl Server {
         std::thread::spawn(move || s.accept_loop(listener));
         let s = Arc::downgrade(&server);
         std::thread::spawn(move || {
-            let mut was = s.upgrade().and_then(|s| s.backend.session());
             let mut ticks = 0u64;
             while let Some(s) = s.upgrade() {
                 if s.stopped.load(Ordering::SeqCst) {
                     return;
                 }
-                let is = s.backend.session();
-                if was.is_some() && is != was {
-                    s.locked();
-                }
+                let is = {
+                    let mut gate = guard(&s.gate);
+                    let is = s.backend.session();
+                    gate.session(is);
+                    is
+                };
+                s.cut(|c| s.backend.session() != Some(c.epoch));
                 if is.is_some() {
                     *guard(&s.raised) = None;
                 }
-                was = is;
                 ticks += 1;
                 if ticks % 50 == 0 {
                     guard(&s.gate).forget_ended(peer::alive);
@@ -287,15 +330,18 @@ impl Server {
 
     /// The person asked, within the limits; true for Allow. Taken only if
     /// the sitting is still the one it was asked in
-    fn ask(&self, s: &mut Stream, q: Question, epoch: u64) -> Result<bool, String> {
+    fn ask(&self, s: &mut Stream, q: Question, permit: Permit) -> Result<bool, String> {
         let p = q.program().clone();
         guard(&self.gate).begin_ask(&p, now()).map_err(|why| format!("not asked: {why}"))?;
         let _ = say(s, Answer::Wait(WAITING.into()));
         let yes = self.backend.ask(&q);
         let mut g = guard(&self.gate);
         g.end_ask(&p, yes);
-        if self.backend.session() != Some(epoch) {
-            return Ok(false);
+        let session = self.backend.session();
+        g.session(session);
+        if self.stopped.load(Ordering::SeqCst) || session != Some(permit.epoch)
+            || !g.current(&p, permit.epoch, permit.revision) {
+            return Err("the program's authorization ended".into());
         }
         if let Question::Use { service, .. } = &q {
             g.answer(&p, *service, yes);
@@ -328,11 +374,18 @@ impl Server {
         }
         let Some(epoch) = self.wait_unlocked(&mut s, hello.interactive) else { return };
         let service = hello.service;
-        let decided = guard(&self.gate).decide(&program, service);
+        let (permit, decided) = {
+            let mut gate = guard(&self.gate);
+            let session = self.backend.session();
+            gate.session(session);
+            if session != Some(epoch) || self.stopped.load(Ordering::SeqCst) { return; }
+            let Some(revision) = gate.revision(&program) else { return };
+            (Permit { epoch, revision }, gate.decide(&program, service))
+        };
         let allowed = match decided {
             Decision::Allowed => true,
             Decision::Denied => false,
-            Decision::Ask => match self.ask(&mut s, Question::Use { program: program.clone(), service }, epoch) {
+            Decision::Ask => match self.ask(&mut s, Question::Use { program: program.clone(), service }, permit) {
                 Ok(y) => y,
                 Err(e) => {
                     say(&mut s, Answer::Error(e));
@@ -348,25 +401,41 @@ impl Server {
         {
             let mut conns = guard(&self.conns);
             // a lock or Stop since the answer is honoured before anything is served
-            if self.backend.session() != Some(epoch) || !guard(&self.gate).allowed(&program, service) {
+            if !self.still(&program, service, permit) {
                 return;
             }
-            conns.push(Conn { id, program: program.clone(), closer: s.closer() });
+            conns.push(Conn { id, program: program.clone(), closer: s.closer(), epoch });
         }
         let hello = json!({ "program": program.name(), "username": self.backend.username() });
         if say(&mut s, Answer::Ok(hello)) {
-            self.requests(&mut s, &program, service, epoch);
+            self.requests(&mut s, &program, service, permit);
         }
         guard(&self.conns).retain(|c| c.id != id);
     }
 
-    fn still(&self, program: &Program, service: Service, epoch: u64) -> bool {
+    fn still(&self, program: &Program, service: Service, permit: Permit) -> bool {
+        let mut gate = guard(&self.gate);
+        let session = self.backend.session();
+        gate.session(session);
         !self.stopped.load(Ordering::SeqCst)
-            && self.backend.session() == Some(epoch)
-            && guard(&self.gate).allowed(program, service)
+            && session == Some(permit.epoch)
+            && gate.current(program, permit.epoch, permit.revision)
+            && gate.allowed(program, service)
     }
 
-    fn requests(&self, s: &mut Stream, program: &Program, service: Service, epoch: u64) {
+    fn confirmed(&self, program: &Program, service: Service, permit: Permit,
+        ask: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+        if !self.still(program, service, permit) {
+            return Err("the program's authorization ended".into());
+        }
+        let answer = ask()?;
+        if !self.still(program, service, permit) {
+            return Err("the program's authorization ended".into());
+        }
+        Ok(answer)
+    }
+
+    fn requests(self: &Arc<Self>, s: &mut Stream, program: &Program, service: Service, permit: Permit) {
         let mut n = 0u64;
         loop {
             let b = match frame::read(s, MOST_JSON) {
@@ -385,7 +454,7 @@ impl Server {
                 say(s, Answer::Error(format!("this connection is for {}", service.name())));
                 return;
             }
-            if !self.still(program, service, epoch) {
+            if !self.still(program, service, permit) {
                 return;
             }
             n += 1;
@@ -409,7 +478,7 @@ impl Server {
                 None => None,
             };
             if let Some(risk) = req.risk() {
-                match self.ask(s, Question::Risk { program: program.clone(), risk }, epoch) {
+                match self.ask(s, Question::Risk { program: program.clone(), risk }, permit) {
                     Ok(true) => {}
                     Ok(false) => {
                         if !say(s, Answer::Error("not done: you said no in the Commonty app".into())) {
@@ -425,18 +494,21 @@ impl Server {
                     }
                 }
             }
-            if !self.still(program, service, epoch) {
+            if !self.still(program, service, permit) {
                 return;
             }
             let r = {
-                let mut confirm = |risk: Risk| {
-                    self.ask(s, Question::Risk { program: program.clone(), risk }, epoch).unwrap_or(false)
-                };
-                self.backend.serve(req, input.as_ref().map(|i| i.0.as_path()), &mut confirm)
+                let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
+                    self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
+                });
+                let server = self.clone();
+                let program = program.clone();
+                let check: Authorization = Arc::new(move || server.still(&program, service, permit));
+                authorized_scope(check, || self.backend.serve(req, input.as_ref().map(|i| i.0.as_path()), &mut confirm))
             };
             drop(input);
             // locked or stopped meanwhile: nothing more is sent
-            if !self.still(program, service, epoch) {
+            if !self.still(program, service, permit) {
                 return;
             }
             guard(&self.gate).used(program, service, now());
@@ -456,5 +528,91 @@ impl Server {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestBackend(AtomicU64);
+    impl Backend for TestBackend {
+        fn session(&self) -> Option<u64> { Some(self.0.load(Ordering::SeqCst)) }
+        fn show_unlock(&self) {}
+        fn ask(&self, _: &Question) -> bool { true }
+        fn serve(&self, _: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+            unreachable!()
+        }
+    }
+
+    fn server() -> (Arc<Server>, Arc<TestBackend>, Program, Permit) {
+        let backend = Arc::new(TestBackend(AtomicU64::new(1)));
+        let program = Program { pid: 1, start: 1, path: "test-program".into() };
+        let mut gate = Gate::default();
+        gate.session(Some(1));
+        gate.answer(&program, Service::Git, true);
+        let server = Arc::new(Server {
+            backend: backend.clone(), gate: Mutex::new(gate), conns: Mutex::new(Vec::new()),
+            tmp: PathBuf::new(), address: PathBuf::new(), stopped: AtomicBool::new(false),
+            next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
+        });
+        (server, backend, program, Permit { epoch: 1, revision: 0 })
+    }
+
+    #[test]
+    fn new_epoch_cannot_reuse_consent_when_polling_never_ran() {
+        let (server, backend, program, old) = server();
+        assert!(server.still(&program, Service::Git, old));
+        backend.0.store(2, Ordering::SeqCst); // lock/unlock, with no cleanup thread
+        assert!(!server.still(&program, Service::Git, Permit { epoch: 2, revision: 0 }));
+        assert_eq!(guard(&server.gate).decide(&program, Service::Git), Decision::Ask);
+        guard(&server.gate).answer(&program, Service::Git, true);
+        assert!(server.still(&program, Service::Git, Permit { epoch: 2, revision: 0 }));
+        assert!(!server.still(&program, Service::Git, old));
+    }
+
+    #[test]
+    fn stop_and_reapprove_cannot_revive_pending_confirmation() {
+        let (server, _, program, old) = server();
+        let answer = server.confirmed(&program, Service::Git, old, || {
+            assert!(server.stop_program(&program.key()));
+            guard(&server.gate).answer(&program, Service::Git, true);
+            Ok(true)
+        });
+        assert!(answer.is_err(), "withdrawal is cancellation, not a declined risk");
+        assert!(server.still(&program, Service::Git, Permit { epoch: 1, revision: 1 }));
+        assert!(!server.still(&program, Service::Git, old));
+    }
+
+    #[test]
+    fn turning_off_during_confirmation_aborts_it() {
+        let (server, _, program, permit) = server();
+        assert!(server.confirmed(&program, Service::Git, permit, || {
+            server.stopped.store(true, Ordering::SeqCst);
+            Ok(true)
+        }).is_err());
+    }
+
+    #[test]
+    fn request_scope_rechecks_withdrawal_and_restores_after_unwind() {
+        let (server, _, program, permit) = server();
+        let checked = server.clone();
+        let p = program.clone();
+        let check: Authorization = Arc::new(move || checked.still(&p, Service::Git, permit));
+        assert!(request_authorized());
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            authorized_scope(check, || {
+                assert!(request_authorized());
+                server.stop_program(&program.key());
+                guard(&server.gate).answer(&program, Service::Git, true);
+                assert!(!request_authorized(), "a subsequent client phase cannot use the new grant");
+                authorized_scope(Arc::new(|| true), || {
+                    assert!(!request_authorized(), "a nested scope cannot replace the withdrawn parent");
+                });
+                panic!("backend unwound");
+            });
+        }));
+        assert!(caught.is_err());
+        assert!(request_authorized(), "normal app work inherits no finished request scope");
     }
 }

@@ -457,3 +457,39 @@ fn stock_git_end_to_end() {
 fn program() -> String {
     commonty_agent::peer::program(std::process::id()).unwrap().label()
 }
+
+#[test]
+fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
+    use commonty_agent::proto::{Request, Update};
+    use std::collections::BTreeMap;
+    let w = World::new();
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(&w, "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    let tip = w.commit("laptop", "a", "main.txt", b"keep this ref\n");
+    w.git("laptop", "a", &["remote", "add", "origin", "commonty://ann/cancel"]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+    let req = Request::GitPush {
+        repo: "cancel".into(), size: 0,
+        updates: vec![
+            Update { src: None, dst: "refs/heads/main".into(), force: false },
+            Update { src: Some(tip.clone()), dst: "refs/heads/ordinary".into(), force: false },
+        ],
+        listed: BTreeMap::from([("refs/heads/main".into(), tip.clone())]),
+    };
+    let mut asked = 0;
+    let with = |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
+        let mut c = commonty_git_testing::open(&w.p("laptop"))?;
+        f(&mut c);
+        Ok(())
+    };
+    let result = commonty_git::serve::handle(&with,
+        &commonty_git::app::Local::new(&w.p("laptop/agent-git"), "ann"), req, None,
+        &mut |_| { asked += 1; Err("authorization ended".into()) });
+    assert_eq!(asked, 1);
+    assert!(matches!(result, Err(ref why) if why == "authorization ended"));
+    let after = w.ask("laptop", Request::GitList { repo: "cancel".into() }).unwrap();
+    let refs = after["refs"].as_array().unwrap();
+    assert_eq!(refs.len(), 1, "the ordinary update must not run after cancellation");
+    assert_eq!(refs[0], serde_json::json!([tip, "refs/heads/main"]));
+}
