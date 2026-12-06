@@ -393,6 +393,27 @@ impl PieceServer {
         if reserved(&req.name) {
             return Answer::status(Status::Bad, "reserved name");
         }
+        if let (Some(owner), Some(gate)) = (owner.as_ref(), self.roots.as_ref()) {
+            use commonty_accounts_core::policy::Purpose;
+            let purpose = if inner == ACCOUNT || inner == ACCOUNT_HEAD {
+                Purpose::CredentialMaintenance
+            } else {
+                match req.op {
+                    Op::Get | Op::Range | Op::Exists | Op::List | Op::Spot => Purpose::ReadExisting,
+                    Op::Put if role == Role::Peer => Purpose::InternalRepair,
+                    Op::Delete => Purpose::ManageContent,
+                    Op::Free | Op::Binding => Purpose::CredentialMaintenance,
+                    Op::Put => Purpose::ContentWrite,
+                }
+            };
+            if !gate.allows(owner, purpose, now()) {
+                return Answer::status(Status::Refused, "account policy does not permit this operation");
+            }
+            if purpose == Purpose::InternalRepair && !gate.allows(owner, Purpose::ContentWrite, now())
+                && !self.existing_repair(owner, inner, &req.body) {
+                return Answer::status(Status::Refused, "export repair needs an existing content admission");
+            }
+        }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
         let outside = !matches!(req.op, Op::Free | Op::Binding) && !join;
@@ -632,6 +653,21 @@ impl PieceServer {
     // Another box sends what the owner signed, or nothing. A rebuilt piece
     // arrives before the record naming its new home: it waits aside until a
     // record whose fingerprint it matches comes, and is then filed.
+    fn existing_repair(&self, owner: &Key, inner: &str, body: &[u8]) -> bool {
+        if let Some((bundle, k, m, index)) = parse_piece_name(inner) {
+            return self.record(owner, &bundle, k, m).is_some_and(|st|
+                own_fingerprint(body).is_some_and(|(fp, _)| st.fingerprints.get(index as usize) == Some(&fp)));
+        }
+        if let Some((bundle, k, m)) = parse_stripe_name(inner) {
+            return self.record(owner, &bundle, k, m).is_some_and(|old|
+                Stripe::decode(body).is_ok_and(|new| old.content_commitment() == new.content_commitment()));
+        }
+        if inner.starts_with("receipts/") {
+            return Receipt::decode(body).is_ok_and(|r| self.record(owner, &r.lease.bundle, r.lease.k, r.lease.m).is_some());
+        }
+        false
+    }
+
     fn put_from_box(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");

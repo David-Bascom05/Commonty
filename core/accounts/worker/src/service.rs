@@ -69,6 +69,9 @@ impl Failure {
 #[derive(Clone, Debug)]
 pub struct State {
     pub policies: Vec<policy::Policy>,
+    // First ban's accepted global log position, used to prove that repair
+    // content was admitted before export-only status began.
+    pub policy_positions: BTreeMap<Key, u64>,
     pub names: Names,
     pub signin: SignIn,
 }
@@ -77,6 +80,7 @@ impl State {
     pub fn new(owner: Key) -> State {
         State {
             policies: Vec::new(),
+            policy_positions: BTreeMap::new(),
             names: new_names(owner),
             signin: new_sign_in(),
         }
@@ -89,6 +93,9 @@ impl State {
             Act::Policy(e) => {
                 if !log::is_member(&self.names, &e.target) { return Err(Failure::Refused(Refused::NoAccount)); }
                 if e.target == self.names.owner { return Err(Failure::Refused(Refused::IsOwner)); }
+                if !signin::speaker_ok(&self.signin, &self.names, &e.signer, by) {
+                    return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+                }
                 signin::may_in(&self.signin, &e.signer, &[], by, signin::Power::Grant).map_err(Failure::SignIn)?;
                 let admin = self.current_admin(&e.signer);
                 policy::apply(&mut self.policies, e, admin).map_err(|r| Failure::Access(format!("policy: {r:?}")))
@@ -122,7 +129,11 @@ impl State {
     // the record at `index` of the log: its rules, and the name rule of its place in the log
     pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
         match act {
-            Act::Policy(_) => self.apply(act, by),
+            Act::Policy(e) => {
+                self.apply(act, by)?;
+                if matches!(e.change, policy::Change::Ban { .. }) { self.policy_positions.insert(e.target, index); }
+                Ok(())
+            }
             Act::SignIn(st) => {
                 signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
             }
@@ -872,7 +883,7 @@ impl Service {
                     policy::Change::Extend { .. } => {}
                 }
             }
-            state.apply(&p.act, &p.by)?;
+            state.apply_at(&p.act, &p.by, self.len() + made.len() as u64)?;
             // a new name meets today's rule, wherever it lands in the log
             if let Act::Names(e) = &p.act {
                 log::fresh(e).map_err(Failure::Refused)?;
@@ -1494,7 +1505,7 @@ impl Service {
         }
         self.permits(&self.state, &account, &by, signin::Power::Use)?;
         let names = &self.state.names;
-        if !log::is_admin(names, &account) || log::is_removed(names, &account) {
+        if !self.state.current_admin(&account) {
             return Err(Failure::Refused(log::Refused::NotAdmin));
         }
         // an invite stays listed in the log once used: open ones have no account
