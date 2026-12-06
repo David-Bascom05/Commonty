@@ -95,11 +95,14 @@ fn run(cli: Cli) -> Result<(), Error> {
             let store = Arc::new(DirStore::reading(&cfg.data)?) as Arc<dyn PieceStore>;
             // an owner an admin removed is no one's alert: its pieces wait to be erased
             let removed = Removed::load(&cfg.data, cfg.removed_grace)?;
-            let owners: Vec<[u8; 32]> = cfg
-                .owner_keys()?
-                .into_iter()
-                .filter(|o| !removed.has(o))
-                .collect();
+            // with the users service, every member's space held here
+            let mut all = cfg.owner_keys()?;
+            if cfg.users.is_some() {
+                all.extend(commonty_storage_net::service::spaces(&cfg.data));
+            }
+            all.sort();
+            all.dedup();
+            let owners: Vec<[u8; 32]> = all.into_iter().filter(|o| !removed.has(o)).collect();
             let s = status::now_status(&cfg, store, &owners);
             if json {
                 println!("{s}");
@@ -177,6 +180,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         let (r, s) = (repairer.clone(), s.clone());
                         let done = tokio::task::spawn_blocking(move || {
                             s.expire_staged();
+                            s.refresh_members();
                             r.round()
                         })
                         .await;

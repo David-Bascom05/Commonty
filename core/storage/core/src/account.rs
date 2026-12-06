@@ -205,9 +205,7 @@ pub fn vouched(first: &Hash, links: &[Link], upto: usize) -> Vec<Hash> {
 fn vouched_after(v: &[Hash], root: &Hash, prev: &Link, l: &Link) -> Vec<Hash> {
     if l.hands_over && v.is_empty() {
         // the recovery path: the witness alone is vouched for from then on
-        let mut w = Vec::new();
-        w.push(l.witness);
-        return vouched_step(&w, &[], &l.devices, false);
+        return vouched_step(&[l.witness], &[], &l.devices, false);
     }
     let by_device = by_vouched(v, root, &l.signer);
     vouched_step(v, &prev.devices, &l.devices, by_device)

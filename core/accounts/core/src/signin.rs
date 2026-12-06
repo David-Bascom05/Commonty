@@ -1217,6 +1217,8 @@ fn pending_without(pending: &[Pending], k: &Key) -> Vec<Pending> {
 }
 
 // the asks of `k` and the asks `k` made gone
+// Keep the nested branches used by the extracted pending_free_of_loop_spec.
+#[allow(clippy::collapsible_if)]
 fn pending_free_of(pending: &[Pending], k: &Key) -> Vec<Pending> {
     let mut out = Vec::new();
     let mut i = 0;

@@ -91,34 +91,26 @@ for name, m in named.items():
     m.succeed("zfs get -H -o value encryption,mounted data/enc/data | grep -c 'aes-256-gcm\\|yes' | grep -q 2")
     tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
 owner = str(nix["owner"])
-# a second owner, served by the same boxes (their allow-list names both): a
-# member of the users log beside the first, who is its admin
+# a second owner, served by the same boxes as the first: both are members of
+# the users log, the first its admin, and nothing else names either
 laptop.succeed(f"echo {nix['other_recovery']} | COMMONTY_STORAGE_DIR=/tmp/other commonty-storage init --recover - --name other")
 other = laptop.succeed("commonty-storage fleet owner --dir /tmp/other").strip()
 assert other == nix["other_owner"] and other != owner, other
 
-# the admin gives the Worker the boxes' TPM keys (fleet/boxes/<name>.key), and the
-# owners the boxes serve
+# the admin gives the Worker the boxes' TPM keys (fleet/boxes/<name>.key); the
+# members it serves it reads from the users service's signed roots table
 worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
 cloud.succeed(
-    f"(echo BOXES='{worker_boxes}'; echo OWNERS={other}) > /run/storage-worker.env",
+    f"echo BOXES='{worker_boxes}' > /run/storage-worker.env",
     "systemctl start storage-worker",
 )
 cloud.wait_for_open_port(8787)
 
-with subtest("the owners' keys are the box's secret, read when it starts, and in nothing built"):
+with subtest("no box is told whom it serves: no owner's key in anything built or given"):
     for m in named.values():
-        m.fail(f"grep -rqF {owner} /etc/commonty-storage /etc/systemd/system/commonty-storage.service")
-    # without the secret the server will not start; with it, it does
-    a1.succeed("systemctl start commonty-storage")
-    a1.wait_until_succeeds("journalctl -u commonty-storage -o cat | grep -qF \"the owner's key\"", timeout=60)
-    a1.fail("ss -ltn | grep -q ':7480 '")
-    for m in named.values():
-        m.succeed(
-            "install -d -m 751 /run/secrets",
-            f"(umask 077 && printf '%s\\n%s\\n' {owner} {other} > /run/secrets/storage-owner)",
-            "chown commonty-storage /run/secrets/storage-owner",
-        )
+        for k in (owner, other):
+            m.fail(f"grep -rqF {k} /etc/commonty-storage /etc/systemd/system/commonty-storage.service")
+        m.fail("test -e /run/secrets/storage-owner")
 for m in named.values():
     m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)
