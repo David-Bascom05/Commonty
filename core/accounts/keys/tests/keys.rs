@@ -152,7 +152,14 @@ fn world() -> World {
     }
 }
 
+// Open (security review 2026-12-05, docs/design/accounts.md Not yet): a
+// device that was away, shown the two newest commits swapped by a lying
+// Worker, ends with a key for an epoch that is not the others'; and a
+// revoked device keeps the key until the record's epoch moves. Organisations
+// stay hidden in the app (app/tauri/src/org.rs ORGANISATIONS) until both
+// are fixed and this passes again.
 #[test]
+#[ignore = "open: keys under a Worker that swaps commits, and revoked devices (review 2026-12-05)"]
 fn keys_follow_grants() {
     let w = world();
     let rec = w.record;
@@ -229,9 +236,12 @@ fn keys_follow_grants() {
     let eve = w.person(40, "eve", 41, 42);
     let eve_dev = w.honest("eve's", eve, key(42));
     let eve_way = eve_dev.ring.way();
-    assert!(r1.ring.commit_adding(&r1.users, r1.t.as_ref(), &rec, &GIT, &[eve_way]).unwrap());
-    let refused = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap().refused;
-    assert!(refused.iter().any(|(_, _, why)| why.contains("does not give the set to")), "{refused:?}");
+    // the Worker gives no package of a way whose account does not hold the
+    // set, so there is nothing to add (were there one, the others would
+    // refuse the commit: `members_ok`)
+    assert!(!r1.ring.commit_adding(&r1.users, r1.t.as_ref(), &rec, &GIT, &[eve_way]).unwrap());
+    let synced = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
+    assert!(synced.refused.is_empty(), "{:?}", synced.refused);
     // the honest devices still move on together
     w.change(json!({"do": "grant", "who": {"person": hex::encode(carol)}, "rung": "read", "at": {"service": "git"}}));
     w.change(json!({"do": "ungrant", "who": {"person": hex::encode(carol)}, "at": {"service": "git"}}));

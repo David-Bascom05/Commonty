@@ -1,16 +1,22 @@
 // MLS messages for the access records' key sets (docs/design/accounts.md,
 // Keys follow grants): each key set is one MLS group, and the Worker only
-// keeps and orders its messages. It never parses them and links no MLS code:
-// a group's log is opaque bundles, appended one at a time by a way of an
-// account that holds the set (in the newest record it keeps), each at the
-// position its sender expects, so two commits for one epoch never both land.
-// Devices check every commit themselves (commonty-accounts-keys); the Worker
-// can refuse or delay, never forge.
+// keeps and orders its messages. It links no MLS code: it checks a bundle's
+// shape (its parts are MLS messages of this group, of the right kinds) and
+// nothing of what they say. A bundle is appended by a way of an account that
+// holds the set in the newest record it keeps, at the position its sender
+// expects, so two commits for one epoch never both land. Devices check every
+// commit themselves (commonty-accounts-keys); the Worker can refuse or delay,
+// never forge.
+//
+// Bounded per account, so one holder's junk never blocks another's commit
+// (a removal included): each account's bytes kept in a group and its posts an
+// hour are capped. A group keeps its newest GROUP_KEEP bundles; older ones go,
+// and a device that far behind must be added again.
 //
 // Beside the logs, each way's KeyPackages: published by the way itself,
-// taken one at a time by any member of the fleet adding it to a group. A
-// way's last-resort package is never taken away, so a device is always
-// addable.
+// taken one at a time by a holder of a set adding that way to it (the way's
+// account must hold the set too), a bounded number an hour. A way's
+// last-resort package is never taken away, so a device is always addable.
 
 use crate::orgs::Book;
 
@@ -37,14 +43,24 @@ pub const KPS_PER_WAY: usize = 16;
 // one bundle (a commit, its Welcome, the keys message), stored in parts
 pub const BUNDLE_MAX: usize = 1 << 20;
 pub const PART: usize = 48 * 1024;
-// a group's log: entries and bytes; compaction is later work
-pub const GROUP_ENTRIES: usize = 4096;
-pub const GROUP_BYTES: usize = 8 << 20;
-// every group's bytes together, so the object's memory stays bounded
-pub const ALL_BYTES: usize = 64 << 20;
+// the newest bundles a group keeps
+pub const GROUP_KEEP: usize = 1024;
+// one account's bytes kept in one group, and its posts to it an hour
+pub const ACCOUNT_BYTES: usize = 4 << 20;
+pub const POSTS_AN_HOUR: u32 = 120;
+// packages one account takes an hour
+pub const TAKES_AN_HOUR: u32 = 512;
+// every group's bytes together: only a guard on the object's memory
+pub const ALL_BYTES: usize = 512 << 20;
 pub const PAGE: usize = 64;
 pub const TAKE_MAX: usize = 64;
 pub const AT_SLACK: u64 = 300;
+pub const HOUR: u64 = 3600;
+// MLS's framing (RFC 9420, 6): version mls10, and the wire formats used
+const MLS10: u16 = 1;
+const PRIVATE: u16 = 2;
+const WELCOME: u16 = 3;
+const SUITE: u16 = 1;
 
 // a key set's place, as bytes: its service, and its thing for a thing's own
 pub fn place_bytes(at: &Where) -> Vec<u8> {
@@ -114,8 +130,12 @@ pub fn publish_payload(kps: &[Vec<u8>], last: Option<&[u8]>) -> Vec<u8> {
     b
 }
 
-pub fn take_payload(ways: &[Key]) -> Vec<u8> {
-    ways.concat()
+pub fn take_payload(record: &Key, place: &[u8], ways: &[Key]) -> Vec<u8> {
+    let mut b = record.to_vec();
+    b.push(place.len() as u8);
+    b.extend_from_slice(place);
+    b.extend_from_slice(&ways.concat());
+    b
 }
 
 pub fn post_payload(record: &Key, place: &[u8], after: u64, bundle: &[u8]) -> Vec<u8> {
@@ -147,6 +167,8 @@ struct Publish {
 
 #[derive(Deserialize)]
 struct Take {
+    record: String,
+    place: String,
     ways: Vec<String>,
 }
 
@@ -200,27 +222,126 @@ fn checked<T>(owner: &Key, st: &State, verb: &str, r: &Signed<T>, payload: &[u8]
     Ok(account)
 }
 
-// a listed way of a member, now
-fn way_listed(st: &State, way: &Key) -> bool {
-    st.signin
-        .accounts
-        .iter()
-        .any(|w| signin::listed(&w.ways, way) && log::is_member(&st.names, &w.account))
+// an MLS variable-length integer (RFC 9420, 2.1.2): (its value, its length)
+fn varint(b: &[u8]) -> Option<(usize, usize)> {
+    let first = *b.first()?;
+    let len = match first >> 6 {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        _ => return None,
+    };
+    let mut v = (first & 0x3f) as usize;
+    for i in 1..len {
+        v = (v << 8) | *b.get(i)? as usize;
+    }
+    Some((v, len))
+}
+
+fn u16_at(b: &[u8], i: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]))
+}
+
+// what an MLS PrivateMessage says in the clear (RFC 9420, 6.3): its epoch
+// and its authenticated data, where commonty-accounts-keys puts the commit's
+// place in the record (its first 8 bytes: the record's length)
+fn header_of(b: &[u8]) -> Option<(u64, u64)> {
+    let (n, l) = varint(b.get(4..)?)?;
+    let at = 4 + l + n;
+    let epoch = u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?);
+    let (m, l2) = varint(b.get(at + 9..)?)?;
+    let aad = b.get(at + 9 + l2..at + 9 + l2 + m)?;
+    let record = u64::from_be_bytes(aad.get(..8)?.try_into().ok()?);
+    Some((epoch, record))
+}
+
+// the claimed epoch and record place of a bundle's commit
+fn commit_header(bundle: &str) -> Option<(u64, u64)> {
+    let raw = B64.decode(bundle).ok()?;
+    let s = serde_json::from_slice::<BundleShape>(&raw).ok()?;
+    header_of(&B64.decode(&s.c).ok()?)
+}
+
+// an MLS PrivateMessage of the group `g`
+fn private_of(b: &[u8], g: &Key) -> bool {
+    if u16_at(b, 0) != Some(MLS10) || u16_at(b, 2) != Some(PRIVATE) {
+        return false;
+    }
+    match varint(&b[4..]) {
+        Some((n, l)) => n == 32 && b.get(4 + l..4 + l + 32) == Some(&g[..]) && b.len() > 4 + l + 32 + 8,
+        None => false,
+    }
+}
+
+fn welcome_ok(b: &[u8]) -> bool {
+    u16_at(b, 0) == Some(MLS10) && u16_at(b, 2) == Some(WELCOME) && u16_at(b, 4) == Some(SUITE)
+}
+
+#[derive(Deserialize)]
+struct BundleShape {
+    c: String,
+    #[serde(default)]
+    w: Option<String>,
+    k: String,
+}
+
+// a bundle as commonty-accounts-keys writes it: JSON of base64 parts, the
+// commit and keys message private messages of this group, the Welcome one
+fn bundle_ok(b: &[u8], g: &Key) -> bool {
+    let Ok(s) = serde_json::from_slice::<BundleShape>(b) else {
+        return false;
+    };
+    let dec = |x: &str| B64.decode(x).ok();
+    let (Some(c), Some(k)) = (dec(&s.c), dec(&s.k)) else {
+        return false;
+    };
+    let w = match s.w.as_deref().map(dec) {
+        Some(None) => return false,
+        Some(Some(w)) => welcome_ok(&w),
+        None => true,
+    };
+    w && private_of(&c, g) && private_of(&k, g)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Entry {
+    // who posted it, hex
+    a: String,
+    // the bundle, base64
+    b: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Log {
+    // the sequence number of the first bundle kept
+    base: u64,
+    entries: std::collections::VecDeque<Entry>,
+    // per account: bytes kept
+    bytes: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     packages: BTreeMap<Key, Packages>,
-    // each group's bundles, base64, in order
-    logs: BTreeMap<Key, Vec<String>>,
-    bytes: BTreeMap<Key, usize>,
+    logs: BTreeMap<Key, Log>,
     all: usize,
     // stored parts not yet put together (restore_one, settle)
     pending: BTreeMap<String, String>,
+    // (account, what) -> (hour, count): posts per group and takes; kept in
+    // memory only, so a restart forgets them
+    rate: BTreeMap<(Key, Key), (u64, u32)>,
 }
 
 fn part_key(group: &Key, seq: u64, part: usize) -> String {
     format!("l:{}:{seq:020}:{part:04}", hex::encode(group))
+}
+
+fn parts(len: usize) -> usize {
+    len.div_ceil(PART).max(1)
+}
+
+fn entry_size(e: &Entry) -> usize {
+    e.a.len() + e.b.len()
 }
 
 impl Store {
@@ -240,29 +361,57 @@ impl Store {
     }
 
     // the logs' parts restored, put together in key order (storage may list
-    // them in any order)
+    // them in any order); each group's first kept bundle is its base
     fn settle(&mut self) -> Result<(), Failure> {
         let corrupt = || Failure::Corrupt(u64::MAX);
+        let mut whole: BTreeMap<(Key, u64), String> = BTreeMap::new();
+        let mut last: Option<(Key, u64, usize)> = None;
         for (k, v) in std::mem::take(&mut self.pending) {
             let mut it = k[2..].split(':');
             let (Some(g), Some(seq), Some(part)) = (it.next(), it.next(), it.next()) else {
                 return Err(corrupt());
             };
             let g = hex32(g).map_err(|_| corrupt())?;
-            let seq: usize = seq.parse().map_err(|_| corrupt())?;
+            let seq: u64 = seq.parse().map_err(|_| corrupt())?;
             let part: usize = part.parse().map_err(|_| corrupt())?;
-            let log = self.logs.entry(g).or_default();
-            if seq == log.len() && part == 0 {
-                log.push(v.clone());
-            } else if seq + 1 == log.len() && part > 0 {
-                log[seq].push_str(&v);
-            } else {
+            let next_part = match last {
+                Some((lg, ls, lp)) if lg == g && ls == seq => lp + 1,
+                _ => 0,
+            };
+            if part != next_part {
                 return Err(corrupt());
             }
-            *self.bytes.entry(g).or_default() += v.len();
-            self.all += v.len();
+            whole.entry((g, seq)).or_default().push_str(&v);
+            last = Some((g, seq, part));
+        }
+        for ((g, seq), text) in whole {
+            let e: Entry = serde_json::from_str(&text).map_err(|_| corrupt())?;
+            let log = self.logs.entry(g).or_default();
+            if log.entries.is_empty() && log.base == 0 {
+                log.base = seq;
+            }
+            if seq != log.base + log.entries.len() as u64 {
+                return Err(corrupt());
+            }
+            *log.bytes.entry(e.a.clone()).or_default() += entry_size(&e);
+            self.all += entry_size(&e);
+            log.entries.push_back(e);
         }
         Ok(())
+    }
+
+    // one more of `what` by `account` this hour, if under `max`
+    fn spend(&mut self, account: &Key, what: &Key, max: u32, now: u64) -> bool {
+        let hour = now / HOUR;
+        let r = self.rate.entry((*account, *what)).or_insert((hour, 0));
+        if r.0 != hour {
+            *r = (hour, 0);
+        }
+        if r.1 >= max {
+            return false;
+        }
+        r.1 += 1;
+        true
     }
 
     // `rest`: the path after /v1/mls/
@@ -284,7 +433,7 @@ impl Store {
         }
         match (method, rest) {
             ("POST", "keypackages") => got(self.publish(owner, st, body, now)),
-            ("POST", "keypackages/take") => got(self.take(owner, st, body, now)),
+            ("POST", "keypackages/take") => got(self.take(owner, st, book, body, now)),
             ("POST", "post") => got(self.post(owner, st, book, body, now)),
             ("GET", _) if rest.starts_with("log/") => self.read(&rest[4..], query),
             _ => Reply::error(404, "not found"),
@@ -318,24 +467,42 @@ impl Store {
         Ok(reply)
     }
 
-    // one package for each way asked, the oldest first, else its last resort;
-    // only ways listed now
-    fn take(&mut self, owner: &Key, st: &State, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    // one package for each way asked, the oldest first, else its last resort:
+    // asked by a holder of the set, for ways of accounts holding it too
+    fn take(&mut self, owner: &Key, st: &State, book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
         let r: Signed<Take> = serde_json::from_slice(body).map_err(|_| bad())?;
         if r.body.ways.len() > TAKE_MAX {
             return Err(bad());
         }
+        let record = hex32(&r.body.record).map_err(Failure::Malformed)?;
+        let place = hex::decode(&r.body.place).map_err(|_| bad())?;
+        let at = place_from(&place).ok_or_else(bad)?;
         let ways = r.body.ways.iter().map(|w| hex32(w).map_err(Failure::Malformed)).collect::<Result<Vec<_>, _>>()?;
-        checked(owner, st, "take", &r, &take_payload(&ways), now)?;
+        let account = checked(owner, st, "take", &r, &take_payload(&record, &place, &ways), now)?;
+        let ch = book.chains.get(&record).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        let holds = |k: &Key| keys_for(&ch.access, k).iter().any(|s| same_where(&s.at, &at));
+        if !holds(&account) {
+            return Err(Failure::Access("NotHolder".into()));
+        }
         let mut w = Writes::default();
         let mut out = Vec::new();
         for way in ways {
-            if !way_listed(st, &way) {
+            let holder = st.signin.accounts.iter().any(|a| {
+                signin::listed(&a.ways, &way) && log::is_member(&st.names, &a.account) && holds(&a.account)
+            });
+            if !holder {
                 continue;
             }
-            let Some(p) = self.packages.get_mut(&way) else {
+            let Some(p) = self.packages.get(&way) else {
                 continue;
             };
+            if p.kps.is_empty() && p.last.is_none() {
+                continue;
+            }
+            if !self.spend(&account, &[0; 32], TAKES_AN_HOUR, now) {
+                return Err(Failure::Access("TooMany".into()));
+            }
+            let p = self.packages.get_mut(&way).ok_or_else(bad)?;
             let kp = if p.kps.is_empty() { p.last.clone() } else { Some(p.kps.remove(0)) };
             if let Some(kp) = kp {
                 out.push(json!({ "way": hex::encode(way), "kp": kp }));
@@ -361,47 +528,84 @@ impl Store {
             return Err(Failure::Access("NotHolder".into()));
         }
         let g = group_id(&record, &at);
+        if !bundle_ok(&bundle, &g) {
+            return Err(Failure::Malformed(Malformed::Json));
+        }
+        // a commit claims no epoch past the one after the newest kept, and no
+        // place past the record: so nothing made up can make devices wait
+        let (epoch, place_at) = commit_header(&r.body.bundle).ok_or_else(bad)?;
+        if place_at > ch.len {
+            return Err(Failure::Access("Place".into()));
+        }
         let log = self.logs.entry(g).or_default();
-        if r.body.after != log.len() as u64 {
+        if let Some((last, _)) = log.entries.back().and_then(|e| commit_header(&e.b)) {
+            if epoch > last.saturating_add(1) {
+                return Err(Failure::Access("Epoch".into()));
+            }
+        }
+        let count = log.base + log.entries.len() as u64;
+        if r.body.after != count {
             let mut e = Reply::error(409, "refused: Behind");
-            e.body = json!({ "error": "refused: Behind", "count": log.len() }).to_string();
+            e.body = json!({ "error": "refused: Behind", "count": count }).to_string();
             return Ok(e);
         }
-        let size = r.body.bundle.len();
-        let used = self.bytes.get(&g).copied().unwrap_or(0);
-        if log.len() >= GROUP_ENTRIES || used + size > GROUP_BYTES || self.all + size > ALL_BYTES {
+        let e = Entry {
+            a: hex::encode(account),
+            b: r.body.bundle,
+        };
+        let size = entry_size(&e);
+        if log.bytes.get(&e.a).copied().unwrap_or(0) + size > ACCOUNT_BYTES || self.all + size > ALL_BYTES {
             return Err(Failure::Access("Full".into()));
         }
-        let seq = log.len() as u64;
-        let mut w = Writes::default();
-        // base64 is ASCII, so any byte offset is a char boundary
-        let parts = r.body.bundle.as_bytes().chunks(PART);
-        for (i, p) in parts.enumerate() {
-            w.put.insert(part_key(&g, seq, i), String::from_utf8_lossy(p).into_owned());
+        if !self.spend(&account, &g, POSTS_AN_HOUR, now) {
+            return Err(Failure::Access("TooMany".into()));
         }
-        log.push(r.body.bundle);
-        *self.bytes.entry(g).or_default() += size;
+        let log = self.logs.entry(g).or_default();
+        let mut w = Writes::default();
+        let text = serde_json::to_string(&e).map_err(|_| bad())?;
+        // JSON of base64 and hex is ASCII, so any byte offset is a char boundary
+        for (i, p) in text.as_bytes().chunks(PART).enumerate() {
+            w.put.insert(part_key(&g, count, i), String::from_utf8_lossy(p).into_owned());
+        }
+        *log.bytes.entry(e.a.clone()).or_default() += size;
         self.all += size;
-        let mut reply = Reply::json(json!({ "seq": seq }));
+        log.entries.push_back(e);
+        // the oldest go once the group keeps more than its window
+        while log.entries.len() > GROUP_KEEP {
+            let Some(old) = log.entries.pop_front() else { break };
+            let n = serde_json::to_string(&old).map_or(1, |t| parts(t.len()));
+            for i in 0..n {
+                w.delete.push(part_key(&g, log.base, i));
+            }
+            if let Some(b) = log.bytes.get_mut(&old.a) {
+                *b = b.saturating_sub(entry_size(&old));
+            }
+            self.all = self.all.saturating_sub(entry_size(&old));
+            log.base += 1;
+        }
+        let mut reply = Reply::json(json!({ "seq": count }));
         reply.writes = w;
         Ok(reply)
     }
 
-    // a group's bundles from `from`, to whoever knows its id
+    // a group's bundles from `from`, to whoever knows its id; `base` is the
+    // first one kept
     fn read(&self, group: &str, query: Option<&str>) -> Reply {
         let Ok(g) = hex32(group) else {
             return Reply::error(400, "a group is 64 hex digits");
         };
-        let mut from = 0usize;
+        let mut from = 0u64;
         for pair in query.unwrap_or("").split('&') {
             if let Some(("from", v)) = pair.split_once('=') {
                 from = v.parse().unwrap_or(0);
             }
         }
-        let empty = Vec::new();
+        let empty = Log::default();
         let log = self.logs.get(&g).unwrap_or(&empty);
-        let page: Vec<&String> = log.iter().skip(from).take(PAGE).collect();
-        let v: Value = json!({ "count": log.len(), "from": from, "bundles": page });
+        let count = log.base + log.entries.len() as u64;
+        let skip = from.saturating_sub(log.base) as usize;
+        let page: Vec<&String> = log.entries.iter().skip(skip).take(PAGE).map(|e| &e.b).collect();
+        let v: Value = json!({ "count": count, "base": log.base, "from": from.max(log.base), "bundles": page });
         Reply::json(v)
     }
 }
@@ -421,21 +625,48 @@ mod tests {
         assert_ne!(group_id(&[1; 32], &Where::Service(Service::Git)), group_id(&[1; 32], &Where::Service(Service::Files)));
     }
 
+    fn entry(b: &str) -> String {
+        serde_json::to_string(&Entry { a: "aa".into(), b: b.into() }).unwrap()
+    }
+
     #[test]
-    fn a_log_restores_in_parts() {
+    fn a_log_restores_in_parts_from_its_base() {
         let mut s = Store::default();
         let g = [3u8; 32];
-        let big = "A".repeat(PART * 2 + 10);
-        // in any order
-        assert!(s.restore_one(&part_key(&g, 1, 0), "B").unwrap());
+        let big = entry(&"A".repeat(PART * 2 + 10));
+        // in any order; the oldest kept is 5
+        assert!(s.restore_one(&part_key(&g, 6, 0), &entry("B")).unwrap());
         for (i, p) in big.as_bytes().chunks(PART).enumerate().rev() {
-            assert!(s.restore_one(&part_key(&g, 0, i), std::str::from_utf8(p).unwrap()).unwrap());
+            assert!(s.restore_one(&part_key(&g, 5, i), std::str::from_utf8(p).unwrap()).unwrap());
         }
         assert!(!s.restore_one("a:x", "").unwrap());
         s.settle().unwrap();
-        assert_eq!(s.logs[&g], vec![big, "B".to_string()]);
-        // a part out of place is corruption
-        assert!(s.restore_one(&part_key(&g, 3, 0), "C").unwrap());
+        let log = &s.logs[&g];
+        assert_eq!(log.base, 5);
+        assert_eq!(log.entries.iter().map(|e| e.b.len()).collect::<Vec<_>>(), vec![PART * 2 + 10, 1]);
+        // a gap is corruption
+        assert!(s.restore_one(&part_key(&g, 8, 0), &entry("C")).unwrap());
         assert!(s.settle().is_err());
+    }
+
+    fn private(g: &Key) -> Vec<u8> {
+        let mut b = vec![0, 1, 0, 2, 32];
+        b.extend_from_slice(g);
+        b.extend_from_slice(&[0; 16]);
+        b
+    }
+
+    #[test]
+    fn only_bundles_of_the_group_are_taken() {
+        let g = [4u8; 32];
+        let ok = json!({ "c": B64.encode(private(&g)), "k": B64.encode(private(&g)),
+                         "w": B64.encode([0, 1, 0, 3, 0, 1, 0]) });
+        assert!(bundle_ok(ok.to_string().as_bytes(), &g));
+        assert!(!bundle_ok(ok.to_string().as_bytes(), &[5; 32]));
+        let junk = json!({ "c": B64.encode([1, 2, 3]), "k": B64.encode(private(&g)) });
+        assert!(!bundle_ok(junk.to_string().as_bytes(), &g));
+        let bad_welcome = json!({ "c": B64.encode(private(&g)), "k": B64.encode(private(&g)), "w": "!" });
+        assert!(!bundle_ok(bad_welcome.to_string().as_bytes(), &g));
+        assert!(!bundle_ok(b"nonsense", &g));
     }
 }
