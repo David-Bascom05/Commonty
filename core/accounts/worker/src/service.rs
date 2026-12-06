@@ -433,7 +433,8 @@ pub struct Service {
     added_by: BTreeMap<Key, (Key, u64)>,
     // the access records (orgs.rs)
     pub(crate) access: crate::orgs::Book,
-    pub(crate) mls: crate::mls::Store,
+    #[doc(hidden)]
+    pub mls: crate::mls::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {

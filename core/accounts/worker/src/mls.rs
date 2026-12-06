@@ -8,10 +8,14 @@
 // commit themselves (commonty-accounts-keys); the Worker can refuse or delay,
 // never forge.
 //
-// Bounded per account, so one holder's junk never blocks another's commit
-// (a removal included): each account's bytes kept in a group and its posts an
-// hour are capped. A group keeps its newest GROUP_KEEP bundles; older ones go,
-// and a device that far behind must be added again.
+// Bounded per way, so one holder's junk never blocks another's commit, nor a
+// revoked device its own account's: each way's bytes kept in a group and its
+// posts an hour are capped, and an account's listed ways together across
+// every group. A small bundle without a Welcome (what a commit that removes
+// a leaf is) is never refused for room, only counted, so a removal always
+// lands. A group keeps its newest GROUP_KEEP bundles; older ones go. A device
+// that far behind, or a joiner whose Welcome went, says so (`behind`) and is
+// removed and added again by the next holder who commits.
 //
 // Beside the logs, each way's KeyPackages: published by the way itself,
 // taken one at a time by a holder of a set adding that way to it (the way's
@@ -45,9 +49,13 @@ pub const BUNDLE_MAX: usize = 1 << 20;
 pub const PART: usize = 48 * 1024;
 // the newest bundles a group keeps
 pub const GROUP_KEEP: usize = 1024;
-// one account's bytes kept in one group, and its posts to it an hour
-pub const ACCOUNT_BYTES: usize = 4 << 20;
+// one way's bytes kept in one group, its posts to it an hour, and an
+// account's listed ways' bytes in every group together
+pub const WAY_BYTES: usize = 4 << 20;
+pub const ACCOUNT_ALL_BYTES: usize = 16 << 20;
 pub const POSTS_AN_HOUR: u32 = 120;
+// a bundle this small, without a Welcome, is taken whatever room is left
+pub const SMALL: usize = 256 << 10;
 // packages one account takes an hour
 pub const TAKES_AN_HOUR: u32 = 512;
 // every group's bytes together: only a guard on the object's memory
@@ -138,6 +146,13 @@ pub fn take_payload(record: &Key, place: &[u8], ways: &[Key]) -> Vec<u8> {
     b
 }
 
+pub fn behind_payload(record: &Key, place: &[u8]) -> Vec<u8> {
+    let mut b = record.to_vec();
+    b.push(place.len() as u8);
+    b.extend_from_slice(place);
+    b
+}
+
 pub fn post_payload(record: &Key, place: &[u8], after: u64, bundle: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(32 + place.len() + 8 + 32 + 1);
     b.extend_from_slice(record);
@@ -170,6 +185,12 @@ struct Take {
     record: String,
     place: String,
     ways: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Behind {
+    record: String,
+    place: String,
 }
 
 #[derive(Deserialize)]
@@ -244,22 +265,30 @@ fn u16_at(b: &[u8], i: usize) -> Option<u16> {
 
 // what an MLS PrivateMessage says in the clear (RFC 9420, 6.3): its epoch
 // and its authenticated data, where commonty-accounts-keys puts the commit's
-// place in the record (its first 8 bytes: the record's length)
-fn header_of(b: &[u8]) -> Option<(u64, u64)> {
+// tag (keys::wire::Tag): the record's length first, the log position it was
+// posted at in bytes 32 to 40. Not authenticated until a member opens it.
+pub fn private_head(b: &[u8]) -> Option<(u64, &[u8])> {
     let (n, l) = varint(b.get(4..)?)?;
     let at = 4 + l + n;
     let epoch = u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?);
     let (m, l2) = varint(b.get(at + 9..)?)?;
     let aad = b.get(at + 9 + l2..at + 9 + l2 + m)?;
-    let record = u64::from_be_bytes(aad.get(..8)?.try_into().ok()?);
-    Some((epoch, record))
+    Some((epoch, aad))
 }
 
-// the claimed epoch and record place of a bundle's commit
-fn commit_header(bundle: &str) -> Option<(u64, u64)> {
+pub const TAG_LEN: usize = 41;
+
+// the claimed epoch, record place and log position of a bundle's commit
+fn commit_header(bundle: &str) -> Option<(u64, u64, u64)> {
     let raw = B64.decode(bundle).ok()?;
     let s = serde_json::from_slice::<BundleShape>(&raw).ok()?;
-    header_of(&B64.decode(&s.c).ok()?)
+    let c = B64.decode(&s.c).ok()?;
+    let (epoch, aad) = private_head(&c)?;
+    if aad.len() != TAG_LEN {
+        return None;
+    }
+    let n = |i: usize| aad.get(i..i + 8).and_then(|x| x.try_into().ok()).map(u64::from_be_bytes);
+    Some((epoch, n(0)?, n(32)?))
 }
 
 // an MLS PrivateMessage of the group `g`
@@ -271,6 +300,11 @@ fn private_of(b: &[u8], g: &Key) -> bool {
         Some((n, l)) => n == 32 && b.get(4 + l..4 + l + 32) == Some(&g[..]) && b.len() > 4 + l + 32 + 8,
         None => false,
     }
+}
+
+// whether a bundle carries a Welcome
+fn bundle_welcomes(b: &[u8]) -> bool {
+    serde_json::from_slice::<BundleShape>(b).map_or(true, |s| s.w.is_some())
 }
 
 fn welcome_ok(b: &[u8]) -> bool {
@@ -305,7 +339,7 @@ fn bundle_ok(b: &[u8], g: &Key) -> bool {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Entry {
-    // who posted it, hex
+    // the way that posted it, hex
     a: String,
     // the bundle, base64
     b: String,
@@ -316,8 +350,10 @@ struct Log {
     // the sequence number of the first bundle kept
     base: u64,
     entries: std::collections::VecDeque<Entry>,
-    // per account: bytes kept
+    // per way: bytes kept
     bytes: BTreeMap<String, usize>,
+    // ways that said they are too far behind, to be removed and added again
+    behind: std::collections::BTreeSet<Key>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -325,11 +361,19 @@ pub struct Store {
     packages: BTreeMap<Key, Packages>,
     logs: BTreeMap<Key, Log>,
     all: usize,
+    // per way: bytes kept in every group
+    way_all: BTreeMap<String, usize>,
+    // GROUP_KEEP, but for tests
+    keep: Option<usize>,
     // stored parts not yet put together (restore_one, settle)
     pending: BTreeMap<String, String>,
     // (account, what) -> (hour, count): posts per group and takes; kept in
     // memory only, so a restart forgets them
     rate: BTreeMap<(Key, Key), (u64, u32)>,
+}
+
+fn behind_key(group: &Key, way: &Key) -> String {
+    format!("b:{}:{}", hex::encode(group), hex::encode(way))
 }
 
 fn part_key(group: &Key, seq: u64, part: usize) -> String {
@@ -345,12 +389,22 @@ fn entry_size(e: &Entry) -> usize {
 }
 
 impl Store {
+    #[doc(hidden)]
+    pub fn set_group_keep(&mut self, n: usize) {
+        self.keep = Some(n);
+    }
+
     // one stored key and value, at start: true if it was this store's
     pub fn restore_one(&mut self, k: &str, v: &str) -> Result<bool, Failure> {
         let corrupt = || Failure::Corrupt(u64::MAX);
         if let Some(way) = k.strip_prefix("k:") {
             let p: Packages = serde_json::from_str(v).map_err(|_| corrupt())?;
             self.packages.insert(hex32(way).map_err(|_| corrupt())?, p);
+            return Ok(true);
+        }
+        if let Some((g, way)) = k.strip_prefix("b:").and_then(|r| r.split_once(':')) {
+            let (g, way) = (hex32(g).map_err(|_| corrupt())?, hex32(way).map_err(|_| corrupt())?);
+            self.logs.entry(g).or_default().behind.insert(way);
             return Ok(true);
         }
         if !k.starts_with("l:") {
@@ -394,16 +448,17 @@ impl Store {
                 return Err(corrupt());
             }
             *log.bytes.entry(e.a.clone()).or_default() += entry_size(&e);
+            *self.way_all.entry(e.a.clone()).or_default() += entry_size(&e);
             self.all += entry_size(&e);
             log.entries.push_back(e);
         }
         Ok(())
     }
 
-    // one more of `what` by `account` this hour, if under `max`
-    fn spend(&mut self, account: &Key, what: &Key, max: u32, now: u64) -> bool {
+    // one more of `what` by `who` (an account or a way) this hour, if under `max`
+    fn spend(&mut self, who: &Key, what: &Key, max: u32, now: u64) -> bool {
         let hour = now / HOUR;
-        let r = self.rate.entry((*account, *what)).or_insert((hour, 0));
+        let r = self.rate.entry((*who, *what)).or_insert((hour, 0));
         if r.0 != hour {
             *r = (hour, 0);
         }
@@ -435,6 +490,7 @@ impl Store {
             ("POST", "keypackages") => got(self.publish(owner, st, body, now)),
             ("POST", "keypackages/take") => got(self.take(owner, st, book, body, now)),
             ("POST", "post") => got(self.post(owner, st, book, body, now)),
+            ("POST", "behind") => got(self.behind(owner, st, book, body, now)),
             ("GET", _) if rest.starts_with("log/") => self.read(&rest[4..], query),
             _ => Reply::error(404, "not found"),
         }
@@ -484,6 +540,7 @@ impl Store {
         if !holds(&account) {
             return Err(Failure::Access("NotHolder".into()));
         }
+        let g = group_id(&record, &at);
         let mut w = Writes::default();
         let mut out = Vec::new();
         for way in ways {
@@ -507,6 +564,13 @@ impl Store {
             if let Some(kp) = kp {
                 out.push(json!({ "way": hex::encode(way), "kp": kp }));
                 w.put.insert(format!("k:{}", hex::encode(way)), serde_json::to_string(&p).map_err(|_| bad())?);
+                // the taker adds it again: it is behind no more (if that
+                // commit loses a race, the device says so again)
+                if let Some(log) = self.logs.get_mut(&g) {
+                    if log.behind.remove(&way) {
+                        w.delete.push(behind_key(&g, &way));
+                    }
+                }
             }
         }
         let mut reply = Reply::json(json!(out));
@@ -531,28 +595,42 @@ impl Store {
         if !bundle_ok(&bundle, &g) {
             return Err(Failure::Malformed(Malformed::Json));
         }
-        // a commit claims no place past the record (the header is not
-        // authenticated: ordering and validity are the devices' to check)
-        let (_, place_at) = commit_header(&r.body.bundle).ok_or_else(bad)?;
+        // a commit claims no place past the record, and the position it is
+        // posted at; its MLS epoch is at most one a commit for every entry
+        // before it (the header is not authenticated: ordering and validity
+        // are the devices' to check, and they refuse a commit out of place)
+        let (epoch, place_at, after) = commit_header(&r.body.bundle).ok_or_else(bad)?;
         if place_at > ch.len {
             return Err(Failure::Access("Place".into()));
         }
         let log = self.logs.entry(g).or_default();
         let count = log.base + log.entries.len() as u64;
+        if after != r.body.after || epoch > count {
+            return Err(Failure::Access("Place".into()));
+        }
         if r.body.after != count {
             let mut e = Reply::error(409, "refused: Behind");
             e.body = json!({ "error": "refused: Behind", "count": count }).to_string();
             return Ok(e);
         }
+        let way = hex32(&r.by).map_err(Failure::Malformed)?;
         let e = Entry {
-            a: hex::encode(account),
+            a: hex::encode(way),
             b: r.body.bundle,
         };
         let size = entry_size(&e);
-        if log.bytes.get(&e.a).copied().unwrap_or(0) + size > ACCOUNT_BYTES || self.all + size > ALL_BYTES {
-            return Err(Failure::Access("Full".into()));
+        let small = size <= SMALL && !bundle_welcomes(&bundle);
+        if !small {
+            let i = signin::find(&st.signin, &account).ok_or_else(bad)?;
+            let mine: usize = st.signin.accounts[i].ways.iter().map(|w| self.way_all.get(&hex::encode(w.key)).copied().unwrap_or(0)).sum();
+            if log.bytes.get(&e.a).copied().unwrap_or(0) + size > WAY_BYTES
+                || mine + size > ACCOUNT_ALL_BYTES
+                || self.all + size > ALL_BYTES
+            {
+                return Err(Failure::Access("Full".into()));
+            }
         }
-        if !self.spend(&account, &g, POSTS_AN_HOUR, now) {
+        if !self.spend(&way, &g, POSTS_AN_HOUR, now) {
             return Err(Failure::Access("TooMany".into()));
         }
         let log = self.logs.entry(g).or_default();
@@ -563,16 +641,20 @@ impl Store {
             w.put.insert(part_key(&g, count, i), String::from_utf8_lossy(p).into_owned());
         }
         *log.bytes.entry(e.a.clone()).or_default() += size;
+        *self.way_all.entry(e.a.clone()).or_default() += size;
         self.all += size;
         log.entries.push_back(e);
         // the oldest go once the group keeps more than its window
-        while log.entries.len() > GROUP_KEEP {
+        while log.entries.len() > self.keep.unwrap_or(GROUP_KEEP) {
             let Some(old) = log.entries.pop_front() else { break };
             let n = serde_json::to_string(&old).map_or(1, |t| parts(t.len()));
             for i in 0..n {
                 w.delete.push(part_key(&g, log.base, i));
             }
             if let Some(b) = log.bytes.get_mut(&old.a) {
+                *b = b.saturating_sub(entry_size(&old));
+            }
+            if let Some(b) = self.way_all.get_mut(&old.a) {
                 *b = b.saturating_sub(entry_size(&old));
             }
             self.all = self.all.saturating_sub(entry_size(&old));
@@ -583,8 +665,31 @@ impl Store {
         Ok(reply)
     }
 
+    // A way of a holder of the set says it is too far behind its group (its
+    // Welcome or commits it needs are gone): the next holder who commits
+    // removes its leaf and adds it again. Kept until a holder takes one of
+    // its packages for that.
+    fn behind(&mut self, owner: &Key, st: &State, book: &Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let r: Signed<Behind> = serde_json::from_slice(body).map_err(|_| bad())?;
+        let record = hex32(&r.body.record).map_err(Failure::Malformed)?;
+        let place = hex::decode(&r.body.place).map_err(|_| bad())?;
+        let at = place_from(&place).ok_or_else(bad)?;
+        let account = checked(owner, st, "behind", &r, &behind_payload(&record, &place), now)?;
+        let ch = book.chains.get(&record).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        if !keys_for(&ch.access, &account).iter().any(|k| same_where(&k.at, &at)) {
+            return Err(Failure::Access("NotHolder".into()));
+        }
+        let way = hex32(&r.by).map_err(Failure::Malformed)?;
+        let g = group_id(&record, &at);
+        let mut reply = Reply::json(json!({ "ok": true }));
+        if self.logs.entry(g).or_default().behind.insert(way) {
+            reply.writes.put.insert(behind_key(&g, &way), "1".into());
+        }
+        Ok(reply)
+    }
+
     // a group's bundles from `from`, to whoever knows its id; `base` is the
-    // first one kept
+    // first one kept, `behind` the ways to be added again
     fn read(&self, group: &str, query: Option<&str>) -> Reply {
         let Ok(g) = hex32(group) else {
             return Reply::error(400, "a group is 64 hex digits");
@@ -600,7 +705,8 @@ impl Store {
         let count = log.base + log.entries.len() as u64;
         let skip = from.saturating_sub(log.base) as usize;
         let page: Vec<&String> = log.entries.iter().skip(skip).take(PAGE).map(|e| &e.b).collect();
-        let v: Value = json!({ "count": count, "base": log.base, "from": from.max(log.base), "bundles": page });
+        let behind: Vec<String> = log.behind.iter().map(hex::encode).collect();
+        let v: Value = json!({ "count": count, "base": log.base, "from": from.max(log.base), "bundles": page, "behind": behind });
         Reply::json(v)
     }
 }

@@ -7,7 +7,7 @@ use crate::users::{hex32, Speaker, Users};
 use commonty_accounts_core::access::{Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, page_bytes, record_id, Chain, Seen, Stored, PAGE, RECORD_CHANGES};
+use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, page_bytes, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
 
@@ -116,15 +116,25 @@ impl Users {
 
     // A record fetched and checked whole: every change signed by a way of a
     // member, against the names log as it stood then, under the access rules.
-    // A record shorter than one seen before is refused.
+    // A record shorter than one seen before is refused. The record as checked
+    // so far is kept, so only the changes after it are fetched and checked;
+    // each new change's hash chains to the kept head, so a Worker showing
+    // another history is refused there.
     // Read a page at a time, each asked for with one of the account's ways:
     // only people in the record read it.
     pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String> {
         self.state()?;
-        let mut changes: Vec<Stored> = Vec::new();
+        let kept = self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).get(record).cloned();
+        let mut ck = kept.unwrap_or_else(|| Checker::new(&self.owner(), Some(self.admins()), record));
+        let names = self.records();
+        let start = ck.len();
+        // the last change kept is asked for again: another history of the
+        // same length shows there
+        let overlap = start.min(1);
         let mut seen_count: Option<u64> = None;
+        let mut fetched = 0u64;
         loop {
-            let from = changes.len() as u64;
+            let from = start + fetched - if fetched == 0 { overlap } else { 0 };
             let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
             let sig = by.sign(&page_bytes(&self.owner(), record, from, account, &by.public(), at));
             let body = json!({ "record": hex::encode(record), "from": from, "account": hex::encode(account),
@@ -134,18 +144,31 @@ impl Users {
                 serde_json::from_value(v["changes"].clone()).map_err(|_| "the users service's record is not a record")?;
             let count = v["count"].as_u64().unwrap_or(0);
             let got = page.len() as u64;
-            if got > PAGE || count > RECORD_CHANGES * 2 || seen_count.is_some_and(|c| c != count) {
+            if got > PAGE || count > RECORD_CHANGES * 2 || seen_count.is_some_and(|c| c != count) || count < start {
                 return Err("the users service's record is not a record".into());
             }
             seen_count = Some(count);
-            changes.extend(page);
-            if got == 0 || changes.len() as u64 >= count {
+            let mut page = page.as_slice();
+            if fetched == 0 && overlap == 1 {
+                let Some((first, rest)) = page.split_first() else {
+                    return Err("the users service's access record is not the one seen before: it is not to be trusted".into());
+                };
+                if ck.changes.last() != Some(first) {
+                    return Err("the users service's access record is not the one seen before: it is not to be trusted".into());
+                }
+                page = rest;
+            }
+            let t = now();
+            for s in page {
+                ck.feed(&names, s, t).map_err(|f| format!("the access record does not check out: {}", f.message()))?;
+            }
+            let got = page.len() as u64;
+            fetched += got;
+            if got == 0 || start + fetched >= count {
                 break;
             }
         }
-        let names = self.records();
-        let ch = check_chain(&self.owner(), Some(self.admins()), &names, record, &changes, now())
-            .map_err(|f| format!("the access record does not check out: {}", f.message()))?;
+        let ch = ck.chain().map_err(|f| format!("the access record does not check out: {}", f.message()))?;
         // what was seen before must still be its start: never shorter, never another
         let mut seen = self.access_seen.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((len, head)) = seen.get(record) {
@@ -157,6 +180,7 @@ impl Users {
         }
         let head = ch.changes.last().map(|s| s.hash.clone()).unwrap_or_default();
         seen.insert(*record, (ch.changes.len() as u64, head));
+        self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).insert(*record, ck);
         Ok(ch)
     }
 

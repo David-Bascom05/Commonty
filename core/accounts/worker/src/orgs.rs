@@ -798,6 +798,95 @@ impl Book {
 // `names` is the log as `check_log` took it; with `admins` its signatures are
 // checked again. `now` is the checker's own clock: a change dated after it
 // (beyond AT_SLACK) is refused, whatever the log says.
+// A record checked change by change, so a device that keeps one checks only
+// what is new: the names log applied as far as the last change saw it, and
+// the record folded so far.
+#[derive(Clone, Debug)]
+pub struct Checker {
+    owner: Key,
+    admins: Option<Vec<String>>,
+    id: Key,
+    st: State,
+    applied: u64,
+    held: Option<Held>,
+    prev_at: u64,
+    pub changes: Vec<Stored>,
+}
+
+impl Checker {
+    // `admins`: the fleet's admin keys, to check the names log's signatures
+    // too (None when they were checked already)
+    pub fn new(owner: &Key, admins: Option<&[String]>, id: &Key) -> Checker {
+        Checker {
+            owner: *owner,
+            admins: admins.map(|a| a.to_vec()),
+            id: *id,
+            st: State::new(*owner),
+            applied: 0,
+            held: None,
+            prev_at: 0,
+            changes: Vec::new(),
+        }
+    }
+
+    pub fn len(&self) -> u64 {
+        self.changes.len() as u64
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    // the record as folded so far
+    pub fn access(&self) -> Option<&Access> {
+        self.held.as_ref().map(|h| &h.access)
+    }
+
+    // the next change, against the names log as it stood when it came in
+    pub fn feed(&mut self, names: &[Record], s: &Stored, now: u64) -> Result<(), Failure> {
+        let i = self.changes.len() as u64;
+        if s.change.index != i || hex32(&s.change.record).ok() != Some(self.id) || s.change.at < self.prev_at {
+            return Err(Failure::Corrupt(i));
+        }
+        if s.change.at > now.saturating_add(AT_SLACK) {
+            return Err(Failure::Access("Time".into()));
+        }
+        place_ok(names, &s.change, s.names_at).map_err(|_| Failure::Corrupt(i))?;
+        if s.names_at > names.len() as u64 || s.names_at < self.applied {
+            return Err(Failure::Corrupt(i));
+        }
+        while self.applied < s.names_at {
+            let r = &names[self.applied as usize];
+            let kind = LogKind::from_path(&r.signed.action).ok_or(Failure::Corrupt(self.applied))?;
+            let p = crate::wire::to_entry(&self.owner, kind, &r.signed, r.at).map_err(Failure::Malformed)?;
+            if let Some(admins) = &self.admins {
+                if !crate::wire::verify(&self.owner, admins, &p) {
+                    return Err(Failure::BadSignature);
+                }
+            }
+            self.st.apply_at(&p.act, &p.by, self.applied)?;
+            self.applied += 1;
+        }
+        let (cr, a) = admit(&self.owner, &self.st, self.held.as_ref(), &s.change, s.change.at)?;
+        let prev = self.held.as_ref().map(|c| c.head).unwrap_or([0; 32]);
+        let head = stored_hash(&prev, &s.change, s.names_at);
+        if hex::encode(head) != s.hash {
+            return Err(Failure::Corrupt(i));
+        }
+        self.prev_at = s.change.at;
+        let id = self.id;
+        let h = self.held.get_or_insert_with(|| Held::new(id, cr, a.clone()));
+        h.took(a, s, head);
+        self.changes.push(s.clone());
+        Ok(())
+    }
+
+    pub fn chain(&self) -> Result<Chain, Failure> {
+        let h = self.held.as_ref().ok_or(Failure::Corrupt(0))?;
+        Ok(Chain { id: self.id, create: h.create, access: h.access.clone(), head: h.head, changes: self.changes.clone() })
+    }
+}
+
 pub fn check_chain(
     owner: &Key,
     admins: Option<&[String]>,
@@ -806,45 +895,9 @@ pub fn check_chain(
     changes: &[Stored],
     now: u64,
 ) -> Result<Chain, Failure> {
-    let mut st = State::new(*owner);
-    let mut applied = 0u64;
-    let mut held: Option<Held> = None;
-    let mut prev_at = 0;
-    for (i, s) in changes.iter().enumerate() {
-        let i = i as u64;
-        if s.change.index != i || hex32(&s.change.record).ok() != Some(*id) || s.change.at < prev_at {
-            return Err(Failure::Corrupt(i));
-        }
-        if s.change.at > now.saturating_add(AT_SLACK) {
-            return Err(Failure::Access("Time".into()));
-        }
-        place_ok(names, &s.change, s.names_at).map_err(|_| Failure::Corrupt(i))?;
-        if s.names_at > names.len() as u64 || s.names_at < applied {
-            return Err(Failure::Corrupt(i));
-        }
-        while applied < s.names_at {
-            let r = &names[applied as usize];
-            let kind = LogKind::from_path(&r.signed.action).ok_or(Failure::Corrupt(applied))?;
-            let p = crate::wire::to_entry(owner, kind, &r.signed, r.at).map_err(Failure::Malformed)?;
-            if let Some(admins) = admins {
-                if !crate::wire::verify(owner, admins, &p) {
-                    return Err(Failure::BadSignature);
-                }
-            }
-            st.apply_at(&p.act, &p.by, applied)?;
-            applied += 1;
-        }
-        let (cr, a) = admit(owner, &st, held.as_ref(), &s.change, s.change.at)?;
-        let prev = held.as_ref().map(|c| c.head).unwrap_or([0; 32]);
-        let head = stored_hash(&prev, &s.change, s.names_at);
-        if hex::encode(head) != s.hash {
-            return Err(Failure::Corrupt(i));
-        }
-        prev_at = s.change.at;
-        let mut h = held.take().unwrap_or_else(|| Held::new(*id, cr, a.clone()));
-        h.took(a, s, head);
-        held = Some(h);
+    let mut c = Checker::new(owner, admins, id);
+    for s in changes {
+        c.feed(names, s, now)?;
     }
-    let h = held.ok_or(Failure::Corrupt(0))?;
-    Ok(Chain { id: *id, create: h.create, access: h.access, head: h.head, changes: changes.to_vec() })
+    c.chain()
 }
