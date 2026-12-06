@@ -302,3 +302,8 @@ import Agent
 #print axioms Agent.Edge.risky_asks
 #print axioms Agent.Edge.lock_clears
 #print axioms Agent.Edge.account_names_refused
+#print axioms Storage.Membership.RootGate.retired_never_live
+#print axioms Storage.Membership.RootGate.negative_write_suffices
+#print axioms Storage.Membership.RootGate.replacement_retires
+#print axioms Storage.Membership.RootGate.stale_table_not_member
+#print axioms Storage.Membership.RootGate.provisional_not_member
