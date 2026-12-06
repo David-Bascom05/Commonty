@@ -537,7 +537,8 @@ mod tests {
             .collect();
         // even listed where git is found, a copy in a folder this user can
         // write is not plumbing
-        let copy = tmp.path().join("git");
+        std::fs::create_dir(tmp.path().join("listed")).unwrap();
+        let copy = tmp.path().join("listed").join("git");
         std::fs::copy(&me, &copy).unwrap();
         let listed = Known::new([copy.clone()], Vec::<PathBuf>::new());
         let cp = Proc { pid: 9, ppid: 8, start: 1, exe: copy.clone(), mine: true };
