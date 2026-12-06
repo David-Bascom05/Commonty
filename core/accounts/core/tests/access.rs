@@ -413,7 +413,10 @@ fn a_day_of_new_sets_is_bounded_per_account() {
         act(&mut a, &o, &grant(Who::Person(f), Rung::Read, Where::Thing(Service::Files, t)), 0, &[]).unwrap();
     }
     let more = grant(Who::Person(f), Rung::Read, Where::Thing(Service::Files, [0xee; 32]));
+    let before = format!("{a:?}");
     assert_eq!(act(&mut a, &o, &more, 0, &[]), Err(Refused::Full));
+    // refused, it changed nothing
+    assert_eq!(format!("{a:?}"), before);
     // taking back is never counted
     let g = a.grants[0];
     act(&mut a, &o, &Op::Ungrant(g.who, g.at), 0, &[]).unwrap();
@@ -486,6 +489,12 @@ fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let g = z.grants[0];
     run(&mut z, &o, Op::Ungrant(g.who, g.at)).unwrap();
     assert_eq!(z.keys.len(), a.keys.len() - 1);
+    // removing someone from a full record: their reach worked out once
+    // before and once after
+    let mut r = a.clone();
+    run(&mut r, &o, Op::Remove(p)).unwrap();
+    assert!(keys_for(&r, &p).is_empty());
+    assert!(!r.teams[0].people.contains(&p));
     // the Worker allows 30 s of CPU a request; the worst changes take far less
     let took = t.elapsed();
     assert!(took.as_secs() < 10, "the worst changes took {took:?}");

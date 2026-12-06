@@ -899,17 +899,17 @@ fn fresh_epoch(a: &mut Access) -> Result<u64, Refused> {
     Ok(e)
 }
 
-// the thing grants reaching `p` that its service's keys do not cover
-fn needed_by(a: &Access, p: &Key) -> Vec<Where> {
+// the thing grants reaching `p` that its service's keys do not cover; `r`
+// is `p`'s reach
+fn needed_by(a: &Access, p: &Key, r: &Reach) -> Vec<Where> {
     let mine = teams_of(&a.teams, p);
-    let r = reach_of(a, p);
     let mut out = Vec::new();
     let mut i = 0;
     while i < a.grants.len() {
         let g = a.grants[i];
         match g.at {
             Where::Thing(s, _) => {
-                if reaches_with(&g.who, p, &mine) && reach_level(&r, &Where::Service(s)) == 0 {
+                if reaches_with(&g.who, p, &mine) && reach_level(r, &Where::Service(s)) == 0 {
                     out.push(g.at);
                 }
             }
@@ -920,11 +920,17 @@ fn needed_by(a: &Access, p: &Key) -> Vec<Where> {
     out
 }
 
-fn needed_by_all(a: &Access, people: &[Key]) -> Vec<Where> {
+// `known`: the people's reaches already worked out, in order; the rest are
+// worked out here
+fn needed_by_all(a: &Access, people: &[Key], known: &[Reach]) -> Vec<Where> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < people.len() {
-        let more = needed_by(a, &people[i]);
+        let more = if i < known.len() {
+            needed_by(a, &people[i], &known[i])
+        } else {
+            needed_by(a, &people[i], &reach_of(a, &people[i]))
+        };
         out.extend_from_slice(&more);
         i += 1;
     }
@@ -1300,20 +1306,33 @@ fn places_of(grants: &[Grant], who: &Who) -> Vec<Where> {
     out
 }
 
-// every key set someone stopped reaching moves to its next epoch; each
-// person's reach is worked out once, before and after
-fn move_epochs(before: &Access, after: &mut Access, people: &[Key]) -> Result<(), Refused> {
+// each person's reach, worked out once
+fn reaches(a: &Access, people: &[Key]) -> Vec<Reach> {
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p < people.len() {
+        out.push(reach_of(a, &people[p]));
+        p += 1;
+    }
+    out
+}
+
+// every key set someone stopped reaching moves to its next epoch: `before`
+// is each person's reach before the change, in `people`'s order; returns
+// their reaches after it
+fn move_epochs(before: &[Reach], after: &mut Access, people: &[Key]) -> Result<Vec<Reach>, Refused> {
     let mut lost = Vec::new();
     let mut i = 0;
     while i < after.keys.len() {
         lost.push(false);
         i += 1;
     }
+    let mut now = Vec::new();
     let mut p = 0;
-    while p < people.len() {
-        let rb = reach_of(before, &people[p]);
+    while p < people.len() && p < before.len() {
         let ra = reach_of(after, &people[p]);
-        mark_lost(&rb, &ra, &after.keys, &mut lost);
+        mark_lost(&before[p], &ra, &after.keys, &mut lost);
+        now.push(ra);
         p += 1;
     }
     let mut k = 0;
@@ -1324,7 +1343,7 @@ fn move_epochs(before: &Access, after: &mut Access, people: &[Key]) -> Result<()
         }
         k += 1;
     }
-    Ok(())
+    Ok(now)
 }
 
 fn mark_lost(rb: &Reach, ra: &Reach, keys: &[KeySet], lost: &mut Vec<bool>) {
@@ -1338,27 +1357,117 @@ fn mark_lost(rb: &Reach, ra: &Reach, keys: &[KeySet], lost: &mut Vec<bool>) {
     }
 }
 
+// What a grant or a join changed, put back when the sets it needs are
+// refused: the only changes that make sets under the window's bound.
+enum Undo {
+    Nothing,
+    Pushed,
+    Rung(usize, Rung),
+    Joined(usize),
+}
+
+fn undo_of(a: &Access, op: &Op) -> Undo {
+    match op {
+        Op::Grant(g) => match grant_index(&a.grants, &g.who, &g.at) {
+            Some(i) => Undo::Rung(i, a.grants[i].rung),
+            None => Undo::Pushed,
+        },
+        Op::Join(id, _) => match team_index(&a.teams, *id) {
+            Some(t) => Undo::Joined(t),
+            None => Undo::Nothing,
+        },
+        _ => Undo::Nothing,
+    }
+}
+
+fn put_back(a: &mut Access, u: Undo) {
+    match u {
+        Undo::Nothing => {}
+        Undo::Pushed => {
+            a.grants.pop();
+        }
+        Undo::Rung(i, r) => {
+            if i < a.grants.len() {
+                a.grants[i].rung = r;
+            }
+        }
+        Undo::Joined(t) => {
+            if t < a.teams.len() {
+                a.teams[t].people.pop();
+            }
+        }
+    }
+}
+
+// the sets `places` needs that the record does not have yet
+fn sets_wanted(a: &Access, places: &[Where]) -> u64 {
+    let want = thing_list(places);
+    let have = thing_list(&keyset_places(&a.keys));
+    let mut n = 0u64;
+    let mut i = 0;
+    while i < want.len() {
+        if thing_level(&have, &want[i]) == 0 {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// whether `k`'s change at `now` may make `n` more sets by a grant
+fn room_for(a: &Access, k: &Key, n: u64, now: u64) -> bool {
+    if n == 0 {
+        return true;
+    }
+    let mut all = a.made_all;
+    roll(&mut all, now);
+    if all.sets.saturating_add(n) > MAX_MADE_ALL {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.made.len() {
+        if same_key(&a.made[i].by, k) {
+            let mut m = a.made[i];
+            roll(&mut m, now);
+            return m.sets.saturating_add(n) <= MAX_MADE;
+        }
+        i += 1;
+    }
+    n <= MAX_MADE
+}
+
 // One signed change by the account `actor` at log time `now`; `seen` is each
 // role holder's last sign-in from the names log, in `org.members` order (only
-// `Succeed` reads it). A refused change leaves the record as it was.
+// `Succeed` reads it). A refused change leaves the record as it was. The
+// record is changed in place, never copied: everything that can refuse is
+// checked before anything changes, and the one refusal after (a grant's sets
+// past the window) puts back the grant or join it made.
 pub fn act(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Result<(), Refused> {
     if a.closed {
         return Err(Refused::Closed);
     }
-    let before = a.clone();
-    let people = affected(&before, actor, op);
-    let more = gaining(&before, op);
-    let places = emptied(&before, actor, op);
-    let mut next = a.clone();
-    change(&mut next, actor, op, now, seen)?;
-    move_epochs(&before, &mut next, &people)?;
-    free_unused(&mut next, &places);
+    // epochs a change can use: one per set moved, one per set made, never
+    // more sets than grants
+    let most = (a.keys.len() as u64).saturating_add(a.grants.len() as u64).saturating_add(2);
+    if a.next_epoch.checked_add(most).is_none() {
+        return Err(Refused::Exhausted);
+    }
+    let people = affected(a, actor, op);
+    let more = gaining(a, op);
+    let places = emptied(a, actor, op);
+    let before = reaches(a, &people);
+    let undo = undo_of(a, op);
+    change(a, actor, op, now, seen)?;
+    let after = move_epochs(&before, a, &people)?;
+    free_unused(a, &places);
     // sets someone now needs, counted for the actor: never refused for those
     // who lost reach, refused past the window for what the change gave
-    let lost_need = needed_by_all(&next, &people);
-    make_sets(&mut next, &lost_need, actor, false, now)?;
-    let gave = needed_by_all(&next, &more);
-    make_sets(&mut next, &gave, actor, true, now)?;
-    *a = next;
-    Ok(())
+    let lost_need = needed_by_all(a, &people, &after);
+    make_sets(a, &lost_need, actor, false, now)?;
+    let gave = needed_by_all(a, &more, &[]);
+    if !room_for(a, actor, sets_wanted(a, &gave), now) {
+        put_back(a, undo);
+        return Err(Refused::Full);
+    }
+    make_sets(a, &gave, actor, true, now)
 }

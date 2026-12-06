@@ -31,7 +31,7 @@ mod ring;
 mod truth;
 mod wire;
 
-pub use net::Mls;
+pub use net::{Mls, Page, Posted};
 pub use ring::{KeyRing, SetState, Synced, CIPHERSUITE, KEY_LABEL};
 pub use truth::Truth;
 pub use wire::{Bundle, KeyId, KeysMsg, Tag};

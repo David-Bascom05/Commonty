@@ -45,6 +45,8 @@ pub struct Users {
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
+    // each record as checked so far: only what is new is checked again
+    pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_worker::orgs::Checker>>,
 }
 
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
@@ -90,6 +92,7 @@ impl Users {
             known: Mutex::new(Vec::new()),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
+            access_checked: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 

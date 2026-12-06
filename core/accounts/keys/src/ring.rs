@@ -3,15 +3,20 @@
 // record says (docs/design/accounts.md, Keys follow grants).
 //
 // Each group's log is read in the Worker's order. For each bundle:
-// - a member reads the commit if it is for its own epoch (an older one lost
-//   a race or is its own; a newer one means something is missing, so it
-//   stops and waits). The commit's tag names the place in the record and
-//   names log it was made at; the group after it must hold only ways of
-//   accounts given the set there, each leaf's signature key its credential.
-//   A commit that fails is refused and the log read on past it: every honest
-//   device judges it alike. A place the device does not hold yet waits.
-// - the first commit for a record epoch gives that epoch's key, an MLS
-//   exporter secret, so whoever it removed never derives it.
+// - its commit names, in the clear, the log position it was posted at; the
+//   Worker takes a bundle only there, so one shown elsewhere was moved and
+//   the device waits rather than read past it.
+// - a member reads the commit if it is for its own epoch: an older one is
+//   its own read back, a newer one junk (every commit before it was read),
+//   refused. The commit's tag names the place in the record and names log it
+//   was made at; the group after it must hold only ways of accounts given
+//   the set there, each leaf's signature key its credential. A commit that
+//   fails is refused and the log read on past it: every honest device judges
+//   it alike. A place the device does not hold yet waits.
+// - keys are named by record epoch and generation (wire::KeyId): the first
+//   commit of a record epoch, and every commit that removes a leaf (a way
+//   revoked, an account gone), starts the next key, an MLS exporter secret,
+//   so whoever it removed never derives it. Other commits keep the key.
 // - someone not in the group joins from a Welcome for one of its packages,
 //   checked the same way against the keys message's tag, and takes the older
 //   keys that message carries.
@@ -21,14 +26,14 @@
 
 use crate::net::{Mls, Posted};
 use crate::truth::Truth;
-use crate::wire::{Bundle, KeysMsg, Tag};
+use crate::wire::{Bundle, KeyId, KeysMsg, Tag};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use commonty_accounts::transport::Transport;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{keys_for, Where};
 use commonty_accounts_core::log::Key;
-use commonty_accounts_worker::mls::{group_id, place_bytes, place_from};
+use commonty_accounts_worker::mls::{group_id, place_bytes, place_from, private_head};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_rust_crypto::OpenMlsRustCrypto;
@@ -72,10 +77,11 @@ fn join_config() -> MlsGroupJoinConfig {
         .build()
 }
 
-fn context(record: &Key, at: &Where, epoch: u64) -> Vec<u8> {
+fn context(record: &Key, at: &Where, id: KeyId) -> Vec<u8> {
     let mut c = record.to_vec();
     c.extend_from_slice(&place_bytes(at));
-    c.extend_from_slice(&epoch.to_be_bytes());
+    c.extend_from_slice(&id.0.to_be_bytes());
+    c.extend_from_slice(&id.1.to_be_bytes());
     c
 }
 
@@ -118,7 +124,12 @@ struct Group {
     next: u64,
     // the last commit taken
     tag: Option<Tag>,
-    keys: BTreeMap<u64, Zeroizing<[u8; 32]>>,
+    // by record epoch and generation (wire::KeyId)
+    keys: BTreeMap<KeyId, Zeroizing<[u8; 32]>>,
+    // ways the log last said are too far behind, to be added again
+    behind: BTreeSet<Key>,
+    // a joiner that found the log's start gone, until it asks to be added
+    lost: bool,
 }
 
 enum Step {
@@ -182,9 +193,21 @@ impl KeyRing {
         MlsGroup::load(self.provider.storage(), &GroupId::from_slice(gid)).ok().flatten()
     }
 
-    // the set's key for a record epoch, if this device holds it
+    // the set's newest key for a record epoch, if this device holds it: the
+    // one new data is sealed under
     pub fn key(&self, record: &Key, at: &Where, epoch: u64) -> Option<[u8; 32]> {
-        self.groups.get(&group_id(record, at))?.keys.get(&epoch).map(|k| **k)
+        self.newest(record, at, epoch).map(|(_, k)| k)
+    }
+
+    // the same, with its generation, which a sealed thing names
+    pub fn newest(&self, record: &Key, at: &Where, epoch: u64) -> Option<(KeyId, [u8; 32])> {
+        let g = self.groups.get(&group_id(record, at))?;
+        g.keys.range((epoch, 0)..=(epoch, u64::MAX)).next_back().map(|(id, k)| (*id, **k))
+    }
+
+    // the set's key of one generation, to open what was sealed under it
+    pub fn key_at(&self, record: &Key, at: &Where, id: KeyId) -> Option<[u8; 32]> {
+        self.groups.get(&group_id(record, at))?.keys.get(&id).map(|k| **k)
     }
 
     // Keeps this way's packages published: a few to be taken one each, and a
@@ -246,6 +269,8 @@ impl KeyRing {
             next: 0,
             tag: None,
             keys: BTreeMap::new(),
+            behind: BTreeSet::new(),
+            lost: false,
         });
         for _ in 0..TRIES {
             if let Step::Wait(why) = self.read_log(t, truth, &gid, refused)? {
@@ -274,17 +299,39 @@ impl KeyRing {
     ) -> Result<Step, String> {
         loop {
             let from = self.groups[gid].next;
-            let (count, base, page) = self.net(t).read(gid, from)?;
-            if count < from {
+            let page = self.net(t).read(gid, from)?;
+            if page.count < from {
                 return Ok(Step::Wait("the users service's log got shorter".into()));
             }
-            if from < base {
-                return Ok(Step::Wait("too far behind the group: to be added again".into()));
+            self.group_mut(gid).behind = page.behind.iter().copied().collect();
+            if from < page.base {
+                // what this device needed of the log is gone: a member asks
+                // to be removed and added again, and reads on from the end;
+                // a joiner looks for its Welcome in what is kept, and asks
+                // too if none is there
+                let member = self.load(gid).is_some_and(|g| g.is_active());
+                let (record, at) = (self.groups[gid].record, self.groups[gid].at);
+                if member {
+                    if let Some(mut old) = self.load(gid) {
+                        let _ = old.delete(self.provider.storage());
+                    }
+                    self.net(t).behind(&record, &at)?;
+                    self.group_mut(gid).next = page.count;
+                    return Ok(Step::Wait("too far behind the group: asked to be added again".into()));
+                }
+                self.group_mut(gid).next = page.base;
+                self.group_mut(gid).lost = true;
+                continue;
             }
-            if page.is_empty() {
+            if page.bundles.is_empty() {
+                if self.groups[gid].lost && !self.load(gid).is_some_and(|g| g.is_active()) {
+                    let (record, at) = (self.groups[gid].record, self.groups[gid].at);
+                    self.net(t).behind(&record, &at)?;
+                    self.group_mut(gid).lost = false;
+                }
                 return Ok(Step::Next);
             }
-            for (i, b) in page.iter().enumerate() {
+            for (i, b) in page.bundles.iter().enumerate() {
                 let seq = from + i as u64;
                 match self.entry(truth, gid, seq, b, refused)? {
                     Step::Next => self.group_mut(gid).next = seq + 1,
@@ -313,7 +360,7 @@ impl KeyRing {
             return Ok(Step::Next);
         };
         let Some(mut group) = self.load(gid).filter(|g| g.is_active()) else {
-            return self.join(truth, gid, &bundle, &mut refuse);
+            return self.join(truth, gid, seq, &bundle, &mut refuse);
         };
         let msg = match MlsMessageIn::tls_deserialize_exact(&bundle.commit).map(|m| m.try_into_protocol_message()) {
             Ok(Ok(m)) if m.group_id().as_slice() == gid.as_slice() => m,
@@ -322,13 +369,26 @@ impl KeyRing {
                 return Ok(Step::Next);
             }
         };
+        // the position its sender posted it at, in the clear: the Worker
+        // takes a bundle only there, so one shown anywhere else was moved
+        // by the Worker, and nothing after it is read until it is in place
+        let Some(said) = private_head(&bundle.commit).and_then(|(_, aad)| Tag::parse(aad)) else {
+            refuse("a commit without its place in the record");
+            return Ok(Step::Next);
+        };
+        if said.after != seq {
+            return Ok(Step::Wait(format!("entry {seq} is out of its place in the group's log")));
+        }
         let (theirs, mine) = (msg.epoch().as_u64(), group.epoch().as_u64());
         if theirs < mine {
-            // lost a race, or this device's own
+            // this device's own, read back
             return Ok(Step::Next);
         }
         if theirs > mine {
-            return Ok(Step::Wait(format!("a commit before entry {seq} is missing")));
+            // every commit in its place before it was read, so nobody
+            // honest made this one: junk a holder posted
+            refuse("a commit for an epoch the group has not reached");
+            return Ok(Step::Next);
         }
         let snap = self.snapshot();
         let processed = match group.process_message(&self.provider, msg) {
@@ -338,7 +398,7 @@ impl KeyRing {
                 // not a commit this device can read: perhaps it was left on a
                 // branch others refused, and the bundle welcomes it back
                 if bundle.welcome.is_some() {
-                    return self.join(truth, gid, &bundle, &mut refuse);
+                    return self.join(truth, gid, seq, &bundle, &mut refuse);
                 }
                 refuse("a commit that does not apply");
                 return Ok(Step::Next);
@@ -357,11 +417,6 @@ impl KeyRing {
         };
         let g = &self.groups[gid];
         let (record, at) = (g.record, g.at);
-        if g.tag.is_none() && (tag.gen != 0 || !tag.starts) {
-            self.restore(snap);
-            refuse("a first commit that does not start its key");
-            return Ok(Step::Next);
-        }
         if g.tag.is_some_and(|p| !tag.follows(&p)) {
             self.restore(snap);
             refuse("a commit judged at an older place than the last");
@@ -384,6 +439,15 @@ impl KeyRing {
             refuse("a commit for an epoch the record does not give there");
             return Ok(Step::Next);
         }
+        // the key it starts, if any, follows from what it does: a new
+        // epoch, or a leaf removed, starts the next key; nothing else does
+        let removes = staged.remove_proposals().next().is_some();
+        let want = Tag::next(g.tag.as_ref(), tag.record, tag.names, tag.epoch, removes, seq);
+        if want != tag {
+            self.restore(snap);
+            refuse("a commit naming a key it does not start");
+            return Ok(Step::Next);
+        }
         if group.merge_staged_commit(&self.provider, *staged).is_err() {
             self.restore(snap);
             refuse("a commit that does not merge");
@@ -399,15 +463,15 @@ impl KeyRing {
             refuse("a commit leaving someone in the group the record does not give the set to");
             return Ok(Step::Next);
         }
-        let g = self.group_mut(gid);
-        let first = g.tag.map(|t| t.epoch) != Some(tag.epoch);
-        g.tag = Some(tag);
-        if first || !g.keys.contains_key(&tag.epoch) {
+        self.group_mut(gid).tag = Some(tag);
+        // only a commit that starts a key gives it: the group's own,
+        // whatever anyone offers; a later commit's key is the one it keeps
+        if tag.starts {
             let k = group
-                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&record, &at, tag.epoch), 32)
+                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&record, &at, tag.id()), 32)
                 .map_err(|e| format!("no exporter secret: {e:?}"))?;
             let k: [u8; 32] = k.try_into().map_err(|_| "an exporter secret of the wrong size")?;
-            self.group_mut(gid).keys.insert(tag.epoch, Zeroizing::new(k));
+            self.group_mut(gid).keys.insert(tag.id(), Zeroizing::new(k));
         }
         self.take_keys(&mut group, gid, &bundle.keys, &tag);
         Ok(Step::Next)
@@ -425,22 +489,22 @@ impl KeyRing {
         if msg.tag != *tag {
             return None;
         }
-        // a key is only ever taken for an epoch before the commit's: the
+        // a key is only ever taken for one before the commit's: the
         // commit's own comes from the group, and later ones do not exist yet
         let g = self.group_mut(gid);
-        let wrong = |((e, _), k): &((u64, u64), [u8; 32])| *e > tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
+        let wrong = |(id, k): &(KeyId, [u8; 32])| *id > tag.id() || g.keys.get(id).is_some_and(|h| **h != *k);
         if msg.keys.iter().any(wrong) {
             return None;
         }
-        for ((e, _), k) in &msg.keys {
-            g.keys.entry(*e).or_insert_with(|| Zeroizing::new(*k));
+        for (id, k) in &msg.keys {
+            g.keys.entry(*id).or_insert_with(|| Zeroizing::new(*k));
         }
         Some(())
     }
 
     // a Welcome for one of this way's packages, if the bundle has one: the
     // group joined is checked like a commit, at its keys message's tag
-    fn join(&mut self, truth: &mut Truth, gid: &Key, bundle: &Bundle, refuse: &mut dyn FnMut(&str)) -> Result<Step, String> {
+    fn join(&mut self, truth: &mut Truth, gid: &Key, seq: u64, bundle: &Bundle, refuse: &mut dyn FnMut(&str)) -> Result<Step, String> {
         let Some(w) = &bundle.welcome else {
             return Ok(Step::Next);
         };
@@ -479,6 +543,10 @@ impl KeyRing {
             return Ok(Step::Next);
         };
         let at = self.groups[gid].at;
+        if msg.tag.after != seq {
+            self.restore(snap);
+            return Ok(Step::Wait(format!("entry {seq} is out of its place in the group's log")));
+        }
         if self.groups[gid].tag.is_some_and(|p| !msg.tag.follows(&p)) {
             self.restore(snap);
             refuse("a Welcome judged at an older place than the last");
@@ -493,9 +561,9 @@ impl KeyRing {
             Err(_) => false,
         };
         let g = &self.groups[gid];
-        // the Welcome's own epoch comes from its sender, a holder of it there;
+        // the Welcome's own key comes from its sender, a holder of it there;
         // no key past it is ever taken
-        let wrong = |((e, _), k): &((u64, u64), [u8; 32])| *e > msg.tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
+        let wrong = |(id, k): &(KeyId, [u8; 32])| *id > msg.tag.id() || g.keys.get(id).is_some_and(|h| **h != *k);
         if !ok || msg.keys.iter().any(wrong) {
             self.restore(snap);
             refuse("a Welcome into a group the record does not make");
@@ -503,8 +571,8 @@ impl KeyRing {
         }
         let g = self.group_mut(gid);
         g.tag = Some(msg.tag);
-        for ((e, _), k) in &msg.keys {
-            g.keys.entry(*e).or_insert_with(|| Zeroizing::new(*k));
+        for (id, k) in &msg.keys {
+            g.keys.entry(*id).or_insert_with(|| Zeroizing::new(*k));
         }
         Ok(Step::Next)
     }
@@ -540,9 +608,10 @@ impl KeyRing {
         };
         let mut have = BTreeSet::new();
         let mut removes = Vec::new();
+        // a way too far behind is removed and added again, never this one
         for m in group.members() {
             match leaf_way(&m.credential, &m.signature_key) {
-                Some(w) if allowed.contains(&w) && have.insert(w) => {}
+                Some(w) if allowed.contains(&w) && (w == me || !g.behind.contains(&w)) && have.insert(w) => {}
                 _ => removes.push(m.index),
             }
         }
@@ -569,15 +638,7 @@ impl KeyRing {
             self.restore(snap);
             return Ok(Some(false));
         }
-        // generations within a record epoch are not used yet: every key is
-        // generation 0, started by the first commit of its epoch
-        let tag = Tag {
-            record: record_len,
-            names: names_len,
-            epoch,
-            gen: 0,
-            starts: new_epoch,
-        };
+        let tag = Tag::next(g.tag.as_ref(), record_len, names_len, epoch, !removes.is_empty(), g.next);
         group.set_aad(tag.bytes());
         let made = group
             .commit_builder()
@@ -593,15 +654,15 @@ impl KeyRing {
         let (commit, welcome, _) = made.into_messages();
         group.merge_pending_commit(&self.provider).map_err(|e| format!("{e:?}"))?;
         let mut keys = g.keys.clone();
-        if new_epoch || !keys.contains_key(&epoch) {
+        if tag.starts {
             let k = group
-                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&g.record, &g.at, epoch), 32)
+                .export_secret(self.provider.crypto(), KEY_LABEL, &context(&g.record, &g.at, tag.id()), 32)
                 .map_err(|e| format!("no exporter secret: {e:?}"))?;
-            keys.insert(epoch, Zeroizing::new(k.try_into().map_err(|_| "an exporter secret of the wrong size")?));
+            keys.insert(tag.id(), Zeroizing::new(k.try_into().map_err(|_| "an exporter secret of the wrong size")?));
         }
         let msg = KeysMsg {
             tag,
-            keys: keys.iter().map(|(e, k)| ((*e, 0), **k)).collect(),
+            keys: keys.iter().map(|(id, k)| (*id, **k)).collect(),
         };
         let sealed = group
             .create_message(&self.provider, &signer, &msg.encode())
@@ -657,7 +718,7 @@ impl KeyRing {
     #[doc(hidden)]
     pub fn plant(&mut self, record: &Key, at: &Where, epoch: u64, key: [u8; 32]) {
         if let Some(g) = self.groups.get_mut(&group_id(record, at)) {
-            g.keys.insert(epoch, Zeroizing::new(key));
+            g.keys.insert((epoch, 0), Zeroizing::new(key));
         }
     }
 
@@ -676,7 +737,7 @@ impl KeyRing {
                 json!({
                     "record": hex::encode(g.record), "place": hex::encode(place_bytes(&g.at)), "next": g.next,
                     "tag": g.tag.map(|t| hex::encode(t.bytes())),
-                    "keys": g.keys.iter().map(|(e, k)| json!([e, hex::encode(**k)])).collect::<Vec<_>>(),
+                    "keys": g.keys.iter().map(|(id, k)| json!([id.0, id.1, hex::encode(**k)])).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -706,8 +767,8 @@ impl KeyRing {
             let mut keys = BTreeMap::new();
             for k in g["keys"].as_array().ok_or_else(bad)? {
                 let mut key = Zeroizing::new([0u8; 32]);
-                hex::decode_to_slice(k[1].as_str().ok_or_else(bad)?, key.as_mut()).map_err(|_| bad())?;
-                keys.insert(k[0].as_u64().ok_or_else(bad)?, key);
+                hex::decode_to_slice(k[2].as_str().ok_or_else(bad)?, key.as_mut()).map_err(|_| bad())?;
+                keys.insert((k[0].as_u64().ok_or_else(bad)?, k[1].as_u64().ok_or_else(bad)?), key);
             }
             ring.groups.insert(
                 group_id(&record, &at),
@@ -717,6 +778,8 @@ impl KeyRing {
                     next: g["next"].as_u64().ok_or_else(bad)?,
                     tag,
                     keys,
+                    behind: BTreeSet::new(),
+                    lost: false,
                 },
             );
         }

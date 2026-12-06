@@ -8,7 +8,7 @@ use commonty_accounts::transport::Transport;
 use commonty_accounts::Speaker;
 use commonty_accounts_core::access::Where;
 use commonty_accounts_core::log::Key;
-use commonty_accounts_worker::mls::{place_bytes, post_payload, publish_payload, request_bytes, take_payload};
+use commonty_accounts_worker::mls::{behind_payload, place_bytes, post_payload, publish_payload, request_bytes, take_payload};
 use serde_json::{json, Value};
 
 pub struct Mls<'a> {
@@ -106,17 +106,37 @@ impl Mls<'_> {
         }
     }
 
+    // this way is too far behind the set's group: to be removed and added
+    // again by the next holder who commits
+    pub fn behind(&self, record: &Key, at: &Where) -> Result<(), String> {
+        let place = place_bytes(at);
+        let body = json!({ "record": hex::encode(record), "place": hex::encode(&place) });
+        let body = self.signed("behind", &behind_payload(record, &place), body);
+        self.ok("POST", "/v1/mls/behind", &body).map(|_| ())
+    }
+
     // a group's bundles from `from` on (one page): the log's length, the
-    // first bundle it still keeps, and the page
-    pub fn read(&self, group: &Key, from: u64) -> Result<(u64, u64, Vec<Vec<u8>>), String> {
+    // first bundle it still keeps, the ways to be added again, and the page
+    pub fn read(&self, group: &Key, from: u64) -> Result<Page, String> {
         let v = self.ok("GET", &format!("/v1/mls/log/{}?from={from}", hex::encode(group)), b"")?;
-        let count = v["count"].as_u64().unwrap_or(0);
-        let base = v["base"].as_u64().unwrap_or(0);
         let mut out = Vec::new();
         for b in v["bundles"].as_array().ok_or("the users service's log is not a list")? {
             // an entry that is not base64 is kept as nothing: members skip it
             out.push(b.as_str().and_then(|s| B64.decode(s).ok()).unwrap_or_default());
         }
-        Ok((count, base, out))
+        let behind = v["behind"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|w| w.as_str().and_then(hex32)).collect());
+        Ok(Page {
+            count: v["count"].as_u64().unwrap_or(0),
+            base: v["base"].as_u64().unwrap_or(0),
+            behind,
+            bundles: out,
+        })
     }
+}
+
+pub struct Page {
+    pub count: u64,
+    pub base: u64,
+    pub behind: Vec<Key>,
+    pub bundles: Vec<Vec<u8>>,
 }

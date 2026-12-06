@@ -337,7 +337,8 @@ pub struct Service {
     pub(crate) mail: Option<crate::mailside::MailSide>,
     // the access records (orgs.rs)
     pub(crate) access: crate::orgs::Book,
-    pub(crate) mls: crate::mls::Store,
+    #[doc(hidden)]
+    pub mls: crate::mls::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
