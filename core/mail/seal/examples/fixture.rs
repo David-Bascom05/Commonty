@@ -6,7 +6,7 @@
 use commonty_mail::member::{hex, seal_for_member};
 use commonty_mail::sealed::public_of;
 use commonty_mail::summary::{seal_from_hold, Summary};
-use commonty_mail_core::address::{kind, Kind};
+use commonty_mail_core::address::{kind, AddressKind};
 use commonty_mail_core::directory::*;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
@@ -96,9 +96,9 @@ fn main() {
         .iter()
         .map(|w| {
             let k = match kind(w.as_bytes()) {
-                Kind::Username => "username",
-                Kind::Alias => "alias",
-                Kind::Neither => "neither",
+                AddressKind::Username => "username",
+                AddressKind::Alias => "alias",
+                AddressKind::Neither => "neither",
             };
             json!([w, k])
         })
