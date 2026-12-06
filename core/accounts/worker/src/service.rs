@@ -205,6 +205,11 @@ pub struct Reply {
     pub events: Vec<Event>,
     // an access record's page for the object to read from storage (orgs.rs)
     pub page: Option<Box<Page>>,
+    // stored values to read and hand back (`supply`) before asking again,
+    // and a prefix to list (`supply_list`): what this request needs that a
+    // cold start does not load (orgs.rs, Book::ensure)
+    pub need: Vec<String>,
+    pub list: Option<String>,
 }
 
 // changes `start`..`end` of a record, read from storage and sent as
@@ -225,6 +230,8 @@ impl Reply {
             writes: Writes::default(),
             events: Vec::new(),
             page: None,
+            need: Vec::new(),
+            list: None,
 }
     }
 
@@ -235,6 +242,8 @@ impl Reply {
             writes: Writes::default(),
             events: Vec::new(),
             page: None,
+            need: Vec::new(),
+            list: None,
 }
     }
 
@@ -416,6 +425,27 @@ impl Service {
         self.outbox.values().cloned().collect()
     }
 
+    // A request naming an access record whose snapshot is not in memory:
+    // the answer asks the object to read it first (None: nothing needed)
+    fn record_needed(&mut self, body: &[u8]) -> Option<Reply> {
+        let v: Value = serde_json::from_slice(body).ok()?;
+        let id = hex32(v["record"].as_str()?).ok()?;
+        let key = self.access.ensure(&id).err()?;
+        let mut r = Reply::json(Value::Null);
+        r.need = vec![key];
+        Some(r)
+    }
+
+    // a stored value read because an answer asked for it (None: not there)
+    pub fn supply(&mut self, key: &str, value: Option<String>) {
+        self.access.supply(key, value);
+    }
+
+    // the keys under a prefix an answer asked to list
+    pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        self.access.listed = Some((prefix.to_string(), keys));
+    }
+
     // The object's storage, every key and value, as `handle`'s writes left
     // it. Records replay through the rules and the chain without checking
     // signatures again (each was checked when taken in).
@@ -427,7 +457,11 @@ impl Service {
             if s.mls.restore_one(&k, &v)? {
                 continue;
             }
-            if k.starts_with(crate::orgs::STORED) || k.starts_with(crate::orgs::SNAPSHOT) {
+            if k.starts_with(crate::orgs::STORED)
+                || k.starts_with(crate::orgs::SNAPSHOT)
+                || k.starts_with(crate::orgs::MARK)
+                || k.starts_with(crate::orgs::INDEX)
+            {
                 access.push((k, v));
                 continue;
             }
@@ -814,6 +848,8 @@ impl Service {
             writes: w,
             events,
             page: None,
+            need: Vec::new(),
+            list: None,
 })
     }
 
@@ -1039,6 +1075,8 @@ impl Service {
                 writes: Writes::default(),
                 events: Vec::new(),
                 page: None,
+                need: Vec::new(),
+                list: None,
 },
             _ => Reply::error(404, "nothing there"),
         }
@@ -1250,12 +1288,25 @@ impl Service {
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
-            "access" if post && crate::orgs::ROUTES => got(self.access.post(&self.owner, &self.state, &self.records, body, now)),
+            "access" if post && crate::orgs::ROUTES => {
+                if let Some(r) = self.record_needed(body) {
+                    return r;
+                }
+                got(self.access.post(&self.owner, &self.state, &self.records, body, now))
+            }
             "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, body, now)),
-            "access/read" if post && crate::orgs::ROUTES => got(self.access.read(&self.owner, &self.state, body, now)),
+            "access/read" if post && crate::orgs::ROUTES => {
+                if let Some(r) = self.record_needed(body) {
+                    return r;
+                }
+                got(self.access.read(&self.owner, &self.state, body, now))
+            }
             _ => {
                 // the key ring's routes stay off until the app uses it
                 if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {
+                    if let Some(r) = self.record_needed(body) {
+                        return r;
+                    }
                     return self.mls.handle(&self.owner, &self.state, &self.access, method, r, query, body, now);
                 }
 
