@@ -54,6 +54,9 @@ with subtest("a box after others in the order is not hurried past them"):
     assert "commonty release --urgent" in log, log
     assert boot_id() == before and running() == RELEASES[windowed]
     worker.succeed("systemctl start alerts")
+    worker.wait_for_open_port(8001)
+    # This stand-in keeps objects in memory, unlike production Durable Objects.
+    laptop.succeed("commonty alerts publish --repo /tmp/fleet --key /etc/admin-key")
 
 with subtest("outside the window: the timer's update waits, `commonty update` does not"):
     n = publish("restart-broken")
