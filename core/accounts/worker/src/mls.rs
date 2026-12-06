@@ -531,18 +531,13 @@ impl Store {
         if !bundle_ok(&bundle, &g) {
             return Err(Failure::Malformed(Malformed::Json));
         }
-        // a commit claims no epoch past the one after the newest kept, and no
-        // place past the record: so nothing made up can make devices wait
-        let (epoch, place_at) = commit_header(&r.body.bundle).ok_or_else(bad)?;
+        // a commit claims no place past the record (the header is not
+        // authenticated: ordering and validity are the devices' to check)
+        let (_, place_at) = commit_header(&r.body.bundle).ok_or_else(bad)?;
         if place_at > ch.len {
             return Err(Failure::Access("Place".into()));
         }
         let log = self.logs.entry(g).or_default();
-        if let Some((last, _)) = log.entries.back().and_then(|e| commit_header(&e.b)) {
-            if epoch > last.saturating_add(1) {
-                return Err(Failure::Access("Epoch".into()));
-            }
-        }
         let count = log.base + log.entries.len() as u64;
         if r.body.after != count {
             let mut e = Reply::error(409, "refused: Behind");
