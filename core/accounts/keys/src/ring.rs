@@ -410,6 +410,12 @@ impl KeyRing {
         }
         let (theirs, mine) = (msg.epoch().as_u64(), group.epoch().as_u64());
         if theirs < mine {
+            // a group started anew (its key's generation is its position):
+            // a member that was still in the old one joins it from its
+            // Welcome
+            if said.starts && said.gen == said.after && said.after > 0 && bundle.welcome.is_some() {
+                return self.join(truth, gid, seq, &bundle, &mut refuse);
+            }
             // this device's own, read back
             return Ok(Step::Next);
         }
@@ -490,6 +496,14 @@ impl KeyRing {
             return Ok(Step::Next);
         }
         if !group.is_active() {
+            // removed; and added again in the same commit (a way that fell
+            // behind): it joins from the Welcome
+            if bundle.welcome.is_some() {
+                let step = self.join(truth, gid, seq, &bundle, &mut refuse)?;
+                if self.load(gid).is_some_and(|g| g.is_active()) {
+                    return Ok(step);
+                }
+            }
             // removed: the keys held so far stay
             self.group_mut(gid).tag = Some(tag);
             return Ok(Step::Next);
@@ -635,9 +649,17 @@ impl KeyRing {
         }
         let signer = WaySigner(self.way.as_ref());
         let snap = self.snapshot();
+        let mut restart = false;
         let mut group = match self.load(gid).filter(|g| g.is_active()) {
             Some(group) => group,
-            None if g.next == 0 => {
+            // the first holder starts the group; and when every holder has
+            // fallen behind it, nobody is left to add the others again: the
+            // first of them by way starts it anew at the log's end
+            None if g.next == 0 || (g.behind.contains(&me) && allowed.iter().all(|w| g.behind.contains(w)) && allowed.first() == Some(&me)) => {
+                restart = g.next > 0;
+                if let Some(mut old) = self.load(gid) {
+                    let _ = old.delete(self.provider.storage());
+                }
                 MlsGroup::new_with_group_id(&self.provider, &signer, &create_config(), GroupId::from_slice(gid), self.credential())
                     .map_err(|e| format!("no group: {e:?}"))?
             }
@@ -675,7 +697,14 @@ impl KeyRing {
             self.restore(snap);
             return Ok(Some(false));
         }
-        let tag = Tag::next(g.tag.as_ref(), record_len, names_len, epoch, !removes.is_empty(), g.next);
+        // a group started anew starts a key no generation before it can
+        // have had: generations only ever move one a commit, so none
+        // reached this log position yet
+        let tag = if restart {
+            Tag { record: record_len, names: names_len, epoch, gen: g.next, after: g.next, starts: true }
+        } else {
+            Tag::next(g.tag.as_ref(), record_len, names_len, epoch, !removes.is_empty(), g.next)
+        };
         group.set_aad(tag.bytes());
         let made = group
             .commit_builder()
