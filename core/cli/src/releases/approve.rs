@@ -254,6 +254,8 @@ mod tests {
                 update_state_protocol: None,
                 release_signers: None,
                 service_contracts: None,
+                control_capabilities: None,
+                control_architecture: None,
             },
         );
         Build {

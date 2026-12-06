@@ -74,6 +74,10 @@ pub struct System {
     /// signed OS descriptor binds scheduler contracts to the software closure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_contracts: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_capabilities: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_architecture: Option<String>,
 }
 
 impl Release {
@@ -381,7 +385,34 @@ pub fn closure(system: &str) -> Result<System> {
         bail!("nix does not have the whole of {system}");
     }
     let (closure, bytes) = digest(&serde_json::from_slice(&output.stdout)?)?;
+    let control = match fs::read(Path::new(system).join("etc/commonty-control/config.json")) {
+        Ok(bytes) => Some(serde_json::from_slice::<serde_json::Value>(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let control_capabilities = control
+        .as_ref()
+        .map(|v| {
+            serde_json::from_value::<Vec<String>>(
+                v.get("capabilities")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
+            )
+        })
+        .transpose()?;
+    let control_architecture = control
+        .as_ref()
+        .map(|v| {
+            serde_json::from_value::<String>(
+                v.get("architecture")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
+            )
+        })
+        .transpose()?;
     Ok(System {
+        control_capabilities,
+        control_architecture,
         system: system.into(),
         closure,
         bytes,
@@ -621,6 +652,8 @@ mod tests {
                 update_state_protocol: Some(UPDATE_STATE_PROTOCOL),
                 release_signers: Some("a".repeat(64)),
                 service_contracts: Some("c".repeat(64)),
+                control_capabilities: None,
+                control_architecture: None,
             },
         );
         let mut current = target.clone();

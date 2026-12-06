@@ -1485,6 +1485,7 @@ name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "commonty-accounts-worker",
  "commonty-control-core",
  "commonty-control-worker",
  "ed25519-dalek 2.2.0",
@@ -1505,6 +1506,7 @@ name = "commonty-control-worker"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-accounts-core",
  "commonty-accounts-worker",
  "commonty-control-core",
  "ed25519-dalek 2.2.0",

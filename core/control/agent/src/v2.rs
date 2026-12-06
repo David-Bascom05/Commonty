@@ -24,11 +24,15 @@ pub struct Config {
     pub box_name: String,
     pub release_keys: Vec<String>,
     pub contracts: Vec<ServiceContract>,
+    pub capabilities: Vec<String>,
+    pub architecture: String,
     pub capacity: ResourceRequest,
     pub headroom: ResourceRequest,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Journal {
+    pub installed: Option<Config>,
+    pub registered: Option<String>,
     pub releases: commonty_control_worker::releases::ReleaseState,
     pub schema: u32,
     pub config_digest: String,
@@ -48,6 +52,7 @@ impl Config {
             || self.box_id == 0
             || self.box_epoch == 0
             || self.controller_epoch == 0
+            || self.architecture != std::env::consts::ARCH
             || !self.endpoint.starts_with("https://")
             || self.endpoint.ends_with('/')
         {
@@ -57,16 +62,64 @@ impl Config {
         commonty_control_worker::authority::key(&self.fleet)?;
         commonty_control_worker::contracts::validate_graph(&self.contracts)?;
         self.capacity.validate()?;
+        if !commonty_control_worker::protocol::capabilities_valid(&self.capabilities) {
+            return Err("invalid installed capability catalog".into());
+        }
         Ok(())
     }
     pub fn initialize(&self) -> Result<Journal, String> {
         self.validate()?;
         Ok(Journal {
             schema: 2,
+            installed: Some(self.clone()),
             config_digest: digest(&serde_json::to_vec(self).map_err(|e| e.to_string())?),
             ..Journal::default()
         })
     }
+}
+/// Called only after the runtime verifies the new running system's repository
+/// signature. Preserve replay floors and all exact-attempt work; never invent a
+/// fresh journal merely because an installed config digest changed.
+pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String> {
+    let old = journal
+        .installed
+        .as_ref()
+        .ok_or("original installed pins absent")?;
+    if old.fleet != config.fleet
+        || old.box_id != config.box_id
+        || old.box_epoch != config.box_epoch
+        || old.controller_key != config.controller_key
+        || old.controller_epoch != config.controller_epoch
+        || old.authority_key != config.authority_key
+        || old.release_keys != config.release_keys
+    {
+        return Err(
+            "authority/epoch rotation requires its authenticated recovery transition".into(),
+        );
+    }
+    for assignment in journal.applied.values() {
+        let before = old
+            .contracts
+            .iter()
+            .find(|c| c.id == assignment.service)
+            .ok_or("old service contract absent")?;
+        let after = config
+            .contracts
+            .iter()
+            .find(|c| c.id == assignment.service)
+            .ok_or("release removes active service; drain first")?;
+        if before.adapter != after.adapter
+            || (!after.compatible_state.contains(&before.state_format)
+                && after.state_format != before.state_format)
+        {
+            return Err("release is incompatible with active service state; drain first".into());
+        }
+    }
+    journal.installed = Some(config.clone());
+    journal.config_digest = digest(&serde_json::to_vec(config).map_err(|e| e.to_string())?);
+    journal.pending = None;
+    journal.registered = None;
+    Ok(())
 }
 pub fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     crate::save_value(path, journal)
@@ -123,6 +176,17 @@ pub fn verify(
             .iter()
             .find(|c| c.id == a.service)
             .ok_or("uninstalled adapter")?;
+        let continuing_job = a.job.as_ref().is_some_and(|job| {
+            journal.applied.get(&a.id).is_some_and(|old| {
+                old.job.as_ref() == Some(job)
+                    && old.resources == a.resources
+                    && old.contract == a.contract
+                    && old.release == a.release
+                    && old.box_id == a.box_id
+                    && old.box_epoch == a.box_epoch
+                    && old.generation == a.generation
+            })
+        });
         if a.box_id != config.box_id
             || a.box_epoch != config.box_epoch
             || !a.desired
@@ -132,10 +196,11 @@ pub fn verify(
                 .admitted
                 .get(&config.box_name)
                 .is_none_or(|r| {
-                    r.release != a.release
+                    (!continuing_job && r.release != a.release)
                         || digest(r.signed.message.as_bytes()) != plan.release_descriptor
                 })
-            || a.contract != digest(&serde_json::to_vec(contract).map_err(|e| e.to_string())?)
+            || (!continuing_job
+                && a.contract != digest(&serde_json::to_vec(contract).map_err(|e| e.to_string())?))
             || plan.assignments[..i]
                 .iter()
                 .any(|old| old.id == a.id || (a.job.is_none() && old.service == a.service))
@@ -154,6 +219,14 @@ pub fn verify(
                     || job.contract != a.contract
                     || job.release != a.release
                     || job.requirements != a.resources
+                    || job
+                        .architecture
+                        .as_ref()
+                        .is_some_and(|a| a != std::env::consts::ARCH)
+                    || job
+                        .capabilities
+                        .iter()
+                        .any(|c| !config.capabilities.contains(c))
                     || job.budget_minutes == 0
                     || job.budget_minutes > 10080
                     || !commonty_control_worker::protocol::reference(&job.subject)
@@ -279,13 +352,15 @@ pub fn report(
         .sequence
         .checked_add(1)
         .ok_or("report sequence exhausted")?;
+    let (pressure, emergency) = local_pressure(&config.headroom);
     let payload = Report {
         failed: journal.failed.clone(),
         applied: journal.applied.keys().copied().collect(),
         stopped: journal.stopped.clone(),
         candidates: journal.candidates.clone(),
         acknowledged_events: journal.events.clone(),
-        pressure: false,
+        pressure,
+        emergency,
     };
     let req = Envelope {
         fleet: config.fleet.clone(),
@@ -317,4 +392,37 @@ pub fn receive(
     journal.candidates.clear();
     journal.events.clear();
     Ok(())
+}
+
+/// A cooperative observation only: the controller cannot use it as ownership,
+/// release or demand authority. Kernel full-stall pressure plus critically low
+/// available memory signals that reclaim is already failing to keep up.
+fn local_pressure(headroom: &ResourceRequest) -> (bool, bool) {
+    let Ok(memory) = std::fs::read_to_string("/proc/meminfo") else {
+        return (false, false);
+    };
+    let available = memory
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("MemAvailable:")
+                .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+        })
+        .unwrap_or(u64::MAX)
+        .saturating_mul(1024);
+    let threshold = headroom.memory_bytes.max(64 * 1024 * 1024);
+    let full = std::fs::read_to_string("/proc/pressure/memory")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|line| line.starts_with("full "))
+                .and_then(|line| {
+                    line.split_whitespace()
+                        .find_map(|p| p.strip_prefix("avg10=")?.parse::<f64>().ok())
+                })
+        })
+        .unwrap_or(0.0);
+    (
+        available < threshold,
+        available < threshold / 4 && full >= 10.0,
+    )
 }

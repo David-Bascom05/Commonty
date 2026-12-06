@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 [dependencies]
+commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 commonty-control-core = { path = "../core" }
 commonty-control-worker = { path = "../worker", features = ["library"] }
 ed25519-dalek = "2"

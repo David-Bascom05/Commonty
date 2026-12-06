@@ -13,6 +13,8 @@ let
     box_name = config.networking.hostName;
     release_keys = config.commonty.fleet.releaseKeys;
     contracts = cfg.contracts;
+    capabilities = lib.sort builtins.lessThan (lib.unique cfg.capabilities);
+    architecture = pkgs.stdenv.hostPlatform.parsed.cpu.name;
     authority_key = config.commonty.fleet.usersNamesKey;
     pair_endpoint = cfg.pairEndpoint;
   };
@@ -45,6 +47,11 @@ in
       type = lib.types.listOf lib.types.attrs;
       default = [ ];
       description = "Repository-defined v2 service contracts bound by the signed release descriptor.";
+    };
+    capabilities = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Installed image/device capability catalog, authenticated by the signed OS release.";
     };
     pairEndpoint = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

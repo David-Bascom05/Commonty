@@ -23,6 +23,8 @@ pub struct InstalledRelease {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Deployment {
     pub control: Config,
+    #[serde(default)]
+    pub box_domain: Option<String>,
     pub release_keys: Vec<String>,
     pub pins: Vec<Pin>,
     pub installed: BTreeMap<String, InstalledRelease>,
@@ -74,6 +76,13 @@ impl Deployment {
                 now,
             )?;
             let mut node = pin.node.clone();
+            if let Some(capabilities) = &admitted.capabilities {
+                node.capabilities = capabilities.clone();
+            }
+            if let Some(architecture) = &admitted.architecture {
+                node.architecture = architecture.clone();
+            }
+            node.origins = pin.origins.clone();
             node.endpoint = pin.origins.get(&crate::protocol::CI_SERVICE).cloned();
             node.release = admitted.release.clone();
             node.release_counter = admitted.counter;

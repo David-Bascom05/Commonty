@@ -18,3 +18,7 @@ pub mod resources;
 #[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod v2glue;
 pub mod pairing;
+
+pub mod lifecycle;
+
+pub mod enrollment;

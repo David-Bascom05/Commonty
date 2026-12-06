@@ -12,7 +12,12 @@ fn fault(e: impl ToString) -> Error {
 }
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    if req.path().starts_with("/v2/") && req.path() != "/v2/maintenance" {
+    if req.path().starts_with("/v2/")
+        && !matches!(
+            req.path().as_str(),
+            "/v2/maintenance" | "/v2/authority-changed"
+        )
+    {
         return env
             .durable_object("CONTROL_V2")?
             .get_by_name("fleet")?

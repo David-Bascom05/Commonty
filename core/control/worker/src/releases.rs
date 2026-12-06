@@ -1,7 +1,7 @@
 //! The control plane consumes the same SSH-signed OS release descriptors as the
 //! updater. A box report and a controller signature never authorize software.
 use crate::{
-    contracts::{validate_graph, ServiceContract},
+    contracts::{ServiceContract, validate_graph},
     wire::digest,
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ struct System {
     system: String,
     closure: String,
     service_contracts: Option<String>,
+    control_capabilities: Option<Vec<String>>,
+    control_architecture: Option<String>,
     update_state_protocol: Option<u32>,
     release_signers: Option<String>,
 }
@@ -42,10 +44,13 @@ pub struct ReleaseState {
     pub withdrawn: BTreeSet<u64>,
     pub paused: BTreeSet<u64>,
     pub admitted: BTreeMap<String, AdmittedContracts>,
+    pub history: BTreeMap<String, AdmittedContracts>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AdmittedContracts {
     pub signed: SignedRelease,
+    pub capabilities: Option<Vec<String>>,
+    pub architecture: Option<String>,
     pub system: String,
     pub counter: u64,
     pub release: String,
@@ -117,7 +122,16 @@ impl ReleaseState {
                 return Err("rollback would change release signing trust".into());
             }
         }
+        if system
+            .control_capabilities
+            .as_ref()
+            .is_some_and(|c| !crate::protocol::capabilities_valid(c))
+        {
+            return Err("signed capability catalog is noncanonical or oversized".into());
+        }
         let admitted = AdmittedContracts {
+            capabilities: system.control_capabilities.clone(),
+            architecture: system.control_architecture.clone(),
             signed: signed.clone(),
             system: system.system.clone(),
             counter: release.counter,
@@ -127,10 +141,10 @@ impl ReleaseState {
             contracts,
         };
         if release.counter == self.high_water
-            && self
-                .admitted
-                .get(installed_box)
-                .is_some_and(|old| old.digest != admitted.digest || old.release != admitted.release)
+            && self.admitted.get(installed_box).is_some_and(|old| {
+                old.counter == release.counter
+                    && (old.digest != admitted.digest || old.release != admitted.release)
+            })
         {
             return Err("conflicting release authorization".into());
         }
@@ -138,6 +152,14 @@ impl ReleaseState {
             self.withdrawn.insert(rollback.withdrawn);
         }
         self.high_water = release.counter;
+        self.history.insert(
+            format!(
+                "{}/{}",
+                crate::wire::digest(signed.message.as_bytes()),
+                installed_box
+            ),
+            admitted.clone(),
+        );
         self.admitted.insert(installed_box.into(), admitted.clone());
         Ok(admitted)
     }

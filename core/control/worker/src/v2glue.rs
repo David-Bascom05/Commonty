@@ -125,7 +125,7 @@ impl ControllerV2 {
         durable::save(&mut store, engine).map_err(fault)?;
         store.gc()
     }
-    fn report(&self, bytes: &[u8], attached: Option<(u64, u64)>) -> Result<Envelope> {
+    async fn report(&self, bytes: &[u8], attached: Option<(u64, u64)>) -> Result<Envelope> {
         if bytes.len() > MAX_WIRE {
             return Err(fault("report bounds"));
         }
@@ -135,6 +135,21 @@ impl ControllerV2 {
         }
         let config = self.config()?;
         let signer = self.signer()?;
+        let now = Date::now().as_millis() / 1000;
+        let before = self.load(&config, now)?;
+        let node = before
+            .state
+            .nodes
+            .get(&req.sender)
+            .ok_or_else(|| fault("unknown box identity"))?;
+        req.verify(&node.key, &config.control.fleet, "control-v2", now)
+            .map_err(fault)?;
+        if req.epoch != node.epoch {
+            return Err(fault("box epoch changed"));
+        }
+        // During an authority outage reports still acknowledge existing work.
+        // The persisted expiry prevents fresh placement once the cache lapses.
+        let _ = self.refresh_lifecycle(false).await;
         let now = Date::now().as_millis() / 1000;
         let mut engine = self.load(&config, now)?;
         let reply = engine
@@ -148,6 +163,84 @@ impl ControllerV2 {
             .storage()
             .set_alarm(std::time::Duration::from_secs(30))
             .await
+    }
+    async fn refresh_lifecycle(&self, force: bool) -> Result<()> {
+        let config = self.config()?;
+        let signer = self.signer()?;
+        let now = Date::now().as_millis() / 1000;
+        let mut engine = self.load(&config, now)?;
+        if !force && engine.state.authority_until > now.saturating_add(5) {
+            return Ok(());
+        }
+        let challenge = engine
+            .challenges
+            .issue(
+                &config.control.controller,
+                &config.control.fleet,
+                now,
+                &signer,
+            )
+            .map_err(fault)?;
+        self.save(&engine)?;
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post).with_body(Some(serde_json::to_string(&serde_json::json!({"nonce":crate::authority::key(&challenge.nonce).map_err(fault)?})).map_err(fault)?.into()));
+        let service = self.env.service("USERS")?;
+        let work = Box::pin(service.fetch("https://users/v1/fleet/lifecycle", Some(init)));
+        let timeout = Box::pin(Delay::from(std::time::Duration::from_secs(5)));
+        let mut response = match futures_util::future::select(work, timeout).await {
+            futures_util::future::Either::Left((r, _)) => r?,
+            futures_util::future::Either::Right((_, _)) => {
+                return Err(fault("lifecycle authority timed out"));
+            }
+        };
+        if response.status_code() != 200 {
+            return Err(fault("current lifecycle unavailable"));
+        }
+        let bytes = bounded_body(&mut response, 2 * 1024 * 1024).await?;
+        let snapshot = serde_json::from_slice(&bytes).map_err(fault)?;
+        let now = Date::now().as_millis() / 1000;
+        let mut current = self.load(&config, now)?;
+        current
+            .lifecycle(&config.control, &snapshot, &challenge.nonce, now)
+            .map_err(fault)?;
+        self.save(&current)
+    }
+    async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
+        let config = self.config()?;
+        request
+            .verify(&config.control.fleet, Date::now().as_millis() / 1000)
+            .map_err(fault)?;
+        self.refresh_lifecycle(true).await?;
+        let registration: crate::enrollment::Registration =
+            serde_json::from_str(&request.payload).map_err(fault)?;
+        let proof = &registration.authority;
+        if hex::encode(proof.subject) != request.subject
+            || hex::encode(proof.nonce) != request.nonce
+            || hex::encode(proof.scope) != registration.metadata.scope().map_err(fault)?
+        {
+            return Err(fault("box receipt request scope"));
+        }
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post)
+            .with_body(Some(serde_json::to_string(proof).map_err(fault)?.into()));
+        let mut response = self
+            .env
+            .service("USERS")?
+            .fetch("https://users/v1/fleet/box-authorize", Some(init))
+            .await?;
+        if response.status_code() != 200 {
+            return Err(fault("current box enrollment refused"));
+        }
+        let receipt =
+            serde_json::from_slice(&bounded_body(&mut response, 16384).await?).map_err(fault)?;
+        let now = Date::now().as_millis() / 1000;
+        let signer = self.signer()?;
+        let mut engine = self.load(&config, now)?;
+        let reply = engine
+            .register(&config, request, &receipt, home, now, &signer)
+            .map_err(fault)?;
+        self.save(&engine)?;
+        Ok(reply)
     }
     async fn resource_admin(&self, request: &ClientRequest) -> Result<Envelope> {
         use commonty_accounts_worker::{
@@ -195,7 +288,8 @@ impl ControllerV2 {
         if response.status_code() != 200 {
             return Err(fault("fresh accounts checkpoint unavailable"));
         }
-        let checkpoint: Checkpoint = response.json().await?;
+        let checkpoint: Checkpoint =
+            serde_json::from_slice(&bounded_body(&mut response, 4096).await?).map_err(fault)?;
         #[derive(serde::Deserialize)]
         struct Page {
             entries: Vec<Record>,
@@ -234,6 +328,56 @@ impl ControllerV2 {
         *self.accounts.borrow_mut() = Some(cache);
         Ok(reply)
     }
+    async fn probe_ready(&self) -> Result<()> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        let engine = self.load(&config, now)?;
+        let mut candidates: Vec<_> = engine
+            .state
+            .assignments
+            .values()
+            .filter(|a| a.desired && a.applied && a.job.is_none())
+            .filter_map(|a| {
+                let origin = engine
+                    .state
+                    .nodes
+                    .get(&a.box_id)?
+                    .origins
+                    .get(&a.service)?
+                    .clone();
+                let readiness = engine
+                    .state
+                    .services
+                    .get(&a.service)?
+                    .contract
+                    .readiness
+                    .clone();
+                Some((a.id, a.generation, origin, readiness))
+            })
+            .collect();
+        candidates.sort_by_key(|a| (a.0 <= engine.probe_cursor, a.0));
+        candidates.truncate(8);
+        // Concurrent bounded probes do not serialize untrusted response delays.
+        let results = futures_util::future::join_all(candidates.iter().map(
+            |(id, generation, origin, readiness)| async move {
+                (*id, *generation, probe(origin, readiness).await)
+            },
+        ))
+        .await;
+        let mut current = self.load(&config, Date::now().as_millis() / 1000)?;
+        for (id, generation, ready) in results {
+            current.probe_cursor = id;
+            if let Some(a) = current.state.assignments.get_mut(&id) {
+                if a.desired && a.generation == generation {
+                    a.ready = ready;
+                }
+            }
+        }
+        current
+            .reconcile(Date::now().as_millis() / 1000)
+            .map_err(fault)?;
+        self.save(&current)
+    }
     async fn route(&self, mut incoming: Request) -> Result<Response> {
         let path = incoming.path();
         let tail = path
@@ -261,11 +405,11 @@ impl ControllerV2 {
             .values()
             .filter(|a| a.service == service && a.desired && a.applied)
             .filter_map(|a| {
-                config
-                    .pins
-                    .iter()
-                    .find(|p| p.node.id == a.box_id)
-                    .and_then(|pin| pin.origins.get(&service))
+                engine
+                    .state
+                    .nodes
+                    .get(&a.box_id)
+                    .and_then(|node| node.origins.get(&service))
                     .map(|origin| (a.id, a.generation, origin.clone()))
             })
             .collect();
@@ -297,28 +441,7 @@ impl ControllerV2 {
             .map(|q| format!("?{q}"))
             .unwrap_or_default();
         for (id, generation, origin) in candidates {
-            let probe_url = format!("{origin}{}", contract.readiness.path);
-            let ready = match bounded_fetch(Request::new(&probe_url, Method::Get)?, 5).await {
-                Ok(mut reply) if reply.status_code() == 200 => {
-                    let mut stream = reply.stream()?;
-                    let mut bytes = Vec::new();
-                    let mut bounded = true;
-                    while let Some(part) = stream.next().await {
-                        let part = part?;
-                        if part.len() > 65536_usize.saturating_sub(bytes.len()) {
-                            bounded = false;
-                            break;
-                        }
-                        bytes.extend_from_slice(&part);
-                    }
-                    bounded
-                        && match &contract.readiness.digest {
-                            Some(expected) => crate::wire::digest(&bytes) == *expected,
-                            None => !contract.readiness.needs_data,
-                        }
-                }
-                _ => false,
-            };
+            let ready = probe(&origin, &contract.readiness).await;
             // Network await may have admitted a newer plan. Never overwrite it
             // with the pre-probe snapshot or mark a replacement ready.
             let time = Date::now().as_millis() / 1000;
@@ -365,6 +488,47 @@ impl ControllerV2 {
         }
         Response::error("no ready service endpoint", 503)
     }
+}
+async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
+    let Ok(request) = Request::new(&format!("{origin}{}", readiness.path), Method::Get) else {
+        return false;
+    };
+    let Ok(mut response) = bounded_fetch(request, 5).await else {
+        return false;
+    };
+    if response.status_code() != 200 {
+        return false;
+    }
+    let Ok(bytes) = bounded_body(&mut response, 65536).await else {
+        return false;
+    };
+    match &readiness.digest {
+        Some(d) => crate::wire::digest(&bytes) == *d,
+        None => !readiness.needs_data,
+    }
+}
+fn observed_home(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
+    use ed25519_dalek::Signer;
+    let ip = req
+        .headers()
+        .get("CF-Connecting-IP")?
+        .and_then(|s| s.parse::<std::net::IpAddr>().ok());
+    let prefix = match ip {
+        Some(std::net::IpAddr::V4(ip)) => {
+            let a = ip.octets();
+            vec![4, a[0], a[1], a[2]]
+        }
+        Some(std::net::IpAddr::V6(ip)) => {
+            let a = ip.octets();
+            let mut b = vec![6];
+            b.extend_from_slice(&a[..6]);
+            b
+        }
+        None => return Ok("unknown-observed-home".into()),
+    };
+    let mut bytes = b"commonty observed coarse network home v1\0".to_vec();
+    bytes.extend(prefix);
+    Ok(crate::wire::digest(&signer.sign(&bytes).to_bytes()))
 }
 async fn bounded_fetch(request: Request, seconds: u64) -> Result<Response> {
     let controller = AbortController::default();
@@ -417,6 +581,28 @@ impl DurableObject for ControllerV2 {
         if req.path().starts_with("/v2/route/") {
             return self.route(req).await;
         }
+        if req.path() == "/v2/authority-changed" {
+            self.refresh_lifecycle(true).await?;
+            for socket in self.state.get_websockets() {
+                let _ = socket.send_with_str("report-v2");
+            }
+            self.arm().await?;
+            return Response::ok("acknowledged");
+        }
+        if req.path().starts_with("/v2/installed/") && req.method() == Method::Get {
+            let name = req.path().trim_start_matches("/v2/installed/").to_string();
+            if name.is_empty()
+                || name.len() > 64
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return Response::error("invalid box name", 400);
+            }
+            let config = self.config()?;
+            return match config.installed.get(&name) {
+                Some(installed) => Response::from_json(&installed.signed),
+                None => Response::error("box release not published", 404),
+            };
+        }
         if req.path().starts_with("/v2/releases/") && req.method() == Method::Get {
             let digest = req.path().trim_start_matches("/v2/releases/").to_owned();
             let config = self.config()?;
@@ -424,7 +610,7 @@ impl DurableObject for ControllerV2 {
             let engine = self.load(&config, now)?;
             if let Some(release) = engine
                 .releases
-                .admitted
+                .history
                 .values()
                 .find(|r| crate::wire::digest(r.signed.message.as_bytes()) == digest)
             {
@@ -441,7 +627,7 @@ impl DurableObject for ControllerV2 {
                 return Response::error("handshake bounds", 413);
             }
             let envelope: Envelope = serde_json::from_str(&auth).map_err(fault)?;
-            let reply = self.report(auth.as_bytes(), None)?;
+            let reply = self.report(auth.as_bytes(), None).await?;
             let tag = format!("box/{}", envelope.sender);
             // One hibernatable socket per enrolled identity, not per attacker
             // supplied session ID. No unauthenticated connection is accepted.
@@ -487,15 +673,32 @@ impl DurableObject for ControllerV2 {
             bytes.extend_from_slice(&chunk);
         }
         let reply = if req.path() == "/v2/report" {
-            self.report(&bytes, None)?
+            self.report(&bytes, None).await?
         } else {
             let request: ClientRequest = serde_json::from_slice(&bytes).map_err(fault)?;
+            if request.operation == "box-register" {
+                // Coarse observed network home is only a diversity hint, never
+                // owner identity. No client-chosen home earns independence.
+                let home = observed_home(&req, &self.signer()?)?;
+                let reply = self.register(&request, &home).await?;
+                self.arm().await?;
+                return Response::from_json(&reply);
+            }
             if request.operation == "resource-admin" {
                 let reply = self.resource_admin(&request).await?;
                 self.arm().await?;
                 return Response::from_json(&reply);
             }
             let config = self.config()?;
+            request
+                .verify(&config.control.fleet, Date::now().as_millis() / 1000)
+                .map_err(fault)?;
+            if matches!(
+                request.operation.as_str(),
+                "submit" | "renew" | "prepare" | "start" | "approve" | "commit" | "box-challenge"
+            ) {
+                self.refresh_lifecycle(true).await?;
+            }
             let signer = self.signer()?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
@@ -509,6 +712,8 @@ impl DurableObject for ControllerV2 {
         Response::from_json(&reply)
     }
     async fn alarm(&self) -> Result<Response> {
+        let _ = self.refresh_lifecycle(false).await;
+        self.probe_ready().await?;
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         let mut engine = self.load(&config, now)?;
@@ -572,7 +777,10 @@ impl DurableObject for ControllerV2 {
                 }
             }
         }
-        match self.report(&bytes, Some((connection.box_id, connection.epoch))) {
+        match self
+            .report(&bytes, Some((connection.box_id, connection.epoch)))
+            .await
+        {
             Ok(reply) => {
                 let req: Envelope = serde_json::from_slice(&bytes).map_err(fault)?;
                 connection.sequence = req.sequence;

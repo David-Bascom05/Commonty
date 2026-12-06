@@ -3,12 +3,12 @@
 use crate::{
     authority::key,
     contracts::NamedResource,
-    protocol::{reference, JobAssignment, JobSubmission},
+    protocol::{JobAssignment, JobSubmission, reference},
     scheduler::Node,
     wire::digest,
 };
 use commonty_accounts_worker::{
-    fleet::{verify_admin, AdminCommand},
+    fleet::{AdminCommand, verify_admin},
     service::State as Accounts,
 };
 use serde::{Deserialize, Serialize};
@@ -164,6 +164,8 @@ impl Catalog {
                 id: assignment.job.clone(),
                 service: crate::protocol::CI_SERVICE,
                 manifest: assignment.manifest.clone(),
+                architecture: assignment.architecture.clone(),
+                capabilities: assignment.capabilities.clone(),
                 requirements: assignment.requirements.clone(),
                 effect: assignment.effect,
                 authorization: vec![],
@@ -173,4 +175,15 @@ impl Catalog {
             now,
         )
     }
+}
+
+/// Signed via the recipient's ClientRequest, after its actual destination has
+/// durably revoked this exact assignment. A box stop report cannot invoke it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Released {
+    pub assignment: u64,
+    pub generation: u64,
+    pub controller_epoch: u64,
+    pub resource: String,
 }
