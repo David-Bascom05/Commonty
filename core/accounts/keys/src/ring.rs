@@ -274,9 +274,12 @@ impl KeyRing {
     ) -> Result<Step, String> {
         loop {
             let from = self.groups[gid].next;
-            let (count, page) = self.net(t).read(gid, from)?;
+            let (count, base, page) = self.net(t).read(gid, from)?;
             if count < from {
                 return Ok(Step::Wait("the users service's log got shorter".into()));
+            }
+            if from < base {
+                return Ok(Step::Wait("too far behind the group: to be added again".into()));
             }
             if page.is_empty() {
                 return Ok(Step::Next);
@@ -420,11 +423,11 @@ impl KeyRing {
         // a key is only ever taken for an epoch before the commit's: the
         // commit's own comes from the group, and later ones do not exist yet
         let g = self.group_mut(gid);
-        let wrong = |(e, k): &(u64, [u8; 32])| *e > tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
+        let wrong = |((e, _), k): &((u64, u64), [u8; 32])| *e > tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
         if msg.keys.iter().any(wrong) {
             return None;
         }
-        for (e, k) in &msg.keys {
+        for ((e, _), k) in &msg.keys {
             g.keys.entry(*e).or_insert_with(|| Zeroizing::new(*k));
         }
         Some(())
@@ -487,7 +490,7 @@ impl KeyRing {
         let g = &self.groups[gid];
         // the Welcome's own epoch comes from its sender, a holder of it there;
         // no key past it is ever taken
-        let wrong = |(e, k): &(u64, [u8; 32])| *e > msg.tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
+        let wrong = |((e, _), k): &((u64, u64), [u8; 32])| *e > msg.tag.epoch || g.keys.get(e).is_some_and(|h| **h != *k);
         if !ok || msg.keys.iter().any(wrong) {
             self.restore(snap);
             refuse("a Welcome into a group the record does not make");
@@ -495,7 +498,7 @@ impl KeyRing {
         }
         let g = self.group_mut(gid);
         g.tag = Some(msg.tag);
-        for (e, k) in &msg.keys {
+        for ((e, _), k) in &msg.keys {
             g.keys.entry(*e).or_insert_with(|| Zeroizing::new(*k));
         }
         Ok(Step::Next)
@@ -543,7 +546,7 @@ impl KeyRing {
         let mut adds = Vec::new();
         if !missing.is_empty() {
             let mut added = BTreeSet::new();
-            for (way, kp) in self.net(t).take(&missing)? {
+            for (way, kp) in self.net(t).take(&g.record, &g.at, &missing)? {
                 let Ok(kp) = KeyPackageIn::tls_deserialize_exact(&kp) else { continue };
                 let Ok(kp) = kp.validate(self.provider.crypto(), ProtocolVersion::Mls10) else { continue };
                 let leaf = kp.leaf_node();
@@ -561,10 +564,14 @@ impl KeyRing {
             self.restore(snap);
             return Ok(Some(false));
         }
+        // generations within a record epoch are not used yet: every key is
+        // generation 0, started by the first commit of its epoch
         let tag = Tag {
             record: record_len,
             names: names_len,
             epoch,
+            gen: 0,
+            starts: new_epoch,
         };
         group.set_aad(tag.bytes());
         let made = group
@@ -589,7 +596,7 @@ impl KeyRing {
         }
         let msg = KeysMsg {
             tag,
-            keys: keys.iter().map(|(e, k)| (*e, **k)).collect(),
+            keys: keys.iter().map(|(e, k)| ((*e, 0), **k)).collect(),
         };
         let sealed = group
             .create_message(&self.provider, &signer, &msg.encode())

@@ -71,12 +71,15 @@ impl Mls<'_> {
         Ok((v["count"].as_u64().unwrap_or(0), v["last"].as_bool().unwrap_or(false)))
     }
 
-    // one package for each way that has one
-    pub fn take(&self, ways: &[Key]) -> Result<Vec<(Key, Vec<u8>)>, String> {
+    // one package for each way that has one, to add it to the set at `at`
+    pub fn take(&self, record: &Key, at: &Where, ways: &[Key]) -> Result<Vec<(Key, Vec<u8>)>, String> {
         let mut out = Vec::new();
+        let place = place_bytes(at);
         for chunk in ways.chunks(commonty_accounts_worker::mls::TAKE_MAX) {
-            let body = json!({ "ways": chunk.iter().map(hex::encode).collect::<Vec<_>>() });
-            let v = self.ok("POST", "/v1/mls/keypackages/take", &self.signed("take", &take_payload(chunk), body))?;
+            let body = json!({ "record": hex::encode(record), "place": hex::encode(&place),
+                               "ways": chunk.iter().map(hex::encode).collect::<Vec<_>>() });
+            let payload = take_payload(record, &place, chunk);
+            let v = self.ok("POST", "/v1/mls/keypackages/take", &self.signed("take", &payload, body))?;
             for e in v.as_array().ok_or("the users service's packages are not a list")? {
                 let (Some(w), Some(kp)) = (e["way"].as_str().and_then(hex32), e["kp"].as_str()) else {
                     continue;
@@ -103,15 +106,17 @@ impl Mls<'_> {
         }
     }
 
-    // a group's bundles from `from` on (one page)
-    pub fn read(&self, group: &Key, from: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+    // a group's bundles from `from` on (one page): the log's length, the
+    // first bundle it still keeps, and the page
+    pub fn read(&self, group: &Key, from: u64) -> Result<(u64, u64, Vec<Vec<u8>>), String> {
         let v = self.ok("GET", &format!("/v1/mls/log/{}?from={from}", hex::encode(group)), b"")?;
         let count = v["count"].as_u64().unwrap_or(0);
+        let base = v["base"].as_u64().unwrap_or(0);
         let mut out = Vec::new();
         for b in v["bundles"].as_array().ok_or("the users service's log is not a list")? {
             // an entry that is not base64 is kept as nothing: members skip it
             out.push(b.as_str().and_then(|s| B64.decode(s).ok()).unwrap_or_default());
         }
-        Ok((count, out))
+        Ok((count, base, out))
     }
 }

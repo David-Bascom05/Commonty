@@ -603,8 +603,15 @@ Not yet:
 - The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
 - Closing an account.
-- Organisations' keys through MLS, and re-encrypting older data in the
-  background after a set moves on.
+- Organisations in the app: built and hidden (`ORGANISATIONS` in
+  app/tauri/src/org.rs, the users Worker's /v1/mls routes off) until
+  someone added to a space opens its things on their devices. The key ring
+  (`core/accounts/keys`, one MLS group per key set) is built; open from
+  review (2026-12-05): a revoked device or a removed account keeps a set's
+  key until the record moves that set to a new epoch, and a device shown
+  two commits swapped by a lying Worker can end with a key that is not the
+  others'. The app does not use the key ring yet, and older data is not yet
+  re-encrypted after a set moves on.
 - Organisations owning storage: their files, repositories and albums are
   not stored yet, so services check the ladder only where they can (Git's
   check above is ready for organisations' repositories, not yet called).

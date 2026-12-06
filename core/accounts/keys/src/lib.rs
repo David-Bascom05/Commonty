@@ -7,16 +7,22 @@
 //!
 //! The users Worker only orders each group's bundles (worker/src/mls.rs).
 //! Every device checks each commit against the access record and the names
-//! log at the place the commit names, and takes the set's key for a record
-//! epoch from the first commit made for that epoch: a commit that removes
-//! everyone who lost the set before the key exists. A commit whose
+//! log at the place the commit names. A set's key is named by the record's
+//! epoch and a generation: the first commit of an epoch starts generation 0,
+//! and every commit that removes a leaf (someone losing the set, a way
+//! revoked, an account gone from the fleet) starts the next, each an MLS
+//! exporter secret of the group after it, so whoever it removed never derives
+//! it. New data is sealed under the newest. A commit whose
 //! membership is wrong is refused by every honest device alike, so they stay
 //! together and the stranger's branch is left alone.
 //!
 //! Older keys reach a new member sealed in the group: every bundle carries,
 //! encrypted in the epoch its commit starts, every key of the set its sender
-//! holds. Joiners read it right after their Welcome; members check it against
-//! what they derived themselves.
+//! holds, never one after the commit's own. Members check it against what
+//! they derived themselves; a joiner derives the commit's own key when that
+//! commit started it, and otherwise takes it from the committer, a holder of
+//! it at that place in the record (a lie there denies the joiner, never
+//! leaks a key).
 
 #![forbid(unsafe_code)]
 
@@ -28,4 +34,4 @@ mod wire;
 pub use net::Mls;
 pub use ring::{KeyRing, SetState, Synced, CIPHERSUITE, KEY_LABEL};
 pub use truth::Truth;
-pub use wire::{Bundle, KeysMsg, Tag};
+pub use wire::{Bundle, KeyId, KeysMsg, Tag};
