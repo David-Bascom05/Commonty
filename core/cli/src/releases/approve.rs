@@ -252,6 +252,7 @@ mod tests {
                 closure: "c".into(),
                 bytes: 1,
                 update_state_protocol: None,
+                release_signers: None,
             },
         );
         Build {

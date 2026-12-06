@@ -129,3 +129,19 @@ with subtest("signed rollback starts outside the window and preserves user data"
     put()
     assert update() == 0
     assert state()["counter"] == n + 1 and running() == RELEASES[windowed]
+
+with subtest("even a signed rollback cannot restore an older release trust configuration"):
+    bad = json.loads(json.dumps(order))
+    bad["counter"] = n + 2
+    bad["rollback"]["withdrawn"] = n + 1
+    bad["boxes"]["box"]["release_signers"] = "0" * 64
+    worker.succeed(
+        f"echo {shlex.quote(json.dumps(bad))} > /srv/release/release.json",
+        "rm /srv/release/release.json.sig",
+        "ssh-keygen -q -Y sign -n commonty-release -f /tmp/rollback-key /srv/release/release.json",
+    )
+    assert update() == 1
+    said("rollback cannot change this box's release-signing trust")
+    assert state()["counter"] == n + 1 and state()["authorized"] == n + 1, state()
+    assert n + 1 not in state()["withdrawn"], state()
+    assert running() == RELEASES[windowed]

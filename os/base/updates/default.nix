@@ -130,7 +130,8 @@ in
   config = lib.mkIf (fleet.releaseSources != [ ]) {
     # Part of the signed closure/manifest. Older agents cannot safely carry
     # the monotonic authorization and withdrawal records through a rollback.
-    environment.etc."commonty/update-state-protocol".text = "1\n";
+    environment.etc."commonty/update-state-protocol".text = "2\n";
+    environment.etc."commonty/release-signers".source = signers;
     # a new entry has two tries at booting well, then the one before it boots
     boot.lanzaboote.bootCounting.initialTries = 2;
 

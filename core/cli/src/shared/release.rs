@@ -22,9 +22,10 @@ pub const OS_INDEX: &str = "os.json";
 pub const MOST_INDEX: u64 = 64 * 1024;
 /// A release lists each box's system: far less than this
 pub const MOST_RELEASE: u64 = 1_000_000;
-/// Version 1 preserves both the authorization high-water mark and withdrawals
-/// across failed trials and restarts. Unknown versions require a newer agent.
-pub const UPDATE_STATE_PROTOCOL: u32 = 1;
+/// Version 2 preserves the authorization high-water mark and withdrawals and
+/// refuses rollback across release-signing trust changes. Unknown versions
+/// require a newer agent.
+pub const UPDATE_STATE_PROTOCOL: u32 = 2;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Release {
@@ -65,6 +66,10 @@ pub struct System {
     pub bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_state_protocol: Option<u32>,
+    /// Digest of the release-signing trust in the original image. Rollback
+    /// must not restore a revoked release key with the older software.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_signers: Option<String>,
 }
 
 impl Release {
@@ -80,6 +85,13 @@ impl Release {
                     .any(|s| s.update_state_protocol != Some(UPDATE_STATE_PROTOCOL))
             {
                 bail!("the rollback target must preserve the supported updater security-state protocol");
+            }
+            if self.boxes.values().any(|s| {
+                s.release_signers
+                    .as_ref()
+                    .is_none_or(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+            }) {
+                bail!("a rollback must bind the original release-signing trust");
             }
         }
         Ok(())
@@ -99,6 +111,13 @@ impl Release {
         }
         if current.boxes.is_empty() || current.boxes.keys().any(|n| !target.boxes.contains_key(n)) {
             bail!("the target must contain every box in the current release");
+        }
+        for (name, system) in &current.boxes {
+            if system.release_signers.is_none()
+                || system.release_signers != target.boxes[name].release_signers
+            {
+                bail!("rollback cannot change release-signing trust for {name}; use a new forward release");
+            }
         }
         let order = Release {
             counter: current
@@ -358,7 +377,17 @@ pub fn closure(system: &str) -> Result<System> {
         closure,
         bytes,
         update_state_protocol: update_state_protocol(Path::new(system))?,
+        release_signers: match fs::read(Path::new(system).join("etc/commonty/release-signers")) {
+            Ok(bytes) => Some(signers_digest(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        },
     })
+}
+
+pub fn signers_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn update_state_protocol(system: &Path) -> Result<Option<u32>> {
@@ -576,6 +605,7 @@ mod tests {
                 closure: "old-hash".into(),
                 bytes: 100,
                 update_state_protocol: Some(UPDATE_STATE_PROTOCOL),
+                release_signers: Some("a".repeat(64)),
             },
         );
         let mut current = target.clone();
@@ -630,7 +660,12 @@ mod tests {
         }
         assert!(Release::rollback_to(&target, &current, 30).is_err());
         assert!(Release::rollback_to(&current, &target, 19).is_err());
-        for protocol in [None, Some(0), Some(UPDATE_STATE_PROTOCOL + 1)] {
+        let mut old_trust = target.clone();
+        old_trust.boxes.get_mut("one").unwrap().release_signers = Some("b".repeat(64));
+        assert!(Release::rollback_to(&current, &old_trust, 30).is_err());
+        old_trust.boxes.get_mut("one").unwrap().release_signers = None;
+        assert!(Release::rollback_to(&current, &old_trust, 30).is_err());
+        for protocol in [None, Some(0), Some(1), Some(UPDATE_STATE_PROTOCOL + 1)] {
             let mut unsupported = target.clone();
             unsupported
                 .boxes

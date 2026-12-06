@@ -88,9 +88,13 @@ commonty rollback --target <signed-release-directory> --key <release-key> \
 The command verifies the published current release and the target, and requires
 the target's original Nix closures in the local store. It verifies their hashes;
 it does not rebuild older source. The signed target must declare updater
-security-state protocol 1, read from its original closure. Missing or unknown
+security-state protocol 2, read from its original closure. Missing or unknown
 protocols are refused by both the publisher and agent. This excludes agents
-that predate persistent authorization and withdrawal state. Every currently released box must have a target.
+that predate persistent authorization, withdrawals and rollback trust checks.
+The signed descriptor also binds the exact release-signers configuration in the
+original image. Publisher and agent refuse a rollback that changes this trust;
+restoring old software must not restore a revoked signing key. A compatible
+forward release is required when those configurations differ. Every currently released box must have a target.
 Without `--no-upload`, it uses the same publication path as `commonty release`.
 
 `--compatible` is an operator assertion, not an automatic migration check. Before

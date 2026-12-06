@@ -134,6 +134,12 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
         println!("release {} has nothing for this box", release.counter);
         return Ok(Taken::Nothing);
     };
+    if release.rollback.is_some()
+        && system.release_signers.as_deref()
+            != Some(release::signers_digest(&fs::read(&cli.signers)?).as_str())
+    {
+        bail!("rollback cannot change this box's release-signing trust; use a new forward release");
+    }
     match state.plan(release.counter) {
         Plan::Try => {}
         Plan::Old => return Ok(Taken::Nothing),
@@ -479,6 +485,10 @@ fn fetch(cli: &Cli, system: &System, place: &release::Place) -> Result<()> {
         || system
             .update_state_protocol
             .is_some_and(|p| here.update_state_protocol != Some(p))
+        || system
+            .release_signers
+            .as_ref()
+            .is_some_and(|s| here.release_signers.as_ref() != Some(s))
     {
         bail!("what arrived is not what was signed: refusing it");
     }
