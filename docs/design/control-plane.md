@@ -5,6 +5,12 @@ records settled requirements and marks the remaining decisions explicitly.
 The box lifecycle and rollout work in [os.md](os.md) is already assigned
 for implementation; a general service scheduler is a separate addition.
 
+The [prior-art review](control-plane-research.md) compares BOINC, Storj,
+Nomad, Kubernetes and HTCondor. It supports separating trusted coordination
+from untrusted execution, but identifies unresolved output-integrity,
+public-serving, fencing and controller-availability requirements. Hosting
+and the protocols below remain unselected until those gaps are resolved.
+
 ## Purpose
 
 Decide which services run, how many instances are needed, which boxes run
@@ -107,6 +113,36 @@ controller set and its membership changes; do not elect authority from
 arbitrary member boxes. Under either model, a controller outage must not
 promote an untrusted worker. Specify which existing work continues and
 which exclusive operations stop when their grants expire.
+
+### Acceptance and service trust boundaries
+
+Research-derived requirements for the draft, pending concrete protocols:
+
+- Every service contract identifies what a hostile host can read, forge or
+  disrupt, and who verifies its output. Separate encrypted/verifiable work,
+  owner-authorized private execution and work requiring trusted operators.
+  Ordinary container/VM isolation does not hide plaintext from its host.
+- Enforce authorization at trusted recipients as well as cooperative
+  workers. A malicious box can ignore stop/delete commands. Expiry and
+  revocation must affect grants, routes and accepted writes externally.
+- Two replicas improve availability but do not prove integrity. Multiple
+  devices do not establish independent owners or honest execution. A signed
+  worker result identifies its sender; release acceptance needs its own
+  trusted execution or verification policy.
+- Public data still needs authenticity. Do not serve arbitrary worker
+  HTML/JavaScript under a trusted site origin and rely on that code to
+  verify itself. Resolve trusted frontend delivery, authenticated objects
+  and freshness before extending public Git serving to hostile boxes.
+- A fencing number must be part of an authenticated, scoped grant checked
+  by the trusted destination. Expiring a scheduler lease alone cannot stop
+  a stale host committing writes or repeating an external side effect.
+- Define revocation freshness during partitions. Existing authorized work
+  may continue only within its stated limits; offline indefinite authority
+  cannot also promise immediate global revocation.
+
+Placement privacy remains unresolved: owner-only eligibility and home/owner
+separation must not silently disclose the ownership directory to the backend.
+The prior art above does not supply that privacy protocol.
 
 ## Requirement model to implement
 
@@ -233,5 +269,9 @@ service data/readiness and side-effect behavior, not just process counts.
 Test sustained normal load and ordinary scaling without CI interruption,
 underestimated jobs and sudden pressure handled by admission backoff, and
 the emergency path when interruption is unavoidable.
+Include hostile-worker tests for false results/health, self-assigned trust,
+credential copying, command replay, stale commits and public response
+tampering. Budget and test controller load, reconnect storms, rate limits
+and hosting-quota exhaustion before selecting its hosting model.
 No test or proof should claim guarantees beyond its stated trust and
 availability assumptions.
