@@ -2260,3 +2260,37 @@ fn sharing_and_key_distribution_obey_pending_removals_and_email_holds() {
     assert_eq!(read_as(&mut w, &rec, OWNER, 50).unwrap()["count"], 2);
     w.post("/v1/mls/keypackages", publish(&w)).unwrap();
 }
+
+#[test]
+fn signed_ban_keeps_recovery_and_export_and_orders_extension_before_purge() {
+    use commonty_accounts_core::policy::{self, Purpose, EXPORT_SECONDS};
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(2))), 50)).unwrap();
+    w.one(signed(&names_act(2, 1, Action::Claim(name("member-two"))), 2)).unwrap();
+    w.one(register(2, 1, 3, 4)).unwrap();
+    let change = |seq, change| Act::Policy(policy::Entry { signer: public(OWNER), target: public(2), seq, change });
+    let ban = change(1, policy::Change::Ban { at: w.now });
+    let mut forged = signed(&ban, 50);
+    forged.policy_time = Some(w.now + 1);
+    refused(w.one(forged), "bad signature");
+    w.one(signed(&ban, 50)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(st.access(&public(2), Purpose::ReadExisting, w.now));
+    assert!(!st.access(&public(2), Purpose::ContentWrite, w.now));
+    assert!(!st.access(&public(2), Purpose::FleetParticipation, w.now));
+    // Safe credential maintenance still works through the original device.
+    w.one(add_way(2, 4, 2, 5, DEVICE)).unwrap();
+    let deadline = w.now + EXPORT_SECONDS;
+    let old_purge = change(2, policy::Change::Purge { at: deadline });
+    w.one(signed(&change(2, policy::Change::Extend { deadline: deadline + 60 }), 50)).unwrap();
+    w.now = deadline;
+    refused(w.one(signed(&old_purge, 50)), "Revision");
+    let restored = w.restarted();
+    assert!(restored.state().access(&public(2), Purpose::ReadExisting, deadline));
+    assert!(!restored.state().access(&public(2), Purpose::JobSubmit, deadline));
+    w.now += 60;
+    w.one(signed(&change(3, policy::Change::Purge { at: w.now }), 50)).unwrap();
+    refused(w.one(signed(&change(4, policy::Change::Extend { deadline: deadline + 600 }), 50)), "Purged");
+    assert!(!w.s.state().access(&public(2), Purpose::ReadExisting, w.now));
+}
