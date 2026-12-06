@@ -561,6 +561,28 @@ impl Users {
         self.admin_act(account, by, Action::Remove(*target))
     }
 
+    fn policy_act(&self, account: &Key, by: &dyn Speaker, target: &Key, change: commonty_accounts_core::policy::Change) -> Result<(), String> {
+        use commonty_accounts_core::policy;
+        let st = self.state()?;
+        let seq = policy::current(&st.policies, target).revision.checked_add(1).ok_or("policy revision exhausted")?;
+        let act = Act::Policy(policy::Entry { signer: *account, target: *target, seq, change });
+        self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
+    }
+
+    pub fn ban_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
+        let at = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
+        self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Ban { at })
+    }
+
+    pub fn extend_export(&self, account: &Key, by: &dyn Speaker, target: &Key, deadline: u64) -> Result<(), String> {
+        self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Extend { deadline })
+    }
+
+    pub fn purge_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
+        let at = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
+        self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Purge { at })
+    }
+
     // the open invites, with the address each went to and when, for an admin
     pub fn open_invites(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<OpenInvite>, String> {
         let sig = by.sign(&commonty_accounts_worker::wire::invites_bytes(&self.owner, account, &by.public(), now));

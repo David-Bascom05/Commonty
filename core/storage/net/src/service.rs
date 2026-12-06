@@ -210,7 +210,8 @@ impl Repairer {
         }
         all.sort();
         all.dedup();
-        all.into_iter().filter(|o| !self.removed.has(o)).collect()
+        all.into_iter().filter(|o| !self.removed.has(o) && self.users.as_ref().is_none_or(|u|
+            u.allows(o, commonty_accounts_core::policy::Purpose::InternalRepair, now()).unwrap_or(false))).collect()
     }
 
     // Members an admin removed, from the users service's log checked whole:
@@ -223,9 +224,8 @@ impl Repairer {
         match u.removed() {
             Ok(roots) => match self.removed.note(&roots, now()) {
                 Ok(new) if !new.is_empty() => eprintln!(
-                    "removed: {} member(s) were removed by an admin: served nothing from now, erased after {} s",
-                    new.len(),
-                    self.removed.grace
+                    "removed: {} legacy member(s) removed; erasure requires an accepted terminal policy",
+                    new.len()
                 ),
                 Ok(_) => {}
                 Err(e) => eprintln!("removed: not kept: {e}"),
@@ -234,12 +234,17 @@ impl Repairer {
         }
     }
 
-    // each removed owner's space, once its grace has passed: the bytes freed
+    // No local grace timer authorizes deletion. A terminal purge in the same
+    // ordered log as extensions cannot be followed by an accepted extension.
     pub fn erase_removed(&self) -> u64 {
-        let t = now();
+        let Some(users) = &self.users else { return 0 };
+        let decisions = match users.purges() {
+            Ok(v) => v,
+            Err(e) => { eprintln!("purge deferred: {e}"); return 0; }
+        };
         let mut freed = 0;
-        for o in self.removed.due(t) {
-            match self.removed.erase(&self.cfg.data, &o, t) {
+        for decision in decisions {
+            match self.removed.erase_decision(&self.cfg.data, &decision) {
                 Ok(n) => {
                     freed += n;
                     eprintln!("removed: a removed owner's space erased, {n} bytes");

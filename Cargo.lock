@@ -1437,6 +1437,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "clap",
+ "commonty-accounts-core",
  "commonty-accounts-worker",
  "commonty-storage",
  "commonty-storage-core",

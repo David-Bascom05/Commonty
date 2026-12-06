@@ -2271,6 +2271,7 @@ fn signed_ban_keeps_recovery_and_export_and_orders_extension_before_purge() {
     w.one(register(2, 1, 3, 4)).unwrap();
     let change = |seq, change| Act::Policy(policy::Entry { signer: public(OWNER), target: public(2), seq, change });
     let ban = change(1, policy::Change::Ban { at: w.now });
+    refused(w.one(signed(&ban, 4)), "NotSpeaker");
     let mut forged = signed(&ban, 50);
     forged.policy_time = Some(w.now + 1);
     refused(w.one(forged), "bad signature");
