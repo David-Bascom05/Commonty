@@ -43,7 +43,6 @@ impl Device {
             }
         }
     }
-    pub(crate) fn privacy(&self) -> Result<DevicePrivacy, String> { self.with_client(|c| self.privacy_for(c)) }
 
     /// Prepublication is independent of enrollment: ordinary sign-in/unlock
     /// maintains the public roster even when this person owns no boxes.
@@ -59,25 +58,27 @@ impl Device {
 
     pub(crate) fn ban_account(&self, target: &[u8; 32]) -> Result<(), String> {
         let account = self.account_key()?; let users = self.users()?;
-        let key = self.with_client(|c| Ok(c.device_key()))?;
-        let registry = users.moderation(&account, &Speak(key.as_ref()))?;
-        if registry.records.is_empty() {
-            return self.with_client(|c| users.ban_member(&account, &Speak(c.device_key().as_ref()), target));
-        }
-        let checked = users.verify_moderation(&account, &Speak(key.as_ref()), registry)?;
-        let privacy = self.privacy()?;
-        let secrets = checked.registry().epochs.iter().map(|e| privacy.open_epoch(&users.owner(), &key.public(), e).map(|secret| (e.id, secret))).collect::<Result<Vec<_>, _>>()?;
-        let records = checked.registry().records.values().cloned().collect::<Vec<_>>();
-        self.with_client(|c| users.ban_with_partition(&account, &Speak(c.device_key().as_ref()), target, checked.registry().revision, &records, &secrets))
+        self.with_client(|client| {
+            let key = client.device_key();
+            let registry = users.moderation(&account, &Speak(key.as_ref()))?;
+            if registry.records.is_empty() { return users.ban_member(&account, &Speak(key.as_ref()), target); }
+            let checked = users.verify_moderation(&account, &Speak(key.as_ref()), registry)?;
+            let privacy = self.privacy_for(client)?;
+            let secrets = checked.registry().epochs.iter().map(|e| privacy.open_epoch(&users.owner(), &key.public(), e).map(|secret| (e.id, secret))).collect::<Result<Vec<_>, _>>()?;
+            let records = checked.registry().records.values().cloned().collect::<Vec<_>>();
+            users.ban_with_partition(&account, &Speak(key.as_ref()), target, checked.registry().revision, &records, &secrets)
+        })
     }
     pub(crate) fn moderation_owners(&self) -> Result<serde_json::Value, String> {
         let account = self.account_key()?; let users = self.users()?;
-        let key = self.with_client(|c| Ok(c.device_key()))?;
-        let checked = users.verify_moderation(&account, &Speak(key.as_ref()), users.moderation(&account, &Speak(key.as_ref()))?)?;
-        let privacy = self.privacy()?;
-        let secrets = checked.registry().epochs.iter().map(|e| privacy.open_epoch(&users.owner(), &key.public(), e).map(|secret| (e.id, secret))).collect::<Result<Vec<_>, _>>()?;
-        let owners = users.resolve_moderation(&checked, &secrets)?;
-        self.with_client(|_| Ok(serde_json::json!(owners.iter().map(|(subject, owner)| serde_json::json!({ "subject": hex::encode(subject), "account": hex::encode(owner) })).collect::<Vec<_>>())))
+        self.with_client(|client| {
+            let key = client.device_key();
+            let checked = users.verify_moderation(&account, &Speak(key.as_ref()), users.moderation(&account, &Speak(key.as_ref()))?)?;
+            let privacy = self.privacy_for(client)?;
+            let secrets = checked.registry().epochs.iter().map(|e| privacy.open_epoch(&users.owner(), &key.public(), e).map(|secret| (e.id, secret))).collect::<Result<Vec<_>, _>>()?;
+            let owners = users.resolve_moderation(&checked, &secrets)?;
+            Ok(serde_json::json!(owners.iter().map(|(subject, owner)| serde_json::json!({ "subject": hex::encode(subject), "account": hex::encode(owner) })).collect::<Vec<_>>()))
+        })
     }
 
     pub(crate) fn ownership_client(&self) -> Result<Enrollment, String> {

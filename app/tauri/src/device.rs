@@ -467,12 +467,12 @@ impl Device {
         // Local encrypted capture is always possible, even offline or banned.
         // Only fresh permitted content may leave the device; otherwise it stays
         // in the sealed inbox and unlock will recheck before replaying it.
-        let upload = self.inner().lock.is_unlocked()
-            && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
+        let unlocked = self.inner().lock.is_unlocked();
+        let upload = unlocked && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
         inner.locked(why);
-        if upload && inner.lock.is_unlocked() {
+        if upload && self.locking.load(std::sync::atomic::Ordering::SeqCst) == 0 && inner.lock.is_unlocked() {
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
                 return c.save().map_err(|e| e.to_string());
