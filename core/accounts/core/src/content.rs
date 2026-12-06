@@ -48,7 +48,7 @@ pub enum Refused {
 /// A deleted thing is a permanent tombstone; creating anew requires a new ID.
 #[allow(clippy::too_many_arguments)]
 pub fn advance(
-    access: &Access,
+    acl: &Access,
     account: &Key,
     service: Service,
     thing: &Thing,
@@ -63,10 +63,10 @@ pub fn advance(
         Operation::Reseal => Rung::Write,
         Operation::Delete => Rung::Owner,
     };
-    if !access::allows(access, account, &scope, rung) {
+    if !access::allows(acl, account, &scope, rung) {
         return Err(Refused::Permission);
     }
-    let keys = access::keyset_of(access, service, thing);
+    let keys = access::keyset_of(acl, service, thing);
     if !access::same_where(&keys.at, &next.keyset) || keys.epoch != next.epoch {
         return Err(Refused::Keyset);
     }
@@ -100,7 +100,7 @@ pub fn advance(
             {
                 return Err(Refused::Keyset);
             }
-            if !same_key(&old.protected, &next.protected) && !access::allows(access, account, &scope, Rung::Manage) {
+            if !same_key(&old.protected, &next.protected) && !access::allows(acl, account, &scope, Rung::Manage) {
                 return Err(Refused::Permission);
             }
             if operation == Operation::Reseal && (!same_key(&old.logical, &next.logical) || !same_key(&old.protected, &next.protected)) {
