@@ -994,7 +994,7 @@ impl Device {
                 match asked {
                     Some(p) => {
                         let until = p.since.saturating_add(p.wait);
-                        let hours = (until.saturating_sub(now()) + 3599) / 3600;
+                        let hours = until.saturating_sub(now()).div_ceil(3600);
                         Step {
                             done: false,
                             pending: Some(if p.by == me.public() && p.contestable {
