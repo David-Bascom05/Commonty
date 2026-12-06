@@ -709,3 +709,7 @@ filesystem durability, data-format compatibility, admin delegation or Worker
 rollout behavior. These CLI transitions have not been extracted with Aeneas,
 so this is model coverage, not a proof of the Rust implementation. The model uses
 Nat counters; the Rust publisher separately rejects u64 exhaustion.
+The transition model assumes the agent executes its rules. It does not constrain
+a hostile server that rewrites local state or ignores an order; admin-owned
+servers have no special trust, and external participation fencing is not proved
+by these local update invariants.

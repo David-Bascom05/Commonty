@@ -68,6 +68,15 @@ account-admin authority bridge, app controls and joined-box waves remain work
 listed in [the design](../design/os.md#implementation-and-checks). A Worker reply
 never authorizes unsigned software.
 
+All servers, including admin-owned boxes, are untrusted. Release and admin keys
+belong on client devices; box ownership does not confer signing authority.
+The checks below describe the normal agent's behavior. A hostile host can ignore
+an update, reset its local state or sign a false health report with its own box
+key. These reports establish origin and detect observed failures; they do not
+prove truthful execution. Participation revocation and fencing must be enforced
+outside those hosts at the partially trusted Cloudflare boundary. This slice
+does not implement that external enforcement or remotely verifiable erasure.
+
 To prepare a rollback from a directory holding an earlier `release.json` and
 `release.json.sig`:
 
