@@ -477,16 +477,18 @@ Not yet:
 - The users Worker's MLS memory (worker/src/mls.rs, 2026-12-05): bytes are
   counted per way in each group and per account across groups, for the
   account that posted, until they leave the window, and posts an hour per
-  way and per account. Under one hard ceiling for everything, ordinary
-  bundles stop short by a reserve; a small bundle without a Welcome (a
-  commit that removes a leaf is one: a few KiB) is never refused while its
-  way and account are within their small budgets (8 MiB a way, 32 MiB an
-  account): past the ceiling it makes room by evicting the oldest entries of
-  the accounts using the most, never a group's newest 64 or its newest
-  Welcome. The budgets are sized so an honest remover is never crowded out:
-  a device's own commits in a group's window (1024 entries) are a few MiB at
-  most, and others' use never counts against them; eviction only ever takes
-  from the heaviest users. A device that reads past an evicted entry asks to
+  way and per account. Under one hard ceiling for everything (48 MiB, well
+  inside a Durable Object's 128 MB), ordinary bundles stop 12 MiB short; a
+  small bundle without a Welcome (a commit that removes a leaf is one: a few
+  KiB) is never refused while its way and account are within their small
+  budgets (2 MiB a way, 4 MiB an account): past the ceiling it makes room by
+  evicting the oldest entries of the accounts using the most, never a
+  group's newest 64 or its newest Welcome, planned before anything changes.
+  The budgets are sized so an honest remover is never crowded out: a
+  device's own small commits are a few KiB each, hundreds before its budget
+  ends, and others' use never counts against them; eviction only ever takes
+  from the heaviest users. A post is refused only when nothing but groups'
+  newest entries is left to evict. A device that reads past an evicted entry asks to
   be added again only when the next commit shows it missed a real one.
 - Organisations owning storage: where an organisation's files, albums and
   private repositories live and how they are sealed under its key sets is
