@@ -246,10 +246,10 @@ impl Scanner {
         }
     }
 
-    // The repository's access record, from what its devices put beside it
-    // and what this box kept of it before (each change kept for good, so a
-    // device putting back a shorter record changes nothing): None for a
-    // repository without one, an error for one that does not check.
+    // The repository's access record: what this box kept of it before,
+    // extended by what its devices put beside it (access.rs, extend_record);
+    // only changes that check are kept, for good. None for a repository
+    // without one; an error for one that is not this space's.
     fn access_of(
         &self,
         live: &mut Public,
@@ -257,36 +257,41 @@ impl Scanner {
         owner: &Key,
         repo: &str,
     ) -> Result<Option<commonty_accounts_core::access::Access>, String> {
-        let base = format!("git/pub/{repo}/");
-        let mut changes: BTreeMap<u64, commonty_accounts::worker::orgs::Stored> = BTreeMap::new();
-        let mut keep = Public::new(vec![kept.clone()], repo);
-        for (area, from_live) in [(live, true), (&mut keep, false)] {
+        type Stored = commonty_accounts::worker::orgs::Stored;
+        let read = |area: &mut Public| -> Vec<Stored> {
+            let mut out = Vec::new();
             for n in area.names("access") {
                 let Ok(b) = area.get(&format!("access/{n}")) else { continue };
                 if hex(&commonty_git::record::id_of(&b)) != n {
                     continue;
                 }
-                let Ok(s) = serde_json::from_slice::<commonty_accounts::worker::orgs::Stored>(&b) else { continue };
-                if from_live {
-                    let name = format!("{base}access/{n}");
-                    if !kept.exists(&name).unwrap_or(false) {
-                        kept.put(&name, &b).map_err(|e| e.to_string())?;
-                    }
+                if let Ok(s) = serde_json::from_slice::<Stored>(&b) {
+                    out.push(s);
                 }
-                changes.entry(s.change.index).or_insert(s);
             }
-        }
-        if changes.is_empty() {
+            out
+        };
+        let had = read(&mut Public::new(vec![kept.clone()], repo));
+        let brought = read(live);
+        if had.is_empty() && brought.is_empty() {
             return Ok(None);
         }
         let Some(log) = self.names.log() else {
             return Err("an access record, and no names log to check it against".into());
         };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let mut all: Vec<_> = changes.into_values().collect();
-        crate::access::checked_record(log, &mut all, owner, now)
-            .map(Some)
-            .ok_or_else(|| "its access record does not check out against the names log".into())
+        let Some((access, taken)) = crate::access::extend_record(log, &had, &brought, owner, now) else {
+            return Err("its access record is not this space's, or does not check out".into());
+        };
+        let base = format!("git/pub/{repo}/");
+        for s in taken {
+            let b = serde_json::to_vec(&s).map_err(|e| e.to_string())?;
+            let name = format!("{base}access/{}", hex(&commonty_git::record::id_of(&b)));
+            if !kept.exists(&name).unwrap_or(false) {
+                kept.put(&name, &b).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(Some(access))
     }
 
     fn repo(
@@ -302,18 +307,30 @@ impl Scanner {
         // comes from its access record, each tip judged on its ref
         let access = self.access_of(&mut live, kept, owner, repo)?;
         let si = self.names.log().map(|l| l.state.signin.clone());
+        use commonty_accounts_core::access::Rung;
         let theirs = match (&access, &si) {
-            (Some(a), Some(si)) => Some(crate::access::repo_signers(a, si, owner, repo)),
+            (Some(a), Some(si)) => Some((
+                crate::access::repo_signers(a, si, owner, repo, Rung::Write),
+                crate::access::repo_signers(a, si, owner, repo, Rung::Manage),
+            )),
             _ => None,
         };
-        let signers = theirs.as_ref().unwrap_or(signers);
-        let counted = |l: &mut Loaded| {
-            if let (Some(a), Some(si)) = (&access, &si) {
-                crate::access::keep_counted(l, a, si, owner, repo);
+        // tips from those who may write, each then judged on its ref; the
+        // repository's own record from those who manage it
+        let load = |area: &mut Public| -> Loaded {
+            match &theirs {
+                Some((write, manage)) => {
+                    let mut l = Loaded::load(area, owner, repo, write);
+                    l.meta = Loaded::load(area, owner, repo, manage).meta;
+                    if let (Some(a), Some(si)) = (&access, &si) {
+                        crate::access::keep_counted(&mut l, a, si, owner, repo);
+                    }
+                    l
+                }
+                None => Loaded::load(area, owner, repo, signers),
             }
         };
-        let mut now = Loaded::load(&mut live, owner, repo, signers);
-        counted(&mut now);
+        let now = load(&mut live);
         // every record that checked out is kept here for good: one taken
         // away, or an older one put back, changes nothing served
         let base = format!("git/pub/{repo}/");
@@ -330,8 +347,7 @@ impl Scanner {
             }
         }
         // a record signed by a device since revoked counts no more
-        let mut l = Loaded::load(&mut Public::new(vec![kept.clone()], repo), owner, repo, signers);
-        counted(&mut l);
+        let l = load(&mut Public::new(vec![kept.clone()], repo));
         let dir = self.shared.state.join("repos").join(hex(owner)).join(format!("{repo}.git"));
         let Some((_, meta)) = &l.meta else { return Ok(None) };
         if !meta.public {

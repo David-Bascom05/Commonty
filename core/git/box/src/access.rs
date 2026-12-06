@@ -5,7 +5,7 @@
 // say what it needs. Everything is checked from the access record and the
 // names log the box checked itself; no box and no Worker is taken at its word.
 
-use commonty_accounts::worker::orgs::{check_chain, record_id, Stored};
+use commonty_accounts::worker::orgs::{record_id, Checker, Stored};
 use commonty_accounts_core::access::{allows, Access, Rung, Service, Thing, Where};
 use commonty_accounts_core::log::{self, Key, Kind};
 use commonty_accounts_core::signin::{self, SignIn};
@@ -14,25 +14,53 @@ use commonty_storage::keys::Signers;
 
 // An organisation's or sharing person's repository in a person's space: the
 // access record the pushing devices keep beside it (`access/<hash>`, each
-// change as the users Worker stores it), checked whole here against the
-// names log. It is the record of the space's owner (the account whose root
-// that is) or of an organisation that account founded; anything else, or a
-// record that does not check, is no record at all.
-pub fn checked_record(
+// change as the users Worker stores it), checked here against the names log.
+// What the box kept before is the record's start and is never replaced: a
+// change a device brings is taken only at the next index, chained by hash to
+// what is kept, and checked under the rules; a malformed or conflicting one
+// is passed over. The record must be the space owner's (the account whose
+// root that is) or an organisation that account founded. Returns the record
+// and the changes newly taken, for the box to keep; None when there is no
+// record or it is not this space's.
+pub fn extend_record(
     log: &crate::names::Checked,
-    changes: &mut [Stored],
+    kept: &[Stored],
+    live: &[Stored],
     space_owner: &Key,
     now: u64,
-) -> Option<Access> {
-    changes.sort_by_key(|s| s.change.index);
-    let first = changes.first()?;
+) -> Option<(Access, Vec<Stored>)> {
+    let mut kept: Vec<&Stored> = kept.iter().collect();
+    kept.sort_by_key(|s| s.change.index);
+    let first = kept.first().copied().or_else(|| live.iter().find(|s| s.change.index == 0))?;
     let id = commonty_accounts::users::hex32(&first.change.record).ok()?;
-    let ch = check_chain(&log.fleet, Some(&log.admins), &log.records, &id, changes, now).ok()?;
-    let whose = ch.create.whose;
-    if record_id(&log.fleet, &whose) != id {
+    let mut ck = Checker::new(&log.fleet, Some(&log.admins), &id);
+    for s in &kept {
+        if ck.feed(&log.records, s, now).is_err() {
+            break;
+        }
+    }
+    let mut taken = Vec::new();
+    loop {
+        let next = ck.len();
+        let mut moved = false;
+        for s in live.iter().filter(|s| s.change.index == next) {
+            let mut c = ck.clone();
+            if c.feed(&log.records, s, now).is_ok() {
+                ck = c;
+                taken.push(s.clone());
+                moved = true;
+                break;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    let ch = ck.chain().ok()?;
+    if record_id(&log.fleet, &ch.create.whose) != id {
         return None;
     }
-    owns(&log.state.names, &log.state.signin, &whose, space_owner).then_some(ch.access)
+    owns(&log.state.names, &log.state.signin, &ch.create.whose, space_owner).then_some((ch.access, taken))
 }
 
 // whether `whose` (a person, or an organisation by its founder) is the
@@ -47,12 +75,13 @@ pub fn owns(names: &log::Names, si: &SignIn, whose: &Key, space_owner: &Key) -> 
 }
 
 // the device keys whose records may count for the repository: the ways of
-// every account with Write on it (each tip is then judged on its own ref)
-pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str) -> Signers {
+// every account with `rung` on it (Write for tips, each then judged on its
+// own ref; Manage for the repository's own record)
+pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, rung: Rung) -> Signers {
     let at = Where::Thing(Service::Git, repo_thing(owner, repo));
     let mut devices = Vec::new();
     for acc in &si.accounts {
-        if allows(a, &acc.account, &at, Rung::Write) {
+        if allows(a, &acc.account, &at, rung) {
             devices.extend(acc.ways.iter().map(|w| w.key));
         }
     }
@@ -189,8 +218,10 @@ mod tests {
         si.accounts.push(ways(c, k(40)));
         si.accounts.push(ways(guest, k(41)));
         // the owner's and the contractor's devices sign for it, the guest's not
-        let s = repo_signers(&a, &si, &space, "site");
+        let s = repo_signers(&a, &si, &space, "site", Rung::Write);
         assert_eq!(s.devices, vec![k(20), k(40)]);
+        // the repository's own record (settings, visibility): Manage only
+        assert_eq!(repo_signers(&a, &si, &space, "site", Rung::Manage).devices, vec![k(20)]);
         // with main protected only the owner's tip there counts
         let mut l = commonty_git::repo::Loaded::default();
         l.refs.insert("refs/heads/topic".into(), vec![tip("refs/heads/topic", k(40)), tip("refs/heads/topic", k(41))]);

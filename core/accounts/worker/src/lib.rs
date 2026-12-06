@@ -20,3 +20,7 @@ pub mod wire;
 
 #[cfg(target_arch = "wasm32")]
 mod glue;
+
+// for tests elsewhere that sign the first invite with an admin key
+#[doc(hidden)]
+pub use ssh_key;
