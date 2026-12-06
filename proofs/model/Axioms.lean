@@ -396,3 +396,17 @@ import Fleet
 #print axioms Accounts.Export.target_blinds_to_zero
 #print axioms Accounts.Export.nonzero_cannot_classify_target_as_other
 #print axioms Accounts.Export.complete_partition_marks_every_target
+
+#print axioms Accounts.Quota.mint_bound
+#print axioms Accounts.Quota.mint_exact_increment
+#print axioms Accounts.Quota.mint_strictly_spends
+#print axioms Accounts.Quota.stale_sequence_refused
+#print axioms Accounts.Quota.exhausted_refused
+#print axioms Accounts.Quota.sequence_overflow_refused
+#print axioms Accounts.Quota.finalized_refuses_second_refund
+#print axioms Accounts.Quota.refund_conserves
+#print axioms Accounts.Quota.refund_bounded
+#print axioms Accounts.Quota.overcharge_refused
+#print axioms Accounts.Quota.refund_batch_conserves
+#print axioms Accounts.Quota.refund_batch_replay_refused
+#print axioms Accounts.Quota.expired_period_refused
