@@ -14,3 +14,5 @@ pub mod users;
 pub mod ways;
 
 pub use users::{Speaker, Users};
+// the users Worker's types a checker needs (records, access chains)
+pub use commonty_accounts_worker as worker;
