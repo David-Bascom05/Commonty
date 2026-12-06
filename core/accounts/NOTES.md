@@ -249,12 +249,26 @@
   window for new key sets, succession) use the signed time.
   What stays: a lying Worker with a removed device's key can place that
   device's change up to 16 names records before its removal.
-- The Worker keeps each record's folded state, never its changes, in
-  memory: a snapshot (`A:<id>`) is written with every change and read back
-  at a cold start, which never replays changes. Changes are kept under
-  `~a:<id>:<index>`, after everything a cold start loads, and read a page at
-  a time from storage. A snapshot that does not read keeps its record out
-  (said in the log), never the names log or other records.
+- The Worker keeps each record's folded state, never its changes: a
+  snapshot (`~s:<id>`) is written with every change, beside a small index
+  entry (`R:<id>`: whose, kind, last time) and a mark per person the record
+  reaches (`~m:<account>:<id>`, for `access/mine`). A cold start loads only
+  the index; a request naming a record has its snapshot read first
+  (`Book::ensure`, `Reply::need`), at most `LOADED` (256) held at once, and
+  `mine` lists the marks (`Reply::list`). Changes are kept under
+  `~a:<id>:<index>` and read a page at a time. Everything under `~` sorts
+  after what a cold start lists. A snapshot that does not read quarantines
+  its record: its id stays taken (no one starts it again), it takes no
+  change, and only whose it is reads it; never the names log or other
+  records.
+- A snapshot is one stored value (Durable Objects take at most 2 MB): a
+  change other than a take-back is refused (`Full`) when the snapshot after
+  it, with room for a key set per grant, would pass `SNAPSHOT_MAX`
+  (1,900,000 bytes), so a take-back always fits.
+- Devices keep each record as checked (`Checker`) and fetch and check only
+  the changes after it, asking for the last kept one again so another
+  history of the same length shows; `act` changes a record in place, never
+  copying it (a refused grant's sets put back what it changed).
 - Changes are refused only by rules and bounds that leave take-backs free:
   a day's changes per record (`DAY_CHANGES`) and a record's changes in all
   (`RECORD_CHANGES`, 200,000) count everything but take-backs, which need
@@ -263,3 +277,22 @@
   grants, teams and people have bounds far above honest use, for the
   Worker's time (a benchmark in core/tests/access.rs).
 - The people a change names must be members of the fleet.
+
+## Key sets (keys/, worker/src/mls.rs; 2026-12-05)
+
+- A commit's tag names the log position it was posted at; the Worker takes
+  a bundle only there (and no MLS epoch past one a commit per entry), so a
+  device that sees one elsewhere knows the Worker moved it and waits. A
+  device never forks on a reordered log.
+- Keys are named (record epoch, generation): a new epoch starts generation
+  0, a commit removing a leaf starts the next, so a revoked device or a
+  removed account never derives the key new data is sealed under. `key`
+  gives the newest, `key_at` one generation.
+- A commit past the device's epoch, read with every entry before it, is
+  junk and refused; the log reads on.
+- A device too far behind (its entries left the window, or a joiner whose
+  Welcome did) says so (`POST /v1/mls/behind`); the next holder to commit
+  removes its leaf and adds it again. An entry evicted for room is read
+  past; the device asks to be added again only when the next commit shows
+  it missed a real one. Known limit: if every member of a group falls
+  behind at once, nobody is left to add them again.
