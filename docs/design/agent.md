@@ -203,6 +203,16 @@ of the same user already running:
   acquiring the device mutex, so work queued before the lock request is
   refused too. This does not cancel an external write already in flight or
   undo bytes already delivered; it closes IPC and prevents further dispatch.
+  Admission and each backend phase reconcile consent with the current unlock
+  epoch directly, even if polling missed a lock and unlock. A Stop increments
+  that program's revocation revision: allowing it again cannot revive an old
+  request. Cancellation during confirmation aborts the whole request, including
+  ordinary refs in a push that also contains a dangerous update.
+  The synchronous backend carries its original request authorization through
+  thread-local scope; each device-client phase rechecks it after acquiring the
+  mutex. Git checks again after freshness sync before publication. Work already
+  handed to an external system may finish; it is not rolled back. New backend
+  threads must explicitly carry authorization rather than inherit a default.
 
 ## Git through the app
 
@@ -253,7 +263,7 @@ puts them back if they differ (an update), and turning it off removes them.
 
 ## Must hold
 
-Modelled in Lean (`proofs/model/Agent/Edge.lean`):
+Modelled in Lean (`proofs/model/Agent/Edge.lean` and `Authorization.lean`):
 
 - No request from outside the app reaches an account action: every request
   the edge admits is one of the listed services' requests, and none of
@@ -262,6 +272,17 @@ Modelled in Lean (`proofs/model/Agent/Edge.lean`):
   leaves no approval, no denial and no connection.
 - A request is served only for a program allowed for its service, and a
   risky one only after its own Allow.
+- Missed polling cannot preserve stale consent; Stop followed by reapproval
+  cannot revive a pending confirmation or an older request phase. Idle expiry
+  and pending locks refuse work after it acquires the device mutex.
+
+These are decision models, not extracted proofs of the agent's Rust or of
+kernel IPC, thread scheduling and external effects. `Authorization.lean` maps
+its transitions to `Gate::session/current/stop`, `Server::still/confirmed`, the
+request scope, `Device::client_inner`, and Git's phase/publication checks. The
+agent regressions exercise missed polling, Stop/reapproval, Developer-off and
+scope unwinding; the Git regression checks cancellation of a mixed push. The
+existing device regressions exercise pending locks and queued idle expiration.
 
 ## Decided
 
