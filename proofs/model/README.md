@@ -781,6 +781,14 @@ account action, which only the window reaches.
 
 Not modelled: which program is asking (read from the kernel), and the checks of each request's
 names and sizes (`Request::check`, unit-tested in Rust).
+
+`Agent/Authorization.lean` models checks at admission and each synchronous backend phase:
+unlock epochs, Stop revisions, cancellation during confirmation, pending locks and idle expiry.
+Its source mapping names the gate, server, device guard and Git publication checks. These are
+model theorems, not extracted Rust or proofs of kernel IPC, threading or external writes;
+newly spawned backend work must carry authorization, and an effect already started cannot
+be undone by a later withdrawal.
+
 ## Fleet update authorization
 
 `Fleet/Rollback.lean` models authorization, keeping a release and automatic
