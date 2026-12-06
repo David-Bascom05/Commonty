@@ -8,6 +8,10 @@ password guesses). What is and is not yet is listed at the end.
 This page covers who has an account, how they sign in, and what is kept
 about them. Git (git.md) and storage (storage.md) build on it.
 
+Design revision 2026-12-06: Bans and download access, and Ownership and
+moderation below supersede the earlier removal/privacy behavior. They are
+requirements to implement, not claims about the current code or proofs.
+
 ## Who joins
 
 - Invites only, for now. Joining by bringing a qualifying box comes later.
@@ -17,6 +21,39 @@ about them. Git (git.md) and storage (storage.md) build on it.
 - The fleet's owner is whoever joined first, nothing more: every account is
   made the same way and is an ordinary account. The first is an admin and
   approves admins.
+
+## Bans and download access
+
+Decided with David 2026-12-06; not implemented yet.
+
+- A ban immediately blocks uploads, new content and running jobs. It does
+  not block the member from downloading their existing files.
+- Downloads remain available for 30 days from the accepted ban. The app
+  communicates the deadline. Any current admin can extend it with a signed
+  log operation; an extension changes only the deadline, never restores
+  uploading, jobs or other ordinary membership powers.
+- The deadline and extensions are ordered, checked account state, not a
+  separate 30-day timer started on each box. After expiry the stored files
+  are eligible for deletion. Extensions cannot recover data already erased;
+  deletion requires sufficiently current authoritative state so a stale
+  box cannot ignore an accepted extension (storage.md, Removing a member).
+- Sign-in, key access, catalog discovery and relay access needed to download
+  must still work. Keep the credentials needed for that restricted access;
+  do not implement a ban by dropping every sign-in way. Recovery and device
+  revocation must remain safe without granting content-write authority.
+- Internal repair keeps the existing files available during the download
+  period, including an extension. It is not an upload permission for the
+  banned member. Service-specific reads must preserve existing access rules
+  and cannot grant new access to another member's or organisation's data.
+- All of the member's boxes are treated as leaving immediately: stop using
+  them and start repair without waiting for their cooperation or the normal
+  failure delay (os.md, Removing a box). The account's download period does
+  not keep those boxes trusted.
+- Admins can attribute abuse to the responsible account. A malicious job is
+  attributed to its submitting account, not automatically to the person
+  whose box happened to execute it. Evidence and administrative operations
+  are authenticated, and replay cannot revive privileges or shorten an
+  accepted extension.
 
 ## What an account has
 
@@ -441,7 +478,10 @@ once; each service says what its rungs mean and checks them at its edge.
 
 ## Privacy
 
-Nobody should be able to put an account, a box and a place together.
+Other members and backend readers should not be able to put an account, a
+box and a place together. Current admins have deliberate access to ownership
+for moderation, as specified below; this is an exception to the original
+owner-only privacy goal.
 
 - No box's internet address is shown to anyone. Boxes are reached through
   Cloudflare tunnels and the relay; boxes only connect directly inside one
@@ -450,8 +490,9 @@ Nobody should be able to put an account, a box and a place together.
   opaque label.
 - Public pages never say which box served them or whose it is.
 - "This box is mine" is a record the owner signs, encrypted to the owner's own
-  devices. A member sees their boxes and no one else's. Admins see boxes, how
-  they are and what is wrong, never whose they are.
+  devices. A member sees their boxes and no one else's. Admins see boxes,
+  how they are and what is wrong, and can decrypt the separate moderation
+  records to identify owners and group their boxes.
 - The records are kept by the storage Worker, where anyone can list them.
   Each holds the box's name in the fleet, the owner's name for it and when it
   was added, signed by one of the owner's devices, all of it one length and
@@ -476,6 +517,46 @@ Nobody should be able to put an account, a box and a place together.
   owner's own name for a box is in their "this box is mine" record, seen only
   by them. Another person's box is in neither (os.md, Other people's boxes).
 
+## Ownership and moderation
+
+Decided with David 2026-12-06; the cryptographic registration protocol is
+still to be designed and reviewed before use.
+
+- Retain enough information for every current Commonty admin to discover
+  which boxes have the same owner, retain abuse history for that account,
+  identify it and ban it. An anonymous group alone is not enough.
+- The backend keeps ownership records encrypted for authorized admins. An
+  admin app decrypts locally using a protected admin encryption credential.
+  These records contain a stable account reference, bound to the box; they
+  are distinct from the owner's own sealed "this box is mine" records.
+- Each admin has individually revocable credentials, separate from release
+  signing keys. Promotion must enable investigation of existing boxes;
+  demotion must revoke further service access and future decryption grants.
+  The key-distribution/rotation protocol must specify how this works. No
+  protocol makes a former admin forget plaintext or keys already copied.
+- No plaintext ownership directory or public stable group label is kept by
+  the backend. Use randomized encryption so repeated ownership is not
+  exposed by ciphertext equality. The admin app may group after decryption.
+- A verified registration must prove that its encrypted owner is the actual
+  authorized member and that the box participates in this registration.
+  Self-asserted encrypted JSON is not proof. A member cannot frame another
+  account, supply unreadable ownership or choose a fresh identity to escape
+  the same membership's abuse history.
+- Target both theft of stored backend data and an attacker observing live
+  backend requests. Do not register a box in an ordinary named account
+  session and call the result anonymous. Specify what membership proofs,
+  IP addresses, timing, logs and colluding services reveal and how the
+  protocol reduces those links. Encryption alone does not solve this.
+- The accepted trust boundary: an admin with the decryption authority can
+  identify owners, and compromise of that authority plus the records can
+  expose the directory. A particular investigation and signed ban may also
+  reveal that association to the backend. Neither is permission to keep a
+  readable directory there. This does not grant admins file-decryption keys.
+- Box control must follow current device authority and recovery-key changes
+  without reintroducing a named ownership directory (os.md, What the owner
+  can do). Moderation evidence must distinguish a box owner from the member
+  who submitted a workload on that box.
+
 ## Storage limits
 
 - Usage counts every piece stored, spares included: at 2+1 a 1 GB file uses
@@ -488,6 +569,10 @@ Nobody should be able to put an account, a box and a place together.
 
 ## What is proved
 
+The implemented proofs predate the 2026-12-06 moderation revision. Items 3
+and 6 below state revised targets; the new access, ownership and extension
+protocols need their own proofs and tests before these claims hold for them.
+
 1. No two accounts hold one name at once, renames included.
 2. A name is only a name: the checking function is proved, and nothing
    unchecked reaches a path, a page or a command. A password is only bytes into
@@ -495,13 +580,15 @@ Nobody should be able to put an account, a box and a place together.
 3. Only an account's own key changes that account, old messages replayed
    included; but for its role: the owner approves admins, and an admin makes
    an admin a member again or removes an account, never the owner's (a
-   removed account keeps its names and speaks no more).
+   banned account keeps its names and has only the restricted download and
+   credential-maintenance access described above).
 4. Nobody can reach an account's files without one of its passkeys, devices
    or its recovery key: not admins, boxes, the Worker or Cloudflare.
 5. After a revoke finishes, nothing a revoked device holds opens a current
    file.
-6. What anyone but a box's owner sees is the same whichever account owns
-   which box.
+6. Ownership privacy excludes authorized admin decryption. Specify and prove
+   the observation boundary for backend records and live requests; the
+   earlier owner-only model does not establish the revised protocol.
 7. No account stores more than its limit.
 8. A guest can read and never change anything; someone who left an
    organisation cannot open what it writes after they left.
@@ -529,9 +616,10 @@ Built:
 - The rules (`core/accounts/core`): usernames, reserved names, the names log,
   invites, invite requests, admin proposals, cancelling invites, making an
   admin a member again and removing members (never the owner; a removed
-  account's names stay held and nothing of it is taken again; storage stops
-  serving it and erases its files after 30 days, storage.md, Removing a
-  member), renames and their limits; name
+  account's names stay held). The existing removal stops all access and
+  erases files after a fixed grace; this is the old behavior to replace with
+  Bans and download access, not the revised policy. Also built: renames and
+  their limits; name
   holds, ways in and their revokes, password guesses.
 - Organisation rules: roles, the family and work presets, key epochs,
   ownership passing on.
@@ -584,8 +672,9 @@ Built:
   name, a second joins by code
   and is approved, others sign in with a security key, a password and the
   recovery key, and a revoke cuts one off (`app/tauri/src/e2e.rs`).
-- Proofs of items 4 (key wrapping: only an account's ways in open its
-  files) and 6, for everyone but the users Worker: the upload tokens it
+- Proofs of item 4 (key wrapping: only an account's ways in open its
+  files) and the earlier version of 6, for everyone but the users Worker:
+  the upload tokens it
   gives follow each account's limit, which is never below what the
   account's boxes give, so it learns how much they give. The proof covers
   public facts, the sealed "this box is mine" records as the storage Worker
@@ -605,6 +694,8 @@ Built:
 
 Not yet:
 
+- The 2026-12-06 ban/export policy, admin deadline extensions, encrypted
+  moderation ownership records and their verified private registration.
 - Scanning the QR code with a phone's camera: the code is shown as a QR code
   and typed; the Android app is not built (app.md).
 - Security keys and passkeys on real hardware: compile-checked for Linux,

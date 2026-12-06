@@ -1,0 +1,15 @@
+name = "commonty-control"
+main = "build/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+# Add an authenticated fleet hostname at deployment; nothing is deployed here.
+[durable_objects]
+bindings = [{ name = "CONTROL", class_name = "Control" }]
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Control"]
+[vars]
+# Public pinned inventory and repo-installed contracts only. Capacity excludes
+# OS headroom. Home observations are metadata, never owner identity or trust.
+# Empty refuses requests. CONTROLLER_SEED is a Worker secret, never box config.
+PINNED_CONFIG = ""

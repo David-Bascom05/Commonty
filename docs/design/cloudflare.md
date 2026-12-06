@@ -3,6 +3,10 @@
 Status: designed (2026-12-05), not built. Today's pieces were made by hand or
 by one-off commands.
 
+Revised 2026-12-06 with the box lifecycle and privacy design in os.md and
+accounts.md. Resource ownership, retries and permission boundaries below
+must be implemented before replacing the existing deploy commands.
+
 Everything Commonty has at Cloudflare is described in one declared file, and
 one apply makes Cloudflare match it. Nothing is made by hand.
 
@@ -29,7 +33,18 @@ One file in the repository, `fleet/cloudflare.json`, listing:
 - A missing secret is reported by name; the admin sets its value once, and
   apply never reads it back.
 - Anything at Cloudflare that the description does not hold is listed, and
-  removed only when the admin confirms.
+  removed only when the admin confirms. Distinguish resources managed by
+  this file, those managed by the boxes Worker's registered rules and
+  unrelated resources; absence from the static file is not authorization
+  to delete a dynamically registered box's tunnel or DNS record.
+- Track resource identities and dependency order. Existing Worker data,
+  Durable Object identity and secrets survive ordinary updates; replacing
+  a binding or migration must not silently create an empty service or
+  destroy its old state. Import existing resources before reconciling them.
+- Apply and box registration may race or stop after any API call. Persist
+  operation state and retry idempotently: no duplicate tunnel, orphaned
+  credential, recreated retired box or deletion of a live resource. Test
+  failure and recovery between each dependent step.
 - The unlock Worker changes rarely (os.md, Unlock): apply updates it only
   when its entry changed, and says so before.
 
@@ -39,12 +54,25 @@ One file in the repository, `fleet/cloudflare.json`, listing:
   adds its entry by the same rule apply uses: a tunnel named after the box,
   its route and DNS record.
 - It holds a token that may edit tunnels and the boxes' DNS records only, not
-  Workers, secrets or other records.
+  Workers, secrets or other records. This is the required authority boundary,
+  not an assumption about Cloudflare's token granularity. Verify actual
+  supported scopes; zone-wide DNS authority does not enforce record-only
+  access. Isolate provisioning authority where the provider cannot enforce
+  that boundary, and keep admin repair tunnels outside the joined-box
+  provisioner's authority.
 - The tunnel's credential is encrypted to the box's key and handed to the box
-  once. The boxes Worker keeps no copy.
+  with acknowledgement and retries. It keeps no plaintext credential;
+  delivery may retain an encrypted envelope until acknowledged, and must
+  recover safely if the first response or acknowledgement is lost. Specify
+  rotation and revocation, including already-connected tunnel replicas.
 - Removing or retiring a box deletes its tunnel and record the same way.
 - A joined box's entry is never written to the repository: the rule is, and
   the boxes Worker's records fill it.
+- These records contain no readable account-to-box directory. Registration
+  and owner commands follow accounts.md's Ownership and moderation protocol.
+- Departure stops new assignments and starts repair immediately; it never
+  waits for an owner to remain connected. Revocation records outlive tunnel
+  deletion so retries and stale workers cannot register the box again.
 
 ## Today's pieces, as entries
 
@@ -59,6 +87,13 @@ One file in the repository, `fleet/cloudflare.json`, listing:
 
 The one-off commands and deploy scripts that made these go once apply
 covers them.
+
+The control-plane implementation adds a Worker and per-fleet SQLite Durable
+Object, declared through this same configuration/apply path. Its credentials
+remain in Cloudflare, with separate scopes for scheduling, routing and fleet
+provisioning. See [control-plane-protocol.md](control-plane-protocol.md) for
+authority, persistence, traffic budgets and outage behavior. It is not yet
+one of the deployed entries above.
 
 ## Not in it
 
