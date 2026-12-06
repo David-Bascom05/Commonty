@@ -460,6 +460,18 @@ pub fn push(
         signed.push((id, rec));
     }
     let mut a = area(c, repo, public);
+    // an organisation's or sharing person's repository: the access record as
+    // this device last checked it (`access/` in its folder, one change a
+    // file, written by the app) goes beside the tips, so boxes judge every
+    // tip by who may push its ref (git box, access.rs)
+    let there: BTreeSet<String> = a.names("access").into_iter().collect();
+    for e in std::fs::read_dir(kept.join("access")).into_iter().flatten().flatten() {
+        let Ok(b) = std::fs::read(e.path()) else { continue };
+        let name = hex(&id_of(&b));
+        if !there.contains(&name) {
+            out.push((format!("access/{name}"), b));
+        }
+    }
     let have_pack = pack.as_ref().is_some_and(|(p, _)| a.packs().contains(p));
     let pack_arg = pack.as_ref().filter(|_| !have_pack).map(|(p, b)| (p.as_str(), b.as_slice()));
     let r = a.put_all(pack_arg, &out).and_then(|_| a.done());

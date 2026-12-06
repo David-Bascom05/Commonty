@@ -5,10 +5,59 @@
 // say what it needs. Everything is checked from the access record and the
 // names log the box checked itself; no box and no Worker is taken at its word.
 
+use commonty_accounts::worker::orgs::{check_chain, record_id, Stored};
 use commonty_accounts_core::access::{allows, Access, Rung, Service, Thing, Where};
-use commonty_accounts_core::log::Key;
-use commonty_accounts_core::signin::SignIn;
+use commonty_accounts_core::log::{self, Key, Kind};
+use commonty_accounts_core::signin::{self, SignIn};
 use commonty_git_core::rules::{paths_allowed, ref_need, Need, Rules};
+use commonty_storage::keys::Signers;
+
+// An organisation's or sharing person's repository in a person's space: the
+// access record the pushing devices keep beside it (`access/<hash>`, each
+// change as the users Worker stores it), checked whole here against the
+// names log. It is the record of the space's owner (the account whose root
+// that is) or of an organisation that account founded; anything else, or a
+// record that does not check, is no record at all.
+pub fn checked_record(
+    log: &crate::names::Checked,
+    changes: &mut [Stored],
+    space_owner: &Key,
+    now: u64,
+) -> Option<Access> {
+    changes.sort_by_key(|s| s.change.index);
+    let first = changes.first()?;
+    let id = commonty_accounts::users::hex32(&first.change.record).ok()?;
+    let ch = check_chain(&log.fleet, Some(&log.admins), &log.records, &id, changes, now).ok()?;
+    let whose = ch.create.whose;
+    if record_id(&log.fleet, &whose) != id {
+        return None;
+    }
+    owns(&log.state.names, &log.state.signin, &whose, space_owner).then_some(ch.access)
+}
+
+// whether `whose` (a person, or an organisation by its founder) is the
+// account whose root owns the space
+pub fn owns(names: &log::Names, si: &SignIn, whose: &Key, space_owner: &Key) -> bool {
+    let root = |k: &Key| signin::find(si, k).map(|i| si.accounts[i].root);
+    match log::account_of(&names.accounts, whose).map(|i| names.accounts[i].kind) {
+        Some(Kind::Organisation(founder)) => root(&founder) == Some(*space_owner),
+        Some(Kind::Person) => root(whose) == Some(*space_owner),
+        None => false,
+    }
+}
+
+// the device keys whose records may count for the repository: the ways of
+// every account with Write on it (each tip is then judged on its own ref)
+pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str) -> Signers {
+    let at = Where::Thing(Service::Git, repo_thing(owner, repo));
+    let mut devices = Vec::new();
+    for acc in &si.accounts {
+        if allows(a, &acc.account, &at, Rung::Write) {
+            devices.extend(acc.ways.iter().map(|w| w.key));
+        }
+    }
+    Signers { owner: *owner, devices }
+}
 
 // a repository's thing id in its owner's access record
 pub fn repo_thing(owner: &Key, repo: &str) -> Thing {
@@ -44,6 +93,15 @@ pub fn push_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, refname: &
         }
     }
     out
+}
+
+// only the tips whose signers may move their refs
+pub fn keep_counted(l: &mut commonty_git::repo::Loaded, a: &Access, si: &SignIn, owner: &Key, repo: &str) {
+    let rules = Rules::default();
+    for (refname, tips) in l.refs.iter_mut() {
+        tips.retain(|(_, t)| tip_counts(a, si, owner, repo, refname, &rules, &t.signer));
+    }
+    l.refs.retain(|_, v| !v.is_empty());
 }
 
 // whether a tip record's signer may push it
@@ -100,5 +158,75 @@ mod tests {
         assert!(!tip_counts(&a, &si, &org, "site", "refs/heads/topic", &none, &k(41)));
         assert!(!tip_counts(&a, &si, &org, "site", "refs/heads/topic", &none, &k(42)));
         assert_eq!(push_signers(&a, &si, &org, "site", "refs/heads/topic", &none), vec![k(40)]);
+    }
+
+    fn tip(refname: &str, signer: Key) -> (commonty_git_core::tips::Id, commonty_git::record::TipRecord) {
+        let t = commonty_git::record::TipRecord {
+            owner: k(9),
+            repo: "site".into(),
+            refname: refname.into(),
+            seq: 1,
+            prev: None,
+            settles: vec![],
+            target: None,
+            force: false,
+            time: 0,
+            signer,
+            sig: [0; 64],
+        };
+        ([signer[0]; 32], t)
+    }
+
+    #[test]
+    fn a_repository_owned_by_a_record_counts_only_the_tips_its_people_may_push() {
+        let (owner, c, guest, space) = (k(2), k(4), k(3), k(9));
+        let mut a = new_access(owner, Kind::Work, 0);
+        act(&mut a, &owner, &Op::Add(guest, Role::Guest), 0, &[]).unwrap();
+        let at = Where::Thing(Service::Git, repo_thing(&space, "site"));
+        act(&mut a, &owner, &Op::Grant(Grant { who: Who::Person(c), rung: Rung::Write, at }), 0, &[]).unwrap();
+        let mut si = new_sign_in();
+        si.accounts.push(ways(owner, k(20)));
+        si.accounts.push(ways(c, k(40)));
+        si.accounts.push(ways(guest, k(41)));
+        // the owner's and the contractor's devices sign for it, the guest's not
+        let s = repo_signers(&a, &si, &space, "site");
+        assert_eq!(s.devices, vec![k(20), k(40)]);
+        // with main protected only the owner's tip there counts
+        let mut l = commonty_git::repo::Loaded::default();
+        l.refs.insert("refs/heads/topic".into(), vec![tip("refs/heads/topic", k(40)), tip("refs/heads/topic", k(41))]);
+        l.refs.insert("refs/heads/x".into(), vec![tip("refs/heads/x", k(41))]);
+        keep_counted(&mut l, &a, &si, &space, "site");
+        assert_eq!(l.refs.len(), 1);
+        assert_eq!(l.refs["refs/heads/topic"].len(), 1);
+        assert_eq!(l.refs["refs/heads/topic"][0].1.signer, k(40));
+    }
+
+    #[test]
+    fn a_record_is_the_spaces_only_if_its_owner_or_founder_is() {
+        use commonty_accounts_core::log::{new_names, Account, Kind as AK};
+        use commonty_accounts_core::username::Name;
+        let (person, org, other) = (k(1), k(5), k(6));
+        let mut names = new_names(k(100));
+        let acct = |key: Key, kind: AK, n: &str| Account {
+            key,
+            kind,
+            name: Name::new(n.as_bytes()).unwrap(),
+            old: vec![],
+            admin: false,
+            renamed_at: 0,
+            seen: 0,
+        };
+        names.accounts.push(acct(person, AK::Person, "ann"));
+        names.accounts.push(acct(org, AK::Organisation(person), "acme"));
+        names.accounts.push(acct(other, AK::Person, "bob"));
+        let mut si = new_sign_in();
+        let mut w = ways(person, k(20));
+        w.root = k(9);
+        si.accounts.push(w);
+        si.accounts.push(ways(other, k(30)));
+        assert!(owns(&names, &si, &person, &k(9)));
+        assert!(owns(&names, &si, &org, &k(9)));
+        assert!(!owns(&names, &si, &other, &k(9)));
+        assert!(!owns(&names, &si, &k(7), &k(9)));
     }
 }
