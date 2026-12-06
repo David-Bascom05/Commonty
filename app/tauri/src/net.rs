@@ -8,9 +8,10 @@ use commonty_app_core::sync::next_wait;
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Key;
-use commonty_storage_net::arbiter::Worker;
+use commonty_storage::catalog::BoxRec;
+use commonty_storage_net::arbiter::{fleet_boxes, Worker};
 use commonty_storage_net::config::place_id;
-use commonty_storage_net::remote::{parse_spec, Nearest, RemoteStore, Route};
+use commonty_storage_net::remote::{parse_spec, spec, Nearest, RemoteStore, Route};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -124,6 +125,27 @@ pub struct Net {
     told: Mutex<BTreeSet<String>>,
     // the boxes connected, by place, and the key they were reached with
     reached: Mutex<Reached>,
+    // when the fleet's boxes were last taken from the storage Worker
+    learned: Mutex<Option<Instant>>,
+}
+
+/// how often a device that knows boxes asks for the fleet's again
+const LEARN_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// The fleet's boxes as the storage Worker at `url` signed them with `key`
+/// (docs/design/storage.md, Placement), as catalog records reached through it
+pub fn fleet_records(url: &str, key: &Key) -> Result<Vec<BoxRec>, String> {
+    let unknown = commonty_storage::locate::UNKNOWN.to_string();
+    Ok(fleet_boxes(url, key)?
+        .into_iter()
+        .map(|b| BoxRec {
+            place: place_id(&b.key),
+            path: spec(&b.key, &[Route::Relay(url.trim_end_matches('/').to_string())]),
+            region: unknown.clone(),
+            home: unknown.clone(),
+            name: b.name,
+        })
+        .collect())
 }
 
 impl Net {
@@ -187,6 +209,31 @@ impl Net {
         }
         c.ranker = self.nearest.clone();
         n
+    }
+
+    /// The fleet's boxes put in the catalog, as the storage Worker signed
+    /// them: at once while this device knows no box on the network, then at
+    /// most hourly. How many were new
+    pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize {
+        let (Some(url), Some(key)) = (url, key) else { return 0 };
+        let knows = c.cat.boxes.iter().any(|b| parse_spec(&b.path).is_some());
+        let mut last = self.learned.lock().unwrap_or_else(|e| e.into_inner());
+        if knows && last.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
+            return 0;
+        }
+        match fleet_records(url, key) {
+            Ok(records) => {
+                *last = Some(Instant::now());
+                records
+                    .into_iter()
+                    .filter(|b| c.know_box(b.place, &b.path, &b.name).unwrap_or(false))
+                    .count()
+            }
+            Err(e) => {
+                eprintln!("the fleet's boxes, not heard: {e}");
+                0
+            }
+        }
     }
 
     /// Every box tried at once, so the away ones are known before a sync
@@ -339,6 +386,59 @@ mod tests {
         let names: Vec<String> = c.list().into_iter().map(|l| l.name).collect();
         assert_eq!(names, vec!["letters/one.txt".to_string()]);
         assert_eq!(c.get("letters/one.txt").unwrap(), b"from the laptop");
+    }
+
+    // a storage Worker that answers each request with `body`, `n` times
+    fn worker_answering(body: String, n: usize) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for _ in 0..n {
+                let (mut s, _) = l.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                s.write_all(head.as_bytes()).unwrap();
+                s.write_all(body.as_bytes()).unwrap();
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    // A device that knows no box takes the fleet's from the storage Worker,
+    // as its key signed them, reached through its relay; a list signed by
+    // another key adds nothing (docs/design/storage.md, Placement)
+    #[test]
+    fn a_device_that_knows_no_box_takes_the_fleets_as_the_worker_signed_them() {
+        use commonty_storage_net::arbiter::box_message;
+        use ed25519_dalek::Signer;
+        let worker = SigningKey::from_bytes(&[21; 32]);
+        let liar = SigningKey::from_bytes(&[22; 32]);
+        let list = |by: &SigningKey| {
+            let key = SigningKey::from_bytes(&[11; 32]).verifying_key().to_bytes();
+            let sig = by.sign(box_message("home1", &key, 7).as_bytes());
+            serde_json::json!({ "boxes": [{ "name": "home1", "key": hex::encode(key), "at": 7, "sig": hex::encode(sig.to_bytes()) }] }).to_string()
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut c, _) = Client::init(&tmp.path().join("d"), "d").unwrap();
+        let wk = worker.verifying_key().to_bytes();
+        let lying = worker_answering(list(&liar), 1);
+        assert_eq!(Net::default().learn(&mut c, Some(&lying), Some(&wk)), 0);
+        assert!(c.cat.boxes.is_empty());
+        let url = worker_answering(list(&worker), 2);
+        let net = Net::default();
+        assert_eq!(net.learn(&mut c, Some(&url), Some(&wk)), 1);
+        let b = &c.cat.boxes[0];
+        assert_eq!(b.name, "home1");
+        assert_eq!(parse_spec(&b.path).unwrap().1, vec![Route::Relay(url.clone())]);
+        // known now: not asked again within the hour, and kept across a restart
+        assert_eq!(net.learn(&mut c, Some(&url), Some(&wk)), 0);
+        assert_eq!(Net::default().learn(&mut c, Some(&url), Some(&wk)), 0);
+        // without the Worker's key, nothing is asked
+        let (mut d, _) = Client::init(&tmp.path().join("e"), "e").unwrap();
+        assert_eq!(Net::default().learn(&mut d, Some(&url), None), 0);
+        assert!(d.cat.boxes.is_empty());
     }
 
     #[test]

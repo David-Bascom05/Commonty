@@ -50,6 +50,9 @@ pub struct Config {
     /// asked only whether they answer (online.rs)
     pub users_url: Option<String>,
     pub storage_url: Option<String>,
+    /// the storage Worker's key (fleet.json `storageWorkerKey`): the fleet's
+    /// boxes are taken only as it signed them
+    pub storage_key: Option<Key>,
     /// the mail domain (fleet.json `sshDomain`)
     pub domain: String,
 }
@@ -83,6 +86,9 @@ impl Config {
             names_key: fleet["usersNamesKey"].as_str().and_then(|h| commonty_accounts::users::hex32(h).ok()),
             users_url: Some(url.to_string()),
             storage_url: fleet["storageUrl"].as_str().map(String::from),
+            storage_key: fleet["storageWorkerKey"]
+                .as_str()
+                .and_then(|h| commonty_accounts::users::hex32(h).ok()),
             domain: fleet["sshDomain"].as_str().unwrap_or("commonty.org").to_string(),
         }
     }

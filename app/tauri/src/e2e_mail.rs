@@ -147,6 +147,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
                 names_key: None,
                 users_url: None,
                 storage_url: None,
+                storage_key: None,
                 domain: "commonty.org".into(),
             },
             None,

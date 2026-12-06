@@ -73,6 +73,7 @@ impl World {
                 names_key: None,
                 users_url: None,
                 storage_url: None,
+                storage_key: None,
                 domain: "commonty.org".into(),
             },
             Some(Box::new(Plugged(self.key.clone()))),
