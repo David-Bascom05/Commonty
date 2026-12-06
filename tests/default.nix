@@ -372,6 +372,8 @@ in
 
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
+  control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
+
   proofs-current =
     let
       listed =
@@ -393,6 +395,7 @@ in
         (listed "core-lean" "core/storage/core/src")
         (listed "accounts-lean" "core/accounts/core/src")
         (listed "mail-lean" "core/mail/core/src")
+        (listed "control-lean" "core/control/core/src")
       ];
     in
     if stale == [ ] then
@@ -427,6 +430,7 @@ in
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
+  control-vm = vm "control" "control-vm" { };
 
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };

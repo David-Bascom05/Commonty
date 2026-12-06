@@ -48,6 +48,9 @@ fn cycle(
     // Recover an interrupted apply before acknowledging it. During outage this
     // only reapplies the last durable authorized plan; no timeout stops work.
     if journal.desired.is_some() {
+        // A previous rename may have succeeded while directory fsync failed.
+        // Re-establish durability before executing even a recovered plan.
+        save(path, journal)?;
         apply(journal, &mut Systemd)?;
         save(path, journal)?;
     }
