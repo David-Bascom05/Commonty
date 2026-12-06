@@ -997,7 +997,7 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
             step as ⟨ b4, hb4 ⟩
             split
             · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-              exact fun _ _ _ _ _ _ h => absurd (hb4.1 ‹_›) h
+              exact fun _ _ _ _ _ h => absurd (hb4.1 ‹_›) h
             · step as ⟨ b5, hb5 ⟩
               split
               · step as ⟨ b6, hb6 ⟩
@@ -1011,22 +1011,22 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
                     exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
                       hb5.1 ‹_›, Or.inr (hb7.1 ‹_›)⟩
                   · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                    intro _ _ _ _ _ _ _ _ h
+                    intro _ _ _ _ _ _ _ h
                     rcases h with h | h
                     · exact ‹¬ b6 = true› (hb6.2 h)
                     · exact ‹¬ b7 = true› (hb7.2 h)
               · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-                exact fun _ _ _ _ _ _ _ h => absurd (hb5.2 h) ‹_›
+                exact fun _ _ _ _ _ _ h => absurd (hb5.2 h) ‹_›
           · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-            rename_i hp; exact fun _ _ _ _ _ h => absurd h (by simpa using hp)
+            rename_i hp; exact fun _ _ _ _ h => absurd h (by simpa using hp)
         · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-          rename_i hk; exact fun _ _ _ _ h => absurd h (by scalar_tac)
+          rename_i hk; exact fun _ _ _ h => absurd h (by scalar_tac)
       · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-        exact fun _ _ _ h => absurd (hb2.2 h) ‹_›
+        exact fun _ _ h => absurd (hb2.2 h) ‹_›
     · obtain ⟨hy, hya, -⟩ := ho1
       dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
       simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
-      exact fun _ _ h => absurd hya (h _ (List.getElem_mem hy))
+      exact fun _ h => absurd hya (h _ (List.getElem_mem hy))
 
 /-- Room in memory: no registration's removed list near `usize::MAX` (inputs fit in memory). -/
 def WaysCaps (s : signin.SignIn) : Prop := ∀ w ∈ s.accounts.val, w.removed.val.length + 32 ≤ Usize.max
