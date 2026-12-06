@@ -41,6 +41,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A failing UI assertion must still rerun, but need not rebuild dependencies.
+          cache-on-failure: true
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: runner.os == 'Linux'
         run: |
