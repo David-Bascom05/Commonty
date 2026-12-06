@@ -15,6 +15,12 @@ signed software.
 
 ## Agreed behavior
 
+- Services are implemented by contributing code to the Commonty repository
+  and shipped through its signed releases. Neither admins nor members
+  create or upload service implementations through the control plane.
+  Admins manage policy and rollout of that repository-defined software.
+  Member CI workflows are workloads of the CI service, not a mechanism for
+  registering arbitrary fleet services.
 - Placement and instance counts are automatic, using each service's
   declared requirements and observed demand.
 - For services supporting multiple active copies, the default is at least
@@ -68,7 +74,10 @@ is genuinely necessary to protect the box or essential services.
 
 ## Requirement model to implement
 
-Each service or job declares requirements in a structured description.
+Each repository-defined service declares requirements in a structured
+description versioned with its implementation. A job may request capabilities
+only within the schema and permissions its service exposes; it cannot add
+trusted scheduler requirements or new service implementations itself.
 Use extensible requirement types, with explicit semantics, rather than
 adding a special scheduler branch for each service or storing executable
 commands in arbitrary labels. Separate:
@@ -99,6 +108,33 @@ other requirements; do not double-allocate a phone or a licensed execution
 slot. A failed box does not imply its entitlement or credential can transfer
 elsewhere. When no eligible target exists, report the specific unsatisfied
 requirement and wait rather than weaken the requirement.
+
+## Adding services over time
+
+Adding a service is a code contribution, with its NixOS integration,
+declarative service contract, health/readiness checks, state/recovery adapter
+and tests in the repository. The release binds a contract to the software
+that implements it. Keep common scheduling decisions generic so ordinary
+service additions do not require editing the scheduler itself; genuinely
+new runtime/resource semantics may require a reviewed adapter or scheduler
+extension in the same repository.
+
+Contracts cover execution mode (continuous, scheduled, on demand or a finite
+job), requirements, allowed placement, dependencies, readiness, health,
+scaling bounds/signals, data access and recovery, overlap/exclusive-write
+rules, stopping and update/rollback compatibility. Dependencies must be
+explicit and checked for cycles; a running dependency is not necessarily a
+ready one.
+
+Version the schemas and supported capabilities. A box must refuse an
+unknown required field/capability instead of ignoring it. Mixed releases
+may coexist during rollout: the controller assigns only contracts a box's
+installed signed software understands and can execute. Configuration or a
+plan cannot smuggle in an arbitrary command or fetch unsigned service code.
+
+This is not a member application-hosting platform or an admin-uploadable
+plugin marketplace. Any future product with those capabilities would itself
+need a separate repository contribution and design; it is not assumed here.
 
 ## Existing service contracts
 
