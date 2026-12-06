@@ -8,12 +8,14 @@
 // commit themselves (commonty-accounts-keys); the Worker can refuse or delay,
 // never forge.
 //
-// Bounded per way, so one holder's junk never blocks another's commit, nor a
-// revoked device its own account's: each way's bytes kept in a group and its
-// posts an hour are capped, and an account's listed ways together across
-// every group. A small bundle without a Welcome (what a commit that removes
-// a leaf is) is never refused for room, only counted, so a removal always
-// lands. A group keeps its newest GROUP_KEEP bundles; older ones go. A device
+// Bounded per way and per account, so one holder's junk never blocks
+// another's commit, nor a revoked device its own account's removal: each
+// way's bytes kept in a group, and an account's bytes in every group
+// (counted for the account that posted, until the entry leaves the window,
+// whatever becomes of its way), and posts an hour per way and per account.
+// A small bundle without a Welcome (what a commit that removes a leaf is) has
+// budgets of its own, per way and per account, and a reserve of the
+// object's memory nothing else uses, so a removal by any other way lands. A group keeps its newest GROUP_KEEP bundles; older ones go. A device
 // that far behind, or a joiner whose Welcome went, says so (`behind`) and is
 // removed and added again by the next holder who commits.
 //
@@ -49,17 +51,45 @@ pub const BUNDLE_MAX: usize = 1 << 20;
 pub const PART: usize = 48 * 1024;
 // the newest bundles a group keeps
 pub const GROUP_KEEP: usize = 1024;
-// one way's bytes kept in one group, its posts to it an hour, and an
-// account's listed ways' bytes in every group together
-pub const WAY_BYTES: usize = 4 << 20;
-pub const ACCOUNT_ALL_BYTES: usize = 16 << 20;
-pub const POSTS_AN_HOUR: u32 = 120;
-// a bundle this small, without a Welcome, is taken whatever room is left
+// a bundle this small, without a Welcome, counts against the small budgets
 pub const SMALL: usize = 256 << 10;
 // packages one account takes an hour
 pub const TAKES_AN_HOUR: u32 = 512;
 // every group's bytes together: only a guard on the object's memory
 pub const ALL_BYTES: usize = 512 << 20;
+
+// The bounds on what the logs keep, Limits::default() on Cloudflare; tests
+// make them small.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    // one way's bytes in one group, and an account's in every group
+    pub way_bytes: usize,
+    pub account_bytes: usize,
+    // small bundles: one way's and one account's, in every group
+    pub small_way: usize,
+    pub small_account: usize,
+    // every group's bytes together, and the part of it only small bundles use
+    pub all: usize,
+    pub reserve: usize,
+    // posts to one group an hour, per way and per account
+    pub posts_way: u32,
+    pub posts_account: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            way_bytes: 4 << 20,
+            account_bytes: 16 << 20,
+            small_way: 1 << 20,
+            small_account: 8 << 20,
+            all: ALL_BYTES,
+            reserve: 32 << 20,
+            posts_way: 120,
+            posts_account: 480,
+        }
+    }
+}
 pub const PAGE: usize = 64;
 pub const TAKE_MAX: usize = 64;
 pub const AT_SLACK: u64 = 300;
@@ -343,6 +373,12 @@ struct Entry {
     a: String,
     // the bundle, base64
     b: String,
+    // the account the way spoke for then, hex
+    #[serde(default)]
+    o: String,
+    // counted against the small budgets
+    #[serde(default)]
+    s: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -361,10 +397,14 @@ pub struct Store {
     packages: BTreeMap<Key, Packages>,
     logs: BTreeMap<Key, Log>,
     all: usize,
-    // per way: bytes kept in every group
-    way_all: BTreeMap<String, usize>,
-    // GROUP_KEEP, but for tests
+    // per account: bytes kept in every group; per way and per account, of
+    // small bundles
+    acct_all: BTreeMap<String, usize>,
+    way_small: BTreeMap<String, usize>,
+    acct_small: BTreeMap<String, usize>,
+    // GROUP_KEEP and the limits, but for tests
     keep: Option<usize>,
+    limits: Option<Limits>,
     // stored parts not yet put together (restore_one, settle)
     pending: BTreeMap<String, String>,
     // (account, what) -> (hour, count): posts per group and takes; kept in
@@ -392,6 +432,31 @@ impl Store {
     #[doc(hidden)]
     pub fn set_group_keep(&mut self, n: usize) {
         self.keep = Some(n);
+    }
+
+    #[doc(hidden)]
+    pub fn set_limits(&mut self, l: Limits) {
+        self.limits = Some(l);
+    }
+
+    // an entry's bytes counted in (or out of) the object's, its account's
+    // and its way's budgets; its group's per-way count is the caller's
+    fn count(&mut self, e: &Entry, add: bool) {
+        let n = entry_size(e);
+        let f = |m: &mut BTreeMap<String, usize>, k: &str| {
+            let v = m.entry(k.to_string()).or_default();
+            *v = if add { *v + n } else { v.saturating_sub(n) };
+            if *v == 0 {
+                m.remove(k);
+            }
+        };
+        if e.s {
+            f(&mut self.way_small, &e.a);
+            f(&mut self.acct_small, &e.o);
+        } else {
+            f(&mut self.acct_all, &e.o);
+        }
+        self.all = if add { self.all + n } else { self.all.saturating_sub(n) };
     }
 
     // one stored key and value, at start: true if it was this store's
@@ -447,12 +512,24 @@ impl Store {
             if seq != log.base + log.entries.len() as u64 {
                 return Err(corrupt());
             }
-            *log.bytes.entry(e.a.clone()).or_default() += entry_size(&e);
-            *self.way_all.entry(e.a.clone()).or_default() += entry_size(&e);
-            self.all += entry_size(&e);
-            log.entries.push_back(e);
+            if !e.s {
+                *log.bytes.entry(e.a.clone()).or_default() += entry_size(&e);
+            }
+            log.entries.push_back(e.clone());
+            self.count(&e, true);
         }
         Ok(())
+    }
+
+    // one more post to group `g` by `way` and its `account` this hour, if
+    // both are under their limits
+    fn spend_both(&mut self, way: &Key, account: &Key, g: &Key, l: Limits, now: u64) -> bool {
+        let hour = now / HOUR;
+        let used = |s: &Store, k: &Key| s.rate.get(&(*k, *g)).filter(|r| r.0 == hour).map_or(0, |r| r.1);
+        if used(self, way) >= l.posts_way || used(self, account) >= l.posts_account {
+            return false;
+        }
+        self.spend(way, g, u32::MAX, now) && self.spend(account, g, u32::MAX, now)
     }
 
     // one more of `what` by `who` (an account or a way) this hour, if under `max`
@@ -614,23 +691,29 @@ impl Store {
             return Ok(e);
         }
         let way = hex32(&r.by).map_err(Failure::Malformed)?;
-        let e = Entry {
+        let mut e = Entry {
             a: hex::encode(way),
             b: r.body.bundle,
+            o: hex::encode(account),
+            s: false,
         };
         let size = entry_size(&e);
-        let small = size <= SMALL && !bundle_welcomes(&bundle);
-        if !small {
-            let i = signin::find(&st.signin, &account).ok_or_else(bad)?;
-            let mine: usize = st.signin.accounts[i].ways.iter().map(|w| self.way_all.get(&hex::encode(w.key)).copied().unwrap_or(0)).sum();
-            if log.bytes.get(&e.a).copied().unwrap_or(0) + size > WAY_BYTES
-                || mine + size > ACCOUNT_ALL_BYTES
-                || self.all + size > ALL_BYTES
-            {
-                return Err(Failure::Access("Full".into()));
-            }
+        e.s = size <= SMALL && !bundle_welcomes(&bundle);
+        let l = self.limits.unwrap_or_default();
+        let got = |m: &BTreeMap<String, usize>, k: &str| m.get(k).copied().unwrap_or(0);
+        let full = if e.s {
+            got(&self.way_small, &e.a) + size > l.small_way
+                || got(&self.acct_small, &e.o) + size > l.small_account
+                || self.all + size > l.all
+        } else {
+            got(&log.bytes, &e.a) + size > l.way_bytes
+                || got(&self.acct_all, &e.o) + size > l.account_bytes
+                || self.all + size > l.all.saturating_sub(l.reserve)
+        };
+        if full {
+            return Err(Failure::Access("Full".into()));
         }
-        if !self.spend(&way, &g, POSTS_AN_HOUR, now) {
+        if !self.spend_both(&way, &account, &g, l, now) {
             return Err(Failure::Access("TooMany".into()));
         }
         let log = self.logs.entry(g).or_default();
@@ -640,25 +723,30 @@ impl Store {
         for (i, p) in text.as_bytes().chunks(PART).enumerate() {
             w.put.insert(part_key(&g, count, i), String::from_utf8_lossy(p).into_owned());
         }
-        *log.bytes.entry(e.a.clone()).or_default() += size;
-        *self.way_all.entry(e.a.clone()).or_default() += size;
-        self.all += size;
-        log.entries.push_back(e);
+        if !e.s {
+            *log.bytes.entry(e.a.clone()).or_default() += size;
+        }
+        log.entries.push_back(e.clone());
         // the oldest go once the group keeps more than its window
-        while log.entries.len() > self.keep.unwrap_or(GROUP_KEEP) {
+        let keep = self.keep.unwrap_or(GROUP_KEEP);
+        let mut gone = Vec::new();
+        while log.entries.len() > keep {
             let Some(old) = log.entries.pop_front() else { break };
             let n = serde_json::to_string(&old).map_or(1, |t| parts(t.len()));
             for i in 0..n {
                 w.delete.push(part_key(&g, log.base, i));
             }
-            if let Some(b) = log.bytes.get_mut(&old.a) {
-                *b = b.saturating_sub(entry_size(&old));
+            if !old.s {
+                if let Some(b) = log.bytes.get_mut(&old.a) {
+                    *b = b.saturating_sub(entry_size(&old));
+                }
             }
-            if let Some(b) = self.way_all.get_mut(&old.a) {
-                *b = b.saturating_sub(entry_size(&old));
-            }
-            self.all = self.all.saturating_sub(entry_size(&old));
             log.base += 1;
+            gone.push(old);
+        }
+        self.count(&e, true);
+        for old in &gone {
+            self.count(old, false);
         }
         let mut reply = Reply::json(json!({ "seq": count }));
         reply.writes = w;
@@ -727,7 +815,7 @@ mod tests {
     }
 
     fn entry(b: &str) -> String {
-        serde_json::to_string(&Entry { a: "aa".into(), b: b.into() }).unwrap()
+        serde_json::to_string(&Entry { a: "aa".into(), b: b.into(), o: String::new(), s: false }).unwrap()
     }
 
     #[test]
