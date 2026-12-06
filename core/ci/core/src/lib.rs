@@ -1,13 +1,15 @@
 //! Pure CI authority, retry and result policy. Crypto and durable IO are checked
 //! by the adapters; these rules never interpret a runner's claims as authority.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Visibility {
     Public,
     Private,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Material {
     None,
     Broker,
@@ -15,7 +17,8 @@ pub enum Material {
     Unrestricted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Placement {
     pub visibility: Visibility,
     pub owner_hardware: bool,
@@ -41,7 +44,8 @@ pub fn allowed(p: Placement) -> bool {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Phase {
     Prepared,
     Running,
@@ -51,7 +55,8 @@ pub enum Phase {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Event {
     Start,
     Output,
@@ -83,7 +88,8 @@ pub fn reserve_minutes(used: u64, reserved: u64, request: u64, limit: u64) -> Op
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Attempt {
     pub job: [u8; 32],
     pub assignment: u64,
