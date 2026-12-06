@@ -81,6 +81,7 @@ pub struct JobSubmission {
     pub requirements: ResourceRequest,
     pub effect: EffectClass,
     /// Authority adapter verifies this proof. Opaque does not imply unlinkability.
+    #[serde(with = "authorization_bytes")]
     pub authorization: Vec<u8>,
 }
 impl JobSubmission {
@@ -173,4 +174,18 @@ pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<Str
     bytes.extend_from_slice(&serde_json::to_vec(assignment).map_err(|e| e.to_string())?);
     bytes.extend_from_slice(input_digest.as_bytes());
     Ok(crate::wire::digest(&bytes))
+}
+
+mod authorization_bytes {
+    use base64::Engine;
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok,S::Error> {
+        serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+    pub fn deserialize<'de,D: Deserializer<'de>>(deserializer:D)->Result<Vec<u8>,D::Error>{
+        let encoded=String::deserialize(deserializer)?;
+        if encoded.len()>4*super::MAX_PROOF.div_ceil(3){return Err(serde::de::Error::custom("authorization bounds"))}
+        let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
+        if bytes.len()>super::MAX_PROOF{return Err(serde::de::Error::custom("authorization bounds"))}Ok(bytes)
+    }
 }
