@@ -19,10 +19,15 @@ impl Speaker for Way {
 
 impl Device {
     pub(crate) fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String> {
+        self.with_shared_device(namespace, writing, |content, _| run(content))
+    }
+    pub(crate) fn with_shared_device<T>(&self, namespace: Namespace, writing: bool,
+        run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
         let users: Arc<Users> = self.users()?;
         let account = self.account_key()?;
         self.with_client_mut(|client| {
             let device = client.device_key();
+            self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
             let record = namespace.parsed().map_err(|e| e.message())?.0;
@@ -75,7 +80,7 @@ impl Device {
                 let backed_up = save_archive(client, account, &device.public(), &ring.export_keys());
                 if writing { backed_up?; }
             }
-            let result = opened.and_then(|mut content| run(&mut content));
+            let result = opened.and_then(|mut content| run(&mut content, &device));
             atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             result
         })
@@ -264,7 +269,7 @@ impl Device {
 }
 
 impl Device {
-    pub(crate) fn shared_save_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+    fn shared_file_namespace(&self, record: &str, name: &str) -> Result<Namespace, String> {
         let folder = name.split('/').next().ok_or("missing shared filename")?;
         let files = self.shared_things(record)?;
         let scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
@@ -274,7 +279,29 @@ impl Device {
             Some(thing) => thing,
             None => hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?),
         };
-        self.shared_save(Namespace { record: record.into(), service: "files".into(), thing }, name, bytes)
+        Ok(Namespace { record: record.into(), service: "files".into(), thing })
+    }
+    pub(crate) fn shared_save_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut staged = false;
+        let result = (|| -> Result<(), String> {
+            let namespace = self.shared_file_namespace(record, name)?;
+            self.with_shared(namespace, true, |content| {
+                let edit = content.file_edit(name, bytes, now())?;
+                let id = format!("{:016x}-{}.sealed", edit.time, hex::encode(edit.id));
+                let pending = PendingFile::Ready { account: self.account_key()?, edit };
+                self.keep_shared_file(&id, &pending)?;
+                staged = true;
+                let PendingFile::Ready { edit, .. } = &pending else { unreachable!() };
+                content.apply_file_edit(edit)?;
+                content.commit()?;
+                std::fs::remove_file(self.dir.join("shared/outbox").join(id)).map_err(|e| e.to_string())
+            })
+        })();
+        if let Err(error) = result {
+            if !staged { self.queue_shared_file(record, name, bytes)?; }
+            eprintln!("shared file saved locally, awaiting sync: {error}");
+        }
+        Ok(())
     }
 }
 
@@ -351,6 +378,7 @@ impl Device {
         let account = self.account_key()?;
         let records = self.with_client_mut(|client| {
             let device = client.device_key();
+            self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
             let mut ring = match std::fs::read(root.join("keyring.sealed")) {
@@ -396,7 +424,7 @@ impl Device {
                 }
             }
         }
-        Ok(())
+        self.shared_outbox()
     }
 }
 
@@ -425,5 +453,87 @@ impl Device {
             }
         }
         Ok(choices)
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum PendingFile {
+    Unresolved { account: Key, record: String, name: String, bytes: Vec<u8>, time: u64 },
+    Ready { account: Key, edit: commonty_accounts_keys::content::FileEdit },
+}
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Self::Unresolved { bytes, .. } = self { bytes.zeroize(); }
+    }
+}
+
+impl Device {
+    fn shared_inbox_key(&self, device: &dyn DeviceKey, account: Key) -> Result<(), String> {
+        // Only a public encryption key and account binding remain available
+        // while locked. Neither MLS keys nor private filenames are in this row.
+        atomic_write(&self.dir.join("shared"), "inbox-public.json",
+            &serde_json::to_vec(&(account, device.seal_public())).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())
+    }
+    fn keep_shared_file(&self, id: &str, pending: &PendingFile) -> Result<(), String> {
+        let (account, public): (Key, Key) = serde_json::from_slice(&std::fs::read(self.dir.join("shared/inbox-public.json"))
+            .map_err(|_| "unlock this device once before saving shared files while locked")?).map_err(|e| e.to_string())?;
+        let wanted = match pending { PendingFile::Unresolved { account, .. } | PendingFile::Ready { account, .. } => account };
+        if account != *wanted || account != self.account_key()? { return Err("the shared inbox belongs to another account".into()); }
+        let plain = Zeroizing::new(serde_json::to_vec(pending).map_err(|e| e.to_string())?);
+        let sealed = seal_to(&public, &plain).map_err(|e| e.to_string())?;
+        atomic_write(&self.dir.join("shared/outbox"), id, &sealed, None).map_err(|e| e.to_string())
+    }
+    pub(crate) fn queue_shared_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        commonty_accounts::users::hex32(record)?;
+        // Validate the same path grammar before accepting an unresolved local
+        // intent. No upload is attempted or authorized while locked/offline.
+        let namespace = Namespace { record: record.into(), service: "files".into(), thing: hex::encode([1;32]) };
+        let checked = commonty_accounts_keys::content::FileEdit::new(namespace, name, bytes, now())?;
+        let id = format!("{:016x}-{}.sealed", now(), hex::encode(checked.id));
+        self.keep_shared_file(&id, &PendingFile::Unresolved {
+            account: self.account_key()?, record: record.into(), name: name.into(), bytes: bytes.into(), time: checked.time,
+        })
+    }
+    fn shared_outbox(&self) -> Result<(), String> {
+        let dir = self.dir.join("shared/outbox");
+        let mut files = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        files.sort();
+        let mut failures = Vec::new();
+        for path in files {
+            let attempt = (|| -> Result<(), String> {
+                let sealed = std::fs::read(&path).map_err(|e| e.to_string())?;
+                let mut pending: PendingFile = self.with_client(|client| {
+                    let plain = Zeroizing::new(client.device_key().unseal(&sealed).map_err(|e| e.to_string())?);
+                    serde_json::from_slice(&plain).map_err(|e| e.to_string())
+                })?;
+                if let PendingFile::Unresolved { account, record, name, bytes, time } = &pending {
+                    if *account != self.account_key()? { return Err("queued shared file belongs to another account".into()); }
+                    let namespace = self.shared_file_namespace(record, name)?;
+                    // With no prior file fingerprint, an existing remote file
+                    // is always preserved under its name. The local intent is
+                    // replayed as a conflict, never an assumed latest edit.
+                    let edit = commonty_accounts_keys::content::FileEdit::new(namespace, name, bytes, *time)?;
+                    let ready = PendingFile::Ready { account: *account, edit };
+                    self.keep_shared_file(path.file_name().and_then(|n| n.to_str()).ok_or("invalid shared outbox name")?, &ready)?;
+                    pending = ready;
+                }
+                let PendingFile::Ready { account, edit } = &pending else { return Err("unresolved shared file".into()); };
+                if *account != self.account_key()? { return Err("queued shared file belongs to another account".into()); }
+                self.with_shared(edit.namespace.clone(), true, |content| {
+                    content.apply_file_edit(edit)?;
+                    content.commit()?;
+                    Ok(())
+                })?;
+                std::fs::remove_file(&path).map_err(|e| e.to_string())
+            })();
+            if let Err(error) = attempt { failures.push(error); }
+        }
+        if failures.is_empty() { Ok(()) } else { Err(format!("{} shared files remain safely queued: {}", failures.len(), failures.join("; "))) }
     }
 }

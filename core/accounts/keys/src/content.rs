@@ -357,3 +357,64 @@ fn inventory(namespace: &Namespace, manifest: &Manifest, ciphertext: Key, sealed
     blobs.insert(path.clone(), Blob { path, bytes: sealed, hash });
     Tree::new(blobs.into_values().collect())
 }
+
+/// A local edit intent, stored only inside the device's sealed outbox. Its
+/// base is a fingerprint of the exact file metadata/chunk list last read,
+/// not permission to write. Replay always opens fresh Content first.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileEdit {
+    pub namespace: Namespace,
+    pub id: Key,
+    pub name: String,
+    pub base: Option<Key>,
+    pub time: u64,
+    pub bytes: Vec<u8>,
+}
+impl Drop for FileEdit {
+    fn drop(&mut self) { use zeroize::Zeroize; self.bytes.zeroize(); }
+}
+impl FileEdit {
+    pub fn new(namespace: Namespace, name: &str, bytes: &[u8], time: u64) -> Result<Self, String> {
+        if !valid_name(name) { return Err("invalid shared filename".into()); }
+        namespace.parsed().map_err(|e| e.message())?;
+        Ok(Self { namespace, id: crypto::random_bytes().map_err(err)?, name: name.into(), base: None, time, bytes: bytes.into() })
+    }
+}
+impl Content<'_> {
+    pub fn file_edit(&self, name: &str, bytes: &[u8], time: u64) -> Result<FileEdit, String> {
+        let mut edit = FileEdit::new(self.namespace.clone(), name, bytes, time)?;
+        edit.base = self.file_fingerprint(name)?;
+        Ok(edit)
+    }
+    fn file_fingerprint(&self, name: &str) -> Result<Option<Key>, String> {
+        self.manifest.logical.files.get(name).map(|f| serde_json::to_vec(f).map(|b| digest(&b)).map_err(err)).transpose()
+    }
+    fn contains_edit(&self, name: &str, edit: &FileEdit) -> bool {
+        let Some(file) = self.manifest.logical.files.get(name) else { return false; };
+        file.size == edit.bytes.len() as u64 && file.chunks.iter().map(String::as_str).eq(
+            edit.bytes.chunks(CHUNK).map(|b| hex::encode(crypto::chunk_id(&self.manifest.logical.salt, b))).collect::<Vec<_>>().iter().map(String::as_str))
+    }
+    /// Preserve concurrent changes instead of overwriting a head that moved
+    /// while the device was offline. The conflict name is stable across retry,
+    /// including a lost commit response. The final manifest still uses CAS.
+    pub fn apply_file_edit(&mut self, edit: &FileEdit) -> Result<String, String> {
+        if edit.namespace != self.namespace { return Err("the edit belongs to another shared namespace".into()); }
+        if !self.write { return Err("you may only read this shared item".into()); }
+        if !valid_name(&edit.name) { return Err("invalid shared filename".into()); }
+        if self.contains_edit(&edit.name, edit) { return Ok(edit.name.clone()); }
+        let name = if self.file_fingerprint(&edit.name)? == edit.base {
+            edit.name.clone()
+        } else {
+            format!("{}.conflict-{}", edit.name, hex::encode(edit.id))
+        };
+        if self.contains_edit(&name, edit) { return Ok(name); }
+        // Never overwrite even a malicious/conflicting file at the reserved
+        // conflict name. Leave the sealed intent for explicit resolution.
+        if name != edit.name && self.manifest.logical.files.contains_key(&name) {
+            return Err("the conflict filename is already occupied".into());
+        }
+        self.put(&name, &edit.bytes, edit.time)?;
+        Ok(name)
+    }
+}

@@ -479,6 +479,10 @@ impl Device {
     #[allow(dead_code)]
     pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if let Some(record) = self.settings().space {
+            // This API is used by local capture/sync while locked, not by an
+            // untrusted window upload command. A sealed intent grants nothing;
+            // current device/account/ACL/MLS policy is checked on replay.
+            if self.session().is_none() { return self.queue_shared_file(&record, path, bytes); }
             return self.shared_save_file(&record, path, bytes);
         }
         let mut inner = self.inner();

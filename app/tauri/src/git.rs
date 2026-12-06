@@ -98,7 +98,7 @@ impl Device {
     /// inside this synchronous unlocked sitting. The caller streams/encrypts
     /// its bundle here; it must not queue work that later reopens the path.
     pub(crate) fn with_ci_repository<T>(&self, space: Option<&str>, repo: &str,
-        run: impl FnOnce(&Path, &commonty_git::app::Card, &std::collections::BTreeMap<String, String>) -> Result<T, String>) -> Result<T, String> {
+        run: impl FnOnce(&Path, &commonty_git::app::Card, &std::collections::BTreeMap<String, String>, &dyn commonty_storage::keys::DeviceKey) -> Result<T, String>) -> Result<T, String> {
         use commonty_accounts_core::{access::{allows, Rung, Service, Where}, policy::Purpose};
         if cfg!(target_os = "android") { return Err("start CI from a desktop".into()); }
         let users = self.users()?;
@@ -120,9 +120,8 @@ impl Device {
             if matching.len() != 1 { return Err("the shared repository is missing or its name conflicts".into()); }
             let ns = matching.remove(0);
             let (record, _, thing) = ns.parsed().map_err(|e| e.message())?;
-            let device = self.with_client(|c| Ok(c.device_key()))?;
             let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&ns.thing);
-            return self.with_shared(ns, false, |content| {
+            return self.with_shared_device(ns, false, |content, device| {
                 job_allowed()?;
                 let chain = users.access_read(&record, &account, &crate::signin::Speak(device.as_ref()))?;
                 if !allows(&chain.access, &account, &Where::Thing(Service::Git, thing), Rung::Write) {
@@ -132,7 +131,7 @@ impl Device {
                 let local = Local::new(&dir, &username);
                 let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir.clone())?;
                 let (card, refs) = local.mirror(&mut storage, repo)?;
-                run(&local.bare(repo), &card, &refs)
+                run(&local.bare(repo), &card, &refs, device.as_ref())
             });
         }
         let username = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
@@ -141,7 +140,7 @@ impl Device {
             client.sync().map_err(|e| e.to_string())?;
             let local = local(&self.dir.join("git"), &username);
             let (card, refs) = local.mirror(client, repo)?;
-            run(&local.bare(repo), &card, &refs)
+            run(&local.bare(repo), &card, &refs, client.device_key().as_ref())
         })
     }
 }

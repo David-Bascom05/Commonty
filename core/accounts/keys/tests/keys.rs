@@ -1047,3 +1047,42 @@ fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_
     }
     assert!(Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, shared, &boxes).is_err());
 }
+
+#[test]
+fn durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let way = key(2);
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1;32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let ns = Namespace { record:hex::encode(w.record), service:"files".into(), thing:hex::encode([43;32]) };
+    let edit = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, ns.clone(), &boxes).unwrap();
+        c.put("notes.txt", b"base", 1).unwrap(); c.commit().unwrap();
+        let pending = c.file_edit("notes.txt", b"offline edit", 2).unwrap();
+        c.put("notes.txt", b"concurrent remote edit", 3).unwrap(); c.commit().unwrap();
+        serde_json::to_vec(&pending).unwrap()
+    };
+    // The app stores this serialization device-sealed. Deserialize after a
+    // simulated restart; keys and permissions come from the fresh open only.
+    let edit = serde_json::from_slice(&edit).unwrap();
+    let conflict = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, ns.clone(), &boxes).unwrap();
+        let name = c.apply_file_edit(&edit).unwrap();
+        assert!(name.starts_with("notes.txt.conflict-"));
+        c.commit().unwrap(); name
+    };
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, ns.clone(), &boxes).unwrap();
+        assert_eq!(c.apply_file_edit(&edit).unwrap(), conflict);
+        assert_eq!(c.entries().len(), 2, "a lost acknowledgement does not duplicate the edit");
+        assert_eq!(c.get("notes.txt").unwrap(), b"concurrent remote edit");
+        assert_eq!(c.get(&conflict).unwrap(), b"offline edit");
+        let mut wrong = serde_json::from_slice::<commonty_accounts_keys::content::FileEdit>(&serde_json::to_vec(&edit).unwrap()).unwrap();
+        wrong.namespace.thing = hex::encode([44;32]);
+        assert!(c.apply_file_edit(&wrong).is_err());
+    }
+}
