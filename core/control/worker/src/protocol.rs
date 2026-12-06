@@ -145,3 +145,12 @@ impl AttemptResult {
         } else { Ok(()) }
     }
 }
+
+/// Fresh execution receipt scope: exact attempt, resources, subject and input.
+pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<String, String> {
+    if !reference(input_digest) { return Err("invalid input digest".into()); }
+    let mut bytes = b"commonty-control/start/v2\0".to_vec();
+    bytes.extend_from_slice(&serde_json::to_vec(assignment).map_err(|e| e.to_string())?);
+    bytes.extend_from_slice(input_digest.as_bytes());
+    Ok(crate::wire::digest(&bytes))
+}
