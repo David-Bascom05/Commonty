@@ -51,58 +51,63 @@ namespace MailCore
     Visibility: public -/
 @[global_simps, irreducible] def address.MAX_ALIAS : Std.Usize := 64#usize
 
-/-- [commonty_mail_core::address::{impl core::clone::Clone for commonty_mail_core::address::Kind}::clone]:
+/-- [commonty_mail_core::address::{impl core::clone::Clone for commonty_mail_core::address::AddressKind}::clone]:
     Source: 'core/mail/core/src/address.rs', lines 14:9-14:14
     Visibility: public -/
-def address.Kind.Insts.CoreCloneClone.clone
-  (self : address.Kind) : Result address.Kind := do
+def address.AddressKind.Insts.CoreCloneClone.clone
+  (self : address.AddressKind) : Result address.AddressKind := do
   ok self
 
-/-- Trait implementation: [commonty_mail_core::address::{impl core::clone::Clone for commonty_mail_core::address::Kind}]
+/-- Trait implementation: [commonty_mail_core::address::{impl core::clone::Clone for commonty_mail_core::address::AddressKind}]
     Source: 'core/mail/core/src/address.rs', lines 14:9-14:14 -/
 @[reducible]
-def address.Kind.Insts.CoreCloneClone : core.clone.Clone address.Kind := {
-  clone := address.Kind.Insts.CoreCloneClone.clone
+def address.AddressKind.Insts.CoreCloneClone : core.clone.Clone
+  address.AddressKind := {
+  clone := address.AddressKind.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [commonty_mail_core::address::{impl core::marker::Copy for commonty_mail_core::address::Kind}]
+/-- Trait implementation: [commonty_mail_core::address::{impl core::marker::Copy for commonty_mail_core::address::AddressKind}]
     Source: 'core/mail/core/src/address.rs', lines 14:16-14:20 -/
 @[reducible]
-def address.Kind.Insts.CoreMarkerCopy : core.marker.Copy address.Kind := {
-  cloneInst := address.Kind.Insts.CoreCloneClone
+def address.AddressKind.Insts.CoreMarkerCopy : core.marker.Copy
+  address.AddressKind := {
+  cloneInst := address.AddressKind.Insts.CoreCloneClone
 }
 
-/-- [commonty_mail_core::address::{impl core::cmp::PartialEq<commonty_mail_core::address::Kind> for commonty_mail_core::address::Kind}::eq]:
+/-- [commonty_mail_core::address::{impl core::cmp::PartialEq<commonty_mail_core::address::AddressKind> for commonty_mail_core::address::AddressKind}::eq]:
     Source: 'core/mail/core/src/address.rs', lines 14:22-14:31
     Visibility: public -/
-def address.Kind.Insts.CoreCmpPartialEqKind.eq
-  (self : address.Kind) (other : address.Kind) : Result Bool := do
+def address.AddressKind.Insts.CoreCmpPartialEqAddressKind.eq
+  (self : address.AddressKind) (other : address.AddressKind) :
+  Result Bool
+  := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
   ok (self1 = other1)
 
-/-- Trait implementation: [commonty_mail_core::address::{impl core::cmp::PartialEq<commonty_mail_core::address::Kind> for commonty_mail_core::address::Kind}]
+/-- Trait implementation: [commonty_mail_core::address::{impl core::cmp::PartialEq<commonty_mail_core::address::AddressKind> for commonty_mail_core::address::AddressKind}]
     Source: 'core/mail/core/src/address.rs', lines 14:22-14:31 -/
 @[reducible]
-def address.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq address.Kind
-  address.Kind := {
-  eq := address.Kind.Insts.CoreCmpPartialEqKind.eq
+def address.AddressKind.Insts.CoreCmpPartialEqAddressKind : core.cmp.PartialEq
+  address.AddressKind address.AddressKind := {
+  eq := address.AddressKind.Insts.CoreCmpPartialEqAddressKind.eq
 }
 
-/-- Trait implementation: [commonty_mail_core::address::{impl core::marker::StructuralPartialEq for commonty_mail_core::address::Kind}]
+/-- Trait implementation: [commonty_mail_core::address::{impl core::marker::StructuralPartialEq for commonty_mail_core::address::AddressKind}]
     Source: 'core/mail/core/src/address.rs', lines 14:22-14:31 -/
 @[reducible]
-def address.Kind.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq address.Kind := {
+def address.AddressKind.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq address.AddressKind := {
 }
 
-/-- Trait implementation: [commonty_mail_core::address::{impl core::cmp::Eq for commonty_mail_core::address::Kind}]
+/-- Trait implementation: [commonty_mail_core::address::{impl core::cmp::Eq for commonty_mail_core::address::AddressKind}]
     Source: 'core/mail/core/src/address.rs', lines 14:33-14:35 -/
 @[reducible]
-impl_def address.Kind.Insts.CoreCmpEq : core.cmp.Eq address.Kind := {
-  partialEqInst := address.Kind.Insts.CoreCmpPartialEqKind
+impl_def address.AddressKind.Insts.CoreCmpEq : core.cmp.Eq address.AddressKind
+  := {
+  partialEqInst := address.AddressKind.Insts.CoreCmpPartialEqAddressKind
   assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
-    address.Kind.Insts.CoreCmpEq
+    address.AddressKind.Insts.CoreCmpEq
 }
 
 /-- [commonty_mail_core::address::letter_or_digit]:
@@ -248,15 +253,15 @@ def address.alias_ok (s : Slice Std.U8) : Result Bool := do
 /-- [commonty_mail_core::address::kind]:
     Source: 'core/mail/core/src/address.rs', lines 79:0-87:1
     Visibility: public -/
-def address.kind (s : Slice Std.U8) : Result address.Kind := do
+def address.kind (s : Slice Std.U8) : Result address.AddressKind := do
   let b ← address.username_ok s
   if b
-  then ok address.Kind.Username
+  then ok address.AddressKind.Username
   else
     let b1 ← address.alias_ok s
     if b1
-    then ok address.Kind.Alias
-    else ok address.Kind.Neither
+    then ok address.AddressKind.Alias
+    else ok address.AddressKind.Neither
 
 /-- [commonty_mail_core::address::lower_byte]:
     Source: 'core/mail/core/src/address.rs', lines 89:0-95:1
@@ -649,9 +654,9 @@ def directory.deliver
   := do
   let s ← address.lower «to»
   let s1 := alloc.vec.Vec.deref s
-  let k ← address.kind s1
-  match k with
-  | address.Kind.Username =>
+  let ak ← address.kind s1
+  match ak with
+  | address.AddressKind.Username =>
     let s2 := alloc.vec.Vec.deref d.names
     let s3 := alloc.vec.Vec.deref s
     let o ← directory.name_at s2 s3
@@ -662,7 +667,7 @@ def directory.deliver
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           directory.Name) d.names i
       ok (some n.account)
-  | address.Kind.Alias =>
+  | address.AddressKind.Alias =>
     let s2 := alloc.vec.Vec.deref d.aliases
     let s3 := alloc.vec.Vec.deref s
     let o ← directory.alias_at s2 s3
@@ -675,7 +680,7 @@ def directory.deliver
       if a.on
       then ok (some a.account)
       else ok none
-  | address.Kind.Neither => ok none
+  | address.AddressKind.Neither => ok none
 
 /-- [commonty_mail_core::directory::names_shaped]: loop 0:
     Source: 'core/mail/core/src/directory.rs', lines 134:4-141:1 -/
