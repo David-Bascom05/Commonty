@@ -4094,6 +4094,11 @@ rec {
             packageId = "argon2";
           }
           {
+            name = "block2";
+            packageId = "block2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
             name = "chacha20poly1305";
             packageId = "chacha20poly1305";
           }
@@ -4110,6 +4115,23 @@ rec {
             name = "ndk-context";
             packageId = "ndk-context";
             target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "NSString" "NSError" ];
+          }
+          {
+            name = "objc2-local-authentication";
+            packageId = "objc2-local-authentication";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "LAContext" "block2" ];
           }
           {
             name = "secret-service";
@@ -4131,7 +4153,12 @@ rec {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32_Foundation" "Win32_Security_Cryptography" "Win32_System_Memory" ];
+            features = [ "Win32_Foundation" "Win32_Security_Cryptography" "Win32_System_Memory" "Foundation" "Security_Credentials" "Security_Cryptography" "Storage_Streams" ];
+          }
+          {
+            name = "windows-future";
+            packageId = "windows-future";
+            target = { target, features }: (target."windows" or false);
           }
           {
             name = "zeroize";
@@ -17266,6 +17293,60 @@ rec {
         };
         resolvedDefaultFeatures = [ "IOSurfaceRef" "bitflags" "objc2" ];
       };
+      "objc2-local-authentication" = rec {
+        crateName = "objc2-local-authentication";
+        version = "0.3.2";
+        edition = "2021";
+        sha256 = "01y6x8df3kb7k3w9gmsdgpzsvnnlz69pyss1shp9s3cy6f5hp3p4";
+        libName = "objc2_local_authentication";
+        dependencies = [
+          {
+            name = "block2";
+            packageId = "block2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "objc2-security";
+            packageId = "objc2-security";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "SecBase" "SecKey" "objc2" ];
+          }
+        ];
+        features = {
+          "LAContext" = [ "objc2-foundation/NSData" "objc2-foundation/NSDate" "objc2-foundation/NSError" "objc2-foundation/NSString" "objc2-foundation/NSValue" ];
+          "LADomainState" = [ "objc2-foundation/NSData" "objc2-foundation/NSSet" "objc2-foundation/NSValue" ];
+          "LAEnvironmentMechanism" = [ "objc2-foundation/NSString" ];
+          "LAEnvironmentMechanismBiometry" = [ "objc2-foundation/NSData" ];
+          "LAEnvironmentMechanismCompanion" = [ "objc2-foundation/NSData" ];
+          "LAEnvironmentState" = [ "objc2-foundation/NSArray" "objc2-foundation/NSObject" ];
+          "LAError" = [ "objc2-foundation/NSString" ];
+          "LAPrivateKey" = [ "objc2-foundation/NSData" "objc2-foundation/NSDictionary" "objc2-foundation/NSError" ];
+          "LAPublicKey" = [ "objc2-foundation/NSData" "objc2-foundation/NSError" ];
+          "LARight" = [ "objc2-foundation/NSError" "objc2-foundation/NSString" ];
+          "LARightStore" = [ "objc2-foundation/NSData" "objc2-foundation/NSError" "objc2-foundation/NSString" ];
+          "LASecret" = [ "objc2-foundation/NSData" "objc2-foundation/NSError" ];
+          "block2" = [ "dep:block2" ];
+          "default" = [ "std" "LABase" "LABiometryType" "LACompanionType" "LAContext" "LADomainState" "LAEnvironment" "LAEnvironmentMechanism" "LAEnvironmentMechanismBiometry" "LAEnvironmentMechanismCompanion" "LAEnvironmentMechanismUserPassword" "LAEnvironmentState" "LAError" "LAPersistedRight" "LAPrivateKey" "LAPublicDefines" "LAPublicKey" "LARequirement" "LARight" "LARightStore" "LASecret" "block2" "objc2-security" ];
+          "objc2-security" = [ "dep:objc2-security" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "LABase" "LABiometryType" "LACompanionType" "LAContext" "LADomainState" "LAEnvironment" "LAEnvironmentMechanism" "LAEnvironmentMechanismBiometry" "LAEnvironmentMechanismCompanion" "LAEnvironmentMechanismUserPassword" "LAEnvironmentState" "LAError" "LAPersistedRight" "LAPrivateKey" "LAPublicDefines" "LAPublicKey" "LARequirement" "LARight" "LARightStore" "LASecret" "alloc" "block2" "default" "objc2-security" "std" ];
+      };
       "objc2-osa-kit" = rec {
         crateName = "objc2-osa-kit";
         version = "0.3.2";
@@ -17454,7 +17535,7 @@ rec {
           "objc2" = [ "dep:objc2" "objc2-core-foundation/objc2" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "Authorization" "bitflags" "objc2" ];
+        resolvedDefaultFeatures = [ "Authorization" "SecBase" "SecKey" "bitflags" "objc2" ];
       };
       "objc2-service-management" = rec {
         crateName = "objc2-service-management";
@@ -30596,7 +30677,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Networking" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Networking" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";
@@ -30683,7 +30764,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-core/std" ];
         };
-        resolvedDefaultFeatures = [ "std" ];
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "windows-implement" = rec {
         crateName = "windows-implement";
