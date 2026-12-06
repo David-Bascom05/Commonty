@@ -78,7 +78,7 @@ impl Helper {
     }
 
     // every pack this clone has not taken in yet, from the app
-    fn fetch(&mut self) -> Result<(), String> {
+    fn fetch(&mut self, out: &mut impl Write) -> Result<(), String> {
         let file = self.state.join("packs");
         let mut done: BTreeSet<String> =
             std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::to_string).collect();
@@ -88,8 +88,12 @@ impl Helper {
         for p in names {
             let mut bytes = Vec::new();
             self.agent.take(&mut bytes, commonty_agent::proto::MOST_PACK)?;
-            // git checks every object as it takes the pack in
-            self.git.index_pack(&bytes)?;
+            // Protect unreferenced objects from concurrent repacking until
+            // the Git process that called us installs its fetched refs.
+            if let Some(keep) = self.git.index_pack_kept(&bytes)? {
+                writeln!(out, "lock {}", keep.display()).map_err(|e| e.to_string())?;
+                out.flush().map_err(|e| e.to_string())?;
+            }
             done.insert(p);
             let text: String = done.iter().map(|p| format!("{p}\n")).collect();
             save(&file, text.as_bytes())?;
@@ -157,7 +161,7 @@ impl Helper {
                             break;
                         }
                     }
-                    self.fetch()?;
+                    self.fetch(out)?;
                     writeln!(out)
                 }
                 l if l.starts_with("push ") => {

@@ -87,6 +87,13 @@ impl World {
     fn git(&self, device: &str, repo: &str, args: &[&str]) -> String {
         self.ok(device, &self.p(repo), "git", args)
     }
+    fn fetch_released_keeps(&self, repo: &str) {
+        for entry in std::fs::read_dir(self.p(repo).join(".git/objects/pack")).unwrap() {
+            let file = entry.unwrap().path();
+            assert_ne!(file.extension().and_then(|s| s.to_str()), Some("keep"),
+                "Git must release the helper's fetch keep: {}", file.display());
+        }
+    }
     fn commit(&self, device: &str, repo: &str, file: &str, text: &[u8]) -> String {
         std::fs::write(self.p(repo).join(file), text).unwrap();
         self.git(device, repo, &["add", "-A"]);
@@ -195,6 +202,7 @@ fn stock_git_end_to_end() {
 
     // the second device clones it
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "b"]);
+    w.fetch_released_keeps("b");
     assert_eq!(std::fs::read(w.p("b/noise.bin")).unwrap(), secret);
     assert_eq!(w.git("desktop", "b", &["rev-parse", "HEAD"]).trim(), first);
 
@@ -279,6 +287,7 @@ fn stock_git_end_to_end() {
     assert!(boxes_hold(&w, &secret[1000..1064]), "the public copy holds the files");
     w.git("desktop", "b", &["fsck", "--full"]);
     w.git("desktop", "b", &["pull", "-q", "--no-rebase", "origin", "main"]);
+    w.fetch_released_keeps("b");
     w.git("desktop", "b", &["fsck", "--full"]);
     let pubpush = w.commit("desktop", "b", "public.txt", b"in public\n");
     w.git("desktop", "b", &["push", "-q", "origin", "main"]);

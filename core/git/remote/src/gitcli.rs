@@ -155,11 +155,25 @@ impl Git {
 
     // a pack taken into the repository by git, which checks every object
     pub fn index_pack(&self, pack: &[u8]) -> Result<(), String> {
-        let mut child = self
-            .cmd()
-            .args(["index-pack", "--stdin", "--fix-thin"])
+        self.index_pack_inner(pack, false).map(|_| ())
+    }
+
+    /// Keep a fetched pack until the caller has installed refs. The remote
+    /// helper hands the returned file to Git with its `lock` protocol line;
+    /// Git removes it after completing the fetch. An existing keep is not ours.
+    pub fn index_pack_kept(&self, pack: &[u8]) -> Result<Option<PathBuf>, String> {
+        self.index_pack_inner(pack, true)
+    }
+
+    fn index_pack_inner(&self, pack: &[u8], keep: bool) -> Result<Option<PathBuf>, String> {
+        let mut command = self.cmd();
+        command.args(["index-pack", "--stdin", "--fix-thin"]);
+        if keep {
+            command.arg("--keep=Commonty fetch awaiting refs");
+        }
+        let mut child = command
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("git: {e}"))?;
@@ -173,7 +187,19 @@ impl Git {
                 String::from_utf8_lossy(&o.stderr).trim()
             ));
         }
-        Ok(())
+        let output = String::from_utf8(o.stdout).map_err(|_| "git index-pack: invalid output")?;
+        match output.trim().strip_prefix("keep\t") {
+            Some(hash) if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                let path = self.out(&["rev-parse", "--path-format=absolute", "--git-path",
+                    &format!("objects/pack/pack-{hash}.keep")])?;
+                if path.contains(['\n', '\r']) {
+                    return Err("the repository path cannot be represented in Git's lock protocol".into());
+                }
+                Ok(Some(PathBuf::from(path)))
+            }
+            Some(_) => Err("git index-pack: invalid pack identity".into()),
+            None => Ok(None),
+        }
     }
 
     // Every blob `want` brings and `have` lacks: (id, size, path)
@@ -346,5 +372,47 @@ impl Git {
             return Err(format!("git update-ref: {}", String::from_utf8_lossy(&o.stderr).trim()));
         }
         Ok(dropped)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetched_pack_survives_gc_until_refs_are_installed() {
+        let source = tempfile::tempdir().unwrap();
+        let from = Git::at(source.path());
+        from.out(&["init", "-q", "--bare"]).unwrap();
+        let mut hash = from.cmd().args(["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        hash.stdin.take().unwrap().write_all(b"fetched before its ref exists").unwrap();
+        let object = hash.wait_with_output().unwrap();
+        assert!(object.status.success());
+        let oid = String::from_utf8(object.stdout).unwrap().trim().to_string();
+        let (pack, _) = from.pack(std::slice::from_ref(&oid), &[]).unwrap();
+
+        // Control: without a keep, maintenance is allowed to discard it.
+        let discarded = tempfile::tempdir().unwrap();
+        let unprotected = Git::at(discarded.path());
+        unprotected.out(&["init", "-q", "--bare"]).unwrap();
+        unprotected.index_pack(&pack).unwrap();
+        unprotected.out(&["gc", "--prune=now"]).unwrap();
+        assert!(!unprotected.has(&oid));
+
+        let destination = tempfile::tempdir().unwrap();
+        let fetched = Git::at(destination.path());
+        fetched.out(&["init", "-q", "--bare"]).unwrap();
+        let keep = fetched.index_pack_kept(&pack).unwrap().expect("new keep");
+        assert!(keep.is_absolute() && keep.is_file());
+        // A duplicate import must not claim another fetch's keep for cleanup.
+        assert!(fetched.index_pack_kept(&pack).unwrap().is_none());
+        fetched.out(&["gc", "--prune=now"]).unwrap();
+        assert!(fetched.has(&oid), "unreferenced fetch data must survive maintenance");
+        fetched.out(&["update-ref", "refs/tags/fetched", &oid]).unwrap();
+        std::fs::remove_file(keep).unwrap();
+        fetched.out(&["gc", "--prune=now"]).unwrap();
+        fetched.out(&["fsck", "--full"]).unwrap();
+        assert!(fetched.has(&oid), "the ref retains the object after the keep is released");
     }
 }
