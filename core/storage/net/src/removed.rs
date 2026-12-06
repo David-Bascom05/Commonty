@@ -403,11 +403,15 @@ impl RootGate {
     // none read since a start, the roots held as kept on disk. None: not known
     fn member_known(g: &Gate, storage: &Key) -> Option<bool> {
         match &g.roots {
-            Some(t) => Some(t.get(storage).is_some_and(|r| *r != [0; 32])),
+            Some(t) => Some(t.get(storage).is_some_and(|r| *r != [0; 32] && !g.gone.contains(&(*storage, *r)))),
             None => {
                 let mut held = g.held.range((*storage, [0; 32])..=(*storage, [0xff; 32])).map(|(_, r)| r);
                 let first = held.next()?;
-                Some(*first != [0; 32] && held.all(|r| *r != [0; 32]))
+                Some(
+                    *first != [0; 32]
+                        && !g.gone.contains(&(*storage, *first))
+                        && held.all(|r| *r != [0; 32] && !g.gone.contains(&(*storage, *r))),
+                )
             }
         }
     }
@@ -436,7 +440,10 @@ impl RootGate {
                 }
             }
         }
-        let _ = self.check(storage, storage, now);
+        // As in `refresh`, ask about no account. The original root may
+        // already be in `gone` after recovery, which would short-circuit
+        // `check(storage, storage)` before reading current membership.
+        let _ = self.check(&[0; 32], &[0; 32], now);
         let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         if g.roots.is_none() && now >= g.since.unwrap_or(now).saturating_add(PROVISIONAL) {
             return false;
@@ -456,7 +463,7 @@ impl RootGate {
     pub fn members(&self) -> Vec<Key> {
         let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         match &g.roots {
-            Some(t) => t.iter().filter(|(_, r)| **r != [0; 32]).map(|(s, _)| *s).collect(),
+            Some(t) => t.keys().filter(|s| Self::member_known(&g, s) == Some(true)).copied().collect(),
             None => {
                 let mut out: Vec<Key> = g.held.iter().map(|(s, _)| *s).collect();
                 out.dedup();
@@ -722,6 +729,11 @@ mod tests {
         let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([(ann, ann), (bob, bob)]))));
         let before = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(dir.clone());
         assert!(before.member(&ann, 100) && before.member(&bob, 100));
+        // Bob recovered before going offline. His original root is now
+        // permanently refused, but checking membership must still read
+        // the log rather than short-circuit on that old root.
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann), (bob, [4; 32])]));
+        assert_eq!(before.check(&bob, &[4; 32], 110), RootSays::Holds);
         drop(before);
         // off: bob removed, and ann no longer listed at all
         *t.lock().unwrap() = Some(BTreeMap::from([(bob, [0; 32])]));
@@ -735,6 +747,34 @@ mod tests {
         assert!(!down.member(&bob, 300));
         assert!(down.members().is_empty());
         let _ = std::fs::write(&dir, b"");
+    }
+
+    // A valid old prefix cannot revive a root this box already retired,
+    // even across restarts before the separate removal pass has run.
+    #[test]
+    fn a_stale_log_cannot_readmit_a_removed_member_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("roots");
+        let ann = [1; 32];
+        let t = std::sync::Arc::new(std::sync::Mutex::new(Some(BTreeMap::from([(ann, ann)]))));
+        let before = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(file.clone());
+        assert!(before.member(&ann, 100));
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, [0; 32])]));
+        before.refresh(110);
+        assert!(!before.member(&ann, 110));
+        drop(before);
+
+        *t.lock().unwrap() = Some(BTreeMap::from([(ann, ann)]));
+        let stale = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(file.clone());
+        assert!(!stale.member(&ann, 200));
+        assert!(stale.members().is_empty());
+        assert!(stale.refuses_cached(&ann, &ann));
+        drop(stale);
+
+        *t.lock().unwrap() = None;
+        let down = RootGate::new(Box::new(Table(t.clone())), 10).kept_in(file);
+        assert!(!down.member(&ann, 300));
+        assert!(down.members().is_empty());
     }
 
     // what the log moved on from is kept across a restart

@@ -1130,7 +1130,9 @@ export class Storage {
     // for the members they named for MEMBERS_PROVISIONAL only, never a new one
     if (this.rootsTable === undefined && t >= this.membersSince + MEMBERS_PROVISIONAL) return [];
     const table = this.rootsTable ?? Object.fromEntries(this.rootsHeld);
-    return Object.entries(table).filter(([, r]) => r !== NO_ROOT).map(([s]) => s);
+    // A negative fact may have persisted before the held row was replaced.
+    // Neither cached membership nor a provisional/stale row can undo it.
+    return Object.entries(table).filter(([s, r]) => r !== NO_ROOT && !this.rootsGone.has(`${s}:${r}`)).map(([s]) => s);
   }
 
   // The removed members' keys, kept in `removed` ({at, roots: {key: {at,

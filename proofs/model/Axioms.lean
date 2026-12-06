@@ -312,3 +312,8 @@ import Git
 #print axioms Accounts.Order.takes_keep
 #print axioms Accounts.Order.takings_agree
 #print axioms Accounts.Order.two_words
+#print axioms Storage.Membership.RootGate.retired_never_live
+#print axioms Storage.Membership.RootGate.negative_write_suffices
+#print axioms Storage.Membership.RootGate.replacement_retires
+#print axioms Storage.Membership.RootGate.stale_table_not_member
+#print axioms Storage.Membership.RootGate.provisional_not_member
