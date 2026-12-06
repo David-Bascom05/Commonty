@@ -25,6 +25,8 @@ pub struct Node {
     /// Routing hint only; clients independently verify box-signed encryption metadata.
     #[serde(default)]
     pub endpoint: Option<String>,
+    #[serde(default)]
+    pub origins: BTreeMap<u64, String>,
     /// Coarse observed home, never an owner/group identity or trust label.
     pub home: String,
     pub architecture: String,
@@ -148,6 +150,7 @@ pub struct State {
     pub last_clock: u64,
     pub recovery_until: u64,
     pub authority_revision: u64,
+    pub authority_until: u64,
     pub nodes: BTreeMap<u64, Node>,
     pub services: BTreeMap<u64, Service>,
     pub resources: BTreeMap<String, NamedResource>,
@@ -172,6 +175,7 @@ impl State {
             last_clock: now,
             recovery_until: now.saturating_add(120),
             authority_revision: 0,
+            authority_until: 0,
             nodes: BTreeMap::new(),
             services: BTreeMap::new(),
             resources: BTreeMap::new(),
@@ -371,8 +375,8 @@ impl State {
                 contract: service.digest.clone(),
                 release: node.release.clone(),
                 manifest: job.submission.manifest.clone(),
-                architecture:job.submission.architecture.clone(),
-                capabilities:job.submission.capabilities.clone(),
+                architecture: job.submission.architecture.clone(),
+                capabilities: job.submission.capabilities.clone(),
                 requirements: request.clone(),
                 grants: job
                     .scope
@@ -694,21 +698,39 @@ impl State {
                 .get_mut(&box_id)
                 .ok_or("unknown pressure reporter")?;
             node.admission_backoff = node.admission_backoff.max(now.saturating_add(300));
+            // Shed restartable indexing first and require its actual stop ACK
+            // before an emergency may interrupt finite CI on this same box.
+            let background: Vec<_> = state
+                .assignments
+                .values()
+                .filter(|a| {
+                    a.box_id == box_id && a.desired && a.service == crate::protocol::GIT_SERVICE
+                })
+                .map(|a| a.id)
+                .collect();
+            for id in background {
+                state.retire(
+                    id,
+                    "resource pressure: suspend restartable background service",
+                )?;
+            }
             if !core::may_interrupt_job(false, false, emergency, alternatives_exhausted) {
                 return Ok(());
             }
-            // Prefer the most recently started pure job: least elapsed work,
-            // with retry permitted by its enforced execution contract.
+            // Prefer repeatable work and then the newest attempt. An unknown
+            // effect may be stopped only to preserve essential infrastructure;
+            // its outcome remains held and never gains timeout retry authority.
             let victim = state
                 .assignments
                 .values()
-                .rev()
-                .find(|a| {
-                    a.box_id == box_id
-                        && a.desired
-                        && a.job
+                .filter(|a| a.box_id == box_id && a.desired && a.job.is_some())
+                .max_by_key(|a| {
+                    (
+                        a.job
                             .as_ref()
-                            .is_some_and(|j| j.effect == EffectClass::Pure)
+                            .is_some_and(|j| j.effect == EffectClass::Pure),
+                        a.id,
+                    )
                 })
                 .map(|a| a.id);
             if let Some(id) = victim {
@@ -746,6 +768,47 @@ impl State {
                 .max(now.max(self.last_clock).saturating_add(120));
         }
         self.last_clock = self.last_clock.max(now);
+        // Storage's fixed daemon remains up for downloads/repair. A compatible
+        // installed upgrade transfers its reservation atomically to a new plan
+        // identity; there are never two storage processes or two reservations.
+        let storage: Vec<_> = self
+            .assignments
+            .values()
+            .filter(|a| {
+                a.desired
+                    && a.service == crate::protocol::STORAGE_SERVICE
+                    && now < self.authority_until
+            })
+            .filter(|a| {
+                self.nodes.get(&a.box_id).is_some_and(|n| {
+                    n.lifecycle == Lifecycle::Active
+                        && (n.installed.get(&a.service) != Some(&a.contract)
+                            || n.release != a.release)
+                })
+            })
+            .map(|a| a.id)
+            .collect();
+        for id in storage {
+            let old = self
+                .assignments
+                .remove(&id)
+                .ok_or("storage reservation absent")?;
+            let node = self
+                .nodes
+                .get(&old.box_id)
+                .ok_or("storage node absent")?
+                .clone();
+            let service = self
+                .services
+                .get(&old.service)
+                .ok_or("storage contract absent")?
+                .clone();
+            if old.resources.named != service.contract.resources.named {
+                return Err("storage named resource change needs receiver handoff".into());
+            }
+            self.fits(&node, &service.contract.resources, None, now)?;
+            self.allocate(&service, &node, service.contract.resources.clone(), None)?;
+        }
         let retired: Vec<_> = self
             .assignments
             .values()
@@ -755,6 +818,10 @@ impl State {
                     .get(&a.box_id)
                     .filter(|n| {
                         n.lifecycle != Lifecycle::Active
+                            || self.withdrawals.contains(&n.release_counter)
+                            || (a.job.is_none()
+                                && (n.installed.get(&a.service) != Some(&a.contract)
+                                    || n.release != a.release))
                             || core::lost(n.seen, now, self.recovery_until, incident)
                     })
                     .map(|_| a.id)
@@ -762,6 +829,11 @@ impl State {
             .collect();
         for id in retired {
             self.retire(id, "box lost or excluded")?;
+        }
+        // An authority outage never kills existing work. It does prevent new
+        // placements, renewed routes, or retries from stale membership state.
+        if !core::grant_live(now, self.authority_until, false, true, true) {
+            return Ok(());
         }
         let idle: Vec<_> = self
             .services
@@ -883,6 +955,20 @@ impl State {
             let mut target = None;
             let mut reason = "no eligible owned hardware".to_string();
             for node in self.nodes.values() {
+                if job
+                    .submission
+                    .architecture
+                    .as_ref()
+                    .is_some_and(|a| a != &node.architecture)
+                    || job
+                        .submission
+                        .capabilities
+                        .iter()
+                        .any(|c| !node.capabilities.contains(c))
+                {
+                    reason = "no compatible architecture or installed job capability".into();
+                    continue;
+                }
                 match self.candidate(
                     &service,
                     node,

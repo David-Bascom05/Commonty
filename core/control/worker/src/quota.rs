@@ -11,6 +11,7 @@ pub struct Ledger {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Bucket {
+    pub hold: Option<String>,
     pub spent: u64,
     pub reserved: u64,
 }
@@ -28,7 +29,7 @@ pub fn hold_id(job: &str, attempt: u64) -> String {
     format!("{job}/{attempt}")
 }
 impl Ledger {
-    pub fn reserve(&mut self, id: &str, quota: &Quota) -> Result<(), String> {
+    pub fn reserve(&mut self, id: &str, quota: &Quota, now: u64) -> Result<(), String> {
         if quota.reserved_minutes == 0 || quota.reserved_minutes > 10080 {
             return Err("invalid execution budget".into());
         }
@@ -46,6 +47,12 @@ impl Ledger {
         }
         if let Some(key) = &key {
             let bucket = self.buckets.entry(key.clone()).or_default();
+            if !commonty_control_core::quota_bucket_allowed(
+                bucket.hold.is_some(),
+                Some(quota.period) == commonty_accounts_core::quota::month(now),
+            ) {
+                return Err("quota bucket already bound or expired month".into());
+            }
             bucket.reserved = commonty_control_core::reserve_minutes(
                 bucket.spent,
                 bucket.reserved,
@@ -53,6 +60,7 @@ impl Ledger {
                 quota.limit_minutes,
             )
             .ok_or("runner-minute quota exhausted")?;
+            bucket.hold = Some(id.into());
         }
         self.holds.insert(
             id.into(),
@@ -126,12 +134,8 @@ pub fn terminal_minutes(hold: &Hold, now: u64) -> Result<u64, String> {
     let start = hold
         .started_at
         .ok_or("attempt has no accepted execution start")?;
-    let seconds = now
-        .checked_sub(start)
-        .ok_or("controller clock moved backwards")?;
-    Ok((seconds / 60 + u64::from(seconds % 60 != 0))
-        .max(1)
-        .min(hold.minutes))
+    commonty_control_core::wall_minutes(start, now, hold.minutes)
+        .ok_or_else(|| "invalid reservation or controller clock moved backwards".into())
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -187,5 +191,37 @@ impl Ledger {
         };
         record.signature = hex::encode(signer.sign(&record.bytes()?).to_bytes());
         Ok(record)
+    }
+}
+
+impl Ledger {
+    /// Foreign credits expire at the UTC month boundary. Keep live and still
+    /// referenced attempts; old finalized tombstones can disappear only after
+    /// every old-period receipt has expired and new admission rejects that period.
+    pub fn prune(&mut self, now: u64, referenced: &std::collections::BTreeSet<String>) {
+        let Some(period) = commonty_accounts_core::quota::month(now.saturating_sub(31)) else {
+            return;
+        };
+        let old: Vec<_> = self
+            .holds
+            .iter()
+            .filter(|(id, h)| {
+                h.settled
+                    && !referenced.contains(*id)
+                    && h.bucket
+                        .as_ref()
+                        .and_then(|s| s.split_once('/'))
+                        .and_then(|(_, p)| p.parse::<u64>().ok())
+                        .is_some_and(|p| p < period)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in old {
+            if let Some(h) = self.holds.remove(&id) {
+                if let Some(bucket) = h.bucket {
+                    self.buckets.remove(&bucket);
+                }
+            }
+        }
     }
 }

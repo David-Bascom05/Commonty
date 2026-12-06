@@ -136,4 +136,70 @@ theorem eligible_progress (jobs : List (Nat × Bool))
       have inRest : (other,true) ∈ rest := by simpa using member
       exact ih ⟨other,inRest⟩
 
+/-- Preparation only stages encrypted input. The first execution permit fixes
+    the billing clock; subsequent fresh permits cannot reset it. -/
+structure TimedHold where
+  minutes : Nat
+  start : Option Nat
+  finalCharge : Option Nat
+  deriving DecidableEq
+
+def prepare (h : TimedHold) : TimedHold := h
+def startExecution (h : TimedHold) (now : Nat) : TimedHold :=
+  if h.finalCharge.isSome then h else
+    match h.start with | some _ => h | none => {h with start := some now}
+
+def closeExecution (h : TimedHold) (approved : Option Nat) : TimedHold :=
+  if h.finalCharge.isSome then h else
+    {h with finalCharge := some (match h.start with
+      | none => 0
+      | some _ => min h.minutes (approved.getD h.minutes))}
+
+theorem prepare_unbilled (h : TimedHold) : (prepare h).start = h.start := rfl
+
+theorem start_clock_sticky (h : TimedHold) (first later : Nat) :
+    startExecution (startExecution h first) later = startExecution h first := by
+  unfold startExecution
+  split
+  · simp_all
+  · cases hs : h.start <;> simp_all
+
+theorem final_charge_sticky (h : TimedHold) (first later : Option Nat) :
+    closeExecution (closeExecution h first) later = closeExecution h first := by
+  unfold closeExecution
+  split <;> simp_all
+
+theorem new_charge_bounded (h : TimedHold) (approved : Option Nat)
+    (fresh : h.finalCharge = none) :
+    ∃ charge, (closeExecution h approved).finalCharge = some charge ∧ charge ≤ h.minutes := by
+  simp only [closeExecution, fresh, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+  cases h.start <;> simp [Nat.min_le_left]
+
+theorem unknown_charges_full (h : TimedHold) (time : Nat)
+    (running : h.start = some time) (fresh : h.finalCharge = none) :
+    (closeExecution h none).finalCharge = some h.minutes := by
+  simp [closeExecution, running, fresh]
+
+theorem unused_charges_zero (h : TimedHold) (approved : Option Nat)
+    (unstarted : h.start = none) (fresh : h.finalCharge = none) :
+    (closeExecution h approved).finalCharge = some 0 := by
+  simp [closeExecution, unstarted, fresh]
+
+/-- A verified partial terminal charge divides the original hold between spent
+    and refunded capacity; neither repeated close nor an unknown host report
+    can mint additional credit. -/
+def settleCharge (s : Quota) (held charged : Nat) : Quota :=
+  if held ≤ s.held ∧ charged ≤ held then
+    {s with held := s.held - held, spent := s.spent + charged, free := s.free + (held - charged)}
+  else s
+
+theorem partial_conserved (s : Quota) (held charged : Nat) (valid : s.conserved) :
+    (settleCharge s held charged).conserved := by
+  unfold settleCharge
+  split
+  · rename_i bounds
+    simp only [Quota.conserved] at *
+    omega
+  · exact valid
+
 end Control

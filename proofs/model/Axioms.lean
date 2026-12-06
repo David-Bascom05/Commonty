@@ -425,3 +425,10 @@ import Fleet
 #print axioms CI.expired_cannot_start
 
 #print axioms CI.another_attempt_cannot_start
+#print axioms Control.prepare_unbilled
+#print axioms Control.start_clock_sticky
+#print axioms Control.final_charge_sticky
+#print axioms Control.new_charge_bounded
+#print axioms Control.unknown_charges_full
+#print axioms Control.unused_charges_zero
+#print axioms Control.partial_conserved

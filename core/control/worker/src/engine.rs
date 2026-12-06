@@ -37,6 +37,8 @@ pub struct Replay {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Engine {
+    pub probe_cursor: u64,
+    pub lifecycle: crate::lifecycle::View,
     pub accounts_count: u64,
     pub accounts_head: [u8; 32],
     pub state: State,
@@ -85,6 +87,8 @@ pub struct Report {
     pub candidates: Vec<AttemptResult>,
     pub acknowledged_events: Vec<u64>,
     pub pressure: bool,
+    #[serde(default)]
+    pub emergency: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BoxPlan {
@@ -98,6 +102,8 @@ pub struct BoxPlan {
 impl Engine {
     pub fn new(epoch: u64, now: u64) -> Result<Self, String> {
         Ok(Self {
+            probe_cursor: 0,
+            lifecycle: crate::lifecycle::View::default(),
             accounts_count: 0,
             accounts_head: [0; 32],
             state: State::new(epoch, now)?,
@@ -120,7 +126,7 @@ impl Engine {
         *self = next;
         Ok(answer)
     }
-    fn reply(
+    pub(crate) fn reply(
         &mut self,
         config: &Config,
         audience: String,
@@ -146,7 +152,7 @@ impl Engine {
         }
         .sign(signer)
     }
-    fn record(
+    pub(crate) fn record(
         &mut self,
         key: String,
         request: String,
@@ -188,17 +194,13 @@ impl Engine {
             if engine.state.epoch != config.epoch {
                 return Err("explicit recovery epoch migration required".into());
             }
-            let payload = if req.operation == "challenge" {
+            let payload = if matches!(req.operation.as_str(),"challenge"|"box-challenge") {
                 if !crate::protocol::reference(&req.nonce) {
                     return Err("challenge request nonce required".into());
                 }
-                serde_json::to_string(&engine.challenges.issue(
-                    &req.subject,
-                    &config.fleet,
-                    now,
-                    signer,
-                )?)
-                .map_err(|e| e.to_string())?
+                let challenge=engine.challenges.issue(&req.subject,&config.fleet,now,signer)?;
+                if req.operation=="box-challenge" {serde_json::to_string(&serde_json::json!({"challenge":challenge,"names_count":engine.lifecycle.names_count,"registry_revision":engine.state.authority_revision})).map_err(|e|e.to_string())?}
+                else {serde_json::to_string(&challenge).map_err(|e|e.to_string())?}
             } else {
                 engine.challenges.consume(&req.subject, &req.nonce, now)?;
                 match req.operation.as_str() {
@@ -254,7 +256,7 @@ impl Engine {
                         };
                         engine
                             .quota
-                            .reserve(&quota::hold_id(&submission.id, attempt), quota)?;
+                            .reserve(&quota::hold_id(&submission.id, attempt), quota,now)?;
                         if existing.is_some() {
                             engine
                                 .state
@@ -415,6 +417,14 @@ impl Engine {
                         engine.settle_retired()?;
                         serde_json::to_string(&result).map_err(|e| e.to_string())?
                     }
+                    "resource-release" => {
+                        let released:crate::resources::Released=serde_json::from_str(&req.payload).map_err(|_|"resource release encoding")?;
+                        let a=engine.state.assignments.get(&released.assignment).ok_or("release assignment absent")?;
+                        if released.controller_epoch!=engine.state.epoch||released.generation!=a.generation{return Err("resource receipt belongs to an obsolete controller/assignment".into())}
+                        engine.state.resource_released(released.assignment,&released.resource,&req.subject)?;
+                        engine.reconcile(now)?;
+                        "\"released\"".into()
+                    }
                     "target" => {
                         let id:u64=serde_json::from_str(&req.payload).map_err(|_|"assignment ID encoding")?;
                         let a=engine.state.assignments.get(&id).ok_or("assignment absent")?;
@@ -508,6 +518,21 @@ impl Engine {
     }
     pub fn reconcile(&mut self, now: u64) -> Result<(), String> {
         self.transaction(|engine| {
+            engine
+                .state
+                .withdrawals
+                .extend(engine.releases.withdrawn.iter().copied());
+            for service in engine.state.services.values_mut() {
+                service.paused = engine.releases.paused.contains(&service.release_counter);
+            }
+            let referenced = engine
+                .state
+                .assignments
+                .values()
+                .filter_map(|a| a.job.as_ref())
+                .map(|j| quota::hold_id(&j.job, j.attempt))
+                .collect();
+            engine.quota.prune(now, &referenced);
             let pending: Vec<_> = engine
                 .state
                 .jobs
@@ -626,9 +651,13 @@ impl Engine {
                     _ => return Err("event belongs to another recipient".into()),
                 }
             }
-            if report.pressure { engine.state.pressure(req.sender, false, false, now, 0)?; }
+            if report.pressure||report.emergency {
+                let background_pending=engine.state.assignments.values().any(|a|a.box_id==req.sender&&a.service==crate::protocol::GIT_SERVICE&&(a.desired||a.applied));
+                let lost=engine.state.assignments.values().filter(|a|a.box_id==req.sender&&a.desired).filter_map(|a|a.job.as_ref()).filter_map(|j|engine.quota.holds.get(&crate::quota::hold_id(&j.job,j.attempt)).and_then(|h|h.started_at)).map(|t|now.saturating_sub(t)).max().unwrap_or(0);
+                engine.state.pressure(req.sender,report.emergency,!background_pending,now,lost)?;
+            }
             engine.reconcile(now)?;
-            let descriptor = engine.releases.admitted.values().find(|r|r.release == engine.state.nodes[&req.sender].release)
+            let descriptor = engine.releases.history.values().find(|r|r.release == engine.state.nodes[&req.sender].release)
                 .map(|r|digest(r.signed.message.as_bytes())).unwrap_or_default();
             let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
                 assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),
@@ -723,6 +752,7 @@ impl Engine {
             return false;
         };
         if report.pressure
+            || report.emergency
             || !report.failed.is_empty()
             || !report.stopped.is_empty()
             || !report.candidates.is_empty()

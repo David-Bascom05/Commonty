@@ -1,7 +1,7 @@
-use commonty_control_agent::{apply, save, verify_plan, Config, GitService, Journal};
+use commonty_control_agent::{Config, GitService, Journal, apply, save, verify_plan};
 use commonty_control_worker::{
     service::Report,
-    wire::{digest, Envelope, MAX_WIRE},
+    wire::{Envelope, MAX_WIRE, digest},
 };
 use std::{
     fs,
@@ -180,3 +180,5 @@ fn main() {
 mod v2runtime;
 
 mod pair_server;
+
+mod enrollment;

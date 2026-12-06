@@ -8,6 +8,7 @@ library = []
 [lib]
 crate-type = ["cdylib", "rlib"]
 [dependencies]
+commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 commonty-control-core = { path = "../core" }
 ed25519-dalek = "2"

@@ -4,12 +4,15 @@ use crate::{
     scheduler::{JobScope, State},
     wire::digest,
 };
-use commonty_accounts_worker::fleet::{verify_authorization, Authorization};
+use commonty_accounts_worker::fleet::{Authorization, verify_authorization};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub fn key(value: &str) -> Result<[u8; 32], String> {
+    if !crate::protocol::reference(value) {
+        return Err("noncanonical key encoding".into());
+    }
     hex::decode(value)
         .map_err(|_| "invalid key encoding")?
         .try_into()

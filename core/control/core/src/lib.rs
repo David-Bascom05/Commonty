@@ -196,6 +196,8 @@ pub fn reserve_units(free: u64, need: u64) -> Option<u64> {
 
 /// Demand has already been bounded by the service contract and trusted ingress.
 /// Missing adapters use baseline. Ceiling division avoids addition overflow.
+// Explicit remainder keeps the extracted code compatible with MSRV 1.85.
+#[allow(clippy::manual_is_multiple_of)]
 pub fn desired_replicas(minimum: u64, maximum: u64, demand: u64, per_instance: u64) -> u64 {
     if maximum < minimum || per_instance == 0 {
         minimum
@@ -270,6 +272,40 @@ pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) ->
 
 /// The physical pairing adapter verifies both independent signatures and binds
 /// exact box/epoch/purpose before committing its one-time-consent journal.
-pub fn pairing_allowed(secret: bool, challenge: bool, same_box: bool, same_epoch: bool, purpose: bool, fresh: bool, unused_or_same: bool) -> bool {
+pub fn pairing_allowed(
+    secret: bool,
+    challenge: bool,
+    same_box: bool,
+    same_epoch: bool,
+    purpose: bool,
+    fresh: bool,
+    unused_or_same: bool,
+) -> bool {
     secret && challenge && same_box && same_epoch && purpose && fresh && unused_or_same
+}
+
+/// Wall-clock billing begins at the first controller-accepted execution grant,
+/// not placement or input preparation. Clock rollback fails closed; the grant
+/// remains the absolute upper bound even after a long outage.
+// is_multiple_of is newer than the repository MSRV.
+#[allow(clippy::manual_is_multiple_of)]
+pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
+    if now < start || reserved == 0 {
+        None
+    } else {
+        let seconds = now - start;
+        let whole = seconds / 60;
+        let rounded = if seconds % 60 == 0 {
+            whole
+        } else {
+            whole.saturating_add(1)
+        };
+        Some(rounded.max(1).min(reserved))
+    }
+}
+
+/// Blind-token buckets buy exactly one immutable hold. Refunding unused
+/// minutes must never revive the same bucket for a second attempt.
+pub fn quota_bucket_allowed(already_bound: bool, current_period: bool) -> bool {
+    !already_bound && current_period
 }

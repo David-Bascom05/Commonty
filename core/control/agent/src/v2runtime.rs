@@ -260,10 +260,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             format!("durable journal unavailable; authenticated recovery required: {e}")
         })?)
         .map_err(|e| e.to_string())?;
-        if journal.config_digest != config.initialize()?.config_digest {
-            return Err(
-                "installed release changed; authenticated journal migration required".into(),
-            );
+        let changed = journal.config_digest != config.initialize()?.config_digest;
+        let refresh = super::enrollment::refresh(&config, &mut journal, path, &key);
+        if changed {
+            refresh?;
+        } else if let Err(error) = refresh {
+            eprintln!("box registration refresh: {error}");
         }
         v2::save(path, &journal)?;
         v2::apply(&config, &mut journal, &mut Installed)?;
