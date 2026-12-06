@@ -1257,6 +1257,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-ci-core",
  "commonty-control-worker",
+ "crypto_box",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
@@ -1275,10 +1276,12 @@ version = "0.1.0"
 name = "commonty-ci-executor"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-accounts-worker",
  "commonty-ci-client",
  "commonty-ci-core",
  "commonty-control-worker",
+ "crypto_box",
  "ed25519-dalek",
  "fs2",
  "getrandom 0.2.17",
@@ -1290,6 +1293,22 @@ dependencies = [
  "tar",
  "tempfile",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-ci-testing"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts-worker",
+ "commonty-ci-client",
+ "commonty-ci-executor",
+ "commonty-control-worker",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "tar",
 ]
 
 [[package]]

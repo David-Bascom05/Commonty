@@ -44,6 +44,7 @@ pub struct Reply {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub spool: PathBuf,
+    pub private_dir: PathBuf,
     pub runtime: PathBuf,
     pub target_key: String,
     pub start_pins: commonty_ci_client::start::Pins,

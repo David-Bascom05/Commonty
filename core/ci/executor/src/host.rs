@@ -4,9 +4,7 @@ use crate::{
     adapter::{self, Config},
     atomic_write, guest, AttemptStore, AuthorizedInput, State,
 };
-use commonty_ci_client::start::Evidence;
 use commonty_control_worker::protocol::{reference, JobAssignment};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -16,37 +14,9 @@ use std::{
     process::{Child, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Material {
-    pub reference: String,
-    pub name: String,
-    pub value: String,
-}
-impl Drop for Material {
-    fn drop(&mut self) {
-        self.value.zeroize();
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Stage {
-    pub evidence: Evidence,
-    /// Exact encrypted blob length before optional block-device zero padding.
-    pub source_length: u64,
-    pub source_key: [u8; 32],
-    pub output_key: [u8; 32],
-    pub secrets: Vec<Material>,
-}
-impl Drop for Stage {
-    fn drop(&mut self) {
-        self.source_key.zeroize();
-        self.output_key.zeroize();
-    }
-}
+pub use commonty_ci_client::transport::{Material, Stage};
 
 struct Machine(Child);
 impl Drop for Machine {

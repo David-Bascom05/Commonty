@@ -12,11 +12,15 @@ use commonty_control_worker::wire::Envelope;
 use ed25519_dalek::{Signer, SigningKey};
 
 fn fixture() -> (AuthorizedInput, SigningKey) {
+    let (authorized, key, _, _, _) = fixture_data("22".repeat(32));
+    (authorized, key)
+}
+fn fixture_data(source: String) -> (AuthorizedInput, SigningKey, Evidence, JobAssignment, Pins) {
     let key = SigningKey::from_bytes(&[3; 32]);
     let input = Input {
         version: 1,
         job: "11".repeat(32),
-        source: "22".repeat(32),
+        source,
         revision: "33".repeat(20),
         workflow: ".commonty/workflows/check.yml".into(),
         workflow_digest: "44".repeat(32),
@@ -74,7 +78,7 @@ fn fixture() -> (AuthorizedInput, SigningKey) {
         subject: key.verifying_key().to_bytes(),
         scope: scope_key,
         targets: vec![EligibleTarget {
-            box_key: [0x99; 32],
+            box_key: SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes(),
             epoch: 2,
             grant_digest: [0xaa; 32],
         }],
@@ -96,7 +100,7 @@ fn fixture() -> (AuthorizedInput, SigningKey) {
         &Grant {
             assignment: assignment.clone(),
             input_digest: digest(&bytes),
-            target_key: "99".repeat(32),
+            target_key: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
             issued: 100,
             expires: 130,
             eligibility_receipt: digest(&serde_json::to_vec(&receipt).unwrap()),
@@ -113,6 +117,7 @@ fn fixture() -> (AuthorizedInput, SigningKey) {
         expires: 130,
         operation: "client-v2".into(),
         payload: serde_json::to_string(&Permit {
+            execute: true,
             assignment: assignment.id,
             input: digest(&bytes),
             authorization: receipt,
@@ -133,7 +138,7 @@ fn fixture() -> (AuthorizedInput, SigningKey) {
         controller_epoch: 1,
         authority: hex::encode(authority.verifying_key().as_bytes()),
         minimum_policy_revision: 1,
-        target: "99".repeat(32),
+        target: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
     };
     let authorized = AuthorizedInput::verify(&evidence, &assignment, &pins, 115).unwrap();
     let mut wrong = pins.clone();
@@ -146,7 +151,7 @@ fn fixture() -> (AuthorizedInput, SigningKey) {
     let mut incarnation = pins.clone();
     incarnation.controller_epoch = 2;
     assert!(AuthorizedInput::verify(&evidence, &assignment, &incarnation, 115).is_err());
-    (authorized, key)
+    (authorized, key, evidence, assignment, pins)
 }
 
 fn output(store: &AttemptStore, input: &AuthorizedInput) -> Output {
@@ -257,15 +262,16 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
     let config = adapter::Config {
         spool: dir.path().join("spool"),
+        private_dir: dir.path().join("private"),
         runtime: dir.path().join("runtime"),
-        target_key: "99".repeat(32),
+        target_key: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
         start_pins: Pins {
             fleet: "66".repeat(32),
             controller: "77".repeat(32),
             controller_epoch: 1,
             authority: "88".repeat(32),
             minimum_policy_revision: 1,
-            target: "99".repeat(32),
+            target: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
         },
         installed: vm::Installed {
             qemu: "/nonexistent".into(),
@@ -317,4 +323,128 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
         adapter::reconcile(&config, &request).unwrap().state,
         "cancelled"
     );
+}
+
+#[test]
+fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use commonty_ci_client::transport::{self as wire, Chunk, Delivery, Stage, TransportInfo};
+    use commonty_ci_executor::{adapter, transport, vm};
+    use std::{collections::BTreeMap, fs};
+    let bytes = b"encrypted source fixture";
+    let (input, key, evidence, assignment, pins) = fixture_data(digest(bytes));
+    let dir = tempfile::tempdir().unwrap();
+    let config = adapter::Config {
+        spool: dir.path().join("spool"),
+        private_dir: dir.path().join("private"),
+        runtime: dir.path().join("runtime"),
+        target_key: pins.target.clone(),
+        start_pins: pins.clone(),
+        installed: vm::Installed {
+            qemu: "/not-invoked".into(),
+            qemu_img: "/not-invoked".into(),
+            images: BTreeMap::from([(
+                input.input().target.image.clone(),
+                vm::Image {
+                    path: "/installed".into(),
+                    os: Os::Linux,
+                    architecture: Architecture::X86_64,
+                    firmware: None,
+                    virtual_size: 512,
+                },
+            )]),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+        },
+        systemd_run: "/not-invoked".into(),
+        systemctl: "/not-invoked".into(),
+        executable: "/not-invoked".into(),
+        user: "ci".into(),
+    };
+    transport::initialize(&config).unwrap();
+    let info = transport::info(&config).unwrap();
+    transport::initialize(&config).unwrap();
+    assert_eq!(
+        info.encryption_key,
+        transport::info(&config).unwrap().encryption_key
+    );
+    let mut public = TransportInfo {
+        fleet: pins.fleet.clone(),
+        box_key: pins.target.clone(),
+        box_epoch: assignment.box_epoch,
+        release: assignment.release.clone(),
+        encryption_key: info.encryption_key,
+        protocol: 1,
+        signature: String::new(),
+    };
+    public.signature = hex::encode(
+        SigningKey::from_bytes(&[9; 32])
+            .sign(&public.bytes().unwrap())
+            .to_bytes(),
+    );
+    let delivery = Delivery {
+        assignment: assignment.clone(),
+        stage: Stage {
+            evidence,
+            source_length: bytes.len() as u64,
+            source_key: [10; 32],
+            output_key: [11; 32],
+            secrets: vec![],
+        },
+    };
+    let sealed = wire::seal(&delivery, &key, &public, &pins, 115).unwrap();
+    // A valid signed grant alone does not create an unplaced transfer inbox.
+    assert!(transport::stage(&config, &sealed, 115).is_err());
+    let req = adapter::Request {
+        assignment: assignment.clone(),
+        subject: assignment.subject.clone(),
+        action: adapter::Action::Ensure,
+    };
+    assert_eq!(
+        adapter::reconcile(&config, &req).unwrap().state,
+        "awaiting_input"
+    );
+    let staged = transport::stage(&config, &sealed, 115).unwrap();
+    assert_eq!(staged.source, digest(bytes));
+    let mut tampered = sealed.clone();
+    tampered[60] ^= 1;
+    assert!(transport::stage(&config, &tampered, 115).is_err());
+    assert!(transport::stage(&config, &sealed, 130).is_err());
+    let mut substituted = public.clone();
+    substituted.encryption_key = "00".repeat(32);
+    assert!(wire::seal(&delivery, &key, &substituted, &pins, 115).is_err());
+    let mut chunk = Chunk {
+        attempt: staged.id.clone(),
+        offset: 0,
+        bytes: STANDARD.encode(&bytes[..8]),
+        expires: 130,
+        signature: String::new(),
+    };
+    chunk.sign(&key).unwrap();
+    assert_eq!(transport::store(&config, &chunk, 115).unwrap().offset, 8);
+    assert_eq!(transport::store(&config, &chunk, 115).unwrap().offset, 8);
+    let mut forged = chunk.clone();
+    forged.bytes = STANDARD.encode(b"different");
+    assert!(transport::store(&config, &forged, 115).is_err());
+    forged.sign(&key).unwrap();
+    assert!(transport::store(&config, &forged, 115).is_err());
+    chunk.offset = 8;
+    chunk.bytes = STANDARD.encode(&bytes[8..]);
+    chunk.sign(&key).unwrap();
+    assert!(transport::store(&config, &chunk, 115).unwrap().complete);
+    assert_eq!(
+        fs::read(config.spool.join("inputs").join(digest(bytes))).unwrap(),
+        bytes
+    );
+    // A stale/lost-response repeat cannot overwrite the completed source.
+    assert!(transport::store(&config, &chunk, 130).is_err());
+    chunk.sign(&SigningKey::from_bytes(&[12; 32])).unwrap();
+    assert!(transport::store(&config, &chunk, 115).is_err());
+    let mut store = AttemptStore::open(&config.spool, &input).unwrap();
+    store.start(&input, 115).unwrap();
+    assert!(transport::stage(&config, &sealed, 115).is_err());
 }

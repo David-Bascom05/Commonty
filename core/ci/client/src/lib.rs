@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 pub mod blob;
 pub mod start;
+pub mod transport;
 
 pub const ENGINE_REV: &str = "7234f17348c43e4f3a228798fcb98f8637687000";
 pub const MAX_MANIFEST: usize = 1024 * 1024;
@@ -148,6 +149,13 @@ impl Input {
 pub struct Signed {
     pub payload: Vec<u8>,
     pub signature: Vec<u8>,
+}
+
+impl zeroize::Zeroize for Signed {
+    fn zeroize(&mut self) {
+        self.payload.zeroize();
+        self.signature.zeroize();
+    }
 }
 
 fn sign<T: Serialize>(domain: &[u8], value: &T, key: &SigningKey) -> Result<Signed, String> {

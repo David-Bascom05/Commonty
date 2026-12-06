@@ -8,6 +8,52 @@ use std::{
 fn run() -> Result<(), String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.as_slice() {
+        #[cfg(unix)]
+        [command]
+            if matches!(
+                command.as_str(),
+                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read"
+            ) =>
+        {
+            let config: adapter::Config =
+                adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;
+            use commonty_ci_executor::transport;
+            let result = if command == "transport-init" {
+                transport::initialize(&config)?;
+                serde_json::to_value(transport::info(&config)?).map_err(|e| e.to_string())?
+            } else if command == "transport-info" {
+                serde_json::to_value(transport::info(&config)?).map_err(|e| e.to_string())?
+            } else {
+                let mut bytes = zeroize::Zeroizing::new(Vec::new());
+                std::io::stdin()
+                    .lock()
+                    .take((commonty_ci_client::transport::MAX_DELIVERY + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| e.to_string())?;
+                if bytes.len() > commonty_ci_client::transport::MAX_DELIVERY {
+                    return Err("oversized CI transport command".into());
+                }
+                let now = commonty_ci_executor::host::now()?;
+                match command.as_str() {
+                    "secure-stage" => serde_json::to_value(transport::stage(&config, &bytes, now)?),
+                    "blob-store" => serde_json::to_value(transport::store(
+                        &config,
+                        &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                        now,
+                    )?),
+                    "blob-read" => serde_json::to_value(transport::read(
+                        &config,
+                        &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                        now,
+                    )?),
+                    _ => unreachable!(),
+                }
+                .map_err(|e| e.to_string())?
+            };
+            serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|e| e.to_string())?;
+            println!();
+            Ok(())
+        }
         [command] if command == "reconcile" => {
             let config: adapter::Config =
                 adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;

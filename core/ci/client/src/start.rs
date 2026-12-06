@@ -33,6 +33,7 @@ pub struct Evidence {
 #[serde(deny_unknown_fields)]
 pub struct Permit {
     pub assignment: u64,
+    pub execute: bool,
     pub input: String,
     pub authorization: Authorization,
 }
@@ -76,6 +77,23 @@ impl Checked {
 }
 
 pub fn verify(
+    evidence: &Evidence,
+    assignment: &JobAssignment,
+    pins: &Pins,
+    now: u64,
+) -> Result<Checked, String> {
+    let checked = verify_preparation(evidence, assignment, pins, now)?;
+    let permit: Permit =
+        serde_json::from_str(&evidence.permit.payload).map_err(|e| e.to_string())?;
+    if !permit.execute {
+        return Err("preparation authority cannot start a CI VM".into());
+    }
+    Ok(checked)
+}
+
+/// Preparation grants authorize only ciphertext delivery. A second fresh
+/// execution permit is required after upload, immediately before first start.
+pub fn verify_preparation(
     evidence: &Evidence,
     assignment: &JobAssignment,
     pins: &Pins,

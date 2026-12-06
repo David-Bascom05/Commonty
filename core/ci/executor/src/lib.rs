@@ -5,6 +5,7 @@ pub mod engine;
 pub mod guest;
 #[cfg(unix)]
 pub mod host;
+pub mod transport;
 pub mod vm;
 
 use commonty_ci_client::{Grant, Input, Output, Signed};

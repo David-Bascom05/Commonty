@@ -4,6 +4,7 @@ let
   cfg = config.commonty.ci;
   settings = pkgs.writeText "commonty-ci.json" (builtins.toJSON (cfg.settings // {
     spool = cfg.stateDir;
+    private_dir = cfg.privateDir;
     runtime = "/run/commonty-ci";
     systemd_run = "${pkgs.systemd}/bin/systemd-run";
     systemctl = "${pkgs.systemd}/bin/systemctl";
@@ -26,6 +27,7 @@ in {
       type = lib.types.attrs; default = { };
       description = "Signed guest image catalog, actual host architecture and explicit resource ceilings.";
     };
+    privateDir = lib.mkOption { type = lib.types.str; default = "/var/lib/commonty-ci-private"; };
     stateDir = lib.mkOption { type = lib.types.str; default = "/data/ci"; };
   };
   config = lib.mkIf cfg.enable {
@@ -38,11 +40,22 @@ in {
     environment.systemPackages = [ cfg.package ];
     environment.etc."commonty-ci/config.json".source = settings;
     systemd.tmpfiles.rules = [
+      "d ${cfg.privateDir} 0700 root root -"
       "d ${cfg.stateDir} 0700 commonty-ci commonty-ci -"
       "d ${cfg.stateDir}/inputs 0700 commonty-ci commonty-ci -"
       "d /run/commonty-ci 0700 root root -"
       "d /run/commonty-ci/inbox 0700 root root -"
     ];
+    systemd.services.commonty-ci-transport = {
+      wantedBy = [ "multi-user.target" ];
+      before = [ "commonty-control.service" "commonty-control-pair.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${lib.getExe cfg.package} transport-init";
+        UMask = "0077";
+      };
+    };
     # QEMU user networking provides no forwarded inbound ports. This independent
     # host rule prevents its outbound sockets reaching local/LAN/metadata/job
     # services, including a public address assigned to this host itself.

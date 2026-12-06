@@ -447,6 +447,7 @@ in
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
+  ci-vm = vm "ci" "ci-vm" { timeout = 900; };
 
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
