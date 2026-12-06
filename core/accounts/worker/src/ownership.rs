@@ -264,6 +264,7 @@ impl Proof {
         for p in &self.branches { b.extend_from_slice(&p.challenge); b.extend_from_slice(&p.device_response); b.extend_from_slice(&p.random_response); }
         b
     }
+    #[allow(clippy::chunks_exact_to_as_chunks)] // as_chunks requires newer than the pure protocol's Rust 1.85 baseline.
     pub fn from_bytes(bytes: &[u8], members: usize) -> Result<Self, Error> {
         if members == 0 || members > MAX_ROSTER { return Err(Error::RosterTooLarge); }
         if bytes.len() != 64 + 96 * members { return Err(Error::Encoding); }
