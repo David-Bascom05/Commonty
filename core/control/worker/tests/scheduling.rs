@@ -1,0 +1,472 @@
+use commonty_accounts_worker::fleet::{authorization_bytes, Authorization, Quota, Target};
+use commonty_control_worker::{
+    authority::{Challenge, ClientRequest},
+    contracts::*,
+    durable::{self, Store},
+    engine::{Config, Engine},
+    protocol::*,
+    scheduler::{JobStatus, Lifecycle, Node, Service},
+    wire::digest,
+};
+use ed25519_dalek::{Signer, SigningKey};
+use std::collections::BTreeMap;
+fn key(n: u8) -> SigningKey {
+    SigningKey::from_bytes(&[n; 32])
+}
+fn public(n: u8) -> String {
+    hex::encode(key(n).verifying_key().to_bytes())
+}
+fn hash(n: u8) -> String {
+    hex::encode([n; 32])
+}
+fn resources(cpu: u64) -> ResourceRequest {
+    ResourceRequest {
+        cpu_millis: cpu,
+        memory_bytes: cpu * 1024,
+        scratch_bytes: cpu * 1024,
+        named: vec![],
+    }
+}
+fn contract(id: u64) -> ServiceContract {
+    ServiceContract {
+        schema: 2,
+        id,
+        adapter: if id == 1 {
+            Adapter::PublicGit
+        } else {
+            Adapter::Ci
+        },
+        mode: if id == 1 { Mode::Replicated } else { Mode::Job },
+        resources: resources(100),
+        architectures: vec!["x86_64".into()],
+        capabilities: vec![],
+        dependencies: vec![],
+        data: if id == 1 {
+            DataClass::PublicVerified
+        } else {
+            DataClass::OwnerHardware
+        },
+        verifier: if id == 1 {
+            OutputVerifier::ContentDigest
+        } else {
+            OutputVerifier::CiManifest
+        },
+        scaling: Scaling {
+            minimum: 1,
+            maximum: 4,
+            demand_per_instance: 100,
+            trusted_ingress: true,
+        },
+        readiness: Readiness {
+            path: "/ready".into(),
+            digest: None,
+            needs_data: false,
+        },
+        effect: EffectClass::Pure,
+        safe_overlap: true,
+        checkpoint_format: None,
+        state_format: 1,
+        compatible_state: vec![1],
+        required_features: vec!["sandbox-no-network-v1".into()],
+    }
+}
+fn setup() -> (Engine, Config) {
+    let mut e = Engine::new(1, 100).unwrap();
+    e.state.recovery_until = 100;
+    for id in [1, 4] {
+        let c = contract(id);
+        c.validate().unwrap();
+        e.state.services.insert(
+            id,
+            Service {
+                contract: c,
+                digest: hash(id as u8),
+                release: hash(9),
+                release_counter: 1,
+                desired: 2,
+                demand: 0,
+                window_start: 100,
+                window_count: 0,
+                low_since: None,
+                paused: false,
+            },
+        );
+    }
+    for id in 1..=3 {
+        e.state.nodes.insert(
+            id,
+            Node {
+                id,
+                epoch: 1,
+                key: public(id as u8 + 10),
+                home: format!("home{id}"),
+                architecture: "x86_64".into(),
+                capabilities: vec![],
+                capacity: resources(1000),
+                headroom: resources(100),
+                installed: BTreeMap::from([(1, hash(1)), (4, hash(4))]),
+                release: hash(9),
+                release_counter: 1,
+                lifecycle: Lifecycle::Active,
+                sequence: 0,
+                seen: 100,
+                admission_backoff: 0,
+            },
+        );
+    }
+    (
+        e,
+        Config {
+            fleet: hash(55),
+            authority: public(2),
+            controller: public(1),
+            epoch: 1,
+        },
+    )
+}
+fn request(config: &Config, nonce: &str, op: &str, payload: String, now: u64) -> ClientRequest {
+    let mut r = ClientRequest {
+        subject: public(3),
+        nonce: nonce.into(),
+        expires: now + 30,
+        operation: op.into(),
+        payload,
+        signature: String::new(),
+    };
+    r.signature = hex::encode(key(3).sign(&r.bytes(&config.fleet).unwrap()).to_bytes());
+    r
+}
+fn challenge(e: &mut Engine, c: &Config, now: u64) -> String {
+    let r = request(
+        c,
+        &hash((e.challenges.counter + 100) as u8),
+        "challenge",
+        "null".into(),
+        now,
+    );
+    let reply = e.client(c, &r, now, &key(1)).unwrap();
+    serde_json::from_str::<Challenge>(&reply.payload)
+        .unwrap()
+        .nonce
+}
+fn proof(e: &Engine, c: &Config, nonce: &str, scope: &str, now: u64) -> Authorization {
+    let mut targets: Vec<_> = e
+        .state
+        .nodes
+        .values()
+        .map(|n| Target {
+            box_key: hex::decode(&n.key).unwrap().try_into().unwrap(),
+            epoch: n.epoch,
+            grant_digest: [7; 32],
+        })
+        .collect();
+    targets.sort_by_key(|t| t.box_key);
+    let mut p = Authorization {
+        fleet: hex::decode(&c.fleet).unwrap().try_into().unwrap(),
+        subject: key(3).verifying_key().to_bytes(),
+        scope: hex::decode(scope).unwrap().try_into().unwrap(),
+        targets,
+        policy_revision: 1,
+        issued_at: now,
+        expires_at: now + 30,
+        nonce: hex::decode(nonce).unwrap().try_into().unwrap(),
+        quota: Some(Quota {
+            bucket: [8; 32],
+            period: 1,
+            limit_minutes: 1000,
+            reserved_minutes: 10,
+            owner_only: false,
+        }),
+        signature: String::new(),
+    };
+    p.signature = hex::encode(key(2).sign(&authorization_bytes(&p)).to_bytes());
+    p
+}
+fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
+    let nonce = challenge(e, c, now);
+    let mut s = JobSubmission {
+        id: hash(id),
+        service: 4,
+        manifest: hash(20),
+        requirements: resources(100),
+        effect: EffectClass::Pure,
+        authorization: vec![],
+    };
+    let p = proof(e, c, &nonce, &s.scope_digest().unwrap(), now);
+    s.authorization = serde_json::to_vec(&p).unwrap();
+    let r = request(c, &nonce, "submit", serde_json::to_string(&s).unwrap(), now);
+    e.client(c, &r, now, &key(1)).unwrap();
+    s
+}
+#[test]
+fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 30, 100);
+    let assignment = e.state.jobs[&hash(30)].assignment.unwrap();
+    let before: Vec<_> = e
+        .state
+        .assignments
+        .values()
+        .filter(|a| a.service == 1)
+        .map(|a| (a.id, a.box_id))
+        .collect();
+    e.reconcile(101).unwrap();
+    assert_eq!(
+        before,
+        e.state
+            .assignments
+            .values()
+            .filter(|a| a.service == 1)
+            .map(|a| (a.id, a.box_id))
+            .collect::<Vec<_>>()
+    );
+    e.state.demand(1, 0, 101).unwrap();
+    e.state.demand(1, 0, 402).unwrap();
+    for node in e.state.nodes.values_mut() {
+        node.seen = 402;
+    }
+    e.reconcile(402).unwrap();
+    assert!(e.state.assignments[&assignment].desired);
+    assert_eq!(e.state.jobs[&hash(30)].status, JobStatus::Running);
+}
+#[test]
+fn lost_attempt_requires_fresh_scope_and_charges_once() {
+    let (mut e, c) = setup();
+    let mut submission = submit(&mut e, &c, 31, 100);
+    let a = e.state.jobs[&hash(31)].assignment.unwrap();
+    let box_id = e.state.assignments[&a].box_id;
+    for n in e.state.nodes.values_mut() {
+        if n.id != box_id {
+            n.seen = 230;
+        }
+    }
+    e.reconcile(230).unwrap();
+    assert_eq!(e.state.jobs[&hash(31)].status, JobStatus::Queued);
+    e.reconcile(231).unwrap();
+    assert_eq!(e.state.jobs[&hash(31)].attempt, 1);
+    assert_eq!(e.quota.buckets.values().next().unwrap().spent, 10);
+    let nonce = challenge(&mut e, &c, 231);
+    let p = proof(&e, &c, &nonce, &submission.scope_digest().unwrap(), 231);
+    submission.authorization = serde_json::to_vec(&p).unwrap();
+    let r = request(
+        &c,
+        &nonce,
+        "renew",
+        serde_json::to_string(&submission).unwrap(),
+        231,
+    );
+    e.client(&c, &r, 231, &key(1)).unwrap();
+    assert_eq!(e.state.jobs[&hash(31)].attempt, 2);
+    let new = e.state.jobs[&hash(31)].assignment.unwrap();
+    assert_ne!(e.state.assignments[&new].box_id, box_id);
+    let replay = e.client(&c, &r, 231, &key(1)).unwrap();
+    assert_eq!(replay, e.client(&c, &r, 231, &key(1)).unwrap());
+    assert_eq!(e.state.jobs[&hash(31)].attempt, 2);
+}
+#[test]
+fn result_is_candidate_until_subject_approves_exact_bytes() {
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 32, 100);
+    let a = e.state.assignments[&e.state.jobs[&hash(32)].assignment.unwrap()].clone();
+    let mut result = AttemptResult {
+        job: hash(32),
+        assignment: a.id,
+        attempt: 1,
+        generation: a.generation,
+        result: hash(40),
+        artifacts: hash(41),
+        verification: vec![],
+        effect_outcome: EffectOutcome::NotStarted,
+    };
+    e.state
+        .result_candidate(a.box_id, a.box_epoch, result.clone())
+        .unwrap();
+    assert_eq!(e.state.jobs[&hash(32)].status, JobStatus::Running);
+    assert!(e.state.accept_result(result.clone()).is_err());
+    result.verification = key(3)
+        .sign(&result.verification_bytes().unwrap())
+        .to_bytes()
+        .to_vec();
+    let nonce = challenge(&mut e, &c, 101);
+    let p = proof(
+        &e,
+        &c,
+        &nonce,
+        &commonty_control_worker::authority::approval_scope(&result).unwrap(),
+        101,
+    );
+    let approval = commonty_control_worker::engine::Approval {
+        result: result.clone(),
+        authorization: p,
+    };
+    let r = request(
+        &c,
+        &nonce,
+        "approve",
+        serde_json::to_string(&approval).unwrap(),
+        101,
+    );
+    e.client(&c, &r, 101, &key(1)).unwrap();
+    assert_eq!(e.state.jobs[&hash(32)].status, JobStatus::Accepted);
+    assert_eq!(e.state.accept_result(result).unwrap(), hash(40));
+}
+#[derive(Clone, Default)]
+struct Memory {
+    root: Option<String>,
+    records: BTreeMap<String, String>,
+    remaining: Option<usize>,
+}
+impl Memory {
+    fn write(&mut self) -> Result<(), String> {
+        if let Some(n) = self.remaining.as_mut() {
+            if *n == 0 {
+                return Err("simulated crash".into());
+            }
+            *n -= 1;
+        }
+        Ok(())
+    }
+}
+impl Store for Memory {
+    fn root(&self) -> Result<Option<String>, String> {
+        Ok(self.root.clone())
+    }
+    fn read(&self, h: &str) -> Result<Option<String>, String> {
+        Ok(self.records.get(h).cloned())
+    }
+    fn stage(&mut self, h: &str, v: &str) -> Result<(), String> {
+        self.write()?;
+        self.records.insert(h.into(), v.into());
+        Ok(())
+    }
+    fn publish(&mut self, v: &str) -> Result<(), String> {
+        self.write()?;
+        self.root = Some(v.into());
+        Ok(())
+    }
+}
+#[test]
+fn every_partial_normalized_write_recovers_only_committed_decision() {
+    let (mut e, c) = setup();
+    let mut store = Memory::default();
+    durable::save(&mut store, &e).unwrap();
+    let old = digest(&serde_json::to_vec(&durable::load(&store).unwrap()).unwrap());
+    submit(&mut e, &c, 33, 100);
+    let mut successes = 0;
+    for fail in 0..100 {
+        let mut crash = store.clone();
+        crash.remaining = Some(fail);
+        let result = durable::save(&mut crash, &e);
+        let recovered = durable::load(&crash).unwrap();
+        if result.is_err() {
+            assert_eq!(digest(&serde_json::to_vec(&recovered).unwrap()), old);
+        } else {
+            assert_eq!(
+                recovered.unwrap().state.jobs[&hash(33)].status,
+                JobStatus::Running
+            );
+            successes += 1;
+        }
+    }
+    assert!(successes > 0);
+}
+#[test]
+fn named_uncertainty_blocks_reuse_without_recipient_release() {
+    let (mut e, c) = setup();
+    let resource = hash(70);
+    e.state.resources.insert(
+        resource.clone(),
+        NamedResource {
+            id: resource.clone(),
+            kind: ResourceKind::Entitlement,
+            units: 1,
+            box_id: None,
+            receiver: Some("license-authority".into()),
+        },
+    );
+    let mut s = submit(&mut e, &c, 34, 100); // Reserve using the exact production ledger after the ordinary job exists.
+    let id = e.state.jobs[&s.id].assignment.unwrap();
+    e.state
+        .assignments
+        .get_mut(&id)
+        .unwrap()
+        .resources
+        .named
+        .push(ResourceUse {
+            id: resource.clone(),
+            units: 1,
+            grant: Some(hash(7)),
+        });
+    e.state
+        .exclude(e.state.assignments[&id].box_id, 1, 2, Lifecycle::Revoked)
+        .unwrap();
+    e.state
+        .stopped(e.state.assignments[&id].box_id, 1, id)
+        .unwrap();
+    assert_eq!(e.state.assignments[&id].resources.named.len(), 1);
+    assert!(e
+        .state
+        .resource_released(id, &resource, "lying-box")
+        .is_err());
+    e.state
+        .resource_released(id, &resource, "license-authority")
+        .unwrap();
+    assert!(!e.state.assignments.contains_key(&id));
+    s.authorization.clear(); // No ownership inference from shared entitlement identity.
+}
+
+#[test]
+fn fresh_start_receipt_cannot_substitute_another_owned_target() {
+    let (mut e,c)=setup();submit(&mut e,&c,35,100);
+    let assignment=e.state.assignments[&e.state.jobs[&hash(35)].assignment.unwrap()].job.clone().unwrap();
+    let nonce=challenge(&mut e,&c,101);let input=hash(99);
+    let mut authorization=proof(&e,&c,&nonce,&start_scope(&assignment,&input).unwrap(),101);
+    let assigned_key=hex::decode(&e.state.nodes[&assignment.box_id].key).unwrap();
+    authorization.targets.retain(|target|target.box_key.as_slice()!=assigned_key.as_slice());
+    authorization.signature=hex::encode(key(2).sign(&authorization_bytes(&authorization)).to_bytes());
+    let permit=commonty_control_worker::engine::StartPermit{assignment:assignment.id,input,authorization};
+    let req=request(&c,&nonce,"start",serde_json::to_string(&permit).unwrap(),101);
+    assert!(e.client(&c,&req,101,&key(1)).unwrap_err().contains("no longer eligible"));
+    assert!(e.challenges.pending.contains_key(&nonce));
+}
+#[test]
+fn lost_unknown_effect_is_held_even_with_an_available_box() {
+    let (mut e,c)=setup();let nonce=challenge(&mut e,&c,100);
+    let mut submission=JobSubmission{id:hash(36),service:4,manifest:hash(20),requirements:resources(100),effect:EffectClass::Unknown,authorization:vec![]};
+    submission.authorization=serde_json::to_vec(&proof(&e,&c,&nonce,&submission.scope_digest().unwrap(),100)).unwrap();
+    let req=request(&c,&nonce,"submit",serde_json::to_string(&submission).unwrap(),100);e.client(&c,&req,100,&key(1)).unwrap();
+    let assignment=e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].clone();
+    for node in e.state.nodes.values_mut(){if node.id!=assignment.box_id{node.seen=230;}}
+    e.reconcile(230).unwrap();assert_eq!(e.state.jobs[&submission.id].status,JobStatus::Held);
+    assert_eq!(e.state.jobs[&submission.id].attempt,1);
+}
+#[test]
+fn departed_box_gets_stops_even_when_reporting_old_applied_work() {
+    let (mut e,c)=setup();e.reconcile(100).unwrap();let assignment=e.state.assignments.values().next().unwrap().clone();
+    e.state.exclude(assignment.box_id,assignment.box_epoch,1,Lifecycle::Departing).unwrap();
+    let report=commonty_control_worker::engine::Report{applied:vec![assignment.id],..Default::default()};
+    let req=commonty_control_worker::wire::Envelope{fleet:c.fleet.clone(),audience:"control-v2".into(),sender:assignment.box_id,epoch:assignment.box_epoch,sequence:1,expires:190,operation:"report-v2".into(),payload:serde_json::to_string(&report).unwrap(),signature:String::new()}.sign(&key(assignment.box_id as u8+10)).unwrap();
+    let response=e.report(&c,&req,101,&key(1)).unwrap();let plan:commonty_control_worker::engine::BoxPlan=serde_json::from_str(&response.payload).unwrap();
+    assert!(plan.stops.contains(&assignment.id));assert!(plan.assignments.is_empty());
+}
+#[test]
+fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
+    let (mut e,c)=setup();e.state.services.get_mut(&4).unwrap().contract.required_features.push("artifact-receiver-v1".into());
+    let nonce=challenge(&mut e,&c,100);
+    let mut submission=JobSubmission{id:hash(37),service:4,manifest:hash(20),requirements:resources(100),effect:EffectClass::Fenced,authorization:vec![]};
+    submission.authorization=serde_json::to_vec(&proof(&e,&c,&nonce,&submission.scope_digest().unwrap(),100)).unwrap();
+    e.client(&c,&request(&c,&nonce,"submit",serde_json::to_string(&submission).unwrap(),100),100,&key(1)).unwrap();
+    let assignment=e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].job.clone().unwrap();
+    let bytes=b"verified output manifest".to_vec();
+    let mut grant=commonty_control_worker::receiver::Grant{fleet:c.fleet.clone(),recipient:commonty_control_worker::receiver::RECIPIENT.into(),job:submission.id.clone(),assignment:assignment.id,attempt:1,epoch:1,generation:assignment.generation,operation:commonty_control_worker::receiver::operation_id(&submission.id),object:digest(&bytes),expires:130,signature:String::new()};
+    grant.signature=hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());
+    let object=e.receiver.commit(&e.state,&c.fleet,&grant,bytes.clone(),101).unwrap();assert_eq!(e.receiver.commit(&e.state,&c.fleet,&grant,bytes.clone(),101).unwrap(),object);
+    let mut fabricated=grant.clone();fabricated.generation+=1;fabricated.signature=hex::encode(key(3).sign(&fabricated.bytes().unwrap()).to_bytes());assert!(e.receiver.commit(&e.state,&c.fleet,&fabricated,bytes.clone(),101).is_err());
+    for node in e.state.nodes.values_mut(){if node.id!=assignment.box_id{node.seen=230;}}
+    e.reconcile(230).unwrap();assert_eq!(e.state.jobs[&submission.id].status,JobStatus::Queued);
+    let nonce=challenge(&mut e,&c,231);submission.authorization=serde_json::to_vec(&proof(&e,&c,&nonce,&submission.scope_digest().unwrap(),231)).unwrap();
+    e.client(&c,&request(&c,&nonce,"renew",serde_json::to_string(&submission).unwrap(),231),231,&key(1)).unwrap();
+    let next=e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].job.as_ref().unwrap();assert!(e.receiver.fences[&submission.id].generation>grant.generation);assert_eq!(e.receiver.fences[&submission.id].generation,next.generation);
+    grant.expires=260;grant.signature=hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());assert!(e.receiver.commit(&e.state,&c.fleet,&grant,bytes,231).is_err());
+    assert_eq!(e.receiver.commits.len(),1);
+}

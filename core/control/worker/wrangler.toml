@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 workers_dev = false
 # Add an authenticated fleet hostname at deployment; nothing is deployed here.
 [durable_objects]
-bindings = [{ name = "CONTROL", class_name = "Control" }]
+bindings = [{ name = "CONTROL", class_name = "Control" }, { name = "CONTROL_V2", class_name = "ControllerV2" }]
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Control"]
@@ -13,3 +13,14 @@ new_sqlite_classes = ["Control"]
 # OS headroom. Home observations are metadata, never owner identity or trust.
 # Empty refuses requests. CONTROLLER_SEED is a Worker secret, never box config.
 PINNED_CONFIG = ""
+DEPLOYMENT_V2 = ""
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ControllerV2"]
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[services]]
+binding = "USERS"
+service = "commonty-users"

@@ -70,6 +70,10 @@ pub struct System {
     /// must not restore a revoked release key with the older software.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_signers: Option<String>,
+    /// Digest of the installed repository-defined service contracts. The
+    /// signed OS descriptor binds scheduler contracts to the software closure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_contracts: Option<String>,
 }
 
 impl Release {
@@ -382,6 +386,11 @@ pub fn closure(system: &str) -> Result<System> {
         closure,
         bytes,
         update_state_protocol: update_state_protocol(Path::new(system))?,
+        service_contracts: match fs::read(Path::new(system).join("etc/commonty-control/contracts.json")) {
+            Ok(bytes) => Some(signers_digest(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        },
         release_signers: match fs::read(Path::new(system).join("etc/commonty/release-signers")) {
             Ok(bytes) => Some(signers_digest(&bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -611,6 +620,7 @@ mod tests {
                 bytes: 100,
                 update_state_protocol: Some(UPDATE_STATE_PROTOCOL),
                 release_signers: Some("a".repeat(64)),
+                service_contracts: Some("c".repeat(64)),
             },
         );
         let mut current = target.clone();

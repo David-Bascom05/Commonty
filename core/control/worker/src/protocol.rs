@@ -11,7 +11,10 @@ pub const MAX_ITEMS: usize = 64;
 pub const MAX_PROOF: usize = 16 * 1024;
 
 pub fn reference(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -36,9 +39,11 @@ impl ResourceRequest {
             return Err("invalid resource request".into());
         }
         for (i, resource) in self.named.iter().enumerate() {
-            if !reference(&resource.id) || resource.units == 0
+            if !reference(&resource.id)
+                || resource.units == 0
                 || resource.grant.as_ref().is_some_and(|g| !reference(g))
-                || self.named[..i].iter().any(|r| r.id == resource.id) {
+                || self.named[..i].iter().any(|r| r.id == resource.id)
+            {
                 return Err("invalid or duplicate named resource".into());
             }
         }
@@ -83,11 +88,17 @@ impl JobSubmission {
     pub fn scope_digest(&self) -> Result<String, String> {
         let mut scoped = self.clone();
         scoped.authorization.clear();
-        Ok(crate::wire::digest(&serde_json::to_vec(&scoped).map_err(|e| e.to_string())?))
+        Ok(crate::wire::digest(
+            &serde_json::to_vec(&scoped).map_err(|e| e.to_string())?,
+        ))
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !reference(&self.id) || !reference(&self.manifest) || self.service != CI_SERVICE
-            || self.authorization.is_empty() || self.authorization.len() > MAX_PROOF {
+        if !reference(&self.id)
+            || !reference(&self.manifest)
+            || self.service != CI_SERVICE
+            || self.authorization.is_empty()
+            || self.authorization.len() > MAX_PROOF
+        {
             return Err("invalid job submission".into());
         }
         self.requirements.validate()
@@ -138,17 +149,26 @@ impl AttemptResult {
         Ok(bytes)
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !reference(&self.job) || !reference(&self.result) || !reference(&self.artifacts)
-            || self.assignment == 0 || self.attempt == 0 || self.generation == 0
-            || self.verification.len() > MAX_PROOF {
+        if !reference(&self.job)
+            || !reference(&self.result)
+            || !reference(&self.artifacts)
+            || self.assignment == 0
+            || self.attempt == 0
+            || self.generation == 0
+            || self.verification.len() > MAX_PROOF
+        {
             Err("invalid bounded attempt result".into())
-        } else { Ok(()) }
+        } else {
+            Ok(())
+        }
     }
 }
 
 /// Fresh execution receipt scope: exact attempt, resources, subject and input.
 pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<String, String> {
-    if !reference(input_digest) { return Err("invalid input digest".into()); }
+    if !reference(input_digest) {
+        return Err("invalid input digest".into());
+    }
     let mut bytes = b"commonty-control/start/v2\0".to_vec();
     bytes.extend_from_slice(&serde_json::to_vec(assignment).map_err(|e| e.to_string())?);
     bytes.extend_from_slice(input_digest.as_bytes());
