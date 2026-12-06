@@ -14,8 +14,8 @@ disks, access, updates and health.
   what it was handed.
 - No rented servers and no paid services.
 
-For now only **admin boxes** are designed for. Boxes belonging to other people
-come later.
+**Admin boxes** are built. Boxes belonging to other people are designed under
+Other people's boxes, and not built.
 
 The OS knows nothing about placement, failover or storage across boxes. It
 gives each box an identity and an owner, reports what the box has, and runs
@@ -337,8 +337,8 @@ admin's machine finds it and trusts it with nothing read off a screen. The box
 makes its SSH key during the install and sends back the public half. Left to
 people: the firmware settings, booting the stick, confirming what is erased, and
 pushing the box's files. Without a ticket, the fingerprint is compared by hand;
-the box's screen shows it. This is for the admin's own boxes: a machine
-installing itself for someone else is not designed.
+the box's screen shows it. This is for the admin's own boxes; other people's
+boxes join from the app (Other people's boxes).
 
 Before the self-hosted git and two admin builders exist, boxes pull from the
 second source and the laptop stands in as a builder. Signing shows when this
@@ -349,10 +349,12 @@ code.
 
 ## What depends on Cloudflare
 
-Unlock, remote access, rollout order and alerts. During an outage, running boxes
-keep running, but updates pause and a rebooted box stays locked until its disk
-key is typed in. Losing the account would mean doing that on each reboot until
-all four are replaced.
+Unlock, remote access, rollout order, alerts, and boxes joining and leaving.
+Everything made there is declared ([cloudflare.md](cloudflare.md)). During an
+outage, running boxes keep running, but updates pause, no box joins or leaves,
+and a rebooted admin box stays locked until its disk key is typed in; another
+person's box waits until the outage ends. Losing the account would mean doing
+that on each reboot until all of these are replaced.
 
 ## Carried over from the old system
 
@@ -360,9 +362,167 @@ To be ported and trimmed rather than rewritten: the two-half unlock, the signed
 release format, the two-box build check, the update agent's rollback guard, and
 the Worker that mails.
 
+## Other people's boxes
+
+Status: designed (2026-12-05), not built.
+
+Any member can add a box of their own. It runs the same OS as an admin box,
+but nobody logs in to it, its owner included, and nothing about it is in the
+repository. No box is trusted: a joined box gets only what it is handed, as
+any box does.
+
+### Joining
+
+- A member adds their own box from the app ("Add a box"). Nothing waits on an
+  admin.
+- The box registers with the boxes Worker, under the member's account. The
+  record holds the box's public keys and its opaque name; whose box it is
+  stays in the member's sealed "this box is mine" record
+  ([accounts.md](accounts.md), Privacy).
+- The app writes the installer stick. The member boots the machine from it,
+  confirms on the machine's screen which disks are erased, and the app
+  confirms the box by a code both show.
+- An admin can remove any box, without knowing whose it is.
+- Joining the fleet by bringing a qualifying box, without an invite, comes
+  later on top of this (accounts.md, Who joins).
+
+### One image for every box
+
+- Every box installs and runs the same signed image. No box is built on its
+  own.
+- The box works out its own hardware at install and boot: the image carries
+  the drivers for any supported machine and loads what it finds. The TPM
+  bank, time zone and ZFS host id are found or made on the box.
+- disko applies one generic layout (Disks) to the disks the installer
+  picks: a system pool, and a data pool when there are other disks.
+- The box keeps its partitions' ids and the rest of its facts on its own
+  disk, not in the repository.
+- Services are turned on by what the box has and, later, by placement. No
+  per-box file turns them on.
+
+### Secrets
+
+- Made on the box, in its TPM: its identity key, the key that opens its
+  secrets, its half of the disk key.
+- Anything that must come from outside, such as its tunnel credential, is
+  encrypted to that box's key alone and delivered by the boxes Worker, never
+  committed to the repository.
+- No secret is shared between boxes, as for admin boxes.
+
+### No login
+
+- No SSH, no keyboard password, no console login, for anyone: not the owner,
+  not an admin.
+- The screen shows the box's name, whether it is joined and healthy, and the
+  code to confirm it. Nothing typed there does anything else.
+- A broken box is not repaired by hand: it rolls back, or is retired and
+  installed again. Its pieces are rebuilt elsewhere meanwhile (storage.md,
+  Repair).
+
+### What the owner can do
+
+From the app only, signed by one of the owner's devices; the box checks it
+against the owner key it took at joining.
+
+- See its status, health and usage: up or down, checks, release, disks, space
+  used and given, CI jobs run.
+- Pause it. Work moves off first: no new CI job starts and running ones
+  finish, and its storage pieces are rebuilt elsewhere before it stops
+  serving them. Then it stays up, idle, until resumed.
+- Retire it. Everything moves off as for a pause; then it is removed from the
+  fleet, erases its disks (its TPM halves first, so nothing written can be
+  opened), and is given back as an empty machine.
+- No limits on how much disk or CI time the fleet uses. A box gives all it
+  has, or is paused.
+- Never: reading what it holds, running commands on it, or changing its
+  software. Those are not there to grant.
+
+### Updates in waves
+
+- A release rolls out in waves: David's own boxes first, then 10% of the
+  others, then everyone.
+- Each wave waits a day and must report healthy (Bad releases) before the
+  next starts. A day covers the daily cycles: a fault in the nightly window is
+  not seen an hour after a release.
+- The 10% are picked from each box's key and the release number, so each
+  release picks different boxes and nobody chooses them.
+- A box that fails rolls itself back, as any box does (Bad releases). Too many
+  rollbacks in a wave stop the rollout, and an email says so.
+- Admin boxes keep their order within the first wave (Update order and
+  reboots). Joined boxes are not listed in the release: they learn their wave
+  from the alerts Worker, which takes it from the release as the admin signed
+  it.
+- An urgent security fix can be signed for every box at once, skipping the
+  waves.
+
+### Unlock
+
+The same two halves and the same unlock Worker as for admin boxes. What
+changes:
+
+- The Worker learns the box from the boxes Worker's records, not from the
+  admin's signed list.
+- Home is where the box was when it joined. Approval for a box away from home
+  comes from the owner's app, not the admin.
+- The owner or an admin can mark it stolen; it then gets nothing.
+- No recovery copy of its disk key exists and nobody types one in. A box that
+  cannot unlock waits; if it never can, it is installed again and repair
+  rebuilds what it held.
+
+### Outside traffic
+
+- Each box has its own outbound Cloudflare tunnel. Nothing reaches it from
+  outside otherwise; incoming connections stay blocked.
+- Tunnels are declared and made by apply, never by hand
+  ([cloudflare.md](cloudflare.md)). Joining adds the box's tunnel; removing or
+  retiring it deletes it.
+- The tunnel carries the services the box runs. No SSH goes through it.
+
+### The repository's fleet folder
+
+- `fleet/fleet.json` stays the trust root: admin, release and secrets-editor
+  keys, service public keys and service addresses.
+- `fleet/boxes`, `fleet/secrets` and `fleet/recovery` hold admin boxes only,
+  while they move over. They go once admin boxes join the same way.
+- A joined box never appears in the repository or a release.
+
+### Removing a box
+
+An admin's removal, or a retire, drops the box everywhere: the boxes Worker,
+unlock, alerts, its tunnel and DNS record, storage placement and CI. Its own
+secrets go with it, and none was shared.
+
+### Not covered here
+
+- Boxes going dark: storage handles it (storage.md, Repair).
+- Failover and load balancing across boxes: their own design.
+- The control plane: its own design.
+
+### What is to be proved
+
+To be modelled in Lean, like storage's and git's rules:
+
+1. A box runs only a release signed by a key in `fleet/fleet.json`, and never
+   one older than it has.
+2. Removing a box drops it everywhere: no Worker, box or tunnel keeps
+   accepting it.
+3. Nobody can log in to a joined box, its owner and admins included.
+4. Only the owner's devices pause, resume or retire a box, and only an admin
+   or the owner removes one.
+5. Pause and retire never stop a box while a piece depends on it alone.
+6. A wave starts only after the one before has been healthy for a day, and
+   too many rollbacks stop the rollout; only an urgent release skips this.
+7. No secret meant for one box opens on another.
+8. What anyone but the owner sees is the same whichever account owns which
+   box (accounts.md, What is proved, 6).
+
+### Open
+
+- The minimum hardware for joining.
+- Joining the fleet by hardware: what counts as a qualifying box.
+
 ## Later
 
-- Boxes belonging to other people: joining, their unlock, and no owner login.
 - Service levels: owner's boxes only, admin boxes only, any box.
 - Storage software for 2 + 1 across boxes.
 - Placement, failover and voting.
@@ -386,7 +546,7 @@ Not yet:
 - The self-hosted git and the two admin builders: boxes pull from the second
   source, and the laptop stands in as the only builder.
 - ARM, beyond building a box's system.
-- Boxes belonging to other people, and everything under Later.
+- Other people's boxes, and everything under Later.
 - Storage's alert for history taking a lot of room: only the owner's devices
   can see history, so it is shown by `commonty-storage status` there, not
   mailed. Boxes report only pieces that are missing.

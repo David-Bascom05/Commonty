@@ -379,14 +379,14 @@ Nobody should be able to put an account, a box and a place together.
 - Email and photo are private by default and never tied to a box.
 - Later, a box will vouch that its owner may join with a ring signature: one
   of the fleet's qualifying boxes vouches, without saying which.
-- The public repository and releases hold, per box: an opaque name
+- The public repository and releases hold, per admin box: an opaque name
   (`box-7f3a`; `home1` is older), its architecture, drivers, time zone, TPM
   bank and disks by their partitions' random ids, its public keys and its
   sealed secrets. For the fleet: public keys and service addresses. No disk
   serial, network address, email or owner key: the `public-facts` check fails
   on them. The storage owners' keys are in each storing box's sealed secrets. The
   owner's own name for a box is in their "this box is mine" record, seen only
-  by them.
+  by them. Another person's box is in neither (os.md, Other people's boxes).
 
 ## Storage limits
 
