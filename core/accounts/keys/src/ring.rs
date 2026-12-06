@@ -932,6 +932,47 @@ impl KeyRing {
         self.save_with(self.snapshot())
     }
 
+    /// Recovery material only: exporter keys, without a device's MLS private
+    /// state or authority to speak as its leaf. The app seals this again with
+    /// a dedicated personal-storage-generation key before backing it up.
+    pub fn export_keys(&self) -> Zeroizing<Vec<u8>> {
+        let groups: Vec<Value> = self.groups.values().map(|g| json!({
+            "record": hex::encode(g.record), "place": hex::encode(place_bytes(&g.at)),
+            "keys": g.keys.iter().map(|(id, k)| json!([id.0, id.1, hex::encode(**k)])).collect::<Vec<_>>()
+        })).collect();
+        Zeroizing::new(json!({"owner": hex::encode(self.owner), "account": hex::encode(self.account), "groups": groups}).to_string().into_bytes())
+    }
+
+    /// Merge authenticated recovery material. Conflicting known keys reject
+    /// the whole archive. A recovered group still has to join/restart through
+    /// the live names/access checks before it can be Ready for new writes.
+    pub fn import_keys(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > 16 * 1024 * 1024 { return Err("shared recovery archive too large".into()); }
+        let bad = || "not this account's shared recovery archive".to_string();
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| bad())?;
+        if value["owner"] != hex::encode(self.owner) || value["account"] != hex::encode(self.account) { return Err(bad()); }
+        let mut groups = self.groups.clone();
+        for item in value["groups"].as_array().ok_or_else(bad)? {
+            let mut record = [0; 32];
+            hex::decode_to_slice(item["record"].as_str().ok_or_else(bad)?, &mut record).map_err(|_| bad())?;
+            let place = hex::decode(item["place"].as_str().ok_or_else(bad)?).map_err(|_| bad())?;
+            let at = place_from(&place).ok_or_else(bad)?;
+            let group = groups.entry(group_id(&record, &at)).or_insert_with(|| Group {
+                record, at, next: 0, tag: None, keys: BTreeMap::new(),
+                behind: BTreeSet::new(), lost: true, gap: 0, stuck: false, own: None,
+            });
+            for key in item["keys"].as_array().ok_or_else(bad)? {
+                let id = (key[0].as_u64().ok_or_else(bad)?, key[1].as_u64().ok_or_else(bad)?);
+                let mut secret = Zeroizing::new([0; 32]);
+                hex::decode_to_slice(key[2].as_str().ok_or_else(bad)?, secret.as_mut()).map_err(|_| bad())?;
+                if group.keys.get(&id).is_some_and(|old| **old != *secret) { return Err("shared recovery keys disagree".into()); }
+                group.keys.insert(id, secret);
+            }
+        }
+        self.groups = groups;
+        Ok(())
+    }
+
     fn save_with(&self, snap: Snapshot) -> Zeroizing<Vec<u8>> {
         let storage: Vec<Value> = snap
             .iter()

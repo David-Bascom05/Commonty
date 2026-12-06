@@ -173,4 +173,19 @@ mod tests {
         h.sequence = u64::MAX;
         assert_eq!(advance(&a, &[1; 32], Service::Files, &[9; 32], Some(h), &h.ciphertext, &n, Operation::Edit), Err(Refused::Overflow));
     }
+
+    #[test]
+    fn read_does_not_mutate_and_write_does_not_change_protected_settings() {
+        let (mut a, h) = fixture();
+        a.org.members.push(Member { key: [4; 32], role: Role::Guest, since: 1 });
+        a.org.members.push(Member { key: [5; 32], role: Role::Member, since: 1 });
+        a.org.members.push(Member { key: [6; 32], role: Role::Admin, since: 1 });
+        let mut n = h;
+        n.sequence = 1;
+        n.ciphertext = [7; 32];
+        assert_eq!(advance(&a, &[4; 32], Service::Files, &[9; 32], Some(h), &h.ciphertext, &n, Operation::Reseal), Err(Refused::Permission));
+        n.protected = [8; 32];
+        assert_eq!(advance(&a, &[5; 32], Service::Files, &[9; 32], Some(h), &h.ciphertext, &n, Operation::Edit), Err(Refused::Permission));
+        assert_eq!(advance(&a, &[6; 32], Service::Files, &[9; 32], Some(h), &h.ciphertext, &n, Operation::Edit), Ok(()));
+    }
 }

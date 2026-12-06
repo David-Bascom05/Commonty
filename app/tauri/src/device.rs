@@ -434,14 +434,14 @@ impl Device {
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
         if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
-            return self.with_shared(namespace, |content| Ok(content.entries().into_iter()
+            return self.with_shared(namespace, false, |content| Ok(content.entries().into_iter()
                 .map(|e| Thing { name: e.name, size: e.size, time: e.time }).collect()));
         }
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
                 // the inbox's own files show in the inbox
-                .filter(|l| !l.name.starts_with("mail/"))
+                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with("account/shared-keys/"))
                 .map(|l| Thing {
                     name: l.name,
                     size: l.size,
@@ -453,7 +453,7 @@ impl Device {
 
     pub fn view(&self, name: &str) -> Result<View, String> {
         if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
-            return self.with_shared(namespace, |content| Ok(commands::view(name, &content.get(name)?)));
+            return self.with_shared(namespace, false, |content| Ok(commands::view(name, &content.get(name)?)));
         }
         self.with_client(|c| {
             let bytes = c.get(name).map_err(|e| e.to_string())?;

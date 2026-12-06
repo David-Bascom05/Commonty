@@ -91,7 +91,7 @@ fn prefix(namespace: &Namespace) -> String {
 impl<'a> Content<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn open(users: &'a Users, transport: &dyn Transport, account: Key, way: &'a dyn Speaker,
-        ring: &'a mut KeyRing, namespace: Namespace, boxes: &'a [BoxStore]) -> Result<Self, String> {
+        ring: &mut KeyRing, namespace: Namespace, boxes: &'a [BoxStore]) -> Result<Self, String> {
         let (record, service, thing) = namespace.parsed().map_err(|e| e.message())?;
         let synced = ring.sync(users, transport, &record)?;
         let chain = users.access_read(&record, &account, way)?;

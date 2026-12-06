@@ -23,6 +23,9 @@ pub struct Namespace {
 }
 impl Namespace {
     pub fn parsed(&self) -> Result<(Key, Service, Key), Failure> {
+        if [&self.record, &self.thing].iter().any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+            return Err(bad());
+        }
         let service = match self.service.as_str() {
             "files" => Service::Files, "git" => Service::Git, "photos" => Service::Photos,
             _ => return Err(bad()),
@@ -102,13 +105,30 @@ impl Request {
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     pub request: Request,
+    // The last settings change carries its own accepted authorization. A
+    // subsequent writer cannot turn a content signature into Manage power.
+    pub settings: Option<SettingsReceipt>,
     pub signature: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsReceipt {
+    pub request: Request,
+    pub signature: String,
+}
+impl SettingsReceipt {
+    fn bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut b = b"commonty shared protected settings v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&self.request).expect("request serialization"));
+        b
+    }
 }
 impl Receipt {
     pub fn bytes(&self, owner: &Key) -> Vec<u8> {
         let mut b = b"commonty shared content receipt v1\0".to_vec();
         b.extend_from_slice(owner);
-        b.extend(serde_json::to_vec(&self.request).expect("request serialization"));
+        b.extend(serde_json::to_vec(&(&self.request, &self.settings)).expect("receipt serialization"));
         b
     }
     pub fn verify(&self, owner: &Key, names: &Key) -> Result<(), Failure> {
@@ -118,8 +138,62 @@ impl Receipt {
         self.request.namespace.parsed()?;
         self.request.version.parsed()?;
         self.request.operation()?;
+        match &self.settings {
+            Some(settings) => {
+                if settings.request.namespace != self.request.namespace || settings.request.version.protected != self.request.version.protected {
+                    return Err(bad());
+                }
+                verify(names, &settings.bytes(owner), &settings.signature)?;
+                verify(&hex32(&settings.request.by).map_err(Failure::Malformed)?, &settings.request.bytes(owner), &settings.request.signature)?;
+            }
+            None if self.request.version.parsed()?.protected != [0; 32] => return Err(bad()),
+            None => {}
+        }
         Ok(())
     }
+
+    /// Verify the actual signed policy at acceptance, not an assertion of
+    /// permission from the transport or ordering authority. Names/access
+    /// prefixes are checked independently of today's changes and removals.
+    pub fn verify_policy(&self, owner: &Key, names_key: &Key, admins: &[String], names: &[crate::wire::Record], changes: &[orgs::Stored]) -> Result<(), Failure> {
+        self.verify(owner, names_key)?;
+        let rung = match self.request.operation()? {
+            Operation::Edit | Operation::Reseal => Rung::Write,
+            Operation::Delete => Rung::Owner,
+        };
+        policy_at(&self.request, owner, names_key, admins, names, changes, rung)?;
+        if let Some(settings) = &self.settings {
+            let initial = settings.request.version.sequence == 0 && settings.request.previous == hex::encode([0; 32]);
+            policy_at(&settings.request, owner, names_key, admins, names, changes, if initial { Rung::Write } else { Rung::Manage })?;
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn policy_at(r: &Request, owner: &Key, names_key: &Key, admins: &[String], names: &[crate::wire::Record], changes: &[orgs::Stored], rung: Rung) -> Result<(), Failure> {
+    let h = r.version.parsed()?;
+    let names = names.get(..usize::try_from(h.names).map_err(|_| bad())?).ok_or_else(bad)?;
+    let changes = changes.get(..usize::try_from(h.access).map_err(|_| bad())?).ok_or_else(bad)?;
+    let state = crate::service::check_log(*owner, admins, names)?;
+    let (record, service, thing) = r.namespace.parsed()?;
+    let account = hex32(&r.account).map_err(Failure::Malformed)?;
+    let by = hex32(&r.by).map_err(Failure::Malformed)?;
+    let i = signin::find(&state.signin, &account).ok_or_else(bad)?;
+    if !signin::speaker_ok(&state.signin, &state.names, &account, &by) || !signin::listed(&state.signin.accounts[i].ways, &by) {
+        return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
+    }
+    let purpose = if r.operation()? == Operation::Delete { Purpose::ManageContent } else { Purpose::ContentWrite };
+    if !state.access(&account, purpose, r.at) { return Err(Failure::Access("ContentPolicy".into())); }
+    let mut checker = orgs::Checker::new(owner, Some(admins), &record).attested_by(Some(*names_key));
+    for change in changes { checker.feed(names, change, r.at)?; }
+    let access = checker.access().ok_or_else(bad)?;
+    let keyset = access::keyset_of(access, service, &thing);
+    if !access::allows(access, &account, &Where::Thing(service, thing), rung)
+        || !access::same_where(&keyset.at, &h.keyset) || keyset.epoch != h.epoch {
+        return Err(Failure::Access("ContentPermission".into()));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -306,7 +380,16 @@ impl Store {
         let old = before.as_ref().map(|r| r.request.version.parsed()).transpose()?;
         content::advance(&ch.access, &account, service, &thing, old, &previous, &head, r.operation()?)
             .map_err(|e| Failure::Access(format!("Content{e:?}")))?;
-        let mut receipt = Receipt { request: r, signature: String::new() };
+        let settings = if head.protected == [0; 32] {
+            None
+        } else if old.is_some_and(|old| old.protected == head.protected) {
+            before.as_ref().and_then(|r| r.settings.clone())
+        } else {
+            let mut settings = SettingsReceipt { request: r.clone(), signature: String::new() };
+            settings.signature = hex::encode(signer.sign(&settings.bytes(owner)).to_bytes());
+            Some(settings)
+        };
+        let mut receipt = Receipt { request: r, settings, signature: String::new() };
         receipt.signature = hex::encode(signer.sign(&receipt.bytes(owner)).to_bytes());
         let value = serde_json::to_string(&receipt).map_err(|_| bad())?;
         let mut reply = Reply::json(json!(receipt));

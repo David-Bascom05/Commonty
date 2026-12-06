@@ -20,6 +20,9 @@ impl Users {
         let answer = self.raw("POST", "/v1/content/read", json!(read).to_string().as_bytes())?;
         let view: View = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         view.verify(&self.owner(), &names, &read).map_err(|e| e.message())?;
+        if let Some(receipt) = &view.receipt {
+            self.check_content_policy(receipt, &names, account, by)?;
+        }
         Ok(view.receipt)
     }
 
@@ -40,7 +43,14 @@ impl Users {
         let receipt: Receipt = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         if receipt.request != request { return Err("the users service changed the content commit".into()); }
         receipt.verify(&self.owner(), &names).map_err(|e| e.message())?;
+        self.check_content_policy(&receipt, &names, account, by)?;
         Ok(receipt)
+    }
+
+    fn check_content_policy(&self, receipt: &Receipt, names_key: &Key, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        let (record, _, _) = receipt.request.namespace.parsed().map_err(|e| e.message())?;
+        let chain = self.access_read(&record, account, by)?;
+        receipt.verify_policy(&self.owner(), names_key, self.admins(), &self.records(), &chain.changes).map_err(|e| e.message())
     }
 }
 

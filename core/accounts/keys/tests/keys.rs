@@ -845,3 +845,129 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
         assert_eq!(c.get("plans/private.txt").unwrap(), secret);
     }
 }
+
+// The real shared request gate, with only its physical wire transport replaced
+// by a local call. Outer wire signatures are covered by storage-net's tests;
+// registration still verifies the device signature and Worker challenge here.
+struct GatedStore {
+    gate: Arc<commonty_storage_net::shared::SharedGate>,
+    disk: Arc<commonty_storage::boxes::MemStore>,
+    by: Key,
+}
+impl GatedStore {
+    fn request(&self, op: commonty_storage_net::wire::Op, name: &str, a: u64, b: u64, body: &[u8]) -> std::io::Result<Vec<u8>> {
+        use commonty_storage_net::wire::{Request, Status};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let answer = self.gate.answer(&Request { op, name: name.into(), a, b, to: [0;32], from: self.by, time: now, nonce: [0;16], body: body.to_vec() }, self.disk.as_ref(), now);
+        if answer.status == Status::Ok { Ok(answer.body) }
+        else { Err(std::io::Error::new(if answer.status == Status::NotFound { std::io::ErrorKind::NotFound } else { std::io::ErrorKind::PermissionDenied }, String::from_utf8_lossy(&answer.body).to_string())) }
+    }
+}
+impl commonty_storage::boxes::PieceStore for GatedStore {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.request(commonty_storage_net::wire::Op::Put, name, 0, 0, bytes).map(|_| ()) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.request(commonty_storage_net::wire::Op::Get, name, 0, 0, &[]) }
+    fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.request(commonty_storage_net::wire::Op::Range, name, at, len, &[]) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.request(commonty_storage_net::wire::Op::Exists, name, 0, 0, &[]).map(|b| b == [1]) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.request(commonty_storage_net::wire::Op::Delete, name, 0, 0, &[]).map(|_| ()) }
+    fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Err(std::io::Error::other("encrypted index only")) }
+    fn free(&self) -> std::io::Result<u64> { commonty_storage::boxes::PieceStore::free(self.disk.as_ref()) }
+}
+
+#[test]
+fn shared_box_gate_checks_live_way_scope_and_policy() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use commonty_storage_net::shared::{SharedGate, SharedStore};
+    use commonty_accounts_worker::content::Namespace;
+    let w = world();
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"guest"}));
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([9;32]) };
+    let gate = Arc::new(SharedGate::new(w.fleet, Speaker::public(&key(77)), w.admins.clone(), Arc::new(w.local.clone())));
+    let disk = Arc::new(MemStore::new(1 << 20));
+    let store = |account: Key, way: SigningKey| {
+        let users = Arc::new(Users::new(Box::new(w.local.clone()), w.fleet, w.admins.clone()));
+        users.set_names_key(Some(Speaker::public(&key(77))));
+        SharedStore::new(Arc::new(GatedStore { gate: gate.clone(), disk: disk.clone(), by: Speaker::public(&way) }), users, account, Arc::new(way), namespace.clone())
+    };
+    let owner = store(w.david, key(2));
+    let guest = store(ravi, key(12));
+    let bytes = b"opaque encrypted blob";
+    let name = format!("s/{}/files/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(bytes));
+    owner.put(&name, bytes).unwrap();
+    assert_eq!(guest.get(&name).unwrap(), bytes);
+    assert!(guest.put(&name, bytes).is_err());
+    assert!(guest.delete(&name).is_err());
+    let wrong = name.replace("/files/", "/git/");
+    assert!(owner.put(&wrong, bytes).is_err());
+    w.u.remove_way(&ravi, &key(12), &Speaker::public(&key(12))).unwrap_err(); // no self-removal escape
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    assert!(guest.get(&name).is_err()); // the cached proof is rechecked live
+    w.u.remove_way(&w.david, &key(3), &Speaker::public(&key(2))).unwrap();
+    w.u.remove_way(&w.david, &key(5), &Speaker::public(&key(2))).unwrap();
+    assert!(owner.get(&name).is_err());
+}
+
+#[test]
+fn recovered_key_archive_restarts_mls_after_all_old_devices_are_removed() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let mut old = w.honest("lost device", w.david, key(2));
+    let mut other = w.honest("also lost", w.david, key(3));
+    settle(&mut [&mut old, &mut other], &w.record);
+    let boxes: Vec<_> = (1..=3).map(|i| BoxStore { disk: [i;32], store: Arc::new(MemStore::new(1 << 20)) }).collect();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([7;32]) };
+    let way = key(2);
+    let first = {
+        let mut c = Content::open(&old.users, old.t.as_ref(), w.david, &way, &mut old.ring, namespace.clone(), &boxes).unwrap();
+        c.put("family-photo.txt", b"survives losing every device", 123).unwrap();
+        c.commit().unwrap()
+    };
+    let archive = old.ring.export_keys();
+    // Recovery has all personal generation keys and decrypts the extra archive
+    // envelope. None of the lost devices' MLS provider/leaf state is restored.
+    // Establish a vouched replacement way through the real signed flow. The
+    // separate account-recovery tests cover the waiting period for a root-only
+    // replacement. This device still receives no old MLS provider state.
+    w.u.add_way(&w.david, &key(2), &key(7), DEVICE, None).unwrap();
+    for lost in [2, 3] {
+        w.u.remove_way(&w.david, &key(7), &Speaker::public(&key(lost))).unwrap();
+        w.u.remove_way(&w.david, &key(5), &Speaker::public(&key(lost))).unwrap();
+    }
+    let mut recovered = w.honest("recovered", w.david, key(7));
+    recovered.ring.import_keys(&archive).unwrap();
+    settle(&mut [&mut recovered], &w.record);
+    let new_way = key(7);
+    let next = {
+        let mut c = Content::open(&recovered.users, recovered.t.as_ref(), w.david, &new_way, &mut recovered.ring, namespace.clone(), &boxes).unwrap();
+        assert_eq!(c.get("family-photo.txt").unwrap(), b"survives losing every device");
+        c.reseal().unwrap()
+    };
+    assert_eq!(first.request.version.logical, next.request.version.logical);
+    assert!(next.request.version.generation > first.request.version.generation);
+    assert_ne!(first.request.version.ciphertext, next.request.version.ciphertext);
+    let c = Content::open(&recovered.users, recovered.t.as_ref(), w.david, &new_way, &mut recovered.ring, namespace, &boxes).unwrap();
+    assert_eq!(c.get("family-photo.txt").unwrap(), b"survives losing every device");
+}
+
+#[test]
+fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
+    use commonty_accounts_core::content::Head;
+    use commonty_accounts_worker::content::{Namespace, Receipt, Request, Version};
+    use ed25519_dalek::Signer;
+    let w = world();
+    let outsider = w.person(10, "outsider", 11, 12);
+    let chain = w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap();
+    let set = commonty_accounts_core::access::keyset_of(&chain.access, Service::Files, &[8;32]);
+    let h = Head { sequence: 0, ciphertext: [1;32], logical: [2;32], protected: [0;32], keyset: set.at,
+        epoch: set.epoch, generation: 0, names: w.u.records().len() as u64, access: chain.changes.len() as u64, deleted: false };
+    let mut request = Request { namespace: Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([8;32]) },
+        account: hex::encode(outsider), by: hex::encode(Speaker::public(&key(12))), at: *w.local.now.lock().unwrap(),
+        previous: hex::encode([0;32]), operation: "edit".into(), version: Version::from_head(&h), signature: String::new() };
+    request.signature = hex::encode(Speaker::sign(&key(12), &request.bytes(&w.fleet)));
+    let mut receipt = Receipt { request, settings: None, signature: String::new() };
+    receipt.signature = hex::encode(Signer::sign(&key(77), &receipt.bytes(&w.fleet)).to_bytes());
+    receipt.verify(&w.fleet, &Speaker::public(&key(77))).unwrap(); // cryptographic signatures are genuine
+    assert!(receipt.verify_policy(&w.fleet, &Speaker::public(&key(77)), &w.admins, &w.u.records(), &chain.changes).is_err());
+}

@@ -67,6 +67,9 @@ impl Device {
         if cfg!(target_os = "android") && changes(&action) {
             return Err("Git only reads on a phone".into());
         }
+        if let Some(namespace) = self.shared_namespace("git", [0; 32]) {
+            return self.shared_git(namespace, action);
+        }
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("this device is not signed in to an account")?;
         let local = local(&self.dir.join("git"), &me);
         if let Action::Public { path, query } = &action {
