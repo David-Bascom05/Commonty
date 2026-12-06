@@ -1,5 +1,5 @@
 # Host adapter only. Workflow commands run exclusively inside per-job VMs.
-{ config, lib, pkgs, ... }:
+{ config, options, lib, pkgs, ... }:
 let
   cfg = config.commonty.ci;
   settings = pkgs.writeText "commonty-ci.json" (builtins.toJSON (cfg.settings // {
@@ -31,7 +31,7 @@ in {
     privateDir = lib.mkOption { type = lib.types.str; default = "/var/lib/commonty-ci-private"; };
     stateDir = lib.mkOption { type = lib.types.str; default = "/data/ci"; };
   };
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf cfg.enable ({
     assertions = [{
       assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
       message = "This installed KVM adapter requires an x86_64 Linux host; other hosts need their native verified adapter.";
@@ -74,5 +74,10 @@ in {
         }
       '';
     };
-  };
+  } // lib.optionalAttrs (options ? commonty.control.capabilities) {
+    # Included in the release-signed descriptor; node self-report cannot add an
+    # image or architecture that was not admitted by this installed release.
+    commonty.control.capabilities = map (image: "ci-image:${image}")
+      (builtins.attrNames (cfg.installed.images or { }));
+  });
 }

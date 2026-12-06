@@ -132,7 +132,71 @@ fn unit_inactive(config: &Config, unit: &str) -> Result<bool, String> {
     ))
 }
 
+#[derive(Debug, Serialize)]
+pub struct Busy {
+    pub busy: bool,
+    pub draining: bool,
+}
+fn activation_lock(config: &Config) -> Result<File, String> {
+    fs::create_dir_all(&config.private_dir).map_err(|e| e.to_string())?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config.private_dir.join("activation.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    Ok(lock)
+}
+/// Persist drain before observing services. The same lock encloses every start,
+/// so an updater can wait without a new assignment racing its final busy check.
+/// Query errors fail closed; only an explicit resume removes a persisted drain.
+pub fn busy(config: &Config, drain: Option<bool>) -> Result<Busy, String> {
+    let _lock = activation_lock(config)?;
+    let marker = config.private_dir.join("draining");
+    match drain {
+        Some(true) => atomic_write(&marker, b"draining\n")?,
+        Some(false) => {
+            remove_staged(&marker)?;
+            File::open(&config.private_dir)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        None => {}
+    }
+    let output = Command::new(&config.systemctl)
+        .args([
+            "list-units",
+            "--all",
+            "--no-legend",
+            "--plain",
+            "--no-pager",
+            "--state=activating,active,reloading,deactivating",
+            "commonty-ci-*.service",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("cannot inspect running CI services".into());
+    }
+    Ok(Busy {
+        busy: String::from_utf8(output.stdout)
+            .map_err(|_| "invalid CI unit listing")?
+            .lines()
+            .any(|line| {
+                line.split_whitespace()
+                    .next()
+                    .and_then(|unit| unit.strip_prefix("commonty-ci-"))
+                    .and_then(|unit| unit.strip_suffix(".service"))
+                    .is_some_and(reference)
+            }),
+        draining: marker.exists(),
+    })
+}
+
 pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
+    let _activation = activation_lock(config)?;
     let a = &request.assignment;
     a.requirements.validate()?;
     if !reference(&a.job)
@@ -207,6 +271,7 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         journal = Some(read_json(&journal_path(config, a))?);
     }
     if matches!(request.action, Action::Ensure)
+        && !config.private_dir.join("draining").exists()
         && !cancellation.exists()
         && staged.is_file()
         && journal.as_ref().is_none_or(|j| j.state == State::Prepared)

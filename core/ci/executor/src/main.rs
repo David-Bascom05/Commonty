@@ -54,6 +54,19 @@ fn run() -> Result<(), String> {
             println!();
             Ok(())
         }
+        [command] if matches!(command.as_str(), "busy" | "drain" | "resume") => {
+            let config: adapter::Config =
+                adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;
+            let drain = match command.as_str() {
+                "drain" => Some(true),
+                "resume" => Some(false),
+                _ => None,
+            };
+            let reply = adapter::busy(&config, drain)?;
+            serde_json::to_writer(std::io::stdout().lock(), &reply).map_err(|e| e.to_string())?;
+            println!();
+            Ok(())
+        }
         [command] if command == "reconcile" => {
             let config: adapter::Config =
                 adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;

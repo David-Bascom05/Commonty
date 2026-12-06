@@ -49,6 +49,7 @@ fn raw(command: &str, input: &[u8]) -> serde_json::Value {
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    manifest: Vec<u8>,
     input: Input,
     assignment: JobAssignment,
     length: u64,
@@ -136,6 +137,8 @@ fn stage(saved: &Saved, execute: bool) {
     let delivery = Delivery {
         assignment: saved.assignment.clone(),
         stage: Stage {
+            manifest: saved.manifest.clone(),
+            manifest_key: [12; 32],
             evidence: evidence(saved, execute),
             source_length: saved.length,
             source_key: [10; 32],
@@ -215,6 +218,12 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         branch: "main".into(),
         secrets: vec![],
     };
+    let manifest = ci::seal_input(
+        &serde_json::to_vec(&sign_input(&input, &key(3)).unwrap()).unwrap(),
+        &[12; 32],
+        &input.job,
+    )
+    .unwrap();
     let assignment = JobAssignment {
         id: 1,
         job: input.job.clone(),
@@ -225,7 +234,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         box_epoch: 2,
         contract: "66".repeat(32),
         release: "77".repeat(32),
-        manifest: "88".repeat(32),
+        manifest: digest(&manifest),
         architecture: Some(input.architecture()),
         capabilities: input.capabilities(),
         requirements: input.requirements.clone(),
@@ -235,6 +244,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         budget_minutes: 5,
     };
     let saved = Saved {
+        manifest,
         input,
         assignment,
         length: fs::metadata(&source).unwrap().len(),

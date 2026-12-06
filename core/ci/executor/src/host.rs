@@ -70,6 +70,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         return Err("attempt service identity mismatch".into());
     }
     let stage: Stage = adapter::read_json(&credentials.join("stage"))?;
+    stage.verify_manifest(&assignment)?;
     let authorized =
         AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, now()?)?;
     let input = authorized.input();

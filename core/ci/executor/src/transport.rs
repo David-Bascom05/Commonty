@@ -104,6 +104,7 @@ pub struct Staged {
 pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, String> {
     let delivery = transport::open(ciphertext, &key(config)?)?;
     let a = &delivery.assignment;
+    delivery.stage.verify_manifest(a)?;
     let authorized = commonty_ci_client::start::verify_preparation(
         &delivery.stage.evidence,
         a,

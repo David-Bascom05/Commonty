@@ -12,10 +12,19 @@ use commonty_control_worker::wire::Envelope;
 use ed25519_dalek::{Signer, SigningKey};
 
 fn fixture() -> (AuthorizedInput, SigningKey) {
-    let (authorized, key, _, _, _) = fixture_data("22".repeat(32));
+    let (authorized, key, _, _, _, _) = fixture_data("22".repeat(32));
     (authorized, key)
 }
-fn fixture_data(source: String) -> (AuthorizedInput, SigningKey, Evidence, JobAssignment, Pins) {
+fn fixture_data(
+    source: String,
+) -> (
+    AuthorizedInput,
+    SigningKey,
+    Evidence,
+    JobAssignment,
+    Pins,
+    Vec<u8>,
+) {
     let key = SigningKey::from_bytes(&[3; 32]);
     let input = Input {
         version: 1,
@@ -50,6 +59,7 @@ fn fixture_data(source: String) -> (AuthorizedInput, SigningKey, Evidence, JobAs
     };
     let signed = sign_input(&input, &key).unwrap();
     let bytes = serde_json::to_vec(&signed).unwrap();
+    let manifest = commonty_ci_client::seal_input(&bytes, &[12; 32], &input.job).unwrap();
     let assignment = JobAssignment {
         id: 1,
         job: input.job.clone(),
@@ -59,7 +69,7 @@ fn fixture_data(source: String) -> (AuthorizedInput, SigningKey, Evidence, JobAs
         box_epoch: 2,
         contract: "66".repeat(32),
         release: "77".repeat(32),
-        manifest: "88".repeat(32),
+        manifest: digest(&manifest),
         architecture: Some(input.architecture()),
         capabilities: input.capabilities(),
         requirements: input.requirements.clone(),
@@ -153,7 +163,7 @@ fn fixture_data(source: String) -> (AuthorizedInput, SigningKey, Evidence, JobAs
     let mut incarnation = pins.clone();
     incarnation.controller_epoch = 2;
     assert!(AuthorizedInput::verify(&evidence, &assignment, &incarnation, 115).is_err());
-    (authorized, key, evidence, assignment, pins)
+    (authorized, key, evidence, assignment, pins, manifest)
 }
 
 fn output(store: &AttemptStore, input: &AuthorizedInput) -> Output {
@@ -334,7 +344,7 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     use commonty_ci_executor::{adapter, transport, vm};
     use std::{collections::BTreeMap, fs};
     let bytes = b"encrypted source fixture";
-    let (input, key, evidence, assignment, pins) = fixture_data(digest(bytes));
+    let (input, key, evidence, assignment, pins, manifest) = fixture_data(digest(bytes));
     let dir = tempfile::tempdir().unwrap();
     let config = adapter::Config {
         spool: dir.path().join("spool"),
@@ -388,9 +398,11 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
             .sign(&public.bytes().unwrap())
             .to_bytes(),
     );
-    let delivery = Delivery {
+    let mut delivery = Delivery {
         assignment: assignment.clone(),
         stage: Stage {
+            manifest,
+            manifest_key: [12; 32],
             evidence,
             source_length: bytes.len() as u64,
             source_key: [10; 32],
@@ -398,6 +410,14 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
             secrets: vec![],
         },
     };
+    // Even a legitimately signed replacement cannot change the submitted
+    // ciphertext commitment or the input opened by that commitment.
+    delivery.stage.manifest_key[0] ^= 1;
+    assert!(wire::seal(&delivery, &key, &public, &pins, 115).is_err());
+    delivery.stage.manifest_key[0] ^= 1;
+    delivery.stage.manifest[0] ^= 1;
+    assert!(wire::seal(&delivery, &key, &public, &pins, 115).is_err());
+    delivery.stage.manifest[0] ^= 1;
     let sealed = wire::seal(&delivery, &key, &public, &pins, 115).unwrap();
     // A valid signed grant alone does not create an unplaced transfer inbox.
     assert!(transport::stage(&config, &sealed, 115).is_err());
@@ -449,4 +469,86 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     let mut store = AttemptStore::open(&config.spool, &input).unwrap();
     store.start(&input, 115).unwrap();
     assert!(transport::stage(&config, &sealed, 115).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
+    use commonty_ci_executor::{adapter, vm};
+    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+    let (_, _, _, a, pins, _) = fixture_data("22".repeat(32));
+    let dir = tempfile::tempdir().unwrap();
+    let ctl = dir.path().join("systemctl");
+    fs::write(
+        &ctl,
+        "#!/bin/sh\nprintf '%s\\n' 'commonty-ci-transport.service loaded active exited identity'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ctl, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = adapter::Config {
+        spool: dir.path().join("spool"),
+        private_dir: dir.path().join("private"),
+        runtime: dir.path().join("runtime"),
+        target_key: pins.target.clone(),
+        start_pins: pins,
+        installed: vm::Installed {
+            qemu: "/not-run".into(),
+            qemu_img: "/not-run".into(),
+            images: BTreeMap::new(),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+        },
+        systemd_run: "/must-not-run".into(),
+        systemctl: ctl.clone(),
+        executable: "/not-run".into(),
+        user: "ci".into(),
+    };
+    assert!(
+        !adapter::busy(&config, None).unwrap().busy,
+        "transport service is not a job"
+    );
+    assert!(adapter::busy(&config, Some(true)).unwrap().draining);
+    let id = adapter::id(&a);
+    fs::create_dir_all(config.runtime.join("inbox")).unwrap();
+    fs::write(
+        config.runtime.join("inbox").join(format!("{id}.json")),
+        b"staged",
+    )
+    .unwrap();
+    let req = adapter::Request {
+        subject: a.subject.clone(),
+        assignment: a,
+        action: adapter::Action::Ensure,
+    };
+    // Would call nonexistent systemd-run if drain did not gate the launch.
+    assert_eq!(
+        adapter::reconcile(&config, &req).unwrap().state,
+        "awaiting_input"
+    );
+    let restored: adapter::Config =
+        serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(adapter::busy(&restored, None).unwrap().draining);
+    fs::write(
+        &ctl,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' 'commonty-ci-{id}.service loaded active running attempt'\n"
+        ),
+    )
+    .unwrap();
+    assert!(adapter::busy(&restored, None).unwrap().busy);
+    assert!(
+        adapter::busy(&restored, Some(true)).unwrap().busy,
+        "drain never stops an existing job"
+    );
+    fs::write(&ctl, "#!/bin/sh\nexit 1\n").unwrap();
+    assert!(
+        adapter::busy(&restored, None).is_err(),
+        "failed observation cannot permit an update"
+    );
+    fs::write(&ctl, "#!/bin/sh\nexit 0\n").unwrap();
+    assert!(!adapter::busy(&restored, Some(false)).unwrap().draining);
 }

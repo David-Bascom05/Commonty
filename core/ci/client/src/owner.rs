@@ -522,6 +522,8 @@ impl Session<'_> {
         let delivery = Delivery {
             assignment: target.assignment.clone(),
             stage: Stage {
+                manifest: job.saved.manifest.clone(),
+                manifest_key: job.saved.manifest_key,
                 evidence: Evidence {
                     permit,
                     input: signed,

@@ -25,6 +25,8 @@ impl Drop for Material {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stage {
+    pub manifest: Vec<u8>,
+    pub manifest_key: [u8; 32],
     pub evidence: Evidence,
     pub source_length: u64,
     pub source_key: [u8; 32],
@@ -33,8 +35,31 @@ pub struct Stage {
 }
 impl Drop for Stage {
     fn drop(&mut self) {
+        self.manifest_key.zeroize();
         self.source_key.zeroize();
         self.output_key.zeroize();
+    }
+}
+impl Stage {
+    /// The submitted ciphertext commitment is immutable across every attempt.
+    /// A fresh signature/grant cannot silently replace its execution input.
+    pub fn verify_manifest(&self, assignment: &JobAssignment) -> Result<(), String> {
+        if self.manifest.len() > MAX_MANIFEST
+            || crate::digest(&self.manifest) != assignment.manifest
+        {
+            return Err("CI manifest differs from submitted commitment".into());
+        }
+        let plain = Zeroizing::new(crate::open_input(
+            &self.manifest,
+            &self.manifest_key,
+            &assignment.job,
+        )?);
+        let expected =
+            Zeroizing::new(serde_json::to_vec(&self.evidence.input).map_err(|e| e.to_string())?);
+        if *plain != *expected {
+            return Err("CI execution input differs from committed manifest".into());
+        }
+        Ok(())
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -103,6 +128,7 @@ pub fn seal(
     pins: &crate::start::Pins,
     now: u64,
 ) -> Result<Vec<u8>, String> {
+    delivery.stage.verify_manifest(&delivery.assignment)?;
     crate::start::verify_preparation(&delivery.stage.evidence, &delivery.assignment, pins, now)?;
     if hex::encode(subject.verifying_key().as_bytes()) != delivery.assignment.subject {
         return Err("wrong delivery signer".into());
