@@ -237,6 +237,14 @@ pub fn store(config: &Config, request: &Chunk, now: u64) -> Result<Stored, Strin
         if crate::guest::stream_hash(&mut file)? != record.source {
             return Err("CI source digest mismatch".into());
         }
+        // Only ciphertext becomes readable by the isolated CI service user.
+        // The inputs directory remains mode0700; transport keys/records do not.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&partial, fs::Permissions::from_mode(0o644))
+                .map_err(|e| e.to_string())?;
+        }
         fs::rename(&partial, &final_path).map_err(|e| e.to_string())?;
         File::open(&directory)
             .and_then(|f| f.sync_all())
