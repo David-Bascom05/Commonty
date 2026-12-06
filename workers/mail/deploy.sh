@@ -14,8 +14,9 @@ ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get(
 
 if [ -n "$vapid" ]; then
   # the secret on curl's input too
-  python3 -c 'import json,sys; print(json.dumps({"name": "PUSH_VAPID", "text": open(sys.argv[1]).read().strip(), "type": "secret_text"}))' "$vapid" \
-    | cf --request PUT "$api/secrets" --header 'Content-Type: application/json' --data @- | ok
+  # curl's input carries the token: the secret goes through a pipe of its own
+  cf --request PUT "$api/secrets" --header 'Content-Type: application/json' \
+    --data @<(python3 -c 'import json,sys; print(json.dumps({"name": "PUSH_VAPID", "text": open(sys.argv[1]).read().strip(), "type": "secret_text"}))' "$vapid") | ok
 fi
 
 # what it has now, secrets kept by name

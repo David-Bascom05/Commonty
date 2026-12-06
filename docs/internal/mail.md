@@ -97,6 +97,9 @@ limit. Measured 2026-12-03: a Durable Object sealed 24 MB in 8 of 8 runs.
   (Account Email Routing Addresses: Edit, and Zone commonty.org Email Routing
   Rules: Edit).
 - `fleet/fleet.json` has `mailUrl` and `mailWorkerKey`.
+- 2026-12-05: phones' wakes (`push.js`) deployed with `workers/mail/deploy.sh`,
+  `PUSH_VAPID` set from `~/.config/commonty-os/keys/mail-push-vapid.jwk`;
+  every other binding kept.
 - The users Worker `commonty-users` has its `MAIL` service binding to
   `commonty-mail-v2`; nothing else about it changed.
 - Email Routing on commonty.org: the catch-all ("Commonty mail") sends to
