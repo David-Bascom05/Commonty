@@ -76,7 +76,15 @@ pub struct MailRequest {
 
 impl Service {
     pub fn set_mail(&mut self, m: Option<MailSide>) {
+        // the names key also signs each access change's place
+        self.access.attester = m.as_ref().map(|m| m.names.clone());
         self.mail = m;
+    }
+
+    // the names key alone, for a service with no mail side (tests, local)
+    #[doc(hidden)]
+    pub fn set_names_key(&mut self, k: ed25519_dalek::SigningKey) {
+        self.access.attester = Some(k);
     }
 
     // POST /v1/mail-key {account, gen, key, by, seq, signature}

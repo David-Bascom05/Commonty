@@ -261,6 +261,12 @@
   its record: its id stays taken (no one starts it again), it takes no
   change, and only whose it is reads it; never the names log or other
   records.
+- Each stored change carries `attest`: the names key's signature over its
+  place (`attest_bytes`: the fleet, the record, the index, its hash, the
+  hash before). Devices given fleet.json's usersNamesKey (`set_names_key`)
+  and boxes (`users_names_key`) take a change only with it; the box keeps
+  what it kept at its indexes and fails closed on two signed changes at
+  one (`Record::Fork`). Without NAMES_SEED the Worker signs nothing.
 - A snapshot is one stored value (Durable Objects take at most 2 MB): a
   change other than a take-back is refused (`Full`) when the snapshot after
   it, with room for a key set per grant, would pass `SNAPSHOT_MAX`

@@ -38,6 +38,7 @@ fn world() -> (Users, Vec<Stored>, Key, Key) {
     let admins = vec![admin().public_key().to_openssh().unwrap()];
     let local = Local::new(Worker::new(fleet, admins.clone()));
     *local.now.lock().unwrap() = now();
+    local.service.lock().unwrap().set_names_key(names_key());
     let u = Users::new(Box::new(local), fleet, admins);
     let st = u.state().unwrap();
     let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(Speaker::public(&key(1))), at: 0 });
@@ -55,8 +56,18 @@ fn world() -> (Users, Vec<Stored>, Key, Key) {
     (u, changes, space, carol)
 }
 
+fn names_key() -> SigningKey {
+    key(77)
+}
+
 fn checked(u: &Users) -> Checked {
-    Checked { fleet: u.owner(), admins: u.admins().to_vec(), records: u.records(), state: u.state().unwrap() }
+    Checked {
+        fleet: u.owner(),
+        names_key: Some(Speaker::public(&names_key())),
+        admins: u.admins().to_vec(),
+        records: u.records(),
+        state: u.state().unwrap(),
+    }
 }
 
 fn checked_ok(r: Record) -> (commonty_accounts_core::access::Access, Vec<Stored>, Vec<Stored>) {
@@ -103,7 +114,7 @@ fn a_record_brought_by_a_device_is_checked_and_kept_for_good() {
 }
 
 #[test]
-fn two_histories_fail_closed_until_one_goes_on() {
+fn the_workers_word_orders_a_record_and_two_of_its_words_fail_closed() {
     // two Workers with the same names log, each taking another change at
     // index 1 of david's own record: both check
     let fleet = Speaker::public(&key(200));
@@ -112,6 +123,7 @@ fn two_histories_fail_closed_until_one_goes_on() {
     let mk = || {
         let local = Local::new(Worker::new(fleet, admins.clone()));
         *local.now.lock().unwrap() = t;
+        local.service.lock().unwrap().set_names_key(names_key());
         let u = Users::new(Box::new(local), fleet, admins.clone());
         let st = u.state().unwrap();
         let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(Speaker::public(&key(1))), at: 0 });
@@ -133,18 +145,25 @@ fn two_histories_fail_closed_until_one_goes_on() {
     let log = checked(&ua);
     let space = Speaker::public(&key(5));
     let teams = |r: Record| match r {
-        Record::Checked { access, taken, aside } => (access.teams.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), taken.len(), aside.len()),
+        Record::Checked { access, taken, .. } => (access.teams.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), taken.len()),
         other => panic!("{other:?}"),
     };
-    // another history of one length, kept or brought: neither is served
+    // the Worker signed both: it made two histories itself, and the box
+    // serves neither, kept or brought
     assert!(matches!(extend_record(&log, &a, &b[1..], &space, now()), Record::Fork(1)));
     assert!(matches!(extend_record(&log, &a[..1], &[a[1].clone(), b[1].clone()], &space, now()), Record::Fork(1)));
-    // the history the Worker serves goes on: devices bring its next change,
-    // and it is taken over the box's own, which is set aside
+    // a history the Worker did not sign is nothing, however long
     ub.access_change(&rec, 2, &d, &key(2), &json!({"do": "addTeam", "name": "three"})).unwrap();
-    let b = ub.access_read(&rec, &d, &key(2)).unwrap().changes;
-    let logb = checked(&ub);
-    assert_eq!(teams(extend_record(&logb, &a, &b[1..], &space, now())), (vec![b"two".to_vec(), b"three".to_vec()], 2, 1));
+    let mut unsigned = ub.access_read(&rec, &d, &key(2)).unwrap().changes;
+    for s in unsigned.iter_mut() {
+        s.attest.clear();
+    }
+    assert_eq!(teams(extend_record(&log, &a, &unsigned[1..], &space, now())), (vec![b"one".to_vec()], 0));
+    // and what it signed past what is kept is taken
+    ua.access_change(&rec, 2, &d, &key(2), &json!({"do": "addTeam", "name": "four"})).unwrap();
+    let a2 = ua.access_read(&rec, &d, &key(2)).unwrap().changes;
+    let log = checked(&ua);
+    assert_eq!(teams(extend_record(&log, &a, &a2[2..], &space, now())), (vec![b"one".to_vec(), b"four".to_vec()], 1));
 }
 
 #[test]

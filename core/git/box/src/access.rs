@@ -14,51 +14,28 @@ use commonty_storage::keys::Signers;
 
 // An organisation's or sharing person's repository in a person's space: the
 // access record the pushing devices keep beside it (`access/<hash>`, each
-// change as the users Worker stores it), checked here against the names log,
-// in order, each change chained by hash to the one before. Two changes that
-// both check at one index, kept or brought, are two histories. The users
-// Worker serves one history and devices bring what it serves, so the one
-// that goes on further is it: a history is taken over another only when it
-// is longer, and the box's own is set aside if so; histories of one length
-// fail closed (`Fork`) until devices bring more. A kept change that cannot
-// be checked yet (a names log or clock behind it), or a kept index where
-// nothing checks, stops the record: nothing is served from less of it. The
-// record must be the space owner's (the account whose root that is) or an
-// organisation that account founded.
+// change as the users Worker stores it), checked here against the names log
+// in order, each change chained by hash to the one before and carrying the
+// users Worker's signature on its place (`Stored::attest`, under fleet.json's
+// usersNamesKey): the Worker orders a record, and nobody else can make
+// another history. What the box kept wins at its own indexes; a brought
+// change is taken only past it, chained on. Two signed changes at one index
+// mean the Worker itself made two histories: the record fails closed
+// (`Fork`) and the box says so. A kept change that cannot be checked yet (a
+// names log or clock behind it), or a kept index where nothing checks, stops
+// the record: nothing is served from less of it. Without the names key no
+// record counts. The record must be the space owner's (the account whose
+// root that is) or an organisation that account founded.
 #[derive(Debug)]
 pub enum Record {
     // no record, or not this space's
     None,
     // what is kept does not check, or not yet: serve nothing
     Stopped(u64),
-    // two histories of one length from this index: serve nothing
+    // the users Worker signed two changes at this index: serve nothing
     Fork(u64),
     // the record, the brought changes newly taken, and the kept ones set aside
     Checked { access: Access, taken: Vec<Stored>, aside: Vec<Stored> },
-}
-
-type At<'a> = std::collections::BTreeMap<u64, Vec<&'a Stored>>;
-
-// how far a history goes on from `ck`, following only indexes where one
-// change checks (a fork further on ends it there)
-fn reach(log: &crate::names::Checked, all: &At, mut ck: Checker, now: u64) -> u64 {
-    while let Some(cands) = all.get(&ck.len()) {
-        let mut next = None;
-        for s in cands {
-            let mut c = ck.clone();
-            if c.feed(&log.records, s, now).is_ok() {
-                if next.is_some() {
-                    return ck.len();
-                }
-                next = Some(c);
-            }
-        }
-        match next {
-            Some(c) => ck = c,
-            None => break,
-        }
-    }
-    ck.len()
 }
 
 pub fn extend_record(
@@ -68,68 +45,80 @@ pub fn extend_record(
     space_owner: &Key,
     now: u64,
 ) -> Record {
-    let mut all: At = At::new();
-    for s in kept.iter().chain(live) {
-        let v = all.entry(s.change.index).or_default();
+    use std::collections::BTreeMap;
+    let Some(names_key) = log.names_key else {
+        return Record::None;
+    };
+    let mut kept_at: BTreeMap<u64, Vec<&Stored>> = BTreeMap::new();
+    for s in kept {
+        let v = kept_at.entry(s.change.index).or_default();
         if !v.contains(&s) {
             v.push(s);
         }
     }
-    let Some(first) = all.get(&0).and_then(|v| v.first()) else {
+    let mut live_at: BTreeMap<u64, Vec<&Stored>> = BTreeMap::new();
+    for s in live {
+        let v = live_at.entry(s.change.index).or_default();
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    }
+    let Some(first) = kept_at.get(&0).or_else(|| live_at.get(&0)).and_then(|v| v.first()) else {
         return Record::None;
     };
     let Ok(id) = commonty_accounts::users::hex32(&first.change.record) else {
         return Record::None;
     };
     let not_yet = |s: &Stored| s.names_at > log.records.len() as u64 || s.change.at > now.saturating_add(300);
-    let kept_end = kept.iter().map(|s| s.change.index + 1).max().unwrap_or(0);
-    let mut ck = Checker::new(&log.fleet, Some(&log.admins), &id);
+    let kept_end = kept_at.keys().next_back().map_or(0, |i| i + 1);
+    let mut ck = Checker::new(&log.fleet, Some(&log.admins), &id).attested_by(Some(names_key));
     let mut used: Vec<&Stored> = Vec::new();
-    while let Some(cands) = all.get(&ck.len()) {
+    let mut taken = Vec::new();
+    loop {
         let at = ck.len();
-        if at < kept_end && cands.iter().any(|s| kept.contains(s) && not_yet(s)) {
+        let kept_here = kept_at.get(&at).map(Vec::as_slice).unwrap_or(&[]);
+        let live_here = live_at.get(&at).map(Vec::as_slice).unwrap_or(&[]);
+        if kept_here.is_empty() && live_here.is_empty() {
+            break;
+        }
+        if kept_here.iter().any(|s| not_yet(s)) {
             return Record::Stopped(at);
         }
-        if cands.len() == 1 {
-            let mut c = ck.clone();
-            if c.feed(&log.records, cands[0], now).is_err() {
-                break;
-            }
-            ck = c;
-            used.push(cands[0]);
-            continue;
-        }
+        // every signed change here, kept or brought
         let mut passing: Vec<(Checker, &Stored)> = Vec::new();
-        for s in cands {
+        for s in kept_here.iter().chain(live_here.iter()) {
+            if passing.iter().any(|(_, p)| p == s) {
+                continue;
+            }
             let mut c = ck.clone();
             if c.feed(&log.records, s, now).is_ok() {
                 passing.push((c, s));
             }
         }
-        if passing.is_empty() {
-            break;
-        }
         if passing.len() > 1 {
-            let mut far: Vec<(u64, usize)> = passing.iter().enumerate().map(|(i, (c, _))| (reach(log, &all, c.clone(), now), i)).collect();
-            far.sort();
-            let (best, i) = far[far.len() - 1];
-            if far[far.len() - 2].0 == best {
-                return Record::Fork(at);
-            }
-            let (c, s) = passing.swap_remove(i);
-            ck = c;
-            used.push(s);
-            continue;
+            eprintln!(
+                "commonty-git-box: the users Worker signed two changes at index {at} of access record {}: not served",
+                &first.change.record
+            );
+            return Record::Fork(at);
         }
-        let (c, s) = passing.pop().unwrap_or_else(|| unreachable!());
+        let Some((c, s)) = passing.pop() else {
+            if at < kept_end {
+                return Record::Stopped(at);
+            }
+            break;
+        };
+        // what the box kept wins at its own indexes: a brought change there
+        // that is not it never checked (or it would be a Fork above)
+        if at < kept_end && !kept_here.contains(&s) {
+            return Record::Stopped(at);
+        }
         ck = c;
         used.push(s);
+        if at >= kept_end {
+            taken.push(s.clone());
+        }
     }
-    if ck.len() < kept_end {
-        // less than the box kept checks: serve nothing
-        return Record::Stopped(ck.len());
-    }
-    let taken: Vec<Stored> = used.iter().filter(|s| !kept.contains(s)).map(|s| (*s).clone()).collect();
     let aside: Vec<Stored> = kept.iter().filter(|s| !used.contains(s)).cloned().collect();
     let Ok(ch) = ck.chain() else {
         return Record::None;

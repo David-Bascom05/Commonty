@@ -127,7 +127,8 @@ impl Users {
         // taken out while it is extended: a record that fails is checked
         // from its start next time
         let kept = self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(record);
-        let mut ck = kept.unwrap_or_else(|| Checker::new(&self.owner(), Some(self.admins()), record));
+        let names_key = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ck = kept.unwrap_or_else(|| Checker::new(&self.owner(), Some(self.admins()), record).attested_by(names_key));
         let names = self.records();
         let start = ck.len();
         // the last change kept is asked for again: another history of the

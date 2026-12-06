@@ -134,3 +134,29 @@ fn another_history_of_the_same_length_is_refused_even_after_a_restart() {
     lie.store(false, Ordering::SeqCst);
     assert_eq!(again.access_read(&rec, &d, &dev).unwrap().changes.len(), 2);
 }
+
+#[test]
+fn a_device_takes_access_changes_only_with_the_workers_word_on_their_place() {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for signs in [false, true] {
+        let local = Local::new(Worker::new(fleet, admins.clone()));
+        *local.now.lock().unwrap() = real;
+        if signs {
+            local.service.lock().unwrap().set_names_key(key(77));
+        }
+        let u = Users::new(Box::new(local), fleet, admins.clone());
+        u.set_names_key(Some(Speaker::public(&key(77))));
+        let (d, dev) = fleet_with(&u, &admin());
+        let rec = u.access_create(&d, &dev, &d, Kind::Personal);
+        // the create itself reads the record back for its time: refused
+        // there already when the Worker does not sign
+        match (signs, rec) {
+            (true, Ok(rec)) => assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1),
+            (false, Ok(rec)) => assert!(u.access_read(&rec, &d, &dev).is_err()),
+            (true, Err(e)) => panic!("{e}"),
+            (false, Err(_)) => {}
+        }
+    }
+}

@@ -286,7 +286,7 @@ impl Scanner {
         let (access, taken, aside) = match crate::access::extend_record(log, &had, &brought, owner, now) {
             crate::access::Record::Checked { access, taken, aside } => (access, taken, aside),
             crate::access::Record::Stopped(i) => return Err(format!("its access record does not check at change {i} (or not yet): nothing served from less of it")),
-            crate::access::Record::Fork(i) => return Err(format!("its access record has two histories of one length from change {i}: served again once devices bring more")),
+            crate::access::Record::Fork(i) => return Err(format!("the users Worker signed two histories of its access record at change {i}: not served")),
             crate::access::Record::None => return Err("its access record is not this space's, or does not check out".into()),
         };
         let base = format!("git/pub/{repo}/");

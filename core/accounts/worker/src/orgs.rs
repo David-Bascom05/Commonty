@@ -137,6 +137,25 @@ pub struct Stored {
     #[serde(rename = "namesAt")]
     pub names_at: u64,
     pub hash: String,
+    // the users Worker's word on its place: its names key's signature over
+    // the record, the index, this hash and the one before (`attest_bytes`).
+    // The Worker orders a record; devices and boxes take a change only with
+    // it, so nobody but the Worker can make another history, and a Worker
+    // that makes two is caught by the two signatures
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub attest: String,
+}
+
+pub const ATTEST_DOMAIN: &[u8] = b"commonty access place v1\n";
+
+pub fn attest_bytes(owner: &Key, record: &Key, index: u64, hash: &[u8; 32], prev: &[u8; 32]) -> Vec<u8> {
+    let mut b = ATTEST_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(record);
+    b.extend_from_slice(&index.to_be_bytes());
+    b.extend_from_slice(hash);
+    b.extend_from_slice(prev);
+    b
 }
 
 // where in the names log a signer stood: its length, and the hash there
@@ -639,6 +658,8 @@ pub struct Book {
     pub pages: BTreeMap<String, String>,
     // SNAPSHOT_MAX, but for tests
     pub snapshot_max: Option<usize>,
+    // the names key, which signs each change's place (`Stored::attest`)
+    pub attester: Option<ed25519_dalek::SigningKey>,
 }
 
 pub fn stored_key(id: &Key, index: u64) -> String {
@@ -750,10 +771,18 @@ impl Book {
         }
         let prev = ch.map(|c| c.head).unwrap_or([0; 32]);
         let head = stored_hash(&prev, &c, names_at);
+        let attest = match &self.attester {
+            Some(k) => {
+                use ed25519_dalek::Signer;
+                hex::encode(k.sign(&attest_bytes(owner, &id, c.index, &head, &prev)).to_bytes())
+            }
+            None => String::new(),
+        };
         let s = Stored {
             change: c,
             names_at,
             hash: hex::encode(head),
+            attest,
         };
         let index = s.change.index;
         let text = serde_json::to_string(&s).map_err(|_| bad())?;
@@ -980,6 +1009,8 @@ impl Book {
 pub struct Checker {
     owner: Key,
     admins: Option<Vec<String>>,
+    // the users Worker's names key: every change must carry its word
+    attester: Option<Key>,
     id: Key,
     st: State,
     applied: u64,
@@ -995,6 +1026,7 @@ impl Checker {
         Checker {
             owner: *owner,
             admins: admins.map(|a| a.to_vec()),
+            attester: None,
             id: *id,
             st: State::new(*owner),
             applied: 0,
@@ -1002,6 +1034,13 @@ impl Checker {
             prev_at: 0,
             changes: Vec::new(),
         }
+    }
+
+    // every change from now on must carry the users Worker's word on its
+    // place, signed with this key (fleet.json's usersNamesKey)
+    pub fn attested_by(mut self, key: Option<Key>) -> Checker {
+        self.attester = key;
+        self
     }
 
     pub fn len(&self) -> u64 {
@@ -1047,6 +1086,13 @@ impl Checker {
         let head = stored_hash(&prev, &s.change, s.names_at);
         if hex::encode(head) != s.hash {
             return Err(Failure::Corrupt(i));
+        }
+        if let Some(k) = &self.attester {
+            let mut sig = [0u8; 64];
+            hex::decode_to_slice(&s.attest, &mut sig).map_err(|_| Failure::BadSignature)?;
+            let vk = VerifyingKey::from_bytes(k).map_err(|_| Failure::BadSignature)?;
+            vk.verify_strict(&attest_bytes(&self.owner, &self.id, i, &head, &prev), &Signature::from_bytes(&sig))
+                .map_err(|_| Failure::BadSignature)?;
         }
         self.prev_at = s.change.at;
         let id = self.id;

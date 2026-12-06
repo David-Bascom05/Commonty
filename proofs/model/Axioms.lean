@@ -260,3 +260,7 @@ import Git
 #print axioms Git.Lfs.inv_init
 #print axioms Git.Lfs.inv_run
 #print axioms Git.Lfs.no_plain_private
+#print axioms Accounts.Order.comparable
+#print axioms Accounts.Order.takes_keep
+#print axioms Accounts.Order.takings_agree
+#print axioms Accounts.Order.two_words

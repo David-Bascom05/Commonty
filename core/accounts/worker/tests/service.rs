@@ -1472,6 +1472,7 @@ fn a_day_of_changes_is_bounded_but_take_backs_never_are() {
         },
         names_at: 0,
         hash: String::new(),
+        attest: String::new(),
     };
     let team = json!({"do": "addTeam", "name": "x"});
     let back = json!({"do": "leave"});
