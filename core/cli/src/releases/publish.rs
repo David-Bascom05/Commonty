@@ -42,6 +42,46 @@ pub struct Publish {
     /// Release these, <box>=<system>, instead of building (tests)
     #[arg(long = "store-path")]
     store_paths: Vec<String>,
+    /// Select a previously signed release instead of building (use rollback)
+    #[arg(skip)]
+    rollback_to: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct Rollback {
+    /// Directory holding the target's release.json and release.json.sig
+    #[arg(long)]
+    target: PathBuf,
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// An authorized release-signing key; account-admin delegation is not yet enabled
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    out: Option<PathBuf>,
+    #[arg(long)]
+    no_upload: bool,
+    #[arg(long)]
+    yes: bool,
+    /// Confirm data/unlock compatibility and preservation of updater security state
+    #[arg(long, required = true)]
+    compatible: bool,
+}
+
+pub fn rollback(args: &Rollback) -> Result<()> {
+    if !args.compatible {
+        bail!("verify persistent-data and unlock compatibility before rolling back");
+    }
+    run(&Publish {
+        repo: args.repo.clone(),
+        key: args.key.clone(),
+        out: args.out.clone(),
+        no_upload: args.no_upload,
+        yes: args.yes,
+        urgent: true,
+        store_paths: vec![],
+        rollback_to: Some(args.target.clone()),
+    })
 }
 
 #[derive(Deserialize)]
@@ -413,36 +453,82 @@ pub fn run(args: &Publish) -> Result<()> {
         bail!("{} is not empty", out.display());
     }
 
-    let rev = commit(&args.repo)?;
-    let systems = if args.store_paths.is_empty() {
-        build(&args.repo, &rev)?
+    let previous = previous(&fleet, &work)?;
+    if let Some(target) = &args.rollback_to {
+        let current = previous
+            .as_ref()
+            .context("there is no current release to withdraw")?;
+        let current: Release = serde_json::from_slice(&fs::read(current)?)?;
+        let signers = work.join("signers");
+        let target = release::verify(
+            &fs::read(target.join("release.json"))?,
+            &target.join("release.json.sig"),
+            &signers,
+        )
+        .context("the rollback target is not a previously signed release")?;
+        let order = Release::rollback_to(&current, &target, at)?;
+        // A signature is not proof that the original artifacts are still
+        // available. Require the exact closure, not a rebuild of old source.
+        for (name, system) in &order.boxes {
+            let actual = release::closure(&system.system).with_context(|| {
+                format!("restore the target's original Nix closure for {name} before rollback")
+            })?;
+            if &actual != system {
+                bail!("the original rollback closure for {name} does not match its signature");
+            }
+        }
+        println!(
+            "withdraw {}, restore software from {} as new release {}",
+            current.version(),
+            target.version(),
+            order.version()
+        );
+        println!(
+            "Every affected box may restart immediately. User data is not restored or erased."
+        );
+        if !args.yes {
+            use std::io::Write;
+            print!("Type {} to sign the rollback: ", order.version());
+            std::io::stdout().flush()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            if line.trim() != order.version() {
+                bail!("nothing is signed");
+            }
+        }
+        approve::sign(&out, &args.key, &order)?;
     } else {
-        args.store_paths
+        let rev = commit(&args.repo)?;
+        let systems = if args.store_paths.is_empty() {
+            build(&args.repo, &rev)?
+        } else {
+            args.store_paths
+                .iter()
+                .map(|p| {
+                    let (name, path) = p.split_once('=').context("say <box>=<system>")?;
+                    Ok((name.to_string(), path.to_string()))
+                })
+                .collect::<Result<_>>()?
+        };
+        let boxes = systems
             .iter()
-            .map(|p| {
-                let (name, path) = p.split_once('=').context("say <box>=<system>")?;
-                Ok((name.to_string(), path.to_string()))
-            })
-            .collect::<Result<_>>()?
-    };
-    let boxes = systems
-        .iter()
-        .map(|(name, path)| Ok((name.clone(), release::closure(path)?)))
-        .collect::<Result<_>>()?;
-    let built = work.join("build.json");
-    fs::write(&built, serde_json::to_vec(&Build { rev, boxes })?)?;
+            .map(|(name, path)| Ok((name.clone(), release::closure(path)?)))
+            .collect::<Result<_>>()?;
+        let built = work.join("build.json");
+        fs::write(&built, serde_json::to_vec(&Build { rev, boxes })?)?;
 
-    approve::approve(&Approve {
-        previous: previous(&fleet, &work)?,
-        builds: vec![built],
-        // until two admin boxes build, this machine's word is all there is
-        one_builder: true,
-        out: out.clone(),
-        key: args.key.clone(),
-        repo: args.repo.clone(),
-        yes: args.yes,
-        urgent: args.urgent,
-    })?;
+        approve::approve(&Approve {
+            previous,
+            builds: vec![built],
+            // until two admin boxes build, this machine's word is all there is
+            one_builder: true,
+            out: out.clone(),
+            key: args.key.clone(),
+            repo: args.repo.clone(),
+            yes: args.yes,
+            urgent: args.urgent,
+        })?;
+    }
     let signed: Release = serde_json::from_slice(&fs::read(out.join("release.json"))?)?;
     files(&fleet, &signed, &out, &work)?;
 

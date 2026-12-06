@@ -133,6 +133,36 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-control-agent" = rec {
+      packageId = "commonty-control-agent";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-control-agent";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-control-core" = rec {
+      packageId = "commonty-control-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-control-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-control-worker" = rec {
+      packageId = "commonty-control-worker";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-control-worker";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-git" = rec {
       packageId = "commonty-git";
       build = internal.buildRustCrateWithFeatures {
@@ -237,6 +267,16 @@ rec {
       packageId = "commonty-storage-net";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-storage-net";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-updates-core" = rec {
+      packageId = "commonty-updates-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-updates-core";
       };
 
       # Debug support which might change between releases.
@@ -3442,6 +3482,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-updates-core";
+            packageId = "commonty-updates-core";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
           }
@@ -4179,6 +4223,110 @@ rec {
         ];
 
       };
+      "commonty-control-agent" = rec {
+        crateName = "commonty-control-agent";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-control-agent";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/control/agent; };
+        libName = "commonty_control_agent";
+        dependencies = [
+          {
+            name = "commonty-control-core";
+            packageId = "commonty-control-core";
+          }
+          {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+          }
+        ];
+
+      };
+      "commonty-control-core" = rec {
+        crateName = "commonty-control-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/control/core; };
+        libName = "commonty_control_core";
+
+      };
+      "commonty-control-worker" = rec {
+        crateName = "commonty-control-worker";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/control/worker; };
+        libName = "commonty_control_worker";type = [ "cdylib" "rlib" ];
+        dependencies = [
+          {
+            name = "commonty-control-core";
+            packageId = "commonty-control-core";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            target = { target, features }: ("wasm32" == target."arch" or null);
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "wasm-bindgen";
+            packageId = "wasm-bindgen";
+            target = { target, features }: ("wasm32" == target."arch" or null);
+          }
+          {
+            name = "worker";
+            packageId = "worker";
+            target = { target, features }: ("wasm32" == target."arch" or null);
+          }
+        ];
+
+      };
       "commonty-git" = rec {
         crateName = "commonty-git";
         version = "0.1.0";
@@ -4806,6 +4954,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-updates-core" = rec {
+        crateName = "commonty-updates-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/updates/core; };
+        libName = "commonty_updates_core";
 
       };
       "concurrent-queue" = rec {
@@ -28231,6 +28387,11 @@ rec {
             features = [ "std" ];
           }
           {
+            name = "flate2";
+            packageId = "flate2";
+            optional = true;
+          }
+          {
             name = "log";
             packageId = "log";
           }
@@ -28298,7 +28459,7 @@ rec {
           "vendored" = [ "native-tls?/vendored" ];
           "win-system-proxy" = [ "dep:winreg" ];
         };
-        resolvedDefaultFeatures = [ "_ring" "_rustls" "_tls" "rustls" "rustls-no-provider" "rustls-webpki-roots" ];
+        resolvedDefaultFeatures = [ "_ring" "_rustls" "_tls" "default" "gzip" "rustls" "rustls-no-provider" "rustls-webpki-roots" ];
       };
       "ureq-proto" = rec {
         crateName = "ureq-proto";

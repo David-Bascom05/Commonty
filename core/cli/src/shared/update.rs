@@ -18,9 +18,17 @@ const UNREACHED_LIMIT: u32 = 2;
 pub struct State {
     /// the release this box keeps: none until it has kept one
     pub counter: Option<u64>,
+    /// Highest applicable signed authorization observed. Unlike `counter`,
+    /// this never goes back when a trial fails or old software is restored.
+    pub authorized: Option<u64>,
     pub trial: Option<Trial>,
     /// releases never to be tried again
     pub failed: Vec<u64>,
+    /// Releases explicitly withdrawn by a signed rollback. Kept separate
+    /// from local boot failures so reporting does not blame this machine.
+    pub withdrawn: Vec<u64>,
+    /// Last signed rollback accepted here, for per-box outcome reporting.
+    pub rollback: Option<RollbackIntent>,
     /// releases that went away before their system ever ran, and how often
     unreached: BTreeMap<u64, u32>,
     /// the trial release whose system has run
@@ -29,6 +37,13 @@ pub struct State {
     /// is not healthy until it has (docs/design/os.md, Update order and
     /// reboots), and if booting it fails the release before it comes back
     pub unbooted: Option<Unbooted>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct RollbackIntent {
+    pub counter: u64,
+    pub target: u64,
+    pub withdrawn: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -81,18 +96,45 @@ impl State {
     }
 
     pub fn plan(&self, counter: u64) -> Plan {
-        if self.counter.is_some_and(|kept| counter <= kept) {
-            Plan::Old
-        } else if self.failed.contains(&counter) {
-            Plan::Failed
-        } else {
-            Plan::Try
+        match commonty_updates_core::plan(
+            self.counter,
+            self.authorized,
+            counter,
+            self.failed.contains(&counter),
+            self.withdrawn.contains(&counter),
+        ) {
+            commonty_updates_core::Decision::Old => Plan::Old,
+            commonty_updates_core::Decision::Failed => Plan::Failed,
+            commonty_updates_core::Decision::Try => Plan::Try,
+        }
+    }
+
+    pub fn authorize(&mut self, counter: u64) {
+        self.authorized = Some(commonty_updates_core::authorize(self.authorized, counter));
+    }
+
+    pub fn newest_counter(&self) -> Option<u64> {
+        self.authorized.max(self.counter)
+    }
+
+    /// Called only after signature/shape validation and plan == Try. Persist
+    /// before touching software so an interrupted rollback still blocks the
+    /// withdrawn manifest. The replacement's new counter remains monotonic.
+    pub fn withdraw(&mut self, counter: u64, rollback: &crate::release::Rollback) {
+        self.rollback = Some(RollbackIntent {
+            counter,
+            target: rollback.target,
+            withdrawn: rollback.withdrawn,
+        });
+        if !self.withdrawn.contains(&rollback.withdrawn) {
+            self.withdrawn.push(rollback.withdrawn);
         }
     }
 
     /// Kept: by a restart into it, which proves it boots, or switched to,
     /// which does not yet
     pub fn kept(&mut self, trial: &Trial) {
+        self.authorize(trial.counter);
         let previous_counter = self.counter;
         self.counter = Some(trial.counter);
         self.trial = None;
@@ -220,6 +262,65 @@ mod tests {
         s.failed(&trial(4, false));
         assert_eq!(s.plan(4), Plan::Failed);
         assert_eq!(s.plan(5), Plan::Try);
+    }
+
+    #[test]
+    fn withdrawn_release_stays_blocked_after_restart_or_failed_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = State::default();
+        state.kept(&trial(4, true));
+        let rollback = crate::release::Rollback {
+            withdrawn: 8,
+            target: 4,
+        };
+        state.withdraw(9, &rollback);
+        state.withdraw(9, &rollback);
+        state.save(dir.path()).unwrap();
+        let mut state = State::load(dir.path()).unwrap();
+        assert_eq!(state.withdrawn, [8]);
+        assert_eq!(state.rollback.as_ref().unwrap().counter, 9);
+        assert_eq!(state.plan(8), Plan::Failed);
+        assert_eq!(state.plan(9), Plan::Try);
+        // Restoring release 4's software is release 9, not a lower counter.
+        state.kept(&trial(9, true));
+        state.save(dir.path()).unwrap();
+        let state = State::load(dir.path()).unwrap();
+        assert_eq!(state.counter, Some(9));
+        for old in [4, 8, 9] {
+            assert_eq!(state.plan(old), Plan::Old);
+        }
+        assert_eq!(state.plan(10), Plan::Try);
+        // If the rollback fails its trial, neither it nor the withdrawn
+        // release becomes eligible again, even though software stayed old.
+        let mut failed = State::default();
+        failed.kept(&trial(4, true));
+        failed.withdraw(9, &rollback);
+        failed.authorize(9);
+        failed.reached(9);
+        failed.gave_up(&trial(9, true));
+        failed.save(dir.path()).unwrap();
+        let failed = State::load(dir.path()).unwrap();
+        assert_eq!(failed.plan(8), Plan::Old);
+        assert_eq!(failed.plan(7), Plan::Old);
+        assert_eq!(failed.plan(9), Plan::Failed);
+        assert_eq!(failed.plan(10), Plan::Try);
+    }
+
+    #[test]
+    fn newer_authorization_supersedes_offline_orders_even_before_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = State::default();
+        s.kept(&trial(3, true));
+        s.authorize(10);
+        s.authorize(8);
+        s.save(dir.path()).unwrap();
+        let s = State::load(dir.path()).unwrap();
+        assert_eq!(s.newest_counter(), Some(10));
+        assert_eq!(s.counter, Some(3));
+        assert_eq!(s.plan(9), Plan::Old);
+        // An interrupted download of the current authorization may retry.
+        assert_eq!(s.plan(10), Plan::Try);
+        assert_eq!(s.plan(11), Plan::Try);
     }
 
     #[test]

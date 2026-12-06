@@ -22,8 +22,19 @@ pub enum Alerts {
     Status(Signed),
     /// Send the weekly summary now
     Weekly(Signed),
+    /// Explicitly resume a rollout paused after a release failure
+    ResumeRollout(Resume),
     /// Put the service's code on Cloudflare
     Deploy(Deploy),
+}
+
+#[derive(clap::Args)]
+pub struct Resume {
+    #[command(flatten)]
+    signed: Signed,
+    /// The paused release's counter
+    #[arg(long)]
+    counter: u64,
 }
 
 #[derive(clap::Args)]
@@ -85,6 +96,16 @@ pub fn run(command: &Alerts) -> Result<()> {
             println!("sent");
             Ok(())
         }
+        Alerts::ResumeRollout(args) => {
+            send(
+                &args.signed,
+                "admin",
+                json!({ "action": "resume-rollout", "counter": args.counter }),
+            )?
+            .context("fleet.json names no alerts service (alertsUrl)")?;
+            println!("rollout {} resumed", args.counter);
+            Ok(())
+        }
         Alerts::Deploy(args) => deploy(args),
     }
 }
@@ -123,6 +144,20 @@ struct Status {
     last_report: Option<u64>,
     silent: bool,
     open: BTreeMap<String, String>,
+    #[serde(default)]
+    release: Option<ReleaseStatus>,
+}
+
+#[derive(Deserialize)]
+struct ReleaseStatus {
+    kept: Option<u64>,
+    trial: Option<u64>,
+    failed: Option<u64>,
+    #[serde(default)]
+    authorized: Option<u64>,
+    booted: bool,
+    #[serde(default)]
+    rollback: Option<commonty::update::RollbackIntent>,
 }
 
 fn table(answer: &str) -> Result<String> {
@@ -142,7 +177,27 @@ fn table(answer: &str) -> Result<String> {
                 .collect::<Vec<_>>()
                 .join("; "),
         };
-        out.push_str(&format!("{}  {how}\n", b.name));
+        out.push_str(&format!("{}  {how}", b.name));
+        if let Some(r) = b.release {
+            if let Some(order) = r.rollback {
+                let outcome = if r.authorized.is_some_and(|n| n > order.counter) {
+                    "superseded"
+                } else if r.failed == Some(order.counter) {
+                    "failed"
+                } else if r.trial == Some(order.counter) {
+                    "on trial"
+                } else if r.kept == Some(order.counter) && r.booted {
+                    "kept"
+                } else {
+                    "pending"
+                };
+                out.push_str(&format!(
+                    "; last reported rollback {} to {}: {outcome}",
+                    order.counter, order.target
+                ));
+            }
+        }
+        out.push('\n');
     }
     Ok(out)
 }
@@ -258,5 +313,22 @@ mod tests {
             table(answer).unwrap(),
             "one  disks: bad[2J\ntwo  has not reported\nthree  SILENT\n"
         );
+    }
+
+    #[test]
+    fn rollback_outcomes_are_per_box_and_silence_never_becomes_success() {
+        let answer = r#"[
+            {"box":"one","lastReport":5,"silent":false,"open":{},"release":{
+                "kept":9,"trial":null,"failed":null,"authorized":9,"booted":true,
+                "rollback":{"counter":9,"target":4,"withdrawn":8}}},
+            {"box":"two","lastReport":5,"silent":true,"open":{},"release":{
+                "kept":8,"trial":9,"failed":null,"authorized":9,"booted":false,
+                "rollback":{"counter":9,"target":4,"withdrawn":8}}},
+            {"box":"three","lastReport":5,"silent":false,"open":{},"release":{
+                "kept":8,"trial":null,"failed":9,"authorized":9,"booted":true,
+                "rollback":{"counter":9,"target":4,"withdrawn":8}}}]
+            "#;
+        assert_eq!(table(answer).unwrap(),
+            "one  well; last reported rollback 9 to 4: kept\ntwo  SILENT; last reported rollback 9 to 4: on trial\nthree  well; last reported rollback 9 to 4: failed\n");
     }
 }

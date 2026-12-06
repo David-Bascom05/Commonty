@@ -121,11 +121,14 @@ checks() {
   # booted what it keeps: the order releases go out in waits on these
   # (workers/alerts). A check that is always well, so an older service
   # takes it as one
+  local boot_id
+  boot_id=$(cat /proc/sys/kernel/random/boot_id)
   if [ -s "$state" ]; then
-    jq -c '{name: "release", ok: true, detail: "", kept: .counter, trial: .trial.counter,
-      booted: (.unbooted == null), failed: (.failed | max)}' "$state"
+    jq -c --arg bootId "$boot_id" '{name: "release", ok: true, detail: "", kept: .counter, trial: .trial.counter,
+      booted: (.unbooted == null), bootId: $bootId, failed: (.failed | max),
+      authorized: .authorized, rollback: .rollback}' "$state"
   else
-    jq -cn '{name: "release", ok: true, detail: "", kept: null, trial: null, booted: true, failed: null}'
+    jq -cn --arg bootId "$boot_id" '{name: "release", ok: true, detail: "", kept: null, trial: null, booted: true, bootId: $bootId, failed: null}'
   fi
 
   local note=/var/lib/commonty/unlock-check

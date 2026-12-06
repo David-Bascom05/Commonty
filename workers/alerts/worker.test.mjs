@@ -63,7 +63,7 @@ function service() {
     mail,
     post,
     publish: (boxes, key, namespace) => signed('/api/boxes', { boxes }, key, namespace),
-    order: (action) => signed('/api/admin', { action }),
+    order: (action, extra = {}) => signed('/api/admin', { action, ...extra }),
     again: () => post('/api/admin', last),
     report(name, key, checks, at = (later(1), now())) {
       const report = JSON.stringify(checks);
@@ -229,7 +229,7 @@ test('a box waiting at boot to unlock is its own alert, mended when it runs', as
 });
 
 // the release a box keeps, as os/base/alerts/report.sh says it
-const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, failed: null, ...more });
+const release = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, bootId: '00000000-0000-0000-0000-000000000001', failed: null, ...more });
 
 // a release as the admin signs it, ordering `before` and then `box`
 function signedRelease(counter, order, { key = admin, urgent = false } = {}) {
@@ -277,10 +277,15 @@ test('a box starts once those before it have been healthy on the release a while
   later(10 * 60);
   assert.equal((await may('b', 5, ['a'])).go, false);
   await s.report('a', k.a, [...well, { name: 'space-80', ok: false, detail: 'tank 81% full' }, release(5)]);
-  later(31 * 60);
-  await s.report('a', k.a, [...well, { name: 'space-80', ok: false, detail: 'tank 81% full' }, release(5)]);
+  for (let i = 0; i < 4; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, { name: 'space-80', ok: false, detail: 'tank 81% full' }, release(5)]);
+  }
   await s.report('b', k.b, [...well, release(4)]);
   await s.report('c', k.c, [...well, release(4)]);
+  // Recovery does not silently resume a serious release regression.
+  assert.match((await may('b', 5, ['a'])).why, /entire rollout paused/);
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
   assert.deepEqual(await may('b', 5, ['a']), { go: true, why: '' });
   // a newer one kept counts for an older release too
   assert.equal((await may('b', 3, ['a'])).go, true);
@@ -379,4 +384,318 @@ test('a box that said it started and then fell silent stops the rollout, however
   await s.report('b', k.b, [...well, release(4)]);
   // the rollout of 5 is first asked about only now, long after a went quiet
   assert.match((await may('b', 5, ['a'])).why, /stopped at a/);
+});
+
+test('a later box regression pauses the entire rollout, survives restart, and alerts every admin', async () => {
+  const [s, k, may] = await fleet('first', 'later');
+  s.env.OWNERS = '{"admin":"one@example.org","second":"two@example.org"}';
+  for (const n of ['first', 'later']) await s.report(n, k[n], [...well, release(4)]);
+  assert.equal((await may('first', 5, [])).go, true);
+  await s.report('later', k.later, [...well, release(5)]);
+  await s.report('later', k.later, [...well, { name: 'storage', ok: false }, release(5)]);
+  // The report itself pauses and alerts; no subsequent rollout query is needed.
+  const alerts = s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject));
+  assert.deepEqual(alerts.map((m) => m.to).sort(), ['one@example.org', 'two@example.org']);
+  assert.ok(alerts.every((m) => /entire rollout is paused/.test(m.text)));
+  s.env.FLEET.get('fleet').restart();
+  s.env.BOX.get('later').restart();
+  assert.match((await may('first', 5, [])).why, /storage.*entire rollout paused/);
+  await s.report('later', k.later, [...well, { name: 'storage', ok: true }, release(5)]);
+  assert.equal((await may('first', 5, [])).go, false);
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  assert.equal((await s.again())[0], 409);
+  assert.equal((await may('first', 5, [])).go, true);
+  // A recurrence is new evidence, not suppressed by the old acknowledgement.
+  await s.report('later', k.later, [...well, { name: 'storage', ok: false }, release(5)]);
+  assert.equal((await may('first', 5, [])).go, false);
+});
+
+test('pre-existing storage trouble blocks health but is not blamed on a new release', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  const storage = { name: 'storage', ok: false, detail: 'one copy before updating' };
+  await s.report('a', k.a, [...well, storage, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, storage, release(4, { trial: 5 })]);
+  await s.report('a', k.a, [...well, storage, release(5)]);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+  assert.equal(s.mail.filter((m) => /rollout/.test(m.subject)).length, 0);
+  assert.equal((await may('a', 5, [])).go, true);
+});
+
+test('silence never counts toward observed health, even without an alarm firing', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(5)]);
+  later(31 * 60);
+  await s.report('a', k.a, [...well, release(5)]);
+  assert.match((await may('b', 5, ['a'])).why, /stay healthy a while/);
+  for (let i = 0; i < 4; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, release(5)]);
+  }
+  assert.equal((await may('b', 5, ['a'])).go, true);
+  later(16 * 60);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+});
+
+test('a mail outage does not lose the fleet pause and notification is retried', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  s.env.MAIL.broken = true;
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  assert.equal((await may('b', 5, [])).go, false);
+  s.env.FLEET.get('fleet').restart();
+  s.env.MAIL.broken = false;
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  assert.equal(s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length, 1);
+});
+
+test('a reboot restarts the observation period; a legacy report cannot establish it', async () => {
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(5)]);
+  for (let i = 0; i < 4; i += 1) {
+    later(10 * 60);
+    await s.report('a', k.a, [...well, release(5)]);
+  }
+  assert.equal((await may('b', 5, ['a'])).go, true);
+  await s.report('a', k.a, [...well, release(5, { bootId: '00000000-0000-0000-0000-000000000002' })]);
+  assert.match((await may('b', 5, ['a'])).why, /stay healthy a while/);
+  await s.report('a', k.a, [...well, release(5, { bootId: undefined })]);
+  assert.equal((await may('b', 5, ['a'])).go, false);
+});
+
+test('a removed admin signing key cannot resume a paused rollout', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  s.env.ADMIN_KEYS = stranger.public;
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 403);
+  const message = JSON.stringify({ at: now(), action: 'resume-rollout', counter: 5 });
+  assert.equal((await s.post('/api/admin', { message, signature: stranger.sign(message, 'commonty-unlock') }))[0], 403);
+  assert.equal((await s.post('/api/admin', { message, signature: stranger.sign(message) }))[0], 200);
+});
+
+test('a later box going silent halts the first box and alerts without a poll', async () => {
+  const [s, k, may] = await fleet('first', 'later');
+  await s.report('first', k.first, [...well, release(4)]);
+  await may('first', 5, []);
+  await s.report('later', k.later, [...well, release(4, { trial: 5 })]);
+  later(16 * 60);
+  await s.ring('later');
+  assert.equal(s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length, 1);
+  assert.match((await may('first', 5, [])).why, /later.*entire rollout paused/);
+});
+
+test('a later box going silent halts the first box even if its alarm is delayed', async () => {
+  const [s, k, may] = await fleet('first', 'later');
+  await s.report('later', k.later, [...well, release(4, { trial: 5 })]);
+  later(16 * 60);
+  assert.match((await may('first', 5, [])).why, /later.*entire rollout paused/);
+});
+
+test('rollback outcomes are per box, survive restart and retry mail failures', async () => {
+  const [s, k] = await fleet('a', 'b');
+  const rollback = { counter: 9, target: 4, withdrawn: 8 };
+  s.env.MAIL.broken = true;
+  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
+  s.env.MAIL.broken = false;
+  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
+  s.env.FLEET.get('fleet').restart();
+  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
+  await s.report('a', k.a, [...well, release(9, { authorized: 9, rollback })]);
+  await s.report('b', k.b, [...well, release(8, { authorized: 9, rollback, failed: 9 })]);
+  const outcomes = s.mail.filter((m) => /: rollback/.test(m.subject));
+  assert.deepEqual(outcomes.map((m) => m.subject), [
+    'Commonty: a: rollback 0.9 pending', 'Commonty: a: rollback 0.9 kept', 'Commonty: b: rollback 0.9 failed',
+  ]);
+  const [status, body] = await s.order('status');
+  assert.equal(status, 200);
+  assert.equal(JSON.parse(body).find((b) => b.box === 'b').release.failed, 9);
+  assert.equal((await s.report('a', k.a, [...well, release(9, { rollback: { ...rollback, target: 9 } })]))[0], 400);
+});
+
+test('a new failure in the resume second is not hidden by clock granularity', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(5)]);
+  await s.report('a', k.a, [...sick, release(5)]);
+  later(5);
+  const sameSecond = now();
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  // Two distinct, fresh signed reports arrive in one server-clock second.
+  await s.report('a', k.a, [...well, release(5)], sameSecond - 1);
+  await s.report('a', k.a, [...sick, release(5)], sameSecond);
+  assert.equal((await may('a', 5, [])).go, false);
+});
+
+test('concurrent duplicate reports are accepted only once', async () => {
+  const [s, k] = await fleet('a');
+  later(1);
+  const at = now();
+  const answers = await Promise.all([
+    s.report('a', k.a, [...well, release(5)], at),
+    s.report('a', k.a, [...well, release(5)], at),
+  ]);
+  assert.deepEqual(answers.map(([code]) => code).sort(), [200, 403]);
+});
+
+test('a report and a fleet list update cannot deadlock each other', { timeout: 2000 }, async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(5)]);
+  const send = s.env.MAIL.send;
+  let entered;
+  const waiting = new Promise((resolve) => { entered = resolve; });
+  let releaseMail;
+  const gate = new Promise((resolve) => { releaseMail = resolve; });
+  s.env.MAIL.send = async (m) => { entered(); await gate; return send(m); };
+  const report = s.report('a', k.a, [...sick, release(5)]);
+  await waiting;
+  const publish = s.publish({ a: { key: k.a.public, owner: 'admin' } });
+  releaseMail();
+  assert.deepEqual((await Promise.all([report, publish])).map(([code]) => code), [200, 200]);
+  assert.equal((await may('a', 5, [])).go, false);
+});
+
+for (const reset of ['replace-key', 'forget-readd']) {
+  test(`resume does not acknowledge a new identity's first failure: ${reset}`, async () => {
+    const [s, k, may] = await fleet('first', 'later');
+    for (const n of ['first', 'later']) await s.report(n, k[n], [...well, release(4)]);
+    await may('first', 5, []);
+    await s.report('later', k.later, [...well, release(4, { failed: 5 })]);
+    assert.equal((await may('first', 5, [])).go, false);
+    assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+    assert.equal((await may('first', 5, [])).go, true);
+    if (reset === 'forget-readd') {
+      assert.equal((await s.publish({ first: { key: k.first.public, owner: 'admin' } }))[0], 200);
+    } else k.later = boxKey();
+    assert.equal((await s.publish(Object.fromEntries(Object.entries(k).map(([n, key]) => [n, { key: key.public, owner: 'admin' }]))))[0], 200);
+    s.env.FLEET.get('fleet').restart();
+    s.env.BOX.get('later').restart();
+    await s.report('later', k.later, [...well, release(4, { failed: 5 })]);
+    assert.equal((await may('first', 5, [])).go, false, 'new enrollment failure sequence1 is not the old acknowledged event');
+    assert.equal(s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length, 2, 'new enrollment produces a fresh rollout alert');
+    await s.report('later', k.later, [...well, release(4, { failed: 5 })]);
+    await may('first', 5, []);
+    assert.equal(s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length, 2, 'retries of the same failure do not re-alert');
+  });
+}
+
+test('an interrupted list publication cannot reuse an enrollment identity', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  const box = s.env.BOX.get('a');
+  const fetch = box.fetch;
+  let interruptPath;
+  box.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(url).pathname === interruptPath) {
+      interruptPath = undefined;
+      throw new Error('crash after box mutation before list publication');
+    }
+    return response;
+  };
+  // Reuse one signed timestamp across interrupted attempts. The accepted list
+  // has not advanced yet, so the Fleet-owned durable epoch must prevent reuse.
+  const at = now() - 40;
+  const publish = (boxes) => {
+    const message = JSON.stringify({ at, boxes });
+    return s.post('/api/boxes', { message, signature: admin.sign(message) });
+  };
+  k.a = boxKey();
+  const boxes = { a: { key: k.a.public, owner: 'admin' } };
+  interruptPath = '/expect';
+  assert.equal((await publish(boxes))[0], 500);
+  s.env.FLEET.get('fleet').restart();
+  box.restart();
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  const oldFailure = (await (await box.fetch('https://object/rollout')).json()).failure;
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  assert.equal((await may('a', 5, [])).go, true);
+  interruptPath = '/forget';
+  assert.equal((await publish({}))[0], 500);
+  s.env.FLEET.get('fleet').restart();
+  box.restart();
+  assert.equal((await publish(boxes))[0], 200);
+  await s.report('a', k.a, [...well, release(4, { failed: 5 })]);
+  const nextFailure = (await (await box.fetch('https://object/rollout')).json()).failure;
+  assert.equal(nextFailure.sequence, 1);
+  assert.notEqual(nextFailure.identity, oldFailure.identity, 'same key and same signed time still receive fresh durable context');
+  assert.equal((await may('a', 5, [])).go, false);
+});
+
+test('an interrupted identity reset never publishes old failure state under a new key', async () => {
+  const { Box } = await import('./worker.js');
+  for (const failAfter of ['open', 'failure-sequence', 'active-failure', 'seen', 'box']) {
+    const old = boxKey();
+    const next = boxKey();
+    const kept = new Map([
+      ['box', { name: 'a', key: old.public, owner: 'admin' }],
+      ['failure', { counter: 5, sequence: 1, why: 'old failure' }],
+      ['failure-sequence', 1],
+      ['active-failure', 'old event'],
+    ]);
+    let interrupt = true;
+    const crash = (k) => {
+      if (interrupt && k === failAfter) { interrupt = false; throw new Error('crash during reset'); }
+    };
+    const storage = {
+      get: async (k) => structuredClone(kept.get(k)),
+      put: async (k, v) => { kept.set(k, structuredClone(v)); crash(k); },
+      delete: async (k) => { kept.delete(k); crash(k); },
+      setAlarm: async () => {},
+    };
+    const enrollment = { name: 'a', key: next.public, owner: 'admin', epoch: 2 };
+    let box = new Box({ storage }, {});
+    await assert.rejects(box.expect(enrollment), /crash during reset/);
+    if (failAfter !== 'box') assert.equal(kept.get('box').key, old.public, failAfter);
+    box = new Box({ storage }, {});
+    await box.expect({ ...enrollment, epoch: 3 });
+    assert.equal(kept.get('box').key, next.public);
+    assert.equal(kept.get('failure'), undefined);
+    assert.equal(kept.get('active-failure'), undefined);
+    const failure = await box.recordFailure({ counter: 5, why: 'new failure' });
+    assert.equal(failure.sequence, 1);
+    assert.notEqual(failure.identity, `legacy:${old.public}`);
+  }
+});
+
+test('a new failure after resume sends a fresh alert and retries only failed delivery', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(5)]);
+  await s.report('a', k.a, [...sick, release(5)]);
+  const alerts = () => s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject));
+  assert.equal(alerts().length, 1);
+  await s.report('a', k.a, [...well, release(5)]);
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  s.env.MAIL.broken = true;
+  await s.report('a', k.a, [...sick, release(5)]);
+  assert.equal((await may('a', 5, [])).go, false);
+  assert.equal(alerts().length, 1);
+  s.env.MAIL.broken = false;
+  await may('a', 5, []);
+  assert.equal(alerts().length, 2);
+  await s.report('a', k.a, [...sick, release(5)]);
+  await may('a', 5, []);
+  assert.equal(alerts().length, 2);
+});
+
+test('silence detected by a query and its alarm has one incident alert', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(5)]);
+  later(16 * 60);
+  assert.equal((await may('a', 5, [])).go, false);
+  const alerts = () => s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject));
+  assert.equal(alerts().length, 1);
+  await s.ring('a');
+  await may('a', 5, []);
+  assert.equal(alerts().length, 1);
 });

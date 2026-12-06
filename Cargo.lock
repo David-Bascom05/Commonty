@@ -1048,6 +1048,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-updates-core",
  "ed25519-dalek",
  "hex",
  "hmac 0.12.1",
@@ -1230,6 +1231,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-control-agent"
+version = "0.1.0"
+dependencies = [
+ "commonty-control-core",
+ "commonty-control-worker",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "commonty-control-core"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-control-worker"
+version = "0.1.0"
+dependencies = [
+ "commonty-control-core",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "wasm-bindgen",
+ "worker",
+]
+
+[[package]]
 name = "commonty-git"
 version = "0.1.0"
 dependencies = [
@@ -1397,6 +1430,10 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
 ]
+
+[[package]]
+name = "commonty-updates-core"
+version = "0.1.0"
 
 [[package]]
 name = "concurrent-queue"
@@ -8022,6 +8059,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ac5cecf619ca81f66a96482db09687c9f7465af65f4300a8c30cca05bd5a59d"
 dependencies = [
  "base64 0.23.1",
+ "flate2",
  "log",
  "percent-encoding",
  "rustls",

@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/control/core",
+    "core/control/worker",
+    "core/control/agent",
     "core/storage/core",
     "core/storage/store",
     "core/storage/net",
@@ -16,6 +19,7 @@ members = [
     "core/git/box",
     "core/git/testing",
     "core/cli",
+    "core/updates/core",
     "app/core",
     "app/keystore",
     "app/authn",

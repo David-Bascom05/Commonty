@@ -1,11 +1,20 @@
+import Control
 import Storage
 import Accounts
 import Mail
 import Git
 import Agent
+import Fleet
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
+
+#print axioms Fleet.Rollback.unauthorized_unchanged
+#print axioms Fleet.Rollback.obsolete_unchanged
+#print axioms Fleet.Rollback.withdrawn_refused
+#print axioms Fleet.Rollback.run_monotonic
+#print axioms Fleet.Rollback.run_preserves_files
+#print axioms Fleet.Rollback.run_preserves_withdrawal
 
 #print axioms Storage.RS.decode_encode
 #print axioms Storage.durability_distinct
@@ -302,6 +311,16 @@ import Agent
 #print axioms Agent.Edge.risky_asks
 #print axioms Agent.Edge.lock_clears
 #print axioms Agent.Edge.account_names_refused
+
+
+#print axioms Control.execution_conserved
+#print axioms Control.no_receipt_no_release
+#print axioms Control.no_eligibility_no_reservation
+#print axioms Control.outage_preserves_work
+#print axioms Control.stale_cannot_commit
+#print axioms Control.accepted_never_changes
+#print axioms Control.fence_never_decreases
+#print axioms Control.fence_preserves_committed_result
 #print axioms Storage.Membership.RootGate.retired_never_live
 #print axioms Storage.Membership.RootGate.negative_write_suffices
 #print axioms Storage.Membership.RootGate.replacement_retires
@@ -319,3 +338,14 @@ import Agent
 #print axioms Agent.Authorization.idle_expiry_refuses_queued_phase
 #print axioms Agent.Authorization.pending_lock_refuses_queued_phase
 #print axioms Agent.Authorization.withdrawn_scope_refuses_queued_phase
+
+#print axioms Fleet.RolloutIdentity.identity_mismatch_refused
+#print axioms Fleet.RolloutIdentity.newer_failure_not_acknowledged
+#print axioms Fleet.RolloutIdentity.legacy_acknowledges_nothing
+#print axioms Fleet.RolloutIdentity.fresh_identity_not_acknowledged
+#print axioms Fleet.RolloutIdentity.reenrollment_rejects_old_ack
+
+#print axioms Fleet.RolloutIdentity.same_event_not_renotified
+#print axioms Fleet.RolloutIdentity.fresh_identity_not_suppressed
+#print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
+#print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity
