@@ -15,7 +15,7 @@ pub struct Git {
 /// An imported pack and only the keep created by this import. Temporary
 /// keeps are released on errors; the remote helper transfers one to Git.
 pub struct KeptPack {
-    id: String,
+    pub id: String,
     pub keep: Option<PathBuf>,
 }
 
@@ -227,6 +227,27 @@ impl Git {
             return Err("the repository path cannot be represented in Git's lock protocol".into());
         }
         Ok(PathBuf::from(path))
+    }
+
+    /// A persistent cache entry is usable only while its physical pack and
+    /// index still exist. Take our own keep before checking or advertising it;
+    /// an existing keep belongs to another operation, so refetch conservatively.
+    pub fn protect_pack(&self, id: &str) -> Result<Option<KeptPack>, String> {
+        if id.len() != 40 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return Ok(None); }
+        let path = self.pack_path(id, "keep")?;
+        let mut file = match commonty_agent::server::private_file(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let kept = KeptPack { id: id.to_string(), keep: Some(path) };
+        file.write_all(b"Commonty cached fetch awaiting refs\n").map_err(|e| e.to_string())?;
+        if self.pack_path(id, "pack")?.is_file() && self.pack_path(id, "idx")?.is_file() {
+            Ok(Some(kept))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Git's fetch helper protocol accepts just one keep. Repack every
@@ -517,9 +538,11 @@ mod tests {
         let discarded = tempfile::tempdir().unwrap();
         let unprotected = Git::at(discarded.path());
         unprotected.out(&["init", "-q", "--bare"]).unwrap();
-        unprotected.index_pack(&pack).unwrap();
+        let cached = unprotected.index_pack_inner(&mut &pack[..], false).unwrap();
         unprotected.out(&["gc", "--prune=now"]).unwrap();
         assert!(!unprotected.has(&oid));
+        assert!(unprotected.protect_pack(&cached.id).unwrap().is_none(),
+            "a remembered pack removed by GC must be fetched again");
 
         let destination = tempfile::tempdir().unwrap();
         let fetched = Git::at(destination.path());
@@ -529,6 +552,8 @@ mod tests {
         assert!(keep.is_absolute() && keep.is_file());
         // A duplicate import must not claim another fetch's keep for cleanup.
         assert!(fetched.index_pack_kept(&pack).unwrap().keep.is_none());
+        assert!(fetched.protect_pack(&imported.id).unwrap().is_none(),
+            "another operation's keep cannot be claimed by this cache");
         fetched.out(&["gc", "--prune=now"]).unwrap();
         assert!(fetched.has(&oid), "unreferenced fetch data must survive maintenance");
         fetched.out(&["update-ref", "refs/tags/fetched", &oid]).unwrap();

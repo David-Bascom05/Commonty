@@ -80,12 +80,24 @@ impl Helper {
     // every pack this clone has not taken in yet, from the app
     fn fetch(&mut self, out: &mut impl Write) -> Result<(), String> {
         let file = self.state.join("packs");
-        let mut done: BTreeSet<String> =
-            std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::to_string).collect();
-        let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.iter().cloned().collect() })?;
+        // Remote pack names alone do not prove the objects survived local GC.
+        // Old line-based caches migrate by refetching; only indexed, protected
+        // local packs may be advertised to the app as already present.
+        let mut done: BTreeMap<String, String> = std::fs::read(&file).ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let mut imported = Vec::new();
+        let mut retained = BTreeSet::new();
+        for id in done.values().cloned().collect::<BTreeSet<_>>() {
+            if let Some(pack) = self.git.protect_pack(&id)? {
+                retained.insert(id);
+                imported.push(pack);
+            }
+        }
+        done.retain(|remote, local| remote.len() == 64
+            && remote.bytes().all(|b| b.is_ascii_hexdigit()) && retained.contains(local));
+        let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.keys().cloned().collect() })?;
         let names: Vec<String> =
             v["packs"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
-        let mut imported = Vec::new();
         for _ in &names {
             let mut bytes = Vec::new();
             self.agent.take(&mut bytes, commonty_agent::proto::MOST_PACK)?;
@@ -103,9 +115,12 @@ impl Helper {
         // Only now may intermediate keeps go: every imported object has a
         // protected copy. An error before this point leaves the cache unchanged.
         drop(imported);
-        done.extend(names);
-        let text: String = done.iter().map(|p| format!("{p}\n")).collect();
-        save(&file, text.as_bytes())?;
+        if combined.keep.is_none() {
+            return Err("another operation keeps this fetched pack: retry after it finishes".into());
+        }
+        for local in done.values_mut() { *local = combined.id.clone(); }
+        for remote in names { done.insert(remote, combined.id.clone()); }
+        save(&file, &serde_json::to_vec(&done).map_err(|e| e.to_string())?)?;
         if let Some(keep) = &combined.keep {
             writeln!(out, "lock {}", keep.display()).map_err(|e| e.to_string())?;
             out.flush().map_err(|e| e.to_string())?;
