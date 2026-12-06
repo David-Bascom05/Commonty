@@ -60,6 +60,29 @@ theorem accInv_claim {s : log.Names} {e : log.Entry} {n : username.Name}
     · refine ⟨fun x hx => ?_, by simp [newAccount]⟩
       rw [holds_new] at hx; subst hx; exact hn
 
+theorem holds_found (e : log.Entry) (n : username.Name) (k : Key) (x : List U8) :
+    Holds (foundAccount e n k) x ↔ n.bytes.val = x := by
+  simp [Holds, foundAccount]
+
+theorem accInv_found {s : log.Names} {e : log.Entry} {n : username.Name} {k : Key}
+    (hi : AccInv s.accounts.val) (h : FoundOK s e.signer n k) :
+    AccInv (s.accounts.val ++ [foundAccount e n k]) := by
+  obtain ⟨hp, hv⟩ := hi
+  obtain ⟨-, hn, hkl, hfree, -⟩ := h
+  refine ⟨List.pairwise_append.2 ⟨hp, List.pairwise_singleton _ _, ?_⟩, ?_⟩
+  · intro a ha b hb
+    simp only [List.mem_singleton] at hb; subst hb
+    refine ⟨fun hk => hkl (Or.inr (Or.inl ⟨a, ha, by simpa [foundAccount] using hk⟩)),
+      fun x hx hb => ?_⟩
+    rw [holds_found] at hb; subst hb
+    exact hfree a ha hx
+  · intro a ha
+    simp only [List.mem_append, List.mem_singleton] at ha
+    rcases ha with ha | rfl
+    · exact hv a ha
+    · refine ⟨fun x hx => ?_, by simp [foundAccount]⟩
+      rw [holds_found] at hx; subst hx; exact hn
+
 theorem holds_renamed {l l' : List log.Account} {i : ℕ} {n : username.Name} {t : U64}
     (h : RenamedAt l l' i n t) (j : ℕ) (hj : j < l.length) (hj' : j < l'.length) (x : List U8)
     (hx : Holds l'[j] x) :
@@ -273,5 +296,10 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
     · obtain ⟨h1, h2⟩ := hrem k hk'
       exact ⟨mem_keys_memberAt hm h1, h2⟩
     · exact ⟨mem_keys_memberAt hm hok.2.1, Ne.symm hok.2.2.1⟩
+  · obtain ⟨v, rfl, hv⟩ := he
+    refine ⟨by show AccInv v.val; rw [hv]; exact accInv_found hacc hok, hreq,
+      remInv_keep hrem rfl rfl fun k h => ?_⟩
+    obtain ⟨a, ha, hak⟩ := h
+    exact ⟨a, by show a ∈ v.val; rw [hv]; simp [ha], hak⟩
 
 end AccountsCore
