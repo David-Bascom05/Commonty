@@ -19,13 +19,27 @@ in
     };
 
   # a member with its unit and integration tests run; pipefail, as crate2nix
-  # pipes each test into tee and would otherwise pass a failing test
+  # pipes each test into tee and would otherwise pass a failing test. The
+  # crate is built in release mode, where overflow checks are off: they go
+  # back on for the member under test, so an overflow fails the test as it
+  # does under `cargo test` (its dependencies stay as built, and cached)
   tested =
     member:
-    member.build.override {
+    member.build.override (old: {
       runTests = true;
       testPreRun = "set -o pipefail";
-    };
+      crateOverrides = old.crateOverrides // {
+        ${member.packageId} =
+          attrs:
+          let
+            o = (old.crateOverrides.${member.packageId} or (_: { })) attrs;
+          in
+          o
+          // {
+            extraRustcOpts = (o.extraRustcOpts or attrs.extraRustcOpts or [ ]) ++ [ "-C overflow-checks=on" ];
+          };
+      };
+    });
 
   # the workspace as Cargo itself needs it, for the builds that go through
   # Cargo (the wasm Worker, the app's window): the manifests, the lock, every

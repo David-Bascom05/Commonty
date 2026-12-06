@@ -67,7 +67,8 @@ proptest! {
 
     #[test]
     fn default_thins_only_large_files_that_change_often(largest in 0u64..(4 * LARGE_FILE), n in 0u64..40, gap in 1u64..(30 * DAY)) {
-        let now = 1_000 * DAY;
+        // late enough that the oldest version (39 gaps back) is after time 0
+        let now = 40 * 30 * DAY;
         let times: Vec<u64> = (0..n).map(|i| now - i * gap).collect();
         let recent = times.iter().filter(|&&t| t >= now - RATE_WINDOW).count() as u64;
         let p = default_policy(largest, &times, now);
