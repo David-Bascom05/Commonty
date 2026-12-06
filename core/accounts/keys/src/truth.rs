@@ -19,6 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 // record folds kept for places asked for, the newest
 const SNAPS: usize = 32;
 
+type GroupPosition = (u64, u64, Vec<u8>);
+type GroupMembers = (u64, BTreeSet<Key>);
+
 pub struct Truth<'a> {
     owner: Key,
     names: &'a [Record],
@@ -30,7 +33,7 @@ pub struct Truth<'a> {
     applied: u64,
     snaps: BTreeMap<u64, Access>,
     // (record length, names length, place) -> the set's epoch and its holders' ways
-    seen: BTreeMap<(u64, u64, Vec<u8>), (u64, BTreeSet<Key>)>,
+    seen: BTreeMap<GroupPosition, GroupMembers>,
 }
 
 impl<'a> Truth<'a> {

@@ -376,7 +376,7 @@ fn a_name_refused_now_still_replays() {
     assert!(r.index >= 3);
     let mut records = w.records();
     records.push(r.clone());
-    assert!(matches!(check_log(fleet(), &admins(), &records), Err(_)));
+    assert!(check_log(fleet(), &admins(), &records).is_err());
     w.store.0.insert(record_key(r.index), serde_json::to_string(&r).unwrap());
     let stored = w.store.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     assert!(Service::restore(fleet(), vec![], stored).is_err());
