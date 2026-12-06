@@ -104,7 +104,7 @@ theorem accInv_rename {s : log.Names} {e : log.Entry} {n : username.Name} {v : L
     {i : ℕ} (hi : AccInv s.accounts.val) (h : RenameOK s e.signer n e.at)
     (hf : FirstKey s.accounts.val e.signer i) (hr : RenamedAt s.accounts.val v i n e.at) :
     AccInv v := by
-  obtain ⟨hn, -, i0, hf0, hl0, -, hra, hown⟩ := h
+  obtain ⟨hn, -, i0, hf0, hl0, -, -, hra, hown⟩ := h
   have := firstKey_unique hf hf0; subst this
   rw [accInv_iff] at hi ⊢
   obtain ⟨hp, hv⟩ := hi
@@ -265,7 +265,7 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
     exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_filter hreq _,
       remInv_keep hrem rfl rfl fun k h => h⟩
   · obtain ⟨w, rfl, hw⟩ := he
-    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_push hreq _ _ hok.2.2.2.2.2,
+    exact ⟨hacc, by show ReqInv w.val; rw [hw]; exact reqInv_push hreq _ _ hok.2.2.2.2,
       remInv_keep hrem rfl rfl fun k h => h⟩
   · obtain ⟨v, rfl, -⟩ := he
     exact ⟨hacc, hreq, remInv_keep hrem rfl rfl fun k h => h⟩

@@ -371,7 +371,7 @@ theorem not_allowed_removed {s : log.Names} {e : log.Entry} (h : ByOrForRemoved 
   unfold ActionOK at ha
   rcases h with ⟨hs, ⟨n, h⟩ | ⟨k, h⟩ | h⟩ | ⟨k, hk, h | h | h⟩ <;> simp only [h] at ha
   · exact ha.2.1 hs
-  · exact ha.2.1 hs
+  · exact ha.1.1 hs
   · exact ha.1 hs
   · exact ha.2.2.1 hk
   · exact ha.2.2.1 hk
