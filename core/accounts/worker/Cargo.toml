@@ -36,6 +36,7 @@ ureq = { version = "3", default-features = false }
 
 # the Cloudflare glue, only in the wasm build; the logic above is tested natively
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-util = "0.3"
 worker = "=0.8.3"
 wasm-bindgen = "=0.2.121"
 # randomness from the Worker's crypto.getRandomValues

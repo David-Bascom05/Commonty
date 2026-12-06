@@ -15,6 +15,8 @@ pub struct OwnerTarget { pub box_key: Key, pub proof: SameOwner }
 pub struct Request {
     pub subject: Key,
     pub scope: Key,
+    pub enrollment_scope: Key,
+    pub minutes: u64,
     pub names_count: u64,
     pub registry_revision: u64,
     pub nonce: Key,
@@ -73,15 +75,15 @@ pub fn target(record: &Owned) -> Target {
 /// controller challenge. It cannot authorize a new job or a newer box epoch.
 pub fn equality_context(fleet: &Key, request: &Request, record: &Owned) -> Vec<u8> {
     let mut b = b"commonty own hardware job authorization v1\0".to_vec();
-    for k in [fleet, &request.subject, &request.scope, &request.nonce, &record.key, &record.proof_digest] { b.extend_from_slice(k); }
-    for n in [request.names_count, request.registry_revision, request.issued_at, request.expires_at, record.revision] { b.extend_from_slice(&n.to_be_bytes()); }
+    for k in [fleet, &request.subject, &request.scope, &request.enrollment_scope, &request.nonce, &record.key, &record.proof_digest] { b.extend_from_slice(k); }
+    for n in [request.names_count, request.registry_revision, request.issued_at, request.expires_at, request.minutes, record.revision] { b.extend_from_slice(&n.to_be_bytes()); }
     b
 }
 
 pub fn request_bytes(fleet: &Key, r: &Request) -> Vec<u8> {
     let mut b = b"commonty scoped own hardware request v1\0".to_vec();
-    for k in [fleet, &r.subject, &r.scope, &r.nonce] { b.extend_from_slice(k); }
-    for n in [r.names_count, r.registry_revision, r.issued_at, r.expires_at, r.targets.len() as u64] { b.extend_from_slice(&n.to_be_bytes()); }
+    for k in [fleet, &r.subject, &r.scope, &r.enrollment_scope, &r.nonce] { b.extend_from_slice(k); }
+    for n in [r.names_count, r.registry_revision, r.issued_at, r.expires_at, r.minutes, r.targets.len() as u64] { b.extend_from_slice(&n.to_be_bytes()); }
     for t in &r.targets { for k in [&t.box_key, &t.proof.challenge, &t.proof.left_response, &t.proof.right_response] { b.extend_from_slice(k); } }
     b
 }
@@ -107,9 +109,9 @@ impl Book {
         if r.names_count != self.names_count || r.registry_revision != self.revision || !fresh(r.issued_at, r.expires_at, now, fleet::FRESH_SECONDS) {
             return Err("authorization snapshot or challenge is stale".into());
         }
-        if r.targets.is_empty() || r.targets.len() > 32 || r.targets.windows(2).any(|w| w[0].box_key >= w[1].box_key) { return Err("authorization requires sorted distinct bounded targets".into()); }
+        if r.minutes == 0 || r.minutes > 10080 || r.targets.is_empty() || r.targets.len() > 32 || r.targets.windows(2).any(|w| w[0].box_key >= w[1].box_key) { return Err("authorization requires bounded runtime and sorted distinct bounded targets".into()); }
         let job = self.records.get(&hex::encode(r.subject)).ok_or("job is not enrolled")?;
-        if job.kind != Kind::Job || job.lifecycle != Lifecycle::Active || job.scope != r.scope { return Err("job is revoked or has another immutable scope".into()); }
+        if job.kind != Kind::Job || job.lifecycle != Lifecycle::Active || job.scope != r.enrollment_scope { return Err("job is revoked or has another immutable enrollment scope".into()); }
         let sig: [u8; 64] = hex::decode(&r.signature).map_err(|_| "job signature encoding")?.try_into().map_err(|_| "job signature length")?;
         if !ed_ok(&job.key, &request_bytes(fleet, r), &sig) { return Err("job did not authorize this request".into()); }
         let job_epoch = self.epoch(job.context.admin_epoch)?;
@@ -124,7 +126,7 @@ impl Book {
         let mut bucket = Sha256::new(); bucket.update(b"commonty owner only reservation v1\0"); bucket.update(fleet); bucket.update(r.subject); bucket.update(r.scope); bucket.update(r.nonce);
         let mut a = Authorization { fleet: *fleet, subject: r.subject, scope: r.scope, targets, policy_revision: self.revision,
             issued_at: now, expires_at: r.expires_at, nonce: r.nonce,
-            quota: Some(Quota { bucket: bucket.finalize().into(), period: 0, limit_minutes: 0, reserved_minutes: 0, owner_only: true }), signature: String::new() };
+            quota: Some(Quota { bucket: bucket.finalize().into(), period: 0, limit_minutes: 0, reserved_minutes: r.minutes, owner_only: true }), signature: String::new() };
         a.signature = hex::encode(signer.sign(&fleet::authorization_bytes(&a)).to_bytes()); Ok(a)
     }
 }
