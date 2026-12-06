@@ -1248,7 +1248,8 @@ impl Service {
             "access/mine" if post => got(self.access.mine(&self.owner, &self.state, body, now)),
             "access/read" if post => got(self.access.read(&self.owner, &self.state, body, now)),
             _ => {
-                if let Some(r) = rest.strip_prefix("mls/") {
+                // the key ring's routes stay off until the app uses it
+                if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {
                     return self.mls.handle(&self.owner, &self.state, &self.access, method, r, query, body, now);
                 }
 

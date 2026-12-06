@@ -76,6 +76,8 @@ pub struct Status {
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
     pub git_read_only: bool,
+    /// organisations and spaces are shown (`org::ORGANISATIONS`)
+    pub organisations: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

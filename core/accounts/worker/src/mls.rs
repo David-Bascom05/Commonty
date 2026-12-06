@@ -13,6 +13,9 @@
 // addable.
 
 use crate::orgs::Book;
+
+// the routes answer once the app opens organisations with the key ring
+pub const ROUTES: bool = cfg!(not(target_arch = "wasm32"));
 use crate::service::{Failure, Reply, State, Writes};
 use crate::wire::{hex32, Malformed};
 use base64::engine::general_purpose::STANDARD as B64;

@@ -213,6 +213,9 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
 /// what is worked out from the checked record (org.rs)
 #[tauri::command(async)]
 pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Result<serde_json::Value, String> {
+    if !crate::org::ORGANISATIONS {
+        return Err("organisations are not open yet".into());
+    }
     device.activity();
     device.org(&action)
 }
