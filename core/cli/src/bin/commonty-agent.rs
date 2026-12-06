@@ -475,7 +475,11 @@ fn fetch(cli: &Cli, system: &System, place: &release::Place) -> Result<()> {
     }
     run("nix-store", &args).context("the caches do not have the whole of it")?;
     let here = release::closure(&system.system)?;
-    if here.closure != system.closure {
+    if here.closure != system.closure
+        || system
+            .update_state_protocol
+            .is_some_and(|p| here.update_state_protocol != Some(p))
+    {
         bail!("what arrived is not what was signed: refusing it");
     }
     Ok(())

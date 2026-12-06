@@ -271,6 +271,16 @@ export class Box {
       await this.watch(seen.when);
       return;
     }
+    const release = await this.storage.get('release');
+    const candidate = release?.trial ?? release?.kept;
+    if (candidate !== undefined && candidate !== null) {
+      let failure = await this.storage.get('failure');
+      if (!seen.silent || failure?.counter !== candidate) {
+        failure = { counter: candidate, why: 'went silent during the rollout', at: now() };
+        await this.storage.put('failure', failure);
+      }
+      await tell(this.env.FLEET, 'fleet', '/observed', { box: box.name, failure });
+    }
     if (seen.silent && now() - seen.reminded < remind) {
       await this.storage.setAlarm((seen.reminded + remind) * 1000);
       return;
@@ -399,6 +409,8 @@ export class Fleet {
       const v = await (await tell(this.env.BOX, name, '/rollout')).json();
       if (v.failure?.counter === counter && v.failure.at > (resumed[counter] ?? 0)) {
         stopped.push([name, v.failure.why]);
+      } else if ((v.release?.trial === counter || v.release?.kept === counter) && now() - v.when >= silence) {
+        stopped.push([name, 'went silent during the rollout']);
       }
     }
     for (const name of before) {

@@ -22,6 +22,9 @@ pub const OS_INDEX: &str = "os.json";
 pub const MOST_INDEX: u64 = 64 * 1024;
 /// A release lists each box's system: far less than this
 pub const MOST_RELEASE: u64 = 1_000_000;
+/// Version 1 preserves both the authorization high-water mark and withdrawals
+/// across failed trials and restarts. Unknown versions require a newer agent.
+pub const UPDATE_STATE_PROTOCOL: u32 = 1;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Release {
@@ -60,6 +63,8 @@ pub struct System {
     pub closure: String,
     /// the closure's size unpacked
     pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_state_protocol: Option<u32>,
 }
 
 impl Release {
@@ -67,6 +72,14 @@ impl Release {
         if let Some(r) = &self.rollback {
             if r.target >= r.withdrawn || r.withdrawn >= self.counter || !self.urgent {
                 bail!("a rollback must be urgent and order target < withdrawn < release");
+            }
+            if self.boxes.is_empty()
+                || self
+                    .boxes
+                    .values()
+                    .any(|s| s.update_state_protocol != Some(UPDATE_STATE_PROTOCOL))
+            {
+                bail!("the rollback target must preserve the supported updater security-state protocol");
             }
         }
         Ok(())
@@ -87,7 +100,7 @@ impl Release {
         if current.boxes.is_empty() || current.boxes.keys().any(|n| !target.boxes.contains_key(n)) {
             bail!("the target must contain every box in the current release");
         }
-        Ok(Release {
+        let order = Release {
             counter: current
                 .counter
                 .checked_add(1)
@@ -105,7 +118,9 @@ impl Release {
                 withdrawn: current.counter,
                 target: target.counter,
             }),
-        })
+        };
+        order.check_rollback()?;
+        Ok(order)
     }
     /// How people are told which release it is; boxes compare the counter
     pub fn version(&self) -> String {
@@ -342,7 +357,20 @@ pub fn closure(system: &str) -> Result<System> {
         system: system.into(),
         closure,
         bytes,
+        update_state_protocol: update_state_protocol(Path::new(system))?,
     })
+}
+
+fn update_state_protocol(system: &Path) -> Result<Option<u32>> {
+    match fs::read_to_string(system.join("etc/commonty/update-state-protocol")) {
+        Ok(s) => Ok(Some(
+            s.trim()
+                .parse()
+                .context("invalid updater security-state protocol")?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `nix path-info --json` is a map by path in current versions, a list before
@@ -547,6 +575,7 @@ mod tests {
                 system: "/nix/store/old-system".into(),
                 closure: "old-hash".into(),
                 bytes: 100,
+                update_state_protocol: Some(UPDATE_STATE_PROTOCOL),
             },
         );
         let mut current = target.clone();
@@ -601,10 +630,41 @@ mod tests {
         }
         assert!(Release::rollback_to(&target, &current, 30).is_err());
         assert!(Release::rollback_to(&current, &target, 19).is_err());
+        for protocol in [None, Some(0), Some(UPDATE_STATE_PROTOCOL + 1)] {
+            let mut unsupported = target.clone();
+            unsupported
+                .boxes
+                .get_mut("one")
+                .unwrap()
+                .update_state_protocol = protocol;
+            assert!(Release::rollback_to(&current, &unsupported, 30).is_err());
+            // A hand-written but correctly signed order is refused too.
+            let mut unsupported = order.clone();
+            unsupported
+                .boxes
+                .get_mut("one")
+                .unwrap()
+                .update_state_protocol = protocol;
+            let words = serde_json::to_vec(&unsupported).unwrap();
+            fs::write(&sig, k.sign("key", NAMESPACE, &words)).unwrap();
+            assert!(verify(&words, &sig, &k.dir.join("signers")).is_err());
+        }
         current
             .boxes
             .insert("new-box".into(), current.boxes["one"].clone());
         assert!(Release::rollback_to(&current, &target, 30).is_err());
+    }
+
+    #[test]
+    fn protocol_is_read_from_the_original_artifact_and_never_guessed() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(update_state_protocol(dir.path()).unwrap(), None);
+        fs::create_dir_all(dir.path().join("etc/commonty")).unwrap();
+        let file = dir.path().join("etc/commonty/update-state-protocol");
+        fs::write(&file, "1\n").unwrap();
+        assert_eq!(update_state_protocol(dir.path()).unwrap(), Some(1));
+        fs::write(&file, "unknown").unwrap();
+        assert!(update_state_protocol(dir.path()).is_err());
     }
 
     #[test]

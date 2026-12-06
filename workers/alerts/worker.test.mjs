@@ -475,3 +475,21 @@ test('a removed admin signing key cannot resume a paused rollout', async () => {
   assert.equal((await s.post('/api/admin', { message, signature: stranger.sign(message, 'commonty-unlock') }))[0], 403);
   assert.equal((await s.post('/api/admin', { message, signature: stranger.sign(message) }))[0], 200);
 });
+
+test('a later box going silent halts the first box and alerts without a poll', async () => {
+  const [s, k, may] = await fleet('first', 'later');
+  await s.report('first', k.first, [...well, release(4)]);
+  await may('first', 5, []);
+  await s.report('later', k.later, [...well, release(4, { trial: 5 })]);
+  later(16 * 60);
+  await s.ring('later');
+  assert.equal(s.mail.filter((m) => /rollout of 0.5 stopped/.test(m.subject)).length, 1);
+  assert.match((await may('first', 5, [])).why, /later.*entire rollout paused/);
+});
+
+test('a later box going silent halts the first box even if its alarm is delayed', async () => {
+  const [s, k, may] = await fleet('first', 'later');
+  await s.report('later', k.later, [...well, release(4, { trial: 5 })]);
+  later(16 * 60);
+  assert.match((await may('first', 5, [])).why, /later.*entire rollout paused/);
+});

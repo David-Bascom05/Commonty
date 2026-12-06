@@ -251,6 +251,7 @@ mod tests {
                 system: system.into(),
                 closure: "c".into(),
                 bytes: 1,
+                update_state_protocol: None,
             },
         );
         Build {

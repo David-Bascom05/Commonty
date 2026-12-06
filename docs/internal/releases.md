@@ -78,14 +78,17 @@ commonty rollback --target <signed-release-directory> --key <release-key> \
 
 The command verifies the published current release and the target, and requires
 the target's original Nix closures in the local store. It verifies their hashes;
-it does not rebuild older source. Every currently released box must have a target.
+it does not rebuild older source. The signed target must declare updater
+security-state protocol 1, read from its original closure. Missing or unknown
+protocols are refused by both the publisher and agent. This excludes agents
+that predate persistent authorization and withdrawal state. Every currently released box must have a target.
 Without `--no-upload`, it uses the same publication path as `commonty release`.
 
 `--compatible` is an operator assertion, not an automatic migration check. Before
 using it, verify that the target can read current persistent formats, unlock the
-disks and preserve the updater's `authorized` and `withdrawn` security state. Do
-not select an older agent that discards those fields. Compatibility metadata and
-a retained updater independent of the rolled-back image are not implemented yet.
+disks. The updater protocol check is enforced separately and cannot be bypassed
+with this flag. Persistent service-format compatibility metadata and a retained
+updater independent of the rolled-back image are not implemented yet.
 
 The rollback is a **new** signed release number selecting the target's exact
 systems, with `rollback: {withdrawn: N, target: M}` and `urgent: true` (`M < N <
