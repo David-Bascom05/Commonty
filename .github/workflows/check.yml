@@ -40,7 +40,9 @@ jobs:
       - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
         env:
           CHECK: ${{ inputs.check }}
+        shell: bash
         run: |
+          set -euo pipefail
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
           if nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback 2>&1 | tee "$log"; then

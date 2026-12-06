@@ -27,6 +27,7 @@ in {
       type = lib.types.attrs; default = { };
       description = "Signed guest image catalog, actual host architecture and explicit resource ceilings.";
     };
+    uid = lib.mkOption { type = lib.types.ints.between 1 65535; default = 62401; description = "Stable dedicated CI UID, also used by the independently checked egress firewall."; };
     privateDir = lib.mkOption { type = lib.types.str; default = "/var/lib/commonty-ci-private"; };
     stateDir = lib.mkOption { type = lib.types.str; default = "/data/ci"; };
   };
@@ -36,7 +37,7 @@ in {
       message = "This installed KVM adapter requires an x86_64 Linux host; other hosts need their native verified adapter.";
     }];
     users.groups.commonty-ci = { };
-    users.users.commonty-ci = { isSystemUser = true; group = "commonty-ci"; extraGroups = [ "kvm" ]; };
+    users.users.commonty-ci = { uid = cfg.uid; isSystemUser = true; group = "commonty-ci"; extraGroups = [ "kvm" ]; };
     environment.systemPackages = [ cfg.package ];
     environment.etc."commonty-ci/config.json".source = settings;
     systemd.tmpfiles.rules = [
@@ -65,11 +66,11 @@ in {
       content = ''
         chain output {
           type filter hook output priority filter; policy accept;
-          meta skuid "commonty-ci" fib daddr type local reject
-          meta skuid "commonty-ci" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10,
+          meta skuid ${toString cfg.uid} fib daddr type local reject
+          meta skuid ${toString cfg.uid} ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10,
             127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
             192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 } reject
-          meta skuid "commonty-ci" meta nfproto ipv6 reject
+          meta skuid ${toString cfg.uid} meta nfproto ipv6 reject
         }
       '';
     };
