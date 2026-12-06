@@ -706,9 +706,12 @@ water mark, withdrawn counters and user data, and that an unverified or obsolete
 rollback does not change state. Signature verification and applicability are
 assumptions represented by `verified`; the model does not prove cryptography,
 filesystem durability, data-format compatibility, admin delegation or Worker
-rollout behavior. These CLI transitions have not been extracted with Aeneas,
-so this is model coverage, not a proof of the Rust implementation. The model uses
-Nat counters; the Rust publisher separately rejects u64 exhaustion.
+rollout behavior. `Fleet/Policy.lean` defines the exact pure policy used by the
+CLI and ties its authorization step to this transition model. Aeneas extraction
+of `core/updates/core` is proved to implement that policy in
+`proofs/code/updates-lean/UpdatesProofs/Policy.lean`, including u64 exhaustion.
+The surrounding CLI IO transitions are not extracted: the whole-trace theorems
+remain model coverage, while the four pure functions have Rust correspondence.
 The transition model assumes the agent executes its rules. It does not constrain
 a hostile server that rewrites local state or ignores an order; admin-owned
 servers have no special trust, and external participation fencing is not proved

@@ -393,6 +393,7 @@ in
         (listed "core-lean" "core/storage/core/src")
         (listed "accounts-lean" "core/accounts/core/src")
         (listed "mail-lean" "core/mail/core/src")
+        (listed "updates-lean" "core/updates/core/src")
       ];
     in
     if stale == [ ] then
