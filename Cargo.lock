@@ -1118,6 +1118,7 @@ dependencies = [
  "base64 0.22.1",
  "commonty-accounts-core",
  "commonty-mail-core",
+ "curve25519-dalek 4.1.3",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hex",
@@ -1131,6 +1132,7 @@ dependencies = [
  "ureq",
  "wasm-bindgen",
  "worker",
+ "zeroize",
 ]
 
 [[package]]
