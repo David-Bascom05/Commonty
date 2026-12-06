@@ -11803,7 +11803,7 @@ def signin.keys_without
     0#usize
 
 /-- [commonty_accounts_core::signin::pending_free_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1223:4-1231:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1225:4-1233:5 -/
 @[rust_loop]
 def signin.pending_free_of_loop
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize)
@@ -11830,7 +11830,7 @@ def signin.pending_free_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_free_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1220:0-1233:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1222:0-1235:1 -/
 @[reducible]
 def signin.pending_free_of
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize) :
@@ -11840,7 +11840,7 @@ def signin.pending_free_of
     0#usize
 
 /-- [commonty_accounts_core::signin::unvouch]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1237:0-1246:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1239:0-1248:1 -/
 def signin.unvouch
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) :
@@ -11879,7 +11879,7 @@ def signin.unvouch
   else ok accounts
 
 /-- [commonty_accounts_core::signin::remove_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1248:0-1255:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1250:0-1257:1 -/
 def signin.remove_way
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -11909,7 +11909,7 @@ def signin.remove_way
   else ok accounts
 
 /-- [commonty_accounts_core::signin::effect]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1257:0-1323:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1259:0-1325:1 -/
 def signin.effect
   (s : signin.SignIn) (st : signin.Step) (legacy : Bool) :
   Result signin.SignIn
@@ -12007,7 +12007,7 @@ def signin.effect
       ok { accounts := v }
 
 /-- [commonty_accounts_core::signin::drop_all]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1330:8-1334:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1332:8-1336:9 -/
 @[rust_loop]
 def signin.drop_all_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (i : Std.Usize) :
@@ -12033,7 +12033,7 @@ def signin.drop_all_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_all]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1327:0-1337:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1329:0-1339:1 -/
 def signin.drop_all
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) :
   Result (alloc.vec.Vec signin.Ways)
@@ -12049,7 +12049,7 @@ def signin.drop_all
   else ok accounts
 
 /-- [commonty_accounts_core::signin::drop_ways]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1340:0-1345:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1342:0-1347:1
     Visibility: public -/
 def signin.drop_ways
   (s : signin.SignIn) (account : Array Std.U8 32#usize) :
@@ -12062,7 +12062,7 @@ def signin.drop_ways
               ok { accounts := v }
 
 /-- [commonty_accounts_core::signin::apply_rules]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1356:0-1360:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1358:0-1362:1 -/
 def signin.apply_rules
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (legacy : Bool) :
   Result ((core.result.Result Unit signin.SignInRefused) × signin.SignIn)
@@ -12080,7 +12080,7 @@ def signin.apply_rules
     ok (r1, s)
 
 /-- [commonty_accounts_core::signin::apply]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1347:0-1349:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1349:0-1351:1
     Visibility: public -/
 def signin.apply
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) :
@@ -12089,7 +12089,7 @@ def signin.apply
   signin.apply_rules s names st false
 
 /-- [commonty_accounts_core::signin::apply_at]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1352:0-1354:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1354:0-1356:1
     Visibility: public -/
 def signin.apply_at
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (index : Std.U64)
@@ -12099,12 +12099,12 @@ def signin.apply_at
   signin.apply_rules s names st (index < signin.SIGNIN_CUTOVER)
 
 /-- [commonty_accounts_core::signin::counts]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1362:0-1364:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1364:0-1366:1 -/
 def signin.counts (w : signin.Way) : Result Bool := do
   ok (w.kind != signin.PASSWORD)
 
 /-- [commonty_accounts_core::signin::count_ways]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1369:4-1374:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1371:4-1376:5 -/
 @[rust_loop]
 def signin.count_ways_loop
   (ways : Slice signin.Way) (n : Std.Usize) (i : Std.Usize) :
@@ -12124,13 +12124,13 @@ def signin.count_ways_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::count_ways]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1366:0-1376:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1368:0-1378:1 -/
 @[reducible]
 def signin.count_ways (ways : Slice signin.Way) : Result Std.Usize := do
   signin.count_ways_loop ways 0#usize 0#usize
 
 /-- [commonty_accounts_core::signin::ways_in]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1380:0-1385:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1382:0-1387:1
     Visibility: public -/
 def signin.ways_in
   (s : signin.SignIn) (account : Array Std.U8 32#usize) :
@@ -12147,7 +12147,7 @@ def signin.ways_in
     signin.count_ways s1
 
 /-- [commonty_accounts_core::signin::reminder]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1387:0-1389:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1389:0-1391:1
     Visibility: public -/
 def signin.reminder
   (s : signin.SignIn) (account : Array Std.U8 32#usize) : Result Bool := do
