@@ -18,6 +18,11 @@ pub struct Prepared { pub submission: Submission, opening: Secret, pub epoch: Ep
 impl Prepared {
     fn record_at(&self, subject: &commonty_accounts_worker::authorization::Subject) -> Result<Owned, String> {
         use sha2::{Digest, Sha256};
+        let expected = match self.submission.action.operation {
+            Operation::EnrollBox => admission::Kind::Box, Operation::EnrollJob => admission::Kind::Job,
+            _ => return Err("saved record is not an enrollment".into()),
+        };
+        if subject.kind != expected { return Err("prepared subject kind differs".into()); }
         if subject.key != self.submission.action.subject || subject.lifecycle != admission::Lifecycle::Active { return Err("prepared subject is not currently active".into()); }
         let bytes = B64.decode(&self.submission.proof).map_err(|_| "prepared proof encoding")?;
         let count = bytes.len().checked_sub(64).ok_or("prepared proof size")? / 96;
@@ -62,6 +67,21 @@ impl Enrollment {
         #[derive(Deserialize)] struct Paired { signature: String }
         let paired: Paired = serde_json::from_slice(&response.body).map_err(|_| "invalid box pairing response")?;
         Ok(paired.signature)
+    }
+    /// Resume after a lost submit reply without accepting an arbitrary conflict
+    /// or replacing the saved opening. Only authenticated absence returns false.
+    pub fn is_enrolled(&self, snapshot: &Snapshot, prepared: &Prepared) -> Result<bool, String> {
+        use commonty_accounts_worker::authorization as a;
+        if (snapshot.checkpoint.count, snapshot.checkpoint.head) != self.pin {
+            return Err("enrollment check requires the current pinned snapshot".into());
+        }
+        let mut nonce = [0; 32]; OsRng.fill_bytes(&mut nonce);
+        let current: a::LifecycleSnapshot = self.call("POST", "/v1/fleet/lifecycle", json!({ "nonce": nonce }))?;
+        a::verify_lifecycle(&current, &self.fleet, &self.names_key, &nonce, now()?, 0, self.pin.0)?;
+        if current.names_count != snapshot.checkpoint.count { return Err("accounts changed; refresh anonymous snapshot".into()); }
+        match current.subjects.iter().find(|s| s.key == prepared.submission.action.subject) {
+            None => Ok(false), Some(subject) => { prepared.record_at(subject)?; Ok(true) }
+        }
     }
     /// The same ephemeral registered job key authorizes submit, start and
     /// result scopes. No account/device signature reaches the controller.

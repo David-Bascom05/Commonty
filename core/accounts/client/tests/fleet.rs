@@ -44,7 +44,12 @@ fn protected_admin_epoch_opens_only_for_its_recipient_and_backend_key_substituti
     let snapshot = anonymous.snapshot_at(clock).unwrap();
     let prepared = anonymous.prepare(&snapshot, &device, &key(31), admission::Operation::EnrollBox, [10; 32]).unwrap();
     let restored = commonty_accounts::enrollment::Prepared::from_protected(&prepared.protected_bytes().unwrap()).unwrap();
+    assert!(!anonymous.is_enrolled(&snapshot, &restored).unwrap());
     let enrolled = anonymous.submit(&restored).unwrap();
+    assert!(anonymous.is_enrolled(&snapshot, &restored).unwrap());
+    let mut conflicting = commonty_accounts::enrollment::Prepared::from_protected(&restored.protected_bytes().unwrap()).unwrap();
+    conflicting.submission.action.scope = [99; 32];
+    assert!(anonymous.is_enrolled(&snapshot, &conflicting).is_err());
     assert_eq!(enrolled.key, key(31).public());
     assert_eq!(commonty_accounts_worker::ownership::open(&secret, &enrolled.ciphertext).unwrap(), commonty_accounts_worker::ownership::account_point(&fleet, &account));
     assert!(anonymous.submit(&restored).is_err(), "enrollment replay cannot reset lifecycle");
@@ -99,6 +104,7 @@ fn protected_admin_epoch_opens_only_for_its_recipient_and_backend_key_substituti
     assert!(book.authorize_owner(&fleet, &next, &key(77), clock).is_err());
     let snapshot = anonymous.snapshot_at(clock).unwrap();
     assert_eq!(anonymous.lifecycle(&restored, &snapshot, &device, admission::Operation::Pause).unwrap().lifecycle, admission::Lifecycle::Paused);
+    assert!(anonymous.is_enrolled(&snapshot, &restored).is_err());
     assert!(local.service.lock().unwrap().fleet().authorize_box(&fleet, &box_request, &key(77), clock).is_err());
     assert_eq!(anonymous.lifecycle(&restored, &snapshot, &device, admission::Operation::Retire).unwrap().lifecycle, admission::Lifecycle::Retired);
     assert!(anonymous.lifecycle(&restored, &snapshot, &device, admission::Operation::Resume).is_err(), "retired never resumes");
