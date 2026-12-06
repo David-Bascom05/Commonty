@@ -11,7 +11,10 @@ pub const MAX_ITEMS: usize = 64;
 pub const MAX_PROOF: usize = 16 * 1024;
 
 pub fn reference(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -36,9 +39,11 @@ impl ResourceRequest {
             return Err("invalid resource request".into());
         }
         for (i, resource) in self.named.iter().enumerate() {
-            if !reference(&resource.id) || resource.units == 0
+            if !reference(&resource.id)
+                || resource.units == 0
                 || resource.grant.as_ref().is_some_and(|g| !reference(g))
-                || self.named[..i].iter().any(|r| r.id == resource.id) {
+                || self.named[..i].iter().any(|r| r.id == resource.id)
+            {
                 return Err("invalid or duplicate named resource".into());
             }
         }
@@ -84,11 +89,17 @@ impl JobSubmission {
     pub fn scope_digest(&self) -> Result<String, String> {
         let mut scoped = self.clone();
         scoped.authorization.clear();
-        Ok(crate::wire::digest(&serde_json::to_vec(&scoped).map_err(|e| e.to_string())?))
+        Ok(crate::wire::digest(
+            &serde_json::to_vec(&scoped).map_err(|e| e.to_string())?,
+        ))
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !reference(&self.id) || !reference(&self.manifest) || self.service != CI_SERVICE
-            || self.authorization.is_empty() || self.authorization.len() > MAX_PROOF {
+        if !reference(&self.id)
+            || !reference(&self.manifest)
+            || self.service != CI_SERVICE
+            || self.authorization.is_empty()
+            || self.authorization.len() > MAX_PROOF
+        {
             return Err("invalid job submission".into());
         }
         self.requirements.validate()
@@ -116,6 +127,56 @@ pub struct JobAssignment {
     /// Enforced execution ceiling from the signed quota hold.
     pub budget_minutes: u64,
 }
+
+/// Dedicated target encryption key authenticated by the already enrolled box
+/// signing identity. Neither a controller signature nor a TLS certificate may
+/// replace this attestation when the client releases private job material.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BoxTransport {
+    pub fleet: String,
+    pub box_key: String,
+    pub box_epoch: u64,
+    pub release: String,
+    pub encryption_key: String,
+    pub protocol: u32,
+    pub signature: String,
+}
+impl BoxTransport {
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        let mut transport = self.clone();
+        transport.signature.clear();
+        let mut bytes = b"commonty-ci/transport/v1\0".to_vec();
+        bytes.extend_from_slice(&serde_json::to_vec(&transport).map_err(|e| e.to_string())?);
+        Ok(bytes)
+    }
+    pub fn verify(
+        &self,
+        fleet: &str,
+        box_key: &str,
+        epoch: u64,
+        release: &str,
+    ) -> Result<(), String> {
+        if self.protocol != 1
+            || self.fleet != fleet
+            || self.box_key != box_key
+            || self.box_epoch != epoch
+            || self.release != release
+            || !reference(&self.encryption_key)
+            || self.encryption_key == "0".repeat(64)
+        {
+            return Err("invalid or wrong target encryption attestation".into());
+        }
+        let sig = ed25519_dalek::Signature::from_slice(
+            &hex::decode(&self.signature).map_err(|_| "transport signature encoding")?,
+        )
+        .map_err(|_| "transport signature size")?;
+        ed25519_dalek::VerifyingKey::from_bytes(&crate::authority::key(box_key)?)
+            .map_err(|_| "transport identity key")?
+            .verify_strict(&self.bytes()?, &sig)
+            .map_err(|_| "transport signature invalid".into())
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AttemptResult {
@@ -139,17 +200,26 @@ impl AttemptResult {
         Ok(bytes)
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !reference(&self.job) || !reference(&self.result) || !reference(&self.artifacts)
-            || self.assignment == 0 || self.attempt == 0 || self.generation == 0
-            || self.verification.len() > MAX_PROOF {
+        if !reference(&self.job)
+            || !reference(&self.result)
+            || !reference(&self.artifacts)
+            || self.assignment == 0
+            || self.attempt == 0
+            || self.generation == 0
+            || self.verification.len() > MAX_PROOF
+        {
             Err("invalid bounded attempt result".into())
-        } else { Ok(()) }
+        } else {
+            Ok(())
+        }
     }
 }
 
 /// Fresh execution receipt scope: exact attempt, resources, subject and input.
 pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<String, String> {
-    if !reference(input_digest) { return Err("invalid input digest".into()); }
+    if !reference(input_digest) {
+        return Err("invalid input digest".into());
+    }
     let mut bytes = b"commonty-control/start/v2\0".to_vec();
     bytes.extend_from_slice(&serde_json::to_vec(assignment).map_err(|e| e.to_string())?);
     bytes.extend_from_slice(input_digest.as_bytes());
@@ -159,13 +229,20 @@ pub fn start_scope(assignment: &JobAssignment, input_digest: &str) -> Result<Str
 mod authorization_bytes {
     use base64::Engine;
     use serde::{Deserialize, Deserializer, Serializer};
-    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok,S::Error> {
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
     }
-    pub fn deserialize<'de,D: Deserializer<'de>>(deserializer:D)->Result<Vec<u8>,D::Error>{
-        let encoded=String::deserialize(deserializer)?;
-        if encoded.len()>4*super::MAX_PROOF.div_ceil(3){return Err(serde::de::Error::custom("authorization bounds"))}
-        let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
-        if bytes.len()>super::MAX_PROOF{return Err(serde::de::Error::custom("authorization bounds"))}Ok(bytes)
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        if encoded.len() > 4 * super::MAX_PROOF.div_ceil(3) {
+            return Err(serde::de::Error::custom("authorization bounds"));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(serde::de::Error::custom)?;
+        if bytes.len() > super::MAX_PROOF {
+            return Err(serde::de::Error::custom("authorization bounds"));
+        }
+        Ok(bytes)
     }
 }

@@ -8,6 +8,7 @@
 //! What it has seen is kept on disk and only grows: the log never takes a
 //! removal back, and a log that drops one fails its check.
 use crate::wire::{hex, unhex32, Key};
+use commonty_accounts_core::policy::{self, Purpose};
 use commonty_accounts_worker::removed::{removed_roots, roots_by_storage};
 use commonty_accounts_worker::service::{check_more, State, PAGE};
 use commonty_accounts_worker::wire::Record;
@@ -137,6 +138,18 @@ impl Removed {
             Some(s) if !s.erased && now >= s.at.saturating_add(self.grace) => {}
             _ => return Ok(0),
         }
+        self.erase_space(data, owner)
+    }
+
+    pub fn erase_decision(&self, data: &Path, decision: &PurgeDecision) -> io::Result<u64> {
+        self.note(&[decision.storage], 0)?;
+        if self.seen.read().unwrap_or_else(|e| e.into_inner()).get(&decision.storage).is_some_and(|s| s.erased) {
+            return Ok(0);
+        }
+        self.erase_space(data, &decision.storage)
+    }
+
+    fn erase_space(&self, data: &Path, owner: &Key) -> io::Result<u64> {
         let space = data.join(owner_prefix(owner));
         let mut freed = size_of(&space);
         match fs::remove_dir_all(&space) {
@@ -190,6 +203,10 @@ pub struct UsersLog {
     agent: ureq::Agent,
 }
 
+// Constructed only from a signature-checked accepted terminal log action.
+// There is deliberately no constructor from a local clock or removed list.
+pub struct PurgeDecision { storage: Key }
+
 impl UsersLog {
     pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -234,8 +251,30 @@ impl UsersLog {
     // the whole log, fetched from where the last fetch ended and checked on
     // from the state kept: each record is checked once
     fn checked(&self) -> Result<State, String> {
+        self.checked_state()
+    }
+
+    pub fn checked_state(&self) -> Result<State, String> {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         self.fetch_on(&mut known)
+    }
+
+    pub fn purges(&self) -> Result<Vec<PurgeDecision>, String> {
+        let st = self.checked_state()?;
+        Ok(st.signin.accounts.iter().filter_map(|w| {
+            match policy::current(&st.policies, &w.account).status {
+                policy::Status::Purged { .. } => Some(PurgeDecision { storage: w.storage }),
+                _ => None,
+            }
+        }).collect())
+    }
+
+    pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String> {
+        let st = self.checked_state()?;
+        // The caller's existing membership gate separately handles legacy
+        // sealed owners absent from the users log; no new membership here.
+        Ok(st.signin.accounts.iter().find(|w| &w.storage == storage)
+            .is_none_or(|w| st.access(&w.account, purpose, now)))
     }
 
     fn fetch_on(&self, known: &mut (State, [u8; 32], u64)) -> Result<State, String> {
@@ -261,9 +300,15 @@ impl UsersLog {
 // Where a box learns each account's root in force, by storage name.
 pub trait RootSource: Send + Sync {
     fn roots(&self) -> Result<BTreeMap<Key, Key>, String>;
+    fn allows(&self, _storage: &Key, _purpose: Purpose, _now: u64) -> Result<bool, String> {
+        Err("this root source cannot verify operation policy".into())
+    }
 }
 
 impl RootSource for UsersLog {
+    fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String> {
+        UsersLog::allows(self, storage, purpose, now)
+    }
     // waits for a fetch the removal pass has under way rather than failing:
     // a busy log is not an unreadable one (the gate reads one at a time, and
     // other requests meanwhile go by the last table)
@@ -273,6 +318,9 @@ impl RootSource for UsersLog {
 }
 
 impl RootSource for std::sync::Arc<UsersLog> {
+    fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String> {
+        self.as_ref().allows(storage, purpose, now)
+    }
     fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
         self.as_ref().roots()
     }
@@ -330,6 +378,12 @@ pub struct RootGate {
 }
 
 impl RootGate {
+    // New effects need current policy, not the provisional root cache. An
+    // unreadable policy fails closed; credential and export privileges are
+    // decided by the same checked account state as writes.
+    pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> bool {
+        self.source.allows(storage, purpose, now).unwrap_or(false)
+    }
     pub fn new(source: Box<dyn RootSource>, every: u64) -> RootGate {
         RootGate {
             source,

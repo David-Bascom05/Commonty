@@ -12,6 +12,13 @@ fn fault(e: impl ToString) -> Error {
 }
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    if req.path().starts_with("/v2/") && req.path() != "/v2/maintenance" {
+        return env
+            .durable_object("CONTROL_V2")?
+            .get_by_name("fleet")?
+            .fetch_with_request(req)
+            .await;
+    }
     if req.path() != "/exchange" || req.method() != Method::Post {
         return Response::error("not found", 404);
     }
@@ -116,5 +123,14 @@ impl DurableObject for Control {
             .set_alarm(std::time::Duration::from_secs(30))
             .await?;
         Response::ok("ok")
+    }
+}
+
+#[event(scheduled)]
+async fn watchdog(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    if let Ok(namespace) = env.durable_object("CONTROL_V2") {
+        if let Ok(stub) = namespace.get_by_name("fleet") {
+            let _ = stub.fetch_with_str("https://internal/v2/maintenance").await;
+        }
     }
 }

@@ -117,6 +117,15 @@ fn run() -> Result<(), String> {
     if args.len() != 5 {
         return Err("usage: commonty-control-agent run|init CONFIG JOURNAL KEY_FILE".into());
     }
+    let raw = fs::read(&args[2]).map_err(|e| e.to_string())?;
+    if serde_json::from_slice::<serde_json::Value>(&raw)
+        .map_err(|e| e.to_string())?
+        .get("schema")
+        .and_then(|v| v.as_u64())
+        == Some(2)
+    {
+        return v2runtime::run(&args);
+    }
     let config: Config = serde_json::from_slice(&fs::read(&args[2]).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if !config.endpoint.starts_with("https://") {
@@ -167,3 +176,7 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+mod v2runtime;
+
+mod pair_server;

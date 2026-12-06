@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, RwLock};
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -70,6 +70,8 @@ pub struct Served {
 }
 
 pub struct Shared {
+    /// A completed scan makes the service usable; it is not an ownership attestation.
+    pub scanned: AtomicBool,
     pub served: RwLock<Served>,
     pub index: RwLock<Index>,
     pub state: PathBuf,
@@ -81,6 +83,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(state: &Path, public_url: &str) -> Shared {
         Shared {
+            scanned: AtomicBool::new(false),
             served: RwLock::new(Served::default()),
             index: RwLock::new(Index::load(&state.join("index"))),
             state: state.to_path_buf(),
@@ -214,6 +217,7 @@ impl Scanner {
         for (u, r) in gone {
             self.unserve(None, &u, &r, None);
         }
+        self.shared.scanned.store(true, Ordering::Release);
     }
 
     // Stops serving username/repo. With `owner`, only if that owner's is

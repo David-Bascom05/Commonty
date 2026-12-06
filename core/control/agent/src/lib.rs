@@ -38,6 +38,9 @@ pub struct Journal {
 /// Atomic rename plus fsync of file and parent. A journal loss cannot safely be
 /// treated as a fresh enrolment: the service requires an explicit init command.
 pub fn save(path: &Path, journal: &Journal) -> Result<(), String> {
+    save_value(path, journal)
+}
+pub fn save_value(path: &Path, journal: &impl Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec(journal).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("new");
     let mut out = OpenOptions::new()
@@ -138,3 +141,5 @@ pub fn apply<S: GitService>(journal: &mut Journal, service: &mut S) -> Result<()
     journal.stopped = plan.stop.clone();
     Ok(())
 }
+
+pub mod v2;

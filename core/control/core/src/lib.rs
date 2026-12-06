@@ -34,6 +34,7 @@ pub struct Issued {
 
 /// The actual assignment admission transition, used by the Worker immediately
 /// before appending the durable reservation. No mutation is returned on denial.
+#[allow(clippy::manual_map)] // Keep the explicit extracted transition/proof structure.
 pub fn issue(free: Capacity, request: Capacity, generation: u64, allowed: bool) -> Option<Issued> {
     if !allowed {
         return None;
@@ -163,4 +164,112 @@ mod tests {
         assert!(!lost(500, 1, 0, false));
         assert!(!lost(1, 500, 0, true));
     }
+}
+
+/// All scalar dimensions reserve together; a failed admission changes none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resources {
+    pub cpu_millis: u64,
+    pub memory_bytes: u64,
+    pub scratch_bytes: u64,
+}
+
+pub fn reserve_resources(free: Resources, need: Resources) -> Option<Resources> {
+    if need.cpu_millis > free.cpu_millis
+        || need.memory_bytes > free.memory_bytes
+        || need.scratch_bytes > free.scratch_bytes
+    {
+        None
+    } else {
+        Some(Resources {
+            cpu_millis: free.cpu_millis - need.cpu_millis,
+            memory_bytes: free.memory_bytes - need.memory_bytes,
+            scratch_bytes: free.scratch_bytes - need.scratch_bytes,
+        })
+    }
+}
+
+/// Used for each constrained resource in a staged, all-or-none reservation.
+pub fn reserve_units(free: u64, need: u64) -> Option<u64> {
+    free.checked_sub(need)
+}
+
+/// Demand has already been bounded by the service contract and trusted ingress.
+/// Missing adapters use baseline. Ceiling division avoids addition overflow.
+pub fn desired_replicas(minimum: u64, maximum: u64, demand: u64, per_instance: u64) -> u64 {
+    if maximum < minimum || per_instance == 0 {
+        minimum
+    } else {
+        let whole = demand / per_instance;
+        let rounded = if demand % per_instance == 0 {
+            whole
+        } else {
+            whole.saturating_add(1)
+        };
+        rounded.max(minimum).min(maximum)
+    }
+}
+
+pub fn scale_down_ready(low_since: u64, now: u64) -> bool {
+    now >= low_since && now - low_since >= 300
+}
+
+/// Routine balancing/scaling never interrupts finite work. A pressure event
+/// must describe an imminent essential-service failure after alternatives fail.
+pub fn may_interrupt_job(
+    canceled: bool,
+    excluded: bool,
+    emergency: bool,
+    alternatives_exhausted: bool,
+) -> bool {
+    canceled || excluded || (emergency && alternatives_exhausted)
+}
+
+/// Receiver equality is essential: an untrusted executor may not invent a
+/// greater fence. Epoch advancement is a separately authenticated transition.
+pub fn fence_matches(
+    current_epoch: u64,
+    current_generation: u64,
+    grant_epoch: u64,
+    grant_generation: u64,
+) -> bool {
+    current_epoch == grant_epoch && current_generation == grant_generation
+}
+
+/// Accepted receiver authority never moves backward, even during restore.
+pub fn advance_fence(
+    current_epoch: u64,
+    current_generation: u64,
+    next_epoch: u64,
+    next_generation: u64,
+) -> bool {
+    next_epoch > current_epoch
+        || (next_epoch == current_epoch && next_generation >= current_generation)
+}
+
+/// Resource authority is scoped to one job, recipient and bounded lifetime.
+/// The adapter checks the signed grant and exact opaque names before this gate.
+pub fn grant_live(
+    now: u64,
+    expires: u64,
+    revoked: bool,
+    job_matches: bool,
+    recipient_matches: bool,
+) -> bool {
+    !revoked && now < expires && job_matches && recipient_matches
+}
+
+/// Reserve finite runner minutes without an overflowing used+held sum.
+pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) -> Option<u64> {
+    if spent > limit || reserved > limit - spent || requested > limit - spent - reserved {
+        None
+    } else {
+        Some(reserved + requested)
+    }
+}
+
+/// The physical pairing adapter verifies both independent signatures and binds
+/// exact box/epoch/purpose before committing its one-time-consent journal.
+pub fn pairing_allowed(secret: bool, challenge: bool, same_box: bool, same_epoch: bool, purpose: bool, fresh: bool, unused_or_same: bool) -> bool {
+    secret && challenge && same_box && same_epoch && purpose && fresh && unused_or_same
 }

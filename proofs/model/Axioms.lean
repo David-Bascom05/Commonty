@@ -372,12 +372,56 @@ import Fleet
 #print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
 #print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity
 
+#print axioms Control.all_conserved
+#print axioms Control.all_or_none
+#print axioms Control.receipt_one_use
+#print axioms Control.expired_receipt
+#print axioms Control.stale_revision
+#print axioms Control.hold_settles_once
+#print axioms Control.settlement_conserved
+#print axioms Control.staged_invisible
+#print axioms Control.publish_survives
+#print axioms Control.eligible_progress
+#print axioms Accounts.Export.banned_upload_denied
+#print axioms Accounts.Export.banned_jobs_denied
+#print axioms Accounts.Export.banned_participation_denied
+#print axioms Accounts.Export.export_read_until_deadline
+#print axioms Accounts.Export.export_repair_until_deadline
+#print axioms Accounts.Export.credential_maintenance_preserved
+#print axioms Accounts.Export.non_admin_refused
+#print axioms Accounts.Export.stale_revision_refused
+#print axioms Accounts.Export.ban_deadline_exact
+#print axioms Accounts.Export.extension_preserves_ban
+#print axioms Accounts.Export.purge_before_deadline_refused
+#print axioms Accounts.Export.extension_invalidates_old_purge
+#print axioms Accounts.Export.terminal_purge_refuses_extension
+#print axioms Accounts.Export.terminal_purge_refuses_every_change
+#print axioms Accounts.Export.purged_data_never_read
+#print axioms Accounts.Export.owner_absent_refused
+#print axioms Accounts.Export.pause_immediately_unavailable
+#print axioms Accounts.Export.retire_immediately_unavailable
+#print axioms Accounts.Export.retired_never_resumes
+#print axioms Accounts.Export.revoked_never_resumes
+#print axioms Accounts.Export.changed_registry_refused
+#print axioms Accounts.Export.omitted_subject_refused
+#print axioms Accounts.Export.target_blinds_to_zero
+#print axioms Accounts.Export.nonzero_cannot_classify_target_as_other
+#print axioms Accounts.Export.complete_partition_marks_every_target
+
 #print axioms CI.step_valid
+
 #print axioms CI.trace_valid
+
 #print axioms CI.no_repeat_execution_or_publication
+
 #print axioms CI.unknown_never_restarts
+
 #print axioms CI.outage_keeps_computation
+
 #print axioms CI.private_requires_owner
+
 #print axioms CI.stale_policy_cannot_start
+
 #print axioms CI.expired_cannot_start
+
 #print axioms CI.another_attempt_cannot_start
