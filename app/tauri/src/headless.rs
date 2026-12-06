@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// The test asked for, if any
 pub fn wanted(args: &[String]) -> Option<&'static str> {
-    ["--walk", "--frame-test"].into_iter().find(|t| args.iter().any(|a| a == t))
+    ["--walk", "--frame-test", "--agent-test"].into_iter().find(|t| args.iter().any(|a| a == t))
 }
 
 /// The display number of an X display name (`:99`, `:99.0`,
@@ -57,6 +57,8 @@ pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)> {
         ("XDG_CACHE_HOME", root.join("cache")),
         ("XDG_CONFIG_HOME", root.join("config")),
         ("XDG_STATE_HOME", root.join("state")),
+        // the agent's socket, in a folder of the test's own
+        ("XDG_RUNTIME_DIR", root.join("run")),
     ]
 }
 
@@ -133,6 +135,7 @@ mod tests {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(wanted(&a(&["app", "--walk"])), Some("--walk"));
         assert_eq!(wanted(&a(&["app", "--frame-test"])), Some("--frame-test"));
+        assert_eq!(wanted(&a(&["app", "--agent-test"])), Some("--agent-test"));
         assert_eq!(wanted(&a(&["app", "--smoke"])), None);
         assert_eq!(wanted(&a(&["app"])), None);
     }

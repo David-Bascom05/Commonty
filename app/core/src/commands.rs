@@ -29,6 +29,7 @@ pub const COMMANDS: &[&str] = &[
     "git",
     "scan_code",
     "org",
+    "agent",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -78,6 +79,9 @@ pub struct Status {
     pub git_read_only: bool,
     /// organisations and spaces are shown (`org::ORGANISATIONS`)
     pub organisations: bool,
+    /// Developer settings is offered: a computer, whose terminal can use the
+    /// app (docs/design/agent.md); phones have none
+    pub developer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

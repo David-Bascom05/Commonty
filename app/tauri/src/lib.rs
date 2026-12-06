@@ -1,6 +1,8 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
 mod account;
+mod agent;
+mod agenttest;
 mod background;
 mod boxes;
 mod commands;
@@ -73,6 +75,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::org,
+        commands::agent,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -107,7 +110,15 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             let device = window.state::<Device>();
-            device.lock(Why::WindowClosed);
+            // off the main thread: a program's request under way may
+            // hold the state; programs are cut off at once all the same
+            device.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let app = window.app_handle().clone();
+            std::thread::spawn(move || {
+                let d = app.state::<Device>();
+                d.lock(Why::WindowClosed);
+                d.locking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            });
             // with background on, closing hides to the tray, locked
             if cfg!(desktop) && device.settings().background {
                 api.prevent_close();
@@ -135,6 +146,7 @@ pub fn run() {
         std::process::exit(if problems.is_empty() { 0 } else { 1 });
     }
     smoke::start();
+    agenttest::start();
     frametest::start();
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
@@ -148,10 +160,12 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = Device::open(&dir);
+            let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             app.manage(device);
+            app.manage(agent::Agent::default());
+            agent::start(app.handle());
 
             #[cfg(desktop)]
             {
@@ -176,6 +190,7 @@ pub fn run() {
                 android::background_test();
             }
             walk::run(app.handle().clone());
+            agenttest::run(app.handle().clone());
             #[cfg(any(desktop, target_os = "android"))]
             updater::start(app.handle().clone());
             // the phone keeps the app running while it is unlocked, and no longer

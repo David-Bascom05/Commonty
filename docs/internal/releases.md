@@ -69,7 +69,9 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 1. Set the version, `0.N.0`, in `app/tauri/Cargo.toml` and
    `app/tauri/tauri.conf.json`.
-2. Build the installers and updater packages (CI), and the Android APK
+2. Build the installers and updater packages (CI; each carries the
+   commands Developer settings puts on PATH, `commonty-cli`,
+   `git-remote-commonty` and `git-lfs-commonty`, beside the app), and the Android APK
    from the same commit with Nix (`nix build .#android-apk`, or the
    `android-apk` check on a build machine): `result/commonty.apk`,
    unsigned. Two builds of the same commit (2026-12-05, the PC and the

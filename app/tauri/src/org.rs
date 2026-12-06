@@ -16,7 +16,7 @@ use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
 use commonty_accounts_worker::orgs::{op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
 use commonty_app_core::org::{At, Org, Who};
-use commonty_storage::keys::{DeviceKey, KeySigner};
+use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -689,24 +689,12 @@ impl Device {
                 Ok(view(&id, name, &r.access, &account, &names))
             }
             _ => {
-                let again = |pin: &Option<Zeroizing<String>>| self.ask_again_org(pin);
+                let again = |pin: &Option<Zeroizing<String>>| self.ask_again(pin);
                 let id = change(action, &live, &account, &names, &again)?;
                 let r = live.read(&id)?;
                 Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
             }
         }
-    }
-
-    /// The device key again, through the key store's own check: it must be
-    /// the key in use (as `manage` asks for revokes)
-    fn ask_again_org(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String> {
-        let pin = pin.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty());
-        let again = crate::devkey::HeldKey::load(self.store.as_ref(), pin)?;
-        let me = self.with_client(|c| Ok(c.device_key().public()))?;
-        if again.public() != me {
-            return Err("that is not this device's key".into());
-        }
-        Ok(())
     }
 
     // which record is each organisation's, as this device first saw it

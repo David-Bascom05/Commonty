@@ -8,7 +8,7 @@
 { pkgs, lib, ... }:
 let
   system = pkgs.stdenv.hostPlatform.system;
-  device = self.packages.${system}.git;
+  device = self.packages.${system}.git-testing;
   box = self.packages.${system}.git-box;
   storage = self.packages.${system}.storage;
 in

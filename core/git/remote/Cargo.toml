@@ -1,6 +1,6 @@
 [package]
 name = "commonty-git"
-description = "Commonty git on a device: git-remote-commonty, signed branch tips, repositories kept by storage"
+description = "Commonty git on a device: git-remote-commonty and git-lfs-commonty through the app, signed branch tips, repositories kept by storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,11 +13,11 @@ gix = { version = "0.91", default-features = false, features = ["sha1"] }
 # a pack taken in without git, on phones (gixops.rs)
 gix-pack = { version = "0.78", default-features = false, features = ["streaming-input", "sha1"] }
 commonty-storage = { path = "../../storage/store" }
-commonty-storage-net = { path = "../../storage/net" }
+# the Commonty app's agent: the commands reach it, the app answers through serve.rs
+commonty-agent = { path = "../../../app/agent" }
 blake3 = "1"
 sha2 = "0.10"
 ed25519-dalek = "2"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
@@ -28,10 +28,6 @@ tempfile = "3"
 [[bin]]
 name = "git-remote-commonty"
 path = "src/bin/git-remote-commonty.rs"
-
-[[bin]]
-name = "commonty-git"
-path = "src/bin/commonty-git.rs"
 
 [[bin]]
 name = "git-lfs-commonty"

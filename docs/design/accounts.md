@@ -623,10 +623,10 @@ Not yet:
   end to end: keys by record epoch and generation, a revoked device or a
   removed account cut off from the next key, a Worker that reorders,
   withholds or holds junk waited out or read past, a device too far behind
-  added again. Open from the second review (2026-12-05): asking again is
-  only a real check where the device key needs a PIN (Linux): Windows, Mac
-  and Android need a user-presence check per action (revokes have the same
-  gap). Older data is not yet re-encrypted after a set moves on.
+  added again. Sharing and revokes use the same per-action confirmation:
+  the device PIN on Linux, Windows Hello, Mac LocalAuthentication or
+  Android's presence prompt. Real hardware still needs exercising, as
+  described above. Older data is not yet re-encrypted after a set moves on.
 - The users Worker's MLS memory (worker/src/mls.rs, 2026-12-05): bytes are
   counted per way in each group and per account across groups, for the
   account that posted, until they leave the window, and posts an hour per

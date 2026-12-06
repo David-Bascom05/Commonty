@@ -18,10 +18,16 @@ owner's device.
 
 ## How it is built
 
-- Repositories are kept by storage. `git-remote-commonty`, written in Rust on
-  gitoxide (git as a Rust library), packs a repository on the device, encrypts
-  it and stores it. Branches are signed records; a push to a branch that moved
-  since the device last saw it is refused, as git does.
+- Repositories are kept by storage. `git-remote-commonty`, written in Rust,
+  hands the Commonty app a pack of the new commits; the app (the device's one
+  holder of keys, agent.md) checks it in its own copy, encrypts it and stores
+  it. Branches are signed records; a push to a branch that moved since the
+  device last saw it is refused, as git does.
+- The terminal's commands hold no key: `git-remote-commonty`,
+  `git-lfs-commonty` and `commonty git …` reach the running app, which must
+  have Developer settings on (agent.md). Locked, a command at a terminal
+  waits for the PIN; the app asks before a force-push, a push that deletes
+  a branch or tag, going public and deleting a repository.
 - The site is `git.commonty.org`. It takes that name from the old system; the
   rest of the old system is left as it is.
 - Repositories are named `owner/repo`. An owner is a person, and later an
@@ -109,9 +115,9 @@ Decided 2026-12-05 (David approved the direction).
   `lfs.customtransfer.commonty.path=git-lfs-commonty`,
   `lfs.customtransfer.commonty.concurrent=false` and `lfs.locksverify=false`,
   and git-lfs's filters when git-lfs is installed and nothing sets them.
-  `commonty-git name`, the device's one setup step, also sets git-lfs's
-  filters for the user (`git lfs install`) when none are set, so a file is
-  taken in as a pointer from the first `git add`. The agent is used for
+  Turning Developer settings on also sets git-lfs's filters for the user
+  (`git lfs install --skip-repo`) when none are set, so a file is taken in
+  as a pointer from the first `git add`. The agent is used for
   every remote of such a repository: a repository on Commonty keeps its
   large files on Commonty.
 - Limits: a file in git stays at most 100 MB; an LFS object at most 5 GB.
@@ -120,10 +126,10 @@ Decided 2026-12-05 (David approved the direction).
   objects pointers in the repository's own signed commits name (its packs
   are read for them on the device), never what a box lists, each through a
   file in the device's folder, checked against its oid and size before it
-  is written anywhere. Going private, an object no box gives back whole is
-  taken from the repository's own `.git/lfs` when the command runs in a
-  clone; failing that, going private stops, naming the objects, and the
-  repository stays public. `commonty-git private <repo> --lose-missing`
+  is written anywhere. Going private, an object no box gives back whole
+  stops it, naming the objects, and the repository stays public: push them
+  again from a clone that has them (`git lfs push --all`), or
+  `commonty git private <repo> --lose-missing`
   goes private without them (they are gone): a box can then hold
   going private up only until the owner says so, and nothing is ever left
   in the clear to get there. Going public that fails part
@@ -350,13 +356,13 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   put back changes nothing it serves. A box that missed
   a push serves the older tip until the owner's device reaches it again; the
   device writes a public repository to every box it reaches.
-- Going public: `commonty-git public <repo>` copies its packs and records,
+- Going public: `commonty git public <repo>` copies its packs and records,
   unencrypted, into `git/pub/<repo>/` in the owner's space on every box the
   device reaches, with a newer repository record saying public. Going back:
-  `commonty-git private <repo>` writes it into storage again, encrypted,
+  `commonty git private <repo>` writes it into storage again, encrypted,
   leaves a newer record saying private on the boxes (they stop serving it at
   once), and deletes the public copy from every box it reaches; boxes away
-  then are cleaned by running `commonty-git private` again. A clone
+  then are cleaned by running `commonty git private` again. A clone
   someone already made cannot be taken back.
 - Large files: a file over 100 MB is refused at push, naming it (GitHub
   refuses there too); larger files go in Git LFS (Large files). A
@@ -372,8 +378,9 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   public repository under a username only when the names log says that
   username's account has that owner's storage name, its first root (which
   stays when the recovery key is replaced, storage.md), and the box holds a
-  valid chain for it. The device is told
-  its own username once: `commonty-git name <username>`.
+  valid chain for it. The app knows its account's username; a `commonty://`
+  address naming another owner is refused with the HTTPS address to clone
+  instead.
 - Public repositories are full copies on every box the device reaches; they
   are not erasure-coded (the ratio question goes away for them).
 - Raw files are served with `Content-Security-Policy: sandbox` and as plain
@@ -566,11 +573,15 @@ Built (`core/git/`):
 - `commonty-git-core`: the pure rules (repository, ref and topic names; the
   fold of tip records, conflicts, the next number, never going back),
   property-tested and modelled in Lean (`proofs/model/Git`).
-- `commonty-git` (`core/git/remote`): `git-remote-commonty`, the signed tip
-  and repository records, a repository kept by storage (private) or written
-  to every box (public), going public and back, the 100 MB limit; and
-  `commonty-git` (`name`, `owner`, `list`, `public`, `private`, `describe`),
-  and `git-lfs-commonty`, git-lfs's transfer agent (Large files).
+- `commonty-git` (`core/git/remote`): `git-remote-commonty` and
+  `git-lfs-commonty` (git-lfs's transfer agent, Large files) as the app's
+  clients, and the app's side (`serve.rs`): the signed tip and repository
+  records, a repository kept by storage (private) or written to every box
+  (public), going public and back, the 100 MB limit. `commonty git` (`list`,
+  `public`, `private`, `describe`, `delete`) is the member's `commonty`
+  command (agent.md). The file-key `commonty-git` is gone;
+  `core/git/testing` answers the tests for devices whose keys are in files,
+  never in a member's build.
   A public push, going public and a public description need every box the
   device knows to answer and a repository record no older than the device
   has seen, so a device that missed the repository going private writes

@@ -13,6 +13,9 @@ pub struct Settings {
     /// the space the app was last in: an organisation's access record (hex),
     /// or none for the person's own
     pub space: Option<String>,
+    /// Developer settings: programs on this computer may use the app
+    /// (docs/design/agent.md). Turned on with the PIN, never by `set`
+    pub developer: bool,
 }
 
 impl Default for Settings {
@@ -22,6 +25,7 @@ impl Default for Settings {
             autostart: true,
             idle_minutes: DEFAULT_IDLE_MINUTES,
             space: None,
+            developer: false,
         }
     }
 }
@@ -55,6 +59,7 @@ impl Settings {
                     },
                 };
             }
+            "developer" => return Err("turned on in Developer settings, with the PIN".into()),
             _ => return Err(format!("no setting {name:?}")),
         }
         Ok(())
@@ -69,7 +74,7 @@ mod tests {
     #[test]
     fn defaults_and_damage() {
         let d = Settings::default();
-        assert!(d.background && d.autostart && d.idle_minutes == 30);
+        assert!(d.background && d.autostart && d.idle_minutes == 30 && !d.developer);
         assert_eq!(Settings::parse(b"not json"), d);
         assert!(!Settings::parse(br#"{"background":false}"#).background);
         assert_eq!(Settings::parse(br#"{"background":false}"#).idle_minutes, 30);
@@ -85,6 +90,8 @@ mod tests {
         assert!(s.set("idleMinutes", &json!(MOST_IDLE_MINUTES + 1)).is_err());
         assert!(s.set("autostart", &json!("yes")).is_err());
         assert!(s.set("updates", &json!(false)).is_err());
+        assert!(s.set("developer", &json!(true)).is_err(), "only with the PIN");
+        assert!(!s.developer);
         assert_eq!(s.idle_minutes, 5);
         let k = "ab".repeat(32);
         s.set("space", &json!(k)).unwrap();

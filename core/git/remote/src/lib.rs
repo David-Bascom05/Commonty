@@ -1,8 +1,9 @@
 //! Commonty git on a device (docs/design/git.md): `git-remote-commonty`,
 //! which lets stock git clone, fetch and push `commonty://owner/repo`, the
-//! signed records a repository is made of, and `commonty-git`, the owner's
-//! command for what git has no words for (going public, a description), and
-//! `git-lfs-commonty`, stock git-lfs's transfer agent for the large files.
+//! signed records a repository is made of, `git-lfs-commonty`, stock
+//! git-lfs's transfer agent for the large files, and the app's side of both
+//! (`serve`): the commands hold no key and reach the Commonty app
+//! (docs/design/agent.md).
 
 pub mod app;
 pub mod area;
@@ -13,3 +14,4 @@ pub mod helper;
 pub mod lfs;
 pub mod record;
 pub mod repo;
+pub mod serve;

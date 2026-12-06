@@ -1,7 +1,7 @@
 [package]
 name = "commonty-app"
 description = "The Commonty app: the only way to open private things (docs/design/app.md)"
-version = "0.5.0"
+version = "0.6.0"
 edition.workspace = true
 license.workspace = true
 rust-version = "1.90"
@@ -41,6 +41,8 @@ commonty-storage = { path = "../../core/storage/store" }
 # Git: the member's repositories mirrored from storage and read for the
 # window (core/git/remote, `commonty_git::app`)
 commonty-git = { path = "../../core/git/remote" }
+# Developer settings: programs on this computer use the app (docs/design/agent.md)
+commonty-agent = { path = "../agent" }
 # the app's own connections to the boxes, straight or through the relay
 commonty-storage-net = { path = "../../core/storage/net" }
 # custom-protocol: the window serves only the bundled pages, never a dev server

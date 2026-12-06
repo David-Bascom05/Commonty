@@ -1,0 +1,66 @@
+//! Developer settings in the window (docs/design/agent.md): what the window
+//! may ask of the agent through its one `agent` command, checked here. The
+//! PIN for turning it on comes beside the action, in memory that is wiped
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum Agent {
+    /// on or off, the programs that used it, the question showing
+    State,
+    /// asks the PIN (the key store's own check where there is none)
+    TurnOn,
+    TurnOff,
+    /// the person's Allow or Deny to the question showing
+    Answer { id: u64, allow: bool },
+    /// a program's approval and connections ended
+    Stop { key: String },
+}
+
+impl Agent {
+    /// What the window sent: one of these, with no field it does not have
+    pub fn parse(v: serde_json::Value) -> Result<Agent, String> {
+        let a: Agent = serde_json::from_value(v.clone()).map_err(|_| "not a Developer settings action".to_string())?;
+        let fields: &[&str] = match a {
+            Agent::State | Agent::TurnOn | Agent::TurnOff => &["do"],
+            Agent::Answer { .. } => &["do", "id", "allow"],
+            Agent::Stop { .. } => &["do", "key"],
+        };
+        let sent = v.as_object().ok_or("not a Developer settings action")?;
+        if sent.keys().any(|k| !fields.contains(&k.as_str())) {
+            return Err("not a Developer settings action".into());
+        }
+        a.check()?;
+        Ok(a)
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        if let Agent::Stop { key } = self {
+            let ok = !key.is_empty() && key.len() <= 48 && key.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+            if !ok {
+                return Err("not a program".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(v: serde_json::Value) -> Result<Agent, String> {
+        Agent::parse(v)
+    }
+
+    #[test]
+    fn only_these_and_checked() {
+        assert_eq!(parse(json!({ "do": "state" })).unwrap(), Agent::State);
+        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true });
+        assert!(parse(json!({ "do": "stop", "key": "123-456" })).is_ok());
+        assert!(parse(json!({ "do": "stop", "key": "../x" })).is_err());
+        assert!(parse(json!({ "do": "turnOn", "pin": "123456" })).is_err(), "the PIN never rides in the action");
+        assert!(parse(json!({ "do": "install", "path": "/usr/bin" })).is_err());
+    }
+}

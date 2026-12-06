@@ -1,7 +1,9 @@
 //! A git world of its own, for the walk and the end-to-end git test: a
 //! device's storage with two boxes that are folders, the app's copies beside
 //! it (`commonty_git::app`, as the window's `git` command uses it), and stock
-//! git pushing through `git-remote-commonty`, which must be on PATH
+//! git pushing through `git-remote-commonty`, answered for the world's
+//! device by `commonty-test-agent` (both must be on PATH; the agent holds
+//! the world's keys in files, as no member's device does)
 use commonty_git::app::Action;
 use commonty_storage::client::Client;
 use serde_json::Value;
@@ -32,6 +34,34 @@ impl World {
         Ok(w)
     }
 
+    /// The world's agent, started once: it ends when this process does
+    /// (its standard input closes)
+    pub fn agent(&self) -> Result<PathBuf, String> {
+        static AGENTS: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::process::Child)>> = std::sync::Mutex::new(Vec::new());
+        let mut agents = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, a, _)) = agents.iter().find(|(s, _, _)| *s == self.storage()) {
+            return Ok(a.clone());
+        }
+        let address = self.root.join("agent").join("agent.sock");
+        let mut child = Command::new("commonty-test-agent")
+            .arg("serve")
+            .arg(self.storage())
+            .arg(&self.username)
+            .arg(&address)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("commonty-test-agent: {e}"))?;
+        let mut line = String::new();
+        let out = child.stdout.take().ok_or("commonty-test-agent: no output")?;
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut line).map_err(|e| e.to_string())?;
+        if line.trim() != "ready" {
+            return Err(format!("commonty-test-agent did not start: {line}"));
+        }
+        agents.push((self.storage(), address.clone(), child));
+        Ok(address)
+    }
+
     pub fn storage(&self) -> PathBuf {
         self.root.join("storage")
     }
@@ -56,7 +86,7 @@ impl World {
             .env("GIT_AUTHOR_EMAIL", format!("{}@commonty.org", self.username))
             .env("GIT_COMMITTER_NAME", &self.username)
             .env("GIT_COMMITTER_EMAIL", format!("{}@commonty.org", self.username))
-            .env("COMMONTY_STORAGE_DIR", self.storage())
+            .env("COMMONTY_AGENT", self.agent()?)
             .output()
             .map_err(|e| format!("git {args:?}: {e}"))?;
         if !o.status.success() {

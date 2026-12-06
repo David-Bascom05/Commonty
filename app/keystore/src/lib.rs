@@ -19,6 +19,8 @@ pub use {secret::SecretStore, tpm::TpmStore};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+mod hello;
+#[cfg(windows)]
 pub use windows::{DpapiStore, PlatformStore};
 #[cfg(target_os = "macos")]
 mod macos;
@@ -79,6 +81,16 @@ pub trait KeyStore: Send + Sync {
     fn put(&self, name: &str, secret: &[u8], pin: Option<&str>) -> Result<()>;
     /// the secret kept under `name`, if there is one
     fn get(&self, name: &str, pin: Option<&str>) -> Result<Option<Secret>>;
+    /// The person, here now, before something an unlocked app alone may
+    /// not do (revoking, a new way in, handing over, letting programs in):
+    /// asked every time. A store whose key wants the PIN is that check
+    /// already, as the key is opened with it again; the others ask the
+    /// system for the person (Windows Hello, the Mac's password or Touch
+    /// ID). `reason` is shown where the system shows one
+    fn presence(&self, reason: &str) -> Result<()> {
+        let _ = reason;
+        Ok(())
+    }
 }
 
 /// Names are the app's own: short, lowercase, no paths

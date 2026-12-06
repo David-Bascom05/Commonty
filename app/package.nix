@@ -72,14 +72,21 @@ let
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
-    version = "0.5.0";
+    version = "0.6.0";
     inherit src;
     cargoLock.lockFile = ../Cargo.lock;
     # lto, one codegen unit, stripped
     buildType = "app";
+    # with the commands Developer settings puts on PATH (docs/design/agent.md),
+    # kept in lib/commonty: not on the system's PATH, and not wrapped (the
+    # wrapper would wrap bin and libexec), so they are the bytes the app copies
     cargoBuildFlags = [
       "-p"
       "commonty-app"
+      "-p"
+      "commonty-agent"
+      "-p"
+      "commonty-git"
     ];
     cargoTestFlags = [
       "-p"
@@ -119,6 +126,12 @@ let
       gtk3
       librsvg
     ];
+    postInstall = ''
+      mkdir -p $out/lib/commonty
+      for c in commonty-cli git-remote-commonty git-lfs-commonty; do
+        mv $out/bin/$c $out/lib/commonty/
+      done
+    '';
     # the tray icon's library is opened at run time
     # and git after the system's own, for Git
     preFixup = ''
@@ -202,6 +215,28 @@ if runTests then
         written=$(find $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_CONFIG_HOME -mindepth 1)
         [ -z "$written" ] || { echo "the walk wrote into the real folders: $written" >&2; exit 1; }
         grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' stderr
+        cat $out
+      '';
+    }
+    {
+      # Developer settings from end to end: turned on in the window, stock
+      # git and the commonty command through the app, the questions answered
+      # in the window, a locked app making a command wait, Stop, the lock
+      # (tauri/src/agenttest.rs)
+      name = "agent";
+      path = pkgs.runCommand "commonty-app-agent" {
+        nativeBuildInputs = [ xvfb-run dbus git pkgs.util-linux pkgs.coreutils pkgs.bash ];
+      } ''
+        export HOME=$(mktemp -d)
+        export XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config XDG_CACHE_HOME=$HOME/cache
+        export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+        export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+        export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
+        timeout 900 xvfb-run -a -s "-screen 0 1280x800x24" \
+          dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
+          ${app}/bin/commonty-app --agent-test > $out 2> stderr || { cat stderr >&2; exit 1; }
+        grep 'agent test:' stderr >&2
         cat $out
       '';
     }

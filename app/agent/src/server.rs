@@ -1,0 +1,460 @@
+//! The app's side of the door (docs/design/agent.md): each connection's
+//! program read from the kernel, nothing served while locked, every request
+//! checked at the edge (proto.rs), asked about when it must be, and handed
+//! to the app. Locking and Stop end connections
+use crate::frame::{self, Frame};
+use crate::gate::{Decision, Gate, Row};
+use crate::ipc::{Closer, Listener, Peer, Stream};
+use crate::peer::{self, Program};
+use crate::proto::{self, Answer, Hello, Request, Risk, Service, MOST_JSON};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+pub const UNLOCK: &str = "Unlock Commonty to continue";
+pub const LOCKED: &str = "Commonty is locked: unlock it to continue";
+pub const WAITING: &str = "Waiting for you in the Commonty app";
+const MOST_CONNECTIONS: usize = 32;
+const UNLOCK_WAIT: Duration = Duration::from_secs(600);
+
+/// What the person is asked
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question {
+    Use { program: Program, service: Service },
+    Risk { program: Program, risk: Risk },
+}
+
+impl Question {
+    pub fn program(&self) -> &Program {
+        match self {
+            Question::Use { program, .. } | Question::Risk { program, .. } => program,
+        }
+    }
+
+    /// "<Program> wants to use Git", "<Program> wants to force-push main …"
+    pub fn words(&self) -> String {
+        match self {
+            Question::Use { program, service } => format!("{} wants to use {}", program.label(), service.name()),
+            Question::Risk { program, risk } => format!("{} wants to {}", program.label(), risk.words()),
+        }
+    }
+}
+
+/// What a request answers: JSON, or JSON and then streams of bytes
+pub enum Reply {
+    Json(Value),
+    Then(Value, Vec<Box<dyn Read + Send>>),
+}
+
+/// The app, as the agent needs it
+pub trait Backend: Send + Sync + 'static {
+    /// The lock's epoch while unlocked; None while locked. A new epoch is a
+    /// new sitting: what was allowed before it is not
+    fn session(&self) -> Option<u64>;
+    /// The app's unlock window, brought up
+    fn show_unlock(&self);
+    /// The person's answer, Allow (true) or Deny; false on no answer in
+    /// time or a lock meanwhile
+    fn ask(&self, q: &Question) -> bool;
+    /// One request, already checked. `input`: the bytes that came with it,
+    /// in a file. `confirm` asks the person about a risk found on the way
+    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> bool) -> Result<Reply, String>;
+    /// Developer settings' list changed
+    fn changed(&self) {}
+    /// The account's username, told to each program that is allowed in
+    fn username(&self) -> Option<String> {
+        None
+    }
+}
+
+struct Conn {
+    id: u64,
+    program: Program,
+    closer: Closer,
+}
+
+pub struct Server {
+    backend: Arc<dyn Backend>,
+    gate: Mutex<Gate>,
+    conns: Mutex<Vec<Conn>>,
+    tmp: PathBuf,
+    address: PathBuf,
+    stopped: AtomicBool,
+    next: AtomicU64,
+    raised: Mutex<Option<Instant>>,
+    // every connection being handled, asked about or not
+    open: std::sync::atomic::AtomicUsize,
+}
+
+fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn say(s: &mut Stream, a: Answer) -> bool {
+    frame::answer(s, &a).is_ok()
+}
+
+/// A folder only this user can open (0700 on Unix): bytes that came in are
+/// plaintext until stored
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// A new file only this user can read (0600 on Unix)
+pub fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+}
+
+// a file for bytes that came in, removed when dropped
+struct Incoming(PathBuf);
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl Server {
+    /// Answering at `listener`'s address. `tmp`: a folder of the app's own
+    /// for bytes that come in; emptied now
+    pub fn start(backend: Arc<dyn Backend>, listener: Listener, tmp: &Path) -> Arc<Server> {
+        let _ = private_dir(tmp);
+        if let Ok(d) = std::fs::read_dir(tmp) {
+            for e in d.flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let server = Arc::new(Server {
+            backend,
+            gate: Mutex::new(Gate::default()),
+            conns: Mutex::new(Vec::new()),
+            tmp: tmp.to_path_buf(),
+            address: listener.path().to_path_buf(),
+            stopped: AtomicBool::new(false),
+            next: AtomicU64::new(1),
+            raised: Mutex::new(None),
+            open: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let s = server.clone();
+        std::thread::spawn(move || s.accept_loop(listener));
+        let s = Arc::downgrade(&server);
+        std::thread::spawn(move || {
+            let mut was = s.upgrade().and_then(|s| s.backend.session());
+            let mut ticks = 0u64;
+            while let Some(s) = s.upgrade() {
+                if s.stopped.load(Ordering::SeqCst) {
+                    return;
+                }
+                let is = s.backend.session();
+                if was.is_some() && is != was {
+                    s.locked();
+                }
+                if is.is_some() {
+                    *guard(&s.raised) = None;
+                }
+                was = is;
+                ticks += 1;
+                if ticks % 50 == 0 {
+                    guard(&s.gate).forget_ended(peer::alive);
+                }
+                drop(s);
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        server
+    }
+
+    fn accept_loop(self: Arc<Self>, listener: Listener) {
+        loop {
+            let r = listener.accept();
+            if self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            match r {
+                Ok((mut s, peer)) => {
+                    // counted from the moment they connect, not once allowed
+                    if self.open.fetch_add(1, Ordering::SeqCst) >= MOST_CONNECTIONS {
+                        self.open.fetch_sub(1, Ordering::SeqCst);
+                        say(&mut s, Answer::Error("too many programs are connected".into()));
+                        continue;
+                    }
+                    let me = self.clone();
+                    std::thread::spawn(move || {
+                        let m = me.clone();
+                        me.handle(s, peer);
+                        m.open.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+                Err(e) => {
+                    eprintln!("agent: {e}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+
+    /// No more connections; every one there is ends
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.cut(|_| true);
+        // the accept under way wakes and sees it stopped
+        let _ = crate::ipc::connect(&self.address);
+    }
+
+    /// The app locked: every approval, denial and connection ends
+    pub fn locked(&self) {
+        guard(&self.gate).lock();
+        self.cut(|_| true);
+        self.backend.changed();
+    }
+
+    /// Stop beside a program: its approvals and its connections end
+    pub fn stop_program(&self, key: &str) -> bool {
+        let p = guard(&self.gate).stop(key);
+        if let Some(p) = &p {
+            self.cut(|c| &c.program == p);
+        }
+        self.backend.changed();
+        p.is_some()
+    }
+
+    pub fn rows(&self) -> Vec<Row> {
+        guard(&self.gate).rows()
+    }
+
+    fn cut(&self, which: impl Fn(&Conn) -> bool) {
+        let mut conns = guard(&self.conns);
+        for c in conns.iter().filter(|c| which(c)) {
+            c.closer.close();
+        }
+        conns.retain(|c| !which(c));
+    }
+
+    // once while it stays locked: a program cannot keep pulling the window
+    // to the front
+    fn raise(&self) {
+        let mut r = guard(&self.raised);
+        if r.is_none() {
+            *r = Some(Instant::now());
+            self.backend.show_unlock();
+        }
+    }
+
+    /// Unlocked, the sitting's epoch; locked, a person at a terminal waits
+    /// for the PIN and a background command is told at once
+    fn wait_unlocked(&self, s: &mut Stream, interactive: bool) -> Option<u64> {
+        if let Some(e) = self.backend.session() {
+            return Some(e);
+        }
+        if !interactive {
+            say(s, Answer::Error(LOCKED.into()));
+            return None;
+        }
+        if !say(s, Answer::Wait(UNLOCK.into())) {
+            return None;
+        }
+        self.raise();
+        let started = Instant::now();
+        while started.elapsed() < UNLOCK_WAIT && !self.stopped.load(Ordering::SeqCst) {
+            if let Some(e) = self.backend.session() {
+                return Some(e);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        say(s, Answer::Error("Commonty stayed locked".into()));
+        None
+    }
+
+    /// The person asked, within the limits; true for Allow. Taken only if
+    /// the sitting is still the one it was asked in
+    fn ask(&self, s: &mut Stream, q: Question, epoch: u64) -> Result<bool, String> {
+        let p = q.program().clone();
+        guard(&self.gate).begin_ask(&p, now()).map_err(|why| format!("not asked: {why}"))?;
+        let _ = say(s, Answer::Wait(WAITING.into()));
+        let yes = self.backend.ask(&q);
+        let mut g = guard(&self.gate);
+        g.end_ask(&p, yes);
+        if self.backend.session() != Some(epoch) {
+            return Ok(false);
+        }
+        if let Question::Use { service, .. } = &q {
+            g.answer(&p, *service, yes);
+        }
+        drop(g);
+        self.backend.changed();
+        Ok(yes)
+    }
+
+    fn handle(self: Arc<Self>, mut s: Stream, peer: Peer) {
+        let Some(program) = peer::program(peer.pid) else {
+            say(&mut s, Answer::Error("the system did not say which program is asking".into()));
+            return;
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+        let hello: Hello = match frame::read(&mut s, 4096) {
+            Ok(Frame::Json(b)) => match serde_json::from_slice(&b) {
+                Ok(h) => h,
+                Err(_) => {
+                    say(&mut s, Answer::Error(proto::IN_THE_APP.into()));
+                    return;
+                }
+            },
+            _ => return,
+        };
+        let _ = s.set_read_timeout(None);
+        if hello.version != proto::VERSION {
+            say(&mut s, Answer::Error("this command is from another version of Commonty: open a new terminal".into()));
+            return;
+        }
+        let Some(epoch) = self.wait_unlocked(&mut s, hello.interactive) else { return };
+        let service = hello.service;
+        let decided = guard(&self.gate).decide(&program, service);
+        let allowed = match decided {
+            Decision::Allowed => true,
+            Decision::Denied => false,
+            Decision::Ask => match self.ask(&mut s, Question::Use { program: program.clone(), service }, epoch) {
+                Ok(y) => y,
+                Err(e) => {
+                    say(&mut s, Answer::Error(e));
+                    return;
+                }
+            },
+        };
+        if !allowed {
+            say(&mut s, Answer::Error(format!("{} may not use {}: you said no in the Commonty app", program.name(), service.name())));
+            return;
+        }
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut conns = guard(&self.conns);
+            // a lock or Stop since the answer is honoured before anything is served
+            if self.backend.session() != Some(epoch) || !guard(&self.gate).allowed(&program, service) {
+                return;
+            }
+            conns.push(Conn { id, program: program.clone(), closer: s.closer() });
+        }
+        let hello = json!({ "program": program.name(), "username": self.backend.username() });
+        if say(&mut s, Answer::Ok(hello)) {
+            self.requests(&mut s, &program, service, epoch);
+        }
+        guard(&self.conns).retain(|c| c.id != id);
+    }
+
+    fn still(&self, program: &Program, service: Service, epoch: u64) -> bool {
+        !self.stopped.load(Ordering::SeqCst)
+            && self.backend.session() == Some(epoch)
+            && guard(&self.gate).allowed(program, service)
+    }
+
+    fn requests(&self, s: &mut Stream, program: &Program, service: Service, epoch: u64) {
+        let mut n = 0u64;
+        loop {
+            let b = match frame::read(s, MOST_JSON) {
+                Ok(Frame::Json(b)) => b,
+                _ => return,
+            };
+            // what is not on the list, or not checked out, ends the connection
+            let req = match proto::parse(&b) {
+                Ok(r) => r,
+                Err(e) => {
+                    say(s, Answer::Error(e));
+                    return;
+                }
+            };
+            if req.service() != service {
+                say(s, Answer::Error(format!("this connection is for {}", service.name())));
+                return;
+            }
+            if !self.still(program, service, epoch) {
+                return;
+            }
+            n += 1;
+            let input = match req.input() {
+                Some(size) => {
+                    let path = self.tmp.join(format!("in-{}-{}-{n}", std::process::id(), self.next.fetch_add(1, Ordering::SeqCst)));
+                    let file = private_file(&path);
+                    let incoming = Incoming(path);
+                    let Ok(mut file) = file else {
+                        say(s, Answer::Error("the app could not take the bytes in".into()));
+                        return;
+                    };
+                    match frame::take_data(s, &mut file, size) {
+                        Ok(got) if got == size && file.flush().is_ok() => Some(incoming),
+                        _ => {
+                            say(s, Answer::Error("the bytes that came were not the bytes said".into()));
+                            return;
+                        }
+                    }
+                }
+                None => None,
+            };
+            if let Some(risk) = req.risk() {
+                match self.ask(s, Question::Risk { program: program.clone(), risk }, epoch) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if !say(s, Answer::Error("not done: you said no in the Commonty app".into())) {
+                            return;
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        if !say(s, Answer::Error(e)) {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            if !self.still(program, service, epoch) {
+                return;
+            }
+            let r = {
+                let mut confirm = |risk: Risk| {
+                    self.ask(s, Question::Risk { program: program.clone(), risk }, epoch).unwrap_or(false)
+                };
+                self.backend.serve(req, input.as_ref().map(|i| i.0.as_path()), &mut confirm)
+            };
+            drop(input);
+            // locked or stopped meanwhile: nothing more is sent
+            if !self.still(program, service, epoch) {
+                return;
+            }
+            guard(&self.gate).used(program, service, now());
+            self.backend.changed();
+            let ok = match r {
+                Ok(Reply::Json(v)) => say(s, Answer::Ok(v)),
+                Ok(Reply::Then(v, streams)) => {
+                    let mut ok = say(s, Answer::Ok(v));
+                    for mut r in streams {
+                        ok = ok && frame::send_data(s, &mut r).is_ok();
+                    }
+                    ok
+                }
+                Err(e) => say(s, Answer::Error(e)),
+            };
+            if !ok {
+                return;
+            }
+        }
+    }
+}

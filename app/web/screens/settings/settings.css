@@ -47,3 +47,4 @@
 .flow .two { display: flex; gap: 10px; }
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }
+.developer c-row.program .meta { overflow-wrap: anywhere; }

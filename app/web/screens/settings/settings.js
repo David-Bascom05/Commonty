@@ -3,7 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, take, status, go, refresh, toast, fail, phone } from "../../app.js";
+import { invoke, take, status, go, refresh, toast, fail, phone, when, here } from "../../app.js";
 import "../../kit/sidenav.js";
 import { orgsTab } from "./org.js";
 
@@ -284,6 +284,55 @@ function device() {
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }))));
 }
 
+// Developer settings (docs/design/agent.md): programs on this computer may
+// use Commonty; which did, what and when, each with Stop
+let devState = null;
+function developer() {
+  const list = rows(el("div", { className: "empty", text: "Loading…" }));
+  const programs = section("Programs", list);
+  const left = el("c-notice", { tone: "warn", hidden: true });
+  const toggle = el("c-toggle", { label: "Let programs on this computer use Commonty", checked: Boolean(status.settings.developer) });
+  toggle.addEventListener("change", async (e) => {
+    if (e.detail) { toggle.checked = false; go("devOn"); return; }
+    try { devState = await invoke("agent", { action: { do: "turnOff" } }); toast("Programs can no longer use Commonty"); }
+    catch (err) { fail(err); }
+    await refresh();
+    go("settings", { tab: "developer" });
+  });
+  const draw = async () => {
+    try { devState = await invoke("agent", { action: { do: "state" } }); }
+    catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    programs.hidden = !devState.on;
+    left.hidden = !devState.left.length;
+    left.text = `Already taken by another program: ${devState.left.join(", ")}`;
+    if (!devState.programs.length) { list.replaceChildren(el("div", { className: "empty", text: "No program has used Commonty yet" })); return; }
+    list.replaceChildren(...devState.programs.map((p) => {
+      const row = el("c-row", {
+        icon: "code", title: p.name, meta: `${p.services.join(", ")}${p.last ? ` · ${when(p.last)}` : ""} · ${p.path}`,
+        badge: p.allowed ? "Allowed" : undefined, badgeTone: "green",
+        action: p.allowed ? "Stop" : undefined,
+      });
+      row.classList.add("program");
+      row.dataset.key = p.key;
+      row.onaction = async () => {
+        try { devState = await invoke("agent", { action: { do: "stop", key: p.key } }); toast(`${p.name} stopped`); }
+        catch (e) { fail(e); }
+        await draw();
+      };
+      return row;
+    }));
+  };
+  devRedraw = draw;
+  draw();
+  return el("div", { className: "tab developer" },
+    section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
+    left, programs);
+}
+
+// redrawn when the agent says something changed
+let devRedraw = null;
+window.addEventListener("commonty-agent", () => { if (here() === "settings" && document.querySelector(".tab.developer")) devRedraw?.(); });
+
 export const settings = {
   frame: "app",
   service: "Settings",
@@ -293,17 +342,18 @@ export const settings = {
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
+    if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (tab === "account" && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "admin", "hardware"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
-    const shown = status.account ? tabs : tabs.filter((t) => t.key === "device");
+    const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
     const bar = el("c-sidenav", { tabs: shown, active: tab, label: "Settings" });
     bar.addEventListener("change", (e) => {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, admin, hardware, device }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, admin, hardware, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));
@@ -610,4 +660,23 @@ export const addBox = {
   },
   leave() { clearTimeout(waiting); waiting = 0; },
   back() { go("settings", { tab: "hardware" }); return true; },
+};
+
+// turning Developer settings on: the PIN again (the key store's own check
+// where it has none)
+export const devOn = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    return flowFrom("developer", "Let programs on this computer use Commonty", false, form(async () => {
+      await invoke("agent", { action: { do: "turnOn" }, pin: status.needsPin ? take("again") : null });
+      toast("Programs on this computer can use Commonty");
+      await refresh();
+      go("settings", { tab: "developer" });
+    },
+    again(),
+    el("c-button", { label: "Turn on", type: "submit", full: true })));
+  },
+  back() { go("settings", { tab: "developer" }); return true; },
 };
