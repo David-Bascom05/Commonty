@@ -72,6 +72,7 @@ const MINE_NEW = 7 * 24 * 60 * 60;
 const MINE_IDLE = 30 * 24 * 60 * 60;
 export const REMOVED_CONTEXT = 'commonty users removed v1\n';
 export const ROOTS_CONTEXT = 'commonty users roots v1\n';
+export const POLICY_CONTEXT = 'commonty users storage policy v1\n';
 // an answer of the users Worker's roots is good this long for a match; a
 // mismatch asks again after ROOTS_RETRY (storage/net/src/removed.rs, RootGate)
 const ROOTS_EVERY = 10;
@@ -355,14 +356,14 @@ export async function peekRequest(frame) {
   const sig = r.raw(64);
   const h = new Reader(head);
   if (decoder.decode(h.raw(4)) !== 'CSQ1') throw new Error('not a request');
-  h.u8();
-  h.bytes();
+  const op = h.u8();
+  const name = decoder.decode(h.bytes());
   h.raw(16);
   const to = h.raw(32);
   const from = h.raw(32);
   const time = h.u64();
   if (!(await verify(from, join(REQUEST, head), sig))) throw new Error('not signed');
-  return { to: hex(to), from: hex(from), time };
+  return { to: hex(to), from: hex(from), time, op, name };
 }
 
 export async function openAnswer(frame, boxKey, id) {
@@ -886,6 +887,35 @@ export async function usersRoots(env) {
   return { roots: t.roots, count: t.count };
 }
 
+export async function usersPolicy(env, floor = 0) {
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const origin = env.USERS ? 'https://users' : String(env.USERS_URL).replace(/\/+$/, '');
+  const request = new Request(`${origin}/v1/storage-policy`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce }) });
+  const answer = env.USERS ? await env.USERS.fetch(request) : await fetch(request);
+  if (answer.status !== 200) throw new Error('current storage policy unavailable');
+  const { table, signature } = await answer.json();
+  if (typeof table !== 'string' || table.length > 4_000_000 || !/^[0-9a-f]{128}$/.test(signature ?? '')
+    || !(await verify(unhex(env.NAMES_KEY), encoder.encode(POLICY_CONTEXT + table), unhex(signature)))) throw new Error('invalid storage policy signature');
+  const t = JSON.parse(table);
+  if (t.nonce !== nonce || !Number.isSafeInteger(t.count) || t.count < floor || !Number.isSafeInteger(t.issued) || !Number.isSafeInteger(t.expires)
+    || t.issued > now() || now() >= t.expires || t.expires - t.issued > 30 || t.expires <= t.issued
+    || typeof t.policies !== 'object' || t.policies === null || Array.isArray(t.policies)) throw new Error('stale or malformed storage policy');
+  for (const [owner, p] of Object.entries(t.policies)) {
+    if (!HEX64.test(owner) || !['active', 'export', 'purged', 'legacy-removed'].includes(p.state)
+      || ![p.revision, p.since, p.deadline].every((n) => Number.isSafeInteger(n) && n >= 0)
+      || (['export', 'purged'].includes(p.state) && (p.revision === 0 || p.deadline < p.since))) throw new Error('invalid account policy');
+  }
+  return t;
+}
+
+export function policyAllows(policy, purpose, time) {
+  if (!policy) return false;
+  if (policy.state === 'active') return true;
+  if (policy.state === 'legacy-removed') return false;
+  if (purpose === 'credentials') return true;
+  return policy.state === 'export' && ['read', 'repair'].includes(purpose) && time < policy.deadline;
+}
+
 async function mail(env, subject, lines) {
   await env.MAIL.send({ from: env.FROM, to: env.TO, subject: `Commonty: ${subject}`, text: `${lines.join('\n')}\n` });
 }
@@ -1003,6 +1033,7 @@ export class Storage {
     if (url.pathname === '/internal/bound') return json(await this.boxes());
     if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
     if (url.pathname === '/internal/seen') return this.seen(await request.json());
+    if (url.pathname === '/internal/policy') return json({ allowed: await this.relayPolicy(await request.json()) });
     const path = url.pathname.replace(/^\/storage\//, '');
     // an account comes as its bytes (the front unhexed it): never a JSON copy
     if (path === 'account' && request.headers.get('content-type') === 'application/octet-stream') {
@@ -1099,6 +1130,42 @@ export class Storage {
     return `o/${owner}/`;
   }
 
+  async policyTable() {
+    // The original standalone, statically named storage installation has no
+    // accounts authority. Joined fleets configure both bindings and refuse
+    // an unavailable/malformed policy; there is no stale-positive fallback.
+    if (!this.env.USERS && !this.env.USERS_URL && !this.env.NAMES_KEY) return null;
+    if (!HEX64.test(this.env.NAMES_KEY ?? '') || (!this.env.USERS && !this.env.USERS_URL)) throw new Error('storage policy authority is incomplete');
+    const floor = (await this.storage.get('policy-count')) ?? 0;
+    const table = await usersPolicy(this.env, floor);
+    await this.storage.put('policy-count', Math.max(floor, table.count));
+    return table;
+  }
+  async policy(owner, purpose) {
+    try {
+      const table = await this.policyTable();
+      if (table === null) return [this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].includes(owner);
+      return policyAllows(table.policies[owner], purpose, now());
+    } catch { return false; }
+  }
+  async relayPolicy({ from, op, name }) {
+    const match = typeof name === 'string' && /^o\/([0-9a-f]{64})\/(.*)$/.exec(name);
+    // Shared namespaces verify way/ACL and the fresh account policy at their
+    // content-head authority and box edge, rather than guessing a person
+    // from an organisation/access-record identifier here.
+    if (!match) return true;
+    const [, owner, path] = match;
+    const credential = (path === 'account' || path === 'account-head') && op !== OP.delete;
+    // These exact paths carry only the independently checked account chain;
+    // every export/purge policy preserves safe credential maintenance. Do
+    // not turn policy-service downtime into permission to upload other data.
+    if (credential) return true;
+    const reads = [OP.get, OP.range, OP.exists, OP.list, OP.spot].includes(op);
+    const peer = Object.hasOwn(await this.boxes(), from);
+    const purpose = credential ? 'credentials' : reads ? 'read' : op === OP.put && peer ? 'repair' : 'write';
+    return this.policy(owner, purpose);
+  }
+
   // The owners whose boxes this service relays for: OWNER, whose files it
   // checks and who may ask for status, any in OWNERS (space-separated), and
   // every current member of the users Worker's signed roots table (an
@@ -1166,22 +1233,23 @@ export class Storage {
   // what is kept here for a removed member, once its grace has passed: its
   // account and its devices' replay rows, its leases and keep revisions
   async dropRemoved() {
-    const row = await this.storage.get('removed');
-    if (!row) return;
-    const grace = Number(this.env.REMOVED_GRACE ?? REMOVED_GRACE);
-    let changed = false;
-    for (const [o, r] of Object.entries(row.roots)) {
-      if (r.dropped || now() - r.at < grace) continue;
+    let table;
+    try { table = await this.policyTable(); } catch { return; }
+    if (!table) return;
+    for (const [o, policy] of Object.entries(table.policies)) {
+      // Only a terminal ordered decision authorizes deletion. An old export
+      // deadline, even after it passes, cannot race an accepted extension.
+      if (policy.state !== 'purged') continue;
+      const done = (await this.storage.get(`purged:${o}`)) ?? 0;
+      if (done >= policy.revision) continue;
       const stored = await this.storage.get(this.accountRow(o));
       for (const d of [...(stored?.devices ?? []), stored?.root ?? o]) await this.storage.delete(`hw:${d}`);
       await this.dropAccount(o);
       for (const prefix of [`lease:${o}:`, `keeprev:${o}:`]) {
         for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
       }
-      r.dropped = true;
-      changed = true;
+      await this.storage.put(`purged:${o}`, policy.revision);
     }
-    if (changed) await this.storage.put('removed', row);
   }
 
   // who signs for an owner (OWNER by default): its root in force, and the
@@ -1650,7 +1718,7 @@ export class Storage {
   // this service serves (OWNER for boxes that do not say)
   async leaseOwner(owner) {
     const o = owner ?? this.env.OWNER;
-    return (await this.owners()).includes(o) ? o : null;
+    return (await this.owners()).includes(o) && (await this.policy(o, 'repair')) ? o : null;
   }
 
   async claim(key, { lease, target, seen_gen: seenGen, owner }) {
@@ -2157,10 +2225,14 @@ export async function sending(box, frame, env) {
   if (!HEX64.test(box) || frame.length > MOST_FRAME) return false;
   try {
     if (!Object.hasOwn(await fleetBoxes(env, box), box)) return false;
-    const { to, from, time } = await peekRequest(frame);
+    const { to, from, time, op, name } = await peekRequest(frame);
     const allowed = from === env.WORKER_KEY || (await fleetSigners(env, from)).has(from)
       || Object.hasOwn(await fleetBoxes(env, from), from);
-    return to === box && allowed && Math.abs(now() - time) <= SKEW;
+    if (to !== box || !allowed || Math.abs(now() - time) > SKEW) return false;
+    const policy = await object(env.STORAGE, 'fleet').fetch('https://storage/internal/policy', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from, op, name }),
+    });
+    return policy.status === 200 && (await policy.json()).allowed === true;
   } catch {
     return false;
   }

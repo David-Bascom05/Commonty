@@ -4,7 +4,7 @@ description = "The users Worker: a Durable Object that keeps the log of names an
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+rust-version = "1.92"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -29,6 +29,9 @@ base64 = "0.22"
 argon2 = "0.5"
 curve25519-dalek = { version = "4", features = ["rand_core", "digest"] }
 zeroize = "1"
+blind-rsa-signatures = "=0.19.0"
+# Pin the reviewed dependency pair; do not float across RSA APIs.
+quota-rsa = { package = "rsa", version = "=0.10.0", features = ["hazmat"] }
 
 # the local service's way to the mail Worker (tests, a service not deployed)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -41,6 +44,7 @@ worker = "=0.8.3"
 wasm-bindgen = "=0.2.121"
 # randomness from the Worker's crypto.getRandomValues
 getrandom = { version = "0.2", features = ["js"] }
+getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 proptest = "1"

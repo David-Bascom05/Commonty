@@ -182,3 +182,53 @@ uses the current enrolled box signature over its exact control scope. Neither
 request can revive a paused, retired or revoked subject. Complete signed
 lifecycle snapshots include job subjects as well as boxes, so a submitter ban
 can stop a job running on somebody else's innocent box.
+
+## Anonymous foreign-runner allowance
+
+The quota protocol uses RFC 9474's RSABSSA-SHA384-PSS-Randomized construction
+with the pinned `blind-rsa-signatures` 0.19.0 / `rsa` 0.10.0 implementation.
+This is reuse of a published construction, not a claim that this integration
+or dependency has received an independent cryptographic audit. The reference
+is [RFC 9474](https://www.rfc-editor.org/rfc/rfc9474.html), including its key
+substitution, timing, randomness and message robustness requirements.
+
+Each UTC Gregorian month has one common RSA-3072 key, exponent 65537, authorized
+by a current admin client over the exact checked accounts prefix. Clients
+verify that authorization before blinding. Keys cannot be reused across
+months or replaced within a month. An installed admin can provision twelve
+future months in one transaction; normal admin use replenishes that window.
+The issuer receives these quota-only private keys; they grant no ownership
+or file-decryption authority. Missing current keys queue foreign work while
+owner-hardware authorization continues.
+
+Named accounts can mint 1000 one-minute tokens per month, in batches of at
+most 32. Exact sequences, counters and stored responses commit atomically.
+The client seals each blinded batch before sending and can retry a lost
+response without spending another allowance. The named mint contains no
+job key or unblinded serial. Clients prefetch independently of job enrollment;
+just-in-time minting can still leak timing and amount correlations.
+
+Anonymous Tor redemption verifies an active enrolled ephemeral job key and
+spends sorted unique tokens into one random reservation bucket. The controller
+binds that bucket permanently to one hold. Refreshing exact action receipts
+cannot reopen a finalized hold or move the bucket to another attempt. This
+is a bearer allowance: willing members can transfer tokens. It does not
+cryptographically prevent cooperating members from pooling their allowances.
+
+A controller-signed immutable final checkpoint records accepted-start to
+owner-approved terminal closure in rounded-up wall minutes, capped at the
+reservation. Unknown/lost work is charged its full reservation; never-started
+work is charged zero. This is not host-reported CPU metering. Refunds consume
+that fleet/hold identity once and blind-sign at most 32 replacement tokens
+per sequenced retry-safe batch, up to the exact unused balance. Finalized
+buckets remain terminal. Refunds and new token spends require the current
+UTC month; expired credits do not roll over. Running work can close after
+midnight, but an absent old-month hold cannot be recreated. Controller quota
+signatures require an independently configured public-key pin.
+
+The protocol does not hide the time or amount of named minting, anonymous
+spending, job activity, or the period key. Privacy relies on blind-signature
+assumptions, common-key validation, independent network routing, sufficient
+other participants, and the stated Cloudflare ordering assumption. A malicious
+quota issuer can mint extra capacity; that does not expose encrypted ownership
+or authorize repository/file mutations.

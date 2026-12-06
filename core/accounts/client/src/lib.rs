@@ -9,6 +9,7 @@
 pub mod access;
 pub mod codes;
 pub mod fleet;
+pub mod quota;
 pub mod enrollment;
 #[cfg(all(feature = "privacy-transport", not(target_arch = "wasm32")))]
 pub mod anonymous;

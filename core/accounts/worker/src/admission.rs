@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const STORED: &str = "fleet:registry";
+pub const NOTIFY: &str = "fleet:notify";
 pub const EVIDENCE: &str = "~fleet-evidence:";
 pub const REQUEST_MAX: usize = 600_000;
 pub const RECORDS_MAX: usize = 4096;
@@ -136,7 +137,8 @@ impl Book {
     pub fn save(&self, writes: &mut Writes) -> Result<(), String> {
         let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
         if text.len() > 1_900_000 { return Err("fleet registry capacity reached; upgrade required".into()); }
-        writes.put.insert(STORED.into(), text); Ok(())
+        writes.put.insert(STORED.into(), text);
+        writes.put.insert(NOTIFY.into(), self.revision.to_string()); Ok(())
     }
     pub fn active_epoch(&self, state: &State) -> Result<&Epoch, String> {
         let e = self.epochs.last().ok_or("admin encryption epoch is not initialized")?;
@@ -302,6 +304,7 @@ impl crate::service::Service {
             }
             "epoch" => {
                 let e: EpochRequest = serde_json::from_slice(body).map_err(|_| "invalid admin epoch")?;
+                self.permits(state, &e.command.account, &e.command.by, commonty_accounts_core::signin::Power::Grant).map_err(|e| e.message())?;
                 book.install_epoch(state, &owner, e.epoch, &e.command, now)?;
                 serde_json::json!({ "revision": book.revision })
             }
@@ -325,6 +328,7 @@ impl crate::service::Service {
             }
             "records" => {
                 let r: AdminRead = serde_json::from_slice(body).map_err(|_| "invalid admin read")?;
+                self.permits(state, &r.command.account, &r.command.by, commonty_accounts_core::signin::Power::Grant).map_err(|e| e.message())?;
                 fleet::verify_admin(state, &r.command, &owner, count, &records_scope(&owner, r.evidence.as_ref()), now, 0)?;
                 match r.evidence {
                     Some(key) => {

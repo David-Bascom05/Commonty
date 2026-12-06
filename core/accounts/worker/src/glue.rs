@@ -69,6 +69,10 @@ impl Users {
         let mut s = Service::restore(owner(&self.env)?, admins(&self.env), stored)
             .map_err(|f| Error::RustError(f.message()))?;
         s.set_mail(mail_side(&self.env));
+        if let Ok(value) = self.env.var("CONTROL_PUBLIC_KEY") {
+            let mut key = [0u8;32];
+            if hex::decode_to_slice(value.to_string().trim(), &mut key).is_ok() { s.set_quota_controller(key); }
+        }
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
             *slot = Some(s);
@@ -96,20 +100,52 @@ impl Users {
     }
 
     async fn store(&self, w: Writes) -> Result<()> {
-        // storage takes at most 128 keys a call
-        let puts: Vec<(&String, &String)> = w.put.iter().collect();
-        for chunk in puts.chunks(128) {
-            // a plain object: put_multiple would serialise the map as a JS Map,
-            // which storage takes without error and stores nothing from
-            let obj = js_sys::Object::new();
-            for (k, v) in chunk {
-                js_sys::Reflect::set(&obj, &k.as_str().into(), &v.as_str().into())?;
+        // Arm retry before committing the outbox, so a crash immediately after
+        // storage commit cannot strand a revocation until another request.
+        if w.put.contains_key(crate::admission::NOTIFY) {
+            self.state.storage().set_alarm(5000i64).await?;
+        }
+        // One accepted action is one durable transaction even when it spends
+        // more than 128 blind tokens. A crash cannot save signatures/spends
+        // without their counter/reservation, or half an ordered policy change.
+        self.state.storage().transaction(move |transaction| async move {
+            // put_multiple serializes dynamic Rust maps as JS Map, which the
+            // API does not interpret as own properties. Individual puts keep
+            // that representation unambiguous inside the shared transaction.
+            for (key, value) in w.put {
+                transaction.put(&key, value).await?;
             }
-            self.state.storage().put_multiple_raw(obj).await?;
+            for chunk in w.delete.chunks(128) { transaction.delete_multiple(chunk.to_vec()).await?; }
+            Ok(())
+        }).await
+    }
+
+    async fn notify_control(&self) -> Result<()> {
+        let Some(revision) = self.state.storage().get::<String>(crate::admission::NOTIFY).await? else { return Ok(()); };
+        let delivered = async {
+            // Cross-script Durable Object binding, not a public Worker route.
+            // This hint conveys no authority: control fetches/verifies its own
+            // fresh signed complete lifecycle snapshot before reconciliation.
+            let stub = self.env.durable_object("CONTROL_V2")?.get_by_name("fleet")?;
+            let mut init = RequestInit::new(); init.with_method(Method::Post);
+            let request = Request::new_with_init("https://control/v2/authority-changed", &init)?;
+            let response = stub.fetch_with_request(request).await?;
+            Ok::<bool, Error>(response.status_code() == 200)
+        }.await;
+        if matches!(delivered, Ok(true)) {
+            self.state.storage().transaction(move |transaction| async move {
+                // Another request may have committed a newer ban while the
+                // control request awaited. Never acknowledge that newer work.
+                let rows = transaction.get_multiple(vec![crate::admission::NOTIFY]).await?;
+                let current = rows.get(&crate::admission::NOTIFY.into()).as_string();
+                if current.as_deref() == Some(revision.as_str()) { transaction.delete(crate::admission::NOTIFY).await?; }
+                Ok(())
+            }).await?;
         }
-        for chunk in w.delete.chunks(128) {
-            self.state.storage().delete_multiple(chunk.to_vec()).await?;
+        if self.state.storage().get::<String>(crate::admission::NOTIFY).await?.is_some() {
+            self.state.storage().set_alarm(5000i64).await?;
         }
+        if let Err(error) = delivered { console_error!("controller reconciliation pending: {error}"); }
         Ok(())
     }
 
@@ -187,7 +223,9 @@ fn mail_side(env: &Env) -> Option<MailSide> {
 impl DurableObject for Users {
     async fn alarm(&self) -> Result<Response> {
         self.load().await?;
-        self.send_mail().await?;
+        let mail = self.send_mail().await;
+        self.notify_control().await?;
+        mail?;
         Response::ok("")
     }
 
@@ -205,7 +243,7 @@ impl DurableObject for Users {
         let method = req.method().to_string();
         let body = if method == "POST" || method == "PUT" {
             if url.path().starts_with("/v1/fleet/") {
-                let limit = crate::admission::REQUEST_MAX;
+                let limit = if url.path().starts_with("/v1/fleet/quota/") { crate::quota::REQUEST_MAX } else { crate::admission::REQUEST_MAX };
                 if req.headers().get("content-length")?.is_some_and(|n| n.parse::<u64>().map_or(true, |n| n > limit as u64)) {
                     return Response::error("fleet request exceeds bounded capacity", 413);
                 }
@@ -266,12 +304,21 @@ impl DurableObject for Users {
         }
         // stored before the answer goes out; if storing fails, memory is
         // dropped and read again from storage
+        // A controller refresh calls back into our lifecycle/checkpoint read
+        // routes. Those reads must not synchronously notify the controller
+        // again, which would recursively wait on its own refresh. Their rare
+        // bookkeeping writes still arm the durable retry alarm in store().
+        let notify = reply.writes.put.contains_key(crate::admission::NOTIFY)
+            && matches!(url.path(), "/v1/batch" | "/v1/fleet/apply" | "/v1/fleet/epoch");
         if let Err(e) = self.store(reply.writes).await {
             *self.service.borrow_mut() = None;
             return Err(e);
         }
         if let Err(e) = self.send_mail().await {
             console_error!("the mail Worker: {e}");
+        }
+        if notify {
+            if let Err(e) = self.notify_control().await { console_error!("controller notification: {e}"); }
         }
         let body = match &reply.page {
             Some(p) => self.page(p).await?,
