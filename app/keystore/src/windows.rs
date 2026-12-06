@@ -118,6 +118,9 @@ impl KeyStore for PlatformStore {
     fn kind(&self) -> &'static str {
         "the TPM"
     }
+    fn presence(&self, reason: &str) -> Result<()> {
+        crate::hello::presence(reason)
+    }
     fn needs_pin(&self) -> bool {
         false
     }
@@ -172,6 +175,9 @@ impl KeyStore for DpapiStore {
     }
     fn kind(&self) -> &'static str {
         "the Windows login (DPAPI)"
+    }
+    fn presence(&self, reason: &str) -> Result<()> {
+        crate::hello::presence(reason)
     }
     fn needs_pin(&self) -> bool {
         false

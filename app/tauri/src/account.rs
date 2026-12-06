@@ -580,7 +580,12 @@ impl Device {
         }
     }
 
+    // asked again before every sensitive action: the PIN where the store
+    // wants one, the system's own check of the person where it does not
     fn device_key(&self, p: &Option<Zeroizing<String>>) -> Result<HeldKey, String> {
+        self.store
+            .presence("Commonty: confirm it is you")
+            .map_err(|e| format!("not confirmed: {e}"))?;
         HeldKey::load(self.store.as_ref(), pin(p))
     }
 
