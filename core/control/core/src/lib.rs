@@ -299,3 +299,9 @@ pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
         Some(rounded.max(1).min(reserved))
     }
 }
+
+/// Blind-token buckets buy exactly one immutable hold. Refunding unused
+/// minutes must never revive the same bucket for a second attempt.
+pub fn quota_bucket_allowed(already_bound: bool, current_period: bool) -> bool {
+    !already_bound && current_period
+}
