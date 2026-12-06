@@ -432,7 +432,8 @@ pub struct Service {
     // at restore
     added_by: BTreeMap<Key, (Key, u64)>,
     // the access records (orgs.rs)
-    pub(crate) access: crate::orgs::Book,
+    #[doc(hidden)]
+    pub access: crate::orgs::Book,
     #[doc(hidden)]
     pub mls: crate::mls::Store,
 }
