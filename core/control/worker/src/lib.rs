@@ -1,4 +1,4 @@
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod glue;
 pub mod service;
 pub mod wire;
@@ -15,5 +15,6 @@ pub mod engine;
 pub mod quota;
 pub mod receiver;
 pub mod resources;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod v2glue;
+pub mod pairing;
