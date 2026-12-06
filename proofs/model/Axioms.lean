@@ -406,3 +406,11 @@ import Fleet
 #print axioms Accounts.Export.target_blinds_to_zero
 #print axioms Accounts.Export.nonzero_cannot_classify_target_as_other
 #print axioms Accounts.Export.complete_partition_marks_every_target
+
+#print axioms Control.prepare_unbilled
+#print axioms Control.start_clock_sticky
+#print axioms Control.final_charge_sticky
+#print axioms Control.new_charge_bounded
+#print axioms Control.unknown_charges_full
+#print axioms Control.unused_charges_zero
+#print axioms Control.partial_conserved
