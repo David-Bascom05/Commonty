@@ -21,6 +21,16 @@ pub struct Target {
     pub grant_digest: Key,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quota {
+    pub bucket: Key,
+    pub period: u64,
+    pub limit_minutes: u64,
+    pub reserved_minutes: u64,
+    pub owner_only: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Authorization {
@@ -34,6 +44,7 @@ pub struct Authorization {
     pub expires_at: u64,
     // Fresh challenge chosen by the consuming controller, never the subject.
     pub nonce: Key,
+    pub quota: Option<Quota>,
     pub signature: String,
 }
 
@@ -52,6 +63,14 @@ pub fn authorization_bytes(a: &Authorization) -> Vec<u8> {
     b.extend_from_slice(&a.issued_at.to_be_bytes());
     b.extend_from_slice(&a.expires_at.to_be_bytes());
     b.extend_from_slice(&a.nonce);
+    match &a.quota {
+        None => b.push(0),
+        Some(q) => {
+            b.push(1); b.extend_from_slice(&q.bucket);
+            for n in [q.period, q.limit_minutes, q.reserved_minutes] { b.extend_from_slice(&n.to_be_bytes()); }
+            b.push(u8::from(q.owner_only));
+        }
+    }
     b
 }
 

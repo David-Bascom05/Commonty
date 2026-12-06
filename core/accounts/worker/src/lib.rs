@@ -20,7 +20,7 @@ pub mod snapshot;
 pub mod sshsig;
 pub mod wire;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod glue;
 
 // for tests elsewhere that sign the first invite with an admin key
