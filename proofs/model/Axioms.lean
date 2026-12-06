@@ -328,3 +328,15 @@ import Agent
 #print axioms Storage.Membership.RootGate.replacement_retires
 #print axioms Storage.Membership.RootGate.stale_table_not_member
 #print axioms Storage.Membership.RootGate.provisional_not_member
+
+#print axioms Agent.Authorization.missed_cleanup_refuses_old_consent
+#print axioms Agent.Authorization.phase_requires_current_epoch
+#print axioms Agent.Authorization.locked_refuses_phase
+#print axioms Agent.Authorization.stop_reapprove_refuses_old_ticket
+#print axioms Agent.Authorization.withdrawal_during_confirmation_aborts
+#print axioms Agent.Authorization.canceled_no_commit
+#print axioms Agent.Authorization.later_withdrawal_refuses_commit
+#print axioms Agent.Authorization.turned_off_refuses_phase
+#print axioms Agent.Authorization.idle_expiry_refuses_queued_phase
+#print axioms Agent.Authorization.pending_lock_refuses_queued_phase
+#print axioms Agent.Authorization.withdrawn_scope_refuses_queued_phase

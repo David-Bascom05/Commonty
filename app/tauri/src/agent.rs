@@ -112,7 +112,7 @@ impl Backend for AppBackend {
         answer
     }
 
-    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> bool) -> Result<Reply, String> {
+    fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         let device = self.app.state::<Device>();
         match req.service() {
             Service::Git => {

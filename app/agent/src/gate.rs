@@ -46,6 +46,9 @@ pub struct Row {
 
 #[derive(Debug, Default)]
 pub struct Gate {
+    epoch: Option<u64>,
+    // None is exhausted: fail closed instead of wrapping a Stop revision.
+    revisions: BTreeMap<Program, Option<u64>>,
     allowed: BTreeMap<Program, BTreeSet<Service>>,
     denied: BTreeMap<Program, BTreeSet<Service>>,
     // counted by the program's file, not its process: a program that starts
@@ -58,6 +61,22 @@ pub struct Gate {
 }
 
 impl Gate {
+    /// Reconcile at admission and dispatch, not just from the polling cleanup.
+    pub fn session(&mut self, epoch: Option<u64>) {
+        if self.epoch != epoch {
+            self.lock();
+            self.epoch = epoch;
+        }
+    }
+
+    pub fn revision(&self, p: &Program) -> Option<u64> {
+        self.revisions.get(p).copied().unwrap_or(Some(0))
+    }
+
+    pub fn current(&self, p: &Program, epoch: u64, revision: u64) -> bool {
+        self.epoch == Some(epoch) && self.revision(p) == Some(revision)
+    }
+
     pub fn decide(&self, p: &Program, s: Service) -> Decision {
         if self.allowed.get(p).is_some_and(|a| a.contains(&s)) {
             Decision::Allowed
@@ -125,6 +144,8 @@ impl Gate {
 
     /// Locking: no approval, no denial, no question counts any more
     pub fn lock(&mut self) {
+        self.epoch = None;
+        self.revisions.clear();
         self.allowed.clear();
         self.denied.clear();
         self.asked.clear();
@@ -136,6 +157,7 @@ impl Gate {
     pub fn stop(&mut self, key: &str) -> Option<Program> {
         let p = self.allowed.keys().find(|p| p.key() == key).cloned()?;
         self.allowed.remove(&p);
+        self.revisions.insert(p.clone(), self.revision(&p).and_then(|n| n.checked_add(1)));
         Some(p)
     }
 

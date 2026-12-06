@@ -418,6 +418,9 @@ impl Device {
         }
         let why = inner.lock.tick(now());
         inner.locked(why);
+        if !commonty_agent::server::request_authorized() {
+            return Err("the program's authorization ended".into());
+        }
         Ok(inner)
     }
 
