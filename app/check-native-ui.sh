@@ -31,12 +31,14 @@ run_case() {
     grep -q 'refused' "$ui_logs/$mode-refused.log"
   fi
   if ! "${isolated[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24" \
-    dbus-run-session -- "$app_binary" "--$mode" > "$ui_logs/$mode.out" 2> "$ui_logs/$mode.err"; then
-    cat "$ui_logs/$mode.out" "$ui_logs/$mode.err" >&2; return 1
+    dbus-run-session -- "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1; then
+    cat "$ui_logs/$mode.log" >&2; return 1
   fi
-  cat "$ui_logs/$mode.out" "$ui_logs/$mode.err"
+  cat "$ui_logs/$mode.log"
   if [[ $mode != smoke ]]; then
-    grep -q -- "--$mode: on Xvfb" "$ui_logs/$mode.err"
+    # Native xvfb-run implementations may merge the child's output streams.
+    # Verify the evidence itself, independent of which descriptor carried it.
+    grep -q -- "--$mode: on Xvfb" "$ui_logs/$mode.log"
     if [[ -n $(find "$case_dir/data" "$case_dir/config" "$case_dir/cache" -mindepth 1 -print -quit) ]]; then
       echo "--$mode wrote outside its isolated fixture" >&2; return 1
     fi
@@ -45,7 +47,7 @@ run_case() {
 
 run_case smoke 180 1280x800
 run_case walk 1300 1400x900
-grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.out"
-grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.err"
+grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
+grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
 run_case agent-test 950 1280x800
-grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.out"
+grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
