@@ -73,7 +73,7 @@ fn checked(u: &Users) -> Checked {
 
 fn checked_ok(r: Record) -> (commonty_accounts_core::access::Access, Vec<Stored>, Vec<Stored>) {
     match r {
-        Record::Checked { access, taken, aside } => (access, taken, aside),
+        Record::Checked { access, taken, aside } => (*access, taken, aside),
         other => panic!("{other:?}"),
     }
 }

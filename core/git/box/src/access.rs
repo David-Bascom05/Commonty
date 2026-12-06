@@ -35,7 +35,7 @@ pub enum Record {
     // the users Worker signed two changes at this index: serve nothing
     Fork(u64),
     // the record, the brought changes newly taken, and the kept ones set aside
-    Checked { access: Access, taken: Vec<Stored>, aside: Vec<Stored> },
+    Checked { access: Box<Access>, taken: Vec<Stored>, aside: Vec<Stored> },
 }
 
 pub fn extend_record(
@@ -98,7 +98,7 @@ pub fn extend_record(
         if passing.len() > 1 {
             eprintln!(
                 "commonty-git-box: the users Worker signed two changes at index {at} of access record {}: not served",
-                &first.change.record
+                first.change.record
             );
             return Record::Fork(at);
         }
@@ -126,7 +126,7 @@ pub fn extend_record(
     if record_id(&log.fleet, &ch.create.whose) != id || !owns(&log.state.names, &log.state.signin, &ch.create.whose, space_owner) {
         return Record::None;
     }
-    Record::Checked { access: ch.access, taken, aside }
+    Record::Checked { access: Box::new(ch.access), taken, aside }
 }
 
 // whether `whose` (a person, or an organisation by its founder) is the

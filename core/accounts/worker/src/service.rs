@@ -1513,13 +1513,13 @@ impl Service {
 
     // A guess spent, or refused while the account's password is locked: every
     // OPRF evaluation counts, registering included
-    fn spend_guess(&mut self, account: &Key, now: u64, w: &mut Writes) -> Result<Guesses, Reply> {
+    fn spend_guess(&mut self, account: &Key, now: u64, w: &mut Writes) -> Result<Guesses, Box<Reply>> {
         let g = self.guesses.get(account).copied().unwrap_or_else(|| guess::fresh(account));
         if !guess::may_guess(&g, now) {
-            return Err(Reply::error(
+            return Err(Box::new(Reply::error(
                 429,
                 &format!("too many tries: the password is locked until {}", g.locked_until),
-            ));
+            )));
         }
         let g = guess::guessed(&g, now);
         w.put.insert(
@@ -1568,7 +1568,7 @@ impl Service {
             .map_err(|_| Failure::Malformed(Malformed::Json))?;
         let mut w = Writes::default();
         if let Err(r) = self.spend_guess(&account, now, &mut w) {
-            return Ok(r);
+            return Ok(*r);
         }
         w.put.insert(format!("r:{}", hex::encode(account)), seq.to_string());
         w.put.insert(format!("c:{}", hex::encode(account)), hex::encode(&cid));
@@ -1607,7 +1607,7 @@ impl Service {
         let mut w = Writes::default();
         let g = match self.spend_guess(&account, now, &mut w) {
             Ok(g) => g,
-            Err(r) => return Ok(r),
+            Err(r) => return Ok(*r),
         };
         let mut id = [0u8; 16];
         rng.fill_bytes(&mut id);

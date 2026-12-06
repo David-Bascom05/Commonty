@@ -890,8 +890,8 @@ impl Store {
         let g = group_id(&record, &at);
         let mut reply = Reply::json(json!({ "ok": true }));
         let marks = &mut self.logs.entry(g).or_default().behind;
-        if !marks.contains_key(&way) {
-            marks.insert(way, Default::default());
+        if let std::collections::btree_map::Entry::Vacant(entry) = marks.entry(way) {
+            entry.insert(Default::default());
             reply.writes.put.insert(behind_key(&g, &way), "1".into());
         }
         Ok(reply)
