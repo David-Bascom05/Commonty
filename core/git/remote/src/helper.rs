@@ -27,6 +27,7 @@ pub fn connect() -> Result<(Agent, String), String> {
 pub struct Helper {
     agent: Agent,
     repo: String,
+    owner: Option<String>,
     git: Git,
     // this remote's own folder in the repository: the packs it took in
     state: PathBuf,
@@ -45,11 +46,6 @@ impl Helper {
     pub fn open(url: &str) -> Result<Helper, String> {
         let (owner, repo) = repo::parse_url(url)?;
         let (agent, username) = connect()?;
-        if owner != username {
-            return Err(format!(
-                "{owner}/{repo} is not yours: clone it from https://git.commonty.org/{owner}/{repo}.git"
-            ));
-        }
         // a repository git runs this in sends its large files through
         // git-lfs-commonty, set up here once
         if let Some(d) = std::env::var_os("GIT_DIR") {
@@ -60,11 +56,11 @@ impl Helper {
             .join("commonty")
             .join(&hex(blake3::hash(format!("{owner}/{repo}").as_bytes()).as_bytes())[..16]);
         std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
-        Ok(Helper { agent, repo, git: Git::default(), state, listed: BTreeMap::new() })
+        Ok(Helper { agent, repo, owner: (owner != username).then_some(owner), git: Git::default(), state, listed: BTreeMap::new() })
     }
 
     fn list(&mut self, out: &mut impl Write) -> Result<(), String> {
-        let v = self.agent.call(&Request::GitList { repo: self.repo.clone() })?;
+        let v = self.agent.call(&Request::GitList { repo: self.repo.clone() }.in_owner(self.owner.as_deref()))?;
         self.listed.clear();
         for pair in v["refs"].as_array().into_iter().flatten() {
             let (Some(oid), Some(r)) = (pair[0].as_str(), pair[1].as_str()) else { continue };
@@ -95,7 +91,7 @@ impl Helper {
         }
         done.retain(|remote, local| remote.len() == 64
             && remote.bytes().all(|b| b.is_ascii_hexdigit()) && retained.contains(local));
-        let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.keys().cloned().collect() })?;
+        let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.keys().cloned().collect() }.in_owner(self.owner.as_deref()))?;
         let names: Vec<String> =
             v["packs"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
         for _ in &names {
@@ -152,6 +148,7 @@ impl Helper {
             listed: self.listed.clone(),
             size: pack.len() as u64,
         };
+        let req = req.in_owner(self.owner.as_deref());
         let v = self.agent.call_with(&req, &mut &pack[..])?;
         for a in v["answers"].as_array().into_iter().flatten() {
             let dst = a[0].as_str().unwrap_or("");

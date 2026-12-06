@@ -106,7 +106,7 @@ impl<'a> Content<'a> {
         let (id, key) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
         let key = Zeroizing::new(derived(&key, &namespace, &set.at, id.0, id.1));
         let receipt = users.content_read(&namespace, &account, way)?;
-        let head = Head { sequence: receipt.as_ref().map_or(Ok(0), |r| r.request.version.sequence.checked_add(1).ok_or("content sequence exhausted"))?,
+        let head = Head { sequence: receipt.as_ref().map_or(0, |r| r.request.version.sequence.saturating_add(1)),
             ciphertext: [0; 32], blob_root: [0;32], blob_bytes: 0, blob_count: 0, logical: [0; 32], protected: [0; 32], keyset: set.at, epoch: id.0, generation: id.1,
             names: users.records().len() as u64, access: chain.changes.len() as u64, deleted: false };
         let (manifest, old_key, manifest_bytes) = if let Some(r) = &receipt {
@@ -266,6 +266,7 @@ impl<'a> Content<'a> {
         self.finish(Operation::Reseal)
     }
     fn finish(&mut self, operation: Operation) -> Result<Receipt, String> {
+        if self.receipt.as_ref().is_some_and(|r| r.request.version.sequence == u64::MAX) { return Err("content sequence exhausted".into()); }
         if !self.write { return Err("you may only read this shared item".into()); }
         self.reseal_chunks()?;
         let live: BTreeSet<_> = self.manifest.logical.files.values().flat_map(|f| f.chunks.iter().cloned()).collect();
@@ -287,7 +288,7 @@ impl<'a> Content<'a> {
         let receipt = self.users.content_commit(&self.namespace, &self.account, self.way, &previous, &self.head, operation)?;
         self.receipt = Some(receipt.clone());
         self.manifest_bytes = sealed.len() as u64;
-        self.head.sequence = self.head.sequence.checked_add(1).ok_or("content sequence exhausted")?;
+        self.head.sequence = self.head.sequence.saturating_add(1);
         Ok(receipt)
     }
 }

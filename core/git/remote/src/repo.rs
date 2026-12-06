@@ -978,6 +978,7 @@ pub fn create(
 // every file of a repository where it lives, gone (storage keeps its
 // history as for any file; boxes stop serving it)
 pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
+    if let Some(result) = c.delete_repository(repo) { return result; }
     locate(c, repo).0.ok_or("no such repository")?;
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {

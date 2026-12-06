@@ -271,6 +271,9 @@ impl Device {
         drop(inner);
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        if crate::org::ORGANISATIONS {
+            if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+        }
         Ok(())
     }
 
@@ -346,6 +349,9 @@ impl Device {
         let _ = self.send_root_step();
         // a removal of a vouched device asked without one: cancelled
         self.contest_after_sync();
+        if crate::org::ORGANISATIONS {
+            if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+        }
         true
     }
 
@@ -433,16 +439,20 @@ impl Device {
     }
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
-        if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
-            return self.with_shared(namespace, false, |content| Ok(content.entries().into_iter()
-                .map(|e| Thing { name: e.name, size: e.size, time: e.time }).collect()));
+        if let Some(record) = self.settings().space {
+            return self.shared_things(&record);
         }
+        self.personal_things()
+    }
+
+    pub(crate) fn personal_things(&self) -> Result<Vec<Thing>, String> {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
                 // the inbox's own files show in the inbox
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with("account/shared-keys/"))
+                .filter(|l| !l.name.starts_with("mail/"))
                 .map(|l| Thing {
+                    namespace: None,
                     name: l.name,
                     size: l.size,
                     time: l.time,
@@ -452,8 +462,8 @@ impl Device {
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
-        if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
-            return self.with_shared(namespace, false, |content| Ok(commands::view(name, &content.get(name)?)));
+        if self.settings().space.is_some() {
+            return self.shared_view(name, None);
         }
         self.with_client(|c| {
             let bytes = c.get(name).map_err(|e| e.to_string())?;
@@ -468,8 +478,8 @@ impl Device {
     /// photo backup; never a window command
     #[allow(dead_code)]
     pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        if let Some(namespace) = self.shared_namespace("files", [0; 32]) {
-            return self.shared_save(namespace, path, bytes);
+        if let Some(record) = self.settings().space {
+            return self.shared_save_file(&record, path, bytes);
         }
         let mut inner = self.inner();
         let why = inner.lock.tick(now());

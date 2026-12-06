@@ -478,7 +478,7 @@ fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
         listed: BTreeMap::from([("refs/heads/main".into(), tip.clone())]),
     };
     let mut asked = 0;
-    let with = |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
+    let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
         let mut c = commonty_git_testing::open(&w.p("laptop"))?;
         f(&mut c);
         Ok(())

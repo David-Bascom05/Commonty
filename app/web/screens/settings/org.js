@@ -44,6 +44,7 @@ export function loadOrgs() {
 async function readOrg(id) {
   const v = await invoke("org", { action: { do: "read", id } });
   views.set(id, v);
+  if (v.syncError) toast(`Shared items are still synchronising: ${v.syncError}`);
   return v;
 }
 
@@ -51,6 +52,7 @@ async function readOrg(id) {
 async function act(id, action) {
   const v = await invoke("org", { action: { ...action, id } });
   views.set(v.id, v);
+  if (v.syncError) toast(`Your change was saved. Shared items are still synchronising: ${v.syncError}`);
   loadOrgs();
   return v;
 }

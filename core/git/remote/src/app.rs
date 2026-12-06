@@ -7,7 +7,8 @@
 use crate::device::Settings;
 use crate::gitcli::Git;
 use crate::repo::{self, Fresh, Loaded};
-use commonty_git_view::search::{Card, Index, RepoIndex};
+pub use commonty_git_view::search::Card;
+use commonty_git_view::search::{Index, RepoIndex};
 use commonty_git_view::{Error as ViewError, RefInfo, Repo};
 use crate::storage::Storage;
 use serde::Deserialize;

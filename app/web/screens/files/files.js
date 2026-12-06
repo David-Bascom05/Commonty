@@ -4,7 +4,6 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, size, when } from "../../app.js";
-import { inOrg } from "../../space.js";
 
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
@@ -44,12 +43,12 @@ export const files = {
       let rows;
       if (q) {
         rows = things.filter((t) => t.name.toLowerCase().includes(q))
-          .map((t) => row(t.name, "file", t.time, size(t.size), () => go("file", { name: t.name })));
+          .map((t) => row(t.name, "file", t.time, size(t.size), () => go("file", { name: t.name, namespace: t.namespace })));
       } else {
         const here = inside(things, folder);
         rows = [
           ...here.folders.map((f) => row(f.name, "folder", f.time, "", () => go("files", { folder: folder ? `${folder}/${f.name}` : f.name }))),
-          ...here.files.map((t) => row(t.name.slice(folder ? folder.length + 1 : 0), "file", t.time, size(t.size), () => go("file", { name: t.name }))),
+          ...here.files.map((t) => row(t.name.slice(folder ? folder.length + 1 : 0), "file", t.time, size(t.size), () => go("file", { name: t.name, namespace: t.namespace }))),
         ];
       }
       if (!things.length) {
@@ -61,8 +60,7 @@ export const files = {
     };
     const empty = el("div", { className: "no-files" }, icon("folder"), el("b", { text: "No files yet" }));
     find.addEventListener("input", draw);
-    // an organisation's space: organisations own no files yet (space.js)
-    (inOrg() ? Promise.resolve([]) : invoke("list_things")).then((t) => { things = t; draw(); }).catch(fail);
+    invoke("list_things").then((t) => { things = t; draw(); }).catch(fail);
     const crumbs = [];
     if (folder) {
       const parts = folder.split("/");
@@ -91,7 +89,7 @@ export const file = {
     const folder = cut > 0 ? name.slice(0, cut) : "";
     const up = () => go("files", { folder });
     const main = el("main");
-    invoke("open_thing", { name }).then((v) => {
+    invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
       main.replaceChildren(v.text !== null ? el("div", { className: "page", text: v.text })
         : el("div", { className: "opaque" }, icon("file"), el("span", { text: `${size(v.size)}, not text` })));
     }).catch((e) => { fail(e); up(); });

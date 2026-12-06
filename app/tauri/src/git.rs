@@ -64,11 +64,14 @@ pub fn wants_sync(a: &Action) -> bool {
 
 impl Device {
     pub fn git(&self, action: Action) -> Result<Value, String> {
+        self.git_in(self.settings().space.as_deref(), action)
+    }
+    pub(crate) fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String> {
         if cfg!(target_os = "android") && changes(&action) {
             return Err("Git only reads on a phone".into());
         }
-        if let Some(namespace) = self.shared_namespace("git", [0; 32]) {
-            return self.shared_git(namespace, action);
+        if let Some(record) = space {
+            return self.shared_git_route(record, action);
         }
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("this device is not signed in to an account")?;
         let local = local(&self.dir.join("git"), &me);
@@ -86,6 +89,59 @@ impl Device {
                 }
             }
             local.run(c, action)
+        })
+    }
+}
+
+impl Device {
+    /// Mirror authenticated refs and lend the resulting bare repository only
+    /// inside this synchronous unlocked sitting. The caller streams/encrypts
+    /// its bundle here; it must not queue work that later reopens the path.
+    pub(crate) fn with_ci_repository<T>(&self, space: Option<&str>, repo: &str,
+        run: impl FnOnce(&Path, &commonty_git::app::Card, &std::collections::BTreeMap<String, String>) -> Result<T, String>) -> Result<T, String> {
+        use commonty_accounts_core::{access::{allows, Rung, Service, Where}, policy::Purpose};
+        if cfg!(target_os = "android") { return Err("start CI from a desktop".into()); }
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let job_allowed = || -> Result<(), String> {
+            if !users.state()?.access(&account, Purpose::JobSubmit, crate::device::now()) {
+                return Err("this account cannot start new jobs".into());
+            }
+            Ok(())
+        };
+        if let Some(record) = space {
+            let mut matching = Vec::new();
+            for ns in self.shared_namespaces(record, Service::Git)? {
+                let cards = self.shared_git(ns.clone(), Action::Repos)?;
+                if cards.as_array().ok_or("invalid repository list")?.iter().any(|c| c["name"].as_str() == Some(repo)) {
+                    matching.push(ns);
+                }
+            }
+            if matching.len() != 1 { return Err("the shared repository is missing or its name conflicts".into()); }
+            let ns = matching.remove(0);
+            let (record, _, thing) = ns.parsed().map_err(|e| e.message())?;
+            let device = self.with_client(|c| Ok(c.device_key()))?;
+            let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&ns.thing);
+            return self.with_shared(ns, false, |content| {
+                job_allowed()?;
+                let chain = users.access_read(&record, &account, &crate::signin::Speak(device.as_ref()))?;
+                if !allows(&chain.access, &account, &Where::Thing(Service::Git, thing), Rung::Write) {
+                    return Err("starting CI requires write access to this repository".into());
+                }
+                let username = users.state()?.username(&chain.create.whose).ok_or("shared owner has no name")?;
+                let local = Local::new(&dir, &username);
+                let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir.clone())?;
+                let (card, refs) = local.mirror(&mut storage, repo)?;
+                run(&local.bare(repo), &card, &refs)
+            });
+        }
+        let username = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
+        self.with_client_mut(|client| {
+            job_allowed()?;
+            client.sync().map_err(|e| e.to_string())?;
+            let local = local(&self.dir.join("git"), &username);
+            let (card, refs) = local.mirror(client, repo)?;
+            run(&local.bare(repo), &card, &refs)
         })
     }
 }

@@ -25,7 +25,8 @@ inductive Service where
   | git | files | mail
   deriving DecidableEq, Repr
 
-/-- Every request there is (`proto::Request`). -/
+/-- The normalized service operations (`proto::Request`). `git.at` validates
+its inner operation before normalization; see `scopedEdge` below. -/
 inductive Req where
   | gitRepos | gitList | gitFetch | gitPush | gitLfsUpload | gitLfsDownload
   | gitPublic | gitPrivate | gitDescribe | gitDelete
@@ -186,5 +187,48 @@ theorem lock_clears (s : State) :
 
 theorem account_names_refused : ∀ a ∈ accounts, parse a.name = none := by
   decide
+
+
+/-- `git.at` adds an explicit owner to exactly one Git operation. Owner shape
+and the ban on nested wrappers are the Rust parser's `wellFormed` boundary,
+covered by the IPC parser tests. The owner is carried to checked ACL lookup;
+this model proves that scoping cannot change service, epoch or consent rules. -/
+def scopedEdge (s : State) (c : Conn) (inner : String) (wellFormed confirmed : Bool) : Outcome :=
+  if wellFormed then
+    match parse inner with
+    | some r => if r.service = .git then edge s c inner confirmed else .refused
+    | none => .refused
+  else .refused
+
+theorem scoped_run_is_inner (s : State) (c : Conn) (w : String) (valid k : Bool) (a : Action)
+    (h : scopedEdge s c w valid k = .run a) : edge s c w k = .run a := by
+  unfold scopedEdge at h
+  split at h
+  · split at h
+    · split at h
+      · exact h
+      · exact Outcome.noConfusion h
+    · exact Outcome.noConfusion h
+  · exact Outcome.noConfusion h
+
+theorem scoped_never_account (s : State) (c : Conn) (w : String) (valid k : Bool) (a : Account) :
+    scopedEdge s c w valid k ≠ .run (.account a) := by
+  intro h
+  exact edge_never_account s c w k a (scoped_run_is_inner s c w valid k _ h)
+
+theorem scoped_risky_asks (s : State) (c : Conn) (w : String) (valid : Bool) (r : Req)
+    (hr : r.risky = true) : scopedEdge s c w valid false ≠ .run (.serve r) := by
+  intro h
+  exact risky_asks s c w r hr (scoped_run_is_inner s c w valid false _ h)
+
+theorem scoped_other_service_refused (s : State) (c : Conn) (w : String) (valid k : Bool)
+    (r : Req) (hp : parse w = some r) (hr : r.service ≠ .git) :
+    scopedEdge s c w valid k = .refused := by
+  cases valid <;> simp [scopedEdge, hp, hr]
+
+theorem scoped_locked_serves_nothing (s : State) (c : Conn) (w : String) (valid k : Bool) (a : Action)
+    (hl : s.session = none) : scopedEdge s c w valid k ≠ .run a := by
+  intro h
+  exact locked_serves_nothing s c w k a hl (scoped_run_is_inner s c w valid k a h)
 
 end Agent.Edge

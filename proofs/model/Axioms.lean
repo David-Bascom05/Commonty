@@ -370,3 +370,9 @@ import Fleet
 #print axioms Fleet.RolloutIdentity.fresh_identity_not_suppressed
 #print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
 #print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity
+
+#print axioms Agent.Edge.scoped_run_is_inner
+#print axioms Agent.Edge.scoped_never_account
+#print axioms Agent.Edge.scoped_risky_asks
+#print axioms Agent.Edge.scoped_other_service_refused
+#print axioms Agent.Edge.scoped_locked_serves_nothing

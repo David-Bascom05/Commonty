@@ -15,6 +15,7 @@ pub trait Storage {
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
     fn delete(&mut self, name: &str) -> Result<(), String>;
+    fn delete_repository(&mut self, _repo: &str) -> Option<Result<(), String>> { None }
     fn sync(&mut self) -> Result<(), String>;
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>;
     fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String>;

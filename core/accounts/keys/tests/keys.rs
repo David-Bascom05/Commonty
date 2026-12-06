@@ -997,3 +997,53 @@ fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
     receipt.verify(&w.fleet, &Speaker::public(&key(77))).unwrap(); // cryptographic signatures are genuine
     assert!(receipt.verify_policy(&w.fleet, &Speaker::public(&key(77)), &w.admins, &w.u.records(), &chain.changes).is_err());
 }
+
+#[test]
+fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_write_access() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let contractor = w.person(20, "contractor", 21, 22);
+    let owner_way = key(2);
+    let guest_way = key(22);
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut guest = w.honest("contractor", contractor, key(22));
+    settle(&mut [&mut owner], &w.record);
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let shared = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([41;32]) };
+    let private = Namespace { thing: hex::encode([42;32]), ..shared.clone() };
+    for (ns, data) in [(shared.clone(), b"shared design".as_slice()), (private.clone(), b"private finances".as_slice())] {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, ns, &boxes).unwrap();
+        c.put("folder/file.txt", data, 1).unwrap();
+        c.commit().unwrap();
+    }
+    let scope = json!({"thing":["files", shared.thing]});
+    w.change(json!({"do":"grant","who":{"person":hex::encode(contractor)},"rung":"read","at":scope}));
+    settle(&mut [&mut owner, &mut guest], &w.record);
+    // The contractor was never given the broader Files service key. An
+    // existing authorized writer must rewrite under the new narrow keyset.
+    assert!(Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, shared.clone(), &boxes).is_err());
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, shared.clone(), &boxes).unwrap();
+        assert!(c.needs_reseal());
+        c.reseal().unwrap();
+    }
+    let visible = guest.users.content_namespaces(&w.record, Service::Files, &contractor, &guest_way).unwrap();
+    assert_eq!(visible, vec![shared.clone()]);
+    assert!(Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, private, &boxes).is_err());
+    {
+        let mut c = Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, shared.clone(), &boxes).unwrap();
+        assert_eq!(c.get("folder/file.txt").unwrap(), b"shared design");
+        assert!(c.put("folder/file.txt", b"changed", 2).is_err());
+        assert!(c.reseal().is_err());
+    }
+    w.change(json!({"do":"ungrant","who":{"person":hex::encode(contractor)},"at":scope}));
+    settle(&mut [&mut owner], &w.record);
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &owner_way, &mut owner.ring, shared.clone(), &boxes).unwrap();
+        c.reseal().unwrap();
+        assert_eq!(c.get("folder/file.txt").unwrap(), b"shared design");
+    }
+    assert!(Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, shared, &boxes).is_err());
+}

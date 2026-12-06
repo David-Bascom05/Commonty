@@ -39,6 +39,9 @@ impl crate::storage::Storage for SharedStorage<'_, '_> {
         self.dirty = true;
         Ok(())
     }
+    fn delete_repository(&mut self, _repo: &str) -> Option<Result<(), String>> {
+        Some(self.content.delete().map(|_| { self.dirty = false; }))
+    }
     fn sync(&mut self) -> Result<(), String> {
         if self.dirty { self.content.commit()?; self.dirty = false; }
         Ok(())
@@ -67,5 +70,27 @@ impl<'a, 'b> SharedStorage<'a, 'b> {
         signers.devices.sort();
         signers.devices.dedup();
         Ok(Self { content, owner, signers, device, dir, dirty: false })
+    }
+}
+
+/// Search only repositories whose namespaces were just authorized and opened.
+/// Revoked repositories may remain in a device's old mirror, but their cached
+/// index is never included merely because it exists on disk.
+pub fn search(roots: &[(std::path::PathBuf, String, String)], action: crate::app::Action) -> Result<serde_json::Value, String> {
+    use commonty_git_view::{search::Index, Repo};
+    use crate::app::Action;
+    let mut index = Index::default();
+    for (dir, owner, repo) in roots {
+        if let Some(one) = Index::load_one(&dir.join("index"), owner, repo) { index.put(one); }
+    }
+    match action {
+        Action::Search { q, page } => serde_json::to_value(index.repos(&q, page.unwrap_or(1), crate::repo::now() as i64)).map_err(|e| e.to_string()),
+        Action::SearchCode { q, page, repo } => {
+            let q = match repo { Some(repo) => format!("{q} repo:{repo}"), None => q };
+            let open = |owner: &str, repo: &str| roots.iter().find(|(_, o, r)| o == owner && r == repo)
+                .and_then(|(dir, _, _)| Repo::open(&dir.join("repos").join(format!("{repo}.git"))).ok());
+            serde_json::to_value(index.code(&q, page.unwrap_or(1), &open)).map_err(|e| e.to_string())
+        }
+        _ => Err("not a shared search".into()),
     }
 }

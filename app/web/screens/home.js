@@ -4,7 +4,7 @@
 
 import { el, icon } from "../kit/dom.js";
 import { invoke, status, go, when, fail } from "../app.js";
-import { inOrg, hasService, spaceList } from "../space.js";
+import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
 
 function greeting() {
   const h = new Date().getHours();
@@ -66,39 +66,58 @@ export const search = {
       : null;
     filter?.addEventListener("change", (e) => go("search", { query: q, only: e.detail }));
     const page = (...parts) => el("div", { className: "results" }, el("h1", { text: `Results for “${q}”` }), filter, ...parts);
-    if (only !== "all" && only !== "") {
-      // an organisation's own things: they own no files or repositories yet
-      const s = spaces.find((x) => x.id === only);
-      const part = (title) => el("section", { className: "sect" }, el("h2", { text: title }), el("div", { className: "card" }, el("div", { className: "empty", text: "Nothing found" })));
-      return page(s?.sections.includes("files") ? part("Files") : null, s?.sections.includes("git") ? part("Git") : null);
-    }
-    const mailList = el("div", { className: "card" }, el("div", { className: "empty", text: "Searching…" }));
-    const fileList = el("div", { className: "card" }, el("div", { className: "empty", text: "Searching…" }));
-    // which space a result is from, once there is more than one
-    const from = own && spaces.length > 1 ? own.title : null;
-    const hit = (name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
-      icon(name), el("span", { className: "what" }, el("b", { text: title }), el("span", { text: sub }), from ? el("c-badge", { text: from, tone: "grey", className: "space-of" }) : null),
-      el("span", { className: "at", text: at }));
-    const none = (list) => list.replaceChildren(el("div", { className: "empty", text: "Nothing found" }));
-    if (status.account) {
-      invoke("mail", { action: { do: "list", filter: { text: q } } }).then((l) => {
-        if (!l.entries.length) return none(mailList);
-        mailList.replaceChildren(...l.entries.slice(0, 50).map((m) =>
-          hit("mail", m.subject || "(no subject)", m.sent ? `To ${m.to}` : m.from || m.fromAddress, when(m.received),
-            () => go("mail", { open: m.id, query: q }))));
-      }).catch((e) => { none(mailList); fail(e); });
-    }
-    invoke("list_things").then((things) => {
-      const lower = q.toLowerCase();
-      const found = things.filter((t) => t.name.toLowerCase().includes(lower));
-      if (!found.length) return none(fileList);
-      fileList.replaceChildren(...found.slice(0, 50).map((t) => {
-        const cut = t.name.lastIndexOf("/");
-        return hit("file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), () => go("file", { name: t.name }));
+    const selected = spaces.length ? spaces.filter((s) => only === "all" || (s.id ?? "") === only)
+      : [{ id: null, title: status.username, sections: ["mail", "files", "git"] }];
+    const sections = new Map();
+    const results = page();
+    const list = (service) => {
+      if (!sections.has(service)) {
+        const body = el("div", { className: "card" });
+        results.append(el("section", { className: "sect" }, el("h2", { text: service }), body));
+        sections.set(service, body);
+      }
+      return sections.get(service);
+    };
+    const hit = (space, name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
+      icon(name), el("span", { className: "what" }, el("b", { text: title }), el("span", { text: sub }),
+        spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
+    const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
+    const jobs = [];
+    if (selected.some((s) => !s.id) && status.account) {
+      list("Mail");
+      jobs.push(invoke("mail", { action: { do: "list", filter: { text: q } } }).then((l) => {
+        show("Mail", l.entries.slice(0, 50).map((m) => hit(own ?? selected[0], "mail", m.subject || "(no subject)",
+          m.sent ? `To ${m.to}` : m.from || m.fromAddress, when(m.received), async () => {
+            await pickSpace(null); go("mail", { open: m.id, query: q });
+          })));
       }));
-    }).catch((e) => { none(fileList); fail(e); });
-    return page(
-      status.account ? el("section", { className: "sect" }, el("h2", { text: "Mail" }), mailList) : null,
-      el("section", { className: "sect" }, el("h2", { text: "Files" }), fileList));
+    }
+    for (const space of selected) {
+      if (space.sections.includes("files")) {
+        list("Files");
+        jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
+          const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
+          show("Files", found.slice(0, 50).map((t) => {
+            const cut = t.name.lastIndexOf("/");
+            return hit(space, "file", t.name.slice(cut + 1), cut > 0 ? t.name.slice(0, cut) : "Files", when(t.time, false), async () => {
+              await pickSpace(space.id); go("file", { name: t.name, namespace: t.namespace });
+            });
+          }));
+        }));
+      }
+      if (space.sections.includes("git")) {
+        if (only !== "all") list("Git");
+        jobs.push(invoke("git", { space: space.id ?? "", action: { do: "search", q } }).then((answer) => {
+          show("Git", (answer.hits ?? []).slice(0, 50).map((r) => hit(space, "git", r.name, r.description, when(r.updated), async () => {
+            await pickSpace(space.id); go("git", { to: `/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}` });
+          })));
+        }));
+      }
+    }
+    Promise.allSettled(jobs).then((answers) => {
+      for (const answer of answers) if (answer.status === "rejected") fail(answer.reason);
+      for (const body of sections.values()) if (!body.children.length) body.append(el("div", { className: "empty", text: "Nothing found" }));
+    });
+    return results;
   },
 };

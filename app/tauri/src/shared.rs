@@ -18,10 +18,6 @@ impl Speaker for Way {
 }
 
 impl Device {
-    pub(crate) fn shared_namespace(&self, service: &str, thing: Key) -> Option<Namespace> {
-        self.settings().space.map(|record| Namespace { record, service: service.into(), thing: hex::encode(thing) })
-    }
-
     pub(crate) fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String> {
         let users: Arc<Users> = self.users()?;
         let account = self.account_key()?;
@@ -29,6 +25,17 @@ impl Device {
             let device = client.device_key();
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
+            let record = namespace.parsed().map_err(|e| e.message())?.0;
+            let chain = users.access_read(&record, &account, way.as_ref())?;
+            let mut pins: std::collections::BTreeMap<String, String> = match std::fs::read(root.join("owners.json")) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+                Err(e) => return Err(e.to_string()),
+            };
+            let owner = hex::encode(chain.create.whose);
+            if pins.get(&owner).is_some_and(|old| old != &namespace.record) { return Err("this shared owner was shown under a different record".into()); }
+            pins.insert(owner, namespace.record.clone());
+            atomic_write(&root, "owners.json", &serde_json::to_vec(&pins).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             let path = root.join("keyring.sealed");
             match std::fs::read(root.join("heads.json")) {
                 Ok(bytes) => users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e| e.to_string())?)?,
@@ -105,7 +112,7 @@ impl Device {
         }
         let owner = chain.create.whose;
         let username = users.state()?.username(&owner).ok_or("the shared owner has no name")?;
-        let dir = self.dir.join("git-shared").join(hex::encode(record));
+        let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
         self.with_shared(namespace, need != Rung::Read, |content| {
             let local = commonty_git::app::Local::new(&dir, &username);
             let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir)?;
@@ -166,4 +173,257 @@ fn save_archive(client: &mut commonty_storage::Client, account: Key, device: &Ke
         }).count();
     if accepted < 2 { return Err("the shared recovery keys need two reachable storage disks".into()); }
     Ok(())
+}
+
+impl Device {
+    pub(crate) fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String> {
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        users.content_namespaces(&commonty_accounts::users::hex32(record)?, service, &account, &Way(device))
+    }
+    pub(crate) fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String> {
+        let mut files = Vec::new();
+        for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
+            let id = namespace.thing.clone();
+            files.extend(self.with_shared(namespace, false, |content| Ok(content.entries().into_iter().map(|entry| {
+                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time }
+            }).collect::<Vec<_>>()))?);
+        }
+        Ok(files)
+    }
+    pub(crate) fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String> {
+        let record = self.settings().space.ok_or("choose a shared space first")?;
+        let namespace = if let Some(thing) = thing {
+            // Parsing validates shape; Content verifies current permissions.
+            let namespace = Namespace { record, service: "files".into(), thing: thing.into() };
+            namespace.parsed().map_err(|e| e.message())?;
+            namespace
+        } else {
+            let matches: Vec<_> = self.shared_things(&record)?.into_iter().filter(|f| f.name == name).collect();
+            if matches.len() != 1 { return Err("choose the shared file from its folder".into()); }
+            Namespace { record, service: "files".into(), thing: matches[0].namespace.clone().ok_or("missing shared namespace")? }
+        };
+        self.with_shared(namespace, false, |content| {
+            let entry = content.entries().into_iter().find(|entry| entry.name == name).ok_or("no such shared file")?;
+            if entry.size > commonty_app_core::commands::VIEW_LIMIT as u64 {
+                return Ok(commonty_app_core::commands::View { name: name.into(), size: entry.size, text: None });
+            }
+            Ok(commonty_app_core::commands::view(name, &content.get(name)?))
+        })
+    }
+}
+
+impl Device {
+    pub(crate) fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
+        use commonty_git::app::Action;
+        if let Action::Public { path, query } = &action {
+            self.with_client(|_| Ok(()))?;
+            return crate::git::local(&self.dir.join("git"), "").public(path, query);
+        }
+        let mut found = Vec::new();
+        let mut roots = Vec::new();
+        for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Git)? {
+            let cards = self.shared_git(namespace.clone(), Action::Repos)?;
+            for card in cards.as_array().ok_or("invalid shared repository list")? {
+                let owner = card["owner"].as_str().ok_or("repository owner missing")?.to_owned();
+                let name = card["name"].as_str().ok_or("repository name missing")?.to_owned();
+                roots.push((self.dir.join("git-shared").join(record).join(&namespace.thing), owner, name));
+                found.push((namespace.clone(), card.clone()));
+            }
+        }
+        if matches!(&action, Action::Repos) {
+            let mut cards: Vec<_> = found.into_iter().map(|(_, card)| card).collect();
+            cards.sort_by(|a, b| b["updated"].as_i64().cmp(&a["updated"].as_i64()).then(a["name"].as_str().cmp(&b["name"].as_str())));
+            return Ok(serde_json::Value::Array(cards));
+        }
+        if matches!(&action, Action::Search { .. } | Action::SearchCode { .. }) {
+            return commonty_git::shared::search(&roots, action);
+        }
+        let name = match &action {
+            Action::Repo { repo } | Action::Branches { repo } | Action::Tags { repo } | Action::Tree { repo, .. }
+            | Action::Blob { repo, .. } | Action::Commits { repo, .. } | Action::Commit { repo, .. } | Action::Readme { repo, .. }
+            | Action::Describe { repo, .. } | Action::Visibility { repo, .. } | Action::Last { repo, .. } | Action::Paths { repo, .. }
+            | Action::Create { repo, .. } | Action::Rename { repo, .. } | Action::Delete { repo } | Action::NewBranch { repo, .. }
+            | Action::DeleteBranch { repo, .. } => repo,
+            _ => return Err("not a shared repository action".into()),
+        };
+        let matching: Vec<_> = found.iter().filter(|(_, card)| card["name"].as_str() == Some(name)).collect();
+        let namespace = if matches!(&action, Action::Create { .. }) {
+            if !matching.is_empty() { return Err("a repository with that name is already here".into()); }
+            Namespace { record: record.into(), service: "git".into(), thing: hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?) }
+        } else {
+            if matching.len() != 1 { return Err("the shared repository is missing or its name conflicts".into()); }
+            matching[0].0.clone()
+        };
+        if let Action::Rename { to, .. } = &action {
+            if found.iter().any(|(_, card)| card["name"].as_str() == Some(to)) { return Err("a repository with that name is already here".into()); }
+        }
+        self.shared_git(namespace, action)
+    }
+}
+
+impl Device {
+    pub(crate) fn shared_save_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let folder = name.split('/').next().ok_or("missing shared filename")?;
+        let files = self.shared_things(record)?;
+        let scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
+            .filter_map(|file| file.namespace.clone()).collect();
+        if scopes.len() > 1 { return Err("this folder name conflicts; choose its shared namespace".into()); }
+        let thing = match scopes.into_iter().next() {
+            Some(thing) => thing,
+            None => hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?),
+        };
+        self.shared_save(Namespace { record: record.into(), service: "files".into(), thing }, name, bytes)
+    }
+}
+
+impl Device {
+    /// IPC scopes come from the helper's explicit URL, never whichever space
+    /// the window happens to have selected. Every borrow rechecks the current
+    /// unlocked sitting and shared policy before lending decrypted storage.
+    pub(crate) fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request,
+        input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String> {
+        use commonty_agent::{proto::Request, server::Reply};
+        use commonty_accounts_core::access::{allows, Rung, Service, Where};
+        request.check()?;
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let way = Way(device.clone());
+        let state = self.fresh_state()?;
+        let owner = state.account_named(owner_name).ok_or("no such shared owner")?;
+        let records = users.access_mine(&account, &way, now())?;
+        let matching: Vec<_> = records.iter().filter(|entry| entry.whose == owner).collect();
+        if matching.len() != 1 { return Err("no unambiguous shared access record for this owner".into()); }
+        let record = matching[0].record;
+        let name = match &request {
+            Request::GitRepos => return self.shared_git_route(&hex::encode(record), commonty_git::app::Action::Repos).map(Reply::Json),
+            Request::GitList { repo } | Request::GitFetch { repo, .. } | Request::GitPush { repo, .. }
+            | Request::GitLfsUpload { repo, .. } | Request::GitLfsDownload { repo, .. } | Request::GitPublic { repo }
+            | Request::GitPrivate { repo, .. } | Request::GitDescribe { repo, .. } | Request::GitDelete { repo } => repo,
+            _ => return Err("not a shared Git request".into()),
+        };
+        let need = match &request {
+            Request::GitDelete { .. } => Rung::Owner,
+            Request::GitPublic { .. } | Request::GitPrivate { .. } | Request::GitDescribe { .. } => Rung::Manage,
+            Request::GitPush { .. } | Request::GitLfsUpload { .. } => Rung::Write,
+            _ => Rung::Read,
+        };
+        if matches!(&request, Request::GitPublic { .. } | Request::GitPrivate { .. }) {
+            return Err("change a shared repository's visibility in the app".into());
+        }
+        let mut matches = Vec::new();
+        for namespace in self.shared_namespaces(&hex::encode(record), Service::Git)? {
+            let contains = self.with_shared(namespace.clone(), false, |content| Ok(content.entries().iter()
+                .any(|entry| entry.name.starts_with(&format!("git/{name}/meta/")))))?;
+            if contains { matches.push(namespace); }
+        }
+        if matches.len() != 1 { return Err("the shared repository is missing or its name conflicts".into()); }
+        let namespace = matches.remove(0);
+        let (_, _, thing) = namespace.parsed().map_err(|e| e.message())?;
+        let dir = self.dir.join("git-shared").join(hex::encode(record)).join(&namespace.thing);
+        let local = crate::git::local(&dir, owner_name);
+        let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
+            let chain = users.access_read(&record, &account, &way)?;
+            if chain.create.whose != owner || !allows(&chain.access, &account, &Where::Thing(Service::Git, thing), need) {
+                return Err("you may not make that shared Git request".into());
+            }
+            self.with_shared(namespace.clone(), need != Rung::Read, |content| {
+                let mut storage = commonty_git::shared::SharedStorage::new(content, device.clone(), dir.clone())?;
+                f(&mut storage);
+                Ok(())
+            })
+        };
+        let mut scoped_confirmation = |risk: commonty_agent::proto::Risk| confirm(risk.in_owner(owner_name));
+        commonty_git::serve::handle(&with, &local, request, input, &mut scoped_confirmation)
+    }
+}
+
+impl Device {
+    /// Publish packages even before a person opens a shared file. Remaining
+    /// writers refresh old representations after grant/device changes. Each
+    /// namespace is its own durable CAS checkpoint; retries reopen its current
+    /// head and cannot overwrite a concurrent edit.
+    pub(crate) fn shared_maintenance(&self) -> Result<(), String> {
+        use commonty_accounts_core::access::{self, Rung, Where, Service};
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let records = self.with_client_mut(|client| {
+            let device = client.device_key();
+            let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
+            let root = self.dir.join("shared");
+            let mut ring = match std::fs::read(root.join("keyring.sealed")) {
+                Ok(sealed) => {
+                    let plain = Zeroizing::new(device.unseal(&sealed).map_err(|e| e.to_string())?);
+                    KeyRing::load_saved(users.owner(), account, way.clone(), &plain)?
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => KeyRing::new(users.owner(), account, way.clone()),
+                Err(e) => return Err(e.to_string()),
+            };
+            restore_archives(client, account, &mut ring)?;
+            let persist = {
+                let root = root.clone(); let device = device.clone();
+                Arc::new(move |bytes: Zeroizing<Vec<u8>>| {
+                    let sealed = seal_to(&device.seal_public(), &bytes).map_err(|e| e.to_string())?;
+                    atomic_write(&root, "keyring.sealed", &sealed, None).map_err(|e| e.to_string())
+                })
+            };
+            ring.set_persist(persist.clone());
+            ring.publish(self.cfg.transport.as_ref())?;
+            let records = users.access_mine(&account, way.as_ref(), now())?;
+            for entry in &records { ring.sync(&users, self.cfg.transport.as_ref(), &entry.record)?; }
+            persist(ring.save())?;
+            if users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
+                save_archive(client, account, &device.public(), &ring.export_keys())?;
+            }
+            Ok(records)
+        })?;
+        for record in records {
+            for service in [Service::Files, Service::Git, Service::Photos] {
+                let device = self.with_client(|c| Ok(c.device_key()))?;
+                let way = Way(device);
+                let chain = users.access_read(&record.record, &account, &way)?;
+                if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                for namespace in users.content_namespaces(&record.record, service, &account, &way)? {
+                    let thing = namespace.parsed().map_err(|e| e.message())?.2;
+                    if access::allows(&chain.access, &account, &Where::Thing(service, thing), Rung::Write) {
+                        self.with_shared(namespace, true, |content| {
+                            if content.needs_reseal() { content.reseal()?; }
+                            Ok(())
+                        })?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Device {
+    pub(crate) fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String> {
+        use commonty_accounts_core::access::{self, Service};
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let id = commonty_accounts::users::hex32(record)?;
+        let chain = users.access_read(&id, &account, &Way(device))?;
+        let mut choices = Vec::new();
+        for service in access::sections(&chain.access, &account) {
+            let service_name = commonty_accounts_worker::orgs::service_name(service);
+            for namespace in self.shared_namespaces(record, service)? {
+                let thing = namespace.thing.clone();
+                let label = self.with_shared(namespace, false, |content| {
+                    let entries = content.entries();
+                    let name = match service {
+                        Service::Git => entries.iter().find(|e| e.name.contains("/meta/")).and_then(|e| e.name.split('/').nth(1)),
+                        _ => entries.first().and_then(|e| e.name.split('/').next()),
+                    };
+                    Ok(name.map(str::to_owned).unwrap_or_else(|| format!("Shared item {}", &thing[..8])))
+                })?;
+                choices.push(serde_json::json!({"service":service_name,"at":{"thing":[service_name,thing]},"label":label}));
+            }
+        }
+        Ok(choices)
+    }
 }
