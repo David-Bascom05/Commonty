@@ -199,7 +199,10 @@ of the same user already running:
   connection, every approval and every denial at once, never waiting on a
   program's request; the app lets go of the key as soon as a write under
   way finishes, so no repository is left half-written, and nothing it
-  read is sent.
+  read is sent. Both read and write callbacks recheck a pending lock after
+  acquiring the device mutex, so work queued before the lock request is
+  refused too. This does not cancel an external write already in flight or
+  undo bytes already delivered; it closes IPC and prevents further dispatch.
 
 ## Git through the app
 

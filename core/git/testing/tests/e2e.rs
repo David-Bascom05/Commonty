@@ -76,7 +76,7 @@ impl World {
     fn ok(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> String {
         let o = self.run(device, cwd, prog, args);
         let err = String::from_utf8_lossy(&o.stderr);
-        assert!(o.status.success(), "{prog} {args:?} failed: {err}");
+        assert!(o.status.success(), "{prog} {args:?} failed: {err}\n{}", String::from_utf8_lossy(&o.stdout));
         String::from_utf8_lossy(&o.stdout).into_owned() + &err
     }
     fn fails(&self, device: &str, cwd: &Path, prog: &str, args: &[&str]) -> String {

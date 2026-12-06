@@ -895,10 +895,7 @@ impl Device {
     }
 
     pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        if self.locking.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-            return Err("locked".into());
-        }
-        let mut inner = self.inner();
+        let mut inner = self.client_inner()?;
         let unlocked = inner.lock.is_unlocked();
         match inner.client.as_mut() {
             Some(c) if unlocked => f(c),

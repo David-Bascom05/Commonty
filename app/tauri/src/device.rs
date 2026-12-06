@@ -59,13 +59,15 @@ pub struct Device {
     pub(crate) security: Option<Box<dyn Authenticator>>,
     pub(crate) passkey: Option<Box<dyn Authenticator>>,
     pub(crate) online: crate::online::Online,
-    // a lock asked for and not yet taken (a program's long request holds
-    // the state): every program is cut off at once, before it is
+    // A pending lock denies new client work and closes IPC immediately.
+    // Backend work already in flight may finish before releasing the state.
     pub(crate) locking: std::sync::atomic::AtomicUsize,
     // the sitting as last read, for when the state is held (0: locked)
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the settings as last written, read without waiting on the state
     settings_copy: Mutex<Settings>,
+    #[cfg(test)]
+    before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
 }
 
 impl Inner {
@@ -143,6 +145,8 @@ impl Device {
             locking: Default::default(),
             seen_session: seen.clone(),
             settings_copy: Mutex::new(settings_copy),
+            #[cfg(test)]
+            before_client_lock: Mutex::new(None),
         }
     }
 
@@ -388,11 +392,30 @@ impl Device {
         why.is_some()
     }
 
-    pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
-        if self.locking.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+    /// Both read and write requests recheck after waiting for the state. A
+    /// lock request must take precedence over work queued behind another call.
+    pub(crate) fn client_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
         }
-        let mut inner = self.inner();
+        #[cfg(test)]
+        {
+            let pause = self.before_client_lock.lock().unwrap().clone();
+            if let Some(pause) = pause {
+                pause.wait();
+                pause.wait();
+            }
+        }
+        let inner = self.inner();
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
+        Ok(inner)
+    }
+
+    pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+        let mut inner = self.client_inner()?;
         let why = inner.lock.tick(now());
         inner.locked(why);
         match &inner.client {
@@ -573,6 +596,40 @@ mod tests {
 
     fn device(dir: &Path) -> Device {
         Device::with_store(dir, Box::new(FileStore::new(dir.join("keys"))))
+    }
+
+    #[test]
+    fn pending_lock_refuses_queued_reads_and_writes() {
+        use std::sync::atomic::Ordering;
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        for write in [false, true] {
+            let pause = Arc::new(std::sync::Barrier::new(2));
+            *d.before_client_lock.lock().unwrap() = Some(pause.clone());
+            // Another request holds the state while this call passes its
+            // initial check. Lock's pending flag is set before it can acquire
+            // the mutex, exactly the window while lock() waits for that state.
+            let held = d.inner();
+            let queued = d.clone();
+            let waiter = std::thread::spawn(move || {
+                if write {
+                    queued.with_client_mut(|_| Ok("ran"))
+                } else {
+                    queued.with_client(|_| Ok("ran"))
+                }
+            });
+            pause.wait();
+            d.locking.fetch_add(1, Ordering::SeqCst);
+            pause.wait();
+            drop(held);
+            assert_eq!(waiter.join().unwrap(), Err("locked".into()));
+            d.locking.fetch_sub(1, Ordering::SeqCst);
+            *d.before_client_lock.lock().unwrap() = None;
+        }
+        assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
+        assert_eq!(d.with_client_mut(|_| Ok("ran")), Ok("ran"));
     }
 
     #[test]
