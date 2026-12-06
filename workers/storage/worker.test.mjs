@@ -1567,6 +1567,56 @@ test('no anchor, no hand-over', async () => {
 
 // The roots a log moved on from load once, for every caller at once, and
 // rows of the first shape (one value holding them all) move to one row each
+test('root refresh stays single flight until its durable rows are published', async () => {
+  const kept = new Map();
+  let entered, release;
+  const writing = new Promise((r) => { entered = r; });
+  const resume = new Promise((r) => { release = r; });
+  let paused = false;
+  const storage = {
+    get: async (k) => structuredClone(kept.get(k)),
+    put: async (k, v) => {
+      if (k === `roots-held:${owner.pub}` && !paused) {
+        paused = true;
+        entered();
+        await resume;
+      }
+      kept.set(k, structuredClone(v));
+    },
+    delete: async (k) => void kept.delete(k),
+    list: async ({ prefix = '' } = {}) => new Map([...kept].filter(([k]) => k.startsWith(prefix))),
+  };
+  const names = key(seed(0x51));
+  let reads = 0;
+  const env = { NAMES_KEY: names.pub, USERS: {
+    fetch: async () => {
+      reads += 1;
+      const text = JSON.stringify({ roots: { [owner.pub]: reads === 1 ? owner.pub : boxA.pub }, count: reads + 2 });
+      const signature = hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + text)));
+      return new Response(JSON.stringify({ table: text, signature }));
+    },
+  } };
+  const s = new Storage({ storage }, env);
+  const first = s.readRoots(now());
+  await writing;
+  const second = s.readRoots(now() + 1);
+  try {
+    await new Promise((r) => setImmediate(r));
+    assert.equal(reads, 1, 'the second request must await publication of the first');
+  } finally {
+    release();
+    await Promise.all([first, second]);
+  }
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.equal(await s.readRoots(now() + 2), true);
+  assert.equal(reads, 2);
+  const restarted = new Storage({ storage }, env);
+  await restarted.loadRoots();
+  assert.equal(restarted.rootsHeld.get(owner.pub), boxA.pub, 'a restart keeps the newest root');
+  assert.equal(restarted.rootsGone.has(`${owner.pub}:${owner.pub}`), true, 'the previous root stays revoked');
+  assert.equal(kept.get('roots-count'), 4);
+});
+
 test('the roots moved on from load once and keep their old rows', async () => {
   const kept = new Map([['roots-gone', ['aa:bb']], ['roots-held', [['aa', 'cc']]]]);
   let lists = 0;

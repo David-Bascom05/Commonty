@@ -546,10 +546,11 @@ impl RootGate {
                 self.0.store(false, std::sync::atomic::Ordering::Release);
             }
         }
-        let read = {
-            let _done = Done(&self.reading);
-            self.source.roots()
-        };
+        // Keep the single-reader guard until the table is published too.
+        // Otherwise another reader can publish a newer table while this
+        // result is waiting for `gate`, then this result rolls it back.
+        let _done = Done(&self.reading);
+        let read = self.source.roots();
         let mut g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         match read {
             Ok(roots) => {

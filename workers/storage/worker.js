@@ -1353,10 +1353,15 @@ export class Storage {
   // concurrent callers wait for the same answer); false when it cannot be
   // read or is older than one taken
   async readRoots(t) {
+    // Share the entire read and persistence operation, not just the HTTP
+    // request: an older writer must not overwrite a newer table's rows.
+    this.rootsReading ??= this.readRootsOnce(t).finally(() => { this.rootsReading = undefined; });
+    return this.rootsReading;
+  }
+
+  async readRootsOnce(t) {
     try {
-      // one read at a time: concurrent puts wait for the same answer
-      this.rootsReading ??= usersRoots(this.env).finally(() => { this.rootsReading = undefined; });
-      const { roots, count } = await this.rootsReading;
+      const { roots, count } = await usersRoots(this.env);
       // never an older table than one taken: the log only grows
       this.rootsCount ??= (await this.storage.get('roots-count')) ?? 0;
       if (count < this.rootsCount) throw new Error('an older roots table');
