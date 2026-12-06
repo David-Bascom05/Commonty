@@ -1067,23 +1067,45 @@ impl Client {
     // the account on every reachable box that holds an older one or none;
     // how many hold this one now
     fn push_account(&self) -> usize {
+        self.push_account_why().0
+    }
+
+    // the same, with why each box that did not take it did not
+    fn push_account_why(&self) -> (usize, Vec<String>) {
         if self.account.links.is_empty() {
-            return 0;
+            return (0, vec!["this device has no account yet".into()]);
+        }
+        if self.stores.is_empty() {
+            return (0, vec!["this device knows no boxes".into()]);
         }
         let bytes = self.account.encode();
-        self.stores
-            .values()
-            .filter(|s| match s.get(ACCOUNT) {
-                Ok(b) if b == bytes => true,
-                Ok(b) => {
-                    Account::decode(&b)
-                        .ok()
-                        .is_none_or(|a| self.account.replaces(&a))
-                        && s.put(ACCOUNT, &bytes).is_ok()
+        let mut why = Vec::new();
+        let mut taken = 0;
+        let mut places: Vec<_> = self.stores.iter().collect();
+        places.sort_by_key(|(p, _)| **p);
+        for (place, s) in places {
+            let refused = match s.get(ACCOUNT) {
+                Ok(b) if b == bytes => None,
+                Ok(b) if Account::decode(&b).is_ok_and(|a| !self.account.replaces(&a)) => {
+                    Some("holds an account this one does not replace".to_string())
                 }
-                Err(_) => s.put(ACCOUNT, &bytes).is_ok(),
-            })
-            .count()
+                _ => s.put(ACCOUNT, &bytes).err().map(|e| e.to_string()),
+            };
+            match refused {
+                None => taken += 1,
+                Some(r) => {
+                    let name = self.cat.boxes.iter().find(|b| b.place == *place);
+                    let name = name.map_or_else(|| format!("box {place}"), |b| b.name.clone());
+                    why.push(format!("{name}: {r}"));
+                }
+            }
+        }
+        (taken, why)
+    }
+
+    // "no box took <what>", with each box's reason
+    fn untaken(&self, what: &str, why: &[String]) -> Error {
+        Error::Refused(format!("no box took {what} ({})", why.join("; ")))
     }
 
     // The boxes that do not hold this device's account yet (away, or holding
@@ -1164,9 +1186,10 @@ impl Client {
         let devices = self.account.devices().to_vec();
         let before = self.account.clone();
         self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
-        if self.push_account() == 0 {
+        let (taken, why) = self.push_account_why();
+        if taken == 0 {
             self.account = before;
-            return Err(Error::Refused("no box took it: try again when one can be reached".into()));
+            return Err(self.untaken("it", &why));
         }
         self.save()?;
         Ok(())
@@ -1207,11 +1230,10 @@ impl Client {
             Some(&old),
             &[],
         )?;
-        if self.push_account() == 0 {
+        let (taken, why) = self.push_account_why();
+        if taken == 0 {
             self.account = before;
-            return Err(Error::Refused(
-                "no box took the revoke: try again when one can be reached".into(),
-            ));
+            return Err(self.untaken("the revoke", &why));
         }
         self.ring.gens.insert(g + 1, new);
         self.save_keys()?;
@@ -1688,9 +1710,10 @@ impl Client {
                     None,
                     &[req.public],
                 )?;
-                if self.push_account() == 0 {
+                let (taken, why) = self.push_account_why();
+                if taken == 0 {
                     self.account = before;
-                    return Err(Error::Refused("no box took the new device".into()));
+                    return Err(self.untaken("the new device", &why));
                 }
                 self.save_keys()?;
                 let mut payload = keys.to_bytes();
@@ -1761,9 +1784,10 @@ impl Client {
             None,
             &[seal],
         )?;
-        if self.push_account() == 0 {
+        let (taken, why) = self.push_account_why();
+        if taken == 0 {
             self.account = before;
-            return Err(Error::Refused("no box took the new way in".into()));
+            return Err(self.untaken("the new way in", &why));
         }
         self.save_keys()?;
         self.cat.devices.insert(id, name.to_string());
@@ -4998,8 +5022,9 @@ pub fn join_with_way(
         None,
         &[device.seal_public()],
     )?;
-    if c.push_account() == 0 {
-        return Err(Error::Refused("no box took this device".into()));
+    let (taken, why) = c.push_account_why();
+    if taken == 0 {
+        return Err(c.untaken("this device", &why));
     }
     // from here on the device's own key
     c.device = device;
