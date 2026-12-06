@@ -126,6 +126,7 @@ fn the_workers_word_orders_a_record_and_two_of_its_words_fail_closed() {
         *local.now.lock().unwrap() = t;
         local.service.lock().unwrap().set_names_key(names_key());
         let u = Users::new(Box::new(local), fleet, admins.clone());
+        u.set_names_key(Some(Speaker::public(&names_key())));
         let st = u.state().unwrap();
         let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(Speaker::public(&key(1))), at: 0 });
         let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
