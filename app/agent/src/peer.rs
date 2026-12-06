@@ -158,13 +158,27 @@ pub struct Known {
 #[cfg(unix)]
 pub fn writable(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    let mut cur = Some(p);
-    while let Some(c) = cur {
-        let Ok(z) = std::ffi::CString::new(c.as_os_str().as_bytes()) else { return true };
-        if unsafe { libc::access(z.as_ptr(), libc::W_OK) } == 0 {
-            return true;
+    use std::os::unix::fs::MetadataExt;
+    let can_write = |c: &Path| {
+        std::ffi::CString::new(c.as_os_str().as_bytes()).map_or(true, |z| unsafe { libc::access(z.as_ptr(), libc::W_OK) } == 0)
+    };
+    let me = unsafe { libc::geteuid() };
+    if can_write(p) {
+        return true;
+    }
+    // each name on the way can be replaced by whoever writes its folder,
+    // unless the folder is sticky (as /tmp and /nix/store are) and the
+    // name is someone else's
+    let mut cur = p;
+    while let Some(d) = cur.parent() {
+        if can_write(d) {
+            let sticky = std::fs::metadata(d).is_ok_and(|m| m.mode() & 0o1000 != 0);
+            let theirs = std::fs::symlink_metadata(cur).is_ok_and(|m| m.uid() != me);
+            if !(sticky && theirs) {
+                return true;
+            }
         }
-        cur = c.parent();
+        cur = d;
     }
     false
 }
