@@ -4,6 +4,7 @@ rustPlatform.buildRustPackage rec {
   version = "0.9.0-7234f173";
   src = fetchzip {
     url = "https://codeload.github.com/bahdotsh/wrkflw/tar.gz/7234f17348c43e4f3a228798fcb98f8637687000";
+    extension = "tar.gz";
     hash = "sha256-k57TtK8mtjz8Ahnns2nhx0Xj2cXN4eTrljBhrdav+W0=";
   };
   cargoLock.lockFile = "${src}/Cargo.lock";
