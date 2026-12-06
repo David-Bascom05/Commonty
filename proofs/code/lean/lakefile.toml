@@ -1,6 +1,6 @@
 name = "verify"
 version = "0.1.0"
-defaultTargets = ["Example", "Probe", "Core", "CoreProofs", "Accounts", "AccountsProofs", "Mail", "MailProofs", "Control", "ControlProofs", "Updates", "UpdatesProofs"]
+defaultTargets = ["Example", "Probe", "Core", "CoreProofs", "Accounts", "AccountsProofs", "Mail", "MailProofs", "Control", "ControlProofs", "Updates", "UpdatesProofs", "CI", "CIProofs"]
 
 [[require]]
 name = "aeneas"
@@ -57,3 +57,11 @@ srcDir = "../updates-lean"
 [[lean_lib]]
 name = "UpdatesProofs"
 srcDir = "../updates-lean"
+
+[[lean_lib]]
+name = "CI"
+srcDir = "../ci-lean"
+
+[[lean_lib]]
+name = "CIProofs"
+srcDir = "../ci-lean"
