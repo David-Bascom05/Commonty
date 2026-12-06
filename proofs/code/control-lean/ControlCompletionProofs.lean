@@ -1,0 +1,132 @@
+import Control.Funs
+open Aeneas Aeneas.Std Result
+set_option linter.deprecated false
+set_option autoImplicit false
+set_option relaxedAutoImplicit false
+namespace ControlCore
+
+/-- Actual extracted all-or-none CPU, memory and scratch admission cannot panic
+    or overcommit. Failure identifies an insufficient resource. -/
+@[step] theorem resources_spec (free need : Resources) :
+    reserve_resources free need ⦃ out => match out with
+      | none => need.cpu_millis.val > free.cpu_millis.val ∨
+          need.memory_bytes.val > free.memory_bytes.val ∨ need.scratch_bytes.val > free.scratch_bytes.val
+      | some left => left.cpu_millis.val + need.cpu_millis.val = free.cpu_millis.val ∧
+          left.memory_bytes.val + need.memory_bytes.val = free.memory_bytes.val ∧
+          left.scratch_bytes.val + need.scratch_bytes.val = free.scratch_bytes.val ⦄ := by
+  unfold reserve_resources
+  split
+  · simp only [WP.spec_ok]; left; scalar_tac
+  · split
+    · simp only [WP.spec_ok]; right; left; scalar_tac
+    · split
+      · simp only [WP.spec_ok]; right; right; scalar_tac
+      · step as ⟨ cpu, hc ⟩
+        step as ⟨ memory, hm ⟩
+        step as ⟨ scratch, hs ⟩
+        constructor
+        · scalar_tac
+        · constructor <;> scalar_tac
+
+@[step] theorem units_spec (free need : U64) :
+    reserve_units free need ⦃ out => match out with
+      | none => free.val < need.val
+      | some left => left.val + need.val = free.val ⦄ := by
+  unfold reserve_units
+  simp only [WP.spec_ok]
+  have h := U64.checked_sub_bv_spec free need
+  cases he : U64.checked_sub free need <;> simp_all
+
+@[step] theorem minutes_spec (spent held request limit : U64) :
+    reserve_minutes spent held request limit ⦃ out => match out with
+      | none => limit.val < spent.val + held.val + request.val
+      | some next => next.val = held.val + request.val ∧ spent.val + next.val ≤ limit.val ⦄ := by
+  unfold reserve_minutes
+  split
+  · simp only [WP.spec_ok]; scalar_tac
+  · step as ⟨ remaining, hr ⟩
+    split
+    · simp only [WP.spec_ok]; scalar_tac
+    · step as ⟨ free, hf ⟩
+      split
+      · simp only [WP.spec_ok]; scalar_tac
+      · step as ⟨ next, hn ⟩
+        constructor <;> scalar_tac
+
+@[step] theorem scale_down_spec (since now : U64) :
+    scale_down_ready since now ⦃ yes => yes = true ↔ since.val + 300 ≤ now.val ⦄ := by
+  unfold scale_down_ready
+  split
+  · step as ⟨ elapsed, he ⟩
+    constructor <;> intro h <;> simp_all <;> scalar_tac
+  · simp only [WP.spec_ok]; constructor <;> intro h <;> simp_all <;> scalar_tac
+
+theorem routine_preserves_job (alternatives : Bool) :
+    may_interrupt_job false false false alternatives = ok false := by simp [may_interrupt_job]
+
+theorem exhausted_before_interrupt :
+    may_interrupt_job false false true false = ok false := rfl
+
+@[step] theorem exact_fence (epoch generation grantEpoch grantGeneration : U64) :
+    fence_matches epoch generation grantEpoch grantGeneration ⦃ yes => yes = true ↔
+      epoch = grantEpoch ∧ generation = grantGeneration ⦄ := by
+  unfold fence_matches
+  split <;> simp_all [WP.spec_ok]
+
+@[step] theorem fence_order (epoch generation nextEpoch nextGeneration : U64) :
+    advance_fence epoch generation nextEpoch nextGeneration ⦃ yes => yes = true ↔
+      epoch.val < nextEpoch.val ∨ (epoch = nextEpoch ∧ generation.val ≤ nextGeneration.val) ⦄ := by
+  unfold advance_fence
+  split
+  · simp only [WP.spec_ok]; constructor <;> intro h <;> simp_all <;> scalar_tac
+  · split <;> simp only [WP.spec_ok] <;> constructor <;> intro h <;> simp_all <;> scalar_tac
+
+@[step] theorem live_grant (now expires : U64) (revoked job recipient : Bool) :
+    grant_live now expires revoked job recipient ⦃ yes => yes = true ↔
+      revoked = false ∧ now.val < expires.val ∧ job = true ∧ recipient = true ⦄ := by
+  unfold grant_live
+  cases revoked <;> cases job <;> cases recipient <;> simp_all [WP.spec_ok]
+  split <;> simp_all [WP.spec_ok]
+
+theorem physical_consent (secret challenge box epoch purpose fresh unused : Bool) :
+    pairing_allowed secret challenge box epoch purpose fresh unused =
+      ok (secret && challenge && box && epoch && purpose && fresh && unused) := by
+  cases secret <;> cases challenge <;> cases box <;> cases epoch <;>
+    cases purpose <;> cases fresh <;> cases unused <;> rfl
+
+theorem bucket_once (current : Bool) : quota_bucket_allowed true current = ok false := rfl
+
+theorem expired_bucket (bound : Bool) : quota_bucket_allowed bound false = ok false := by
+  cases bound <;> rfl
+
+/-- Demand clamping is total and cannot escape the signed replica limits. -/
+@[step] theorem replica_bounds (minimum maximum demand per : U64)
+    (bounds : minimum.val ≤ maximum.val) :
+    desired_replicas minimum maximum demand per ⦃ count =>
+      minimum.val ≤ count.val ∧ count.val ≤ maximum.val ⦄ := by
+  unfold desired_replicas
+  split
+  · simp only [WP.spec_ok]; scalar_tac
+  · split
+    · simp [WP.spec_ok]; scalar_tac
+    · step as ⟨ whole, hw ⟩
+      step as ⟨ remainder, hr ⟩
+      split <;> step* <;> scalar_tac
+
+/-- The real Rust terminal charge is total, rejects rollback/zero budgets, and
+    charges between one minute and the exact admitted reservation. -/
+@[step] theorem charge_bounds (start now reserved : U64) :
+    wall_minutes start now reserved ⦃ out => match out with
+      | none => now.val < start.val ∨ reserved.val = 0
+      | some charge => 1 ≤ charge.val ∧ charge.val ≤ reserved.val ⦄ := by
+  unfold wall_minutes
+  split
+  · simp only [WP.spec_ok]; left; scalar_tac
+  · split
+    · simp only [WP.spec_ok]; right; scalar_tac
+    · step as ⟨ seconds, hs ⟩
+      step as ⟨ whole, hw ⟩
+      step as ⟨ remainder, hr ⟩
+      split <;> step*
+
+end ControlCore

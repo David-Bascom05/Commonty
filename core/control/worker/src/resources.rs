@@ -137,14 +137,9 @@ impl Catalog {
                 .grants
                 .get(id)
                 .ok_or("named resource grant not admitted")?;
-            if self.revoked.contains(id)
+            if !commonty_control_core::grant_live(now,grant.expires,self.revoked.contains(id),grant.job==submission.id&&grant.contract==contract,grant.box_key==node.key&&grant.epoch==node.epoch)
                 || grant.resource != requested.id
-                || grant.box_key != node.key
-                || grant.epoch != node.epoch
                 || grant.units < requested.units
-                || grant.job != submission.id
-                || grant.contract != contract
-                || grant.expires <= now
             {
                 return Err(
                     "named resource grant revoked, expired or outside exact execution scope".into(),

@@ -271,3 +271,18 @@ open StorageCore
 #print axioms UpdatesCore.exhausted_counter_refused
 #print axioms Fleet.Policy.authorize_monotonic
 #print axioms Fleet.Policy.rollback_authorize_matches
+
+#print axioms ControlCore.resources_spec
+#print axioms ControlCore.units_spec
+#print axioms ControlCore.minutes_spec
+#print axioms ControlCore.scale_down_spec
+#print axioms ControlCore.routine_preserves_job
+#print axioms ControlCore.exhausted_before_interrupt
+#print axioms ControlCore.exact_fence
+#print axioms ControlCore.fence_order
+#print axioms ControlCore.live_grant
+#print axioms ControlCore.physical_consent
+#print axioms ControlCore.bucket_once
+#print axioms ControlCore.expired_bucket
+#print axioms ControlCore.replica_bounds
+#print axioms ControlCore.charge_bounds
