@@ -691,13 +691,16 @@ fn a_device_that_lost_its_own_commit_is_added_again() {
     let mut d1 = w.honest("david's first", w.david, key(2));
     let mut r1 = w.honest("ravi's", ravi, key(12));
     settle(&mut [&mut d1, &mut r1], &rec);
-    // david's device saves, commits a new member in, and crashes before it
-    // saves again
-    let saved = d1.ring.save();
+    // david's device keeps its ring just before each commit of its own,
+    // commits a new member in, and crashes before it saves again
+    let kept = Arc::new(std::sync::Mutex::new(None));
+    let k2 = kept.clone();
+    d1.ring.set_persist(Arc::new(move |b| *k2.lock().unwrap() = Some(b)));
     let mia = w.person(30, "mia", 31, 32);
     w.change(json!({"do": "add", "key": hex::encode(mia), "role": "member"}));
     let mut m1 = w.honest("mia's", mia, key(32));
     sync(&mut d1, &rec);
+    let saved = kept.lock().unwrap().take().expect("kept before its commit");
     let ring = KeyRing::load_saved(w.fleet, w.david, Arc::new(key(2)), &saved).unwrap();
     let mut d1 = Device { ring, ..d1 };
     // the others move on past its commit
@@ -743,4 +746,29 @@ fn the_worker_takes_no_place_past_its_logs_and_a_take_alone_clears_no_mark() {
     assert!(net.read(&gid, 0).unwrap().behind.is_empty());
     let e = w.epoch(&FILES);
     assert_eq!(r1.ring.newest(&rec, &FILES, e), d1.ring.newest(&rec, &FILES, e));
+}
+
+#[test]
+fn junk_at_a_devices_epoch_then_past_it_changes_nothing() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let way = key(12);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &way };
+    // one at the epoch the group is at (it does not open), one past it
+    let mine = net.read(&gid, 0).unwrap().count;
+    for e in [mine, mine + 1] {
+        let count = net.read(&gid, 0).unwrap().count;
+        let j = junk(&gid, e, count);
+        let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+        net.post(&rec, &FILES, count, &b.encode()).unwrap();
+    }
+    let s = d1.ring.sync(&d1.users, d1.t.as_ref(), &rec).unwrap();
+    assert!(s.sets.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{:?}", s.sets);
+    assert!(net.read(&gid, 0).unwrap().behind.is_empty());
 }

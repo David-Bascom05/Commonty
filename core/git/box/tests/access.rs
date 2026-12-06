@@ -103,7 +103,7 @@ fn a_record_brought_by_a_device_is_checked_and_kept_for_good() {
 }
 
 #[test]
-fn two_histories_never_move_what_the_box_kept() {
+fn two_histories_fail_closed_until_one_goes_on() {
     // two Workers with the same names log, each taking another change at
     // index 1 of david's own record: both check
     let fleet = Speaker::public(&key(200));
@@ -132,15 +132,19 @@ fn two_histories_never_move_what_the_box_kept() {
     assert_ne!(a[1], b[1]);
     let log = checked(&ua);
     let space = Speaker::public(&key(5));
-    // what the box kept wins over another history a device brings
     let teams = |r: Record| match r {
-        Record::Checked { access, taken, .. } => (access.teams.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), taken.len()),
+        Record::Checked { access, taken, aside } => (access.teams.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), taken.len(), aside.len()),
         other => panic!("{other:?}"),
     };
-    assert_eq!(teams(extend_record(&log, &a, &b[1..], &space, now())), (vec![b"one".to_vec()], 0));
-    // two brought at the next index: neither is taken, and the box serves
-    // what it has
-    assert_eq!(teams(extend_record(&log, &a[..1], &[a[1].clone(), b[1].clone()], &space, now())), (vec![], 0));
+    // another history of one length, kept or brought: neither is served
+    assert!(matches!(extend_record(&log, &a, &b[1..], &space, now()), Record::Fork(1)));
+    assert!(matches!(extend_record(&log, &a[..1], &[a[1].clone(), b[1].clone()], &space, now()), Record::Fork(1)));
+    // the history the Worker serves goes on: devices bring its next change,
+    // and it is taken over the box's own, which is set aside
+    ub.access_change(&rec, 2, &d, &key(2), &json!({"do": "addTeam", "name": "three"})).unwrap();
+    let b = ub.access_read(&rec, &d, &key(2)).unwrap().changes;
+    let logb = checked(&ub);
+    assert_eq!(teams(extend_record(&logb, &a, &b[1..], &space, now())), (vec![b"two".to_vec(), b"three".to_vec()], 2, 1));
 }
 
 #[test]
