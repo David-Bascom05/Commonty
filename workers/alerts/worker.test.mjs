@@ -514,3 +514,18 @@ test('rollback outcomes are per box, survive restart and retry mail failures', a
   assert.equal(JSON.parse(body).find((b) => b.box === 'b').release.failed, 9);
   assert.equal((await s.report('a', k.a, [...well, release(9, { rollback: { ...rollback, target: 9 } })]))[0], 400);
 });
+
+test('a new failure in the resume second is not hidden by clock granularity', async () => {
+  const [s, k, may] = await fleet('a');
+  await s.report('a', k.a, [...well, release(4)]);
+  await may('a', 5, []);
+  await s.report('a', k.a, [...well, release(5)]);
+  await s.report('a', k.a, [...sick, release(5)]);
+  later(5);
+  const sameSecond = now();
+  assert.equal((await s.order('resume-rollout', { counter: 5 }))[0], 200);
+  // Two distinct, fresh signed reports arrive in one server-clock second.
+  await s.report('a', k.a, [...well, release(5)], sameSecond - 1);
+  await s.report('a', k.a, [...sick, release(5)], sameSecond);
+  assert.equal((await may('a', 5, [])).go, false);
+});

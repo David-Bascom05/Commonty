@@ -61,6 +61,10 @@ async function tell(space, name, path, body) {
 }
 
 const counter = (n) => n === null || n === undefined || (Number.isSafeInteger(n) && n >= 0);
+// Resume acknowledges specific failure events, not a wall-clock second. A
+// recurrence in the same second must still stop the rollout. Old timestamp
+// acknowledgements migrate conservatively by acknowledging nothing.
+const acknowledged = (resumed, release, box) => resumed[release]?.[box] ?? -1;
 
 // The checks, and the release the box keeps: a check named "release", always
 // well, so a service from before it takes it as one more check
@@ -113,7 +117,7 @@ export class Box {
     await this.storage.put('box', { name, key, owner });
     if (box?.key !== key) {
       // a new key is a new box: nothing known of the old one holds
-      for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'active-failure']) await this.storage.delete(part);
+      for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'failure-sequence', 'active-failure']) await this.storage.delete(part);
       await this.storage.put('seen', { at: 0, when: now(), silent: false });
       await this.watch(now());
     }
@@ -209,7 +213,7 @@ export class Box {
     }
     const active = JSON.stringify(failure);
     if (failure && active !== await this.storage.get('active-failure')) {
-      await this.storage.put('failure', { ...failure, at: now() });
+      await this.recordFailure(failure);
     }
     await this.storage.put('active-failure', active);
     const recorded = await this.storage.get('failure');
@@ -226,6 +230,14 @@ export class Box {
             : release.kept === counter && release.booted ? 'kept' : 'pending';
       await tell(this.env.FLEET, 'fleet', '/outcome', { box: box.name, counter, target, withdrawn, outcome });
     }
+  }
+
+  async recordFailure(failure) {
+    const sequence = ((await this.storage.get('failure-sequence')) ?? 0) + 1;
+    await this.storage.put('failure-sequence', sequence);
+    const recorded = { ...failure, at: now(), sequence };
+    await this.storage.put('failure', recorded);
+    return recorded;
   }
 
   // May this box start a release? Asked as a report is: signed with its TPM
@@ -289,8 +301,7 @@ export class Box {
     if (candidate !== undefined && candidate !== null) {
       let failure = await this.storage.get('failure');
       if (!seen.silent || failure?.counter !== candidate) {
-        failure = { counter: candidate, why: 'went silent during the rollout', at: now() };
-        await this.storage.put('failure', failure);
+        failure = await this.recordFailure({ counter: candidate, why: 'went silent during the rollout' });
       }
       await tell(this.env.FLEET, 'fleet', '/observed', { box: box.name, failure });
     }
@@ -421,7 +432,7 @@ export class Fleet {
     // on a later box must also stop the first box and other hardware groups.
     for (const name of Object.keys(list.boxes)) {
       const v = await (await tell(this.env.BOX, name, '/rollout')).json();
-      if (v.failure?.counter === counter && v.failure.at > (resumed[counter] ?? 0)) {
+      if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name)) {
         stopped.push([name, v.failure.why]);
       } else if ((v.release?.trial === counter || v.release?.kept === counter) && now() - v.when >= silence) {
         stopped.push([name, 'went silent during the rollout']);
@@ -442,7 +453,7 @@ export class Fleet {
         const started = Math.max(v.release?.trial ?? -1, v.release?.kept ?? -1) >= counter;
         if (!started && v.when + silence <= began) skipped.push(name);
         else stopped.push([name, 'went silent during the rollout']);
-      } else if (v.failure?.counter === counter && v.failure.at > (resumed[counter] ?? 0)) {
+      } else if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name)) {
         if (!stopped.some(([n]) => n === name)) stopped.push([name, v.failure.why]);
       } else {
         waiting.push(on ? `${name} to stay healthy a while` : name);
@@ -462,7 +473,7 @@ export class Fleet {
     const list = await this.storage.get('list');
     const rollouts = (await this.storage.get('rollouts')) ?? {};
     const resumed = (await this.storage.get('resumed')) ?? {};
-    if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && failure.at > (resumed[failure.counter] ?? 0)) {
+    if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && (failure.sequence ?? 0) > acknowledged(resumed, failure.counter, box)) {
       await this.pause(failure.counter, [[box, failure.why]]);
     }
     return text(200);
@@ -575,7 +586,12 @@ export class Fleet {
       const paused = (await this.storage.get('paused')) ?? {};
       if (!Object.hasOwn(paused, order.counter)) return text(409, 'that rollout is not paused');
       const resumed = (await this.storage.get('resumed')) ?? {};
-      resumed[order.counter] = now();
+      const list = await this.storage.get('list');
+      resumed[order.counter] = {};
+      for (const name of Object.keys(list?.boxes ?? {})) {
+        const v = await (await tell(this.env.BOX, name, '/rollout')).json();
+        if (v.failure?.counter === order.counter) resumed[order.counter][name] = v.failure.sequence ?? 0;
+      }
       await this.storage.put('resumed', resumed);
       delete paused[order.counter];
       await this.storage.put('paused', paused);
