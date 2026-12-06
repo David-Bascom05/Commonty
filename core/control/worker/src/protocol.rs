@@ -98,6 +98,8 @@ impl JobSubmission {
 pub struct JobAssignment {
     pub id: u64,
     pub job: String,
+    /// Per-job verifier key from the verified authority receipt, never a box claim.
+    pub subject: String,
     pub attempt: u64,
     pub generation: u64,
     pub box_id: u64,
