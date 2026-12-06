@@ -1363,7 +1363,7 @@ enum Undo {
     Nothing,
     Pushed,
     Rung(usize, Rung),
-    Joined(usize),
+    Joined(usize, Key),
 }
 
 fn undo_of(a: &Access, op: &Op) -> Undo {
@@ -1372,8 +1372,8 @@ fn undo_of(a: &Access, op: &Op) -> Undo {
             Some(i) => Undo::Rung(i, a.grants[i].rung),
             None => Undo::Pushed,
         },
-        Op::Join(id, _) => match team_index(&a.teams, *id) {
-            Some(t) => Undo::Joined(t),
+        Op::Join(id, k) => match team_index(&a.teams, *id) {
+            Some(t) => Undo::Joined(t, *k),
             None => Undo::Nothing,
         },
         _ => Undo::Nothing,
@@ -1384,16 +1384,19 @@ fn put_back(a: &mut Access, u: Undo) {
     match u {
         Undo::Nothing => {}
         Undo::Pushed => {
-            a.grants.pop();
+            if a.grants.len() > 0 {
+                a.grants = grants_without(&a.grants, a.grants.len() - 1);
+            }
         }
         Undo::Rung(i, r) => {
             if i < a.grants.len() {
                 a.grants[i].rung = r;
             }
         }
-        Undo::Joined(t) => {
+        Undo::Joined(t, k) => {
             if t < a.teams.len() {
-                a.teams[t].people.pop();
+                let left = keys_without(&a.teams[t].people, &k);
+                a.teams[t].people = left;
             }
         }
     }
