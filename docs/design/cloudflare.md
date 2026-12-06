@@ -88,6 +88,13 @@ One file in the repository, `fleet/cloudflare.json`, listing:
 The one-off commands and deploy scripts that made these go once apply
 covers them.
 
+The control-plane implementation adds a Worker and per-fleet SQLite Durable
+Object, declared through this same configuration/apply path. Its credentials
+remain in Cloudflare, with separate scopes for scheduling, routing and fleet
+provisioning. See [control-plane-protocol.md](control-plane-protocol.md) for
+authority, persistence, traffic budgets and outage behavior. It is not yet
+one of the deployed entries above.
+
 ## Not in it
 
 - Members' verified email addresses: the users Worker adds those

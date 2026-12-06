@@ -559,12 +559,12 @@ Removing a member:
     requires current authorization past that deadline, never ignores an
     accepted extension and changes nothing of any other member. The existing
     removal proof covers the superseded fixed-grace policy only.
-15. Under the current removal policy, a box serves exactly the current members
-    and the owners its own list names: a write reaches an owner's space only
-    when the last read of the names log holds that owner with a root in force,
-    or the list names them, and the box never saw them removed; every such
-    owner's signed write is taken; a box with no list that has read nothing
-    serves no one. The revised policy must split upload and export authority.
+15. Current implemented membership gate, under the old removal policy: a box
+    serves the current members and the owners its own list names. A write
+    reaches an owner's space only when the last checked log holds that owner
+    with a root in force, or the list names them, and the box never saw them
+    removed. A retired root cannot confer membership again through a stale
+    table or restart. A box with no list that has read nothing serves no one. The revised policy must split upload and export authority.
 
 Not proofs, and as important:
 
@@ -627,7 +627,8 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
-- The proofs of 1-13, 15 and the earlier version of 14 in the model, and of the core's code; crash tests at
+- The proofs of 1-13 and 15 and the earlier version of 14 in the model,
+  and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
   every check.
 

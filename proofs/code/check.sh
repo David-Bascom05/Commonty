@@ -9,6 +9,9 @@ fi
 if ! git -C "$here" diff --quiet "$(cat "$here/mail-lean/SOURCE_REV")" -- ../../core/mail/core/src; then
   echo "mail-lean is older than core/mail/core: run ./extract-mail.sh" >&2; exit 1
 fi
+if ! git -C "$here" diff --quiet "$(cat "$here/control-lean/SOURCE_REV")" -- ../../core/control/core/src; then
+  echo "control-lean is older than core/control/core: run ./extract-control.sh" >&2; exit 1
+fi
 if ! git -C "$here" diff --quiet "$(cat "$here/updates-lean/SOURCE_REV")" -- ../../core/updates/core/src; then
   echo "updates-lean is older than core/updates/core: run ./extract-updates.sh" >&2; exit 1
 fi
