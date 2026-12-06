@@ -75,7 +75,14 @@ pub struct System {
 impl Release {
     pub fn check_rollback(&self) -> Result<()> {
         if let Some(r) = &self.rollback {
-            if r.target >= r.withdrawn || r.withdrawn >= self.counter || !self.urgent {
+            if !commonty_updates_core::rollback_allowed(
+                r.target,
+                r.withdrawn,
+                self.counter,
+                self.urgent,
+                true,
+                true,
+            ) {
                 bail!("a rollback must be urgent and order target < withdrawn < release");
             }
             if self.boxes.is_empty()
@@ -120,9 +127,7 @@ impl Release {
             }
         }
         let order = Release {
-            counter: current
-                .counter
-                .checked_add(1)
+            counter: commonty_updates_core::next_counter(current.counter)
                 .context("release counter exhausted")?,
             rev: target.rev.clone(),
             created,

@@ -96,19 +96,21 @@ impl State {
     }
 
     pub fn plan(&self, counter: u64) -> Plan {
-        if self.counter.is_some_and(|kept| counter <= kept)
-            || self.authorized.is_some_and(|seen| counter < seen)
-        {
-            Plan::Old
-        } else if self.failed.contains(&counter) || self.withdrawn.contains(&counter) {
-            Plan::Failed
-        } else {
-            Plan::Try
+        match commonty_updates_core::plan(
+            self.counter,
+            self.authorized,
+            counter,
+            self.failed.contains(&counter),
+            self.withdrawn.contains(&counter),
+        ) {
+            commonty_updates_core::Decision::Old => Plan::Old,
+            commonty_updates_core::Decision::Failed => Plan::Failed,
+            commonty_updates_core::Decision::Try => Plan::Try,
         }
     }
 
     pub fn authorize(&mut self, counter: u64) {
-        self.authorized = Some(self.authorized.unwrap_or(counter).max(counter));
+        self.authorized = Some(commonty_updates_core::authorize(self.authorized, counter));
     }
 
     pub fn newest_counter(&self) -> Option<u64> {

@@ -134,11 +134,19 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
         println!("release {} has nothing for this box", release.counter);
         return Ok(Taken::Nothing);
     };
-    if release.rollback.is_some()
-        && system.release_signers.as_deref()
-            != Some(release::signers_digest(&fs::read(&cli.signers)?).as_str())
-    {
-        bail!("rollback cannot change this box's release-signing trust; use a new forward release");
+    if let Some(rollback) = &release.rollback {
+        let same_signers = system.release_signers.as_deref()
+            == Some(release::signers_digest(&fs::read(&cli.signers)?).as_str());
+        if !commonty_updates_core::rollback_allowed(
+            rollback.target,
+            rollback.withdrawn,
+            release.counter,
+            release.urgent,
+            system.update_state_protocol == Some(release::UPDATE_STATE_PROTOCOL),
+            same_signers,
+        ) {
+            bail!("rollback cannot change this box's release-signing trust; use a new forward release");
+        }
     }
     match state.plan(release.counter) {
         Plan::Try => {}
