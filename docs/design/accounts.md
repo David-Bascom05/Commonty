@@ -469,7 +469,16 @@ Not yet:
   review (2026-12-05): a revoked device or a removed account keeps a set's
   key until the record moves that set to a new epoch, and a device shown
   two commits swapped by a lying Worker can end with a key that is not the
-  others'. Also open: the users Worker keeps a window of each group's
+  others'. Access records and founding are off on Cloudflare too
+  (`orgs::ROUTES`) until then. Open before they open, from the second
+  review (2026-12-05): asking again is only a real check where the device
+  key needs a PIN (Linux): Windows, Mac and Android need a user-presence
+  check per action (revokes have the same gap); a device replays a whole
+  record on every read, so a manager can make a large record too slow to
+  use; a record's snapshot is one stored value, so records need a byte
+  budget with room for take-backs, or a split snapshot, and the Worker's
+  cold start must not hold every snapshot at once; a snapshot that does not
+  read should keep its id taken. Also open: the users Worker keeps a window of each group's
   newest bundles, which can drop a Welcome a joiner still needs, and its
   memory guard over every group is shared, so one account can hold up
   others' commits. The app does not use the key ring yet, and older data is
