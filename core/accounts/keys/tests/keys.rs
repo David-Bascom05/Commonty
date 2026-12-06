@@ -496,3 +496,95 @@ fn a_device_filling_its_room_never_blocks_its_own_removal() {
     let _ = d2.ring.sync(&d2.users, d2.t.as_ref(), &rec);
     assert_eq!(d2.ring.key_at(&rec, &FILES, after), None);
 }
+
+fn post_junk(w: &World, account: Key, way: &SigningKey, at: &Where, size: usize) -> Result<(), String> {
+    let gid = commonty_accounts_worker::mls::group_id(&w.record, at);
+    let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account, way };
+    let count = net.read(&gid, 0)?.count;
+    let j = if size == 0 { junk(&gid, count, count) } else { big_junk(&gid, count, count, size) };
+    let b = commonty_accounts_keys::Bundle { commit: j.clone(), welcome: None, keys: j };
+    net.post(&w.record, at, count, &b.encode()).map(|_| ())
+}
+
+fn limits(f: impl FnOnce(&mut commonty_accounts_worker::mls::Limits)) -> commonty_accounts_worker::mls::Limits {
+    let mut l = commonty_accounts_worker::mls::Limits::default();
+    f(&mut l);
+    l
+}
+
+#[test]
+fn small_bundles_have_budgets_of_their_own_and_a_removal_still_lands() {
+    let w = world();
+    let rec = w.record;
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    settle(&mut [&mut d1, &mut d2], &rec);
+    let e = w.epoch(&FILES);
+    let (before, _) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.small_way = 16 << 10;
+        l.small_account = 256 << 10;
+    }));
+    // the second device floods small bundles: its own small budget runs out
+    let mut n = 0;
+    let err = loop {
+        match post_junk(&w, w.david, &key(3), &FILES, 0) {
+            Ok(()) => n += 1,
+            Err(e) => break e,
+        }
+        assert!(n < 200, "never full");
+    };
+    assert!(err.contains("Full"), "{err}");
+    // revoked, its account's first device still removes it
+    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    let s = sync(&mut d1, &rec);
+    assert!(s.iter().all(|(_, st)| matches!(st, SetState::Ready(_))), "{s:?}");
+    assert!(d1.ring.newest(&rec, &FILES, e).unwrap().0 > before);
+
+    // the object's memory: a reserve only small bundles use, and then nothing
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.all = 8 << 20;
+        l.reserve = 8 << 20;
+    }));
+    let big = post_junk(&w, w.david, &key(2), &FILES, 380_000).unwrap_err();
+    assert!(big.contains("Full"), "{big}");
+    post_junk(&w, w.david, &key(2), &FILES, 0).unwrap();
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| l.all = 1));
+    let small = post_junk(&w, w.david, &key(2), &FILES, 0).unwrap_err();
+    assert!(small.contains("Full"), "{small}");
+}
+
+#[test]
+fn an_accounts_bytes_and_posts_outlive_its_ways() {
+    let w = world();
+    let rec = w.record;
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut d2 = w.honest("david's second", w.david, key(3));
+    settle(&mut [&mut d1, &mut d2], &rec);
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| l.account_bytes = 1_500_000));
+    post_junk(&w, w.david, &key(3), &FILES, 380_000).unwrap();
+    // the way goes; what it posted still counts for its account
+    w.u.remove_way(&w.david, &key(2), &Speaker::public(&key(3))).unwrap();
+    let e = post_junk(&w, w.david, &key(2), &FILES, 380_000).unwrap_err();
+    assert!(e.contains("Full"), "{e}");
+    // posts an hour are per account too
+    w.local.service.lock().unwrap().mls.set_limits(limits(|l| {
+        l.posts_way = 1000;
+        l.posts_account = 8;
+    }));
+    w.u.add_way(&w.david, &key(2), &key(4), DEVICE, None).unwrap();
+    // two ways of one account together stop at the account's limit
+    // (the devices' own commits to Git this hour count too)
+    let (mut ok, mut refused) = (0, 0);
+    for i in 0..20 {
+        let way = if i % 2 == 0 { key(2) } else { key(4) };
+        match post_junk(&w, w.david, &way, &GIT, 0) {
+            Ok(()) => ok += 1,
+            Err(e) => {
+                assert!(e.contains("TooMany"), "{e}");
+                refused += 1;
+            }
+        }
+    }
+    assert!((4..=8).contains(&ok) && refused == 20 - ok, "{ok}");
+}
