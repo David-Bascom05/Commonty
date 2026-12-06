@@ -11,6 +11,7 @@ use crate::mailside::MailSide;
 use crate::service::{Page, Service, Writes};
 use std::cell::RefCell;
 use worker::*;
+use futures_util::StreamExt;
 
 fn owner(env: &Env) -> Result<[u8; 32]> {
     let hexed = env.var("FLEET_OWNER")?.to_string();
@@ -203,7 +204,19 @@ impl DurableObject for Users {
         let url = req.url()?;
         let method = req.method().to_string();
         let body = if method == "POST" || method == "PUT" {
-            req.bytes().await?
+            if url.path().starts_with("/v1/fleet/") {
+                let limit = crate::admission::REQUEST_MAX;
+                if req.headers().get("content-length")?.is_some_and(|n| n.parse::<u64>().map_or(true, |n| n > limit as u64)) {
+                    return Response::error("fleet request exceeds bounded capacity", 413);
+                }
+                let mut body = Vec::new(); let mut stream = req.stream()?;
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk?;
+                    if chunk.len() > limit.saturating_sub(body.len()) { return Response::error("fleet request exceeds bounded capacity", 413); }
+                    body.extend_from_slice(&chunk);
+                }
+                body
+            } else { req.bytes().await? }
         } else {
             Vec::new()
         };
