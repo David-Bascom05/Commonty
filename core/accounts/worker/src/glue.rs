@@ -224,7 +224,7 @@ impl DurableObject for Users {
             }
             tries += 1;
             for k in std::mem::take(&mut reply.need) {
-                let v: Option<String> = self.state.storage().get(&k).await.ok();
+                let v: Option<String> = self.state.storage().get::<String>(&k).await.ok().flatten();
                 if let Some(s) = self.service.borrow_mut().as_mut() {
                     s.supply(&k, v);
                 }
