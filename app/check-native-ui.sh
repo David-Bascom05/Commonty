@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# The same real-window fixtures as package.nix, against the native debug build.
+set -euo pipefail
+app_binary=$(realpath "${1:-../target/debug/commonty-app}")
+ui_logs=${2:-"${RUNNER_TEMP:-/tmp}/commonty-native-ui"}
+mkdir -p "$ui_logs"
+ui_logs=$(realpath "$ui_logs")
+ui_root=$(mktemp -d)
+trap 'rm -rf "$ui_root"' EXIT
+
+for helper in commonty-cli git-remote-commonty git-lfs-commonty; do
+  test -x "$(dirname "$app_binary")/$helper"
+done
+
+run_case() {
+  local mode=$1 limit=$2 size=$3
+  local case_dir="$ui_root/$mode"
+  mkdir -p "$case_dir"/{data,config,cache,state,run,tmp,etc/gtk-3.0}
+  printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' > "$case_dir/etc/gtk-3.0/settings.ini"
+  chmod 700 "$case_dir/run"
+  local -a isolated=(env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET "HOME=$case_dir" "XDG_DATA_HOME=$case_dir/data"
+    "XDG_CONFIG_HOME=$case_dir/config" "XDG_CACHE_HOME=$case_dir/cache"
+    "XDG_CONFIG_DIRS=$case_dir/etc" "XDG_STATE_HOME=$case_dir/state"
+    "XDG_RUNTIME_DIR=$case_dir/run" "TMPDIR=$case_dir/tmp" GDK_BACKEND=x11
+    WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+    WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
+  if [[ $mode != smoke ]]; then
+    if env -u DISPLAY "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode-refused.log" 2>&1; then
+      echo "--$mode ran without Xvfb" >&2; return 1
+    fi
+    grep -q 'refused' "$ui_logs/$mode-refused.log"
+  fi
+  if ! "${isolated[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24" \
+    dbus-run-session -- "$app_binary" "--$mode" > "$ui_logs/$mode.out" 2> "$ui_logs/$mode.err"; then
+    cat "$ui_logs/$mode.out" "$ui_logs/$mode.err" >&2; return 1
+  fi
+  cat "$ui_logs/$mode.out" "$ui_logs/$mode.err"
+  if [[ $mode != smoke ]]; then
+    grep -q -- "--$mode: on Xvfb" "$ui_logs/$mode.err"
+    if [[ -n $(find "$case_dir/data" "$case_dir/config" "$case_dir/cache" -mindepth 1 -print -quit) ]]; then
+      echo "--$mode wrote outside its isolated fixture" >&2; return 1
+    fi
+  fi
+}
+
+run_case smoke 180 1280x800
+run_case walk 1300 1400x900
+grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.out"
+grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.err"
+run_case agent-test 950 1280x800
+grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.out"
