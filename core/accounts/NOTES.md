@@ -294,5 +294,5 @@
   Welcome did) says so (`POST /v1/mls/behind`); the next holder to commit
   removes its leaf and adds it again. An entry evicted for room is read
   past; the device asks to be added again only when the next commit shows
-  it missed a real one. Known limit: if every member of a group falls
-  behind at once, nobody is left to add them again.
+  it missed a real one. When every holder has fallen behind, the first of
+  them by way starts the group anew at the log's end and adds the others.

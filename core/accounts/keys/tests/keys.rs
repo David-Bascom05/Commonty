@@ -646,3 +646,30 @@ fn an_accounts_bytes_and_posts_outlive_its_ways() {
     }
     assert!((4..=8).contains(&ok) && refused == 20 - ok, "{ok}");
 }
+
+#[test]
+fn a_group_whose_every_member_fell_behind_starts_again() {
+    let w = world();
+    let rec = w.record;
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do": "add", "key": hex::encode(ravi), "role": "member"}));
+    let mut d1 = w.honest("david's first", w.david, key(2));
+    let mut r1 = w.honest("ravi's", ravi, key(12));
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let e = w.epoch(&FILES);
+    let (before, k) = d1.ring.newest(&rec, &FILES, e).unwrap();
+    // while both are away the window moves past everything they read
+    w.local.service.lock().unwrap().mls.set_group_keep(2);
+    for _ in 0..4 {
+        post_junk(&w, ravi, &key(12), &FILES, 0).unwrap();
+    }
+    for d in [&mut d1, &mut r1] {
+        let s = sync(d, &rec);
+        assert!(s.iter().any(|(at, st)| *at == FILES && matches!(st, SetState::Waiting(_))), "{s:?}");
+    }
+    settle(&mut [&mut d1, &mut r1], &rec);
+    let now = d1.ring.newest(&rec, &FILES, e).expect("started again");
+    assert_eq!(r1.ring.newest(&rec, &FILES, e), Some(now));
+    // what was sealed before still opens
+    assert_eq!(r1.ring.key_at(&rec, &FILES, before), Some(k));
+}
