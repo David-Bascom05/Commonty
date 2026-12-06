@@ -5,7 +5,13 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+owner = ["dep:commonty-accounts", "dep:base64"]
+privacy-transport = ["owner", "commonty-accounts/privacy-transport"]
+
 [dependencies]
+commonty-accounts = { path = "../../accounts/client", optional = true }
+base64 = { version = "0.22", optional = true }
 commonty-ci-core = { path = "../core" }
 commonty-control-worker = { path = "../../control/worker" }
 commonty-accounts-worker = { path = "../../accounts/worker", default-features = false }

@@ -1484,7 +1484,9 @@ dependencies = [
 name = "commonty-ci-client"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chacha20poly1305",
+ "commonty-accounts",
  "commonty-accounts-worker",
  "commonty-ci-core",
  "commonty-control-worker",

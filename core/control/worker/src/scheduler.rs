@@ -371,6 +371,8 @@ impl State {
                 contract: service.digest.clone(),
                 release: node.release.clone(),
                 manifest: job.submission.manifest.clone(),
+                architecture:job.submission.architecture.clone(),
+                capabilities:job.submission.capabilities.clone(),
                 requirements: request.clone(),
                 grants: job
                     .scope

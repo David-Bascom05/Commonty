@@ -1,5 +1,3 @@
-import json
-
 box.start()
 box.wait_for_unit("multi-user.target")
 box.succeed("test -c /dev/kvm")

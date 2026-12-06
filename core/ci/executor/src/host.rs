@@ -75,8 +75,10 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let input = authorized.input();
     config.installed.image(input)?;
     let mut secrets = BTreeMap::new();
+    let mut references = std::collections::BTreeSet::new();
     for value in &stage.secrets {
         if !input.secrets.contains(&value.reference)
+            || !references.insert(value.reference.clone())
             || secrets
                 .insert(value.name.clone(), value.value.clone())
                 .is_some()

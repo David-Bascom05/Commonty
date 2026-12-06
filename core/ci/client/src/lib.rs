@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod blob;
+#[cfg(feature = "owner")]
+pub mod owner;
 pub mod start;
 pub mod transport;
 
@@ -93,6 +95,16 @@ pub fn relative_path(path: &str) -> bool {
 }
 
 impl Input {
+    pub fn architecture(&self) -> String {
+        match self.target.architecture {
+            Architecture::X86_64 => "x86_64",
+            Architecture::Aarch64 => "aarch64",
+        }
+        .into()
+    }
+    pub fn capabilities(&self) -> Vec<String> {
+        vec![format!("ci-image:{}", self.target.image)]
+    }
     pub fn validate(&self) -> Result<(), String> {
         self.requirements.validate()?;
         if self.version != 1
@@ -117,6 +129,11 @@ impl Input {
             || self.target.entitlements.iter().any(|s| !reference(s))
             || self.secrets.len() > 64
             || self.secrets.iter().any(|s| !reference(s))
+            || self
+                .secrets
+                .iter()
+                .enumerate()
+                .any(|(i, s)| self.secrets[..i].contains(s))
             || (self.fork && !self.secrets.is_empty())
             || (self.target.os == Os::Windows && self.target.entitlements.is_empty())
             || !matches!(

@@ -50,7 +50,7 @@ jobs:
           fi
           # Cache throttling is infrastructure failure, not a failed test.
           # Retry once using the public Nix cache and local source builds.
-          if rg -q 'rate limit exceeded|Cache throttled|substituter .*temporarily disabled' "$log"; then
+          if grep -Eq 'rate limit exceeded|Cache throttled|substituter .*temporarily disabled' "$log"; then
             nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback \
               --option substituters https://cache.nixos.org --option extra-substituters ''
           else

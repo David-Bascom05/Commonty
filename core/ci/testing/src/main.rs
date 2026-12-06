@@ -226,6 +226,8 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         contract: "66".repeat(32),
         release: "77".repeat(32),
         manifest: "88".repeat(32),
+        architecture: Some(input.architecture()),
+        capabilities: input.capabilities(),
         requirements: input.requirements.clone(),
         grants: vec!["aa".repeat(32)],
         effect: input.effect,

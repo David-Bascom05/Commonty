@@ -164,6 +164,8 @@ impl Catalog {
                 id: assignment.job.clone(),
                 service: crate::protocol::CI_SERVICE,
                 manifest: assignment.manifest.clone(),
+                architecture:assignment.architecture.clone(),
+                capabilities:assignment.capabilities.clone(),
                 requirements: assignment.requirements.clone(),
                 effect: assignment.effect,
                 authorization: vec![],

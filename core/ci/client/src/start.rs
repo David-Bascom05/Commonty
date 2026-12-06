@@ -121,6 +121,8 @@ pub fn verify_preparation(
         || input.job != assignment.job
         || input.requirements != assignment.requirements
         || input.effect != assignment.effect
+        || assignment.architecture.as_ref() != Some(&input.architecture())
+        || assignment.capabilities != input.capabilities()
     {
         return Err("CI start permit input or assignment mismatch".into());
     }
