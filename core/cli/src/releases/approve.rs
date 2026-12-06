@@ -145,6 +145,7 @@ pub fn approve(args: &Approve) -> Result<()> {
         boxes: build.boxes.clone(),
         order: order(&args.repo, build.boxes.keys()),
         urgent: args.urgent,
+        rollback: None,
     };
 
     println!("release {} of commit {}", release.version(), release.rev);
@@ -210,7 +211,7 @@ fn show_changes(repo: &Path, previous: Option<&Release>, release: &Release) {
 
 /// Write release.json and release.json.sig, the signature first into place so
 /// that a half-written pair never verifies as the new one
-fn sign(out: &Path, key: &Path, release: &Release) -> Result<()> {
+pub(super) fn sign(out: &Path, key: &Path, release: &Release) -> Result<()> {
     fs::create_dir_all(out)?;
     let draft = out.join("release.json.new");
     fs::write(&draft, serde_json::to_string_pretty(release)? + "\n")?;
@@ -250,6 +251,8 @@ mod tests {
                 system: system.into(),
                 closure: "c".into(),
                 bytes: 1,
+                update_state_protocol: None,
+                release_signers: None,
             },
         );
         Build {

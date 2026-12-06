@@ -1,6 +1,6 @@
 name = "verify"
 version = "0.1.0"
-defaultTargets = ["Example", "Probe", "Core", "CoreProofs", "Accounts", "AccountsProofs", "Mail", "MailProofs", "Control", "ControlProofs"]
+defaultTargets = ["Example", "Probe", "Core", "CoreProofs", "Accounts", "AccountsProofs", "Mail", "MailProofs", "Control", "ControlProofs", "Updates", "UpdatesProofs"]
 
 [[require]]
 name = "aeneas"
@@ -45,3 +45,15 @@ srcDir = "../control-lean"
 [[lean_lib]]
 name = "ControlProofs"
 srcDir = "../control-lean"
+# The update proofs import the actual Fleet model, not a copied definition.
+[[lean_lib]]
+name = "Fleet"
+srcDir = "../../model"
+
+[[lean_lib]]
+name = "Updates"
+srcDir = "../updates-lean"
+
+[[lean_lib]]
+name = "UpdatesProofs"
+srcDir = "../updates-lean"

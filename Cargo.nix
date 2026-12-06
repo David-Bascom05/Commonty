@@ -253,6 +253,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-updates-core" = rec {
+      packageId = "commonty-updates-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-updates-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
   };
 
 
@@ -3452,6 +3462,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-updates-core";
+            packageId = "commonty-updates-core";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
           }
@@ -4796,6 +4810,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-updates-core" = rec {
+        crateName = "commonty-updates-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/updates/core; };
+        libName = "commonty_updates_core";
 
       };
       "concurrent-queue" = rec {

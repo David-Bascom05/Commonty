@@ -58,6 +58,8 @@ enum Command {
     Storage(storage::Storage),
     /// Build every box from this commit, sign the release and publish it
     Release(publish::Publish),
+    /// Withdraw the current release and immediately restore previously signed software
+    Rollback(publish::Rollback),
     /// Say what was built, for the admin to compare and sign
     Manifest(approve::Manifest),
     /// Check that the builds agree, show what changed, and sign a release
@@ -73,6 +75,7 @@ fn main() -> anyhow::Result<()> {
         Command::Ssh(args) => tunnel::ssh(&args),
         Command::Update(args) => update::run(&args),
         Command::Release(args) => publish::run(&args),
+        Command::Rollback(args) => publish::rollback(&args),
         Command::Stick(args) => stick::run(&args),
         Command::Finish(args) => finish::run(&args),
         Command::Probe(target) => {
@@ -87,5 +90,29 @@ fn main() -> anyhow::Result<()> {
         Command::Unlock(command) => unlock::run(&command),
         Command::Manifest(args) => approve::manifest(&args),
         Command::Approve(args) => approve::approve(&args),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollback_requires_a_signed_target_key_and_compatibility_acknowledgement() {
+        let args = [
+            "commonty",
+            "rollback",
+            "--target",
+            "/tmp/release",
+            "--key",
+            "/tmp/key",
+        ];
+        assert!(Cli::try_parse_from(args).is_err());
+        assert!(matches!(
+            Cli::try_parse_from(args.into_iter().chain(["--compatible", "--no-upload"]))
+                .unwrap()
+                .command,
+            Command::Rollback(_)
+        ));
     }
 }

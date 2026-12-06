@@ -564,8 +564,7 @@ Removing a member:
     reaches an owner's space only when the last checked log holds that owner
     with a root in force, or the list names them, and the box never saw them
     removed. A retired root cannot confer membership again through a stale
-    table or restart. A box with no list that has read nothing serves no one.
-
+    table or restart. A box with no list that has read nothing serves no one. The revised policy must split upload and export authority.
 
 Not proofs, and as important:
 

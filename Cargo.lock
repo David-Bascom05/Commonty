@@ -1048,6 +1048,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-updates-core",
  "ed25519-dalek",
  "hex",
  "hmac 0.12.1",
@@ -1397,6 +1398,10 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
 ]
+
+[[package]]
+name = "commonty-updates-core"
+version = "0.1.0"
 
 [[package]]
 name = "concurrent-queue"

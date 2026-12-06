@@ -28,7 +28,9 @@ let
     text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./ask.sh;
   };
   signers = pkgs.writeText "allowed-signers" (
-    lib.concatMapStrings (key: "admin namespaces=\"commonty-release,commonty-release-index\" ${key}\n") fleet.releaseKeys
+    lib.concatMapStrings (
+      key: "admin namespaces=\"commonty-release,commonty-release-index\" ${key}\n"
+    ) fleet.releaseKeys
   );
   # one update at a time, whichever service started it
   lock = [
@@ -126,6 +128,10 @@ in
   };
 
   config = lib.mkIf (fleet.releaseSources != [ ]) {
+    # Part of the signed closure/manifest. Older agents cannot safely carry
+    # the monotonic authorization and withdrawal records through a rollback.
+    environment.etc."commonty/update-state-protocol".text = "2\n";
+    environment.etc."commonty/release-signers".source = signers;
     # a new entry has two tries at booting well, then the one before it boots
     boot.lanzaboote.bootCounting.initialTries = 2;
 
@@ -174,7 +180,9 @@ in
     systemd.services.commonty-update = updater "Look for a newer release and try it" [ ];
     # the same, started by the admin (`commonty update`): it restarts now if
     # a release needs it, instead of waiting for the window
-    systemd.services.commonty-update-now = updater "Take the newest release now, outside the restart window" [ "--now" ];
+    systemd.services.commonty-update-now =
+      updater "Take the newest release now, outside the restart window"
+        [ "--now" ];
     systemd.timers.commonty-update = {
       wantedBy = [ "timers.target" ];
       timerConfig = {

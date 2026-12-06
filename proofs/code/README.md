@@ -595,3 +595,37 @@ loops (no overflow), `names_shaped`, `names_once`, `names_kept`, `seen_before`,
 `alias_made`, `alias_of`, `acks_needed`. Every function of the crate has a theorem; the
 derived `Clone`/`Debug` impls and the constants are not separately stated.
 `make_alias_spec` assumes the aliases vector is below `usize::MAX` long.
+
+## What is proved about core/updates/core (SOURCE_REV in updates-lean/)
+
+`./extract-updates.sh` translates the committed pure update policy into
+`updates-lean/Updates/` without patches or handwritten external models.
+`UpdatesProofs/Policy.lean` imports `Fleet.Policy` directly from the model project.
+All four public functions have total-success correspondence theorems:
+
+- `plan_spec`: optional kept/observed counters and failed/withdrawn flags produce
+  exactly the model decision. Corollaries reject older observed authorization and
+  withdrawn releases.
+- `authorize_spec`: authorization is the maximum of previous and candidate counters;
+  `authorization_never_decreases` proves monotonicity.
+- `rollback_allowed_spec`: rollback requires ordered counters, urgency, compatible
+  protocol and matching signer roots. Corollaries refuse mismatched roots and
+  incompatible targets.
+- `next_counter_spec`: increment succeeds exactly below u64 maximum;
+  `exhausted_counter_refused` proves maximum cannot wrap.
+
+Runtime correspondence: CLI `shared/update.rs` calls `plan` and `authorize`;
+`shared/release.rs` calls `next_counter` and the ordering portion of
+`rollback_allowed`; `bin/commonty-agent.rs` calls `rollback_allowed` with the
+actual protocol/root comparison results. `Fleet.Policy.rollback_authorize_matches`
+connects the authorization maximum to the existing rollback transition model.
+The code audit checks these ten extracted theorems and both model bridge theorems.
+CI, the local checker and `proofs-current` reject stale extracted source.
+
+This boundary does not prove signatures, parser/metadata correctness, artifact
+hashes, filesystem durability, the calling CLI's IO or full transition sequence,
+format compatibility, Worker rollout logic, account-admin delegation or fencing.
+The boolean inputs assume those checks were performed correctly. An untrusted
+host can ignore the updater, and an observed counter cannot establish that an
+unseen newer authorization or revocation does not exist. Runtime integration is
+covered separately by Rust, Worker and Nix VM tests.

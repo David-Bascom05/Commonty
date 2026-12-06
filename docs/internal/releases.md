@@ -60,6 +60,95 @@ this one in the order, which it does not skip: release a fix that cannot wait
 with `--urgent`. A box on a release from before the command says so and keeps
 updating in its window.
 
+## Explicit rollback and a paused rollout
+
+The first implementation uses the existing fleet release keys. It does **not**
+yet delegate release authority to every Commonty account admin. The signed
+account-admin authority bridge, app controls and joined-box waves remain work
+listed in [the design](../design/os.md#implementation-and-checks). A Worker reply
+never authorizes unsigned software.
+
+All servers, including admin-owned boxes, are untrusted. Release and admin keys
+belong on client devices; box ownership does not confer signing authority.
+The checks below describe the normal agent's behavior. A hostile host can ignore
+an update, reset its local state or sign a false health report with its own box
+key. These reports establish origin and detect observed failures; they do not
+prove truthful execution. Participation revocation and fencing must be enforced
+outside those hosts at the partially trusted Cloudflare boundary. This slice
+does not implement that external enforcement or remotely verifiable erasure.
+Its counters prevent replay below an authorization the agent has already seen;
+they do not prove that a source has disclosed an unseen newer authorization or
+admin revocation. Global freshness remains part of the account-admin authority
+bridge, not a guarantee of this release-key CLI.
+
+To prepare a rollback from a directory holding an earlier `release.json` and
+`release.json.sig`:
+
+```
+commonty rollback --target <signed-release-directory> --key <release-key> \
+  --compatible --out <output-directory> --no-upload
+```
+
+The command verifies the published current release and the target, and requires
+the target's original Nix closures in the local store. It verifies their hashes;
+it does not rebuild older source. The signed target must declare updater
+security-state protocol 2, read from its original closure. Missing or unknown
+protocols are refused by both the publisher and agent. This excludes agents
+that predate persistent authorization, withdrawals and rollback trust checks.
+The signed descriptor also binds the exact release-signers configuration in the
+original image. Publisher and agent refuse a rollback that changes this trust;
+restoring old software must not restore a revoked signing key. A compatible
+forward release is required when those configurations differ. Every currently released box must have a target.
+Without `--no-upload`, it uses the same publication path as `commonty release`.
+
+`--compatible` is an operator assertion, not an automatic migration check. Before
+using it, verify that the target can read current persistent formats, unlock the
+disks. The updater protocol check is enforced separately and cannot be bypassed
+with this flag. Persistent service-format compatibility metadata and a retained
+updater independent of the rolled-back image are not implemented yet.
+
+The rollback is a **new** signed release number selecting the target's exact
+systems, with `rollback: {withdrawn: N, target: M}` and `urgent: true` (`M < N <
+new counter`). The agent persists the highest applicable authorization and the
+withdrawal before installation. A failed download or boot cannot make an older
+authorization current again. Retries of the newest incomplete authorization
+remain possible under the existing boot-failure limits. The agent starts the
+rollback without the nightly window or rollout delay, and boots the selected
+system immediately when its software changes. It does not restore user data.
+An offline box follows the newest signed authorization when it returns.
+Each box retains the rollback intent and reports pending, on-trial, kept, failed
+or superseded outcomes. Those transitions are emailed to configured admins,
+retrying after mail failure; `commonty alerts status --key <admin-key>` shows the
+last reported outcome for each box and separately marks silence.
+
+A release regression pauses the entire rollout durably, including its first
+box, and emails every configured admin recipient. A mail outage does not clear
+the pause. Healthy boxes keep their software. Healing alone does not resume it:
+
+```
+commonty alerts resume-rollout --counter <N> --key <admin-key>
+```
+
+This action uses the existing alerts-admin signing keys, requires a fresh order,
+and rejects replay. Resume acknowledges only the observed failure sequence of
+each enrolled device identity. Replacing a key or forgetting and re-adding a box
+creates a fresh identity, even with the same name and key; a durable Fleet epoch
+is consumed before cross-object changes so interrupted list publication cannot
+reuse it. Box identity publication follows cleanup, so retries of an interrupted
+reset cannot inherit the old active failure. Legacy scalar acknowledgements acknowledge nothing after migration.
+A later failure or new enrollment pauses again and sends a fresh alert. Retry
+deduplication binds to the release, box, identity and incident, and records only
+successful delivery. Silence detected by polling and by an alarm shares one
+incident. The retained alert ledger is bounded; mail delivery is not atomic with
+its recording, so crash recovery can repeat an alert. Publishing a new signed
+release supersedes the old pause.
+Current ordered admin-box releases still use their existing settle interval;
+the admin/10%/rest day-long waves are not yet enabled. Health must be fresh and
+continuously observed since the reported boot ID; legacy reports without a boot
+ID cannot establish that observation period. Storage failures count, while a
+capacity warning alone does not. Pre-existing faults block health but are not
+attributed to a new release without evidence of regression.
+
 ## App releases
 
 The app's update key is a minisign key (Tauri's), kept offline. It is not the
