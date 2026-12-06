@@ -7,7 +7,7 @@ use crate::users::{hex32, Speaker, Users};
 use commonty_accounts_core::access::{Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, page_bytes, record_id, Chain, Seen, Stored, PAGE};
+use commonty_accounts_worker::orgs::{change_bytes, check_chain, mine_bytes, page_bytes, record_id, Chain, Seen, Stored, PAGE, RECORD_CHANGES};
 use commonty_accounts_worker::wire::{org_key, Act};
 use serde_json::{json, Value};
 
@@ -122,6 +122,7 @@ impl Users {
     pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String> {
         self.state()?;
         let mut changes: Vec<Stored> = Vec::new();
+        let mut seen_count: Option<u64> = None;
         loop {
             let from = changes.len() as u64;
             let at = now().min(self.info()?["now"].as_u64().unwrap_or(0));
@@ -133,9 +134,10 @@ impl Users {
                 serde_json::from_value(v["changes"].clone()).map_err(|_| "the users service's record is not a record")?;
             let count = v["count"].as_u64().unwrap_or(0);
             let got = page.len() as u64;
-            if got > PAGE {
-                return Err("the users service sent more than a page".into());
+            if got > PAGE || count > RECORD_CHANGES * 2 || seen_count.is_some_and(|c| c != count) {
+                return Err("the users service's record is not a record".into());
             }
+            seen_count = Some(count);
             changes.extend(page);
             if got == 0 || changes.len() as u64 >= count {
                 break;

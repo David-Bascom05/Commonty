@@ -759,6 +759,10 @@ impl Service {
                 return Err(Failure::BadSignature);
             }
             if let Act::Names(e) = &p.act {
+                // organisations are founded once they open (orgs::ROUTES)
+                if matches!(e.action, Action::Found(..)) && !crate::orgs::ROUTES {
+                    return Err(Failure::Access("NotOpen".into()));
+                }
                 if let Action::Claim(n) | Action::Rename(n) | Action::Found(n, _) = &e.action {
                     // a held name goes only to the invite holding it, by a claim or a rename
                     if !hold::may_claim(&holds, &e.signer, n.bytes(), at) {
@@ -1674,9 +1678,9 @@ impl Service {
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
-            "access" if post => got(self.access.post(&self.owner, &self.state, &self.records, body, now)),
-            "access/mine" if post => got(self.access.mine(&self.owner, &self.state, body, now)),
-            "access/read" if post => got(self.access.read(&self.owner, &self.state, body, now)),
+            "access" if post && crate::orgs::ROUTES => got(self.access.post(&self.owner, &self.state, &self.records, body, now)),
+            "access/mine" if post && crate::orgs::ROUTES => got(self.access.mine(&self.owner, &self.state, body, now)),
+            "access/read" if post && crate::orgs::ROUTES => got(self.access.read(&self.owner, &self.state, body, now)),
             _ => {
                 // the key ring's routes stay off until the app uses it
                 if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {

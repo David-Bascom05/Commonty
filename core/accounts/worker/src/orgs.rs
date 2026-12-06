@@ -5,9 +5,8 @@
 // `check_chain`, against the names log as it stood when each change came in,
 // so the Worker can refuse or hold back a change, never make one.
 //
-// A record is named by a random id its creator picks: who knows the id can
-// read the record (people who belong are told it, boxes get it with writes),
-// and nobody else learns who is in it.
+// Each organisation and person has one record, its id made from whose it
+// is; only the people it reaches now read it, a page at a time.
 
 use crate::service::{Failure, Reply, State, Writes};
 use crate::wire::{chain, hex32, Kind as LogKind, Malformed, Record};
@@ -40,6 +39,9 @@ pub const PAGE: u64 = 500;
 // stored changes sort after everything the object loads at a cold start
 pub const STORED: &str = "~a:";
 pub const SNAPSHOT: &str = "A:";
+// the routes answer, and organisations are founded, once the app opens
+// organisations (docs/design/accounts.md, Not yet): off on Cloudflare
+pub const ROUTES: bool = cfg!(not(target_arch = "wasm32"));
 // how far a change's own time may lag the Worker's; never ahead of it
 pub const AT_SLACK: u64 = 300;
 // changes one record takes in a day, take-backs aside (never refused), far
@@ -619,6 +621,9 @@ impl Book {
         let id = hex32(&c.record).map_err(Failure::Malformed)?;
         let names_at = names.len() as u64;
         let ch = self.chains.get(&id);
+        // who signs, and that they speak for a member, before anything else
+        // is said about the record
+        let (cr, a) = admit(owner, st, ch, &c, c.at)?;
         // never ahead of the Worker: the log records after it come later, so
         // every check after takes it as the Worker did
         if c.at > now || now - c.at > AT_SLACK {
@@ -630,7 +635,6 @@ impl Book {
             }
         }
         place_ok(names, &c, names_at)?;
-        let (cr, a) = admit(owner, st, ch, &c, c.at)?;
         if ch.is_none() && self.whose.contains_key(&cr.whose) {
             return Err(Failure::Access("Exists".into()));
         }
@@ -651,7 +655,9 @@ impl Book {
         let mut w = Writes::default();
         w.put.insert(stored_key(&id, index), text.clone());
         w.put.insert(format!("{SNAPSHOT}{}", hex::encode(id)), held.snapshot());
-        self.pages.insert(stored_key(&id, index), text);
+        if cfg!(not(target_arch = "wasm32")) {
+            self.pages.insert(stored_key(&id, index), text);
+        }
         self.latest_at = self.latest_at.max(s.change.at);
         self.whose.insert(cr.whose, id);
         self.chains.insert(id, held);
@@ -697,18 +703,19 @@ impl Book {
             .get(&record)
             .filter(|h| belongs(&h.access, &account) || h.create.whose == account)
             .ok_or_else(|| Failure::Access("NotHolder".into()))?;
-        let to = r.from.saturating_add(PAGE).min(held.len);
+        let from = r.from.min(held.len);
+        let to = from.saturating_add(PAGE).min(held.len);
         let mut reply = Reply::json(Value::Null);
         reply.page = Some(Box::new(crate::service::Page {
             record: hex::encode(record),
-            start: stored_key(&record, r.from),
+            start: stored_key(&record, from),
             end: stored_key(&record, to),
             count: held.len,
         }));
         if cfg!(not(target_arch = "wasm32")) {
             let changes: Vec<Value> = self
                 .pages
-                .range(stored_key(&record, r.from)..stored_key(&record, to))
+                .range(stored_key(&record, from)..stored_key(&record, to))
                 .filter_map(|(_, v)| serde_json::from_str(v).ok())
                 .collect();
             reply.body = json!({ "record": hex::encode(record), "count": held.len, "changes": changes }).to_string();
