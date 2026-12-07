@@ -4,7 +4,7 @@
 import ./ci-vm.nix {
   inherit inputs self;
   imageConfig = ../../core/ci/images/ubuntu.nix;
-  diskSize = 30720;
+  diskSize = 14336;
   jobCheck = ''
     grep -qx 'ID=ubuntu' /etc/os-release
     grep -qx 'VERSION_ID="24.04"' /etc/os-release

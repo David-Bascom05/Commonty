@@ -511,7 +511,7 @@ in
   };
   ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/ubuntu.nix;
-    diskSize = 30720;
+    diskSize = 14336;
     name = "commonty-ci-ubuntu-slim";
   };
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
