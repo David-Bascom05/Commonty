@@ -143,7 +143,8 @@ let
     exec ${pkgs.util-linux}/bin/unshare --mount --propagation private ${pkgs.bash}/bin/bash -euc '
       r=/ubuntu
       b() { [ -e "$1" ] || return 0; mkdir -p "$r$1"; ${pkgs.util-linux}/bin/mount --rbind "$1" "$r$1"; }
-      for d in /nix /proc /sys /dev /etc/commonty-ci /var/lib/commonty-ci; do b "$d"; done
+      # /etc/commonty-ci links into /etc/static
+      for d in /nix /proc /sys /dev /etc/static /etc/commonty-ci /var/lib/commonty-ci; do b "$d"; done
       mkdir -p "$r/tmp" "$r/run"
       ${pkgs.util-linux}/bin/mount -t tmpfs -o mode=1777 tmpfs "$r/tmp"
       ${pkgs.util-linux}/bin/mount -t tmpfs tmpfs "$r/run"
