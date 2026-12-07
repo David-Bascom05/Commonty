@@ -42,6 +42,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The storing boxes the storage Worker lists, one name a line: only
+    /// entries signed with its key (the box's settings' worker_key); fails
+    /// when the Worker or its key is not known or its answer does not read
+    Peers,
 }
 
 fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
@@ -83,6 +87,17 @@ fn run(cli: Cli) -> Result<(), Error> {
         Command::Key => {
             let key = load_or_make_key(&cfg.key_file)?;
             println!("{}", hex(&key.verifying_key().to_bytes()));
+        }
+        Command::Peers => {
+            let base = cfg.worker.as_deref().ok_or("no storage Worker in the settings")?;
+            let key = cfg
+                .worker_key
+                .as_deref()
+                .and_then(unhex32)
+                .ok_or("no storage Worker key in the settings")?;
+            for b in commonty_storage_net::arbiter::fleet_boxes(base, &key)? {
+                println!("{}", b.name);
+            }
         }
         Command::Repair => {
             let (store, key) = open(&cfg)?;

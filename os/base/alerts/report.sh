@@ -5,8 +5,9 @@
 #
 # From the wrapper: BOX, ALERTS, PCR_BANK; TUNNEL_READY where the box has a
 # tunnel, STORAGE=1 where it keeps the owner's files, STORAGE_ALONE=1 where its
-# settings name no other box storing with it, STORAGE_BOXES the storage
-# Worker's list of storing boxes (consulted when STORAGE_ALONE=1), RESTARTS (how many in an hour is "keeps
+# settings name no other box storing with it, STORAGE_PEERS the program that
+# lists the storing boxes the storage Worker signed (asked when
+# STORAGE_ALONE=1), RESTARTS (how many in an hour is "keeps
 # restarting"), SHED (a file: each service that may be shed, and what covers
 # it while it is down).
 dir=/boot/commonty/unlock
@@ -45,14 +46,14 @@ restarting() {
 }
 
 # Whether this box is the only one storing: it has no peers in its own
-# settings, and the storage Worker (STORAGE_BOXES) names no other box. A
-# Worker that cannot be asked leaves it alone, as before
+# settings, and the storage Worker names no other box in entries signed with
+# its key (STORAGE_PEERS, `commonty-storage-box peers`, checks each). Anything
+# that cannot be checked counts as alone: the alert stays rather than hides
 alone() {
   local names
   [ "${STORAGE_ALONE:-}" = 1 ] || return 1
-  [ -n "${STORAGE_BOXES:-}" ] || return 0
-  names=$(curl -sf --max-time 10 -X POST -H 'content-type: application/json' -d '{}' "$STORAGE_BOXES" |
-    jq -r '[.boxes[]?.name] | unique | .[]' 2>/dev/null) || return 0
+  [ -n "${STORAGE_PEERS:-}" ] || return 0
+  names=$("$STORAGE_PEERS" peers 2>/dev/null) || return 0
   [ -n "$names" ] || return 0
   ! grep -qvxF -- "$BOX" <<<"$names"
 }

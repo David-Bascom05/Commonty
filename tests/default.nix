@@ -168,6 +168,25 @@ in
     else
       pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
 
+  # the box report's "only box storing": the storage Worker's signed list
+  # decides (commonty-storage-box peers checks each entry); anything that
+  # cannot be checked keeps the alert
+  storage-alone = pkgs.runCommand "storage-alone" { nativeBuildInputs = [ pkgs.gnugrep ]; } ''
+    sed -n '/^alone() {/,/^}/p' ${../os/base/alerts/report.sh} > alone.sh
+    printf '#!/bin/sh\n[ "$1" = peers ] || exit 2\n[ -e "$ANSWER" ] || exit 1\ncat "$ANSWER"\n' > peers
+    chmod +x peers
+    export BOX=home1 STORAGE_ALONE=1 STORAGE_PEERS=$PWD/peers ANSWER=$PWD/answer
+    . ./alone.sh
+    printf 'home1\n' > answer; alone
+    printf 'home1\nhome2\n' > answer; if alone; then exit 1; fi
+    printf 'home2\n' > answer; if alone; then exit 1; fi
+    : > answer; alone
+    ANSWER=$PWD/none alone
+    STORAGE_PEERS= alone
+    if STORAGE_ALONE= alone; then exit 1; fi
+    touch $out
+  '';
+
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./docs-links.py} ${self} > $out
