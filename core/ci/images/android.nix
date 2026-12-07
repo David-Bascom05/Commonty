@@ -14,6 +14,8 @@ let
 in
 {
   imports = [ ../guest.nix ];
+  # the SDK is unfree; this image carries nothing else that is
+  nixpkgs.config.allowUnfree = true;
   nixpkgs.config.android_sdk.accept_license = true;
   environment.systemPackages = [ android.androidsdk pkgs.jdk17 ];
   environment.variables.ANDROID_SDK_ROOT = "${android.androidsdk}/libexec/android-sdk";
