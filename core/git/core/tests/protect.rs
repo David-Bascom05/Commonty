@@ -329,7 +329,14 @@ fn names_spelled_otherwise_are_caught() {
     for path in [&b"bin/x.EXE"[..], b"bin/x.exe.", b"bin/x.exe ", b"bin/x.Exe:zone", "bin/x.е\u{0445}e".as_bytes(), b"Secrets/key", b"./secrets/key", "ѕecrets/key".as_bytes()] {
         assert!(caught(path), "{}", String::from_utf8_lossy(path));
     }
-    assert!(!caught(b"src/exe/main.rs") && !caught(b"docs/secrets.md"));
+    assert!(!caught(b"src/exe/main.rs") && !caught(b"docs/secrets.md") && !caught(b"Makefile"));
+    // a rule naming the extension in capitals still catches it, as written and folded
+    let caps = main_rules(vec![Rule::Extension { exts: vec![b".EXE".to_vec()] }], vec![]);
+    for path in [&b"a/x.exe"[..], b"a/x.EXE", b"a/x.Exe."] {
+        let mut p = push(2, Rung::Write);
+        p.files[0].path = path.to_vec();
+        assert!(!allowed(&check(&caps, &p)), "{}", String::from_utf8_lossy(path));
+    }
     // a folder's writers, spelled otherwise
     let rules = main_rules(vec![Rule::Folder { path: b"firmware".to_vec(), approvals: 0, code_owners: false, writers: vec![key(4)] }], vec![]);
     let mut p = push(2, Rung::Write);

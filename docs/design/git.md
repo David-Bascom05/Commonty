@@ -321,13 +321,19 @@ Picked while building (2026-12-07), for David to review.
   branch, milestone, each label, assignee and requested reviewer, pinning,
   edits of a comment, hiding and deleting, resolving a conversation, each
   person's reactions, dismissing a review, auto-merge; and on the repository,
-  label and milestone definitions, who may post, blocks and rulesets. A write
-  names a number (one past the value its writer saw) and the access record
-  change it was made under, and is judged by itself: it counts when its
-  author's rung there allowed it. The value is the counted write with the
-  highest number, then the higher record, so a write someone could not make
-  never moves a value or makes it fall back (a ruleset never loses its rules
-  to one). Other records count while their author's account lists the device
+  label and milestone definitions, who may post, blocks and rulesets. The
+  rule, once: a write names a number, one past the value its writer saw, and
+  is judged at an index the writer does not pick, the access record change
+  the users Worker stamped its batch with (its signature over the batch's
+  records and the record's length then), or unstamped, the newest the
+  reader holds. It counts when its author is allowed there and its number is
+  1 or a counted write holds the number before it. The value is the counted
+  write with the highest number, then the higher record. So writes that are
+  not allowed change nothing (a ruleset never loses its rules to them), a
+  demoted or removed author's later writes never count, anyone allowed can
+  always move a value on, and numbers grow one a write, so nobody pins a
+  value with a huge one. Merges and others' revisions are judged the same
+  way. Other records count while their author's account lists the device
   and its rung allows it, in the newest access record the reader holds:
   - anyone who may post: open, comment, review, react, and edit, close or
     reopen their own issue or pull request;

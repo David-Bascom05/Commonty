@@ -6,17 +6,22 @@ Issues and pull requests as the fold of signed records (`commonty-git-core` `col
 `protect.rs`, `stack.rs`; git.md, Collaboration).
 
 Registers. A changing value (a title, an issue's state, a label being on, a ruleset) is a
-register: each write names a number and the access record it was made under, and counts only if
-its writer's rung there allowed it (`ok`, with the signature). The register's value is its
-allowed write last in the order "number, then record".
+register. A write names a number, one past the value its writer saw, and is judged at an index
+the writer does not pick: the access record change the users Worker stamped its batch with, or,
+unstamped, the newest the reader holds. It counts when its author is allowed there and its
+number is 1 or a counted write holds the number before it; the value is the counted write last
+in the order "number, then record".
 
-* `winner_set`, `winner_unique`, `winner_exists`: the value depends only on the set held.
-* `reg_no_rollback`: holding more records never gives an older value; so a box that withholds
-  records can only hold a reader back, never move it.
-* `unauthorized_ignored`, `never_loses_protection`: writes their authors could not make change
-  nothing, so a ruleset never loses its value to them.
-* `box_cannot_forge`: the value is always a write someone allowed made.
-* `next_write_wins`: a write one past the value a writer saw becomes it, or something later does.
+* `unauthorized_ignored`, `never_loses_protection`: (a) writes that are not allowed change
+  nothing, whatever their numbers; a ruleset never loses its rules to them.
+* `demoted_never_counts`: (b) after a demotion or removal, the author's writes judged from then
+  on never count.
+* `next_write_counts`, `next_write_wins`, `first_write_counts`: (c) anyone allowed can always
+  move the value on.
+* `no_pinning`: a counted number is never more than the writes held, so no write pins a value.
+* `winner_set`, `winner_unique`, `winner_exists`, `reg_no_rollback`, `box_cannot_forge`: the
+  value is a function of the set held, more records never give an older one, and it is always a
+  write someone allowed made: a lying box can only withhold.
 
 Numbers (git.md, Numbers). The counter gives numbers per repository, one after another, and
 signs each with the hash of the record it goes to.
@@ -51,92 +56,170 @@ namespace Git.Collab
 
 /-! ## Registers -/
 
-variable {R : Type*} [LinearOrder R]
+variable {R A : Type*} [LinearOrder R]
 
-/-- A register write: its record, its number, and whether its author's rung at the access record
-it names allowed it (with its signature checking out). That is a fact of the write alone: the
-access record is append-only, so the rung at an index never changes. -/
-structure W (R : Type*) where
+/-- A register write: its record, its number, its author, and its judging index: the access
+record change the users Worker stamped its batch with, or for an unstamped write the newest
+change the reader holds. The writer picks neither. -/
+structure W (R A : Type*) where
   id : R
   seq : ℕ
-  ok : Bool
+  author : A
+  judged : ℕ
 
-def key (w : W R) : Lex (ℕ × R) := toLex (w.seq, w.id)
+def key (w : W R A) : Lex (ℕ × R) := toLex (w.seq, w.id)
 
-/-- The register's value: an allowed write no allowed write comes after. -/
-def IsWinner (S : List (W R)) (w : W R) : Prop :=
-  w ∈ S ∧ w.ok = true ∧ ∀ v ∈ S, v.ok = true → key v ≤ key w
+/-- The rule. `allowed a i`: the access record lets `a` make this write at index `i` (with its
+signature checking out). A write counts when allowed at its judging index and its number is 1
+or a counted write holds the number before it. -/
+inductive Counted (allowed : A → ℕ → Bool) (S : List (W R A)) : W R A → Prop
+  | first {w} : w ∈ S → allowed w.author w.judged = true → w.seq = 1 → Counted allowed S w
+  | next {v w} : w ∈ S → allowed w.author w.judged = true → Counted allowed S v →
+      w.seq = v.seq + 1 → Counted allowed S w
 
-theorem winner_unique_key {S : List (W R)} {a b : W R} (ha : IsWinner S a) (hb : IsWinner S b) :
-    key a = key b :=
-  le_antisymm (hb.2.2 a ha.1 ha.2.1) (ha.2.2 b hb.1 hb.2.1)
-
-/-- The value depends only on the set of records held, not their order or repeats. -/
-theorem winner_set {S T : List (W R)} (hs : ∀ x, x ∈ S ↔ x ∈ T) {a b : W R}
-    (ha : IsWinner S a) (hb : IsWinner T b) : key a = key b :=
-  le_antisymm (hb.2.2 a ((hs a).1 ha.1) ha.2.1) (ha.2.2 b ((hs b).2 hb.1) hb.2.1)
+variable {al : A → ℕ → Bool}
 
 omit [LinearOrder R] in
-theorem key_inj {a b : W R} (h : key a = key b) : a.seq = b.seq ∧ a.id = b.id := by
+theorem counted_mem {S : List (W R A)} {w : W R A} (h : Counted al S w) :
+    w ∈ S ∧ al w.author w.judged = true := by
+  cases h with
+  | first hm hok _ => exact ⟨hm, hok⟩
+  | next hm hok _ _ => exact ⟨hm, hok⟩
+
+omit [LinearOrder R] in
+theorem counted_mono {S T : List (W R A)} (hST : S ⊆ T) {w : W R A} (h : Counted al S w) :
+    Counted al T w := by
+  induction h with
+  | first hm hok hs => exact Counted.first (hST hm) hok hs
+  | next hm hok _ hs ih => exact Counted.next (hST hm) hok ih hs
+
+omit [LinearOrder R] in
+theorem counted_set {S T : List (W R A)} (hs : ∀ x, x ∈ S ↔ x ∈ T) {w : W R A} :
+    Counted al S w ↔ Counted al T w :=
+  ⟨counted_mono (fun x h => (hs x).1 h), counted_mono (fun x h => (hs x).2 h)⟩
+
+omit [LinearOrder R] in
+theorem counted_chain {S : List (W R A)} {w : W R A} (h : Counted al S w) :
+    ∀ k, 1 ≤ k → k ≤ w.seq → ∃ v, Counted al S v ∧ v.seq = k := by
+  induction h with
+  | @first w hm hok hs =>
+    intro k h1 h2
+    exact ⟨w, Counted.first hm hok hs, by omega⟩
+  | @next v w hm hok hv hs ih =>
+    intro k h1 h2
+    rcases Nat.lt_or_ge k w.seq with hk | hk
+    · exact ih k h1 (by omega)
+    · exact ⟨w, Counted.next hm hok hv hs, by omega⟩
+
+omit [LinearOrder R] in
+/-- (a) Writes that are not allowed change nothing: whatever numbers they carry, the counted
+writes are the same with them or without. -/
+theorem unauthorized_ignored (S U : List (W R A)) (hU : ∀ u ∈ U, al u.author u.judged = false)
+    (w : W R A) : Counted al (S ++ U) w ↔ Counted al S w := by
+  constructor
+  · intro h
+    induction h with
+    | first hm hok hs =>
+      rcases List.mem_append.1 hm with hm | hm
+      · exact Counted.first hm hok hs
+      · simp [hU _ hm] at hok
+    | next hm hok _ hs ih =>
+      rcases List.mem_append.1 hm with hm | hm
+      · exact Counted.next hm hok ih hs
+      · simp [hU _ hm] at hok
+  · exact counted_mono (fun x h => List.mem_append_left _ h)
+
+omit [LinearOrder R] in
+/-- (b) After a demotion or removal at change `d` (the author not allowed at any index from
+`d` on), no write of theirs judged at or after `d` ever counts, whatever else is held. With an
+honest Worker a batch it stamps after the demotion has a stamp of at least `d`, and an
+unstamped write is judged at the reader's newest index, so the writer cannot judge it earlier. -/
+theorem demoted_never_counts {S : List (W R A)} {a : A} {d : ℕ}
+    (hd : ∀ i, d ≤ i → al a i = false) {w : W R A} (hw : w.author = a) (hj : d ≤ w.judged) :
+    ¬ Counted al S w := by
+  intro h
+  have := (counted_mem h).2
+  rw [hw, hd _ hj] at this
+  exact Bool.false_ne_true this
+
+/-- The register's value: a counted write no counted write comes after. -/
+def IsWinner (al : A → ℕ → Bool) (S : List (W R A)) (w : W R A) : Prop :=
+  Counted al S w ∧ ∀ v, Counted al S v → key v ≤ key w
+
+/-- The value depends only on the set of records held. -/
+theorem winner_set {S T : List (W R A)} (hs : ∀ x, x ∈ S ↔ x ∈ T) {a b : W R A}
+    (ha : IsWinner al S a) (hb : IsWinner al T b) : key a = key b :=
+  le_antisymm (hb.2 a ((counted_set hs).1 ha.1)) (ha.2 b ((counted_set hs).2 hb.1))
+
+omit [LinearOrder R] in
+theorem key_inj {a b : W R A} (h : key a = key b) : a.seq = b.seq ∧ a.id = b.id := by
   have h' : (a.seq, a.id) = (b.seq, b.id) := toLex.injective h
   simp only [Prod.mk.injEq] at h'
   exact h'
 
 /-- With record ids naming records, the value itself is the same. -/
-theorem winner_unique {S T : List (W R)} (hs : ∀ x, x ∈ S ↔ x ∈ T)
-    (hid : ∀ x ∈ T, ∀ y ∈ T, x.id = y.id → x = y) {a b : W R}
-    (ha : IsWinner S a) (hb : IsWinner T b) : a = b :=
-  hid a ((hs a).1 ha.1) b hb.1 (key_inj (winner_set hs ha hb)).2
+theorem winner_unique {S T : List (W R A)} (hs : ∀ x, x ∈ S ↔ x ∈ T)
+    (hid : ∀ x ∈ T, ∀ y ∈ T, x.id = y.id → x = y) {a b : W R A}
+    (ha : IsWinner al S a) (hb : IsWinner al T b) : a = b :=
+  hid a ((hs a).1 (counted_mem ha.1).1) b (counted_mem hb.1).1 (key_inj (winner_set hs ha hb)).2
 
-/-- A list with an allowed write has a value. -/
-theorem winner_exists {S : List (W R)} {w : W R} (hw : w ∈ S) (hok : w.ok = true) :
-    ∃ a, IsWinner S a := by
+/-- A list with a counted write has a value. -/
+theorem winner_exists {S : List (W R A)} {w : W R A} (h : Counted al S w) :
+    ∃ a, IsWinner al S a := by
   classical
-  let C := (S.filter fun x => x.ok).toFinset
-  have hne : C.Nonempty := ⟨w, by simp [C, hw, hok]⟩
+  let C := (S.filter fun x => decide (Counted al S x)).toFinset
+  have hne : C.Nonempty := ⟨w, by simp [C, (counted_mem h).1, h]⟩
   obtain ⟨a, ha, hmax⟩ := Finset.exists_max_image C key hne
-  have ha' : a ∈ S ∧ a.ok = true := by simpa [C] using ha
-  exact ⟨a, ha'.1, ha'.2, fun v hv hvok => hmax v (by simp [C, hv, hvok])⟩
+  have hca : Counted al S a := (by simpa [C] using ha : a ∈ S ∧ Counted al S a).2
+  exact ⟨a, hca, fun v hv => hmax v (by simp [C, (counted_mem hv).1, hv])⟩
 
-/-- Holding more records never gives an older value. A box that withholds records answers a
-subset of what was written: the reader's value is never ahead of the truth, and once it holds
-more it moves only forward. -/
-theorem reg_no_rollback {S T : List (W R)} (hST : S ⊆ T) {a b : W R} (ha : IsWinner S a)
-    (hb : IsWinner T b) : key a ≤ key b :=
-  hb.2.2 a (hST ha.1) ha.2.1
+/-- (a) again, for the value: a reader that also holds writes that are not allowed keeps its
+value; so a ruleset never loses its rules to them. -/
+theorem never_loses_protection (S U : List (W R A)) (hU : ∀ u ∈ U, al u.author u.judged = false)
+    {a : W R A} : IsWinner al (S ++ U) a ↔ IsWinner al S a := by
+  simp only [IsWinner, unauthorized_ignored S U hU]
 
-/-- Writes their authors could not make are passed over, and nothing else changes: they never
-move a value, nor make one fall back to an older. -/
-theorem unauthorized_ignored (S U : List (W R)) (hU : ∀ u ∈ U, u.ok = false) (w : W R) :
-    IsWinner (S ++ U) w ↔ IsWinner S w := by
-  constructor
-  · rintro ⟨hm, hok, hmax⟩
-    rcases List.mem_append.1 hm with hm | hm
-    · exact ⟨hm, hok, fun v hv hvok => hmax v (List.mem_append_left _ hv) hvok⟩
-    · exact absurd hok (by simp [hU w hm])
-  · rintro ⟨hm, hok, hmax⟩
-    refine ⟨List.mem_append_left _ hm, hok, fun v hv hvok => ?_⟩
-    rcases List.mem_append.1 hv with hv | hv
-    · exact hmax v hv hvok
-    · exact absurd hvok (by simp [hU v hv])
+/-- Holding more records never gives an older value: a box that withholds can only hold a
+reader back. -/
+theorem reg_no_rollback {S T : List (W R A)} (hST : S ⊆ T) {a b : W R A} (ha : IsWinner al S a)
+    (hb : IsWinner al T b) : key a ≤ key b :=
+  hb.2 a (counted_mono hST ha.1)
 
-/-- So a ruleset (or any register) never loses its value to writes of people who may not make
-them, whatever they hold, however numbered: a reader holding `S` and then also `U` keeps its
-value; only an allowed write moves it, and only forward. -/
-theorem never_loses_protection (S U : List (W R)) (hU : ∀ u ∈ U, u.ok = false) {a : W R}
-    (ha : IsWinner S a) : IsWinner (S ++ U) a :=
-  (unauthorized_ignored S U hU a).2 ha
+/-- (c) Anyone allowed can always move the value on: a write one past it counts once held, and
+the value becomes it or a later write. -/
+theorem next_write_counts {S : List (W R A)} {w v : W R A} (hw : IsWinner al S w)
+    (hok : al v.author v.judged = true) (hs : v.seq = w.seq + 1) : Counted al (S ++ [v]) v :=
+  Counted.next (by simp) hok (counted_mono (fun x h => List.mem_append_left _ h) hw.1) hs
 
-/-- A write one past the value its writer saw becomes the value, or something after it does. -/
-theorem next_write_wins {S : List (W R)} {w v : W R} (_hw : IsWinner S w) (hok : v.ok = true)
-    {b : W R} (hb : IsWinner (S ++ [v]) b) : key v ≤ key b :=
-  hb.2.2 v (by simp) hok
+theorem next_write_wins {S : List (W R A)} {w v : W R A} (hw : IsWinner al S w)
+    (hok : al v.author v.judged = true) (hs : v.seq = w.seq + 1) {b : W R A}
+    (hb : IsWinner al (S ++ [v]) b) : key v ≤ key b :=
+  hb.2 v (next_write_counts hw hok hs)
 
-/-- What a reader folds: its own records and a box's answer. Whatever a box sends, the value is
-a write someone allowed made, from one of the two. -/
-theorem box_cannot_forge (own answer : List (W R)) {w : W R}
-    (h : IsWinner (own ++ answer) w) : w.ok = true ∧ (w ∈ own ∨ w ∈ answer) :=
-  ⟨h.2.1, List.mem_append.1 h.1⟩
+omit [LinearOrder R] in
+/-- And the first write of a register counts too. -/
+theorem first_write_counts {S : List (W R A)} {v : W R A} (hok : al v.author v.judged = true)
+    (hs : v.seq = 1) : Counted al (S ++ [v]) v :=
+  Counted.first (by simp) hok hs
+
+omit [LinearOrder R] in
+/-- Nobody pins a register: a counted number is never more than the writes held. -/
+theorem no_pinning {S : List (W R A)} {w : W R A} (h : Counted al S w) : w.seq ≤ S.length := by
+  classical
+  have hsub : Finset.Icc 1 w.seq ⊆ S.toFinset.image W.seq := by
+    intro k hk
+    obtain ⟨h1, h2⟩ := Finset.mem_Icc.1 hk
+    obtain ⟨v, hv, rfl⟩ := counted_chain h k h1 h2
+    exact Finset.mem_image.2 ⟨v, List.mem_toFinset.2 (counted_mem hv).1, rfl⟩
+  have := Finset.card_le_card hsub
+  simp only [Nat.card_Icc, add_tsub_cancel_right] at this
+  exact this.trans (Finset.card_image_le.trans (List.toFinset_card_le S))
+
+omit [LinearOrder R] in
+/-- Whatever a box sends, every counted write is allowed and was held. -/
+theorem box_cannot_forge (own answer : List (W R A)) {w : W R A}
+    (h : Counted al (own ++ answer) w) : al w.author w.judged = true ∧ (w ∈ own ∨ w ∈ answer) :=
+  ⟨(counted_mem h).2, List.mem_append.1 (counted_mem h).1⟩
 
 /-! ## Numbers -/
 

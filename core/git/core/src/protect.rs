@@ -740,12 +740,21 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                 }
                 Rule::Extension { exts } => {
                     for f in &p.files {
-                        // the file's name folded (case, look-alikes, trailing dots,
-                        // a stream after ':'), its extension after the last dot
-                        let folded = fold(&f.path);
-                        let name = folded.rsplit(|b| *b == b'/').next().unwrap_or(&[]);
-                        let ext = name.rsplit(|b| *b == b'.').next().filter(|_| name.contains(&b'.'));
-                        if f.size > 0 && ext.is_some_and(|e| exts.iter().any(|x| fold(x.strip_prefix(b".").unwrap_or(x)) == e)) {
+                        // the extension as written and as folded (case, look-alikes,
+                        // trailing dots, a stream after ':'): either one matching breaks it
+                        let ext_of = |path: &[u8]| -> Vec<u8> {
+                            let name = path.rsplit(|b| *b == b'/').next().unwrap_or(&[]);
+                            match name.iter().rposition(|b| *b == b'.') {
+                                Some(i) => name[i + 1..].to_vec(),
+                                None => Vec::new(),
+                            }
+                        };
+                        let (raw, folded) = (ext_of(&f.path), ext_of(&fold(&f.path)));
+                        let hit = exts.iter().any(|x| {
+                            let x = x.strip_prefix(b".").unwrap_or(x);
+                            (!raw.is_empty() && raw == x) || (!folded.is_empty() && folded == fold(x))
+                        });
+                        if f.size > 0 && hit {
                             broke(R_EXTENSION, format!("{}: files of that kind may not be added", short(&f.path)));
                         }
                     }

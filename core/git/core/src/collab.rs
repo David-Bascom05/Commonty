@@ -10,14 +10,28 @@
 // before a record reaches the fold: a `Rec` is the fact "this account's
 // device signed it, in this repository".
 //
-// Changing values are registers: a write names its register (thread, field,
-// key), a number one past the value its writer saw, and the access record
-// (its index) it was made under. Each write is judged by itself: it counts
-// when its author's rung at that access record allowed it, whatever else is
-// held. The register's value is its counted write with the highest (number,
-// record); ties are concurrent writes, the higher record winning, as for
-// tips. A write someone could not make never moves a value, nor makes one
-// fall back to an older (proofs/model/Git/Collab.lean, `unauthorized_ignored`).
+// Changing values are registers. The rule, once (proofs/model/Git/Collab.lean,
+// Registers):
+//
+// - A write names its register (thread, field, key) and a number, one past
+//   the value its writer saw.
+// - It is allowed when its author's rung allows it at its judging index: the
+//   access record change the users Worker stamped the batch with, or, with no
+//   stamp, the newest change the reader holds. The writer picks neither: a
+//   stamp is the Worker's signature over the batch's records and the record's
+//   length when it signed, so a write made after a demotion is judged after it.
+// - It counts when allowed and its number is 1 or a counted write holds the
+//   number before it. Numbers therefore grow by one at a time, so nobody
+//   pins a register with a huge number, and writes that are not allowed are
+//   passed over without moving anything.
+// - The value is the counted write with the highest (number, record); ties
+//   are concurrent writes, the higher record winning, as for tips.
+//
+// So: no write that is not allowed changes a value (`unauthorized_ignored`);
+// once someone is demoted or removed, their later writes never count
+// (`demoted_never_counts`); anyone allowed can always move it on, by writing
+// one past it (`next_write_counts`); and a counted number is never more than
+// the writes held (`no_pinning`).
 
 use crate::wire::{line_ok, text_ok, In, Out};
 
@@ -186,8 +200,6 @@ pub struct Set {
     pub field: Field,
     pub key: Vec<u8>,
     pub seq: u64,
-    // the index of the newest access record change its writer held (0: none)
-    pub access: u64,
     pub value: Vec<u8>,
 }
 
@@ -303,7 +315,6 @@ impl Body {
                 o.u8(s.field as u8);
                 o.bytes(&s.key);
                 o.var(s.seq);
-                o.var(s.access);
                 o.bytes(&s.value);
             }
             Body::Revision { thread, n, head, base, patch } => {
@@ -361,9 +372,8 @@ impl Body {
                 let field = Field::from(i.u8()?)?;
                 let key = i.bytes(MOST_NAME)?.to_vec();
                 let seq = i.var()?;
-                let access = i.var()?;
                 let value = i.bytes(MOST_TEXT)?.to_vec();
-                Body::Set(Set { thread, field, key, seq, access, value })
+                Body::Set(Set { thread, field, key, seq, value })
             }
             K_REVISION => {
                 let thread = number(i)?;
@@ -621,11 +631,15 @@ pub struct Header {
     pub author: Option<Key>,
     pub device: [u8; 4],
     pub time: u64,
+    // the users Worker's stamp (access record index, signature over
+    // stamp_message): what the batch's register writes are judged at
+    pub stamp: Option<(u64, [u8; 64])>,
 }
 
 pub const SIG: usize = 64;
 pub const BATCH_CONTEXT: &[u8] = b"commonty git talk v1\0";
 pub const NUMBER_CONTEXT: &[u8] = b"commonty git number v1\0";
+pub const STAMP_CONTEXT: &[u8] = b"commonty git stamp v1\0";
 
 pub fn write_header(h: &Header, o: &mut Out) {
     o.u8(VERSION);
@@ -636,12 +650,19 @@ pub fn write_header(h: &Header, o: &mut Out) {
     if h.author.is_some() {
         flags |= 2;
     }
+    if h.stamp.is_some() {
+        flags |= 4;
+    }
     o.u8(flags);
     if let Some(a) = &h.author {
         o.raw(a);
     }
     o.raw(&h.device);
     o.var(h.time);
+    if let Some((index, sig)) = &h.stamp {
+        o.var(*index);
+        o.raw(sig);
+    }
 }
 
 // header, the stored records, and the signature, of a batch's bytes
@@ -655,12 +676,13 @@ pub fn split_batch(bytes: &[u8]) -> Option<(Header, &[u8], [u8; 64])> {
         return None;
     }
     let flags = i.u8()?;
-    if flags & !3 != 0 {
+    if flags & !7 != 0 {
         return None;
     }
     let author = if flags & 2 == 2 { Some(i.arr::<32>()?) } else { None };
     let device = i.arr::<4>()?;
     let time = i.var()?;
+    let stamp = if flags & 4 == 4 { Some((i.var()?, i.arr::<64>()?)) } else { None };
     let n = i.left();
     let payload = i.raw(n)?;
     if payload.is_empty() {
@@ -668,7 +690,7 @@ pub fn split_batch(bytes: &[u8]) -> Option<(Header, &[u8], [u8; 64])> {
     }
     let mut s = [0u8; 64];
     s.copy_from_slice(sig);
-    Some((Header { compressed: flags & 1 == 1, author, device, time }, payload, s))
+    Some((Header { compressed: flags & 1 == 1, author, device, time, stamp }, payload, s))
 }
 
 // What the device signs: the context, the repository's opaque id (so a
@@ -680,6 +702,16 @@ pub fn signed_message(rid: &[u8; 16], author: &Key, signed: &[u8]) -> Vec<u8> {
     m.extend_from_slice(rid);
     m.extend_from_slice(author);
     m.extend_from_slice(signed);
+    m
+}
+
+// What the users Worker signs to stamp a batch: the access record, its length
+// when it signed, and the hash of the batch's records as stored.
+pub fn stamp_message(record: &Key, index: u64, records_hash: &[u8; 32]) -> Vec<u8> {
+    let mut m = STAMP_CONTEXT.to_vec();
+    m.extend_from_slice(record);
+    m.extend_from_slice(&index.to_be_bytes());
+    m.extend_from_slice(records_hash);
     m
 }
 
@@ -700,12 +732,14 @@ pub struct Rec {
     pub author: Key,
     // the author's clock: for people to read and to order comments, nothing else
     pub time: u64,
+    // its batch's stamp, checked: the access record index it is judged at
+    pub stamp: Option<u64>,
     pub body: Body,
 }
 
 // Who may do what, for the fold: each account's rung in the newest access
-// record the reader holds, and for register writes, at the access record
-// each was made under (`history`). On a public repository every member reads, and
+// record the reader holds, and for register writes, at their judging index
+// (`history`). On a public repository every member reads, and
 // may open and comment (who may post, and blocks, are checked when a record
 // is taken in, not here: what was taken stays, as on GitHub).
 #[derive(Clone, Debug, Default)]
@@ -713,10 +747,11 @@ pub struct Access {
     pub public: bool,
     pub rungs: Vec<(Key, Rung)>,
     // (account, rung, from, until): the rung held from the access record's
-    // change `from` up to (not including) `until`. Empty: no access record,
-    // the rungs above stand for every index.
+    // change `from` up to (not including) `until`, for everyone with a rung.
+    // Empty: no access record, the rungs above stand for every index.
     pub history: Vec<(Key, Rung, u64, u64)>,
-    // the newest index the reader holds: a write naming a later one waits
+    // the newest index the reader holds: unstamped writes are judged here,
+    // and a stamp past it waits until the reader holds that far
     pub newest: u64,
 }
 
@@ -788,27 +823,37 @@ pub fn reg_of(r: &Rec, s: &Set) -> Reg {
     }
 }
 
-// A register's value among its writes, each with whether its author could
-// make it: the highest (number, record) of those that could. A write that
-// could not is passed over, never anything else.
+// A register's value among its writes, each with whether it is allowed: the
+// counted writes are the allowed ones at number 1, then at each number while
+// a counted one holds the number before; the value is the highest (number,
+// record) of those. Numbers past the writes held are never reached.
 pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize> {
     let mut best: Option<usize> = None;
-    let mut i = 0;
-    while i < writes.len() {
-        let (seq, at, ok) = writes[i];
-        if ok {
-            let better = match best {
-                None => true,
-                Some(b) => {
-                    let (bs, ba, _) = writes[b];
-                    seq > bs || (seq == bs && at > ba)
+    let mut level = 1u64;
+    while level as usize <= writes.len() {
+        let mut any = false;
+        let mut i = 0;
+        while i < writes.len() {
+            let (seq, at, ok) = writes[i];
+            if ok && seq == level {
+                any = true;
+                let better = match best {
+                    None => true,
+                    Some(b) => {
+                        let (bs, ba, _) = writes[b];
+                        seq > bs || (seq == bs && at > ba)
+                    }
+                };
+                if better {
+                    best = Some(i);
                 }
-            };
-            if better {
-                best = Some(i);
             }
+            i += 1;
         }
-        i += 1;
+        if !any {
+            break;
+        }
+        level += 1;
     }
     best
 }
@@ -1058,7 +1103,7 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             let mut best: Option<Revision> = None;
             for r in &recs {
                 if let Body::Revision { thread, n, head, base, patch } = &r.body {
-                    let ok = *thread == th.number && *n == level && (r.author == th.author || acc.rung(&r.author) >= Rung::Write);
+                    let ok = *thread == th.number && *n == level && (r.author == th.author || acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest)) >= Rung::Write);
                     if ok && best.as_ref().is_none_or(|b| r.at > b.at) {
                         best = Some(Revision { n: *n, at: r.at, author: r.author, time: r.time, head: head.clone(), base: base.clone(), patch: patch.clone() });
                     }
@@ -1097,7 +1142,8 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                     dismissed: None,
                 });
             }
-            Body::Merged { rev, method, commit, .. } if acc.rung(&r.author) >= Rung::Write && *rev <= revs => {
+            // judged where the Worker stamped it, as register writes are
+            Body::Merged { rev, method, commit, .. } if acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest)) >= Rung::Write && *rev <= revs => {
                 // merged once: the highest record of those held, as for a tie of tips
                 let better = out.threads[t].merged.as_ref().is_none_or(|m| r.at > m.at);
                 if better {
@@ -1146,7 +1192,7 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
         let writes: Vec<(u64, Ref, bool)> = group
             .iter()
             .map(|(_, r, s)| {
-                let rung = acc.rung_at(&r.author, s.access);
+                let rung = acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest));
                 let ok = in_thread
                     && may_set(acc, rung, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind);
                 (s.seq, r.at, ok)
@@ -1324,15 +1370,16 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
     }
 }
 
-// The number the next write to a register takes: one past its value, so
-// it becomes the value as soon as it is held (unless another came meanwhile)
-pub fn next_seq(f: &Fold, reg: &Reg) -> u64 {
+// The number the next write to a register takes: one past its value, so it
+// counts as soon as it is held. None only past u64's end (never reached:
+// counted numbers grow by one a write).
+pub fn next_seq(f: &Fold, reg: &Reg) -> Option<u64> {
     let mut i = 0;
     while i < f.regs.len() {
         if f.regs[i].0 == *reg {
-            return f.regs[i].1 + 1;
+            return f.regs[i].1.checked_add(1);
         }
         i += 1;
     }
-    1
+    Some(1)
 }

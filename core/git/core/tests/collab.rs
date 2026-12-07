@@ -11,7 +11,7 @@ fn at(b: u8, i: u16) -> Ref {
 }
 
 fn rec(author: u8, a: Ref, time: u64, body: Body) -> Rec {
-    Rec { at: a, author: key(author), time, body }
+    Rec { at: a, author: key(author), time, stamp: None, body }
 }
 
 fn open(n: u64, title: &str) -> Body {
@@ -31,7 +31,7 @@ fn pull(n: u64, base: &str, branch: &str) -> Body {
 }
 
 fn set(thread: u64, field: Field, key: &[u8], seq: u64, value: &[u8]) -> Body {
-    Body::Set(Set { thread, field, key: key.to_vec(), seq, access: 0, value: value.to_vec() })
+    Body::Set(Set { thread, field, key: key.to_vec(), seq, value: value.to_vec() })
 }
 
 fn public() -> Access {
@@ -100,7 +100,7 @@ fn malformed_records_are_refused() {
 fn a_comment_costs_its_text_and_under_100_bytes() {
     let text = b"Thanks, that fixed it for me on Linux too.".to_vec();
     let mut o = Out::default();
-    write_header(&Header { compressed: false, author: None, device: [1, 2, 3, 4], time: 1_765_000_000 }, &mut o);
+    write_header(&Header { compressed: false, author: None, device: [1, 2, 3, 4], time: 1_765_000_000, stamp: None }, &mut o);
     o.raw(&encode_records(&[Body::Comment { thread: 4242, text: text.clone() }]));
     o.raw(&[0; SIG]);
     let overhead = o.buf.len() - text.len();
@@ -135,7 +135,7 @@ fn a_thread_is_its_opening_and_what_follows() {
     assert_eq!(f.last_number, 9);
     // the next state write is 2, and counts
     let reg = Reg { thread: 1, field: Field::State as u8, key: vec![], scope: None };
-    assert_eq!(next_seq(&f, &reg), 2);
+    assert_eq!(next_seq(&f, &reg), Some(2));
     let mut more = recs.clone();
     more.push(rec(3, at(7, 0), 16, set(1, Field::State, b"", 2, &[0])));
     assert_eq!(fold(&public(), &more).threads[0].state, 0);
@@ -170,16 +170,37 @@ fn an_unauthorized_write_never_moves_or_drops_a_value() {
 }
 
 #[test]
-fn a_write_is_judged_at_the_access_record_it_names() {
-    // key 2 had Manage from change 1 until change 5, when it was taken away
+fn a_write_is_judged_where_the_worker_stamped_it() {
+    // key 2 had Manage from change 1 until change 5, when it was demoted
     let acc = Access { public: true, rungs: vec![(key(1), Rung::Owner)], history: vec![(key(1), Rung::Owner, 0, u64::MAX), (key(2), Rung::Manage, 1, 5)], newest: 6 };
-    let block = |seq: u64, access: u64, who: u8| Body::Set(Set { thread: 0, field: Field::Block, key: vec![who; 32], seq, access, value: vec![1] });
-    // made while it had Manage: counts after, too
-    let f = fold(&acc, &[rec(2, at(1, 0), 10, block(1, 3, 7))]);
+    let block = |who: u8| Body::Set(Set { thread: 0, field: Field::Block, key: vec![who; 32], seq: 1, value: vec![1] });
+    let stamped = |author: u8, a: Ref, stamp: Option<u64>, body: Body| Rec { at: a, author: key(author), time: 10, stamp, body };
+    // stamped while it had Manage: counts after the demotion too
+    let f = fold(&acc, &[stamped(2, at(1, 0), Some(3), block(7))]);
     assert_eq!(f.blocked, vec![[7; 32]]);
-    // made under a change after it lost it, or one not held yet: never
-    let f = fold(&acc, &[rec(2, at(1, 0), 10, block(1, 5, 7)), rec(1, at(2, 0), 10, block(1, 9, 8))]);
-    assert!(f.blocked.is_empty());
+    // stamped after the demotion, not stamped (judged now), or stamped past what is held: never
+    for stamp in [Some(5), None, Some(9)] {
+        let f = fold(&acc, &[stamped(2, at(1, 0), stamp, block(7))]);
+        assert!(f.blocked.is_empty(), "{stamp:?}");
+    }
+}
+
+#[test]
+fn nobody_pins_a_register() {
+    let recs = vec![
+        rec(5, at(1, 0), 10, open(1, "x")),
+        rec(1, at(2, 0), 11, set(1, Field::Title, b"", 1, b"one")),
+        // the owner's own write far past what anyone saw counts for nothing
+        rec(1, at(3, 0), 12, set(1, Field::Title, b"", u64::MAX, b"pinned")),
+    ];
+    let f = fold(&public(), &recs);
+    assert_eq!(f.threads[0].title, b"one");
+    let reg = Reg { thread: 1, field: Field::Title as u8, key: vec![], scope: None };
+    assert_eq!(next_seq(&f, &reg), Some(2));
+    // and a commenter moves it on from there
+    let mut more = recs.clone();
+    more.push(rec(3, at(4, 0), 13, set(1, Field::Title, b"", 2, b"two")));
+    assert_eq!(fold(&public(), &more).threads[0].title, b"two");
 }
 
 #[test]
@@ -339,6 +360,24 @@ proptest! {
             prop_assert!(now.is_some_and(|(_, s, a)| (*s, *a) >= (*seq, *at)));
         }
         prop_assert!(after.last_number >= before.last_number);
+    }
+
+    // writes someone may not make change nothing, whatever their numbers
+    #[test]
+    fn writes_not_allowed_change_nothing(recs in prop::collection::vec(arb_rec(), 0..20), junk in prop::collection::vec((0u8..6, 1u64..6, 0u8..2, any::<u64>()), 0..10)) {
+        let mut recs = recs;
+        recs.sort_by_key(|a| a.at);
+        recs.dedup_by(|a, b| a.at == b.at);
+        let mut all = recs.clone();
+        for (i, (b, thread, field, seq)) in junk.into_iter().enumerate() {
+            // a stranger (key 9, never an author above) on settings, labels and pins
+            let body = match field {
+                0 => set(0, Field::Block, &[1; 32], seq % 4 + 1, &[1]),
+                _ => set(thread, Field::Pinned, b"", seq, &[1]),
+            };
+            all.push(rec(9, at(100 + b, i as u16), 20, body));
+        }
+        prop_assert_eq!(fold(&public(), &recs).regs, fold(&public(), &all).regs);
     }
 
     #[test]

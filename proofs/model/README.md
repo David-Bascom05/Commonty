@@ -762,13 +762,16 @@ Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_l
 `commonty-git-core` `collab.rs`, `protect.rs`, `stack.rs`). Record ids are any linear order; a
 write's `ok` is "its signature checks out and its writer's rung allows it", decided by the caller.
 
-- `Git.Collab.winner_set`, `winner_unique`, `winner_exists`: a register's value (each write judged
-  by its author's rung at the access record it names) is a function of the set of records held.
-- `Git.Collab.reg_no_rollback`, `box_cannot_forge`: more records never give an older value, and
-  whatever a box answers the value is a write someone allowed made: a lying box can only withhold.
-- `Git.Collab.unauthorized_ignored`, `never_loses_protection`: writes their authors could not make
-  change nothing; a ruleset never loses its value to them.
-- `Git.Collab.next_write_wins`: a write one past the value its writer saw becomes it, or a later one.
+- `Git.Collab.unauthorized_ignored`, `never_loses_protection`: a register write counts when its
+  author is allowed at its judging index (the users Worker's stamp, or the reader's newest index)
+  and its number is 1 or follows a counted write; writes that are not allowed change nothing.
+- `Git.Collab.demoted_never_counts`: after a demotion or removal, writes judged from then on
+  never count.
+- `Git.Collab.next_write_counts`, `next_write_wins`, `first_write_counts`: anyone allowed can
+  always move a value on; `no_pinning`: no counted number exceeds the writes held.
+- `Git.Collab.winner_set`, `winner_unique`, `winner_exists`, `reg_no_rollback`,
+  `box_cannot_forge`: the value is a function of the set held, never goes back with more records,
+  and is always an allowed write: a lying box can only withhold.
 - `Git.Collab.counter_distinct`: the counter never gives a number twice in a repository, nor 0.
 - `Git.Collab.honest_never_disputed`, `thread_unique`: with unforgeable tickets and an honest
   counter no number is claimed twice; whatever the counter does, a reader shows one thread a number.
