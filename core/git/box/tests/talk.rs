@@ -173,5 +173,66 @@ fn a_box_takes_issues_and_comments_as_the_rules_allow() {
     assert!(!ids.contains(&hex(&id_of(&b3))));
     assert!(ids.contains(&hex(&id_of(&b1))));
     assert_eq!(get(&format!("{url}/api/v1/repos/ann/demo/talk/{}", hex(&id_of(&b3)))).0, 404);
+
+    // another member, and their space on the box
+    let member = |name: &str| {
+        let (mut mc, _) = Client::init(&p(name), "laptop").unwrap();
+        let space = p("box").join("o").join(hex(&mc.owner()));
+        std::fs::create_dir_all(&space).unwrap();
+        mc.add_box(&space, "r", "h", "box").unwrap();
+        mc.sync().unwrap();
+        (mc, space)
+    };
+    let (mut cc, carl_space) = member("carl");
+    let (mut dc, _) = member("dave");
+    let (carl, dave) = (cc.owner(), dc.owner());
+    std::fs::write(&names, format!("ann {}\nbob {}\ncarl {}\ndave {}\n", hex(&ann), hex(&bob), hex(&carl), hex(&dave))).unwrap();
+    // carl copies dave's batch into his own space first: his copy is
+    // refused as not his, and dave's own is taken all the same
+    let dk2 = dc.device_key();
+    let b4 = talk::seal(&rid, &dave, false, dk2.as_ref(), 14, None, &[comment("from dave")]).unwrap();
+    let theirs = format!("git/talk/{}/demo/talk/{}", hex(&ann), hex(&id_of(&b4)));
+    std::fs::create_dir_all(carl_space.join(&theirs).parent().unwrap()).unwrap();
+    std::fs::write(carl_space.join(&theirs), &b4).unwrap();
+    s.scan();
+    talk::store(&mut dc, "demo", &Place::Theirs { owner: ann }, &b4).unwrap();
+    s.scan();
+    let ids: Vec<String> = serde_json::from_value(json(&format!("{url}/api/v1/repos/ann/demo/talk"))["batches"].clone()).unwrap();
+    assert!(ids.contains(&hex(&id_of(&b4))), "dave's own copy was blocked by carl's");
+    let _ = &mut cc;
+
+    // a flood from carl: 120 batches named by their hash that are not batches.
+    // Each pass looks at 50 at most; each is looked at once, and a real one
+    // behind them is taken once its turn comes
+    let dir = carl_space.join(format!("git/talk/{}/demo/talk", hex(&ann)));
+    for i in 0..120u32 {
+        let junk = format!("junk {i}").into_bytes();
+        std::fs::write(dir.join(hex(&id_of(&junk))), &junk).unwrap();
+    }
+    let ck = cc.device_key();
+    let real = talk::seal(&rid, &carl, false, ck.as_ref(), 15, None, &[comment("from carl")]).unwrap();
+    talk::store(&mut cc, "demo", &Place::Theirs { owner: ann }, &real).unwrap();
+    let marks = || walk(&p("state/kept")).iter().filter(|f| f.contains("talk-bad") && f.contains(&hex(&carl))).count();
+    s.scan();
+    assert!(marks() <= 51, "{} looked at in one pass", marks());
+    for _ in 0..3 {
+        s.scan();
+    }
+    assert_eq!(marks(), 121, "the junk, and carl's copy of dave's batch");
+    let ids: Vec<String> = serde_json::from_value(json(&format!("{url}/api/v1/repos/ann/demo/talk"))["batches"].clone()).unwrap();
+    assert!(ids.contains(&hex(&id_of(&real))));
+}
+
+fn walk(d: &Path) -> Vec<String> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p.display().to_string());
+        }
+    }
+    out
 }
 

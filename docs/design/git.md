@@ -390,7 +390,10 @@ Picked while building (2026-12-07), for David to review.
   in and names that writer, and the repository lets them post: anyone, until
   the owner narrows it (narrowing to collaborators or people followed takes
   no one else's for now, failing closed), not blocked, not into a locked
-  conversation, at most 50 new batches a writer a pass and 20,000 kept. It
+  conversation, at most 50 batches of a writer looked at a pass (taken or
+  not) and 20,000 kept. A writer's copy that does not check out is noted by
+  writer and id, and looked at again only once their account changes; it
+  never stands in the way of another's copy of the same bytes. It
   keeps what it took for good and serves, beside the API: 
 
   ```

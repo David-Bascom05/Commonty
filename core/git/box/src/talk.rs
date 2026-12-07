@@ -18,8 +18,11 @@ use commonty_storage_net::service::signers_in;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-// new batches taken from one writer for one repository in one pass
+// batches of one writer for one repository looked at in one pass, taken or
+// not: a flood of batches that do not check out costs a pass this much
 pub const MOST_PER_PASS: usize = 50;
+// names collected from one writer's space in one pass, over all repositories
+pub const MOST_NAMES: usize = 25_000;
 // batches kept from one writer for one repository
 pub const MOST_KEPT: usize = 20_000;
 pub const ACCOUNT: &str = commonty_storage::account::ACCOUNT;
@@ -37,7 +40,10 @@ pub struct Talk {
 pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>> {
     let mut out: BTreeMap<(Key, String), Vec<(Key, String)>> = BTreeMap::new();
     for (writer, space) in spaces {
-        for n in space.list("git/talk/").unwrap_or_default() {
+        let mut names = space.list("git/talk/").unwrap_or_default();
+        names.sort();
+        names.truncate(MOST_NAMES);
+        for n in names {
             let mut parts = n.strip_prefix("git/talk/").unwrap_or("").split('/');
             let (Some(o), Some(r), Some("talk"), Some(id), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
             let (Some(owner), Some(_)) = (unhex32(o), unhex32(id)) else { continue };
@@ -140,30 +146,47 @@ pub fn intake(
     }
     let mut sorted = others.to_vec();
     sorted.sort();
-    // batches naming a writer other than the space they are in never check
-    // out: noted, and not read again
+    // A writer's copy of a batch that did not check out is noted, by writer
+    // and id (another's copy of the same bytes is theirs to be judged on),
+    // with the hash of the writer's account then: it is looked at again only
+    // once that account changes (a device it was signed by may be added).
     let bad = format!("git/pub/{repo}/talk-bad/");
+    let account_hash = |w: &Key| -> String {
+        let b = spaces.get(w).and_then(|s| s.get(ACCOUNT).ok()).unwrap_or_default();
+        hex(blake3::hash(&b).as_bytes())
+    };
+    let marked = |w: &Key, id: &str| -> bool {
+        kept.get(&format!("{bad}{}.{id}", hex(w))).ok().is_some_and(|m| m == account_hash(w).as_bytes())
+    };
+    let mark = |w: &Key, id: &str| {
+        let _ = kept.put(&format!("{bad}{}.{id}", hex(w)), account_hash(w).as_bytes());
+    };
     for (writer, id) in sorted {
-        if have.contains(&id) || held.iter().any(|h| h.0 == id) || kept.exists(&format!("{bad}{id}")).unwrap_or(false) {
+        if held.iter().any(|h| h.0 == id) || marked(&writer, &id) {
             continue;
         }
         let e = per.entry(writer).or_default();
         if e.0 >= MOST_PER_PASS || e.1 >= MOST_KEPT {
             continue;
         }
+        // every look counts toward the pass's share, taken or not
+        e.0 += 1;
         let Some(space) = spaces.get(&writer) else { continue };
         let name = format!("git/talk/{}/{repo}/talk/{id}", hex(owner));
-        let Some(b) = get_checked(space.as_ref(), &name, &id) else { continue };
+        let Some(b) = get_checked(space.as_ref(), &name, &id) else {
+            mark(&writer, &id);
+            continue;
+        };
         // a batch in someone else's repository names its writer: the space's
         let o = match talk::open(&b, rid, owner, &signers_of) {
             Ok(o) if o.author == writer && o.header.author == Some(writer) => o,
             Ok(_) => {
-                let _ = kept.put(&format!("{bad}{id}"), b"");
+                mark(&writer, &id);
                 continue;
             }
-            // its writer's account may reach this box later: tried again next pass
             Err(e) => {
                 eprintln!("commonty-git-box: {repo}: {id}: {e}");
+                mark(&writer, &id);
                 continue;
             }
         };
@@ -174,7 +197,6 @@ pub fn intake(
         if kept.put(&format!("{base}{id}"), &b).is_err() {
             continue;
         }
-        e.0 += 1;
         e.1 += 1;
         held.push((id, writer, b, o));
     }
