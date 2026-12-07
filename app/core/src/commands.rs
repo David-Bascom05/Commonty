@@ -403,9 +403,11 @@ pub enum Admin {
     MakeAdmin { key: String },
     /// an admin made a member again; never the owner
     MakeMember { key: String },
-    /// removed from the fleet: its ways stop working, its names stay held;
-    /// never the owner
+    /// Ban uploads/jobs, revoke fleet participation, retain thirty-day export.
     Remove { key: String },
+    ExtendExport { key: String, deadline: u64 },
+    /// Explicit local moderation disclosure; no ownership map is uploaded.
+    Owners,
 }
 
 /// An open invite, for admins
@@ -430,6 +432,8 @@ pub struct Member {
     /// proposed as an admin, waiting for the owner
     pub proposed: bool,
     pub me: bool,
+    pub export_deadline: Option<u64>,
+    pub purged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

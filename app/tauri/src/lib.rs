@@ -12,6 +12,7 @@ mod git;
 mod gitworld;
 mod mail;
 mod org;
+mod ownership;
 mod shared;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
