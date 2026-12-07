@@ -55,6 +55,7 @@ let
     time_scale = cfg.timeScale;
     users = cfg.usersUrl;
     users_owner = cfg.usersOwner;
+    users_names_key = cfg.usersNamesKey;
     admin_keys = cfg.adminKeys;
     removed_grace = cfg.removedGrace;
   };
@@ -185,6 +186,11 @@ in
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = fleet.usersOwner or null;
       description = "The fleet's key at the users service, which the log is checked against.";
+    };
+    usersNamesKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = fleet.usersNamesKey or null;
+      description = "Pinned names attester for shared-content authorization and ordered heads.";
     };
     adminKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;

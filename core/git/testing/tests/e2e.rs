@@ -65,6 +65,13 @@ impl World {
             .env("PATH", &self.path)
             .env("HOME", self.p("home"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Git's own background maintenance (detached after a fetch since
+            // 2.5x) repacks while the test runs fsck: run it in the foreground
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "gc.autoDetach")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "maintenance.autoDetach")
+            .env("GIT_CONFIG_VALUE_1", "false")
             .env("GIT_AUTHOR_NAME", "Ann")
             .env("GIT_AUTHOR_EMAIL", "ann@example.org")
             .env("GIT_COMMITTER_NAME", "Ann")
@@ -478,7 +485,7 @@ fn canceled_confirmation_aborts_ordinary_refs_in_the_same_push() {
         listed: BTreeMap::from([("refs/heads/main".into(), tip.clone())]),
     };
     let mut asked = 0;
-    let with = |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
+    let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
         let mut c = commonty_git_testing::open(&w.p("laptop"))?;
         f(&mut c);
         Ok(())

@@ -105,6 +105,17 @@ impl Device {
         Ok(u)
     }
 
+    /// Honest-client preflight, in addition to the independently fresh remote
+    /// content gates. Local pre-account stores have no fleet membership policy.
+    pub(crate) fn require_account_purpose(&self, purpose: commonty_accounts_core::policy::Purpose) -> Result<(), String> {
+        if self.bound().is_none() { return Ok(()); }
+        let account = self.account_key()?;
+        if !self.fresh_state()?.access(&account, purpose, now()) {
+            return Err("this account is export-only; uploads and new work are disabled".into());
+        }
+        Ok(())
+    }
+
     /// the users log, fetched and checked, kept for what status shows
     pub(crate) fn fresh_state(&self) -> Result<State, String> {
         let st = self.users()?.state()?;
@@ -231,7 +242,7 @@ impl Device {
             device_changes_left: self
                 .with_client(|c| Ok(commonty_storage::account::DEVICE_RUN.saturating_sub(c.account().device_run()) as u64))
                 .unwrap_or(commonty_storage::account::DEVICE_RUN as u64),
-            admin: commonty_accounts_core::log::is_admin(&st.names, &account),
+            admin: st.current_admin(&account),
         })
     }
 
@@ -245,7 +256,7 @@ impl Device {
         let account = b.key().ok_or("account.json is damaged")?;
         let users = self.users()?;
         let st = self.fresh_state()?;
-        if !commonty_accounts_core::log::is_admin(&st.names, &account) {
+        if !st.current_admin(&account) {
             return Err("only admins do this".into());
         }
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
@@ -264,6 +275,10 @@ impl Device {
                         owner: m.key == st.names.owner,
                         proposed: contains_key(&st.names.proposed, &m.key),
                         me: m.key == account,
+                        export_deadline: match commonty_accounts_core::policy::current(&st.policies, &m.key).status {
+                            commonty_accounts_core::policy::Status::Export { deadline, .. } => Some(deadline), _ => None,
+                        },
+                        purged: matches!(commonty_accounts_core::policy::current(&st.policies, &m.key).status, commonty_accounts_core::policy::Status::Purged { .. }),
                     })
                     .collect();
                 Ok(serde_json::json!(members))
@@ -297,9 +312,13 @@ impl Device {
                 Ok(serde_json::json!({ "ok": true }))
             }
             Admin::Remove { key } => {
-                users.remove_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
+                self.ban_account(&hex_key(key)?)?;
                 let _ = self.fresh_state();
                 Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::ExtendExport { key, deadline } => {
+                self.with_client(|c| users.extend_export(&account, &Speak(c.device_key().as_ref()), &hex_key(key)?, *deadline))?;
+                let _ = self.fresh_state(); Ok(serde_json::json!({ "ok": true }))
             }
             Admin::MakeAdmin { key } => {
                 let target = hex_key(key)?;

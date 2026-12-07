@@ -70,6 +70,8 @@ pub struct BoxConfig {
     #[serde(default)]
     pub users_owner: Option<String>,
     #[serde(default)]
+    pub users_names_key: Option<String>,
+    #[serde(default)]
     pub admin_keys: Vec<String>,
     // seconds a removed member's pieces stay before they are erased
     #[serde(default = "default_removed_grace")]
@@ -173,6 +175,16 @@ impl BoxConfig {
                 "users and users_owner come together: the service and the fleet's key there".into(),
             )),
         }
+    }
+
+    pub fn shared_gate(&self) -> Result<Option<crate::shared::SharedGate>, Error> {
+        let Some(names) = &self.users_names_key else { return Ok(None) };
+        let names = unhex32(names).ok_or_else(|| Error::Refused("users_names_key is not a hex key".into()))?;
+        let owner = self.users_owner.as_deref().and_then(unhex32)
+            .ok_or_else(|| Error::Refused("shared content needs users_owner".into()))?;
+        let url = self.users.as_deref().ok_or_else(|| Error::Refused("shared content needs users".into()))?;
+        Ok(Some(crate::shared::SharedGate::new(owner, names, self.admin_keys.clone(),
+            std::sync::Arc::new(commonty_accounts::transport::Http::new(url)))))
     }
 
     pub fn place(&self, key: &Key) -> Place {

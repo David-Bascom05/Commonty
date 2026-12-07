@@ -379,8 +379,11 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   username's account has that owner's storage name, its first root (which
   stays when the recovery key is replaced, storage.md), and the box holds a
   valid chain for it. The app knows its account's username; a `commonty://`
-  address naming another owner is refused with the HTTPS address to clone
-  instead.
+  address naming an accessible organisation resolves its signed access record
+  and the repository's own content namespace. The helper carries that explicit
+  owner through IPC; changing the app's selected space never changes where a
+  clone or push goes. Each borrow checks the current account, device and
+  repository rung. Unrelated owners still require their public HTTPS URL.
 - Public repositories are full copies on every box the device reaches; they
   are not erasure-coded (the ratio question goes away for them).
 - Raw files are served with `Content-Security-Policy: sandbox` and as plain

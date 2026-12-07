@@ -26,6 +26,7 @@ type App = Arc<Shared>;
 
 pub fn router(app: App) -> Router {
     Router::new()
+        .route("/api/v1/health", get(readiness))
         .route("/{owner}/{repo}/info/refs", get(info_refs))
         .route("/{owner}/{repo}/git-upload-pack", post(upload_pack))
         .route("/{owner}/{repo}/git-receive-pack", post(receive_pack))
@@ -52,6 +53,14 @@ pub fn router(app: App) -> Router {
         .fallback(page)
         .layer(DefaultBodyLimit::max(MOST_BODY))
         .with_state(app)
+}
+
+async fn readiness(State(app): State<App>) -> Response {
+    if app.scanned.load(std::sync::atomic::Ordering::Acquire) {
+        json_out(StatusCode::OK, json!({"schema":1,"ready":true}))
+    } else {
+        json_out(StatusCode::SERVICE_UNAVAILABLE, json!({"schema":1,"ready":false}))
+    }
 }
 
 fn err(code: StatusCode, why: &str) -> Response {

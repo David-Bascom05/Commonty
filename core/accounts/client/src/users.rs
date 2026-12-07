@@ -48,6 +48,7 @@ pub struct Users {
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
+    pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
     // the users Worker's names key (fleet.json usersNamesKey): access
     // changes are taken only with its word on their place
     pub(crate) names_key: Mutex<Option<Key>>,
@@ -98,6 +99,7 @@ impl Users {
             known: Mutex::new(Vec::new()),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
+            content_seen: Mutex::new(std::collections::BTreeMap::new()),
             access_checked: Mutex::new(std::collections::BTreeMap::new()),
             names_key: Mutex::new(None),
         }
@@ -559,6 +561,28 @@ impl Users {
     // stop working everywhere, its names stay held
     pub fn remove_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
         self.admin_act(account, by, Action::Remove(*target))
+    }
+
+    fn policy_act(&self, account: &Key, by: &dyn Speaker, target: &Key, change: commonty_accounts_core::policy::Change) -> Result<(), String> {
+        use commonty_accounts_core::policy;
+        let st = self.state()?;
+        let seq = policy::current(&st.policies, target).revision.checked_add(1).ok_or("policy revision exhausted")?;
+        let act = Act::Policy(policy::Entry { signer: *account, target: *target, seq, change });
+        self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
+    }
+
+    pub fn ban_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
+        let at = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
+        self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Ban { at })
+    }
+
+    pub fn extend_export(&self, account: &Key, by: &dyn Speaker, target: &Key, deadline: u64) -> Result<(), String> {
+        self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Extend { deadline })
+    }
+
+    pub fn purge_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
+        let at = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
+        self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Purge { at })
     }
 
     // the open invites, with the address each went to and when, for an admin

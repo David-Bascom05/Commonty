@@ -253,8 +253,8 @@ impl Device {
         self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.net.locate(&mut client);
-        if let Err(e) = client.take_inbox() {
-            eprintln!("saved while locked, not taken in yet: {e}");
+        if self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok() {
+            if let Err(e) = client.take_inbox() { eprintln!("saved while locked, not taken in yet: {e}"); }
         }
         let network = crate::net::network_now();
         self.sync_client(&mut client)?;
@@ -271,6 +271,9 @@ impl Device {
         drop(inner);
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        if crate::org::ORGANISATIONS {
+            if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+        }
         Ok(())
     }
 
@@ -346,6 +349,9 @@ impl Device {
         let _ = self.send_root_step();
         // a removal of a vouched device asked without one: cancelled
         self.contest_after_sync();
+        if crate::org::ORGANISATIONS {
+            if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
+        }
         true
     }
 
@@ -433,12 +439,20 @@ impl Device {
     }
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
+        if let Some(record) = self.settings().space {
+            return self.shared_things(&record);
+        }
+        self.personal_things()
+    }
+
+    pub(crate) fn personal_things(&self) -> Result<Vec<Thing>, String> {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
                 // the inbox's own files show in the inbox
                 .filter(|l| !l.name.starts_with("mail/"))
                 .map(|l| Thing {
+                    namespace: None,
                     name: l.name,
                     size: l.size,
                     time: l.time,
@@ -448,6 +462,9 @@ impl Device {
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
+        if self.settings().space.is_some() {
+            return self.shared_view(name, None);
+        }
         self.with_client(|c| {
             let bytes = c.get(name).map_err(|e| e.to_string())?;
             Ok(commands::view(name, &bytes))
@@ -461,10 +478,22 @@ impl Device {
     /// photo backup; never a window command
     #[allow(dead_code)]
     pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if let Some(record) = self.settings().space {
+            // This API is used by local capture/sync while locked, not by an
+            // untrusted window upload command. A sealed intent grants nothing;
+            // current device/account/ACL/MLS policy is checked on replay.
+            if self.session().is_none() { return self.queue_shared_file(&record, path, bytes); }
+            return self.shared_save_file(&record, path, bytes);
+        }
+        // Local encrypted capture is always possible, even offline or banned.
+        // Only fresh permitted content may leave the device; otherwise it stays
+        // in the sealed inbox and unlock will recheck before replaying it.
+        let unlocked = self.inner().lock.is_unlocked();
+        let upload = unlocked && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
         inner.locked(why);
-        if inner.lock.is_unlocked() {
+        if upload && self.locking.load(std::sync::atomic::Ordering::SeqCst) == 0 && inner.lock.is_unlocked() {
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
                 return c.save().map_err(|e| e.to_string());

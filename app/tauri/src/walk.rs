@@ -71,6 +71,7 @@ struct World {
     empty: bool,
     password: bool,
     offline: bool,
+    space: Option<String>,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -83,6 +84,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     empty: false,
     password: true,
     offline: false,
+    space: None,
 });
 
 // the window, for what the app tells the page on its own (online.rs)
@@ -118,7 +120,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15 },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -242,7 +244,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
     match command {
         "status" => Ok(status()),
-        "list_things" => Ok(list_things()),
+        "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
         "lock" => {
@@ -278,7 +280,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 crate::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
-        "git" => git(args["action"].clone()),
+        "git" => git(args["action"].clone(), args["space"].as_str()),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -325,11 +327,20 @@ fn status() -> Value {
     status_now()
 }
 
-fn list_things() -> Value {
-    things()
+fn list_things(space: Option<&str>) -> Value {
+    let picked = world().space.clone();
+    match space.or(picked.as_deref()).filter(|s| !s.is_empty()) {
+        None => things(),
+        Some(id) if id == "b1".repeat(32) => json!([{ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() }]),
+        Some(_) => json!([]),
+    }
 }
 
 fn open_thing(name: String) -> Result<Value, String> {
+    if world().space.is_some() {
+        return if name == "Design/overview.txt" { Ok(json!({ "name": name, "size": 24, "text": "Acme's private design" })) }
+            else { Err("no such shared file".into()) };
+    }
     match name.as_str() {
         "notes.txt" => Ok(json!({ "name": name, "size": 1200, "text": "Box setup\n\n- plug in the stick\n- network cable\n- power\n" })),
         _ => Ok(json!({ "name": name, "size": 4_200_000, "text": null })),
@@ -443,8 +454,9 @@ fn admin(action: Value) -> Result<Value, String> {
             members.iter_mut().filter(|m| m["key"] == key).for_each(|m| m["admin"] = json!(false));
             Ok(json!({ "ok": true }))
         }
+        // a ban, as the users log takes it: still listed, downloads for 30 days
         "remove" => {
-            members.retain(|m| m["key"] != key);
+            members.iter_mut().filter(|m| m["key"] == key).for_each(|m| m["exportDeadline"] = json!(now() + 30 * 86400));
             Ok(json!({ "ok": true }))
         }
         _ => Ok(json!({ "ok": true })),
@@ -470,8 +482,16 @@ fn walk_git() -> Result<&'static crate::gitworld::World, String> {
     Ok(WORLD_GIT.get_or_init(|| w))
 }
 
-fn git(action: Value) -> Result<Value, String> {
+fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     let a = crate::git::action(action)?;
+    let picked = world().space.clone();
+    if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
+        return match a {
+            commonty_git::app::Action::Repos => Ok(json!([])),
+            commonty_git::app::Action::Search { .. } | commonty_git::app::Action::SearchCode { .. } => Ok(json!({"total":0,"page":1,"hits":[],"facets":{}})),
+            _ => Err("no such repository in this walk space".into()),
+        };
+    }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
         a => walk_git()?.run(a),
@@ -563,6 +583,10 @@ fn rename_box(id: &str, name: &str) -> Result<Value, String> {
 }
 
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
+    if name == "space" {
+        world().space = value.as_str().map(String::from);
+        return Ok(json!({"space": value}));
+    }
     if name == "walk" {
         verdict(&value);
     }
@@ -703,8 +727,8 @@ fn desktop() -> Vec<Step> {
         s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
         s("InviteCancelled", "__w.click('.open-invites c-row .act.danger')", "=!document.querySelector('.open-invites c-row')"),
         s("MakeMember", "__w.click('c-row .act', 'Make member')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('lingyun') && !r.querySelector('c-badge') && r.textContent.includes('Make admin'))"),
-        s("RemoveMember", "__w.click('c-row .act', 'Remove')", "c-row .ask"),
-        s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=![...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'lingyun')"),
+        s("RemoveMember", "__w.click('c-row .act', 'Ban uploads')", "c-row .ask"),
+        s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=[...document.querySelectorAll('c-row')].some((r) => r.querySelector('.title .text')?.textContent === 'lingyun' && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Extend 30 days'))"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", ".storage:not([hidden]) .meter"),
         s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),

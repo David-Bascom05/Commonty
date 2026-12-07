@@ -10,6 +10,7 @@ members = [
     "core/accounts/core",
     "core/accounts/worker",
     "core/accounts/client",
+    "core/accounts/mailtest",
     "core/accounts/keys",
     "core/mail/core",
     "core/mail/seal",

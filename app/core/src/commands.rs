@@ -172,6 +172,9 @@ pub struct Step {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Thing {
+    /// Stable shared namespace, absent for personal files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
     pub name: String,
     pub size: u64,
     /// seconds since 1970
@@ -400,9 +403,9 @@ pub enum Admin {
     MakeAdmin { key: String },
     /// an admin made a member again; never the owner
     MakeMember { key: String },
-    /// removed from the fleet: its ways stop working, its names stay held;
-    /// never the owner
+    /// Ban uploads/jobs, revoke fleet participation, retain thirty-day export.
     Remove { key: String },
+    ExtendExport { key: String, deadline: u64 },
 }
 
 /// An open invite, for admins
@@ -427,6 +430,8 @@ pub struct Member {
     /// proposed as an admin, waiting for the owner
     pub proposed: bool,
     pub me: bool,
+    pub export_deadline: Option<u64>,
+    pub purged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

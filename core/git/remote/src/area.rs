@@ -7,7 +7,7 @@
 // way in and the way out.
 
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::client::Client;
+use crate::storage::Storage;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -118,12 +118,12 @@ fn copy_checked(oid: &str, size: u64, src: &mut dyn Read, dest: &Path) -> Result
 }
 
 pub struct Private<'a> {
-    pub c: &'a mut Client,
+    pub c: &'a mut dyn Storage,
     base: String,
 }
 
 impl<'a> Private<'a> {
-    pub fn new(c: &'a mut Client, repo: &str) -> Private<'a> {
+    pub fn new(c: &'a mut dyn Storage, repo: &str) -> Private<'a> {
         Private {
             c,
             base: format!("git/{repo}/"),
@@ -262,10 +262,8 @@ impl Public {
         &self.base
     }
 
-    pub fn of(c: &Client, repo: &str) -> Public {
-        let stores = c
-            .cat
-            .boxes
+    pub fn of(c: &dyn Storage, repo: &str) -> Public {
+        let stores = c.boxes()
             .iter()
             .filter_map(|b| c.store(b.place).cloned())
             .collect();

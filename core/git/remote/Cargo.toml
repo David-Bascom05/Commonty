@@ -13,6 +13,9 @@ gix = { version = "0.91", default-features = false, features = ["sha1"] }
 # a pack taken in without git, on phones (gixops.rs)
 gix-pack = { version = "0.78", default-features = false, features = ["streaming-input", "sha1"] }
 commonty-storage = { path = "../../storage/store" }
+commonty-storage-core = { path = "../../storage/core" }
+commonty-accounts-keys = { path = "../../accounts/keys" }
+zeroize = "1"
 # the Commonty app's agent: the commands reach it, the app answers through serve.rs
 commonty-agent = { path = "../../../app/agent" }
 blake3 = "1"
@@ -23,6 +26,11 @@ serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+commonty-accounts = { path = "../../accounts/client" }
+commonty-accounts-core = { path = "../../accounts/core" }
+commonty-accounts-worker = { path = "../../accounts/worker" }
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+hex = "0.4"
 tempfile = "3"
 
 [[bin]]

@@ -397,7 +397,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     found.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current.clone()), pin: pin() }).unwrap();
     assert_eq!(found.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
 
-    // the owner is never made a member or removed; ann is, by david
+    // The owner is protected; Ann loses uploads, not her export/recovery access.
     let ann_key = members.iter().find(|m| m["name"] == "ann").unwrap()["key"].as_str().unwrap().to_string();
     let david_key = members.iter().find(|m| m["name"] == "david").unwrap()["key"].as_str().unwrap().to_string();
     assert!(phone.admin(&Admin::Remove { key: david_key.clone() }).is_err());
@@ -405,16 +405,32 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     laptop.admin(&Admin::MakeMember { key: ann_key.clone() }).unwrap();
     phone.fresh_state().unwrap();
     assert!(!phone.status().account.unwrap().admin);
-    laptop.admin(&Admin::Remove { key: ann_key }).unwrap();
+    laptop.admin(&Admin::Remove { key: ann_key.clone() }).unwrap();
     let members: Vec<serde_json::Value> = serde_json::from_value(laptop.admin(&Admin::Members).unwrap()).unwrap();
-    assert!(members.iter().all(|m| m["name"] != "ann"));
-    // her devices unlock no more, and no way of hers signs in anywhere
+    let banned = members.iter().find(|m| m["name"] == "ann").unwrap();
+    let deadline = banned["exportDeadline"].as_u64().unwrap();
+    assert!(deadline > crate::device::now());
+    phone.save_locked("forbidden.txt", b"local capture").unwrap();
+    assert!(phone.view("forbidden.txt").is_err(), "banned capture stays in the local sealed inbox");
     phone.lock(Why::Asked);
-    let err = phone.unlock(Some(PIN)).unwrap_err();
-    assert!(err.contains("removed from the fleet"), "{err}");
+    phone.unlock(Some(PIN)).unwrap();
+    assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    laptop.admin(&Admin::ExtendExport { key: ann_key, deadline: deadline + 86400 }).unwrap();
+    phone.save_locked("still-forbidden.txt", b"local capture").unwrap();
+    assert!(phone.view("still-forbidden.txt").is_err());
+    assert!(phone.view("forbidden.txt").is_err(), "unlock did not replay banned content");
+    // banned, she still signs in to take her files out (accounts.md, Bans and
+    // download access): her password works, and nothing she saves goes up
     let cafe = w.device("cafe");
-    assert!(cafe
-        .sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new("violet-tractor-unwinds-slowly-42".into()), pin: pin() })
-        .is_err());
-    assert!(cafe.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery), pin: pin() }).is_err());
+    cafe.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new("violet-tractor-unwinds-slowly-42".into()), pin: pin() })
+        .unwrap();
+    assert_eq!(cafe.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    cafe.save_locked("cafe-upload.txt", b"local only").unwrap();
+    assert!(cafe.view("cafe-upload.txt").is_err());
+    let kiosk = w.device("kiosk");
+    assert!(kiosk.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery), pin: pin() }).is_err(), "the earlier revoked recovery key stays revoked");
+    kiosk.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current), pin: pin() }).unwrap();
+    assert_eq!(kiosk.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    kiosk.save_locked("recovery-upload.txt", b"local only").unwrap();
+    assert!(kiosk.view("recovery-upload.txt").is_err());
 }

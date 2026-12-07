@@ -13,6 +13,7 @@ use serde_json::json;
 
 pub const REMOVED_CONTEXT: &str = "commonty users removed v1\n";
 pub const ROOTS_CONTEXT: &str = "commonty users roots v1\n";
+pub const POLICY_CONTEXT: &str = "commonty users storage policy v1\n";
 
 // Each registered account's root in force, by its storage name (its first
 // root): boxes and the storage Worker take a storage chain only when its root
@@ -48,6 +49,31 @@ pub fn removed_roots(st: &State) -> Vec<Key> {
 }
 
 impl Service {
+    // GET /v1/policies: {"table": text, "signature": hex}, the text
+    // {"policies": {storage hex: {state, revision, since, deadline}}, "count":
+    // log length} signed under POLICY_CONTEXT with the names key, as the
+    // roots table is. Readers cache it and check bans locally: a ban is in
+    // the signed log, not a live permission asked for each operation.
+    pub fn policies_table(&self, now: u64) -> Reply {
+        let Some(m) = &self.mail else {
+            return Reply::error(503, "no names key");
+        };
+        use commonty_accounts_core::policy::{self, Status};
+        let mut policies = serde_json::Map::new();
+        for account in &self.state().signin.accounts {
+            let p = policy::current(&self.state().policies, &account.account);
+            let (state, since, deadline) = match p.status {
+                Status::Active => (if is_removed(&self.state().names, &account.account) { "legacy-removed" } else { "active" }, 0, 0),
+                Status::Export { since, deadline } => ("export", since, deadline),
+                Status::Purged { since, deadline } => ("purged", since, deadline),
+            };
+            policies.insert(hex::encode(account.storage), json!({ "state": state, "revision": p.revision, "since": since, "deadline": deadline }));
+        }
+        // `issued`: readers refuse writes on a table older than a few minutes
+        let table = json!({ "policies": policies, "count": self.len(), "issued": now }).to_string();
+        let sig = m.names.sign(format!("{POLICY_CONTEXT}{table}").as_bytes());
+        Reply::json(json!({ "table": table, "signature": hex::encode(sig.to_bytes()) }))
+    }
     // GET /v1/removed: {"table": text, "signature": hex}, the text
     // {"removed": [root hex...], "count": log length} signed under
     // REMOVED_CONTEXT with the names key. It only grows: the log never

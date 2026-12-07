@@ -4,18 +4,16 @@
 
 import { invoke, status, go, toast, fail } from "../../app.js";
 import { render, to, up, appData } from "./git.js";
-import { inOrg } from "../../space.js";
+import { currentSpace } from "../../space.js";
 
-const me = () => status?.username ?? "";
+const me = () => currentSpace()?.name ?? status?.username ?? "";
 const own = appData((action) => invoke("git", { action }), me);
-// an organisation's space: organisations own no repositories yet (space.js)
-const none = { ...own, mine: () => Promise.resolve([]) };
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)
-  get readOnly() { return Boolean(status?.gitReadOnly) || inOrg(); },
+  get readOnly() { return Boolean(status?.gitReadOnly); },
   me,
-  get data() { return inOrg() ? none : own; },
+  get data() { return own; },
   go: (href) => go("git", { to: href }),
   toast,
   fail,

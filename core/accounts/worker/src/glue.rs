@@ -95,21 +95,18 @@ impl Users {
     }
 
     async fn store(&self, w: Writes) -> Result<()> {
-        // storage takes at most 128 keys a call
-        let puts: Vec<(&String, &String)> = w.put.iter().collect();
-        for chunk in puts.chunks(128) {
-            // a plain object: put_multiple would serialise the map as a JS Map,
-            // which storage takes without error and stores nothing from
-            let obj = js_sys::Object::new();
-            for (k, v) in chunk {
-                js_sys::Reflect::set(&obj, &k.as_str().into(), &v.as_str().into())?;
+        // One accepted action is one durable transaction: a crash cannot
+        // save half an ordered policy change.
+        self.state.storage().transaction(move |transaction| async move {
+            // put_multiple serializes dynamic Rust maps as JS Map, which the
+            // API does not interpret as own properties. Individual puts keep
+            // that representation unambiguous inside the shared transaction.
+            for (key, value) in w.put {
+                transaction.put(&key, value).await?;
             }
-            self.state.storage().put_multiple_raw(obj).await?;
-        }
-        for chunk in w.delete.chunks(128) {
-            self.state.storage().delete_multiple(chunk.to_vec()).await?;
-        }
-        Ok(())
+            for chunk in w.delete.chunks(128) { transaction.delete_multiple(chunk.to_vec()).await?; }
+            Ok(())
+        }).await
     }
 
     // what is due for the mail Worker, sent now; the alarm for what waits

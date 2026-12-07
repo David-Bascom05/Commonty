@@ -1764,6 +1764,11 @@ fn boxes_refuse_the_old_root_once_they_hold_the_hand_over() {
 struct FakeRoots(Arc<std::sync::Mutex<Option<std::collections::BTreeMap<[u8; 32], [u8; 32]>>>>);
 
 impl commonty_storage_net::removed::RootSource for FakeRoots {
+    fn allows(&self, _storage: &[u8; 32], _purpose: commonty_accounts_core::policy::Purpose, _now: u64) -> Result<bool, String> {
+        // This fixture models only roots; existing accounts are active while
+        // the authority is available. Explicit policy cases use PolicyRoots.
+        self.roots().map(|_| true)
+    }
     fn roots(&self) -> Result<std::collections::BTreeMap<[u8; 32], [u8; 32]>, String> {
         self.0.lock().unwrap().clone().ok_or_else(|| "the users service cannot be read".into())
     }
@@ -1913,4 +1918,47 @@ fn a_box_without_a_users_log_takes_no_hand_over() {
     for b in &w.boxes {
         assert!(b.server.signers(&w.keys.owner()).accepts(&w.keys.owner()));
     }
+}
+
+struct PolicyRoots {
+    policy: Arc<std::sync::Mutex<Option<commonty_accounts_core::policy::Status>>>,
+}
+impl commonty_storage_net::removed::RootSource for PolicyRoots {
+    fn roots(&self) -> Result<std::collections::BTreeMap<[u8; 32], [u8; 32]>, String> {
+        Ok(Default::default()) // the fixture's explicit sealed owner remains valid
+    }
+    fn allows(&self, _storage: &[u8; 32], purpose: commonty_accounts_core::policy::Purpose, now: u64) -> Result<bool, String> {
+        self.policy.lock().unwrap().map(|s| commonty_accounts_core::policy::allows(s, purpose, now)).ok_or("policy unavailable".into())
+    }
+}
+
+#[test]
+fn export_policy_denies_new_content_even_via_peer_but_keeps_existing_repairs() {
+    use commonty_accounts_core::policy::{Status as PolicyStatus, EXPORT_SECONDS};
+    let policy = Arc::new(std::sync::Mutex::new(Some(PolicyStatus::Active)));
+    let gate = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(PolicyRoots { policy: policy.clone() }), 0));
+    let w = World::gated(3, &[], Some(gate));
+    let mut c = w.device("export");
+    c.put("before", &data(180_000, 21)).unwrap(); c.sync().unwrap();
+    let stripe = c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let stripe_path = commonty_storage::stripe::stripe_name(&stripe.bundle, stripe.k, stripe.m);
+    *policy.lock().unwrap() = Some(PolicyStatus::Export { since: now(), deadline: now() + EXPORT_SECONDS });
+    let owner = Scoped::new(Arc::new(w.remote_as(0, c.device_key())), &w.keys.owner());
+    assert!(owner.put("new-content", b"new").is_err());
+    assert!(owner.delete(&stripe_path).is_err());
+    assert!(owner.get(commonty_storage::account::ACCOUNT).is_ok());
+    let peer = Scoped::new(Arc::new(w.remote_as(0, Arc::new(w.boxes[1].key.clone()))), &w.keys.owner());
+    let existing = owner.get(&stripe_path).unwrap();
+    assert!(peer.put(&stripe_path, &existing).is_ok());
+    let mut forged = stripe.clone(); forged.bundle = [0xa5; 32]; forged.sign(w.keys.signer());
+    let forged_path = commonty_storage::stripe::stripe_name(&forged.bundle, forged.k, forged.m);
+    assert!(peer.put(&forged_path, &forged.encode()).is_err());
+    *policy.lock().unwrap() = Some(PolicyStatus::Export { since: 1, deadline: now() });
+    assert!(owner.get(&stripe_path).is_err());
+    assert!(owner.get(commonty_storage::account::ACCOUNT).is_ok());
+    // no policy to be had: content is refused, the account's own chain is
+    // still kept (sign-in and recovery go on whatever the users Worker does)
+    *policy.lock().unwrap() = None;
+    assert!(owner.get(&stripe_path).is_err());
+    assert!(owner.get(commonty_storage::account::ACCOUNT).is_ok());
 }

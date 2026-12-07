@@ -15,7 +15,7 @@ use crate::gitcli::Git;
 use crate::repo::{self, Fresh};
 use commonty_agent::client::Client as Agent;
 use commonty_agent::proto::Request;
-use commonty_storage::client::Client;
+use crate::storage::Storage;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -91,7 +91,7 @@ pub fn install() {
 // The app's side: one object from a program, in a file of the app's, stored
 // where the repository is. A public repository is written only on a view
 // known current (repo::Fresh)
-pub fn store(c: &mut Client, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String> {
+pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String> {
     let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
     let (meta, public) = repo::locate(c, repo);
     if let Some((_, m)) = &meta {
@@ -114,7 +114,7 @@ pub fn store(c: &mut Client, local: &Local, repo: &str, oid: &str, file: &Path) 
 // the first part and every few hundred MB, and once more at the end; one
 // gone private since takes nothing more in the clear, and what this object
 // put in the clear is taken back.
-fn store_public(c: &mut Client, repo: &str, oid: &str, path: &Path) -> Result<(), String> {
+fn store_public(c: &mut dyn Storage, repo: &str, oid: &str, path: &Path) -> Result<(), String> {
     let size = crate::area::check_object(oid, path)?;
     let mut p = Public::of(c, repo);
     let name = repo.to_string();
@@ -130,7 +130,7 @@ fn store_public(c: &mut Client, repo: &str, oid: &str, path: &Path) -> Result<()
 
 // The app's side: one object read where the repository is, checked against
 // its oid and size, into `dest`; after a sync if it is not there yet
-pub fn fetch(c: &mut Client, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String> {
+pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String> {
     let (_, public) = repo::locate(c, repo);
     let r = repo::area(c, repo, public).lfs_get(oid, size, dest);
     let r = match r {
@@ -174,6 +174,7 @@ fn remote_url(git: &Git, remote: &str, upload: bool) -> Result<String, String> {
 struct Transfer {
     agent: Agent,
     repo: String,
+    owner: Option<String>,
     upload: bool,
     // where downloads are written for git-lfs to take
     tmp: PathBuf,
@@ -196,11 +197,6 @@ impl Transfer {
         }
         let (owner, repo) = repo::parse_url(&url)?;
         let (agent, username) = crate::helper::connect()?;
-        if owner != username {
-            return Err(format!(
-                "{owner}/{repo} is not yours: its large files come from https://git.commonty.org/{owner}/{repo}.git"
-            ));
-        }
         let git_dir = git
             .cmd()
             .args(["rev-parse", "--git-common-dir"])
@@ -212,7 +208,7 @@ impl Transfer {
         let tmp = git_dir.join("lfs").join("tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
         let tmp = std::fs::canonicalize(&tmp).map_err(|e| e.to_string())?;
-        Ok(Transfer { agent, repo, upload, tmp })
+        Ok(Transfer { agent, repo, owner: (owner != username).then_some(owner), upload, tmp })
     }
 
     fn upload(&mut self, oid: &str, path: &Path) -> Result<(), String> {
@@ -221,7 +217,7 @@ impl Transfer {
         }
         let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let size = f.metadata().map_err(|e| e.to_string())?.len();
-        let req = Request::GitLfsUpload { repo: self.repo.clone(), oid: oid.to_string(), size };
+        let req = Request::GitLfsUpload { repo: self.repo.clone(), oid: oid.to_string(), size }.in_owner(self.owner.as_deref());
         self.agent.call_with(&req, &mut f).map(|_| ())
     }
 
@@ -230,7 +226,7 @@ impl Transfer {
             return Err(format!("{oid}: not a Git LFS object id"));
         }
         let dest = self.tmp.join(format!("commonty-{oid}"));
-        let req = Request::GitLfsDownload { repo: self.repo.clone(), oid: oid.to_string(), size };
+        let req = Request::GitLfsDownload { repo: self.repo.clone(), oid: oid.to_string(), size }.in_owner(self.owner.as_deref());
         let r = self.agent.call(&req).and_then(|_| {
             let mut f = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
             self.agent.take(&mut f, size)?;

@@ -9,9 +9,12 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local;
 pub mod held;
+pub mod content;
+pub mod fleet;
 pub mod mailside;
 pub mod mls;
 pub mod orgs;
+pub mod ownership;
 pub mod password;
 pub mod removed;
 pub mod service;
@@ -19,9 +22,11 @@ pub mod snapshot;
 pub mod sshsig;
 pub mod wire;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod glue;
 
 // for tests elsewhere that sign the first invite with an admin key
 #[doc(hidden)]
 pub use ssh_key;
+
+pub mod blobs;

@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod net;
+pub mod content;
 mod ring;
 mod truth;
 mod wire;

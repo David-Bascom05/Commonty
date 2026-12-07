@@ -424,7 +424,7 @@ with subtest("a box's storage killed again and again: left down, files read, and
     until("every piece held again", lambda: held_names() >= settled)
     fresh_read()
 
-with subtest("an admin removes a member: refused at once, erased after the grace, the other member as before"):
+with subtest("an admin removes a member: refused at once, nothing erased without a terminal purge, the other member as before"):
     theirs = "COMMONTY_STORAGE_DIR=/tmp/other"
     a1.wait_for_open_port(7480)
     device("/tmp/reader13")
@@ -458,7 +458,7 @@ with subtest("an admin removes a member: refused at once, erased after the grace
 
     def seen_by_all():
         return all(
-            m.execute("journalctl -u commonty-storage -o cat | grep -q 'removed by an admin'")[0] == 0
+            m.execute("journalctl -u commonty-storage -o cat | grep -q 'legacy member(s) removed'")[0] == 0
             for m in named.values()
         )
 
@@ -486,19 +486,14 @@ with subtest("an admin removes a member: refused at once, erased after the grace
     # the first member reads as before
     fresh_read()
 
-    def erased():
-        return all(m.execute(f"test -e /data/storage/o/{other}")[0] != 0 for m in named.values())
-
-    until("the removed member's pieces erased after the grace", erased, timeout=240)
-    for m in named.values():
-        # the box keeps that it saw the removal, and does not serve it again
-        m.succeed(f"grep -q {other} /data/storage/removed.json")
-
-    # the room comes back: every byte the member's space took on each box
+    # past the old grace nothing is erased either: only an admin's terminal
+    # purge in the names log lets a box drop a member's pieces
+    # (docs/design/accounts.md, Bans and download access)
+    import time
+    time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
     for n, m in named.items():
-        said = m.succeed("journalctl -u commonty-storage -o cat | grep \"a removed owner's space erased\"")
-        freed = int(said.strip().splitlines()[-1].split(", ")[-1].split()[0])
-        assert freed >= theirs_bytes[n], (n, freed, theirs_bytes[n])
+        assert space(n, other) == held_theirs[n], n
+        m.succeed(f"grep -q {other} /data/storage/removed.json")
     laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
     # the first member's files all read, from a device with nothing cached
     fresh_read()

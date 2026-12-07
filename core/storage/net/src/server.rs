@@ -55,6 +55,7 @@ pub struct PieceServer {
     // owners an admin removed (removed.rs): served nothing, whatever else says
     removed: Arc<crate::removed::Removed>,
     roots: Option<Arc<crate::removed::RootGate>>,
+    shared: Option<Arc<crate::shared::SharedGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
     signers: Mutex<HashMap<Key, Signers>>,
     // the hash of each owner's chain this box stored after checking it
@@ -169,6 +170,7 @@ impl PieceServer {
             owners: owners.to_vec(),
             removed: Arc::new(crate::removed::Removed::none()),
             roots: None,
+            shared: None,
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             roles,
@@ -194,6 +196,11 @@ impl PieceServer {
     // members the owners served
     pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer {
         self.roots = Some(roots);
+        self
+    }
+
+    pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer {
+        self.shared = Some(shared);
         self
     }
 
@@ -344,6 +351,15 @@ impl PieceServer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
+        if req.name.starts_with("s/") {
+            if !shape_ok(req) || !self.fresh(req) {
+                return Answer::status(Status::Stale, "invalid, stale or repeated shared request");
+            }
+            return match &self.shared {
+                Some(gate) => gate.answer(req, self.store.as_ref(), now()),
+                None => Answer::status(Status::Refused, "shared content authorization is not configured"),
+            };
+        }
         let space = owner_parts(&req.name);
         let owner = space.map(|(o, _)| o);
         let inner = space.map_or(req.name.as_str(), |(_, i)| i);
@@ -376,6 +392,27 @@ impl PieceServer {
         }
         if reserved(&req.name) {
             return Answer::status(Status::Bad, "reserved name");
+        }
+        if let (Some(owner), Some(gate)) = (owner.as_ref(), self.roots.as_ref()) {
+            use commonty_accounts_core::policy::Purpose;
+            let purpose = if inner == ACCOUNT || inner == ACCOUNT_HEAD {
+                Purpose::CredentialMaintenance
+            } else {
+                match req.op {
+                    Op::Get | Op::Range | Op::Exists | Op::List | Op::Spot => Purpose::ReadExisting,
+                    Op::Put if role == Role::Peer => Purpose::InternalRepair,
+                    Op::Delete => Purpose::ManageContent,
+                    Op::Free | Op::Binding => Purpose::CredentialMaintenance,
+                    Op::Put => Purpose::ContentWrite,
+                }
+            };
+            if !gate.allows(owner, purpose, now()) {
+                return Answer::status(Status::Refused, "account policy does not permit this operation");
+            }
+            if purpose == Purpose::InternalRepair && !gate.allows(owner, Purpose::ContentWrite, now())
+                && !self.existing_repair(owner, inner, &req.body) {
+                return Answer::status(Status::Refused, "export repair needs an existing content admission");
+            }
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
@@ -616,6 +653,21 @@ impl PieceServer {
     // Another box sends what the owner signed, or nothing. A rebuilt piece
     // arrives before the record naming its new home: it waits aside until a
     // record whose fingerprint it matches comes, and is then filed.
+    fn existing_repair(&self, owner: &Key, inner: &str, body: &[u8]) -> bool {
+        if let Some((bundle, k, m, index)) = parse_piece_name(inner) {
+            return self.record(owner, &bundle, k, m).is_some_and(|st|
+                own_fingerprint(body).is_some_and(|(fp, _)| st.fingerprints.get(index as usize) == Some(&fp)));
+        }
+        if let Some((bundle, k, m)) = parse_stripe_name(inner) {
+            return self.record(owner, &bundle, k, m).is_some_and(|old|
+                Stripe::decode(body).is_ok_and(|new| old.content_commitment() == new.content_commitment()));
+        }
+        if inner.starts_with("receipts/") {
+            return Receipt::decode(body).is_ok_and(|r| self.record(owner, &r.lease.bundle, r.lease.k, r.lease.m).is_some());
+        }
+        false
+    }
+
     fn put_from_box(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");

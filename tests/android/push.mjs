@@ -56,7 +56,7 @@ globalThis.fetch = live ? async (url, init = {}) => {
   return new Response('{}', { status: 500 });
 };
 
-const table = JSON.stringify({ seq: 1, accounts: [{ account: ANN, names: ['ann'], devices: [phone.pub], mail: { gen: 1, key: mailKey } }] });
+const table = JSON.stringify({ seq: 1, issued: Math.floor(Date.now() / 1000), accounts: [{ account: ANN, names: ['ann'], devices: [phone.pub], mail: { gen: 1, key: mailKey } }] });
 const published = await worker.fetch(new Request('https://mail/directory/publish', {
   method: 'POST', body: JSON.stringify({ table, sig: hex(names.sign(encoder.encode(NAMES_CONTEXT + table))) }),
 }), env);

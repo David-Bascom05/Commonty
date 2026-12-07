@@ -223,3 +223,24 @@ Not yet:
 
 - Counting mail against the member's whole storage limit (upload tokens).
 - Sending to outside addresses, organisation addresses, forwarding: later.
+
+### Bans at the mail edge
+
+Decided with David 2026-12-06: the mail Worker checks bans from the signed
+names table it already holds, not by asking the users Worker for each
+message. The users Worker puts each account's ban state (active, export with
+its deadline, purged) into the table and publishes it the moment a ban, an
+extension or a device change is ordered, and again every five minutes
+unchanged; the table carries the time it was signed.
+
+- Sending, receiving and alias changes need an active account; acknowledging
+  (which can drop retained mail) too. Listing and reading need an active
+  account, or a banned one before its export deadline.
+- On a table older than fifteen minutes the mail Worker allows reading only,
+  so keeping the users Worker away does not keep a ban or a removed device
+  out.
+- External mail to a banned account is refused, so it cannot keep filling
+  the account's storage; a banned member's device cannot send to others.
+- A purge in the table makes the account's hold drop what it keeps, record
+  that it did, and refuse anything after, including a message already
+  streaming in. A deadline passing deletes nothing.

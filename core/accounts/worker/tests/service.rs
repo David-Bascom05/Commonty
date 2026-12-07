@@ -775,17 +775,21 @@ fn the_mail_worker_is_asked_signed_and_again_until_it_takes() {
     // not confirmed yet: asked again later, not at once
     w.s.mail_answered(due[0].target, 409, w.now);
     assert!(w.s.mail_due(w.now, w.now, &mut OsRng).is_empty());
-    assert_eq!(w.s.next_mail_at(), Some(w.now + RETRY_SECS));
+    // asked again after RETRY_SECS; the table is signed again sooner
+    assert_eq!(w.s.next_mail_at(), Some(w.now + RETRY_SECS.min(commonty_accounts_worker::mailside::REPUBLISH_SECS)));
     let later = w.s.mail_due(w.now + RETRY_SECS, w.now + RETRY_SECS, &mut OsRng);
-    assert_eq!(later.len(), 1);
-    w.store.0.extend(w.s.mail_answered(later[0].target, 200, w.now + RETRY_SECS).put);
+    // the invite again, and the unchanged table signed again (REPUBLISH_SECS)
+    assert_eq!(later.len(), 2);
+    for r in &later {
+        w.store.0.extend(w.s.mail_answered(r.target, 200, w.now + RETRY_SECS).put);
+    }
     assert!(w.s.outbox().is_empty());
     // a way added to an account with no address sends nothing, but republishes
     w.one(add_way(OWNER, 50, 2, 51, SECURITY_KEY)).unwrap();
     assert!(w.s.outbox().is_empty());
     let due = w.s.mail_due(w.now, w.now, &mut OsRng);
     assert_eq!(due.len(), 1);
-    assert_eq!(due[0].target, Target::Publish(2));
+    assert_eq!(due[0].target, Target::Publish(3));
     assert!(w.store.0.contains_key(&record_key(0)));
 }
 
@@ -1039,7 +1043,11 @@ fn a_refused_table_is_never_skipped() {
     let next = w.s.mail_due(w.now + 2 * RETRY_SECS, w.now, &mut OsRng);
     assert_eq!(next[0].target, Target::Publish(2));
     w.s.mail_answered(next[0].target, 200, w.now);
-    assert!(w.s.mail_due(w.now + 3 * RETRY_SECS, w.now, &mut OsRng).is_empty());
+    assert!(w.s.mail_due(w.now + 1, w.now, &mut OsRng).is_empty());
+    // unchanged, it is still signed again every REPUBLISH_SECS, so the mail
+    // Worker can tell an old table from a current one
+    let again = w.s.mail_due(w.now + 2 * RETRY_SECS, w.now, &mut OsRng);
+    assert_eq!(again[0].target, Target::Publish(3));
 }
 
 proptest! {
@@ -2259,4 +2267,75 @@ fn sharing_and_key_distribution_obey_pending_removals_and_email_holds() {
     w.one(cancel_removal(OWNER, OWNER, 4, 50)).unwrap();
     assert_eq!(read_as(&mut w, &rec, OWNER, 50).unwrap()["count"], 2);
     w.post("/v1/mls/keypackages", publish(&w)).unwrap();
+}
+
+#[test]
+fn signed_ban_keeps_recovery_and_export_and_orders_extension_before_purge() {
+    use commonty_accounts_core::policy::{self, Purpose, EXPORT_SECONDS};
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(2))), 50)).unwrap();
+    w.one(signed(&names_act(2, 1, Action::Claim(name("member-two"))), 2)).unwrap();
+    w.one(register(2, 1, 3, 4)).unwrap();
+    let change = |seq, change| Act::Policy(policy::Entry { signer: public(OWNER), target: public(2), seq, change });
+    let ban = change(1, policy::Change::Ban { at: w.now });
+    refused(w.one(signed(&ban, 4)), "NotSpeaker");
+    let mut forged = signed(&ban, 50);
+    forged.policy_time = Some(w.now + 1);
+    refused(w.one(forged), "bad signature");
+    w.one(signed(&ban, 50)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(st.access(&public(2), Purpose::ReadExisting, w.now));
+    assert!(!st.access(&public(2), Purpose::ContentWrite, w.now));
+    assert!(!st.access(&public(2), Purpose::FleetParticipation, w.now));
+    // Safe credential maintenance still works through the original device.
+    w.one(add_way(2, 4, 2, 5, DEVICE)).unwrap();
+    let deadline = w.now + EXPORT_SECONDS;
+    let old_purge = change(2, policy::Change::Purge { at: deadline });
+    w.one(signed(&change(2, policy::Change::Extend { deadline: deadline + 60 }), 50)).unwrap();
+    w.now = deadline;
+    refused(w.one(signed(&old_purge, 50)), "Revision");
+    let restored = w.restarted();
+    assert!(restored.state().access(&public(2), Purpose::ReadExisting, deadline));
+    assert!(!restored.state().access(&public(2), Purpose::JobSubmit, deadline));
+    w.now += 60;
+    w.one(signed(&change(3, policy::Change::Purge { at: w.now }), 50)).unwrap();
+    refused(w.one(signed(&change(4, policy::Change::Extend { deadline: deadline + 600 }), 50)), "Purged");
+    assert!(!w.s.state().access(&public(2), Purpose::ReadExisting, w.now));
+}
+
+#[test]
+fn signed_policy_table_and_mail_names_carry_the_ban() {
+    use commonty_accounts_core::policy::{self, EXPORT_SECONDS};
+    let mut w = World::new();
+    owner_in(&mut w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(2))), 50)).unwrap();
+    w.one(signed(&names_act(2, 1, Action::Claim(name("member-two"))), 2)).unwrap();
+    w.one(register(2, 1, 3, 4)).unwrap();
+    let signer = signing(77);
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signer.clone(), users: signing(78), link_origin: "https://commonty.org".into() }));
+    let table = |w: &mut World| {
+        let r = w.call("GET", "/v1/policies", None, b"");
+        assert_eq!(r.status, 200);
+        let r: Value = serde_json::from_str(&r.body).unwrap();
+        let text = r["table"].as_str().unwrap();
+        let signature: [u8; 64] = hex::decode(r["signature"].as_str().unwrap()).unwrap().try_into().unwrap();
+        signer.verifying_key().verify_strict(format!("{}{text}", commonty_accounts_worker::removed::POLICY_CONTEXT).as_bytes(), &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
+        let t = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(t["issued"], w.now);
+        t
+    };
+    let storage = hex::encode(public(3));
+    assert_eq!(table(&mut w)["policies"][&storage]["state"], "active");
+    let mail = |w: &World| -> Value {
+        let t: Value = serde_json::from_str(&w.s.names_table(1)).unwrap();
+        t["accounts"].as_array().unwrap().iter().find(|a| a["account"] == hex::encode(public(2))).unwrap()["policy"].clone()
+    };
+    assert_eq!(mail(&w)["state"], "active");
+    w.one(signed(&Act::Policy(policy::Entry { signer: public(OWNER), target: public(2), seq: 1, change: policy::Change::Ban { at: w.now } }), 50)).unwrap();
+    let p = &table(&mut w)["policies"][&storage];
+    assert_eq!(p["state"], "export");
+    assert_eq!(p["deadline"], w.now + EXPORT_SECONDS);
+    assert_eq!(mail(&w)["state"], "export");
+    assert_eq!(mail(&w)["deadline"], w.now + EXPORT_SECONDS);
 }
