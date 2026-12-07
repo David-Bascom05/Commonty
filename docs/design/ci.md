@@ -313,12 +313,14 @@ Built (`core/ci`, `os/services/ci`):
   each output by the SHA-256 of its bytes; the outputs are kept as the
   repository's Git LFS objects are, in the clear on every box for a public
   repository and encrypted in the owner's storage for a private one, so they
-  count against the owner's storage and never expire. A public repository's
-  logs have the run's secrets masked on the device before anything leaves it
-  (values of 4 characters or more, as GitHub). Deleting a run writes a newer
+  count against the owner's storage and never expire. Every log, public or
+  private, has the run's secrets masked on the device before anything leaves
+  it (values of 4 characters or more, as GitHub), so anyone with Read sees
+  logs, as on GitHub. Deleting a run writes a newer
   record and takes away the outputs nothing else names. Going private, the
   runs go with the repository; going public, they stay private where they
-  were (a private log was never masked); renaming re-signs them. Boxes serve
+  were (their artifacts were made for the repository's readers then);
+  renaming re-signs them. Boxes serve
   a public repository's runs at `/api/v1/repos/<owner>/<repo>/runs`, each
   output only once its bytes checked out. `commonty git runs`, `run-output`
   and `run-delete` reach them through the app.

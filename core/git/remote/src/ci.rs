@@ -3,9 +3,8 @@
 // LFS objects are, named by the SHA-256 of its bytes and checked on the way
 // in and out: in the clear on every box for a public repository, encrypted
 // in the owner's storage for a private one. A signed run record names them.
-// Nothing expires; all of it counts against the owner's storage. A public
-// repository's logs have the run's secrets masked before they leave the
-// device.
+// Nothing expires; all of it counts against the owner's storage. Every log
+// has the run's secrets masked before it leaves the device.
 
 use crate::area::{sha256_file, Area, Private, Public};
 use crate::record::{hex, id_of, newest_runs, Output, OutputKind, RunRecord};
@@ -110,8 +109,8 @@ pub fn runs(c: &mut dyn Storage, repo: &str) -> Result<BTreeMap<String, RunRecor
     Ok(newest_runs(all).into_iter().map(|(k, (_, r))| (k, r)).collect())
 }
 
-// Stores a run's outputs and its record. A public repository's logs are
-// masked first (`secrets`: the values the run was given); its outputs go to
+// Stores a run's outputs and its record. Logs are masked first (`secrets`:
+// the values the run was given); a public repository's outputs go to
 // every box only on a view known current (Fresh), and an object is taken
 // back if the repository went private while it was written.
 pub fn store(
@@ -139,10 +138,11 @@ pub fn store(
         if !crate::record::output_name_ok(&f.name) || outputs.iter().any(|o: &Output| o.name == f.name) {
             return Err(format!("{}: not an output name, or named twice", f.name));
         }
-        // a public log leaves the device masked; the masked copy is what is
-        // hashed and stored
+        // every log leaves the device masked, public or private (anyone who
+        // reads the repository reads its logs, as on GitHub); the masked
+        // copy is what is hashed and stored
         let masked = tmp.join(format!("{}-{}", std::process::id(), outputs.len()));
-        let path: &Path = if public && f.kind == OutputKind::Log {
+        let path: &Path = if f.kind == OutputKind::Log {
             let input = std::fs::File::open(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;
             let out = std::fs::File::create(&masked).map_err(|e| e.to_string())?;
             mask(std::io::BufReader::new(input), std::io::BufWriter::new(out), secrets)?;

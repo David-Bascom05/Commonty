@@ -704,8 +704,8 @@ pub fn move_to_with(
         }
     }
     // going private, CI runs go with it, their logs and artifacts encrypted
-    // like the rest; going public they stay private where they are (a
-    // private log was never masked)
+    // like the rest; going public they stay private where they are (their
+    // artifacts were made for the repository's readers then)
     let (runs, run_objects) = if was_public && !public {
         crate::ci::for_move(from.as_mut(), &owner, repo, &signers)
     } else {

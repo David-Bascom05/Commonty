@@ -145,6 +145,10 @@ fn serve(l: std::net::TcpListener, shared: Arc<Shared>) {
 }
 
 
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    files(dir, out)
+}
+
 fn get(url: &str) -> (u16, Vec<u8>) {
     let r = ureq::get(url).config().http_status_as_error(false).build().call().unwrap();
     let code = r.status().as_u16();
@@ -259,13 +263,20 @@ fn ci_logs_and_artifacts_in_storage() {
     ci::read(&mut c, "logs", "r2", "dist/app.bin", &back).unwrap();
     assert_eq!(std::fs::read(&back).unwrap(), artifact);
 
-    // private: the log is kept as it was (encrypted, the owner's to read),
-    // nothing of it in the clear on a box
+    // private: the log is masked too (anyone who may read the repository
+    // reads its logs), and stored encrypted: the secret is in no stored
+    // byte, on the boxes or in this device's own storage folder
     let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
     ci::store(&mut c, "logs", run("r3"), &files(&log), &[secret.into()], &fresh).unwrap();
     assert!(!boxes_hold(&w, secret.as_bytes()));
     ci::read(&mut c, "logs", "r3", "log", &back).unwrap();
-    assert!(std::fs::read_to_string(&back).unwrap().contains(secret));
+    assert_eq!(std::fs::read_to_string(&back).unwrap(), "step 1\nusing token ***\ndone\n");
+    let mut stored = Vec::new();
+    files_under(&w.p("laptop"), &mut stored);
+    assert!(stored.iter().all(|f| {
+        let b = std::fs::read(f).unwrap_or_default();
+        !b.windows(secret.len()).any(|x| x == secret.as_bytes())
+    }));
     drop(c);
     s.scan();
     assert!(shared.entry("ann", "logs").is_none());
