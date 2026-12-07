@@ -145,6 +145,26 @@ pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> {
     device.my_boxes()
 }
 
+/// The control Worker (control.rs): adding a box by the code its screen
+/// shows and its owner's view of it; an admin's key and the fleet's boxes
+#[tauri::command(async)]
+pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    let text = |k: &str| action[k].as_str().map(str::to_string).ok_or(format!("{k} is missing"));
+    fn json<T: serde::Serialize>(v: Result<T, String>) -> Result<serde_json::Value, String> {
+        v.and_then(|x| serde_json::to_value(x).map_err(|e| e.to_string()))
+    }
+    match action["do"].as_str().unwrap_or("") {
+        "claim" => json(device.claim_box(&text("code")?)),
+        "joined" => json(device.joined_boxes()),
+        "change" => json(device.change_box(&text("key")?, &text("change")?)),
+        "publishKey" => json(device.publish_admin_key()),
+        "adminBoxes" => device.admin_boxes(),
+        "removeBox" => device.admin_remove_box(&text("key")?).map(|_| serde_json::Value::Null),
+        other => Err(format!("{other:?}: not a control action")),
+    }
+}
+
 /// A box onto this account, by the name on its screen
 #[tauri::command(async)]
 pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String> {

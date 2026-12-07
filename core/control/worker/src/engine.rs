@@ -254,7 +254,29 @@ impl Engine {
                         struct Ask { account: String, code: String }
                         let ask: Ask = serde_json::from_str(&req.payload).map_err(|_| "lookup encoding")?;
                         authority::member(accounts, &ask.account, &req.subject, Purpose::FleetParticipation, now)?;
-                        serde_json::to_string(&engine.fleet.lookup(&ask.code, &ask.account, now)?).map_err(|e| e.to_string())?
+                        let box_key = engine.fleet.lookup(&ask.code, &ask.account, now)?;
+                        // the admins' published keys, for sealing the ownership
+                        // record: the app checks each against the names log itself
+                        let admin_keys: Vec<_> = engine.fleet.admin_keys.values()
+                            .filter(|k| k.check(accounts, &fleet).is_ok()).cloned().collect();
+                        serde_json::to_string(&serde_json::json!({ "box_key": box_key, "admin_keys": admin_keys }))
+                            .map_err(|e| e.to_string())?
+                    }
+                    // the owner's app asks how its box is, with the key it
+                    // made for that box: nothing about whose it is
+                    "box-status" => {
+                        let box_key: String = serde_json::from_str(&req.payload).map_err(|_| "box encoding")?;
+                        let joined = engine.fleet.boxes.get(&box_key).filter(|j| j.owner_key == req.subject)
+                            .ok_or("no such box of yours")?;
+                        let node = engine.state.nodes.values().find(|n| n.key == box_key);
+                        serde_json::to_string(&serde_json::json!({
+                            "lifecycle": joined.lifecycle,
+                            "joined_at": joined.joined_at,
+                            "seen": node.map_or(0, |n| n.seen),
+                            "release": node.map_or(0, |n| n.release_counter),
+                            "placed": engine.state.assignments.values()
+                                .filter(|a| a.desired && node.is_some_and(|n| n.id == a.box_id)).count(),
+                        })).map_err(|e| e.to_string())?
                     }
                     // a member's device claims the code a box shows
                     "pair-claim" => {

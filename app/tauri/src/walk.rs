@@ -257,6 +257,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "mail" => mail(args["action"].clone()),
         "admin" => admin(args["action"].clone()),
         "my_boxes" => Ok(boxes().clone().into()),
+        "control" => control(&args["action"]),
         "rename_box" => rename_box(&text("id"), &text("name")),
         "add_box" => {
             let id = text("id").trim().to_ascii_lowercase();
@@ -575,6 +576,59 @@ fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
     b
 }
 
+// the control Worker as the walk's world has it: a box this device added
+// by its code, and the fleet's joined boxes as an admin sees them
+static JOINED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+static FLEET_BOXES: std::sync::Mutex<Option<(bool, Vec<Value>)>> = std::sync::Mutex::new(None);
+const WALK_BOX: &str = "f209c1751e57d3c451286af649fe5b85ca69083aa43c5f33de37101fb382235a";
+const WALK_BOX2: &str = "3b91d2aa07c4e5f6a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1";
+
+fn control(action: &Value) -> Result<Value, String> {
+    let mut joined = JOINED.lock().unwrap_or_else(|e| e.into_inner());
+    if joined.is_empty() {
+        joined.push(json!({ "key": WALK_BOX, "added": now() - 3 * 86400, "lifecycle": "active", "seen": now() - 40, "release": 14, "placed": 2 }));
+    }
+    let mut fleet = FLEET_BOXES.lock().unwrap_or_else(|e| e.into_inner());
+    let (published, boxes) = fleet.get_or_insert_with(|| (false, vec![
+        json!({ "key": WALK_BOX, "lifecycle": "active", "owner": "david", "problem": null }),
+        json!({ "key": WALK_BOX2, "lifecycle": "active", "owner": "ann", "problem": null }),
+    ]));
+    let key = action["key"].as_str().unwrap_or_default();
+    match action["do"].as_str().unwrap_or_default() {
+        "joined" => Ok(json!(*joined)),
+        "claim" => {
+            let code: String = action["code"].as_str().unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            if code.len() != 8 {
+                return Err("no box is showing that code".into());
+            }
+            let b = json!({ "key": WALK_BOX2, "added": now(), "lifecycle": "active", "seen": 0, "release": 0, "placed": 0 });
+            joined.push(b.clone());
+            Ok(b)
+        }
+        "change" => {
+            let to = match action["change"].as_str().unwrap_or_default() {
+                "pause" => "paused",
+                "resume" => "active",
+                "retire" => "retired",
+                _ => return Err("pause, resume or retire".into()),
+            };
+            let b = joined.iter_mut().find(|b| b["key"] == key).ok_or("not a box this device added")?;
+            b["lifecycle"] = json!(to);
+            Ok(b.clone())
+        }
+        "publishKey" => {
+            *published = true;
+            Ok(json!("9c1f"))
+        }
+        "adminBoxes" => Ok(json!({ "published": *published, "boxes": *boxes })),
+        "removeBox" => {
+            boxes.iter_mut().filter(|b| b["key"] == key).for_each(|b| b["lifecycle"] = json!("removed"));
+            Ok(Value::Null)
+        }
+        other => Err(format!("{other:?}: not a control action")),
+    }
+}
+
 fn rename_box(id: &str, name: &str) -> Result<Value, String> {
     let mut b = boxes();
     let found = b.iter_mut().find(|x| x["id"] == id).ok_or("no such box")?;
@@ -729,11 +783,20 @@ fn desktop() -> Vec<Step> {
         s("MakeMember", "__w.click('c-row .act', 'Make member')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('lingyun') && !r.querySelector('c-badge') && r.textContent.includes('Make admin'))"),
         s("RemoveMember", "__w.click('c-row .act', 'Ban uploads')", "c-row .ask"),
         s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=[...document.querySelectorAll('c-row')].some((r) => r.querySelector('.title .text')?.textContent === 'lingyun' && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Extend 30 days'))"),
+        s("AdminBoxRecords", "", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Publish')) && document.querySelectorAll('.fleet-boxes c-row').length === 2 && [...document.querySelectorAll('.fleet-boxes c-row .meta')].some((m) => m.textContent === 'Added by ann')"),
+        s("AdminKeyPublished", "__w.click('c-row .act', 'Publish')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')"),
+        s("AdminRemoveBox", "[...document.querySelectorAll('.fleet-boxes c-row')].find((r) => r.textContent.includes('Added by ann')).querySelector('.act').click()", ".fleet-boxes c-row .ask"),
+        s("AdminBoxRemoved", "document.querySelector('.fleet-boxes c-row .act.danger').click()", "=[...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed')"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", ".storage:not([hidden]) .meter"),
+        s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
+        s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
+        s("FleetBoxResumed", "__w.click('.joined-boxes c-row .act', 'Resume')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Active'"),
         s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),
-        s("AddBox", "__w.click('c-button button', 'Add a box')", "c-field#box-name"),
-        s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c')"),
+        s("AddBox", "__w.click('c-button button', 'Add a box')", "c-field#box-code"),
+        s("BoxCodeWrong", "__w.type('#box-code input', 'ABC'); __w.click('.flow c-button button', 'Add to the fleet')", "=[...document.querySelectorAll('.flow c-notice')].some((n) => !n.hidden && n.textContent.includes('no box is showing that code'))"),
+        s("BoxClaimed", "__w.type('#box-code input', 'K7D2 P4X9'); __w.click('.flow c-button button', 'Add to the fleet')", "c-field#box-name"),
+        s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c') && document.querySelectorAll('.joined-boxes c-row').length === 2"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
         s("DeveloperAsk", "__w.world({ agentAsk: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'kitty wants to use Git' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/kitty'"),

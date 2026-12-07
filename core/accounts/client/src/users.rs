@@ -145,6 +145,11 @@ impl Users {
         Ok(v)
     }
 
+    // How many entries of the log were last fetched and checked
+    pub fn count(&self) -> u64 {
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).len() as u64
+    }
+
     // The log, fetched from where the last fetch ended and checked whole.
     pub fn state(&self) -> Result<State, String> {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());

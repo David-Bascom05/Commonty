@@ -21,6 +21,23 @@ pub fn sign_admin_key(fleet: &Key, account: &Key, by: &dyn Speaker, public: &Key
     AdminKey::from_signature(fleet, account, device, public, at, signature)
 }
 
+/// The admin keys to seal ownership records to, from the controller's
+/// answer: the signed keys it sent, each checked against the names log here,
+/// and the list it says it holds. Refused unless the two agree exactly: a
+/// controller naming a key no current admin signed would read every record
+/// sealed to it, so nothing is sealed then.
+pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String> {
+    let verified = current_admin_keys(published, state, fleet);
+    let mut ours: Vec<String> = verified.iter().map(hex::encode).collect();
+    let mut theirs = listed.to_vec();
+    ours.sort();
+    theirs.sort();
+    if verified.is_empty() || ours != theirs {
+        return Err("the control service names admin keys the names log does not back: nothing was sealed".into());
+    }
+    Ok(verified)
+}
+
 /// One sealed copy of `record` per admin key.
 pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String> {
     if admins.is_empty() { return Err("no current admin key to seal ownership to".into()); }

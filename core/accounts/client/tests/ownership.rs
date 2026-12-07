@@ -44,7 +44,18 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     assert_eq!(ownership::current_admin_keys(&[published.clone()], &now, &fleet), vec![public]);
     // ravi is not an admin: his key is not taken
     let other = ownership::sign_admin_key(&fleet, &r, &ravi_dev, &[8; 32], 1);
-    assert_eq!(ownership::current_admin_keys(&[published, other], &now, &fleet), vec![public]);
+    assert_eq!(ownership::current_admin_keys(&[published.clone(), other], &now, &fleet), vec![public]);
+
+    // the keys to seal to, from a controller's answer: only when what it
+    // lists is exactly what the names log backs; a key it slipped in, or one
+    // a non-admin signed, stops the sealing
+    let listed = vec![hex::encode(public)];
+    assert_eq!(ownership::seal_targets(&[published.clone()], &listed, &now, &fleet).unwrap(), vec![public]);
+    let forged = vec![hex::encode(public), hex::encode([7u8; 32])];
+    assert!(ownership::seal_targets(&[published.clone()], &forged, &now, &fleet).is_err());
+    let theirs = ownership::sign_admin_key(&fleet, &r, &ravi_dev, &[7; 32], 2);
+    assert!(ownership::seal_targets(&[published.clone(), theirs], &forged, &now, &fleet).is_err());
+    assert!(ownership::seal_targets(&[], &[], &now, &fleet).is_err());
 
     // ravi's old device adds a box: the record names the current position
     let box_key = Speaker::public(&key(50));

@@ -270,3 +270,51 @@ fn a_member_turns_a_code_into_a_box_key_with_few_wrong_guesses() {
     let (later, _) = r.code_for(&hexkey(91), "a", "n", t + 3600, &[91; 8]).unwrap();
     assert!(r.lookup(&later, "acct", t + 3600).is_ok());
 }
+
+// One signed request through the engine, under a fresh challenge
+fn ask(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_worker::service::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
+    let config = commonty_control_worker::engine::Config { fleet: hex::encode(fleet), controller: hex::encode(Speaker::public(signer)), epoch: 1 };
+    let subject = hex::encode(Speaker::public(by));
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: subject.clone(), nonce: hex::encode(rand_nonce()), expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
+    let reply = engine.client(&config, &req, accounts, "home-r", now(), signer)?;
+    let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject, nonce: challenge.nonce, expires: now() + 30, operation: op.into(), payload, signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
+    Ok(engine.client(&config, &req, accounts, "home-r", now(), signer)?.payload)
+}
+fn rand_nonce() -> [u8; 32] {
+    static N: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+    [N.fetch_add(1, std::sync::atomic::Ordering::Relaxed); 32]
+}
+
+#[test]
+fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_box() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    // an admin's published key, then box 70 showing a code
+    join(&w, &mut engine.fleet, 71, &signer);
+    let (code, _) = engine.fleet.code_for(&hexkey(70), "src-70", "net-r", now(), &[70; 8]).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    // ravi's device turns the code into the box's key and the admins' keys,
+    // which it checks against the names log itself
+    let found: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(4), "pair-lookup",
+        json!({ "account": hex::encode(w.ravi), "code": code }).to_string(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!(found["box_key"], hexkey(70));
+    let keys: Vec<ownership::AdminKey> = serde_json::from_value(found["admin_keys"].clone()).unwrap();
+    assert_eq!(ownership::current_admin_keys(&keys, &st, &w.fleet), vec![*w.admin_secret.public_key().as_bytes()]);
+    // box 71's owner key asks how its box is
+    let status: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(60 + 71), "box-status",
+        serde_json::to_string(&hexkey(71)).unwrap(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(status["lifecycle"], "Active");
+    assert_eq!(status["seen"], 0);
+    // another key, even the member's own device, learns nothing of it
+    assert!(ask(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), None, &w.fleet).is_err());
+    assert!(ask(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), None, &w.fleet).is_err());
+}

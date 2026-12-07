@@ -340,6 +340,9 @@ impl Registry {
         }
         Ok(serde_json::json!({
             "admins": current,
+            // the signed keys behind `admins`: an admin's app checks them
+            // against the names log before sealing anything to them
+            "admin_keys": self.admin_keys.values().collect::<Vec<_>>(),
             "boxes": self.boxes.iter().map(|(k, j)| serde_json::json!({
                 "box": k, "lifecycle": j.lifecycle, "sealed": j.sealed, "names_count": j.names_count,
                 "record_digest": j.record_digest,

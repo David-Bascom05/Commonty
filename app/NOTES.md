@@ -391,6 +391,32 @@ The window's commands, none of which carries a key:
 
 Each answers an error string when locked or when the storage Worker is not
 known (no box reached through the relay).
+
+The control Worker (`tauri/src/control.rs`, one command `control({ action })`,
+every request signed by this device or by the key it made for one box, every
+answer checked against fleet.json's `controlKey`):
+
+- `claim { code }`: the box showing that code on its console joins the fleet
+  as this account's. The Worker gives the box's key and the admins' published
+  keys; the app checks those against the names log itself, signs the
+  ownership record, seals it to exactly those keys, and makes a key for the
+  box, kept on this device only (sealed to the device key, `ownership.rs`).
+  Refused while no admin has published a key.
+- `joined`: the boxes this device added, each with its lifecycle, when it
+  last reported and its release (`box-status`, asked with the box's own key).
+- `change { key, change }`: pause, resume or retire one of them.
+- Admins: `publishKey` makes this device's key for box records and publishes
+  it; `adminBoxes` lists the fleet's joined boxes, whose each is read from the
+  record sealed to this admin and judged against the names log, and re-seals
+  records to the current admins on the way, only to keys the names log backs
+  and only when the Worker's list is exactly those; `removeBox { key }` takes
+  one out for good.
+
+Settings shows them: Add a box asks first for the code on the box's screen,
+then for its storage name; Hardware lists the boxes in the fleet with Pause,
+Resume and Retire; Admin has "Box records" (Publish) and "Boxes in the fleet"
+(whose, and Remove). Bans with the 30-day download window are the members
+list's "Ban uploads" and "Extend 30 days".
 The tab shows the storage bar, then the boxes with Rename (in place) and
 Remove (confirmed in the row); a box that did not answer is marked Away.
 Add a box opens its own page: get an install stick (the admin makes it; no
