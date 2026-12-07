@@ -130,6 +130,8 @@ pub struct Status {
     joined: bool,
     #[serde(default)]
     known: bool,
+    #[serde(default)]
+    pinned: bool,
     owner_key: Option<String>,
     lifecycle: Option<commonty_control_worker::fleet::Lifecycle>,
     joined_at: Option<u64>,
@@ -148,20 +150,34 @@ pub fn refresh(
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
     write_owner(&pinned(journal, &status, config.box_epoch, super::now()?))?;
-    if !status.joined && !status.known {
+    // a box not added to anyone's account shows its code on its screen:
+    // a pinned one goes on working meanwhile, so its owner can add it later
+    // without reinstalling it
+    if !status.joined {
         #[derive(serde::Deserialize)]
         struct Code {
             code: String,
         }
-        let code: Code = serde_json::from_str(&call(config, "pair-code", "null".into(), key)?).map_err(|e| e.to_string())?;
-        show(&format!(
-            "To add this box, open the Commonty app: Settings, Add a box.\nThe code: {} {}\n\n",
-            &code.code[..4.min(code.code.len())],
-            &code.code[4.min(code.code.len())..]
-        ));
-        return Err("waiting to be added with the code on the screen".into());
+        match call(config, "pair-code", "null".into(), key)
+            .and_then(|c| serde_json::from_str::<Code>(&c).map_err(|e| e.to_string()))
+        {
+            Ok(code) => show(&format!(
+                "To add this box, open the Commonty app: Settings, Add a box.\nThe code: {} {}\n\n",
+                &code.code[..4.min(code.code.len())],
+                &code.code[4.min(code.code.len())..]
+            )),
+            Err(e) if status.known => eprintln!("no code to show: {e}"),
+            Err(e) => return Err(e),
+        }
+        if !status.known {
+            return Err("waiting to be added with the code on the screen".into());
+        }
+    } else {
+        show("This box is in the fleet.\n\n");
+        if !status.pinned {
+            tunnel(config, path, key)?;
+        }
     }
-    show(if status.joined { "This box is in the fleet.\n\n" } else { "" });
     let installed = local_release()?;
     let contracts = installed.contracts.as_bytes();
     let mut releases = journal.releases.clone();
@@ -198,7 +214,11 @@ pub fn refresh(
             key: hex::encode(key.verifying_key().to_bytes()),
             epoch: config.box_epoch,
             box_name: config.box_name.clone(),
-            endpoint: config.service_origin.clone(),
+            endpoint: if status.pinned {
+                config.service_origin.clone()
+            } else {
+                format!("https://box-{}.{}", &hex::encode(key.verifying_key().to_bytes())[..20], config.service_domain)
+            },
             architecture: std::env::consts::ARCH.into(),
             capabilities: config.capabilities.clone(),
             capacity: config.capacity.clone(),
@@ -244,6 +264,37 @@ pub fn refresh(
     commonty_control_agent::v2::save(path, journal)
 }
 
+/// This box's own tunnel, made by the controller the first time (box-tunnel):
+/// its token kept beside the journal, and the tunnel's unit started with it
+pub fn tunnel(config: &Config, journal: &Path, key: &SigningKey) -> Result<(), String> {
+    let file = journal.with_file_name("tunnel-token");
+    if file.exists() {
+        return Ok(());
+    }
+    #[derive(serde::Deserialize)]
+    struct Made {
+        host: String,
+        token: String,
+    }
+    let made: Made = serde_json::from_str(&call(config, "box-tunnel", "null".into(), key)?).map_err(|e| e.to_string())?;
+    if made.token.is_empty() || made.token.len() > 4096 || made.token.chars().any(|c| c.is_whitespace()) {
+        return Err("the controller's tunnel token does not read".into());
+    }
+    // the agent's umask keeps it to root alone
+    let tmp = file.with_extension("new");
+    fs::write(&tmp, made.token.as_bytes()).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
+    eprintln!("this box's tunnel is made: {}", made.host);
+    let status = std::process::Command::new("systemctl")
+        .args(["restart", "commonty-control-tunnel.service"])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("the tunnel's unit did not start".into());
+    }
+    Ok(())
+}
+
 /// Where the updater keeps the newest release this box took, as it came: the
 /// file and its signature (core/cli/src/bin/commonty-agent.rs, newest)
 pub const NEWEST: &str = "/var/lib/commonty/update/newest.json";
@@ -265,7 +316,7 @@ pub fn local_release() -> Result<InstalledRelease, String> {
 mod tests {
     use super::*;
     fn status(owner: Option<&str>, lifecycle: Option<commonty_control_worker::fleet::Lifecycle>) -> Status {
-        Status { joined: owner.is_some(), known: false, owner_key: owner.map(Into::into), lifecycle, joined_at: owner.map(|_| 7) }
+        Status { joined: owner.is_some(), known: false, pinned: false, owner_key: owner.map(Into::into), lifecycle, joined_at: owner.map(|_| 7) }
     }
     #[test]
     fn the_owner_key_stands_only_while_the_box_is_an_active_joined_box() {

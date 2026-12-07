@@ -76,18 +76,17 @@ impl Engine {
         {
             return Err("registration scope or bounds".into());
         }
-        let domain = deployment
-            .box_domain
-            .as_ref()
-            .ok_or("per-box transport domain is not configured")?;
-        if domain.len() > 192
-            || domain.is_empty()
-            || !domain
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-            || m.endpoint != format!("https://{}.{}.{}", &m.key[..32], &m.key[32..], domain)
-        {
-            return Err("box transport must use its dedicated fleet origin".into());
+        // a pinned box keeps the origins its pin names; any other box serves
+        // at its own one-label name under the fleet's domain (box_host)
+        let pin = deployment.pins.iter().find(|p| p.node.key == m.key);
+        if pin.is_none() {
+            let domain = deployment
+                .box_domain
+                .as_ref()
+                .ok_or("per-box transport domain is not configured")?;
+            if m.endpoint != format!("https://{}", box_host(&m.key, domain)?) {
+                return Err("box transport must use its dedicated fleet origin".into());
+            }
         }
         m.capacity.validate()?;
         m.headroom.validate()?;
@@ -172,7 +171,10 @@ impl Engine {
                         .into(),
                 );
             }
-            node.origins = node.installed.keys().map(|id| (*id, m.endpoint.clone())).collect();
+            node.origins = match pin {
+                Some(p) => p.origins.clone(),
+                None => node.installed.keys().map(|id| (*id, m.endpoint.clone())).collect(),
+            };
             e.reconcile(now)?;
             let reply = e.reply(
                 config,
@@ -193,4 +195,21 @@ fn scalar(r: &ResourceRequest) -> commonty_control_core::Resources {
         memory_bytes: r.memory_bytes,
         scratch_bytes: r.scratch_bytes,
     }
+}
+
+/// A joined box's own name for its services: one label under the fleet's
+/// domain (`box-<first 20 hex digits of its key>.<domain>`), which the
+/// domain's certificate covers, its tunnel made by the controller (box-tunnel)
+pub fn box_host(key: &str, domain: &str) -> Result<String, String> {
+    crate::authority::key(key)?;
+    if domain.len() > 192
+        || domain.is_empty()
+        || !domain.contains('.')
+        || !domain
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    {
+        return Err("per-box transport domain is not a domain".into());
+    }
+    Ok(format!("box-{}.{domain}", &key[..20]))
 }

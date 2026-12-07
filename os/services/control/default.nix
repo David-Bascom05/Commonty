@@ -15,6 +15,7 @@ let
     controller_key = config.commonty.fleet.controlKey;
     controller_epoch = config.commonty.fleet.controlEpoch;
     endpoint = config.commonty.fleet.controlUrl;
+    service_domain = if config.commonty.fleet.sshDomain == null then "" else config.commonty.fleet.sshDomain;
     box_id = cfg.boxId;
     box_epoch = cfg.boxEpoch;
     inherit (cfg) capacity headroom;
@@ -152,7 +153,8 @@ in
     };
     tunnelTokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = null;
+      default = "${cfg.stateDir}/tunnel-token";
+      defaultText = lib.literalMD "`tunnel-token` beside the journal, written by the agent once the controller made the box's tunnel (joined boxes only)";
       description = "Token for this box's dedicated Cloudflare tunnel; never a fleet management API token.";
     };
     keyFile = lib.mkOption {
@@ -307,6 +309,8 @@ in
           description = "Per-box service transport to Cloudflare";
           wantedBy = [ "multi-user.target" ];
           after = [ "network-online.target" ];
+          # a pinned box has the admin's tunnel and never gets this token
+          unitConfig.ConditionPathExists = cfg.tunnelTokenFile;
           wants = [ "network-online.target" ];
           serviceConfig = {
             ExecStart = "${lib.getExe pkgs.cloudflared} tunnel --no-autoupdate run --token-file %d/tunnel-token";

@@ -41,6 +41,16 @@ pub struct Deployment {
     /// whose ready instances serve it (git.<domain> to public Git)
     #[serde(default)]
     pub sites: BTreeMap<String, u64>,
+    /// where joined boxes' tunnels are made (box-tunnel): the Cloudflare
+    /// account and the zone of `box_domain`; the API token is the Worker's
+    /// secret TUNNEL_TOKEN
+    #[serde(default)]
+    pub tunnels: Option<Tunnels>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tunnels {
+    pub account: String,
+    pub zone: String,
 }
 impl Deployment {
     pub fn initialize(&self, now: u64) -> Result<Engine, String> {
@@ -72,6 +82,7 @@ impl Deployment {
             return Err("deployment bounds".into());
         }
         let mut added = false;
+        engine.pinned = self.pins.iter().map(|p| p.node.key.clone()).collect();
         engine.tombstone();
         // a pin that does not read is passed over: one bad entry in a deploy
         // never stops the controller answering for every other box

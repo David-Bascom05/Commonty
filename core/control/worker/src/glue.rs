@@ -475,6 +475,66 @@ impl Controller {
         self.save(&current)?;
         Ok(reply)
     }
+    /// A joined box's own tunnel, made here and not by hand: one tunnel per
+    /// box (`commonty-box-<20 hex>`), its one route `box-<20 hex>.<domain>`
+    /// to the box's public Git port, the name in DNS, and the tunnel's token
+    /// for the box alone (it runs cloudflared with it). Made again as it was
+    /// when asked twice. Pinned boxes have the admin's tunnels.
+    async fn box_tunnel(&self, request: &ClientRequest) -> Result<Response> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        request.verify(&config.control.fleet, now).map_err(fault)?;
+        if request.operation != "box-tunnel" {
+            return Response::error("wrong operation", 400);
+        }
+        let signer = self.signer()?;
+        let mut engine = self.load(&config, now)?;
+        if !engine.fleet.participating(&request.subject) || engine.pinned.contains(&request.subject) {
+            return Response::error("no tunnel for this box", 403);
+        }
+        engine
+            .transaction(|e| e.challenges.consume(&request.subject, &request.nonce, now))
+            .map_err(fault)?;
+        self.save(&engine)?;
+        let tunnels = config.tunnels.clone().ok_or_else(|| fault("box tunnels are not configured"))?;
+        let domain = config.box_domain.clone().ok_or_else(|| fault("no box domain"))?;
+        let host = crate::enrollment::box_host(&request.subject, &domain).map_err(fault)?;
+        let token = self.env.secret("TUNNEL_TOKEN")?.to_string();
+        let account = format!("accounts/{}/cfd_tunnel", tunnels.account);
+        let name = format!("commonty-box-{}", &request.subject[..20]);
+        let found = cf(&token, Method::Get, &format!("{account}?name={name}&is_deleted=false"), None).await?;
+        let id = match found.as_array().and_then(|a| a.first()).and_then(|t| t["id"].as_str()) {
+            Some(id) => id.to_string(),
+            None => cf(&token, Method::Post, &account, Some(serde_json::json!({ "name": name, "config_src": "cloudflare" })))
+                .await?["id"]
+                .as_str()
+                .ok_or_else(|| fault("a tunnel without an id"))?
+                .to_string(),
+        };
+        cf(&token, Method::Put, &format!("{account}/{id}/configurations"), Some(serde_json::json!({ "config": { "ingress": [
+            { "hostname": host, "service": "http://127.0.0.1:7490" },
+            { "service": "http_status:404" },
+        ] } }))).await?;
+        let target = format!("{id}.cfargotunnel.com");
+        let records = cf(&token, Method::Get, &format!("zones/{}/dns_records?name={host}", tunnels.zone), None).await?;
+        match records.as_array().map(Vec::as_slice) {
+            Some([]) | None => {
+                cf(&token, Method::Post, &format!("zones/{}/dns_records", tunnels.zone),
+                    Some(serde_json::json!({ "type": "CNAME", "name": host, "content": target, "proxied": true }))).await?;
+            }
+            Some([one]) if one["type"] == "CNAME" && one["content"] == target.as_str() => {}
+            Some(_) => return Response::error("that name is in use for something else", 409),
+        }
+        let tunnel_token = cf(&token, Method::Get, &format!("{account}/{id}/token"), None).await?;
+        let tunnel_token = tunnel_token.as_str().ok_or_else(|| fault("no tunnel token"))?;
+        let mut engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let reply = engine
+            .reply(&config.control, request.subject.clone(), "client-v2".into(),
+                serde_json::json!({ "host": host, "token": tunnel_token }).to_string(), now, &signer)
+            .map_err(fault)?;
+        self.save(&engine)?;
+        Response::from_json(&reply)
+    }
     /// A box reads the signed release published for it, or one by digest:
     /// only boxes the controller knows ask, with a signed request.
     fn release_for(&self, request: &ClientRequest) -> Result<Response> {
@@ -658,6 +718,24 @@ impl Controller {
         Response::error("no ready service endpoint", 503)
     }
 }
+/// One call to Cloudflare's API with the Worker's TUNNEL_TOKEN: its result
+async fn cf(token: &str, method: Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    let headers = Headers::new();
+    headers.set("Authorization", &format!("Bearer {token}"))?;
+    headers.set("content-type", "application/json")?;
+    let mut init = RequestInit::new();
+    init.with_method(method).with_headers(headers);
+    if let Some(b) = body {
+        init.with_body(Some(worker::wasm_bindgen::JsValue::from_str(&b.to_string())));
+    }
+    let request = Request::new_with_init(&format!("https://api.cloudflare.com/client/v4/{path}"), &init)?;
+    let mut response = bounded_fetch(request, 20).await?;
+    let v: serde_json::Value = serde_json::from_slice(&bounded_body(&mut response, 256 * 1024).await?).map_err(fault)?;
+    if v["success"] != serde_json::Value::Bool(true) {
+        return Err(fault(format!("Cloudflare refused {path}")));
+    }
+    Ok(v["result"].clone())
+}
 async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
     let Ok(request) = Request::new(&format!("{origin}{}", readiness.path), Method::Get) else {
         return false;
@@ -828,6 +906,9 @@ impl DurableObject for Controller {
                 let reply = self.register(&request, &home).await?;
                 self.arm().await?;
                 return Response::from_json(&reply);
+            }
+            if request.operation == "box-tunnel" {
+                return self.box_tunnel(&request).await;
             }
             if request.operation == "box-release" {
                 let config = self.config()?;
