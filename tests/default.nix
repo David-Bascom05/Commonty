@@ -435,6 +435,7 @@ in
       nixos ${toplevel ../core/ci/guest.nix}
       commonty ${toplevel ../core/ci/images/commonty.nix}
       android ${toplevel ../core/ci/images/android.nix}
+      ubuntu ${toplevel ../core/ci/images/ubuntu.nix}
     '';
   ci = pkgs.callPackage ../core/ci/package.nix { runTests = true; };
 
@@ -500,11 +501,20 @@ in
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # the same job in the Commonty image
   ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
+  # the Ubuntu image's root and engine wrapper, on a plain machine
+  ci-ubuntu-root = vm "ci" "ci-ubuntu-root" { timeout = 1200; };
+  # the same job in the Ubuntu image
+  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
   # the runner images, built
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;
     name = "commonty-ci-commonty";
+  };
+  ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
+    configuration = ../core/ci/images/ubuntu.nix;
+    diskSize = 14336;
+    name = "commonty-ci-ubuntu-slim";
   };
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;

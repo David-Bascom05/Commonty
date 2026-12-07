@@ -308,6 +308,19 @@ fn verify(root: &Path) {
         &saved.input,
         &digest(&serde_json::to_vec(&input).unwrap())
     ));
+    if output.verdict != Verdict::Verified {
+        // the job's own log, so a failed job says why
+        let sealed = download(&saved, &output.log);
+        let mut log = vec![];
+        ci::blob::open(
+            &sealed[..],
+            &mut log,
+            &[11; 32],
+            &commonty_ci_executor::guest::blob_scope(&output.job, "log"),
+        )
+        .unwrap();
+        eprintln!("{}", String::from_utf8_lossy(&log));
+    }
     assert_eq!(output.verdict, Verdict::Verified);
     let artifacts = download(&saved, &output.artifacts);
     let mut plain = vec![];

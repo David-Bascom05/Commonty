@@ -564,7 +564,19 @@ Built (`core/ci`, `os/services/ci`):
   Nix, Rust, Node, Python and the app's libraries) and the Android emulator
   image (`android.nix`), built by the `ci-image-commonty` and
   `ci-image-android` checks; `ci-vm-commonty` runs the VM test's job in the
-  Commonty image. Neither is carried by a box yet. Proof 9 is proved (`check_needs_assignment`), and 10
+  Commonty image. The Ubuntu image (`ubuntu.nix`, `ubuntu-latest`,
+  `ubuntu-24.04`, `ubuntu-slim`) is GitHub's ubuntu-slim recipe
+  (runner-images, `images/ubuntu-slim`) as an Ubuntu 24.04 root: its apt list
+  from a dated Ubuntu snapshot (nixpkgs' `vmTools`), Node 24, gh, yq,
+  PowerShell, AzCopy, Bicep and the AWS, Azure and Google Cloud CLIs from
+  pinned downloads, a `runner` user with sudo, packed as a squashfs with
+  every time zeroed. The NixOS guest mounts it under an overlay and runs the
+  engine inside it, so steps see Ubuntu; `ci-image-ubuntu-slim` builds it,
+  `ci-ubuntu-root` runs a job in its root that runs each tool, and
+  `ci-vm-ubuntu` runs the VM test's job in it, checking the tools are there
+  (that job has 1.25 GiB, too little for the cloud CLIs). Left
+  out: `p7zip-rar` (multiverse, non-free). None of the three is carried by
+  a box yet. Proof 9 is proved (`check_needs_assignment`), and 10
   (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
