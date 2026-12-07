@@ -167,3 +167,13 @@ pub fn ref_ok(s: &[u8]) -> bool {
 pub fn is_branch(s: &[u8]) -> bool {
     starts_with(s, b"refs/heads/")
 }
+
+// a branch's short name (`main`, `feature/x`): what refs/heads/<name> allows
+pub fn branch_ok(s: &[u8]) -> bool {
+    if s.is_empty() || s.len() + 11 > MOST_REF {
+        return false;
+    }
+    let mut full = b"refs/heads/".to_vec();
+    full.extend_from_slice(s);
+    ref_ok(&full)
+}

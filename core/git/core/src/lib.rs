@@ -1,6 +1,8 @@
 //! The pure rules of Commonty git (docs/design/git.md): which repository and
 //! ref names are taken, which of a branch's signed tip records is its
-//! tip, and what a Git LFS pointer names.
+//! tip, what a Git LFS pointer names, and collaboration: the records issues
+//! and pull requests are made of and their fold, branch protection, and
+//! stacked pull requests.
 //!
 //! No input or output, no crypto, no outside crates: plain structs, vectors and
 //! loops in the subset Aeneas translates to Lean (proofs/code/SUBSET.md).
@@ -16,7 +18,12 @@
     clippy::ptr_arg
 )]
 
+pub mod collab;
+pub mod glob;
 pub mod lfs;
 pub mod name;
+pub mod protect;
 pub mod rules;
+pub mod stack;
 pub mod tips;
+pub mod wire;

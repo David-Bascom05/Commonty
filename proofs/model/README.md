@@ -758,6 +758,37 @@ Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_l
   after any run a private repository's objects are in the clear on no box except one going private
   did not reach (cleaned when a later run reaches it).
 
+`Git/Collab.lean` models issues and pull requests (docs/design/git.md, Collaboration; Rust
+`commonty-git-core` `collab.rs`, `protect.rs`, `stack.rs`). Record ids are any linear order; a
+write's `ok` is "its signature checks out and its writer's rung allows it", decided by the caller.
+
+- `Git.Collab.unauthorized_ignored`, `never_loses_protection`: a register write counts when its
+  author is allowed at its judging index (the users Worker's stamp, or the reader's newest index)
+  and its number is 1 or follows a counted write; writes that are not allowed change nothing.
+- `Git.Collab.demoted_never_counts`: after a demotion or removal, writes judged from then on
+  never count.
+- `Git.Collab.next_write_counts`, `next_write_wins`, `first_write_counts`: anyone allowed can
+  always move a value on; `no_pinning`: no counted number exceeds the writes held.
+- `Git.Collab.winner_set`, `winner_unique`, `winner_exists`, `reg_no_rollback`,
+  `box_cannot_forge`: the value is a function of the set held, never goes back with more records,
+  and is always an allowed write: a lying box can only withhold.
+- `Git.Collab.counter_distinct`: the counter never gives a number twice in a repository, nor 0.
+- `Git.Collab.honest_never_disputed`, `thread_unique`: with unforgeable tickets and an honest
+  counter no number is claimed twice; whatever the counter does, a reader shows one thread a number.
+- `Git.Collab.bypass_only_listed`, `allowed_iff`: a broken rule is passed over only for whom the
+  bypass list names, for that rule; a push goes ahead exactly when each broken rule is.
+- `Git.Collab.protected_no_rollback`, `protected_served`: tips counted only when they pass the rules
+  they name and the reader holds those rules: the served tip passes, and more records never give
+  an older tip.
+- `Git.Collab.merge_bottom_first`, `strangers_hold_nobody`, `retarget_unstacks`, `approval_sticks`, `approval_stale`: stacks
+  merge bottom first, those above move to the merged one's base, and approvals stick to the change.
+
+Not modelled: that the Rust loops compute these definitions (registers and revisions are sorted
+once and walked to the first gap), the cap of 1000 allowed writes per author per register (the
+rest of that author's are passed over; writes that are not allowed never count towards it), the
+byte encodings, and the rules'
+own facts (which commits a push brings, who approved): `check` takes the broken rules as given.
+
 Not modelled: that the Rust computes these definitions (pointer parsing is property-tested in
 `core/git/core/tests/lfs.rs`); new records being the newest (`hnew`) is the device numbering from
 the newest it read.
