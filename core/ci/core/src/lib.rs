@@ -3,6 +3,7 @@
 
 pub mod checks;
 pub mod oidc;
+pub mod pins;
 pub mod trigger;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
