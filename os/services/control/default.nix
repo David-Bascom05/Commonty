@@ -32,6 +32,7 @@ let
   settings = pkgs.writeText "commonty-control.json" (builtins.toJSON installed);
   contracts = pkgs.writeText "commonty-control-contracts.json" (builtins.toJSON cfg.contracts);
   has = adapter: builtins.any (c: c.adapter == adapter) cfg.contracts;
+  jobCaps = (config.commonty.storage.enable or false) || has "Ci";
   unit =
     adapter:
     {
@@ -305,13 +306,15 @@ in
             RestrictNamespaces = true;
             LockPersonality = true;
             MemoryDenyWriteExecute = true;
-            # the box's store belongs to the storage service's user: private
-            # jobs' sealed objects are read there and results handed to it
-            CapabilityBoundingSet = lib.optionals (config.commonty.storage.enable or false) [
+            # the box's store belongs to the storage service's user and the CI
+            # spool to the CI user: private jobs' sealed objects are read from
+            # the one, staged into the other, and results handed back
+            # (tests/ci/private-ci-vm runs the agent under these same limits)
+            CapabilityBoundingSet = lib.optionals jobCaps [
               "CAP_DAC_OVERRIDE"
               "CAP_CHOWN"
             ];
-            AmbientCapabilities = lib.optionals (config.commonty.storage.enable or false) [
+            AmbientCapabilities = lib.optionals jobCaps [
               "CAP_DAC_OVERRIDE"
               "CAP_CHOWN"
             ];
