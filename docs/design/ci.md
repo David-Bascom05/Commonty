@@ -421,6 +421,54 @@ and integration obligations in control-plane-protocol.md:
    from a machine the rule allows.
 10. A pinned action's commit never changes without a visible record.
 
+## Carrying a private job (interface)
+
+Settled 2026-12-07, for the dispatcher and the box agent. A private job goes
+from the owner's app to one of the owner's own boxes. Its bytes go through
+storage; the control Worker carries only small signed notices naming them.
+
+Bytes, in the owner's space on the owner's boxes, as public Git large files
+are kept (parts of 16 MB, each named by its BLAKE3, the whole by its
+SHA-256): `ci/jobs/<sha256>.<parts>.<i>.<part blake3>`. The app writes:
+
+- the delivery: `commonty_ci_client::transport::seal(Delivery, ...)`, sealed
+  to the box's CI transport key (so only that box opens it), carrying the
+  manifest, the owner's start evidence (permit signed with the box's owner
+  key, operation `owner-direct`), the source and output keys and secrets;
+- the source: the repository at the commit as a git bundle,
+  `commonty_ci_client::blob::seal`ed with the delivery's source key.
+
+The box writes what the attempt made the same way, sealed with the
+delivery's output key, under `ci/results/<sha256>...` in the owner's space on
+itself. The app reads them, opens them, and stores the run's logs and
+artifacts (`commonty_git::ci::store`, Logs above).
+
+Notices, through the control Worker (`POST /v2/client`, each a signed
+`ClientRequest` under a challenge, types in `core/control/worker/src/jobs.rs`):
+
+```
+ObjectRef  { oid: sha256 hex, size: u64 }
+JobNotice  { job: 64 hex (the job's id), box_key, delivery: ObjectRef,
+             source: ObjectRef, sent: u64 }
+JobReport  { job, state: "staged" | "running" | "candidate" | "failed",
+             outputs: [{ name, object: ObjectRef }], at: u64 }
+
+ci-transport  box key    payload: TransportInfo (the box's CI key, signed by
+                         the box) -> kept for the box's owner
+job-send      owner key  payload: JobNotice -> queued for that box (at most
+                         16 waiting, a day each); refused unless the subject
+                         is the box's owner key and the box is active
+job-take      box key    -> [JobNotice] waiting for this box
+job-report    box key    payload: JobReport -> kept for the owner (the
+                         newest per job); a job no longer waiting
+job-status    owner key  payload: box key -> { transport: TransportInfo?,
+                         reports: [JobReport] }
+```
+
+The Worker never sees a job's contents, its repository, secrets or outputs,
+and keeps no account-to-box list: only the box's owner key (from adding the
+box) says whose notices it takes.
+
 ## Built and not yet
 
 Built (`core/ci`, `os/services/ci`):
