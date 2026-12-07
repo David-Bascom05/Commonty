@@ -372,3 +372,212 @@ impl Device {
 fn name_of(st: &commonty_accounts_worker::service::State, account: &[u8; 32]) -> Option<String> {
     st.names.accounts.iter().find(|m| &m.key == account).map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())
 }
+
+/// A private job this device sent and waits on
+#[derive(Clone, Serialize, Deserialize)]
+struct Pending {
+    kept: commonty_ci_client::private::Kept,
+    repo: String,
+    box_key: String,
+    revision: String,
+    workflow: String,
+    job_name: String,
+    sent: u64,
+}
+const PENDING: &str = "control-jobs";
+
+impl Device {
+    fn pending(&self) -> Result<Vec<Pending>, String> {
+        let (key, _) = self.device_signer()?;
+        match self.ownership_open(key.as_ref(), PENDING)? {
+            Some(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+            None => Ok(vec![]),
+        }
+    }
+    fn save_pending(&self, list: &[Pending]) -> Result<(), String> {
+        let (key, _) = self.device_signer()?;
+        let bytes = Zeroizing::new(serde_json::to_vec(list).map_err(|e| e.to_string())?);
+        self.ownership_save(key.as_ref(), PENDING, &bytes)
+    }
+
+    /// A private repository's workflow job run on one of this account's own
+    /// boxes (docs/design/ci.md, Carrying a private job): the repository at
+    /// the branch's tip bundled, sealed to the box with a new key for the
+    /// job's results, put in the owner's space on the boxes, and the box told
+    /// through the controller. Returns the job's id
+    pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String> {
+        use commonty_ci_client::{private, Architecture, Input, Os, Target};
+        let control = Control::from_fleet()?;
+        let f: serde_json::Value = serde_json::from_str(FLEET).map_err(|e| e.to_string())?;
+        let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
+        let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
+        let owner = SigningKey::from_bytes(&seed);
+        let owner_hex = hex::encode(owner.verifying_key().to_bytes());
+        let sign = |m: &[u8]| Signer::sign(&owner, m).to_bytes();
+        // the box's CI key and images, as it published them for its owner
+        let status: serde_json::Value = serde_json::from_str(&control.call(&sign, &owner_hex, "job-status",
+            serde_json::to_string(box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
+        let transport: serde_json::Value = serde_json::from_str(status["transport"].as_str().ok_or("the box has not published its CI key")?)
+            .map_err(|e| e.to_string())?;
+        let info: commonty_ci_client::transport::TransportInfo =
+            serde_json::from_value(transport["info"].clone()).map_err(|e| e.to_string())?;
+        let image = transport["images"].as_array().and_then(|i| i.first()).and_then(|i| i.as_str())
+            .ok_or("the box has no CI image")?.to_string();
+        // the repository at the branch's tip, from this device's mirror
+        let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
+        let local = crate::git::local(&self.dir.join("git"), &me);
+        let (_, refs) = self.with_client_mut(|c| local.mirror(c, repo))?;
+        let revision = refs.get(&format!("refs/heads/{branch}")).or_else(|| refs.get(branch)).cloned().ok_or("no such branch")?;
+        let bare = local.bare(repo);
+        let git = |args: &[&str]| -> Result<Vec<u8>, String> {
+            let o = std::process::Command::new("git").arg("-C").arg(&bare).args(args).output().map_err(|e| e.to_string())?;
+            if !o.status.success() {
+                return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+            }
+            Ok(o.stdout)
+        };
+        let workflow_bytes = git(&["show", &format!("{revision}:{workflow}")])?;
+        let tmp = self.dir.join("ci-tmp");
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let bundle_path = tmp.join(format!("{}.bundle", std::process::id()));
+        git(&["bundle", "create", &bundle_path.to_string_lossy(), &revision])
+            .or_else(|_| git(&["bundle", "create", &bundle_path.to_string_lossy(), &format!("refs/heads/{branch}")]))?;
+        let bundle = std::fs::read(&bundle_path).map_err(|e| e.to_string());
+        let _ = std::fs::remove_file(&bundle_path);
+        let input = Input {
+            version: 1,
+            job: String::new(),
+            source: String::new(),
+            revision: revision.clone(),
+            workflow: workflow.into(),
+            workflow_digest: commonty_ci_client::digest(&workflow_bytes),
+            job_name: job_name.into(),
+            engine_revision: commonty_ci_client::ENGINE_REV.into(),
+            target: Target { os: Os::Linux, architecture: Architecture::X86_64, image, entitlements: vec![] },
+            requirements: commonty_control_worker::protocol::ResourceRequest {
+                cpu_millis: 1000, memory_bytes: 1536 << 20, scratch_bytes: 32 << 30, named: vec![],
+            },
+            timeout_seconds: 3600,
+            private: true,
+            deployment: false,
+            fork: false,
+            network: commonty_ci_client::Network::None,
+            effect: commonty_control_worker::protocol::EffectClass::Pure,
+            event: "workflow_dispatch".into(),
+            branch: branch.into(),
+            secrets: vec![],
+            context: None,
+            actions: None,
+        };
+        let pins = commonty_ci_client::start::Pins {
+            fleet: control.fleet.clone(),
+            controller: control.key.clone(),
+            controller_epoch: control.epoch,
+            target: box_key.into(),
+        };
+        let mut subject_seed = Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(subject_seed.as_mut()).map_err(|e| e.to_string())?;
+        let subject = SigningKey::from_bytes(&subject_seed);
+        let at = now();
+        let prepared = private::prepare(input, &bundle?, &subject, &owner, &info, &pins, at, at)?;
+        let (delivery, source, space) = self.with_client(|c| {
+            let stores: Vec<_> = c.boxes().iter().filter_map(|b| c.store(b.place).cloned()).collect();
+            let refs: Vec<&dyn commonty_storage::boxes::PieceStore> = stores.iter().map(|s| s.as_ref()).collect();
+            Ok((
+                commonty_ci_client::objects::put(&refs, &prepared.deliveries)?,
+                commonty_ci_client::objects::put(&refs, &prepared.source)?,
+                hex::encode(c.owner()),
+            ))
+        })?;
+        let notice = commonty_control_worker::jobs::JobNotice {
+            job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, sent: 0,
+        };
+        control.call(&sign, &owner_hex, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
+        let mut list = self.pending()?;
+        list.push(Pending {
+            kept: prepared.kept.clone(), repo: repo.into(), box_key: box_key.into(), revision,
+            workflow: workflow.into(), job_name: job_name.into(), sent: at,
+        });
+        self.save_pending(&list)?;
+        Ok(prepared.kept.job)
+    }
+
+    /// The private jobs this device waits on: each one the box reported done
+    /// is opened and stored as a CI run of its repository (its log and
+    /// artifacts, encrypted like the repository); returns what is still out
+    pub fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
+        let control = Control::from_fleet()?;
+        let mut still = Vec::new();
+        let mut done = Vec::new();
+        for p in self.pending()? {
+            let Some(a) = self.added()?.into_iter().find(|a| a.box_key == p.box_key) else { continue };
+            let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
+            let owner = SigningKey::from_bytes(&seed);
+            let owner_hex = hex::encode(owner.verifying_key().to_bytes());
+            let sign = |m: &[u8]| Signer::sign(&owner, m).to_bytes();
+            let status: serde_json::Value = serde_json::from_str(&control.call(&sign, &owner_hex, "job-status",
+                serde_json::to_string(&p.box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
+            let report = status["reports"].as_array().into_iter().flatten().find(|r| r["job"] == p.kept.job.as_str()).cloned();
+            let Some(report) = report else { still.push(p); continue };
+            let report: commonty_control_worker::jobs::JobReport = serde_json::from_value(report).map_err(|e| e.to_string())?;
+            match report.state.as_str() {
+                "candidate" => {
+                    let run = self.store_private_run(&p, &report)?;
+                    done.push(run);
+                }
+                "failed" => done.push(serde_json::json!({ "job": p.kept.job, "conclusion": "failure" })),
+                _ => still.push(p),
+            }
+        }
+        self.save_pending(&still)?;
+        Ok(serde_json::json!({ "done": done, "waiting": still.len() }))
+    }
+
+    fn store_private_run(&self, p: &Pending, report: &commonty_control_worker::jobs::JobReport) -> Result<serde_json::Value, String> {
+        let get = |name: &str| -> Result<Vec<u8>, String> {
+            let o = report.outputs.iter().find(|o| o.name == name).ok_or("an output is missing")?;
+            self.with_client(|c| {
+                let mut last = "no box gives it back".to_string();
+                for b in c.boxes() {
+                    if let Some(s) = c.store(b.place) {
+                        match commonty_ci_client::objects::get(s.as_ref(), &o.object) {
+                            Ok(bytes) => return Ok(bytes),
+                            Err(e) => last = e,
+                        }
+                    }
+                }
+                Err(last)
+            })
+        };
+        let (output, log, artifacts) =
+            commonty_ci_client::private::open_results(&p.kept, &get("result")?, &get("log")?, &get("artifacts")?)?;
+        let tmp = self.dir.join("ci-tmp");
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let log_path = tmp.join(format!("{}.log", &p.kept.job[..16]));
+        let art_path = tmp.join(format!("{}.tar", &p.kept.job[..16]));
+        std::fs::write(&log_path, &log).map_err(|e| e.to_string())?;
+        std::fs::write(&art_path, &artifacts).map_err(|e| e.to_string())?;
+        let conclusion = if output.verdict == commonty_ci_client::Verdict::Verified { "success" } else { "failure" };
+        let run = commonty_git::ci::Run {
+            run: p.kept.job[..32].to_string(),
+            commit: p.revision.clone(),
+            workflow: p.workflow.clone(),
+            job: p.job_name.clone(),
+            conclusion: conclusion.into(),
+            started: p.sent,
+            finished: now(),
+        };
+        let files = [
+            commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log_path.clone() },
+            commonty_git::ci::File { name: "artifacts.tar".into(), kind: commonty_git::record::OutputKind::Artifact, path: art_path.clone() },
+        ];
+        let r = self.with_client_mut(|c| {
+            let fresh = commonty_git::repo::Fresh::sync(c, 0);
+            commonty_git::ci::store(c, &p.repo, run, &files, &[], &fresh)
+        });
+        let _ = std::fs::remove_file(&log_path);
+        let _ = std::fs::remove_file(&art_path);
+        let rec = r?;
+        Ok(serde_json::json!({ "job": p.kept.job, "run": rec.run, "conclusion": conclusion }))
+    }
+}
