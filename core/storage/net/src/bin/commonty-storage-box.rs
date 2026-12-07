@@ -89,13 +89,16 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("{}", hex(&key.verifying_key().to_bytes()));
         }
         Command::Peers => {
-            let base = cfg.worker.as_deref().ok_or("no storage Worker in the settings")?;
+            let base = cfg
+                .worker
+                .as_deref()
+                .ok_or_else(|| Error::Refused("no storage Worker in the settings".into()))?;
             let key = cfg
                 .worker_key
                 .as_deref()
                 .and_then(unhex32)
-                .ok_or("no storage Worker key in the settings")?;
-            for b in commonty_storage_net::arbiter::fleet_boxes(base, &key)? {
+                .ok_or_else(|| Error::Refused("no storage Worker key in the settings".into()))?;
+            for b in commonty_storage_net::arbiter::fleet_boxes(base, &key).map_err(Error::Refused)? {
                 println!("{}", b.name);
             }
         }
