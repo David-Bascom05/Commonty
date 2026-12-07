@@ -29,6 +29,15 @@ follow through the alerts Worker (docs/design/os.md, Update order and
 reboots). `commonty release --urgent` signs one with `"urgent": true`, which
 every box takes at once. Agents from before the order ignore both.
 
+The upload keeps under GitHub's secondary rate limit: three files at a time,
+a second apart, and on a 403 or 429 for a rate limit every upload waits as
+long as `Retry-After` or `x-ratelimit-reset` says (a minute, doubling, if
+neither). `v0.N` stays a draft until every file is there with the right size
+and digest; then it is published as latest, and only then is `os.json`
+replaced. If it still fails, run the same command again: the counter is the
+same while `os.json` is, so it finds the draft and uploads only what is
+missing. It uses `GH_TOKEN`, else `gh auth token`.
+
 `os.json` is signed with the same release key under its own SSH namespace,
 `commonty-release-index`, so a release's signature is never an index's and the
 other way round. It goes up only after the release is whole.

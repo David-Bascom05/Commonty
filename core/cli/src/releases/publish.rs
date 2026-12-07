@@ -3,6 +3,7 @@
 //! of what the boxes need, whatever no public cache has. Release files cannot
 //! be in folders, so each index file names its content beside it
 use super::approve::{self, Approve, Build};
+use super::github::Client;
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release};
 use commonty::FLEET;
@@ -400,43 +401,21 @@ fn files(fleet: &Fleet, release: &Release, out: &Path, work: &Path) -> Result<()
     Ok(())
 }
 
-fn upload(repo: &str, release: &Release, out: &Path) -> Result<()> {
-    let tag = format!("v{}", release.version());
-    let mut args: Vec<String> = [
-        "release",
-        "create",
-        &tag,
-        "--repo",
+/// A draft until every file is up and checked: only a whole release is ever
+/// the newest. Run again after a failure, it uploads only what is missing
+fn upload(github: &Client, repo: &str, release: &Release, out: &Path) -> Result<()> {
+    let mut files = fs::read_dir(out)?
+        .map(|e| Ok(e?.path()))
+        .collect::<Result<Vec<_>>>()?;
+    files.sort();
+    github.publish(
         repo,
-        "--target",
+        &format!("v{}", release.version()),
         &release.rev,
-        "--draft",
-        "--title",
-    ]
-    .map(String::from)
-    .to_vec();
-    args.push(format!("Release {}", release.version()));
-    args.extend(["--notes".into(), format!("Built from {}", release.rev)]);
-    for entry in fs::read_dir(out)? {
-        args.push(entry?.path().display().to_string());
-    }
-    println!("uploading to {repo}");
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    output("gh", &args)?;
-    // only a whole release is ever the newest
-    output(
-        "gh",
-        &[
-            "release",
-            "edit",
-            &tag,
-            "--repo",
-            repo,
-            "--draft=false",
-            "--latest",
-        ],
-    )?;
-    Ok(())
+        &format!("Release {}", release.version()),
+        &format!("Built from {}", release.rev),
+        &files,
+    )
 }
 
 pub fn run(args: &Publish) -> Result<()> {
@@ -538,10 +517,11 @@ pub fn run(args: &Publish) -> Result<()> {
         .transpose()?;
     match github(source) {
         Some(repo) if !args.no_upload => {
-            upload(repo, &signed, &out)?;
+            let github = Client::from_env()?;
+            upload(&github, repo, &signed, &out)?;
             // only once the release is whole: the index is what boxes follow
             if let Some(index) = &index {
-                upload_index(repo, index)?;
+                upload_index(&github, repo, index)?;
             }
             println!("release {} is published", signed.version());
         }
@@ -574,61 +554,12 @@ fn sign_index(source: &str, signed: &Release, key: &Path, work: &Path) -> Result
     Ok(file)
 }
 
-/// Into the release tagged `index`, made the first time and never "latest"
-fn upload_index(repo: &str, index: &Path) -> Result<()> {
-    let tag = release::INDEX_TAG;
-    let there = Command::new("gh")
-        .args(["release", "view", tag, "--repo", repo])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .context("running gh")?;
-    if !there.success() {
-        output(
-            "gh",
-            &[
-                "release",
-                "create",
-                tag,
-                "--repo",
-                repo,
-                "--latest=false",
-                "--title",
-                "Newest releases",
-                "--notes",
-                "Signed files naming the newest release of each kind. Not a release.",
-            ],
-        )?;
-    }
-    let signature = format!("{}.sig", index.display());
-    let index = index.display().to_string();
-    // the signature after the file: a box that reads between the two finds
-    // they do not match, and tries again later
-    output(
-        "gh",
-        &[
-            "release",
-            "upload",
-            tag,
-            "--repo",
-            repo,
-            "--clobber",
-            &index,
-        ],
-    )?;
-    output(
-        "gh",
-        &[
-            "release",
-            "upload",
-            tag,
-            "--repo",
-            repo,
-            "--clobber",
-            &signature,
-        ],
-    )?;
-    Ok(())
+/// Into the release tagged `index`, made the first time and never "latest".
+/// The signature after the file: a box that reads between the two finds they
+/// do not match, and tries again later
+fn upload_index(github: &Client, repo: &str, index: &Path) -> Result<()> {
+    let signature = PathBuf::from(format!("{}.sig", index.display()));
+    github.replace(repo, release::INDEX_TAG, &[index.to_path_buf(), signature])
 }
 
 #[cfg(test)]
