@@ -98,13 +98,6 @@ in
       wantedBy = [ "multi-user.target" ];
       pathConfig.PathChanged = "/run/commonty-control/pair.issue";
     };
-    systemd.services.commonty-control-screen = {
-      description = "Show the code to add this box";
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${pkgs.util-linux}/bin/agetty --reload";
-      };
-    };
     systemd.tmpfiles.rules = [ "d ${cfg.stateDir} 0700 root root -" ];
     systemd.services = lib.mkMerge [
       (builtins.listToAttrs (
@@ -125,6 +118,13 @@ in
         }) continuous
       ))
       {
+        commonty-control-screen = {
+          description = "Show the code to add this box";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${pkgs.util-linux}/bin/agetty --reload";
+          };
+        };
         commonty-control = {
           description = "Commonty cooperative placement agent";
           wantedBy = [ "multi-user.target" ];
