@@ -1,0 +1,22 @@
+[package]
+name = "commonty-accounts-mail-test"
+description = "The users Worker and the mail Worker together (tests/mail.rs): kept apart from the client crate, whose own tests may not depend on crates that depend on it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dev-dependencies]
+commonty-accounts = { path = "../client" }
+commonty-accounts-core = { path = "../core" }
+commonty-accounts-worker = { path = "../worker" }
+commonty-mail = { path = "../../mail/seal" }
+commonty-mail-box = { path = "../../mail/box" }
+commonty-storage = { path = "../../storage/store" }
+ed25519-dalek = "2"
+hex = "0.4"
+serde_json = "1"
+tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }

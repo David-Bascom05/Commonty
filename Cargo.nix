@@ -83,6 +83,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-mail-test" = rec {
+      packageId = "commonty-accounts-mail-test";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-mail-test";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-worker" = rec {
       packageId = "commonty-accounts-worker";
       build = internal.buildRustCrateWithFeatures {
@@ -3657,18 +3667,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-mail";
-            packageId = "commonty-mail";
-          }
-          {
-            name = "commonty-mail-box";
-            packageId = "commonty-mail-box";
-          }
-          {
-            name = "commonty-storage";
-            packageId = "commonty-storage";
-          }
-          {
             name = "proptest";
             packageId = "proptest";
           }
@@ -3768,6 +3766,68 @@ rec {
             packageId = "ssh-key";
             usesDefaultFeatures = false;
             features = [ "std" "ed25519" "p256" ];
+          }
+        ];
+
+      };
+      "commonty-accounts-mail-test" = rec {
+        crateName = "commonty-accounts-mail-test";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/mailtest; };
+        libName = "commonty_accounts_mail_test";
+        devDependencies = [
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
+            name = "commonty-mail-box";
+            packageId = "commonty-mail-box";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
 

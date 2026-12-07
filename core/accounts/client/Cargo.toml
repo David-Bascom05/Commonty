@@ -28,8 +28,4 @@ ssh-key = { version = "0.6", default-features = false, features = ["std", "ed255
 [dev-dependencies]
 proptest = "1"
 tempfile = "3"
-# the users Worker and the mail Worker together (tests/mail.rs)
-commonty-mail = { path = "../../mail/seal" }
-commonty-mail-box = { path = "../../mail/box" }
-commonty-storage = { path = "../../storage/store" }
 

@@ -19,12 +19,13 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" ]
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
       (rust.workspace {
         commonty-accounts-core = crate ./core [ ./core/tests ];
         commonty-accounts-worker = crate ./worker [ ./worker/tests ];
         commonty-accounts = crate ./client [ ./client/tests ];
         commonty-accounts-keys = crate ./keys [ ./keys/tests ];
+        commonty-accounts-mail-test = crate ./mailtest [ ./mailtest/tests ];
       }).workspaceMembers;
 in
 if runTests then
@@ -32,7 +33,7 @@ if runTests then
     lib.mapAttrsToList (name: m: {
       inherit name;
       path =
-        if name == "commonty-accounts" then
+        if name == "commonty-accounts-mail-test" then
           # tests/mail.rs runs the mail Worker beside the users Worker, and
           # signs the first invite with an admin key ssh-keygen makes
           ((rust.tested m).override {
