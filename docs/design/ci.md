@@ -325,6 +325,11 @@ Decided 2026-12-07 (David):
   clear on every box for a public repository, encrypted for a private one.
 - A public release built on other people's boxes counts only when two or
   more unrelated boxes built identical files.
+- A release is a signed record (`core/ci/workflow/src/release.rs`): tag,
+  its commit, name, notes, draft and prerelease, and its files by SHA-256;
+  the newest record of a tag counts, deleting one is a record too.
+  Unrelated boxes are boxes of different owners in different homes; the
+  owner's own build counts by itself.
 
 ## Packages
 
@@ -482,7 +487,8 @@ Not yet:
   publishing the core actions under the `commonty` account; boxes signing
   check records with their identity key and storing them beside the
   repository's records; the cache service jobs talk to (save and restore
-  against storage); releases and packages.
+  against storage); storing release records and files, and the Releases
+  page; packages (the registries' protocols); runner images.
 - The broker: handing a step that needs a secret to the owner's hardware in
   the middle of a job placed elsewhere. Until it exists a brokered job runs
   whole on the owner's hardware (`brokered_home`): the secret still never
