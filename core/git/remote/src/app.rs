@@ -116,6 +116,9 @@ pub enum Action {
     },
     ReleaseDelete { repo: String, tag: String },
     ReleaseSave { repo: String, tag: String, name: String },
+    Packages { repo: String },
+    PackageDelete { repo: String, kind: String, name: String, version: String },
+    PackageSave { repo: String, kind: String, name: String, version: String, file: String },
     Caches { repo: String },
     CacheDelete {
         repo: String,
@@ -517,6 +520,17 @@ impl Local {
                 crate::releases::asset(c, &repo, &tag, &name, &dest)?;
                 Ok(serde_json::json!({ "path": dest }))
             }
+            Action::Packages { repo } => to_json(crate::packages::list(c, &repo)?),
+            Action::PackageDelete { repo, kind, name, version } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                crate::packages::delete(c, &repo, &kind, &name, &version, &fresh)?;
+                Ok(Value::Null)
+            }
+            Action::PackageSave { repo, kind, name, version, file } => {
+                let dest = downloads(&file)?;
+                crate::packages::file(c, &repo, &kind, &name, &version, &file, &dest)?;
+                Ok(serde_json::json!({ "path": dest }))
+            }
             Action::Caches { repo } => to_json(crate::caches::list(c, &repo)?),
             Action::CacheDelete { repo, key } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
@@ -588,7 +602,7 @@ impl Local {
             && matches!(
                 parts.as_slice(),
                 ["repos", _, _]
-                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases"]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages"]
                     | ["repos", _, _, "commit", _]
                     | ["users", _, "repos"]
                     | ["search", "repos" | "code"]

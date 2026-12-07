@@ -107,7 +107,8 @@ impl Device {
             Action::Delete { .. } => Rung::Owner,
             Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
             Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
-            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. } => Rung::Write,
+            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. }
+            | Action::PackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
@@ -335,7 +336,9 @@ impl Device {
             | Request::GitRuns { repo } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. }
             | Request::GitReleases { repo } | Request::GitReleasePublish { repo, .. } | Request::GitReleaseDownload { repo, .. }
             | Request::GitReleaseDelete { repo, .. } | Request::GitCaches { repo } | Request::GitCacheDelete { repo, .. }
-            | Request::GitActions { repo } | Request::GitActionUpdates { repo } => repo,
+            | Request::GitActions { repo } | Request::GitActionUpdates { repo }
+            | Request::GitPackages { repo } | Request::GitPackagePublish { repo, .. } | Request::GitPackageDownload { repo, .. }
+            | Request::GitPackageDelete { repo, .. } => repo,
             Request::GitActionUpdate { .. } | Request::GitActionAdd { .. } => {
                 return Err("a shared repository's actions are pinned by its pushes".into())
             }
@@ -345,7 +348,8 @@ impl Device {
             Request::GitDelete { .. } => Rung::Owner,
             Request::GitPublic { .. } | Request::GitPrivate { .. } | Request::GitDescribe { .. } => Rung::Manage,
             Request::GitPush { .. } | Request::GitLfsUpload { .. } | Request::GitRunDelete { .. }
-            | Request::GitReleasePublish { .. } | Request::GitReleaseDelete { .. } | Request::GitCacheDelete { .. } => Rung::Write,
+            | Request::GitReleasePublish { .. } | Request::GitReleaseDelete { .. } | Request::GitCacheDelete { .. }
+            | Request::GitPackagePublish { .. } | Request::GitPackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if matches!(&request, Request::GitPublic { .. } | Request::GitPrivate { .. }) {

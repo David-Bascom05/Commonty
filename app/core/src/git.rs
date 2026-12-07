@@ -109,6 +109,9 @@ pub enum Git {
     },
     ReleaseDelete { repo: String, tag: String },
     ReleaseSave { repo: String, tag: String, name: String },
+    Packages { repo: String },
+    PackageDelete { repo: String, kind: String, name: String, version: String },
+    PackageSave { repo: String, kind: String, name: String, version: String, file: String },
     Caches { repo: String },
     CacheDelete {
         repo: String,
@@ -198,7 +201,7 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
     let shape = match parts.as_slice() {
         ["repos", o, r] => owner_ok(o) && repo_ok(r),
         ["repos", o, r, what] => {
-            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases")
+            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases" | "packages")
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
         ["users", o, "repos"] => owner_ok(o),
@@ -247,11 +250,15 @@ impl Git {
             Git::NewBranch { repo: r, name, from } => repo(r).and(at(&Some(name.clone()))).and(at(&Some(from.clone()))),
             Git::DeleteBranch { repo: r, name } => repo(r).and(at(&Some(name.clone()))),
             Git::Runs { repo: r } | Git::Releases { repo: r } | Git::Caches { repo: r } | Git::Actions { repo: r }
-            | Git::ActionUpdates { repo: r } => repo(r),
+            | Git::ActionUpdates { repo: r } | Git::Packages { repo: r } => repo(r),
             Git::ActionUpdate { repo: r, uses, to } => repo(r).and(uses_ok(uses)).and(
                 if to.len() == 40 && to.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { Ok(()) } else { Err("not a commit".into()) },
             ),
             Git::ActionAdd { repo: r, uses } => repo(r).and(uses_ok(uses)),
+            Git::PackageDelete { repo: r, kind, name, version } => repo(r).and(package(kind, name, version)),
+            Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
+                if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },
+            ),
             Git::RunDelete { repo: r, run } => repo(r).and(run_ok(run)),
             Git::RunSave { repo: r, run, name } => repo(r).and(run_ok(run)).and(if path_ok(name) { Ok(()) } else { Err("not an output name".into()) }),
             Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
@@ -279,6 +286,16 @@ fn uses_ok(u: &str) -> Result<(), String> {
                 && ref_ok(r)
         });
     if ok { Ok(()) } else { Err("not owner/repo@ref".into()) }
+}
+
+// a package version: its kind, and a name and version of plain characters
+fn package(kind: &str, name: &str, version: &str) -> Result<(), String> {
+    let plain = |s: &str, most: usize| !s.is_empty() && s.len() <= most && !s.chars().any(char::is_control);
+    if ["npm", "pypi", "cargo", "oci"].contains(&kind) && plain(name, 214) && plain(version, 128) {
+        Ok(())
+    } else {
+        Err("not a package version".into())
+    }
 }
 
 // a CI run's id: 1 to 64 of a-z, 0-9 and '-'

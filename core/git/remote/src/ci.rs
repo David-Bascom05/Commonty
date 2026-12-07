@@ -244,6 +244,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
         .chain(crate::repo::named_objects(c, repo)?)
         .chain(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)))
         .chain(crate::caches::list(c, repo)?.into_iter().map(|e| e.oid))
+        .chain(crate::packages::named(c, repo)?)
         .collect();
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("ci/{}", hex(&id_of(&b))), b)])?;

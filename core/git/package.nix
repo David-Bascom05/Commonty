@@ -89,7 +89,16 @@ if runTests then
     }
     {
       name = "commonty-git-box";
-      path = withGit members.commonty-git-box [ device ];
+      # with stock npm, pip, cargo and skopeo, which read the box's
+      # registries (packages.rs)
+      path = withGit members.commonty-git-box [
+        device
+        pkgs.nodejs
+        (pkgs.python3.withPackages (p: [ p.pip ]))
+        pkgs.cargo
+        pkgs.rustc
+        pkgs.skopeo
+      ];
     }
   ]
 else if forBox then

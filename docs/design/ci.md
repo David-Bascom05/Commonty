@@ -686,6 +686,27 @@ Built (`core/ci`, `os/services/ci`):
   results sealed back). Tested end to end in `private-ci-vm`: a real nested
   job, the agent under its unit's limits, the store holding only
   ciphertext, a replayed notice refused.
+- Packages (`core/git/remote/src/packages.rs`, served by
+  `core/git/box/src/registry.rs`): npm, PyPI, cargo and container (OCI)
+  packages live in a repository, as GitHub's linked packages do, so Read on
+  the repository reads them. Each version is a signed record beside the
+  repository's (`packages/`), its files kept as its Git LFS objects: in the
+  clear on every box for a public repository, encrypted for a private one,
+  counted against the owner's storage, never expiring; they move with the
+  repository when it changes visibility or name. What a stock client needs
+  beside the files is worked out on the device from the file itself (npm's
+  version manifest, the crate's index line, the image's manifests) and
+  signed into the record. An npm or crate version, or a PyPI file, never
+  changes once published; an image's tag moves. Boxes serve a public
+  repository's packages to stock clients, read only and anonymous
+  (registry URLs under `/api/packages/<owner>/<repo>/`: `npm/`,
+  `pypi/simple/`, `sparse+.../cargo/`, and images at
+  `<host>/<owner>/<repo>/<image>:<tag>` through `/v2/`), each file only
+  once its bytes checked out; `core/git/box/tests/packages.rs` installs
+  with stock npm, pip, cargo and skopeo. `commonty git packages`,
+  `package-publish` (an `npm pack` tarball, a wheel or sdist, a `.crate`,
+  an OCI image layout's tar), `package-download` and `package-delete`; the
+  app's Git pages gain Packages (versions, files, install line, delete).
 
 Not yet:
 
@@ -701,5 +722,10 @@ Not yet:
   check records with their identity key and storing them beside the
   repository's records; the cache service jobs talk to while they run
   (the store below is the device's side); uploading release files from the
-  app's page (the `commonty git release` command does); packages (the
-  registries' protocols).
+  app's page (the `commonty git release` command does).
+- Packages for stock clients on the device: private packages read, and any
+  package published, by `npm`, `pip`/`twine`, `cargo` and `docker`
+  themselves rather than through `commonty git` (it needs an endpoint on the
+  device those clients talk to, and its sign-in: undecided); a job reading
+  its owner's private packages; packages not in a repository; runner images
+  as packages (Runner images).

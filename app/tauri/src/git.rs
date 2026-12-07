@@ -44,7 +44,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::ReleaseDelete { .. }
         | Action::CacheDelete { .. }
         | Action::ActionUpdate { .. }
-        | Action::ActionAdd { .. } => true,
+        | Action::ActionAdd { .. }
+        | Action::PackageDelete { .. } => true,
         Action::Repos
         | Action::Repo { .. }
         | Action::Branches { .. }
@@ -65,6 +66,8 @@ pub fn changes(a: &Action) -> bool {
         | Action::Caches { .. }
         | Action::Actions { .. }
         | Action::ActionUpdates { .. }
+        | Action::Packages { .. }
+        | Action::PackageSave { .. }
         | Action::Public { .. } => false,
     }
 }

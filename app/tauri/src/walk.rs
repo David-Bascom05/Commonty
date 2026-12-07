@@ -559,6 +559,8 @@ fn site(path: &str, q: &std::collections::BTreeMap<String, String>) -> Result<Va
                 ["releases"] => Ok(json!({ "schema": 1, "releases": [{ "tag": "v1.0", "commit": commit["id"], "name": "Winter",
                     "notes": "Soups for the cold months.", "prerelease": false, "created": now() - 86400,
                     "assets": [{ "name": "recipes.pdf", "oid": "f".repeat(64), "size": 81_920, "url": null }] }] })),
+                ["packages"] => Ok(json!({ "schema": 1, "packages": [{ "kind": "npm", "name": "@ann/soups", "version": "1.0.0", "published": now() - 86400,
+                    "files": [{ "name": "soups-1.0.0.tgz", "oid": "e".repeat(64), "size": 2_048, "url": null }] }] })),
                 ["commits"] => Ok(json!({ "commits": [commit], "next": null })),
                 ["commit", _] => Ok(json!({ "commit": { "message": "Pea soup, the winter one", "id": commit["id"], "summary": commit["summary"],
                     "author": commit["author"], "committer": commit["committer"], "parents": [] }, "files": [], "truncated": false })),

@@ -184,6 +184,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str, tag: &str, fresh: &Fresh) -> Resu
         .flat_map(|r| r.assets.iter().map(|a| a.oid.clone()))
         .collect();
     kept.extend(crate::ci::runs(c, repo)?.values().filter(|r| !r.deleted).flat_map(|r| r.outputs.iter().map(|o| o.oid.clone())));
+    kept.extend(crate::packages::named(c, repo)?);
     kept.extend(crate::repo::named_objects(c, repo)?);
     let key = c.device_key();
     let mut a = area(c, repo, public);
