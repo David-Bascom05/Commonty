@@ -31,10 +31,28 @@ jobs:
         with:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
-            max-jobs = auto
+            max-jobs = 1
+            cores = 2
+            http-connections = 8
+            fallback = true
       # the GitHub Actions cache as a binary cache: free, 10 GB a repository
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
         env:
           CHECK: ${{ inputs.check }}
-        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          # Cache throttling is infrastructure failure, not a failed test.
+          # Retry once using the public Nix cache and local source builds.
+          if grep -Eq 'rate limit exceeded|Cache throttled|substituter .*temporarily disabled' "$log"; then
+            nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback \
+              --option substituters https://cache.nixos.org --option extra-substituters ''
+          else
+            exit 1
+          fi

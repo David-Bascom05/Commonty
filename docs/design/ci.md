@@ -42,9 +42,13 @@ Walls hit so far: none (nothing built).
 ## Where jobs run
 
 - Your own hardware: your boxes, and your computers running the app.
-  Unlimited.
+  Unlimited. A job for your own hardware goes from your app straight to your
+  box, sealed to it; the control Worker only passes it on and never places
+  it (decided with David 2026-12-06).
 - Other people's boxes: 1k a month (assumed minutes, see Open), for public
-  repositories only. Any box may run a public job that holds no secret;
+  repositories only. A plain counter per account in the control Worker:
+  public repositories are named, so the count hides nothing and needs no
+  anonymous tokens. Any box may run a public job that holds no secret;
   secrets follow their mode (Secrets).
 - When the allowance on other boxes runs out, jobs run on your own hardware,
   by themselves; nothing fails for it.

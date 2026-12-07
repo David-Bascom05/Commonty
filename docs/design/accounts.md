@@ -519,43 +519,33 @@ owner-only privacy goal.
 
 ## Ownership and moderation
 
-Decided with David 2026-12-06; the cryptographic registration protocol is
-still to be designed and reviewed before use.
+Decided with David 2026-12-06.
 
-- Retain enough information for every current Commonty admin to discover
-  which boxes have the same owner, retain abuse history for that account,
-  identify it and ban it. An anonymous group alone is not enough.
-- The backend keeps ownership records encrypted for authorized admins. An
-  admin app decrypts locally using a protected admin encryption credential.
-  These records contain a stable account reference, bound to the box; they
-  are distinct from the owner's own sealed "this box is mine" records.
-- Each admin has individually revocable credentials, separate from release
-  signing keys. Promotion must enable investigation of existing boxes;
-  demotion must revoke further service access and future decryption grants.
-  The key-distribution/rotation protocol must specify how this works. No
-  protocol makes a former admin forget plaintext or keys already copied.
-- No plaintext ownership directory or public stable group label is kept by
-  the backend. Use randomized encryption so repeated ownership is not
-  exposed by ciphertext equality. The admin app may group after decryption.
-- A verified registration must prove that its encrypted owner is the actual
-  authorized member and that the box participates in this registration.
-  Self-asserted encrypted JSON is not proof. A member cannot frame another
-  account, supply unreadable ownership or choose a fresh identity to escape
-  the same membership's abuse history.
-- Target both theft of stored backend data and an attacker observing live
-  backend requests. Do not register a box in an ordinary named account
-  session and call the result anonymous. Specify what membership proofs,
-  IP addresses, timing, logs and colluding services reveal and how the
-  protocol reduces those links. Encryption alone does not solve this.
-- The accepted trust boundary: an admin with the decryption authority can
-  identify owners, and compromise of that authority plus the records can
-  expose the directory. A particular investigation and signed ban may also
-  reveal that association to the backend. Neither is permission to keep a
-  readable directory there. This does not grant admins file-decryption keys.
-- Box control must follow current device authority and recovery-key changes
-  without reintroducing a named ownership directory (os.md, What the owner
-  can do). Moderation evidence must distinguish a box owner from the member
-  who submitted a workload on that box.
+- Every current admin can find which boxes have the same owner, keep abuse
+  history for that account, identify it and ban it.
+- Ownership is hidden from stored backend data and from other members. It
+  is not hidden from live traffic: Cloudflare already sees each box's home
+  through its tunnel and the owner's app on the same home, so hiding the
+  app's address when a box is added would not hide ownership from it.
+  Nothing anonymises traffic (no Tor).
+- When a member adds a box, the owner's device signs an ownership record
+  (the box, the account, the device) and seals one copy to each current
+  admin's key. The backend keeps only the sealed copies beside the box,
+  never which account owns it. They are separate from the owner's own
+  sealed "this box is mine" records.
+- An admin's app opens its copy and checks the device's signature against
+  the names log. A box whose record does not check out is removed. No
+  zero-knowledge proof at registration: the check is the admins'.
+- Each admin publishes a key for this, signed by one of the admin's devices;
+  apps keep only keys of current admins. When the admins change, an admin's
+  app re-seals every record to the current admins. Nothing makes a former
+  admin forget what was already opened.
+- A ban names the account; the admin's app, which knows its boxes from the
+  records, removes them. That action may show the backend the association it
+  acts on; it is no reason to keep a readable directory there. Admins get no
+  file keys from this.
+- Moderation evidence distinguishes a box's owner from the member who
+  submitted a workload on that box.
 
 ## Storage limits
 
@@ -586,9 +576,9 @@ protocols need their own proofs and tests before these claims hold for them.
    or its recovery key: not admins, boxes, the Worker or Cloudflare.
 5. After a revoke finishes, nothing a revoked device holds opens a current
    file.
-6. Ownership privacy excludes authorized admin decryption. Specify and prove
-   the observation boundary for backend records and live requests; the
-   earlier owner-only model does not establish the revised protocol.
+6. Ownership is readable by the owner and current admins only: the backend
+   keeps sealed copies, never an account-to-box directory. Live traffic is
+   not in scope (Ownership and moderation).
 7. No account stores more than its limit.
 8. A guest can read and never change anything; someone who left an
    organisation cannot open what it writes after they left.

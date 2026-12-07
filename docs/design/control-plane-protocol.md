@@ -261,20 +261,17 @@ client recovery, not appending bytes from an unrelated replica.
 
 ## Privacy and admission integration
 
-Keep the existing fixed-length encrypted ownership records. The controller
-must not add plaintext account-to-box lists or a stable public owner-group
-label. The admin-recoverable ownership directory remains the separate fleet
-admission protocol, with verifiable ownership binding and revocable admin
-decryption authority; scheduling does not weaken its requirements.
+Decided with David 2026-12-06. The controller keeps no account-to-box list.
+A box joins by a code shown on its screen and claimed by a member's device;
+the controller checks that device against the names log and keeps only the
+box's key, the owner's per-box control key and the ownership record sealed
+to each current admin (accounts.md, Ownership and moderation). Live traffic
+is not hidden: the request that adds a box comes from a named device.
 
-Private job eligibility must be verified through that authority's scoped
-grant interface, and the owner releases data/secret material only to the
-authorized target. Opaque IDs by themselves do not prevent correlation of
-an authenticated submitter with its target. Do not claim to meet live-observer
-privacy merely by encrypting a stored directory. Record exactly what each
-message reveals and audit the joined-box/private-job protocol before enabling
-those integrations. Until a valid adapter exists, fail closed for that work;
-do not implement a self-asserted `owner=true` shortcut.
+Private CI never passes through placement: the owner's app sends it straight
+to the owner's own boxes, which check the owner's control key. Public CI is
+named and counted per account and month (ci.md, Where jobs run). There is no
+anonymous token, transport or proof.
 
 Existing pinned fleet identities can exercise public service placement
 without waiting for new enrolment. Test-only eligibility fixtures must be
