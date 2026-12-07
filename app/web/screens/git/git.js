@@ -884,7 +884,66 @@ function actions(p, host, root) {
         }))) : [nothing("No caches")]));
     };
     host.data.caches(p.repo).then((c) => { all = c; drawCaches(); }).catch((e) => caches.replaceChildren(nothing(String(e))));
+    pinnedActions(p, host, main);
   });
+}
+
+const SOURCE = { github: "GitHub copy", commonty: "Commonty", core: "Commonty core" };
+
+// The actions the workflows use, each pinned to a commit; updates are looked
+// for and taken one at a time, never by themselves
+function pinnedActions(p, host, main) {
+  const rows = el("div", { className: "card rrows" }, loading());
+  const form = el("form", { className: "card new-branch", hidden: true });
+  const look = btn("Look for updates", null, () => lookForUpdates());
+  main.append(el("div", { className: "tools" }, el("h1", { text: "Actions" }), el("span", { className: "grow" }), look,
+    btn("Pin an action", "plus", () => { form.hidden = !form.hidden; })), form, rows);
+  let pins = [];
+  let latest = {};
+  const take = async (pin) => {
+    try {
+      const moved = await host.data.updateAction(p.repo, pin.uses, latest[pin.uses]);
+      pins = pins.map((x) => (x.uses === moved.uses ? moved : x));
+      delete latest[pin.uses];
+      host.toast(`${pin.uses} updated`);
+      draw();
+    } catch (e) { host.fail(e); }
+  };
+  const draw = () => rows.replaceChildren(...(pins.length ? pins.map((pin) => {
+    const [owner, name] = pin.at.split("/");
+    return el("div", { className: "rrow" },
+      el("div", { className: "what" },
+        el("span", { className: "head" }, el("b", { className: "mono", text: pin.uses }), el("c-badge", { text: SOURCE[pin.source] ?? pin.source, tone: "grey" })),
+        el("span", { className: "by" }, link(to.commit(owner, name, pin.commit), { className: "id", text: short(pin.commit) }),
+          pin.source === "github" ? link(to.repo(owner, name), { className: "mono", text: pin.at }) : null)),
+      latest[pin.uses] ? btn(`Update to ${short(latest[pin.uses])}`, null, () => take(pin), "primary") : null);
+  }) : [nothing("No actions pinned yet")]));
+  const lookForUpdates = async () => {
+    look.disabled = true;
+    try {
+      const found = await host.data.actionUpdates(p.repo);
+      latest = Object.fromEntries(found.map((u) => [u.uses, u.latest]));
+      host.toast(found.length ? `${found.length} update${found.length === 1 ? "" : "s"}` : "Every action is up to date");
+      draw();
+    } catch (e) { host.fail(e); } finally { look.disabled = false; }
+  };
+  const uses = el("input", { ariaLabel: "Action", placeholder: "owner/repo@ref", autocomplete: "off", spellcheck: false, className: "mono" });
+  const said = el("span", { className: "said", role: "alert" });
+  form.append(el("label", {}, el("span", { className: "label", text: "Action" }), uses),
+    el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Pin" }),
+      el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    said.textContent = "";
+    try {
+      const pin = await host.data.addAction(p.repo, uses.value.trim());
+      pins = [...pins.filter((x) => x.uses !== pin.uses), pin].sort((a, b) => a.uses.localeCompare(b.uses));
+      form.hidden = true; uses.value = "";
+      host.toast(`Pinned ${pin.uses}`);
+      draw();
+    } catch (err) { said.textContent = String(err); }
+  };
+  host.data.actions(p.repo).then((a) => { pins = a.pins; draw(); }).catch((e) => rows.replaceChildren(nothing(String(e))));
 }
 
 // Releases on tags: notes and files; the member's own repository makes one
@@ -1112,5 +1171,9 @@ export function appData(call, me) {
     deleteRelease: (r, tag) => call({ do: "releaseDelete", repo: r, tag }),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
     deleteCaches: (r, key) => call({ do: "cacheDelete", repo: r, key: key ?? null }),
+    actions: (r) => call({ do: "actions", repo: r }),
+    actionUpdates: (r) => call({ do: "actionUpdates", repo: r }),
+    updateAction: (r, uses, toCommit) => call({ do: "actionUpdate", repo: r, uses, to: toCommit }),
+    addAction: (r, uses) => call({ do: "actionAdd", repo: r, uses }),
   };
 }

@@ -21,6 +21,10 @@ commonty git release-download <repo> <tag> <file> [<to> | -]
 commonty git release-delete <repo> <tag>
 commonty git caches <repo>
 commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
+commonty git actions <repo>   (the actions its workflows use, pinned)
+commonty git action-updates <repo>
+commonty git action-update <repo> <owner/repo@ref> <commit>   (asked in the app first)
+commonty git action-add <repo> <owner/repo@ref>
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
 commonty files put <file> [<name>]
@@ -103,6 +107,16 @@ fn git(args: &[String]) -> Result<(), String> {
             [r] => Request::GitCacheDelete { repo: repo_arg(std::slice::from_ref(r))?, key: None },
             [r, key] => Request::GitCacheDelete { repo: repo_arg(std::slice::from_ref(r))?, key: Some(key.clone()) },
             _ => return Err("git cache-delete <repo> [<key>]".into()),
+        },
+        "actions" => return actions(&repo_arg(&plain)?, false),
+        "action-updates" => return actions(&repo_arg(&plain)?, true),
+        "action-update" => match plain.as_slice() {
+            [r, uses, to] => return pin(Request::GitActionUpdate { repo: repo_arg(std::slice::from_ref(r))?, uses: uses.clone(), to: to.clone() }),
+            _ => return Err("git action-update <repo> <owner/repo@ref> <commit>".into()),
+        },
+        "action-add" => match plain.as_slice() {
+            [r, uses] => return pin(Request::GitActionAdd { repo: repo_arg(std::slice::from_ref(r))?, uses: uses.clone() }),
+            _ => return Err("git action-add <repo> <owner/repo@ref>".into()),
         },
         "list" => Request::GitRepos,
         "public" => Request::GitPublic { repo: repo_arg(&plain)? },
@@ -249,6 +263,33 @@ fn release_download(plain: &[String]) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         Err(got.err().unwrap_or("the file came short".into()))
     }
+}
+
+// a repository's pinned actions: uses, commit, where its code is; or the
+// updates: uses, pinned commit, the commit its ref names now
+fn actions(repo: &str, updates: bool) -> Result<(), String> {
+    let req = if updates { Request::GitActionUpdates { repo: repo.to_string() } } else { Request::GitActions { repo: repo.to_string() } };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    let pins = if updates { v.as_array() } else { v["pins"].as_array() };
+    for p in pins.into_iter().flatten() {
+        let s = |k: &str| safe(p[k].as_str().unwrap_or(""));
+        if updates {
+            println!("{}  {} -> {}", s("uses"), s("commit"), s("latest"));
+        } else {
+            println!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
+        }
+    }
+    Ok(())
+}
+
+// one pin made or moved: uses, commit, where its code is
+fn pin(req: Request) -> Result<(), String> {
+    req.check()?;
+    let p = Client::connect(Service::Git)?.call(&req)?;
+    let s = |k: &str| safe(p[k].as_str().unwrap_or(""));
+    println!("{}  {}  {}  {}", s("uses"), s("commit"), s("source"), s("at"));
+    Ok(())
 }
 
 // a repository's CI caches, newest first: scope, key, size

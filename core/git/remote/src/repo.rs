@@ -705,7 +705,7 @@ pub fn move_to_with(
             // a public copy a box kept while it was away goes now
             let b = m.encode();
             let mut p = Public::of(c, repo);
-            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks"]
+            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions"]
                 .iter()
                 .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
                 .collect();
@@ -745,8 +745,10 @@ pub fn move_to_with(
     {
         let (r, ro) = crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
         let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
         runs.extend(r);
         runs.extend(k);
+        runs.extend(a);
         run_objects.extend(ro);
         // check records as they are (each names its repository and commit,
         // and is the runner's signature)
@@ -1056,7 +1058,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1097,6 +1099,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     for (files, objects) in [
         crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
     ] {
         renamed_records.extend(files);
         run_objects.extend(objects);

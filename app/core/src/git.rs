@@ -115,6 +115,12 @@ pub enum Git {
         #[serde(default)]
         key: Option<String>,
     },
+    /// the actions the workflows use, pinned; updates looked for, taken one
+    /// by one as the person picks them (docs/design/ci.md, Actions)
+    Actions { repo: String },
+    ActionUpdates { repo: String },
+    ActionUpdate { repo: String, uses: String, to: String },
+    ActionAdd { repo: String, uses: String },
     /// a GET of the site's API (`/api/v1/<path>`), for other members' public
     /// repositories: the window talks only to the app
     Public {
@@ -240,7 +246,12 @@ impl Git {
             Git::Rename { repo: r, to } => repo(r).and(repo(to)),
             Git::NewBranch { repo: r, name, from } => repo(r).and(at(&Some(name.clone()))).and(at(&Some(from.clone()))),
             Git::DeleteBranch { repo: r, name } => repo(r).and(at(&Some(name.clone()))),
-            Git::Runs { repo: r } | Git::Releases { repo: r } | Git::Caches { repo: r } => repo(r),
+            Git::Runs { repo: r } | Git::Releases { repo: r } | Git::Caches { repo: r } | Git::Actions { repo: r }
+            | Git::ActionUpdates { repo: r } => repo(r),
+            Git::ActionUpdate { repo: r, uses, to } => repo(r).and(uses_ok(uses)).and(
+                if to.len() == 40 && to.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { Ok(()) } else { Err("not a commit".into()) },
+            ),
+            Git::ActionAdd { repo: r, uses } => repo(r).and(uses_ok(uses)),
             Git::RunDelete { repo: r, run } => repo(r).and(run_ok(run)),
             Git::RunSave { repo: r, run, name } => repo(r).and(run_ok(run)).and(if path_ok(name) { Ok(()) } else { Err("not an output name".into()) }),
             Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
@@ -257,6 +268,17 @@ impl Git {
             Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
         }
     }
+}
+
+// another repository's action as a workflow names it: [github.com/]owner/repo@ref
+fn uses_ok(u: &str) -> Result<(), String> {
+    let ok = u.len() <= 300
+        && u.split_once('@').is_some_and(|(name, r)| {
+            name.split('/').count() >= 2
+                && name.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
+                && ref_ok(r)
+        });
+    if ok { Ok(()) } else { Err("not owner/repo@ref".into()) }
 }
 
 // a CI run's id: 1 to 64 of a-z, 0-9 and '-'
