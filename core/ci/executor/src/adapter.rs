@@ -391,7 +391,8 @@ pub fn owner_epoch(config: &Config) -> Option<u64> {
 /// An owner permit's number is taken once: a higher one, or the same one again
 /// for the same attempt (a retried delivery or the start after it). Numbers
 /// count per owner key, owner record version and box epoch, and only for the
-/// current ones the agent wrote; marks of other keys are kept as they are.
+/// current ones the agent wrote; a mark of an earlier owner or epoch is dropped,
+/// as no permit for it can be accepted again.
 pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attempt: &str) -> Result<(), String> {
     #[derive(Clone, serde::Serialize, serde::Deserialize)]
     struct Mark {
@@ -426,6 +427,9 @@ pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attem
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(e.to_string()),
     };
+    // only the current owner, version and epoch are ever accepted: the
+    // marks of earlier ones can go
+    marks.retain(|k, _| *k == current);
     if let Some(seen) = marks.get(&current) {
         if sequence < seen.sequence || (sequence == seen.sequence && seen.attempt != attempt) {
             return Err("owner permit was already used".into());

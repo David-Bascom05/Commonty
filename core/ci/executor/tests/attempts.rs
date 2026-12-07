@@ -603,6 +603,12 @@ fn an_owner_permit_is_taken_once_and_only_while_the_box_has_that_owner() {
     let old = commonty_ci_executor::host::now().unwrap() - commonty_ci_executor::adapter::OWNER_FRESH - 1;
     std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1, "at": old }).to_string()).unwrap();
     assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);
+    // many owners and epochs one after another: the current one is never
+    // held up by marks of earlier ones
+    for n in 0..100u64 {
+        std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": "ef".repeat(32), "version": 100 + n, "box_epoch": 10 + n, "at": commonty_ci_executor::host::now().unwrap() }).to_string()).unwrap();
+        take(&config, 10 + n, 1, &format!("attempt-{n}")).unwrap();
+    }
     // the agent clears the key when the box leaves or its owner is banned
     std::fs::write(config.private_dir.join("owner-key"), "").unwrap();
     assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);
