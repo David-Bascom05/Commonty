@@ -115,8 +115,10 @@ Deployed 2026-12-07:
   `os.json`, signed with the offline spare key: home1 runs it (updated over
   the house network with `commonty update`, kept, no failed units, its piece
   server connected to the storage Worker).
-- App 0.6 (`app-v0.6`), named by `app.json`: Linux (AppImage, deb), Windows
-  (exe, msi), both Macs (Apple silicon and Intel) and Android (APK).
+- App 0.7 (`app-v0.7`, 2026-12-07), named by `app.json`: Linux (AppImage,
+  deb), Windows (exe, msi), both Macs (Apple silicon and Intel) and Android
+  (APK). The 0.6 AppImage updated itself to it (checked headless: the file
+  became 0.7's, which then found itself newest).
 - Storage, users and alerts Workers redeployed with storage for every member
   and box discovery. Organisations and MLS are compiled out.
 
