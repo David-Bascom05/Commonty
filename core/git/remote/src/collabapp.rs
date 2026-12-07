@@ -510,7 +510,7 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
     let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
     let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo));
     let updates = [repo::Update { src: Some(merged.clone()), dst: base_ref.clone(), force: false }];
-    let (answers, _): (repo::Answers, Loaded) = repo::push_with(c, &git, repo, &local.username, &updates, &listed, &fresh, &kept, &|_, _| false, Some((number, method, &h.served)));
+    let (answers, _): (repo::Answers, Loaded) = repo::push_with(c, &git, repo, &local.username, &updates, &listed, &fresh, &kept, &|_, _| false, Some((number, method, &h.served, local.names_key.as_ref())));
     for (_, a) in answers {
         a?;
     }

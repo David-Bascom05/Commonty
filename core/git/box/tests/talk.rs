@@ -442,3 +442,67 @@ impl commonty_git::talk::Counter for SendCounter {
         Ok((2, self.0.sign(&commonty_git_core::collab::number_message(rid, 2, subject)).to_bytes()))
     }
 }
+
+// The owner opens a pull request from a pushed branch and merges it on this
+// device, each way: the base moves to the merged commit, the merge is
+// recorded, and the branch's commit is in the base
+#[test]
+fn the_owner_merges_a_pull_request() {
+    use commonty_git::app::{Action, Local};
+    let t = tempfile::TempDir::new().unwrap();
+    let p = |s: &str| -> PathBuf { t.path().join(s) };
+    std::fs::create_dir_all(p("home")).unwrap();
+    let storage = p("laptop");
+    let (mut c, _) = Client::init(&storage, "laptop").unwrap();
+    c.add_box(&p("box"), "r", "h", "box").unwrap();
+    c.sync().unwrap();
+    drop(c);
+    let sh = |cwd: &Path, prog: &str, args: &[&str]| {
+        let (ok, out) = run(cwd, &p("home"), &storage, prog, args);
+        assert!(ok, "{prog} {args:?}: {out}");
+        out
+    };
+    sh(t.path(), "git", &["init", "-q", "-b", "main", "w"]);
+    let w = p("w");
+    std::fs::write(w.join("README.md"), "# Demo\n").unwrap();
+    sh(&w, "git", &["add", "-A"]);
+    sh(&w, "git", &["commit", "-q", "-m", "First"]);
+    sh(&w, "git", &["push", "-q", "commonty://ann/demo", "main"]);
+    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+    let ann = Local::new(&p("ann-git"), "ann").with_counter(Arc::new(Numbers(names_key.clone(), std::sync::Mutex::new(0))), Some(names_key.verifying_key().to_bytes()));
+    for (i, method) in ["squash", "merge", "rebase"].iter().enumerate() {
+        let branch = format!("b{i}");
+        sh(&w, "git", &["checkout", "-q", "main"]);
+        sh(&w, "git", &["pull", "-q", "commonty://ann/demo", "main"]);
+        sh(&w, "git", &["checkout", "-q", "-b", &branch]);
+        std::fs::write(w.join(format!("{branch}.txt")), "more\n").unwrap();
+        sh(&w, "git", &["add", "-A"]);
+        sh(&w, "git", &["commit", "-q", "-m", &format!("Add {branch}")]);
+        sh(&w, "git", &["push", "-q", "commonty://ann/demo", &branch]);
+        let mut c = Client::open(&storage).unwrap();
+        let n = ann.run(&mut c, Action::NewPull { repo: "demo".into(), title: format!("Add {branch}"), body: String::new(), base: "main".into(), head: branch.clone(), draft: false }).unwrap()["number"].as_u64().unwrap();
+        let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+        assert_eq!(v["merge"]["ready"], true, "{v}");
+        let m = ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: method.to_string() });
+        assert!(m.is_ok(), "{method}: {m:?}");
+        let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+        assert_eq!(v["state"], "merged", "{v}");
+        drop(c);
+        let out = sh(&w, "git", &["ls-remote", "commonty://ann/demo", "refs/heads/main"]);
+        let tip = out.split_whitespace().next().unwrap().to_string();
+        assert_eq!(tip, v["merged"]["commit"].as_str().unwrap(), "{method}");
+        sh(&w, "git", &["fetch", "-q", "commonty://ann/demo", "main"]);
+        assert!(sh(&w, "git", &["show", "FETCH_HEAD:", "--name-only"]).contains(&format!("{branch}.txt")), "{method}");
+    }
+}
+
+struct Numbers(ed25519_dalek::SigningKey, std::sync::Mutex<u64>);
+
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        use ed25519_dalek::Signer;
+        let mut g = self.1.lock().unwrap();
+        *g += 1;
+        Ok((*g, self.0.sign(&commonty_git_core::collab::number_message(rid, *g, subject)).to_bytes()))
+    }
+}

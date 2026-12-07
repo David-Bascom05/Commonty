@@ -339,10 +339,11 @@ pub fn push(
     push_with(c, git, repo, username, updates, listed, fresh, kept, allow, None)
 }
 
-// What merging a pull request pushes: its number, the method, and other
+// What merging a pull request pushes: its number, the method, other
 // members' records of the repository as the site served them (their
-// reviews), so the move is judged with the pull request's facts
-pub type Merging<'a> = (u64, commonty_git_core::collab::Method, &'a [(Vec<u8>, Signers)]);
+// reviews), and the number counter's key (without it no pull request's
+// opening counts), so the move is judged with the pull request's facts
+pub type Merging<'a> = (u64, commonty_git_core::collab::Method, &'a [(Vec<u8>, Signers)], Option<&'a crate::record::Key>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn push_with(
@@ -422,7 +423,7 @@ pub fn push_with(
     // git shows a protected branch, and what was passed over said in the tip
     if let Some(rid) = meta.as_ref().and_then(|(_, m)| m.rid) {
         let served: &[(Vec<u8>, Signers)] = merging.map(|m| m.2).unwrap_or(&[]);
-        let recs = crate::talk::load(area(c, repo, public).as_mut(), &owner, &rid, &signers, served, None);
+        let recs = crate::talk::load(area(c, repo, public).as_mut(), &owner, &rid, &signers, served, merging.and_then(|m| m.3));
         let acc = crate::talk::access(&owner, public);
         let fold = commonty_git_core::collab::fold(&acc, &recs);
         let rules = crate::protect::rules_of(&acc, &recs, &fold);
@@ -436,7 +437,7 @@ pub fn push_with(
                 }
                 let old = l.target(dst);
                 let pull = match merging {
-                    Some((n, method, _)) => match crate::protect::pull_of(&l, git, &rules, &fold, &acc, n, &owner, old.as_deref(), rec.target.as_deref(), &default_branch) {
+                    Some((n, method, _, _)) => match crate::protect::pull_of(&l, git, &rules, &fold, &acc, n, &owner, old.as_deref(), rec.target.as_deref(), &default_branch) {
                         Some(mut p) => {
                             p.method = method;
                             Some(p)
