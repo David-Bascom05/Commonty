@@ -227,10 +227,14 @@ Decided 2026-12-07 (David):
   a five-minute RS256 token, with GitHub's claims and subject
   (`repo:<owner>/<repo>:environment:<env>`, `:pull_request`,
   `:ref:<ref>`). The controller checks the grant's device speaks for the
-  account whose username owns the repository. A grant is bound to its job:
-  it gives no token once the controller knows the job finished or was
-  cancelled, or once the owner's device says the job ended (`POST /end`,
-  sent when the run is stored); only for the audiences the workflow names
+  account whose username owns the repository. A grant is bound to its job
+  and fails closed: it gives tokens only once the owner's device has begun
+  it (`POST /grants`, `oidc-begin`), and none once that device ends it
+  (`oidc-end`, sent when the run is stored) or the controller sees its
+  placed job finish or cancelled, or no longer knows the job. Both are
+  signed client requests whose nonce is taken once; the record is kept by
+  the grant's nonce until the grant expires. Tokens only for the audiences
+  the workflow names
   (`with: audience:`), or the default (`https://git.commonty.org/<owner>`);
   at most 20 tokens, each with its own `jti`. A grant is material like a
   secret: it follows the mode.

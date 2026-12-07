@@ -210,6 +210,57 @@ pub fn redeemable(grant: &Grant, audience: Option<&str>, ended: bool, count: u64
     }
 }
 
+/// A grant's use as the controller keeps it, keyed by the grant's nonce:
+/// written when the owner's device begins the job's grant, ended by the
+/// owner's device or when the controller sees its placed job finish, kept
+/// until the grant expires (at most LONGEST_GRANT from when it was begun).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Use {
+    pub account: String,
+    pub job: String,
+    /// the controller placed the job (a public job): it must still know it
+    pub placed: bool,
+    pub ended: bool,
+    pub count: u64,
+    pub expires: u64,
+}
+
+impl Use {
+    /// The row for a grant `verify` accepted, begun at `now`.
+    pub fn begin(grant: &Grant, placed: bool, now: u64) -> Use {
+        Use {
+            account: grant.account.clone(),
+            job: grant.job.clone(),
+            placed,
+            ended: false,
+            count: 0,
+            expires: grant.expires.min(now.saturating_add(LONGEST_GRANT)),
+        }
+    }
+
+    /// Ending: only for the grant's own account (the requester must speak
+    /// for `account`, checked by the caller against the names log).
+    pub fn end(&mut self, grant: &Grant, account: &str) -> Result<(), String> {
+        if self.account != grant.account || self.job != grant.job || account != self.account {
+            return Err("not this account's grant".into());
+        }
+        self.ended = true;
+        Ok(())
+    }
+}
+
+/// Whether a grant `verify` accepted may give a token now. Fails closed: a
+/// grant never begun, ended, or whose placed job the controller no longer
+/// knows (`placed_ended` None: pruned) gives none.
+pub fn may_redeem(row: Option<&Use>, grant: &Grant, placed_ended: Option<bool>, audience: Option<&str>, now: u64) -> Result<(), String> {
+    let row = row.ok_or("this grant was never begun")?;
+    if row.account != grant.account || row.job != grant.job || row.expires <= now {
+        return Err("this grant does not match its record".into());
+    }
+    let ended = row.ended || (row.placed && placed_ended != Some(false));
+    redeemable(grant, audience, ended, row.count)
+}
+
 pub fn default_audience(c: &Claims) -> String {
     format!("https://git.commonty.org/{}", c.repository_owner)
 }
@@ -375,6 +426,32 @@ mod tests {
         let mut bad = g.clone();
         bad.job = "nope".into();
         assert!(bad.sign(&SigningKey::from_bytes(&[9; 32])).unwrap().check(1001).is_err());
+    }
+
+    #[test]
+    fn only_begun_unended_grants_redeem() {
+        let g = grant(1000);
+        assert!(may_redeem(None, &g, None, None, 1001).is_err());
+        let mut row = Use::begin(&g, false, 1000);
+        may_redeem(Some(&row), &g, None, None, 1001).unwrap();
+        // another account cannot end it
+        let other = hex::encode([8; 32]);
+        assert!(row.clone().end(&g, &other).is_err());
+        let mut forged = g.clone();
+        forged.account = other.clone();
+        assert!(row.clone().end(&forged, &other).is_err());
+        row.end(&g, &g.account).unwrap();
+        assert!(may_redeem(Some(&row), &g, None, None, 1001).is_err());
+        // a placed job: redeemable while the controller knows it running,
+        // never once it ended or was pruned
+        let placed = Use::begin(&g, true, 1000);
+        may_redeem(Some(&placed), &g, Some(false), None, 1001).unwrap();
+        assert!(may_redeem(Some(&placed), &g, Some(true), None, 1001).is_err());
+        assert!(may_redeem(Some(&placed), &g, None, None, 1001).is_err());
+        // the record outlives no grant
+        let long = Use::begin(&g, false, 0);
+        assert!(long.expires <= LONGEST_GRANT);
+        assert!(may_redeem(Some(&row), &g, None, None, g.expires).is_err());
     }
 
     #[test]
