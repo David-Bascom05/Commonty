@@ -65,7 +65,7 @@ fn random() -> Result<String, String> {
     Ok(hex::encode(seed))
 }
 /// A challenge, then the operation under it.
-fn call(config: &Config, operation: &str, payload: String, key: &SigningKey) -> Result<String, String> {
+pub fn call(config: &Config, operation: &str, payload: String, key: &SigningKey) -> Result<String, String> {
     let challenge: Challenge = serde_json::from_str(&client(config, "challenge", random()?, "null".into(), key)?.payload)
         .map_err(|e| e.to_string())?;
     Ok(client(config, operation, challenge.nonce, payload, key)?.payload)

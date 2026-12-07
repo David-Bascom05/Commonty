@@ -28,6 +28,7 @@ fn main() {
 }
 
 mod enrollment;
+mod jobs;
 
 /// The installed CI executor, called as root with JSON on stdin
 pub struct Installed(pub String);

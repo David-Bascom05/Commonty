@@ -16,6 +16,8 @@ let
     controller_epoch = config.commonty.fleet.controlEpoch;
     endpoint = config.commonty.fleet.controlUrl;
     service_domain = if config.commonty.fleet.sshDomain == null then "" else config.commonty.fleet.sshDomain;
+    # private jobs come through the box's store (docs/design/ci.md)
+    storage_dir = if config.commonty.storage.enable or false then config.commonty.storage.dataDir else "";
     box_id = cfg.boxId;
     box_epoch = cfg.boxEpoch;
     inherit (cfg) capacity headroom;
@@ -283,6 +285,7 @@ in
             ReadWritePaths = [
               cfg.stateDir
             ]
+            ++ lib.optional (config.commonty.storage.enable or false) config.commonty.storage.dataDir
             ++ lib.optionals (has "Ci") [
               (lib.attrByPath [ "commonty" "ci" "stateDir" ] "/var/lib/commonty-ci" config)
               (lib.attrByPath [ "commonty" "ci" "privateDir" ] "/var/lib/commonty-ci-private" config)
@@ -302,7 +305,16 @@ in
             RestrictNamespaces = true;
             LockPersonality = true;
             MemoryDenyWriteExecute = true;
-            CapabilityBoundingSet = "";
+            # the box's store belongs to the storage service's user: private
+            # jobs' sealed objects are read there and results handed to it
+            CapabilityBoundingSet = lib.optionals (config.commonty.storage.enable or false) [
+              "CAP_DAC_OVERRIDE"
+              "CAP_CHOWN"
+            ];
+            AmbientCapabilities = lib.optionals (config.commonty.storage.enable or false) [
+              "CAP_DAC_OVERRIDE"
+              "CAP_CHOWN"
+            ];
           };
         };
         commonty-control-tunnel = lib.mkIf (cfg.tunnelTokenFile != null) {
