@@ -250,11 +250,11 @@ fn bypass_for_pull_requests_only() {
 #[test]
 fn stacks_merge_bottom_first() {
     let prs = vec![
-        Pr { number: 1, base: b"main".to_vec(), head: Some(b"a".to_vec()) },
-        Pr { number: 2, base: b"a".to_vec(), head: Some(b"b".to_vec()) },
-        Pr { number: 3, base: b"b".to_vec(), head: Some(b"c".to_vec()) },
-        Pr { number: 4, base: b"a".to_vec(), head: Some(b"d".to_vec()) },
-        Pr { number: 5, base: b"main".to_vec(), head: None },
+        Pr { number: 1, base: b"main".to_vec(), head: Some(b"a".to_vec()), head_ok: true },
+        Pr { number: 2, base: b"a".to_vec(), head: Some(b"b".to_vec()), head_ok: true },
+        Pr { number: 3, base: b"b".to_vec(), head: Some(b"c".to_vec()), head_ok: true },
+        Pr { number: 4, base: b"a".to_vec(), head: Some(b"d".to_vec()), head_ok: true },
+        Pr { number: 5, base: b"main".to_vec(), head: None, head_ok: false },
     ];
     assert!(!stacked(&prs, &prs[0]));
     assert!(stacked(&prs, &prs[1]) && stacked(&prs, &prs[2]));
@@ -264,8 +264,24 @@ fn stacks_merge_bottom_first() {
     assert_eq!(retarget(&prs, 1), vec![(2, b"main".to_vec()), (4, b"main".to_vec())]);
     assert!(approval_holds(b"p", b"p", true) && !approval_holds(b"p", b"q", true) && approval_holds(b"p", b"q", false));
     // branches based on each other end
-    let cyc = vec![Pr { number: 1, base: b"b".to_vec(), head: Some(b"a".to_vec()) }, Pr { number: 2, base: b"a".to_vec(), head: Some(b"b".to_vec()) }];
+    let cyc = vec![Pr { number: 1, base: b"b".to_vec(), head: Some(b"a".to_vec()), head_ok: true }, Pr { number: 2, base: b"a".to_vec(), head: Some(b"b".to_vec()), head_ok: true }];
     assert_eq!(stack(&cyc, 1).len(), 2);
+}
+
+#[test]
+fn nobody_holds_up_another_by_naming_its_base() {
+    // a stranger's pull request "from" main, or from a branch they did not push
+    assert!(!head_ok(b"main", b"dev", b"main", true, false, true));
+    assert!(!head_ok(b"dev", b"dev", b"main", true, false, true));
+    assert!(!head_ok(b"release", b"main", b"main", true, true, true));
+    assert!(!head_ok(b"feature", b"main", b"main", true, false, false));
+    assert!(!head_ok(b"feature", b"main", b"main", false, false, true));
+    assert!(head_ok(b"feature", b"main", b"main", true, false, true));
+    let prs = vec![
+        Pr { number: 1, base: b"main".to_vec(), head: Some(b"feature".to_vec()), head_ok: true },
+        Pr { number: 9, base: b"dev".to_vec(), head: Some(b"main".to_vec()), head_ok: head_ok(b"main", b"dev", b"main", true, false, true) },
+    ];
+    assert!(!stacked(&prs, &prs[0]));
 }
 
 proptest! {
@@ -297,3 +313,45 @@ proptest! {
         prop_assert!(matches(b"**", &s));
     }
 }
+
+#[test]
+fn names_spelled_otherwise_are_caught() {
+    use commonty_git_core::glob::fold;
+    assert_eq!(fold(b"Secrets/./KEY.EXE. "), b"secrets/key.exe");
+    assert_eq!(fold("ѕecrets\u{200b}/x.ｅｘｅ".as_bytes()), b"secrets/x.exe");
+    assert_eq!(fold(b"a//b/run.exe:stream"), b"a/b/run.exe");
+    let all = main_rules(vec![Rule::Extension { exts: vec![b"exe".to_vec()] }, Rule::FilePath { paths: vec![b"secrets/**".to_vec()] }], vec![]);
+    let caught = |path: &[u8]| {
+        let mut p = push(2, Rung::Write);
+        p.files[0].path = path.to_vec();
+        !allowed(&check(&all, &p))
+    };
+    for path in [&b"bin/x.EXE"[..], b"bin/x.exe.", b"bin/x.exe ", b"bin/x.Exe:zone", "bin/x.е\u{0445}e".as_bytes(), b"Secrets/key", b"./secrets/key", "ѕecrets/key".as_bytes()] {
+        assert!(caught(path), "{}", String::from_utf8_lossy(path));
+    }
+    assert!(!caught(b"src/exe/main.rs") && !caught(b"docs/secrets.md"));
+    // a folder's writers, spelled otherwise
+    let rules = main_rules(vec![Rule::Folder { path: b"firmware".to_vec(), approvals: 0, code_owners: false, writers: vec![key(4)] }], vec![]);
+    let mut p = push(2, Rung::Write);
+    p.files[0].path = b"FirmWare/./boot.c".to_vec();
+    assert!(!allowed(&check(&rules, &p)));
+    // an easier folder rule is never taken by a name that only folds to it
+    let rules = main_rules(vec![pull_rule(1, false), Rule::Folder { path: b"docs".to_vec(), approvals: 0, code_owners: false, writers: vec![] }], vec![]);
+    let mut p = push(2, Rung::Write);
+    p.pull = Some(pr(5, vec![]));
+    p.files[0].path = b"docs/a.md".to_vec();
+    assert!(allowed(&check(&rules, &p)));
+    p.files[0].path = b"DOCS/a.md".to_vec();
+    assert!(!allowed(&check(&rules, &p)));
+    // a ruleset on `release/*` covers `Release/1`; one excluding `old` does not exclude `OLD`
+    let mut rs = main_rules(vec![Rule::Creation], vec![]);
+    rs[0].1.include = vec![b"release/*".to_vec()];
+    rs[0].1.exclude = vec![b"release/old".to_vec()];
+    assert!(rs[0].1.covers(b"refs/heads/Release/1", b"main"));
+    assert!(rs[0].1.covers(b"refs/heads/release/OLD", b"main"));
+    assert!(!rs[0].1.covers(b"refs/heads/release/old", b"main"));
+    // a message that must not say "bot" may not say it in capitals or Cyrillic either
+    let pat = Pattern { op: Op::Contains, negate: true, text: b"bot".to_vec() };
+    assert!(!pat.ok(b"by BOT") && !pat.ok("by bоt".as_bytes()) && pat.ok(b"by me"));
+}
+

@@ -11,13 +11,24 @@ pub struct Pr {
     pub base: Vec<u8>,
     // its branch, in this repository; a fork's branches stack on nothing here
     pub head: Option<Vec<u8>>,
+    // whether its branch may hold others up at all (`head_ok`): without this
+    // anyone could open a pull request "from" main and stop every other
+    pub head_ok: bool,
+}
+
+// Whether a pull request's branch may be the one others are stacked on: a
+// branch that is in this repository, is not the default branch nor its own
+// base, is covered by no ruleset, and whose tip its author was allowed to
+// write (they pushed it, or they have Write).
+pub fn head_ok(head: &[u8], base: &[u8], default_branch: &[u8], exists: bool, protected: bool, author_may_write_tip: bool) -> bool {
+    exists && !protected && author_may_write_tip && head != default_branch && head != base
 }
 
 // the open pull request whose branch `pr` is based on: the one below it
 pub fn below(prs: &[Pr], pr: &Pr) -> Option<u64> {
     let mut best: Option<u64> = None;
     for p in prs {
-        if p.number != pr.number && p.head.as_deref() == Some(pr.base.as_slice()) {
+        if p.number != pr.number && p.head_ok && p.head.as_deref() == Some(pr.base.as_slice()) {
             // two open pull requests from one branch: the older (lower number)
             if best.is_none_or(|b| p.number < b) {
                 best = Some(p.number);

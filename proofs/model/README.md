@@ -762,15 +762,13 @@ Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_l
 `commonty-git-core` `collab.rs`, `protect.rs`, `stack.rs`). Record ids are any linear order; a
 write's `ok` is "its signature checks out and its writer's rung allows it", decided by the caller.
 
-- `Git.Collab.counted_mono`, `counted_set`, `counted_ok`, `counted_chain`: a register write counts
-  only if allowed and number 1 or a counted write holds the number before it; holding more records
-  never stops one counting, the counted writes depend only on the set held, and a counted write at
-  `n` has counted writes at every number below (nobody jumps ahead).
-- `Git.Collab.winner_set`, `winner_unique`, `winner_exists`: a register's value is a function of the
-  set of records held.
+- `Git.Collab.winner_set`, `winner_unique`, `winner_exists`: a register's value (each write judged
+  by its author's rung at the access record it names) is a function of the set of records held.
 - `Git.Collab.reg_no_rollback`, `box_cannot_forge`: more records never give an older value, and
-  whatever a box answers only signed, allowed writes count: a lying box can only withhold.
-- `Git.Collab.next_write_counts`, `next_write_wins`: a write one past the value its writer saw counts.
+  whatever a box answers the value is a write someone allowed made: a lying box can only withhold.
+- `Git.Collab.unauthorized_ignored`, `never_loses_protection`: writes their authors could not make
+  change nothing; a ruleset never loses its value to them.
+- `Git.Collab.next_write_wins`: a write one past the value its writer saw becomes it, or a later one.
 - `Git.Collab.counter_distinct`: the counter never gives a number twice in a repository, nor 0.
 - `Git.Collab.honest_never_disputed`, `thread_unique`: with unforgeable tickets and an honest
   counter no number is claimed twice; whatever the counter does, a reader shows one thread a number.
@@ -779,7 +777,7 @@ write's `ok` is "its signature checks out and its writer's rung allows it", deci
 - `Git.Collab.protected_no_rollback`, `protected_served`: tips counted only when they pass the rules
   they name and the reader holds those rules: the served tip passes, and more records never give
   an older tip.
-- `Git.Collab.merge_bottom_first`, `retarget_unstacks`, `approval_sticks`, `approval_stale`: stacks
+- `Git.Collab.merge_bottom_first`, `strangers_hold_nobody`, `retarget_unstacks`, `approval_sticks`, `approval_stale`: stacks
   merge bottom first, those above move to the merged one's base, and approvals stick to the change.
 
 Not modelled: that the Rust loops compute these definitions, the byte encodings, and the rules'

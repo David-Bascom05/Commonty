@@ -5,19 +5,18 @@ import Git.Tips
 Issues and pull requests as the fold of signed records (`commonty-git-core` `collab.rs`,
 `protect.rs`, `stack.rs`; git.md, Collaboration).
 
-Registers. A changing value (a title, an issue's state, a label being on) is a register: each
-write names a number, and counts only if its writer may write it (`ok`: the signature, and the
-writer's rung in the access record) and it is number 1 or a counted write holds the number
-before it. The register's value is its counted write last in the order "number, then record".
+Registers. A changing value (a title, an issue's state, a label being on, a ruleset) is a
+register: each write names a number and the access record it was made under, and counts only if
+its writer's rung there allowed it (`ok`, with the signature). The register's value is its
+allowed write last in the order "number, then record".
 
-* `counted_mono`: holding more records never makes a counted write stop counting.
-* `counted_chain`: a counted write at number `n` has counted writes at every number below it:
-  nobody jumps ahead of values they never saw.
-* `counted_ok`: only writes their writers may make count (a box that lies cannot make one).
-* `winner_set`, `winner_unique`: the value depends only on the set of records held.
+* `winner_set`, `winner_unique`, `winner_exists`: the value depends only on the set held.
 * `reg_no_rollback`: holding more records never gives an older value; so a box that withholds
   records can only hold a reader back, never move it.
-* `next_write_counts`: a write one past the value a writer saw counts.
+* `unauthorized_ignored`, `never_loses_protection`: writes their authors could not make change
+  nothing, so a ruleset never loses its value to them.
+* `box_cannot_forge`: the value is always a write someone allowed made.
+* `next_write_wins`: a write one past the value a writer saw becomes it, or something later does.
 
 Numbers (git.md, Numbers). The counter gives numbers per repository, one after another, and
 signs each with the hash of the record it goes to.
@@ -41,6 +40,8 @@ Branch protection.
 Stacks.
 
 * `merge_bottom_first`: a pull request based on another open one's branch cannot merge.
+* `strangers_hold_nobody`: pull requests whose branch is not one to stack on (a stranger's
+  "from main") never stop another merging.
 * `retarget_unstacks`: once the one below merges, those based on it move to its base and are
   stacked only as far as it was.
 * `approval_sticks`: an approval counts for a rebase that leaves the change as it was.
@@ -52,6 +53,9 @@ namespace Git.Collab
 
 variable {R : Type*} [LinearOrder R]
 
+/-- A register write: its record, its number, and whether its author's rung at the access record
+it names allowed it (with its signature checking out). That is a fact of the write alone: the
+access record is append-only, so the rung at an index never changes. -/
 structure W (R : Type*) where
   id : R
   seq : ℕ
@@ -59,64 +63,18 @@ structure W (R : Type*) where
 
 def key (w : W R) : Lex (ℕ × R) := toLex (w.seq, w.id)
 
-/-- The writes of a list that count. -/
-inductive Counted (S : List (W R)) : W R → Prop
-  | first {w} : w ∈ S → w.ok = true → w.seq = 1 → Counted S w
-  | next {v w} : w ∈ S → w.ok = true → Counted S v → w.seq = v.seq + 1 → Counted S w
-
-omit [LinearOrder R] in
-theorem counted_mem {S : List (W R)} {w : W R} (h : Counted S w) : w ∈ S ∧ w.ok = true := by
-  cases h with
-  | first hm hok _ => exact ⟨hm, hok⟩
-  | next hm hok _ _ => exact ⟨hm, hok⟩
-
-omit [LinearOrder R] in
-theorem counted_ok {S : List (W R)} {w : W R} (h : Counted S w) : w.ok = true :=
-  (counted_mem h).2
-
-omit [LinearOrder R] in
-theorem counted_seq_pos {S : List (W R)} {w : W R} (h : Counted S w) : 1 ≤ w.seq := by
-  cases h with
-  | first _ _ hs => omega
-  | next _ _ _ hs => omega
-
-omit [LinearOrder R] in
-theorem counted_mono {S T : List (W R)} (hST : S ⊆ T) {w : W R} (h : Counted S w) :
-    Counted T w := by
-  induction h with
-  | first hm hok hs => exact Counted.first (hST hm) hok hs
-  | next hm hok _ hs ih => exact Counted.next (hST hm) hok ih hs
-
-omit [LinearOrder R] in
-theorem counted_set {S T : List (W R)} (hs : ∀ x, x ∈ S ↔ x ∈ T) {w : W R} :
-    Counted S w ↔ Counted T w :=
-  ⟨counted_mono (fun x h => (hs x).1 h), counted_mono (fun x h => (hs x).2 h)⟩
-
-omit [LinearOrder R] in
-theorem counted_chain {S : List (W R)} {w : W R} (h : Counted S w) :
-    ∀ k, 1 ≤ k → k ≤ w.seq → ∃ v, Counted S v ∧ v.seq = k := by
-  induction h with
-  | @first w hm hok hs =>
-    intro k h1 h2
-    exact ⟨w, Counted.first hm hok hs, by omega⟩
-  | @next v w hm hok hv hs ih =>
-    intro k h1 h2
-    rcases Nat.lt_or_ge k w.seq with hk | hk
-    · exact ih k h1 (by omega)
-    · exact ⟨w, Counted.next hm hok hv hs, by omega⟩
-
-/-- The register's value: a counted write no counted write comes after. -/
+/-- The register's value: an allowed write no allowed write comes after. -/
 def IsWinner (S : List (W R)) (w : W R) : Prop :=
-  Counted S w ∧ ∀ v, Counted S v → key v ≤ key w
+  w ∈ S ∧ w.ok = true ∧ ∀ v ∈ S, v.ok = true → key v ≤ key w
 
 theorem winner_unique_key {S : List (W R)} {a b : W R} (ha : IsWinner S a) (hb : IsWinner S b) :
     key a = key b :=
-  le_antisymm (hb.2 a ha.1) (ha.2 b hb.1)
+  le_antisymm (hb.2.2 a ha.1 ha.2.1) (ha.2.2 b hb.1 hb.2.1)
 
 /-- The value depends only on the set of records held, not their order or repeats. -/
 theorem winner_set {S T : List (W R)} (hs : ∀ x, x ∈ S ↔ x ∈ T) {a b : W R}
     (ha : IsWinner S a) (hb : IsWinner T b) : key a = key b :=
-  le_antisymm (hb.2 a ((counted_set hs).1 ha.1)) (ha.2 b ((counted_set hs).2 hb.1))
+  le_antisymm (hb.2.2 a ((hs a).1 ha.1) ha.2.1) (ha.2.2 b ((hs b).2 hb.1) hb.2.1)
 
 omit [LinearOrder R] in
 theorem key_inj {a b : W R} (h : key a = key b) : a.seq = b.seq ∧ a.id = b.id := by
@@ -128,41 +86,57 @@ theorem key_inj {a b : W R} (h : key a = key b) : a.seq = b.seq ∧ a.id = b.id 
 theorem winner_unique {S T : List (W R)} (hs : ∀ x, x ∈ S ↔ x ∈ T)
     (hid : ∀ x ∈ T, ∀ y ∈ T, x.id = y.id → x = y) {a b : W R}
     (ha : IsWinner S a) (hb : IsWinner T b) : a = b :=
-  hid a ((hs a).1 (counted_mem ha.1).1) b (counted_mem hb.1).1 (key_inj (winner_set hs ha hb)).2
+  hid a ((hs a).1 ha.1) b hb.1 (key_inj (winner_set hs ha hb)).2
 
-/-- A list with a counted write has a value. -/
-theorem winner_exists {S : List (W R)} {w : W R} (h : Counted S w) : ∃ a, IsWinner S a := by
+/-- A list with an allowed write has a value. -/
+theorem winner_exists {S : List (W R)} {w : W R} (hw : w ∈ S) (hok : w.ok = true) :
+    ∃ a, IsWinner S a := by
   classical
-  let C := (S.filter fun x => decide (Counted S x)).toFinset
-  have hne : C.Nonempty := ⟨w, by simp [C, (counted_mem h).1, h]⟩
+  let C := (S.filter fun x => x.ok).toFinset
+  have hne : C.Nonempty := ⟨w, by simp [C, hw, hok]⟩
   obtain ⟨a, ha, hmax⟩ := Finset.exists_max_image C key hne
-  have hca : Counted S a := (by simpa [C] using ha : a ∈ S ∧ Counted S a).2
-  exact ⟨a, hca, fun v hv => hmax v (by simp [C, (counted_mem hv).1, hv])⟩
+  have ha' : a ∈ S ∧ a.ok = true := by simpa [C] using ha
+  exact ⟨a, ha'.1, ha'.2, fun v hv hvok => hmax v (by simp [C, hv, hvok])⟩
 
 /-- Holding more records never gives an older value. A box that withholds records answers a
 subset of what was written: the reader's value is never ahead of the truth, and once it holds
 more it moves only forward. -/
 theorem reg_no_rollback {S T : List (W R)} (hST : S ⊆ T) {a b : W R} (ha : IsWinner S a)
     (hb : IsWinner T b) : key a ≤ key b :=
-  hb.2 a (counted_mono hST ha.1)
+  hb.2.2 a (hST ha.1) ha.2.1
 
-/-- A write one past the value its writer saw counts once held. -/
-theorem next_write_counts {S : List (W R)} {w v : W R} (hw : IsWinner S w) (hok : v.ok = true)
-    (hs : v.seq = w.seq + 1) : Counted (S ++ [v]) v :=
-  Counted.next (by simp) hok (counted_mono (fun x h => List.mem_append_left _ h) hw.1) hs
+/-- Writes their authors could not make are passed over, and nothing else changes: they never
+move a value, nor make one fall back to an older. -/
+theorem unauthorized_ignored (S U : List (W R)) (hU : ∀ u ∈ U, u.ok = false) (w : W R) :
+    IsWinner (S ++ U) w ↔ IsWinner S w := by
+  constructor
+  · rintro ⟨hm, hok, hmax⟩
+    rcases List.mem_append.1 hm with hm | hm
+    · exact ⟨hm, hok, fun v hv hvok => hmax v (List.mem_append_left _ hv) hvok⟩
+    · exact absurd hok (by simp [hU w hm])
+  · rintro ⟨hm, hok, hmax⟩
+    refine ⟨List.mem_append_left _ hm, hok, fun v hv hvok => ?_⟩
+    rcases List.mem_append.1 hv with hv | hv
+    · exact hmax v hv hvok
+    · exact absurd hvok (by simp [hU v hv])
 
-/-- And it becomes the value, unless writes already held past it count now too. -/
-theorem next_write_wins {S : List (W R)} {w v : W R} (hw : IsWinner S w) (hok : v.ok = true)
-    (hs : v.seq = w.seq + 1) {b : W R} (hb : IsWinner (S ++ [v]) b) : key v ≤ key b :=
-  hb.2 v (next_write_counts hw hok hs)
+/-- So a ruleset (or any register) never loses its value to writes of people who may not make
+them, whatever they hold, however numbered: a reader holding `S` and then also `U` keeps its
+value; only an allowed write moves it, and only forward. -/
+theorem never_loses_protection (S U : List (W R)) (hU : ∀ u ∈ U, u.ok = false) {a : W R}
+    (ha : IsWinner S a) : IsWinner (S ++ U) a :=
+  (unauthorized_ignored S U hU a).2 ha
 
-omit [LinearOrder R] in
-/-- What a reader folds: its own records and a box's answer, each kept only if its signature
-checks out (`ok` includes that). Whatever a box sends, every counted write was signed by
-someone who may write it. -/
+/-- A write one past the value its writer saw becomes the value, or something after it does. -/
+theorem next_write_wins {S : List (W R)} {w v : W R} (_hw : IsWinner S w) (hok : v.ok = true)
+    {b : W R} (hb : IsWinner (S ++ [v]) b) : key v ≤ key b :=
+  hb.2.2 v (by simp) hok
+
+/-- What a reader folds: its own records and a box's answer. Whatever a box sends, the value is
+a write someone allowed made, from one of the two. -/
 theorem box_cannot_forge (own answer : List (W R)) {w : W R}
-    (h : Counted (own ++ answer) w) : w.ok = true ∧ (w ∈ own ∨ w ∈ answer) :=
-  ⟨counted_ok h, List.mem_append.1 (counted_mem h).1⟩
+    (h : IsWinner (own ++ answer) w) : w.ok = true ∧ (w ∈ own ∨ w ∈ answer) :=
+  ⟨h.2.1, List.mem_append.1 h.1⟩
 
 /-! ## Numbers -/
 
@@ -348,20 +322,38 @@ structure Pr (B : Type*) where
   number : ℕ
   base : B
   head : Option B
+  /-- its branch is one others may stack on: in this repository, not the default branch nor its
+  base, unprotected, its tip written by its author (`stack::head_ok`) -/
+  headOk : Bool
 
 variable {B : Type*} [DecidableEq B]
 
 /-- Based on another open pull request's branch. -/
 def stacked (prs : List (Pr B)) (p : Pr B) : Prop :=
-  ∃ q ∈ prs, q.number ≠ p.number ∧ q.head = some p.base
+  ∃ q ∈ prs, q.number ≠ p.number ∧ q.headOk = true ∧ q.head = some p.base
 
 /-- A pull request may merge only when nothing is below it. -/
 def mayMerge (prs : List (Pr B)) (p : Pr B) : Prop := ¬ stacked prs p
 
 omit [DecidableEq B] in
 theorem merge_bottom_first {prs : List (Pr B)} {p q : Pr B} (hq : q ∈ prs)
-    (hne : q.number ≠ p.number) (hhead : q.head = some p.base) : ¬ mayMerge prs p :=
-  fun h => h ⟨q, hq, hne, hhead⟩
+    (hne : q.number ≠ p.number) (hok : q.headOk = true) (hhead : q.head = some p.base) :
+    ¬ mayMerge prs p :=
+  fun h => h ⟨q, hq, hne, hok, hhead⟩
+
+omit [DecidableEq B] in
+/-- Pull requests whose branch is not one to stack on hold nobody up: adding any number of them
+(say, a stranger's "from main") never stops a pull request merging. -/
+theorem strangers_hold_nobody (prs extra : List (Pr B)) (hx : ∀ q ∈ extra, q.headOk = false)
+    (p : Pr B) : mayMerge (prs ++ extra) p ↔ mayMerge prs p := by
+  unfold mayMerge stacked
+  constructor
+  · intro h ⟨q, hq, hne, hok, hh⟩
+    exact h ⟨q, List.mem_append_left _ hq, hne, hok, hh⟩
+  · intro h ⟨q, hq, hne, hok, hh⟩
+    rcases List.mem_append.1 hq with hq | hq
+    · exact h ⟨q, hq, hne, hok, hh⟩
+    · simp [hx q hq] at hok
 
 /-- After `m` merges: it leaves the open ones, and each based on its branch moves to its base. -/
 def afterMerge (prs : List (Pr B)) (m : Pr B) : List (Pr B) :=
@@ -372,12 +364,13 @@ def afterMerge (prs : List (Pr B)) (m : Pr B) : List (Pr B) :=
 open pull request other than `m` from the branch `m` was based on. -/
 theorem retarget_unstacks {prs : List (Pr B)} {m p : Pr B}
     (hst : stacked (afterMerge prs m) { p with base := m.base }) :
-    ∃ q ∈ prs, q.number ≠ m.number ∧ q.head = some m.base := by
-  obtain ⟨q', hq', _, hh⟩ := hst
+    ∃ q ∈ prs, q.number ≠ m.number ∧ q.headOk = true ∧ q.head = some m.base := by
+  obtain ⟨q', hq', _, hok, hh⟩ := hst
   simp only [afterMerge, List.mem_map, List.mem_filter, decide_eq_true_eq] at hq'
   obtain ⟨q, ⟨hq, hqm⟩, rfl⟩ := hq'
-  refine ⟨q, hq, hqm, ?_⟩
-  split_ifs at hh <;> simpa using hh
+  refine ⟨q, hq, hqm, ?_, ?_⟩
+  · split_ifs at hok <;> simpa using hok
+  · split_ifs at hh <;> simpa using hh
 
 /-- Whether an approval made at one revision counts now: stale approvals kept, or the same change. -/
 def approvalHolds {P : Type*} [DecidableEq P] (approved now : P) (dismissStale : Bool) : Bool :=

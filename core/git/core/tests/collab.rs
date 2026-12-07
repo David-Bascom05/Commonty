@@ -31,11 +31,11 @@ fn pull(n: u64, base: &str, branch: &str) -> Body {
 }
 
 fn set(thread: u64, field: Field, key: &[u8], seq: u64, value: &[u8]) -> Body {
-    Body::Set(Set { thread, field, key: key.to_vec(), seq, value: value.to_vec() })
+    Body::Set(Set { thread, field, key: key.to_vec(), seq, access: 0, value: value.to_vec() })
 }
 
 fn public() -> Access {
-    Access { public: true, rungs: vec![(key(1), Rung::Owner), (key(2), Rung::Write), (key(3), Rung::Comment)] }
+    Access { public: true, rungs: vec![(key(1), Rung::Owner), (key(2), Rung::Write), (key(3), Rung::Comment)], ..Default::default() }
 }
 
 #[test]
@@ -142,14 +142,44 @@ fn a_thread_is_its_opening_and_what_follows() {
 }
 
 #[test]
-fn a_register_cannot_jump_ahead_of_what_its_writer_saw() {
+fn an_unauthorized_write_never_moves_or_drops_a_value() {
+    use commonty_git_core::protect::{Enforcement, Rule, Ruleset, Target};
+    let ruleset = |rules: Vec<Rule>| Ruleset { target: Target::Branch, enforcement: Enforcement::Active, include: vec![b"~DEFAULT_BRANCH".to_vec()], exclude: vec![], rules, bypass: vec![] }.encode();
+    let rules = |v: &[u8]| set(0, Field::Ruleset, b"main", 1, v);
+    let at_seq = |b: Body, seq: u64| match b {
+        Body::Set(mut st) => {
+            st.seq = seq;
+            Body::Set(st)
+        }
+        b => b,
+    };
     let recs = vec![
-        rec(5, at(1, 0), 10, open(1, "x")),
-        rec(3, at(2, 0), 11, set(1, Field::State, b"", 1, &[1])),
-        // number 5 with nothing at 2..4 counts for nothing
-        rec(2, at(3, 0), 12, set(1, Field::State, b"", 5, &[0])),
+        rec(1, at(1, 0), 10, at_seq(rules(&ruleset(vec![Rule::NonFastForward])), 1)),
+        // a writer without Manage, below, at and above the owner's number
+        rec(2, at(2, 0), 11, at_seq(rules(b""), 1)),
+        rec(2, at(0, 0), 11, at_seq(rules(b""), 2)),
+        rec(6, at(3, 0), 11, at_seq(rules(b""), 9)),
+        // and the owner's next one, written past them
+        rec(1, at(4, 0), 12, at_seq(rules(&ruleset(vec![Rule::NonFastForward, Rule::Deletion])), 2)),
     ];
-    assert_eq!(fold(&public(), &recs).threads[0].state, 1);
+    let honest: Vec<Rec> = recs.iter().filter(|r| r.author == key(1)).cloned().collect();
+    let (f, g) = (fold(&public(), &recs), fold(&public(), &honest));
+    assert_eq!(f.rulesets, g.rulesets);
+    assert_eq!(f.rulesets.len(), 1);
+    assert_eq!(f.regs, g.regs);
+}
+
+#[test]
+fn a_write_is_judged_at_the_access_record_it_names() {
+    // key 2 had Manage from change 1 until change 5, when it was taken away
+    let acc = Access { public: true, rungs: vec![(key(1), Rung::Owner)], history: vec![(key(1), Rung::Owner, 0, u64::MAX), (key(2), Rung::Manage, 1, 5)], newest: 6 };
+    let block = |seq: u64, access: u64, who: u8| Body::Set(Set { thread: 0, field: Field::Block, key: vec![who; 32], seq, access, value: vec![1] });
+    // made while it had Manage: counts after, too
+    let f = fold(&acc, &[rec(2, at(1, 0), 10, block(1, 3, 7))]);
+    assert_eq!(f.blocked, vec![[7; 32]]);
+    // made under a change after it lost it, or one not held yet: never
+    let f = fold(&acc, &[rec(2, at(1, 0), 10, block(1, 5, 7)), rec(1, at(2, 0), 10, block(1, 9, 8))]);
+    assert!(f.blocked.is_empty());
 }
 
 #[test]
@@ -177,7 +207,7 @@ fn a_number_given_twice_is_shown_as_such() {
 
 #[test]
 fn a_private_repository_takes_only_its_people() {
-    let private = Access { public: false, rungs: vec![(key(1), Rung::Owner), (key(3), Rung::Comment), (key(4), Rung::Read)] };
+    let private = Access { public: false, rungs: vec![(key(1), Rung::Owner), (key(3), Rung::Comment), (key(4), Rung::Read)], ..Default::default() };
     let recs = vec![rec(6, at(1, 0), 10, open(1, "stranger")), rec(4, at(2, 0), 10, open(2, "reader")), rec(3, at(3, 0), 10, open(3, "commenter"))];
     let f = fold(&private, &recs);
     assert_eq!(f.threads.iter().map(|t| t.number).collect::<Vec<_>>(), vec![3]);

@@ -11,11 +11,13 @@
 // device signed it, in this repository".
 //
 // Changing values are registers: a write names its register (thread, field,
-// key) and a number one past a write it saw. A write counts only when one at
-// the number before it counts (or it is the first), so nobody can jump ahead
-// of a value they never saw, and the register's value is its counted write
-// with the highest (number, record). Ties are concurrent writes; the higher
-// record wins, as for tips.
+// key), a number one past the value its writer saw, and the access record
+// (its index) it was made under. Each write is judged by itself: it counts
+// when its author's rung at that access record allowed it, whatever else is
+// held. The register's value is its counted write with the highest (number,
+// record); ties are concurrent writes, the higher record winning, as for
+// tips. A write someone could not make never moves a value, nor makes one
+// fall back to an older (proofs/model/Git/Collab.lean, `unauthorized_ignored`).
 
 use crate::wire::{line_ok, text_ok, In, Out};
 
@@ -184,6 +186,8 @@ pub struct Set {
     pub field: Field,
     pub key: Vec<u8>,
     pub seq: u64,
+    // the index of the newest access record change its writer held (0: none)
+    pub access: u64,
     pub value: Vec<u8>,
 }
 
@@ -299,6 +303,7 @@ impl Body {
                 o.u8(s.field as u8);
                 o.bytes(&s.key);
                 o.var(s.seq);
+                o.var(s.access);
                 o.bytes(&s.value);
             }
             Body::Revision { thread, n, head, base, patch } => {
@@ -356,8 +361,9 @@ impl Body {
                 let field = Field::from(i.u8()?)?;
                 let key = i.bytes(MOST_NAME)?.to_vec();
                 let seq = i.var()?;
+                let access = i.var()?;
                 let value = i.bytes(MOST_TEXT)?.to_vec();
-                Body::Set(Set { thread, field, key, seq, value })
+                Body::Set(Set { thread, field, key, seq, access, value })
             }
             K_REVISION => {
                 let thread = number(i)?;
@@ -698,13 +704,20 @@ pub struct Rec {
 }
 
 // Who may do what, for the fold: each account's rung in the newest access
-// record the reader holds. On a public repository every member reads, and
+// record the reader holds, and for register writes, at the access record
+// each was made under (`history`). On a public repository every member reads, and
 // may open and comment (who may post, and blocks, are checked when a record
 // is taken in, not here: what was taken stays, as on GitHub).
 #[derive(Clone, Debug, Default)]
 pub struct Access {
     pub public: bool,
     pub rungs: Vec<(Key, Rung)>,
+    // (account, rung, from, until): the rung held from the access record's
+    // change `from` up to (not including) `until`. Empty: no access record,
+    // the rungs above stand for every index.
+    pub history: Vec<(Key, Rung, u64, u64)>,
+    // the newest index the reader holds: a write naming a later one waits
+    pub newest: u64,
 }
 
 impl Access {
@@ -725,8 +738,34 @@ impl Access {
 
     // may write things of their own: issues, comments, reviews, reactions
     pub fn posts(&self, k: &Key) -> bool {
-        let r = self.rung(k);
+        self.posts_as(self.rung(k))
+    }
+
+    pub fn posts_as(&self, r: Rung) -> bool {
         r >= Rung::Comment || (self.public && r >= Rung::Read)
+    }
+
+    // the rung at access record index `at`; none for an index not held yet
+    pub fn rung_at(&self, k: &Key, at: u64) -> Rung {
+        if self.history.is_empty() {
+            return self.rung(k);
+        }
+        if at > self.newest {
+            return Rung::None;
+        }
+        let mut i = 0;
+        while i < self.history.len() {
+            let (who, r, from, until) = self.history[i];
+            if who == *k && from <= at && at < until {
+                return r;
+            }
+            i += 1;
+        }
+        if self.public {
+            Rung::Read
+        } else {
+            Rung::None
+        }
     }
 }
 
@@ -749,37 +788,29 @@ pub fn reg_of(r: &Rec, s: &Set) -> Reg {
     }
 }
 
-// The counted writes of one register, given who may write each: the first
-// numbers, then each number only while one at the number before it counts.
-// Returns the winner: the highest (number, record).
+// A register's value among its writes, each with whether its author could
+// make it: the highest (number, record) of those that could. A write that
+// could not is passed over, never anything else.
 pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize> {
     let mut best: Option<usize> = None;
-    let mut level = 1u64;
-    loop {
-        let mut any = false;
-        let mut i = 0;
-        while i < writes.len() {
-            let (seq, at, ok) = writes[i];
-            if ok && seq == level {
-                any = true;
-                let better = match best {
-                    None => true,
-                    Some(b) => {
-                        let (bs, ba, _) = writes[b];
-                        seq > bs || (seq == bs && at > ba)
-                    }
-                };
-                if better {
-                    best = Some(i);
+    let mut i = 0;
+    while i < writes.len() {
+        let (seq, at, ok) = writes[i];
+        if ok {
+            let better = match best {
+                None => true,
+                Some(b) => {
+                    let (bs, ba, _) = writes[b];
+                    seq > bs || (seq == bs && at > ba)
                 }
+            };
+            if better {
+                best = Some(i);
             }
-            i += 1;
         }
-        if !any {
-            return best;
-        }
-        level += 1;
+        i += 1;
     }
+    best
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -900,8 +931,8 @@ pub struct Fold {
 
 // the rung a register write needs, and whether the thread's author (or the
 // target record's author) may write it anyway
-fn may_set(acc: &Access, who: &Key, f: Field, value: &[u8], thread_author: Option<&Key>, target_author: Option<&Key>, kind: Option<Kind>) -> bool {
-    let r = acc.rung(who);
+#[allow(clippy::too_many_arguments)]
+fn may_set(acc: &Access, r: Rung, who: &Key, f: Field, value: &[u8], thread_author: Option<&Key>, target_author: Option<&Key>, kind: Option<Kind>) -> bool {
     let own_thread = thread_author == Some(who);
     let own_target = target_author == Some(who);
     match f {
@@ -917,7 +948,7 @@ fn may_set(acc: &Access, who: &Key, f: Field, value: &[u8], thread_author: Optio
             _ => (own_target && target_author.is_some()) || r >= Rung::Manage,
         },
         Field::Resolved => own_thread || own_target || r >= Rung::Write,
-        Field::Reaction => acc.posts(who),
+        Field::Reaction => acc.posts_as(r),
         Field::LabelDef | Field::MilestoneDef => r >= Rung::Comment,
         Field::Posting | Field::Block | Field::Ruleset => r >= Rung::Manage,
     }
@@ -1115,9 +1146,9 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
         let writes: Vec<(u64, Ref, bool)> = group
             .iter()
             .map(|(_, r, s)| {
+                let rung = acc.rung_at(&r.author, s.access);
                 let ok = in_thread
-                    && may_set(acc, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind)
-                    && (!field.per_author() || acc.posts(&r.author));
+                    && may_set(acc, rung, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind);
                 (s.seq, r.at, ok)
             })
             .collect();
@@ -1293,8 +1324,8 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
     }
 }
 
-// The number the next write to a register takes: one past its counted
-// winner, so it counts as soon as it is held
+// The number the next write to a register takes: one past its value, so
+// it becomes the value as soon as it is held (unless another came meanwhile)
 pub fn next_seq(f: &Fold, reg: &Reg) -> u64 {
     let mut i = 0;
     while i < f.regs.len() {

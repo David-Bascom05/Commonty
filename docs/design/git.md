@@ -322,11 +322,13 @@ Picked while building (2026-12-07), for David to review.
   edits of a comment, hiding and deleting, resolving a conversation, each
   person's reactions, dismissing a review, auto-merge; and on the repository,
   label and milestone definitions, who may post, blocks and rulesets. A write
-  names a number and counts only if a counted write holds the number before
-  it, so nobody jumps ahead of a value they never saw; the value is the
-  counted write with the highest number, then the higher record. A record
-  counts only while its author's account lists the device and its rung
-  allows it, in the newest access record the reader holds:
+  names a number (one past the value its writer saw) and the access record
+  change it was made under, and is judged by itself: it counts when its
+  author's rung there allowed it. The value is the counted write with the
+  highest number, then the higher record, so a write someone could not make
+  never moves a value or makes it fall back (a ruleset never loses its rules
+  to one). Other records count while their author's account lists the device
+  and its rung allows it, in the newest access record the reader holds:
   - anyone who may post: open, comment, review, react, and edit, close or
     reopen their own issue or pull request;
   - Comment: titles, state, labels, assignees, milestones, review requests,
@@ -336,6 +338,15 @@ Picked while building (2026-12-07), for David to review.
   - Manage: deleting others' things, who may post, blocks, rulesets.
 - Who may post, locks, blocks and rates are checked when a record is taken
   in (box and app), not in the fold: what was taken stays, as on GitHub.
+- A pull request holds others up as the one below them only when its branch
+  is in the repository, is neither the default branch nor its own base, is
+  covered by no ruleset, and its tip was written by its author (or they have
+  Write): nobody stops another's merge by opening one "from" its base.
+- Rules compare file paths and ref names as written and also folded (ASCII
+  case, fullwidth and Cyrillic or Greek look-alikes, invisible characters,
+  `.` segments, trailing dots and spaces, an NTFS `:stream`), whichever is
+  stricter: `bin/X.EXE.` is an `.exe`, `Secrets/./key` is under `secrets/`,
+  and a name only folding to an easier folder rule never gets it.
 - A pull request's revisions are numbered as registers are (n counts while
   n - 1 does), by its author or someone with Write. Each carries the head
   and base commits and the change's patch id (`git patch-id --stable`), which

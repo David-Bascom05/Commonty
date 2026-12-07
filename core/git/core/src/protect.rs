@@ -10,7 +10,7 @@
 // pusher, for that rule; such a push says so in its signed tip record.
 
 use crate::collab::{Key, Method, Rung};
-use crate::glob::matches;
+use crate::glob::{fold, matches};
 use crate::wire::{line_ok, In, Out};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,14 +60,24 @@ pub struct Pattern {
 }
 
 impl Pattern {
+    fn hit(&self, text: &[u8], s: &[u8]) -> bool {
+        match self.op {
+            Op::StartsWith => s.starts_with(text),
+            Op::EndsWith => s.ends_with(text),
+            Op::Contains => text.is_empty() || s.windows(text.len()).any(|w| w == text),
+            Op::Glob => matches(text, s),
+        }
+    }
+
+    // Failing closed both ways: what must match matches only as written;
+    // what must not match must not match even as folded (glob::fold), so
+    // "BOT" or a Cyrillic "bоt" is still a "bot".
     pub fn ok(&self, s: &[u8]) -> bool {
-        let m = match self.op {
-            Op::StartsWith => s.starts_with(&self.text),
-            Op::EndsWith => s.ends_with(&self.text),
-            Op::Contains => self.text.is_empty() || s.windows(self.text.len()).any(|w| w == self.text.as_slice()),
-            Op::Glob => matches(&self.text, s),
-        };
-        m != self.negate
+        if self.negate {
+            !(self.hit(&self.text, s) || self.hit(&fold(&self.text), &fold(s)))
+        } else {
+            self.hit(&self.text, s)
+        }
     }
 }
 
@@ -424,14 +434,21 @@ impl Ruleset {
             Target::Tag => b"refs/tags/",
         };
         let Some(short) = refname.strip_prefix(prefix) else { return false };
+        // as written, or folded (glob::fold: case, look-alikes): a ruleset
+        // only restricts, so covering more fails closed
         let hit = |pats: &Vec<Vec<u8>>| {
             pats.iter().any(|p| match p.as_slice() {
                 b"~ALL" => true,
-                b"~DEFAULT_BRANCH" => self.target == Target::Branch && short == default_branch,
-                _ => matches(p, short),
+                b"~DEFAULT_BRANCH" => self.target == Target::Branch && (short == default_branch || fold(short) == fold(default_branch)),
+                _ => matches(p, short) || matches(&fold(p), &fold(short)),
             })
         };
-        self.enforcement != Enforcement::Disabled && hit(&self.include) && !hit(&self.exclude)
+        let excluded = self.exclude.iter().any(|p| match p.as_slice() {
+            b"~ALL" => true,
+            b"~DEFAULT_BRANCH" => self.target == Target::Branch && short == default_branch,
+            _ => matches(p, short),
+        });
+        self.enforcement != Enforcement::Disabled && hit(&self.include) && !excluded
     }
 }
 
@@ -535,12 +552,36 @@ pub fn may_bypass(rs: &Ruleset, rule: u8, actor: &Key, rung: Rung, via_pull: boo
 }
 
 // a path under a folder rule's path (`docs`, `docs/`, or a file's own path)
-fn under(folder: &[u8], path: &[u8]) -> bool {
+fn under_exact(folder: &[u8], path: &[u8]) -> bool {
     let f = folder.strip_suffix(b"/").unwrap_or(folder);
     path.starts_with(f) && (path.len() == f.len() || path[f.len()] == b'/')
 }
 
-fn deepest_folder<'a>(rs: &[&'a Ruleset], path: &[u8]) -> Option<&'a Rule> {
+// as written, or folded (glob::fold): for what a folder restricts
+fn under(folder: &[u8], path: &[u8]) -> bool {
+    under_exact(folder, path) || under_exact(&fold(folder), &fold(path))
+}
+
+// what a file needs from folder rules: the deepest folder matching as
+// written decides, and a folder matching only once folded may only add to
+// that (a file spelled like `DOCS/` never takes `docs/`'s easier rule)
+fn folder_need(rs: &[&Ruleset], path: &[u8], otherwise: u8) -> (u8, bool) {
+    let exact = deepest_by(rs, path, under_exact);
+    let folded = deepest_by(rs, path, under);
+    let of = |r: Option<&Rule>| match r {
+        Some(Rule::Folder { approvals, code_owners, .. }) => (*approvals, *code_owners),
+        _ => (otherwise, false),
+    };
+    let (a, c) = of(exact);
+    let (b, d) = of(folded);
+    if exact == folded {
+        (a, c)
+    } else {
+        (a.max(b), c || d)
+    }
+}
+
+fn deepest_by<'a>(rs: &[&'a Ruleset], path: &[u8], under: fn(&[u8], &[u8]) -> bool) -> Option<&'a Rule> {
     let mut best: Option<&Rule> = None;
     let mut len = 0;
     for r in rs.iter().flat_map(|r| r.rules.iter()) {
@@ -603,10 +644,7 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                             need = *approvals;
                         }
                         for f in &p.files {
-                            match deepest_folder(&active, &f.path) {
-                                Some(Rule::Folder { approvals: a, .. }) => need = need.max(*a),
-                                _ => need = need.max(*approvals),
-                            }
+                            need = need.max(folder_need(&active, &f.path, *approvals).0);
                         }
                         let counts = |a: &Approval| a.rung >= Rung::Write && a.who != pr.author && (a.current || !*dismiss_stale);
                         let got = pr.approvals.iter().filter(|a| counts(a)).count();
@@ -629,7 +667,7 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                             broke(R_PULL, "the pull request below this one in its stack must merge first".into());
                         }
                         for f in &p.files {
-                            let folder_owners = matches!(deepest_folder(&active, &f.path), Some(Rule::Folder { code_owners: true, .. }));
+                            let folder_owners = folder_need(&active, &f.path, 0).1;
                             if (owners_needed || folder_owners) && !f.owners.is_empty() && !pr.approvals.iter().any(|a| counts(a) && f.owners.contains(&a.who)) {
                                 broke(R_PULL, format!("{} needs a code owner's approval", short(&f.path)));
                                 owners_needed = false;
@@ -689,7 +727,8 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                 }
                 Rule::FilePath { paths } => {
                     for f in &p.files {
-                        if paths.iter().any(|pat| matches(pat, &f.path)) {
+                        // as written, or folded (glob::fold): `Secrets/./KEY.` is `secrets/key`
+                        if paths.iter().any(|pat| matches(pat, &f.path) || matches(&fold(pat), &fold(&f.path))) {
                             broke(R_FILE_PATH, format!("{} may not be changed", short(&f.path)));
                         }
                     }
@@ -701,8 +740,12 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                 }
                 Rule::Extension { exts } => {
                     for f in &p.files {
-                        let ext = f.path.rsplit(|b| *b == b'.').next().filter(|_| f.path.contains(&b'.'));
-                        if f.size > 0 && ext.is_some_and(|e| exts.iter().any(|x| x.as_slice() == e)) {
+                        // the file's name folded (case, look-alikes, trailing dots,
+                        // a stream after ':'), its extension after the last dot
+                        let folded = fold(&f.path);
+                        let name = folded.rsplit(|b| *b == b'/').next().unwrap_or(&[]);
+                        let ext = name.rsplit(|b| *b == b'.').next().filter(|_| name.contains(&b'.'));
+                        if f.size > 0 && ext.is_some_and(|e| exts.iter().any(|x| fold(x.strip_prefix(b".").unwrap_or(x)) == e)) {
                             broke(R_EXTENSION, format!("{}: files of that kind may not be added", short(&f.path)));
                         }
                     }
