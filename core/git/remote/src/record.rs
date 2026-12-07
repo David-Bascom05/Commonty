@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Key = [u8; 32];
 
 const TIP_MAGIC: &[u8; 4] = b"CGT1";
+// with what branch protection needs (Protection), after the time
+const TIP_MAGIC_PROTECTED: &[u8; 4] = b"CGT2";
+pub const MOST_RULES: usize = 100;
 const TIP_CONTEXT: &[u8] = b"commonty git tip v1\0";
 const META_MAGIC: &[u8; 4] = b"CGM1";
 // the same with the repository's opaque id (git.md, Numbers) after the default branch
@@ -66,14 +69,32 @@ pub struct TipRecord {
     pub force: bool,
     // the device's clock, for people to read only
     pub time: u64,
+    pub protection: Protection,
     pub signer: Key,
     pub sig: [u8; 64],
+}
+
+// What a push says for branch protection (git.md, Branch protection), signed
+// with it: the pull request it merges, the ruleset writes it was judged by
+// (every one the pushing device held), and the rules it passed over by
+// bypass, so everyone sees who bypassed what.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Protection {
+    pub pull: u64,
+    pub rules: Vec<commonty_git_core::collab::Ref>,
+    pub bypassed: Vec<(String, u8)>,
+}
+
+impl Protection {
+    pub fn is_empty(&self) -> bool {
+        *self == Protection::default()
+    }
 }
 
 impl TipRecord {
     fn body(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(TIP_MAGIC);
+        w.raw(if self.protection.is_empty() { TIP_MAGIC } else { TIP_MAGIC_PROTECTED });
         w.raw(&self.owner);
         w.str(&self.repo);
         w.str(&self.refname);
@@ -92,6 +113,20 @@ impl TipRecord {
         w.str(self.target.as_deref().unwrap_or(""));
         w.bool(self.force);
         w.u64(self.time);
+        if !self.protection.is_empty() {
+            let p = &self.protection;
+            w.u64(p.pull);
+            w.u64(p.rules.len() as u64);
+            for r in &p.rules {
+                w.raw(&r.batch);
+                w.u64(r.index as u64);
+            }
+            w.u64(p.bypassed.len() as u64);
+            for (name, rule) in &p.bypassed {
+                w.str(name);
+                w.u8(*rule);
+            }
+        }
         w.raw(&self.signer);
         w.buf
     }
@@ -112,7 +147,9 @@ impl TipRecord {
 
     pub fn decode(bytes: &[u8]) -> Option<TipRecord> {
         let mut r = Reader::new(bytes);
-        if r.raw(4).ok()? != TIP_MAGIC {
+        let magic = r.raw(4).ok()?;
+        let protected = magic == TIP_MAGIC_PROTECTED;
+        if magic != TIP_MAGIC && !protected {
             return None;
         }
         let owner = r.hash().ok()?;
@@ -135,6 +172,31 @@ impl TipRecord {
         let target = r.string().ok()?;
         let force = r.bool().ok()?;
         let time = r.u64().ok()?;
+        let mut protection = Protection::default();
+        if protected {
+            protection.pull = r.u64().ok()?;
+            let n = r.count(17).ok()?;
+            if n > MOST_RULES {
+                return None;
+            }
+            for _ in 0..n {
+                let batch: [u8; 16] = r.raw(16).ok()?.try_into().ok()?;
+                let index = r.u64().ok()?;
+                if index > u16::MAX as u64 {
+                    return None;
+                }
+                protection.rules.push(commonty_git_core::collab::Ref { batch, index: index as u16 });
+            }
+            let n = r.count(2).ok()?;
+            if n > MOST_RULES {
+                return None;
+            }
+            for _ in 0..n {
+                let name = r.string().ok()?;
+                let rule = r.u8().ok()?;
+                protection.bypassed.push((name, rule));
+            }
+        }
         let signer = r.hash().ok()?;
         let sig: [u8; 64] = r.raw(64).ok()?.try_into().ok()?;
         if !r.done() {
@@ -150,6 +212,7 @@ impl TipRecord {
             target: (!target.is_empty()).then_some(target),
             force,
             time,
+            protection,
             signer,
             sig,
         };
@@ -560,6 +623,7 @@ mod tests {
             target: Some("a".repeat(40)),
             force: true,
             time: 99,
+            protection: Protection::default(),
             signer: [0; 32],
             sig: [0; 64],
         }

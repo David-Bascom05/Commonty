@@ -1,0 +1,354 @@
+// Branch protection on a device and on a box (git.md, Branch protection):
+// the facts a push brings, worked out with git (its new commits, the files it
+// changes, the pull request it merges), judged by commonty_git_core::protect
+// against the rulesets the repository's records hold.
+//
+// Enforced twice. The pushing device refuses a push the rules refuse, with
+// git's "protected branch hook declined", and signs into its tip record the
+// ruleset writes it was judged by and any rules it passed over by bypass.
+// Every reader (a box serving the repository, a device listing it) checks a
+// tip again against the rulesets it names, which it must hold: a tip that
+// does not pass, or names rules it does not hold, does not count, so a
+// modified client only fools itself. A box also refuses a tip that, when it
+// first saw it, did not name every ruleset the box held then.
+
+use crate::gitcli::Git;
+use crate::record::{Protection, TipRecord};
+use commonty_git_core::collab::{self, Access, Field, Fold, Kind, Rec, Ref, Rung, Verdict};
+use commonty_git_core::protect::{self, Approval, Broken, Commit, File, Pull, Push, Ruleset};
+use std::collections::BTreeMap;
+
+// every ruleset write held, by record: (name, rules, the write's number)
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    pub writes: BTreeMap<Ref, (Vec<u8>, Option<Ruleset>, u64)>,
+    // the value of each ruleset register: its name -> the write
+    pub current: BTreeMap<Vec<u8>, Ref>,
+}
+
+// The ruleset writes held whose author could make them (Manage, judged as
+// the fold judges register writes), and each ruleset's value. A tip naming
+// another write counts not.
+pub fn rules_of(acc: &Access, recs: &[Rec], fold: &Fold) -> Rules {
+    let mut r = Rules::default();
+    for (reg, _, at) in &fold.regs {
+        if reg.thread == 0 && reg.field == Field::Ruleset as u8 {
+            r.current.insert(reg.key.clone(), *at);
+        }
+    }
+    for rec in recs {
+        if let collab::Body::Set(s) = &rec.body {
+            let may = acc.rung_at(&rec.author, rec.stamp.unwrap_or(acc.newest)) >= Rung::Manage;
+            if s.thread == 0 && s.field == Field::Ruleset && may {
+                let set = if s.value.is_empty() { None } else { Ruleset::decode(&s.value) };
+                r.writes.insert(rec.at, (s.key.clone(), set, s.seq));
+            }
+        }
+    }
+    r
+}
+
+impl Rules {
+    // what a push names: every ruleset's current write
+    pub fn named(&self) -> Vec<Ref> {
+        self.current.values().copied().collect()
+    }
+
+    // the rulesets a tip naming `refs` is judged by; None if it names one not held
+    pub fn by(&self, refs: &[Ref]) -> Option<Vec<(Vec<u8>, Ruleset)>> {
+        let mut out = Vec::new();
+        for r in refs {
+            let (name, set, _) = self.writes.get(r)?;
+            if let Some(s) = set {
+                out.push((name.clone(), s.clone()));
+            }
+        }
+        Some(out)
+    }
+
+    // whether `refs` names, for every ruleset held, its current write
+    pub fn fresh(&self, refs: &[Ref]) -> bool {
+        self.current.values().all(|c| refs.contains(c))
+    }
+}
+
+fn hexbytes(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
+}
+
+// the commits `new` brings that `old` (or, for a new ref, the default
+// branch) does not reach, and the files changed from there
+pub fn changes(git: &Git, old: Option<&str>, new: &str, default_tip: Option<&str>) -> Result<(Vec<Commit>, Vec<File>), String> {
+    let since = old.or(default_tip);
+    let mut args: Vec<String> = vec!["log".into(), "-z".into(), "--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%G?%x1f%B".into(), new.into()];
+    if let Some(s) = since {
+        args.push("--not".into());
+        args.push(s.into());
+    }
+    let o = git.cmd().args(&args).output().map_err(|e| format!("git: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("git log: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    let mut commits = Vec::new();
+    for entry in o.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let f: Vec<&[u8]> = entry.splitn(6, |b| *b == 0x1f).collect();
+        if f.len() < 6 {
+            continue;
+        }
+        let id = String::from_utf8_lossy(f[0]).trim().to_string();
+        commits.push(Commit {
+            id: hexbytes(&id),
+            merge: f[1].split(|b| *b == b' ').filter(|p| !p.is_empty()).count() > 1,
+            // a good signature from a key git trusts here
+            signed: f[4] == b"G",
+            message: f[5].to_vec(),
+            author_email: f[2].to_vec(),
+            committer_email: f[3].to_vec(),
+        });
+    }
+    // the files: against where it started, or for a new ref with nothing to
+    // start from, every file it holds
+    let base = match since {
+        Some(s) => git.cmd().args(["merge-base", s, new]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()),
+        None => None,
+    };
+    let list = match &base {
+        Some(b) => git.cmd().args(["diff-tree", "-r", "-z", "--no-renames", "--name-only", b, new]).output(),
+        None => git.cmd().args(["ls-tree", "-r", "-z", "--name-only", new]).output(),
+    }
+    .map_err(|e| format!("git: {e}"))?;
+    let mut files = Vec::new();
+    for p in list.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let path = String::from_utf8_lossy(p).into_owned();
+        let size = git
+            .cmd()
+            .args(["cat-file", "-s", &format!("{new}:{path}")])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+            .unwrap_or(0);
+        files.push(File { path: p.to_vec(), size, owners: vec![] });
+    }
+    Ok((commits, files))
+}
+
+// CODEOWNERS on the base (the first of .commonty/, .github/, the top,
+// docs/): the owners of each file, the last matching line deciding, as on
+// GitHub; `who` gives an @username's key
+pub fn code_owners(git: &Git, base: &str, files: &mut [File], who: &dyn Fn(&str) -> Option<[u8; 32]>) {
+    let text = [".commonty/CODEOWNERS", ".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
+        .iter()
+        .find_map(|p| {
+            git.cmd().args(["cat-file", "-p", &format!("{base}:{p}")]).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| o.stdout)
+        });
+    let Some(text) = text else { return };
+    let text = String::from_utf8_lossy(&text);
+    let mut lines: Vec<(String, Vec<[u8; 32]>)> = Vec::new();
+    for l in text.lines() {
+        let l = l.split('#').next().unwrap_or("").trim();
+        let mut words = l.split_whitespace();
+        let Some(pat) = words.next() else { continue };
+        let owners = words.filter_map(|w| w.strip_prefix('@')).filter_map(who).collect();
+        lines.push((pat.to_string(), owners));
+    }
+    for f in files.iter_mut() {
+        let path = String::from_utf8_lossy(&f.path).into_owned();
+        for (pat, owners) in &lines {
+            if owner_match(pat, &path) {
+                f.owners = owners.clone();
+            }
+        }
+    }
+}
+
+fn owner_match(pat: &str, path: &str) -> bool {
+    let anchored = pat.starts_with('/');
+    let p = pat.trim_start_matches('/');
+    let p = if p.ends_with('/') { format!("{p}**") } else { p.to_string() };
+    let g = |p: &str| commonty_git_core::glob::matches(p.as_bytes(), path.as_bytes());
+    if anchored || p.contains('/') {
+        g(&p) || g(&format!("{p}/**"))
+    } else {
+        g(&format!("**/{p}")) || g(&p) || g(&format!("**/{p}/**")) || g(&format!("{p}/**"))
+    }
+}
+
+// The facts of a pull request a push merges, from the fold: approvals from
+// people with Write, judged against its newest revision's change; requests
+// for changes not dismissed; conversations not resolved
+pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_to_date: bool, method: collab::Method, stacked: bool) -> Option<Pull> {
+    let t = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull)?;
+    let last = t.revisions.last()?;
+    let patch_of = |rev: u64| t.revisions.iter().find(|r| r.n == rev).map(|r| r.patch.clone());
+    // each reviewer's newest review counts
+    let mut newest: BTreeMap<[u8; 32], &collab::Review> = BTreeMap::new();
+    for r in &t.reviews {
+        if r.verdict != Verdict::Comment && r.dismissed.is_none() {
+            newest.insert(r.author, r);
+        }
+    }
+    let approvals = newest
+        .values()
+        .filter(|r| r.verdict == Verdict::Approve)
+        .map(|r| Approval { who: r.author, rung: acc.rung(&r.author), current: patch_of(r.rev) == Some(last.patch.clone()) })
+        .collect();
+    let changes_requested = newest.values().any(|r| r.verdict == Verdict::Changes && acc.rung(&r.author) >= Rung::Write);
+    let unresolved = t.comments.iter().filter(|c| matches!(&c.line, Some((_, Some(_), None))) && !c.resolved && c.hidden == 0).count() as u32;
+    let _ = pusher;
+    Some(Pull {
+        author: t.author,
+        last_pusher: last.author,
+        approvals,
+        changes_requested,
+        unresolved,
+        checks: vec![],
+        up_to_date,
+        deployed: vec![],
+        method,
+        stacked,
+    })
+}
+
+pub struct Judged {
+    pub broken: Vec<Broken>,
+    pub bypassed: Vec<(String, u8)>,
+}
+
+// The whole check of one ref's move
+#[allow(clippy::too_many_arguments)]
+pub fn judge(
+    git: &Git,
+    sets: &[(Vec<u8>, Ruleset)],
+    refname: &str,
+    default_branch: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+    forced: bool,
+    actor: [u8; 32],
+    rung: Rung,
+    pull: Option<Pull>,
+    who: &dyn Fn(&str) -> Option<[u8; 32]>,
+) -> Result<Judged, String> {
+    let covering: Vec<(Vec<u8>, Ruleset)> = sets.iter().filter(|(_, r)| r.covers(refname.as_bytes(), default_branch.as_bytes())).cloned().collect();
+    if covering.is_empty() {
+        return Ok(Judged { broken: vec![], bypassed: vec![] });
+    }
+    let default_tip = git.rev_parse(&format!("refs/heads/{default_branch}")).ok();
+    let (commits, mut files) = match new {
+        Some(n) => changes(git, old, n, default_tip.as_deref().filter(|_| old.is_none()))?,
+        None => (vec![], vec![]),
+    };
+    if let Some(base) = old.or(default_tip.as_deref()) {
+        code_owners(git, base, &mut files, who);
+    }
+    let push = Push {
+        refname: refname.as_bytes().to_vec(),
+        default_branch: default_branch.as_bytes().to_vec(),
+        created: old.is_none() && new.is_some(),
+        deleted: new.is_none(),
+        forced,
+        actor,
+        rung,
+        commits,
+        files,
+        pull,
+        queued: false,
+    };
+    let broken = protect::check(&covering, &push);
+    if !protect::allowed(&broken) {
+        return Err(protect::refusal(refname.as_bytes(), &broken));
+    }
+    let bypassed = protect::bypassed(&broken).into_iter().map(|(n, r)| (String::from_utf8_lossy(&n).into_owned(), r)).collect();
+    Ok(Judged { broken, bypassed })
+}
+
+// What a reader asks of a tip: it names rules it holds, it passes them, and
+// it says every rule it passed over
+#[allow(clippy::too_many_arguments)]
+pub fn tip_passes(
+    git: &Git,
+    rules: &Rules,
+    rec: &TipRecord,
+    prev_target: Option<&str>,
+    default_branch: &str,
+    actor: [u8; 32],
+    rung: Rung,
+    pull: Option<Pull>,
+    who: &dyn Fn(&str) -> Option<[u8; 32]>,
+) -> bool {
+    let Some(sets) = rules.by(&rec.protection.rules) else { return false };
+    let forced = rec.force;
+    match judge(git, &sets, &rec.refname, default_branch, prev_target, rec.target.as_deref(), forced, actor, rung, pull, who) {
+        Ok(j) => j.bypassed.iter().all(|b| rec.protection.bypassed.contains(b)),
+        Err(_) => false,
+    }
+}
+
+pub fn protection(rules: &Rules, pull: u64, bypassed: Vec<(String, u8)>) -> Protection {
+    Protection { pull, rules: rules.named(), bypassed }
+}
+
+// Whether one tip record counts for a reader holding `l` (its ref's other
+// records), `git` (the commits), the repository's records (`recs`, `fold`)
+// and who may do what (`acc`): a tip with no rules covering its ref and none
+// named counts as before; any other passes `tip_passes` with the pull request
+// it merges worked out from the fold.
+#[allow(clippy::too_many_arguments)]
+pub fn counts(
+    l: &crate::repo::Loaded,
+    git: &Git,
+    rules: &Rules,
+    fold: &Fold,
+    acc: &Access,
+    id: &commonty_git_core::tips::Id,
+    rec: &TipRecord,
+    who: &dyn Fn(&str) -> Option<[u8; 32]>,
+) -> bool {
+    // the repository record's default branch, by its short name
+    let default_branch = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
+    let covering = rules.current.values().filter_map(|r| rules.writes.get(r)).filter_map(|(_, s, _)| s.as_ref()).any(|s| s.covers(rec.refname.as_bytes(), default_branch.as_bytes()));
+    if !covering && rec.protection.rules.is_empty() {
+        return true;
+    }
+    let _ = id;
+    let prev_target = rec
+        .prev
+        .and_then(|p| l.refs.get(&rec.refname).and_then(|v| v.iter().find(|(i, _)| *i == p)).and_then(|(_, t)| t.target.clone()));
+    // the actor: the account that signed it. Tips count only from the
+    // owner's devices until organisations' repositories are served (access.rs
+    // on the box judges those by the access record), so the owner, at Owner
+    let actor = rec.owner;
+    let rung = Rung::Owner;
+    let pull = if rec.protection.pull != 0 {
+        let up_to_date = match (prev_target.as_deref(), rec.target.as_deref()) {
+            (Some(base), Some(head)) => git.is_ancestor(base, head).unwrap_or(false),
+            _ => true,
+        };
+        let prs: Vec<commonty_git_core::stack::Pr> = fold
+            .threads
+            .iter()
+            .filter(|t| t.kind == Kind::Pull && t.state == 0 && t.merged.is_none())
+            .map(|t| {
+                let head = t.head.as_ref().filter(|h| h.fork.is_none()).map(|h| h.branch.clone());
+                let ok = head.as_ref().is_some_and(|h| {
+                    let name = format!("refs/heads/{}", String::from_utf8_lossy(h));
+                    let protected = rules.current.values().filter_map(|r| rules.writes.get(r)).filter_map(|(_, s, _)| s.as_ref()).any(|s| s.covers(name.as_bytes(), default_branch.as_bytes()));
+                    commonty_git_core::stack::head_ok(h, &t.base, default_branch.as_bytes(), l.target(&name).is_some(), protected, t.author == rec.owner || acc.rung(&t.author) >= Rung::Write)
+                });
+                commonty_git_core::stack::Pr { number: t.number, base: t.base.clone(), head, head_ok: ok }
+            })
+            .collect();
+        let me = prs.iter().find(|p| p.number == rec.protection.pull);
+        let stacked = me.is_some_and(|p| commonty_git_core::stack::stacked(&prs, p));
+        let method = fold.threads.iter().find(|t| t.number == rec.protection.pull).and_then(|t| t.merged.as_ref()).map(|m| m.method).unwrap_or(collab::Method::Merge);
+        match pull_facts(fold, acc, rec.protection.pull, &rec.signer, up_to_date, method, stacked) {
+            Some(p) => Some(p),
+            None => return false,
+        }
+    } else {
+        None
+    };
+    tip_passes(git, rules, rec, prev_target.as_deref(), &default_branch, actor, rung, pull, who)
+}

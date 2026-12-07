@@ -255,7 +255,8 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
     if let Err(e) = c.sync() {
         eprintln!("git: not synced first: {e}");
     }
-    let (l, _) = local.fill(c, repo)?;
+    let (mut l, _) = local.fill(c, repo)?;
+    protected(c, local, repo, &mut l);
     for r in l.refused.iter().filter(|r| !r.contains("pieces could be read")) {
         eprintln!("git {repo}: left out, did not check out: {r}");
     }
@@ -378,4 +379,39 @@ fn push(
     }
     let a: Vec<Value> = answers.into_iter().map(|(dst, r)| json!([dst, r.err()])).collect();
     Ok(Reply::Json(json!({ "answers": a })))
+}
+
+// Branch protection, as every reader checks it (git.md): a tip that does not
+// pass the rules it names, or names rules this device does not hold, does
+// not count here, whatever a box served. Other members' reviews of a public
+// repository come from the site, checked here again.
+fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
+    let Some(rid) = l.meta.as_ref().and_then(|(_, m)| m.rid) else { return };
+    let public = l.meta.as_ref().is_some_and(|(_, m)| m.public);
+    let owner = c.owner();
+    let signers = c.signers();
+    let served = match (&local.site, public) {
+        (Some(site), true) => crate::talk::fetch(site, &local.username, repo).unwrap_or_default(),
+        _ => vec![],
+    };
+    let recs = crate::talk::load(repo::area(c, repo, public).as_mut(), &owner, &rid, &signers, &served, None);
+    if recs.is_empty() {
+        return;
+    }
+    let acc = crate::talk::access(&owner, public);
+    let fold = commonty_git_core::collab::fold(&acc, &recs);
+    let rules = crate::protect::rules_of(&acc, &recs, &fold);
+    let git = Git::at(&local.bare(repo));
+    let mut drop = Vec::new();
+    for (id, rec) in l.refs.values().flatten() {
+        if !crate::protect::counts(l, &git, &rules, &fold, &acc, id, rec, &|_| None) {
+            drop.push(*id);
+        }
+    }
+    for v in l.refs.values_mut() {
+        v.retain(|(id, _)| !drop.contains(id));
+    }
+    for id in drop {
+        l.refused.push(format!("tips/{}: refused by branch protection", crate::record::hex(&id)));
+    }
 }

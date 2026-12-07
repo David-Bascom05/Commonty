@@ -405,6 +405,32 @@ Picked while building (2026-12-07), for David to review.
   Readers check every batch again against the writer's account and the
   counter's tickets against the names key, and fold what checks out.
 
+### How protection is enforced
+
+Built 2026-12-07 (`commonty_git::protect`), for David to review.
+
+- A tip record carries, signed (`CGT2`), the pull request it merges, every
+  ruleset write the pushing device held (each ruleset's current write), and
+  the rules it passed over by bypass.
+- The pushing device judges each ref's move by those rulesets, from the
+  commits the push brings (`git log`, with `%G?` saying whether git trusts
+  a signature here), the files changed since the old tip (for a new ref, since
+  the default branch), CODEOWNERS on the base (`.commonty/`, `.github/`, the
+  top or `docs/`), and for a merge the pull request's approvals, requests
+  for changes, unresolved conversations and stack. A refused move answers
+  git's `protected branch hook declined`, one line naming each rule.
+- Every reader (a box serving a public repository, a device listing any of
+  its own) takes a tip only if it passes the rulesets it names, which the
+  reader must hold as written by someone with Manage, and names every rule
+  it passed over. A box also requires a tip it first sees to name every
+  ruleset write the box held before that pass, so a client that leaves
+  rules out is refused by the boxes; a reader offline cannot tell that on
+  its own (a ruleset write and a push have no order it can check).
+- Not yet: required checks and deployments come with CI's check records
+  (ci.md), and the merge queue with merging in the app; until then a rule
+  needing them refuses, failing closed. Commit signatures count only when git
+  on the machine trusts the key.
+
 ### Storing pushes
 
 The intended approach, an engineering choice for the build (as OpenAI's

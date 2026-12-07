@@ -36,6 +36,19 @@ pub struct Talk {
     pub batches: Arc<Vec<String>>,
     // their writers' account chains, by key (hex): readers check against them
     pub accounts: Arc<BTreeMap<String, Vec<u8>>>,
+    // their records, for branch protection (openings without tickets checked)
+    pub recs: Arc<Vec<collab::Rec>>,
+}
+
+fn recs_of(held: &[Held]) -> Vec<collab::Rec> {
+    let mut recs = Vec::new();
+    for (_, _, _, o) in held {
+        let batch: [u8; 16] = o.id[..16].try_into().unwrap_or([0; 16]);
+        for (i, r) in o.records.iter().enumerate() {
+            recs.push(collab::Rec { at: collab::Ref { batch, index: i as u16 }, author: o.author, time: o.header.time, stamp: None, body: r.clone() });
+        }
+    }
+    recs
 }
 
 // every other member's batches for repositories, by (owner, repository):
@@ -138,13 +151,7 @@ pub fn intake(
     // the rules, from what is held: only the owner (Manage and above) sets
     // who may post, blocks and locks, and their batches are all in by now,
     // so what others add changes none of it and one fold serves the pass
-    let mut recs = Vec::new();
-    for (_, _, _, o) in &held {
-        let batch: [u8; 16] = o.id[..16].try_into().unwrap_or([0; 16]);
-        for (i, r) in o.records.iter().enumerate() {
-            recs.push(collab::Rec { at: collab::Ref { batch, index: i as u16 }, author: o.author, time: o.header.time, stamp: None, body: r.clone() });
-        }
-    }
+    let recs = recs_of(&held);
     let fold = collab::fold(&Access { public: true, rungs: vec![(*owner, Rung::Owner)], ..Default::default() }, &recs);
     let mut sorted = others.to_vec();
     sorted.sort();
@@ -263,7 +270,8 @@ pub fn intake(
             accounts.insert(hex(a), b);
         }
     }
+    let recs = recs_of(&held);
     let mut ids: Vec<String> = held.into_iter().map(|h| h.0).collect();
     ids.sort();
-    Talk { batches: Arc::new(ids), accounts: Arc::new(accounts) }
+    Talk { batches: Arc::new(ids), accounts: Arc::new(accounts), recs: Arc::new(recs) }
 }
