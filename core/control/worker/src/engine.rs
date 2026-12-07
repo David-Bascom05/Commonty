@@ -14,6 +14,8 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// How long a controller reply stands
+pub const REPLY_SECONDS: u64 = 90;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub fleet: String,
@@ -149,7 +151,9 @@ impl Engine {
             sender: 0,
             epoch: self.state.epoch,
             sequence: self.replies,
-            expires: now.saturating_add(120),
+            // well inside what a box takes (wire.rs, 120 seconds ahead of
+            // its own clock): a box a second behind still takes the reply
+            expires: now.saturating_add(REPLY_SECONDS),
             operation: nonce,
             payload,
             signature: String::new(),

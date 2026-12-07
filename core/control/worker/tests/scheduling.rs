@@ -1195,3 +1195,18 @@ fn a_box_taken_out_is_never_pinned_back_and_cannot_send_a_release() {
     // the other box is untouched
     send_release(&mut back, &c, &d, 1, &release, &contracts, 106).unwrap();
 }
+
+#[test]
+fn a_box_whose_clock_is_a_little_behind_still_takes_the_controllers_reply() {
+    let (mut e, c) = setup();
+    let r = request(&c, &hash(150), "challenge", "null".into(), 1000);
+    let reply = e.client(&c, &r, accounts(), "home", 1000, &key(1)).unwrap();
+    // the box's clock runs from a few seconds behind to well ahead
+    for box_now in [995, 999, 1000, 1001, 1080] {
+        reply.verify(&public(1), &c.fleet, &r.subject, box_now).unwrap();
+    }
+    // a reply claiming to stand far longer than any reply does is refused
+    let mut long = reply.clone();
+    long.expires = 1000 + 600;
+    assert!(long.verify(&public(1), &c.fleet, &r.subject, 1000).is_err());
+}
