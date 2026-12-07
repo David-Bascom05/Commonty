@@ -393,6 +393,33 @@ pub fn push(
             records.retain(|(d, _)| d != dst);
         }
     }
+    // branch protection: each move judged by the repository's rulesets (only
+    // its owner writes them, so their own records hold them all), refused as
+    // git shows a protected branch, and what was passed over said in the tip
+    if let Some(rid) = meta.as_ref().and_then(|(_, m)| m.rid) {
+        let recs = crate::talk::load(area(c, repo, public).as_mut(), &owner, &rid, &signers, &[], None);
+        let acc = crate::talk::access(&owner, public);
+        let fold = commonty_git_core::collab::fold(&acc, &recs);
+        let rules = crate::protect::rules_of(&acc, &recs, &fold);
+        if !rules.current.is_empty() {
+            let default_branch = meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
+            let sets = rules.by(&rules.named()).unwrap_or_default();
+            for (dst, a) in answers.iter_mut() {
+                let Some((_, rec)) = records.iter_mut().find(|(d, _)| d == dst) else { continue };
+                if a.is_err() {
+                    continue;
+                }
+                let old = l.target(dst);
+                let judged = crate::protect::judge(git, &sets, dst, &default_branch, old.as_deref(), rec.target.as_deref(), rec.force, owner, commonty_git_core::collab::Rung::Owner, None, &|_| None);
+                match judged {
+                    Ok(j) => rec.protection = crate::protect::protection(&rules, 0, j.bypassed),
+                    // git's helper answers one line a ref
+                    Err(e) => *a = Err(e.split('\n').map(str::trim).collect::<Vec<_>>().join("; ")),
+                }
+            }
+            records.retain(|(d, _)| answers.iter().any(|(x, a)| x == d && a.is_ok()));
+        }
+    }
     let have: Vec<String> = l
         .refs
         .values()
@@ -640,6 +667,7 @@ fn record(
         target,
         force,
         time,
+        protection: Default::default(),
         signer: [0; 32],
         sig: [0; 64],
     }

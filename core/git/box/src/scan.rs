@@ -383,7 +383,8 @@ impl Scanner {
         // a record signed by a device since revoked counts no more
         let l = load(&mut Public::new(vec![kept.clone()], repo));
         let dir = self.shared.state.join("repos").join(hex(owner)).join(format!("{repo}.git"));
-        let Some((_, meta)) = &l.meta else { return Ok(None) };
+        let Some((_, meta)) = l.meta.clone() else { return Ok(None) };
+        let meta = &meta;
         if !meta.public {
             // gone private: nothing of it stays here in the clear
             self.unserve(Some(owner), &meta.username, repo, Some(&dir));
@@ -431,6 +432,58 @@ impl Scanner {
             done.insert(p);
             let text: String = done.iter().map(|p| format!("{p}\n")).collect();
             std::fs::write(&done_file, text).map_err(|e| e.to_string())?;
+        }
+        // issues, pull requests and comments: once the repository has an id
+        let talk = match meta.rid {
+            Some(rid) => {
+                let others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
+                crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept)
+            }
+            None => crate::talk::Talk::default(),
+        };
+        // branch protection: a tip counts only as its rules allow (git.md,
+        // Branch protection); judged once, when first seen, then kept judged
+        let mut l = l;
+        if !talk.recs.is_empty() {
+            let acc = commonty_git::talk::access(owner, true);
+            let fold = commonty_git_core::collab::fold(&acc, &talk.recs);
+            let rules = commonty_git::protect::rules_of(&acc, &talk.recs, &fold);
+            let names = &self.names;
+            let who = |u: &str| names.root_of(u);
+            let judged = format!("{base}tips-judged/");
+            // The rules this box held before this pass: a tip first seen now
+            // must name each of them (a device that pushed after them saw
+            // them, or pushed past them). Rules first seen in this pass bind
+            // only tips seen after it, so tips older than them are not
+            // refused for not naming them.
+            let seen = format!("{base}rules-seen/");
+            let key = |r: &commonty_git_core::collab::Ref| format!("{seen}{}.{}", hex(&r.batch), r.index);
+            let before: Vec<commonty_git_core::collab::Ref> = rules.current.values().filter(|r| kept.exists(&key(r)).unwrap_or(false)).copied().collect();
+            let mut drop: Vec<commonty_git_core::tips::Id> = Vec::new();
+            for (id, rec) in l.refs.values().flatten() {
+                let mark = format!("{judged}{}", hex(id));
+                let ok = match kept.get(&mark) {
+                    Ok(v) => v == b"ok",
+                    Err(_) => {
+                        let fresh = before.iter().all(|r| rec.protection.rules.contains(r));
+                        let ok = fresh && commonty_git::protect::counts(&l, &git, &rules, &fold, &acc, id, rec, &who);
+                        let _ = kept.put(&mark, if ok { b"ok" } else { b"no" });
+                        ok
+                    }
+                };
+                if !ok {
+                    drop.push(*id);
+                }
+            }
+            for r in rules.current.values() {
+                let _ = kept.put(&key(r), b"");
+            }
+            for v in l.refs.values_mut() {
+                v.retain(|(id, _)| !drop.contains(id));
+            }
+            for id in drop {
+                l.refused.push(format!("tips/{}: refused by branch protection", hex(&id)));
+            }
         }
         // the refs: each signed tip whose commit is here
         let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, oid)| git.has(oid)).collect();
@@ -538,14 +591,6 @@ impl Scanner {
                 c
             }
             (None, None) => card,
-        };
-        // issues, pull requests and comments: once the repository has an id
-        let talk = match meta.rid {
-            Some(rid) => {
-                let others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
-                crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept)
-            }
-            None => crate::talk::Talk::default(),
         };
         let mut s = self.shared.served.write().unwrap_or_else(|e| e.into_inner());
         // one name, one owner: another owner's claim to it was refused above

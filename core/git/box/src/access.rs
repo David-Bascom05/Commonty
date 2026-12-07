@@ -277,6 +277,7 @@ mod tests {
             target: None,
             force: false,
             time: 0,
+            protection: Default::default(),
             signer,
             sig: [0; 64],
         };

@@ -282,3 +282,77 @@ pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, byt
         }
     }
 }
+
+// The records of the owner's own repository as this device reads them: the
+// batches in its area (the owner's own), and for a public one also other
+// members' as the site serves them, every one checked here again. With the
+// names key, openings need the counter's ticket; without, they are left out.
+pub fn load(
+    area: &mut dyn Area,
+    owner: &Key,
+    rid: &[u8; 16],
+    owner_signers: &Signers,
+    served: &[(Vec<u8>, Signers)],
+    names_key: Option<&Key>,
+) -> Vec<Rec> {
+    let mut recs = Vec::new();
+    let own = |k: &Key| if k == owner { owner_signers.clone() } else { Signers { owner: [0; 32], root: None, devices: vec![] } };
+    for (_, b) in batches(area) {
+        if let Ok(o) = open(&b, rid, owner, &own) {
+            if o.author == *owner {
+                recs.extend(recs_of(&o, rid, &b, names_key));
+            }
+        }
+    }
+    for (b, signers) in served {
+        let theirs = |k: &Key| if *k == signers.owner { signers.clone() } else { own(k) };
+        if let Ok(o) = open(b, rid, owner, &theirs) {
+            recs.extend(recs_of(&o, rid, b, names_key));
+        }
+    }
+    recs
+}
+
+fn recs_of(o: &Opened, rid: &[u8; 16], b: &[u8], names_key: Option<&Key>) -> Vec<Rec> {
+    recs(o, rid, b, names_key, None)
+}
+
+// what a personal repository's owner may do: everything; everyone else posts
+// on a public one
+pub fn access(owner: &Key, public: bool) -> commonty_git_core::collab::Access {
+    commonty_git_core::collab::Access { public, rungs: vec![(*owner, commonty_git_core::collab::Rung::Owner)], ..Default::default() }
+}
+
+// Other members' batches of a public repository, from the site: each with
+// its writer's account chain as the site serves it (checked against the
+// batch's signature by `open`; the chain itself by Account::signers)
+pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String> {
+    let get = |path: &str| -> Result<Vec<u8>, String> {
+        let mut r = ureq::get(&format!("{site}/api/v1/repos/{username}/{repo}/{path}")).call().map_err(|e| e.to_string())?;
+        r.body_mut().with_config().limit((collab::MOST_PAYLOAD + 4096) as u64).read_to_vec().map_err(|e| e.to_string())
+    };
+    let list: serde_json::Value = serde_json::from_slice(&get("talk")?).map_err(|e| e.to_string())?;
+    let mut accounts: std::collections::BTreeMap<String, Signers> = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for id in list["batches"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+        if unhex32(id).is_none() {
+            continue;
+        }
+        let Ok(b) = get(&format!("talk/{id}")) else { continue };
+        if hex(&id_of(&b)) != id {
+            continue;
+        }
+        let Some((h, _, _)) = split_batch(&b) else { continue };
+        let Some(writer) = h.author else { continue };
+        let w = hex(&writer);
+        if !accounts.contains_key(&w) {
+            let Ok(raw) = get(&format!("account/{w}")) else { continue };
+            let Some(a) = commonty_storage::account::Account::decode(&raw).ok().filter(|a| a.owner == writer && a.valid()) else { continue };
+            accounts.insert(w.clone(), a.signers());
+        }
+        if let Some(s) = accounts.get(&w) {
+            out.push((b, s.clone()));
+        }
+    }
+    Ok(out)
+}
