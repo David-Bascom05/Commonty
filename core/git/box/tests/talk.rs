@@ -221,6 +221,37 @@ fn a_box_takes_issues_and_comments_as_the_rules_allow() {
     assert_eq!(marks(), 121, "the junk, and carl's copy of dave's batch");
     let ids: Vec<String> = serde_json::from_value(json(&format!("{url}/api/v1/repos/ann/demo/talk"))["batches"].clone()).unwrap();
     assert!(ids.contains(&hex(&id_of(&real))));
+
+    // a bigger flood: notes stop at MOST_MARKS, and go when the junk does
+    for i in 0..1500u32 {
+        let junk = format!("more junk {i}").into_bytes();
+        std::fs::write(dir.join(hex(&id_of(&junk))), &junk).unwrap();
+    }
+    for _ in 0..40 {
+        s.scan();
+    }
+    assert_eq!(marks(), commonty_git_box::talk::MOST_MARKS);
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let b = std::fs::read(e.path()).unwrap();
+        if b.starts_with(b"junk") || b.starts_with(b"more junk") {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+    }
+    s.scan();
+    assert_eq!(marks(), 1, "only carl's copy of dave's batch is still there");
+
+    // ann deletes bob's first comment: the box stops serving its batch
+    use commonty_git_core::collab::{key_of, Ref};
+    let at = Ref { batch: id_of(&b1)[..16].try_into().unwrap(), index: 0 };
+    let del = Body::Set(Set { thread: 1, field: Field::Hidden, key: key_of(&at), seq: 1, value: vec![2] });
+    let b5 = talk::seal(&rid, &ann, true, dk.as_ref(), 16, None, &[del]).unwrap();
+    talk::store(&mut c, "demo", &Place::Own { public: true }, &b5).unwrap();
+    s.scan();
+    let ids: Vec<String> = serde_json::from_value(json(&format!("{url}/api/v1/repos/ann/demo/talk"))["batches"].clone()).unwrap();
+    assert!(!ids.contains(&hex(&id_of(&b1))));
+    s.scan();
+    let ids: Vec<String> = serde_json::from_value(json(&format!("{url}/api/v1/repos/ann/demo/talk"))["batches"].clone()).unwrap();
+    assert!(!ids.contains(&hex(&id_of(&b1))), "taken again from bob's space");
 }
 
 fn walk(d: &Path) -> Vec<String> {
