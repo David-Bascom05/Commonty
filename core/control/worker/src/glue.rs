@@ -628,8 +628,8 @@ impl DurableObject for Controller {
                 None
             };
             let signer = self.signer()?;
-            // the network source a code is asked from (an IPv4 address or an
-            // IPv6 /64): codes to add boxes are shared out by it
+            // the network source a code is asked from (an IPv4 /24 or an
+            // IPv6 /56): codes to add boxes are shared out by it
             let home = observed_source(&req, &signer)?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
@@ -738,7 +738,7 @@ impl DurableObject for Controller {
     }
 }
 
-/// Finer than the home: one IPv4 address or one IPv6 /64, keyed so the
+/// Where a join code is asked from: an IPv4 /24 or an IPv6 /56, keyed so the
 /// stored value is no address. Empty when Cloudflare names none.
 fn observed_source(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
     use ed25519_dalek::Signer;
@@ -747,8 +747,8 @@ fn observed_source(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<
         .get("CF-Connecting-IP")?
         .and_then(|s| s.parse::<std::net::IpAddr>().ok());
     let bytes = match ip {
-        Some(std::net::IpAddr::V4(ip)) => [vec![4], ip.octets().to_vec()].concat(),
-        Some(std::net::IpAddr::V6(ip)) => [vec![6], ip.octets()[..8].to_vec()].concat(),
+        Some(std::net::IpAddr::V4(ip)) => [vec![4], ip.octets()[..3].to_vec()].concat(),
+        Some(std::net::IpAddr::V6(ip)) => [vec![6], ip.octets()[..7].to_vec()].concat(),
         None => return Ok(String::new()),
     };
     let mut message = b"commonty observed network source v1\0".to_vec();

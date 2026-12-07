@@ -73,7 +73,7 @@ fn join(w: &World, r: &mut Registry, b: u8, signer: &SigningKey) -> Claim {
 }
 
 #[test]
-fn codes_are_shared_out_by_source_and_nobody_takes_anothers() {
+fn codes_are_shared_out_by_source() {
     let mut r = Registry::default();
     let t = now();
     let mut codes = Vec::new();
@@ -85,14 +85,38 @@ fn codes_are_shared_out_by_source_and_nobody_takes_anothers() {
     assert!(codes.iter().all(|c| r.codes.contains_key(c)));
     // another source is not held up by it
     assert!(r.code_for(&hexkey(121), "quiet", t, &[21; 8]).is_ok());
-    // a box asking again replaces only its own code
-    let again = r.code_for(&hexkey(100), "busy", t, &[30; 8]).unwrap().0;
-    assert!(!r.codes.contains_key(&codes[0]) || codes[0] == again);
-    assert!(codes[1..].iter().all(|c| r.codes.contains_key(c)));
     // no source seen: no code
     assert!(r.code_for(&hexkey(122), "", t, &[22; 8]).is_err());
     // codes expire, and the source may ask again
     assert!(r.code_for(&hexkey(120), "busy", t + fleet::CODE_SECONDS + 1, &[23; 8]).is_ok());
+}
+
+#[test]
+fn a_full_table_gives_way_only_from_a_source_holding_more() {
+    let mut r = Registry::default();
+    let t = now();
+    let mut n = 0u16;
+    let mut ask = |r: &mut Registry, home: &str| {
+        n += 1;
+        let k = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [7u8; 32]; s[..2].copy_from_slice(&n.to_be_bytes()); s })));
+        r.code_for(&k, home, t, &n.to_be_bytes())
+    };
+    // fill the table with sources each at their share
+    while r.codes.len() < fleet::CODES_MAX {
+        let home = format!("h{}", r.codes.len() / CODES_PER_HOME);
+        ask(&mut r, &home).unwrap();
+    }
+    // a new source holds fewer: the busiest source gives up its oldest code
+    assert!(ask(&mut r, "new").is_ok());
+    assert_eq!(r.codes.len(), fleet::CODES_MAX);
+    // a source holding as many as every other is refused, nobody evicted
+    let full = format!("h{}", 1);
+    while r.codes.values().filter(|c| c.home == full).count() < CODES_PER_HOME {
+        ask(&mut r, &full).unwrap();
+    }
+    let before = r.codes.clone();
+    assert!(ask(&mut r, &full).is_err());
+    assert_eq!(r.codes.len(), before.len());
 }
 
 #[test]
@@ -145,8 +169,28 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
         assert!(!engine.fleet.participating(&hexkey(b)));
     }
     // a ban is handled once: later log advances do not look at it again
-    assert!(engine.fleet.banned_seen.contains(&hex::encode(w.ravi)));
-    assert!(engine.fleet.drop_banned(&st, now(), &tagger(&signer)).is_empty());
+    assert!(engine.fleet.banned_seen.contains_key(&hex::encode(w.ravi)));
+    assert!(engine.fleet.drop_banned(&st, count, now(), &tagger(&signer)).is_empty());
+    // and the banned member adds no box again
+    let public = *w.admin_secret.public_key().as_bytes();
+    let (code, _) = engine.fleet.code_for(&hexkey(53), "home-r", now(), &[53; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(53)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(53), owner_key: hexkey(113), sealed: ownership::seal(&record, &[public]).unwrap(), record };
+    assert!(engine.fleet.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
+    // nor does an older view of the names log reach the controller
+    let config = commonty_control_worker::engine::Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(&signer)), epoch: 1 };
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: hexkey(4), nonce: hex::encode([1u8; 32]), expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(&key(4), &req.bytes(&config.fleet).unwrap()));
+    let reply = engine.client(&config, &req, Some((&st, count)), "home-r", now(), &signer).unwrap();
+    let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: hexkey(4), nonce: challenge.nonce, expires: now() + 30, operation: "allowance".into(),
+        payload: serde_json::to_string(&hex::encode(w.david)).unwrap(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(&key(4), &req.bytes(&config.fleet).unwrap()));
+    assert!(engine.client(&config, &req, Some((&st, count - 1)), "home-r", now(), &signer).unwrap_err().contains("behind"));
 }
 
 #[test]

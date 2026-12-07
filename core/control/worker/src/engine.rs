@@ -206,7 +206,11 @@ impl Engine {
             } else {
                 engine.challenges.consume(&req.subject, &req.nonce, now)?;
                 if let Some((_, count)) = accounts {
-                    engine.accounts_count = engine.accounts_count.max(count);
+                    // the names log never goes back under the controller
+                    if count < engine.accounts_count {
+                        return Err("the names log is behind what was already checked".into());
+                    }
+                    engine.accounts_count = count;
                 }
                 match req.operation.as_str() {
                     // a box asks for the code it shows on its screen
@@ -510,7 +514,7 @@ impl Engine {
             e.accounts_count = e.accounts_count.max(count);
             // a banned or removed member's boxes count as leaving at once:
             // no new work, and what they ran is placed elsewhere
-            for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
+            for b in e.fleet.drop_banned(accounts, count, now, &tagger(signer)) {
                 e.apply_registry(&b)?;
             }
             e.state.authority_until = e.state.authority_until.max(until);

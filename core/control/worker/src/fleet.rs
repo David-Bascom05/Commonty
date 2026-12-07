@@ -17,9 +17,8 @@ use std::collections::BTreeMap;
 /// How long a code shown on a box's screen can be claimed.
 pub const CODE_SECONDS: u64 = 10 * 60;
 pub const CODES_MAX: usize = 1024;
-/// Codes waiting at once from one network source (an IPv4 address or an IPv6
-/// /64): past that the source is refused until its codes expire. A request
-/// never removes another box's code.
+/// Codes waiting at once from one network source (an IPv4 /24 or an IPv6
+/// /56): past that the source is refused until its codes expire.
 pub const CODES_PER_HOME: usize = 4;
 /// Boxes one account may have joined (active or paused) at once.
 pub const BOXES_PER_ACCOUNT: usize = 16;
@@ -89,9 +88,13 @@ pub struct Registry {
     pub admin_keys: BTreeMap<String, AdminKey>,
     /// each admin's last accepted command sequence
     pub admin_sequences: BTreeMap<String, u64>,
-    /// accounts whose boxes were already taken out for a ban or removal
+    /// accounts banned while they had boxes here, with the names-log length
+    /// at which their boxes were taken out; they add no box again
     #[serde(default)]
-    pub banned_seen: std::collections::BTreeSet<String>,
+    pub banned_seen: BTreeMap<String, u64>,
+    /// names-log length up to which bans were looked at
+    #[serde(default)]
+    pub bans_checked: u64,
 }
 
 /// Makes the tag kept beside a joined box: a hash of (box, account) keyed
@@ -189,11 +192,18 @@ impl Registry {
         if home.is_empty() { return Err("no network source seen".into()); }
         // expired codes go, and this box's own earlier code; nobody else's
         self.codes.retain(|_, c| c.expires > now && c.box_key != box_key);
-        if self.codes.values().filter(|c| c.home == home).count() >= CODES_PER_HOME {
+        let mine = self.codes.values().filter(|c| c.home == home).count();
+        if mine >= CODES_PER_HOME {
             return Err("too many boxes waiting to join from this network; try again later".into());
         }
+        // a full table gives way only from a source holding more than this one
         if self.codes.len() >= CODES_MAX {
-            return Err("too many boxes waiting to join; try again later".into());
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for c in self.codes.values() { *counts.entry(c.home.as_str()).or_default() += 1; }
+            let (busiest, most) = counts.into_iter().max_by_key(|(_, n)| *n).map(|(h, n)| (h.to_string(), n)).unwrap_or_default();
+            if most <= mine { return Err("too many boxes waiting to join; try again later".into()); }
+            let oldest = self.codes.iter().filter(|(_, c)| c.home == busiest).min_by_key(|(_, c)| c.expires).map(|(k, _)| k.clone());
+            if let Some(k) = oldest { self.codes.remove(&k); }
         }
         // eight digits from the controller's own signature over the request
         let mut n = 0u64;
@@ -217,6 +227,9 @@ impl Registry {
         let unexpired = code.is_some_and(|c| c.expires > now);
         let unclaimed = !self.boxes.contains_key(&claim.box_key);
         let account = key(&claim.record.account)?;
+        if self.banned_seen.contains_key(&claim.record.account) {
+            return Err("this account's boxes were taken out for a ban".into());
+        }
         let member = key(&claim.record.device)? == *device
             && state.access(&account, Purpose::FleetParticipation, now)
             && claim.record.check_current(state, count, fleet, &box_key).is_ok();
@@ -320,19 +333,27 @@ impl Registry {
     /// the last look), marked removed at once; returns them. One keyed hash
     /// per box for each newly banned account, so a ban never waits on work
     /// for the ones before it.
-    pub fn drop_banned(&mut self, state: &State, now: u64, tag: &Tagger) -> Vec<String> {
-        let gone: Vec<Key> = state.names.accounts.iter().map(|a| a.key)
+    pub fn drop_banned(&mut self, state: &State, count: u64, now: u64, tag: &Tagger) -> Vec<String> {
+        // bans at log positions not looked at yet (a ban's position is where
+        // the users Worker took it, in the replayed state)
+        let gone: Vec<Key> = state.policy_positions.iter()
+            .filter(|(_, at)| **at >= self.bans_checked)
+            .map(|(a, _)| *a)
             .filter(|a| !state.access(a, Purpose::FleetParticipation, now))
-            .filter(|a| !self.banned_seen.contains(&hex::encode(a)))
             .collect();
-        self.banned_seen.extend(gone.iter().map(hex::encode));
+        self.bans_checked = self.bans_checked.max(count);
         let mut dropped = Vec::new();
-        for (b, j) in self.boxes.iter_mut() {
-            if !matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) { continue; }
-            if gone.iter().any(|a| tag.tag(b, a) == j.owner_tag) {
-                j.lifecycle = Lifecycle::Removed;
-                dropped.push(b.clone());
+        for a in &gone {
+            let mut had = false;
+            for (b, j) in self.boxes.iter_mut() {
+                if !matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) { continue; }
+                if tag.tag(b, a) == j.owner_tag {
+                    j.lifecycle = Lifecycle::Removed;
+                    dropped.push(b.clone());
+                    had = true;
+                }
             }
+            if had { self.banned_seen.insert(hex::encode(a), count); }
         }
         dropped
     }
