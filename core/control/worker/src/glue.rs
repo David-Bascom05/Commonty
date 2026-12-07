@@ -377,7 +377,11 @@ impl Controller {
         self.oidc_put(&id, &row)?;
         let issuer = crate::oidc::Issuer::from_secret(&self.env.secret("OIDC_KEY")?.to_string()).map_err(fault)?;
         match issuer.token(&grant, audience.as_deref(), count, now) {
-            Ok(value) => Response::from_json(&serde_json::json!({ "count": count + 1, "value": value })),
+            Ok(value) => {
+                let mut headers = Headers::new();
+                headers.set("cache-control", "no-store")?;
+                Ok(Response::from_json(&serde_json::json!({ "count": count + 1, "value": value }))?.with_headers(headers))
+            }
             Err(e) => Response::error(e, 400),
         }
     }
@@ -386,24 +390,36 @@ impl Controller {
     /// once, payload the grant, which must be wholly valid and the
     /// requester's account's.
     async fn oidc_change(&self, mut req: Request) -> Result<Response> {
+        let length = req.headers().get("content-length")?.and_then(|s| s.parse::<usize>().ok());
+        if !matches!(length, Some(n) if n <= 32 * 1024) {
+            return Response::error("bounded content-length required", 413);
+        }
         let body = req.bytes().await?;
         if body.len() > 32 * 1024 {
             return Response::error("too large", 413);
         }
-        let request: ClientRequest = serde_json::from_slice(&body).map_err(fault)?;
+        let Ok(request) = serde_json::from_slice::<ClientRequest>(&body) else {
+            return Response::error("invalid request", 400);
+        };
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
-        request.verify(&config.control.fleet, now).map_err(fault)?;
+        if let Err(e) = request.verify(&config.control.fleet, now) {
+            return Response::error(e, 403);
+        }
         if !matches!(request.operation.as_str(), "oidc-begin" | "oidc-end") || request.nonce.is_empty() || request.nonce.len() > 128 {
             return Response::error("wrong operation", 400);
         }
-        let grant = crate::oidc::Grant::decode(&request.payload).map_err(fault)?;
+        let Ok(grant) = crate::oidc::Grant::decode(&request.payload) else {
+            return Response::error("invalid grant", 400);
+        };
         let (accounts, _) = self.accounts().await?;
         // the grant holds (signature, expiry, the repository the account's)
         // and the requester speaks for that same account
-        crate::oidc::verify(&grant, &accounts, now).map_err(fault)?;
-        crate::authority::member(&accounts, &grant.account, &request.subject, commonty_accounts_core::policy::Purpose::JobSubmit, now)
-            .map_err(fault)?;
+        if let Err(e) = crate::oidc::verify(&grant, &accounts, now).and_then(|_| {
+            crate::authority::member(&accounts, &grant.account, &request.subject, commonty_accounts_core::policy::Purpose::JobSubmit, now)
+        }) {
+            return Response::error(e, 403);
+        }
         self.oidc_table()?;
         let sql = self.state.storage().sql();
         let taken = sql
@@ -424,8 +440,12 @@ impl Controller {
             }
             crate::oidc::Use::begin(&grant, now)
         } else {
-            let mut row = existing.ok_or_else(|| fault("this grant was never begun"))?;
-            row.end(&grant).map_err(fault)?;
+            let Some(mut row) = existing else {
+                return Response::error("this grant was never begun", 404);
+            };
+            if let Err(e) = row.end(&grant) {
+                return Response::error(e, 403);
+            }
             row
         };
         self.oidc_put(&id, &row)?;

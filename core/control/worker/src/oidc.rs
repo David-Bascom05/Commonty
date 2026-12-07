@@ -371,7 +371,7 @@ pub fn discovery() -> Value {
     json!({
         "issuer": ISSUER,
         "jwks_uri": format!("{ISSUER}/.well-known/jwks"),
-        "subject_types_supported": ["public", "pairwise"],
+        "subject_types_supported": ["public"],
         "response_types_supported": ["id_token"],
         "claims_supported": ["sub", "aud", "exp", "iat", "iss", "jti", "nbf", "ref", "sha",
             "repository", "repository_owner", "repository_visibility", "workflow", "workflow_ref",
