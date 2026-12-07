@@ -56,6 +56,22 @@ pub struct Config {
     pub user: String,
 }
 
+/// The installed settings, with the box's own key as the target when the
+/// control agent wrote it (`target-key` beside the owner record): the key is
+/// made on the box at its first start, so no image can carry it
+pub fn load_config(path: &Path) -> Result<Config, String> {
+    let mut config: Config = read_json(path)?;
+    if let Ok(text) = std::fs::read_to_string(config.private_dir.join("target-key")) {
+        let key = text.trim();
+        if !reference(key) {
+            return Err("the box's target key does not read".into());
+        }
+        config.target_key = key.into();
+        config.start_pins.target = key.into();
+    }
+    Ok(config)
+}
+
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
@@ -71,13 +87,7 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Strin
 /// Stable per-attempt unit identity: input grant refreshes do not launch another
 /// unit. The full assignment remains checked in the immutable desired record.
 pub fn id(a: &JobAssignment) -> String {
-    digest(
-        format!(
-            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
-            a.job, a.id, a.attempt, a.generation, a.box_epoch
-        )
-        .as_bytes(),
-    )
+    commonty_ci_client::attempt_id(a)
 }
 
 fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {

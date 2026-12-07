@@ -458,18 +458,23 @@ storage; the control Worker carries only small signed notices naming them.
 
 Bytes, in the owner's space on the owner's boxes, as public Git large files
 are kept (parts of 16 MB, each named by its BLAKE3, the whole by its
-SHA-256): `ci/jobs/<sha256>.<parts>.<i>.<part blake3>`. The app writes:
+SHA-256): `ci/objects/<sha256>/<parts>.<i>.<part blake3>`
+(`commonty_ci_client::objects`). The app writes:
 
-- the delivery: `commonty_ci_client::transport::seal(Delivery, ...)`, sealed
-  to the box's CI transport key (so only that box opens it), carrying the
-  manifest, the owner's start evidence (permit signed with the box's owner
-  key, operation `owner-direct`), the source and output keys and secrets;
+- the delivery: `commonty_ci_client::private::Deliveries`, the assignment
+  (identifiers only) and two `transport::seal(Delivery, ...)`s sealed to the
+  box's CI transport key (so only that box opens them): one to stage the
+  job, one to start it, each with the owner's start evidence (a permit signed
+  with the box's owner key, operation `owner-direct`, standing
+  `PERMIT_SECONDS`), the manifest, the source and output keys and secrets
+  (`private::prepare`);
 - the source: the repository at the commit as a git bundle,
   `commonty_ci_client::blob::seal`ed with the delivery's source key.
 
 The box writes what the attempt made the same way, sealed with the
-delivery's output key, under `ci/results/<sha256>...` in the owner's space on
-itself. The app reads them, opens them, and stores the run's logs and
+delivery's output key (`result`, `log`, `artifacts`), in the owner's space on
+itself (`commonty-control-agent`'s private jobs; `private-run` does one
+without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
 
 Notices, through the control Worker (`POST /v2/client`, each a signed
@@ -482,8 +487,9 @@ JobNotice  { job: 64 hex (the job's id), box_key, delivery: ObjectRef,
 JobReport  { job, state: "staged" | "running" | "candidate" | "failed",
              outputs: [{ name, object: ObjectRef }], at: u64 }
 
-ci-transport  box key    payload: TransportInfo (the box's CI key, signed by
-                         the box) -> kept for the box's owner
+ci-transport  box key    payload: { info: TransportInfo (the box's CI key,
+                         signed by the box), images: [CI image hashes] }
+                         -> kept for the box's owner
 job-send      owner key  payload: JobNotice -> queued for that box (at most
                          16 waiting, a day each); refused unless the subject
                          is the box's owner key and the box is active
@@ -604,16 +610,23 @@ Built (`core/ci`, `os/services/ci`):
   Pin an action); `commonty git actions`, `action-updates`, `action-update`
   and `action-add`. A shared repository's actions are pinned by its pushes
   only.
+- Carrying a private job (above): the app's side (`ci::private::prepare`,
+  `objects`, the app's `run_private_job` and `collect_private_jobs`, which
+  store the results as a run), the controller passing notices and reports,
+  and the box agent's side (`commonty-control-agent`, its CI key published,
+  jobs staged from the store with the executor's `local-store`/`local-read`,
+  results sealed back). Tested end to end in `private-ci-vm`: a real nested
+  job, the agent under its unit's limits, the store holding only
+  ciphertext, a replayed notice refused.
 
 Not yet:
 
-- Carrying a private job from the owner's app to the owner's box: the app
-  side and the control Worker passing the sealed job on are not built. The
-  executor takes a sealed job from its local command (`secure-stage`); only
-  the VM test's fixture uses it.
-- The app taking a finished attempt's sealed outputs from the executor's
-  spool (kept there a day) and storing them as above; with it, deleting a
-  run's log by anyone with Write, not just the owner's devices.
+- Private jobs on real boxes: the CI module (`commonty.ci`) is enabled on no
+  box yet, and a pinned box has no owner key to take a job with; a box
+  claimed by its console code has one.
+- A page in the app for sending a private job (the `control` command's
+  `runJob` and `collectJobs` do it); deleting a run's log by anyone with
+  Write, not just the owner's devices.
 - Triggers wired to the records that raise them (the dispatcher);
   publishing the core actions under the `commonty` account (`commonty` is a
   reserved username no one can claim, so the system's own account needs a

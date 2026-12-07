@@ -16,6 +16,8 @@ let
     controller_epoch = config.commonty.fleet.controlEpoch;
     endpoint = config.commonty.fleet.controlUrl;
     service_domain = if config.commonty.fleet.sshDomain == null then "" else config.commonty.fleet.sshDomain;
+    # private jobs come through the box's store (docs/design/ci.md)
+    storage_dir = if config.commonty.storage.enable or false then config.commonty.storage.dataDir else "";
     box_id = cfg.boxId;
     box_epoch = cfg.boxEpoch;
     inherit (cfg) capacity headroom;
@@ -30,6 +32,7 @@ let
   settings = pkgs.writeText "commonty-control.json" (builtins.toJSON installed);
   contracts = pkgs.writeText "commonty-control-contracts.json" (builtins.toJSON cfg.contracts);
   has = adapter: builtins.any (c: c.adapter == adapter) cfg.contracts;
+  jobCaps = (config.commonty.storage.enable or false) || has "Ci";
   unit =
     adapter:
     {
@@ -283,6 +286,7 @@ in
             ReadWritePaths = [
               cfg.stateDir
             ]
+            ++ lib.optional (config.commonty.storage.enable or false) config.commonty.storage.dataDir
             ++ lib.optionals (has "Ci") [
               (lib.attrByPath [ "commonty" "ci" "stateDir" ] "/var/lib/commonty-ci" config)
               (lib.attrByPath [ "commonty" "ci" "privateDir" ] "/var/lib/commonty-ci-private" config)
@@ -302,7 +306,18 @@ in
             RestrictNamespaces = true;
             LockPersonality = true;
             MemoryDenyWriteExecute = true;
-            CapabilityBoundingSet = "";
+            # the box's store belongs to the storage service's user and the CI
+            # spool to the CI user: private jobs' sealed objects are read from
+            # the one, staged into the other, and results handed back
+            # (tests/ci/private-ci-vm runs the agent under these same limits)
+            CapabilityBoundingSet = lib.optionals jobCaps [
+              "CAP_DAC_OVERRIDE"
+              "CAP_CHOWN"
+            ];
+            AmbientCapabilities = lib.optionals jobCaps [
+              "CAP_DAC_OVERRIDE"
+              "CAP_CHOWN"
+            ];
           };
         };
         commonty-control-tunnel = lib.mkIf (cfg.tunnelTokenFile != null) {

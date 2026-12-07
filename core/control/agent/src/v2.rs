@@ -31,6 +31,10 @@ pub struct Config {
     /// the fleet's domain: a joined box serves at box-<20 hex>.<this>
     #[serde(default)]
     pub service_domain: String,
+    /// the box's store (storage's data directory), where the owner's app puts
+    /// private jobs and this agent their results; empty: no private jobs
+    #[serde(default)]
+    pub storage_dir: String,
     pub capacity: ResourceRequest,
     pub headroom: ResourceRequest,
 }

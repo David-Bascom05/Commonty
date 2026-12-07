@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod blob;
+pub mod objects;
+pub mod private;
 pub mod oidc;
 pub mod start;
 pub mod transport;
@@ -20,6 +22,18 @@ pub const MAX_MANIFEST: usize = 1024 * 1024;
 const INPUT_DOMAIN: &[u8] = b"commonty/ci/input/v1\0";
 const GRANT_DOMAIN: &[u8] = b"commonty/ci/attempt-grant/v1\0";
 const RESULT_DOMAIN: &[u8] = b"commonty/ci/result-approval/v1\0";
+
+/// Stable per-attempt unit identity: input grant refreshes do not launch
+/// another unit (the executor's attempt id; the box agent names attempts by it)
+pub fn attempt_id(a: &JobAssignment) -> String {
+    digest(
+        format!(
+            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
+            a.job, a.id, a.attempt, a.generation, a.box_epoch
+        )
+        .as_bytes(),
+    )
+}
 
 pub fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -241,6 +255,11 @@ pub fn sign_grant(grant: &Grant, key: &SigningKey) -> Result<Signed, String> {
 
 /// `key` is the submission subject authenticated by the fleet receipt, never a
 /// key supplied alongside this signature by an untrusted runner.
+/// A grant stands two minutes at most: long enough for a private job the
+/// owner's app sent through storage to be taken by its box (the agent looks
+/// every half minute), never longer than the permit it is bound to
+pub const MOST_GRANT_SECONDS: u64 = 120;
+
 pub fn verify_grant(
     signed: &Signed,
     key: &VerifyingKey,
@@ -257,7 +276,7 @@ pub fn verify_grant(
         || grant.input_digest != digest(input_bytes)
         || grant.issued > now
         || grant.expires <= now
-        || grant.expires.saturating_sub(grant.issued) > 30
+        || grant.expires.saturating_sub(grant.issued) > MOST_GRANT_SECONDS
     {
         return Err("CI grant does not authorize this attempt".into());
     }

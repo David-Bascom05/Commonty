@@ -342,6 +342,103 @@ fn verify(root: &Path) {
     assert!(String::from_utf8_lossy(&plain).contains("run_finished"));
     println!("actual encrypted VM output verified");
 }
+// A private job as the owner's app sends it (docs/design/ci.md, Carrying a
+// private job): sealed to this box, its objects in the owner's space of the
+// store at ROOT/store, and the notice the controller would carry
+const SPACE: [u8; 32] = [0x77; 32];
+fn space_store(root: &Path) -> commonty_storage::boxes::Scoped {
+    let dir = commonty_storage::boxes::DirStore::create(&root.join("store")).unwrap();
+    commonty_storage::boxes::Scoped::new(std::sync::Arc::new(dir), &SPACE)
+}
+fn private_send(root: &Path, repo: &Path, image: &str) {
+    fs::create_dir_all(root).unwrap();
+    let out = Command::new("git").arg("-C").arg(repo).args(["rev-parse", "HEAD"]).output().unwrap();
+    let revision = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let bundle = root.join("source.bundle");
+    assert!(Command::new("git").arg("-C").arg(repo).args(["bundle", "create"]).arg(&bundle).arg("HEAD").status().unwrap().success());
+    let input = Input {
+        version: 1,
+        job: String::new(),
+        source: String::new(),
+        revision,
+        workflow: ".commonty/workflows/check.yml".into(),
+        workflow_digest: digest(&fs::read(repo.join(".commonty/workflows/check.yml")).unwrap()),
+        job_name: "test".into(),
+        engine_revision: ENGINE_REV.into(),
+        target: Target { os: Os::Linux, architecture: Architecture::X86_64, image: image.into(), entitlements: vec![] },
+        requirements: ResourceRequest { cpu_millis: 1000, memory_bytes: 1536 * 1024 * 1024, scratch_bytes: 32 * 1024 * 1024 * 1024, named: vec![] },
+        timeout_seconds: 300,
+        private: true,
+        deployment: false,
+        fork: false,
+        network: Network::None,
+        effect: EffectClass::Pure,
+        event: "push".into(),
+        branch: "main".into(),
+        secrets: vec![],
+        context: None,
+        actions: None,
+    };
+    // the box's CI transport record, signed with the box's key, as the agent
+    // publishes it (ci-transport)
+    let info = raw("transport-info", b"");
+    let mut info = transport::TransportInfo {
+        fleet: hex::encode([6; 32]),
+        box_key: public(9),
+        box_epoch: 2,
+        release: "77".repeat(32),
+        encryption_key: info["encryption_key"].as_str().unwrap().into(),
+        protocol: 1,
+        signature: String::new(),
+    };
+    info.signature = hex::encode(key(9).sign(&info.bytes().unwrap()).to_bytes());
+    let now = host::now().unwrap();
+    let prepared = ci::private::prepare(input, &fs::read(&bundle).unwrap(), &key(3), &key(4), &info, &config().start_pins, now, now).unwrap();
+    let store = space_store(root);
+    let delivery = ci::objects::put(&[&store], &prepared.deliveries).unwrap();
+    let source = ci::objects::put(&[&store], &prepared.source).unwrap();
+    let notice = commonty_control_worker::jobs::JobNotice {
+        job: prepared.kept.job.clone(),
+        box_key: public(9),
+        space: hex::encode(SPACE),
+        delivery,
+        source,
+        sent: now,
+    };
+    fs::write(root.join("notice.json"), serde_json::to_vec(&notice).unwrap()).unwrap();
+    fs::write(root.join("kept.json"), serde_json::to_vec(&prepared.kept).unwrap()).unwrap();
+}
+fn private_check(root: &Path) {
+    let report: commonty_control_worker::jobs::JobReport = adapter::read_json(&root.join("report.json")).unwrap();
+    let kept: ci::private::Kept = adapter::read_json(&root.join("kept.json")).unwrap();
+    assert_eq!(report.state, "candidate");
+    let store = space_store(root);
+    let get = |name: &str| {
+        let o = report.outputs.iter().find(|o| o.name == name).unwrap();
+        ci::objects::get(&store, &o.object).unwrap()
+    };
+    let (output, log, artifacts) = ci::private::open_results(&kept, &get("result"), &get("log"), &get("artifacts")).unwrap();
+    assert_eq!(output.verdict, Verdict::Verified);
+    assert!(String::from_utf8_lossy(&log).contains("run_finished"));
+    let mut archive = tar::Archive::new(&artifacts[..]);
+    let found = archive.entries().unwrap().any(|e| e.unwrap().path().unwrap() == Path::new("proof/artifact.txt"));
+    assert!(found, "the job's artifact did not come back");
+    // nothing in the store is readable: only ciphertext went through it
+    let mut all = Vec::new();
+    for e in walk(&root.join("store")) {
+        all.extend(fs::read(e).unwrap());
+    }
+    assert!(!all.windows(19).any(|w| w == b"actual isolated job"));
+    println!("private job verified through storage");
+}
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -353,6 +450,10 @@ fn main() {
             prepare(&PathBuf::from(root), &PathBuf::from(repo), image)
         }
         [cmd, root] if cmd == "verify" => verify(&PathBuf::from(root)),
+        [cmd, root, repo, image] if cmd == "private-send" => {
+            private_send(&PathBuf::from(root), &PathBuf::from(repo), image)
+        }
+        [cmd, root] if cmd == "private-check" => private_check(&PathBuf::from(root)),
         _ => panic!("test fixture: pins | prepare ROOT REPO IMAGE | verify ROOT"),
     }
 }

@@ -115,8 +115,10 @@ Deployed 2026-12-07:
   `os.json`, signed with the offline spare key: home1 runs it (updated over
   the house network with `commonty update`, kept, no failed units, its piece
   server connected to the storage Worker).
-- App 0.6 (`app-v0.6`), named by `app.json`: Linux (AppImage, deb), Windows
-  (exe, msi), both Macs (Apple silicon and Intel) and Android (APK).
+- App 0.7 (`app-v0.7`, 2026-12-07), named by `app.json`: Linux (AppImage,
+  deb), Windows (exe, msi), both Macs (Apple silicon and Intel) and Android
+  (APK). The 0.6 AppImage updated itself to it (checked headless: the file
+  became 0.7's, which then found itself newest).
 - Storage, users and alerts Workers redeployed with storage for every member
   and box discovery. Organisations and MLS are compiled out.
 
@@ -272,9 +274,10 @@ member opening it).
 - Git collaboration (issues, pull requests, branch protection), designed in
   [../design/git.md](../design/git.md), Collaboration; and CI/CD, designed
   in [../design/ci.md](../design/ci.md) (built so far: its "Built" list).
-- Private CI sent from the app to the owner's own boxes (ci.md, Not yet).
-  It needs a box joined by its code, with an owner key: home1 and home2 are
-  pinned by the admin, so they have none and run no private job yet.
+- Private CI on real boxes. The app, controller and box agent sides are
+  built and tested (ci.md, Carrying a private job), but no box enables the
+  CI module yet, and a box takes jobs only once claimed by its console code
+  (home1 and home2 are pinned, so they have no owner key until claimed).
 - Joined boxes' own service origins: registration expects two labels under
   a box domain, which the free plan's certificate does not cover, and
   nothing makes their tunnels yet (internal/control-plane.md).

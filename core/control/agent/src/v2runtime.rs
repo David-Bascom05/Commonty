@@ -196,6 +196,10 @@ fn connect(
                 eprintln!("owner refresh: {e}");
             }
         }
+        // private jobs the owner sent this box, and those it runs
+        if let Err(e) = super::jobs::tick(config, journal, path, key) {
+            eprintln!("private jobs: {e}");
+        }
         // Status/ensure is idempotent across controller outages and agent restarts.
         v2::apply(config, journal, &mut Installed)?;
         v2::save(path, journal)?;

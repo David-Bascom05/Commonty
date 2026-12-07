@@ -4055,6 +4055,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-ci-client";
+            packageId = "commonty-ci-client";
+          }
+          {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];
@@ -4467,6 +4471,10 @@ rec {
         libName = "commonty_ci_client";
         dependencies = [
           {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
             name = "chacha20poly1305";
             packageId = "chacha20poly1305";
           }
@@ -4486,6 +4494,10 @@ rec {
           {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
           }
           {
             name = "crypto_box";
@@ -4667,6 +4679,10 @@ rec {
             packageId = "commonty-control-worker";
           }
           {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
           }
@@ -4761,6 +4777,14 @@ rec {
         libName = "commonty_control_agent";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-ci-client";
+            packageId = "commonty-ci-client";
+          }
+          {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
           }
@@ -4768,6 +4792,10 @@ rec {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
           }
           {
             name = "ed25519-dalek";

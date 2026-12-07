@@ -191,13 +191,26 @@ pub struct Stored {
     pub complete: bool,
 }
 pub fn store(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String> {
+    store_checked(config, request, now, true)
+}
+/// The box's own agent, which read the sealed source from the owner's space
+/// in its store (docs/design/ci.md, Carrying a private job): the same store,
+/// without the submitter's signature on each chunk. The whole is still
+/// checked against the source digest the signed input names, and only root
+/// runs this executable.
+pub fn store_local(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String> {
+    store_checked(config, request, now, false)
+}
+fn store_checked(config: &Config, request: &Chunk, now: u64, signed: bool) -> Result<Stored, String> {
     if request.bytes.len() > CHUNK.div_ceil(3) * 4 {
         return Err("oversized CI chunk".into());
     }
     let (path, lock_path) = paths(config, &request.attempt)?;
     let _lock = lock(&lock_path)?;
     let record: Record = adapter::read_json(&path)?;
-    request.verify(&record.assignment.subject, now)?;
+    if signed {
+        request.verify(&record.assignment.subject, now)?;
+    }
     active(config, &request.attempt)?;
     if record.upload_until <= now {
         return Err("CI upload reservation expired".into());
@@ -272,12 +285,23 @@ pub struct Part {
     pub eof: bool,
 }
 pub fn read(config: &Config, request: &Read, now: u64) -> Result<Part, String> {
+    read_checked(config, request, now, true)
+}
+/// The box's own agent reading an attempt's results to put them in the
+/// owner's space: they are sealed with the owner's output key, so the box
+/// handles ciphertext only
+pub fn read_local(config: &Config, request: &Read, now: u64) -> Result<Part, String> {
+    read_checked(config, request, now, false)
+}
+fn read_checked(config: &Config, request: &Read, now: u64, signed: bool) -> Result<Part, String> {
     if !reference(&request.digest) || request.limit == 0 || request.limit as usize > CHUNK {
         return Err("invalid CI read range".into());
     }
     let (path, _) = paths(config, &request.attempt)?;
     let record: Record = adapter::read_json(&path)?;
-    request.verify(&record.assignment.subject, now)?;
+    if signed {
+        request.verify(&record.assignment.subject, now)?;
+    }
     let a = &record.assignment;
     let journal: Journal = adapter::read_json(
         &config

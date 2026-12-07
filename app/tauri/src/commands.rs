@@ -161,6 +161,8 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         "publishKey" => json(device.publish_admin_key()),
         "adminBoxes" => device.admin_boxes(),
         "removeBox" => device.admin_remove_box(&text("key")?).map(|_| serde_json::Value::Null),
+        "runJob" => json(device.run_private_job(&text("repo")?, &text("branch")?, &text("workflow")?, &text("job")?, &text("key")?)),
+        "collectJobs" => device.collect_private_jobs(),
         other => Err(format!("{other:?}: not a control action")),
     }
 }

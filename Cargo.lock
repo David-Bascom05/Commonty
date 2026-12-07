@@ -1182,6 +1182,7 @@ dependencies = [
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
+ "commonty-ci-client",
  "commonty-control-worker",
  "commonty-git",
  "commonty-mail",
@@ -1278,11 +1279,13 @@ dependencies = [
 name = "commonty-ci-client"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chacha20poly1305",
  "commonty-accounts-worker",
  "commonty-ci-core",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-storage",
  "crypto_box",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -1331,6 +1334,7 @@ dependencies = [
  "commonty-ci-client",
  "commonty-ci-executor",
  "commonty-control-worker",
+ "commonty-storage",
  "ed25519-dalek",
  "hex",
  "serde",
@@ -1359,8 +1363,11 @@ dependencies = [
 name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "commonty-ci-client",
  "commonty-control-core",
  "commonty-control-worker",
+ "commonty-storage",
  "ed25519-dalek",
  "hex",
  "serde",
