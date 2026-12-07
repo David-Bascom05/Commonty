@@ -276,6 +276,9 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         && staged.is_file()
         && journal.as_ref().is_none_or(|j| j.state == State::Prepared)
     {
+        // A private job runs only while its box still has the owner it was
+        // staged under: checked here, as root, against the fresh record.
+        owner_still_current(config, &id, a.box_epoch)?;
         // Start at most one unit for this attempt. systemd rejects duplicate
         // live names, and the durable process lock/start gate remains decisive.
         if unit_inactive(config, &unit)? {
@@ -440,4 +443,16 @@ pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attem
         return Err("too many owner permit marks".into());
     }
     crate::atomic_write(&path, &serde_json::to_vec(&marks).map_err(|e| e.to_string())?)
+}
+
+/// A job staged under an owner's key may start only while the agent's fresh
+/// owner record still names that key for this box epoch: an owner who left,
+/// was banned or was replaced since staging runs nothing more here. A public
+/// job (staged under no owner) needs no owner.
+pub fn owner_still_current(config: &Config, id: &str, box_epoch: u64) -> Result<(), String> {
+    let Some(staged) = crate::transport::staged_owner(config, id) else { return Ok(()) };
+    if owner_key(config).as_deref() != Some(staged.as_str()) || owner_epoch(config) != Some(box_epoch) {
+        return Err("the box's owner changed since this job was staged".into());
+    }
+    Ok(())
 }

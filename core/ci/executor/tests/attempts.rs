@@ -415,6 +415,18 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     );
     let staged = transport::stage(&config, &sealed, 115).unwrap();
     assert_eq!(staged.source, digest(bytes));
+    // the job may start while the box keeps the owner it was staged under
+    let epoch = assignment.box_epoch;
+    adapter::owner_still_current(&config, &staged.id, epoch).unwrap();
+    // the owner revoked (the agent clears the record) between staging and
+    // running: it does not start
+    let record = std::fs::read(config.private_dir.join("owner-key")).unwrap();
+    std::fs::write(config.private_dir.join("owner-key"), "null").unwrap();
+    assert!(adapter::owner_still_current(&config, &staged.id, epoch).is_err());
+    // another owner now: nor does it
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": "cd".repeat(32), "version": 1, "box_epoch": epoch, "at": commonty_ci_executor::host::now().unwrap() }).to_string()).unwrap();
+    assert!(adapter::owner_still_current(&config, &staged.id, epoch).is_err());
+    std::fs::write(config.private_dir.join("owner-key"), record).unwrap();
     let mut tampered = sealed.clone();
     tampered[60] ^= 1;
     assert!(transport::stage(&config, &tampered, 115).is_err());
