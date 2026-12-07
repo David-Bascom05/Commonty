@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
+    "core/ci/core",
+    "core/ci/client",
+    "core/ci/executor",
+  "core/ci/testing",
     "core/control/core",
     "core/control/worker",
     "core/control/agent",

@@ -200,7 +200,7 @@ def Issued.Insts.CoreCmpEq : core.cmp.Eq Issued := {
 }
 
 /-- [commonty_control_core::issue]:
-    Source: 'core/control/core/src/lib.rs', lines 37:0-51:1
+    Source: 'core/control/core/src/lib.rs', lines 38:0-52:1
     Visibility: public -/
 def issue
   (free : Capacity) (request : Capacity) (generation : Std.U64)
@@ -220,27 +220,27 @@ def issue
   else ok none
 
 /-- [commonty_control_core::{impl core::clone::Clone for commonty_control_core::Effect}::clone]:
-    Source: 'core/control/core/src/lib.rs', lines 53:9-53:14
+    Source: 'core/control/core/src/lib.rs', lines 54:9-54:14
     Visibility: public -/
 def Effect.Insts.CoreCloneClone.clone (self : Effect) : Result Effect := do
   ok self
 
 /-- Trait implementation: [commonty_control_core::{impl core::clone::Clone for commonty_control_core::Effect}]
-    Source: 'core/control/core/src/lib.rs', lines 53:9-53:14 -/
+    Source: 'core/control/core/src/lib.rs', lines 54:9-54:14 -/
 @[reducible]
 def Effect.Insts.CoreCloneClone : core.clone.Clone Effect := {
   clone := Effect.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_control_core::{impl core::marker::Copy for commonty_control_core::Effect}]
-    Source: 'core/control/core/src/lib.rs', lines 53:16-53:20 -/
+    Source: 'core/control/core/src/lib.rs', lines 54:16-54:20 -/
 @[reducible]
 def Effect.Insts.CoreMarkerCopy : core.marker.Copy Effect := {
   cloneInst := Effect.Insts.CoreCloneClone
 }
 
 /-- [commonty_control_core::{impl core::fmt::Debug for commonty_control_core::Effect}::fmt]:
-    Source: 'core/control/core/src/lib.rs', lines 53:22-53:27
+    Source: 'core/control/core/src/lib.rs', lines 54:22-54:27
     Visibility: public -/
 def Effect.Insts.CoreFmtDebug.fmt
   (self : Effect) (f : core.fmt.Formatter) :
@@ -255,14 +255,14 @@ def Effect.Insts.CoreFmtDebug.fmt
   | Effect.Unknown => core.fmt.Formatter.write_str f (toStr "Unknown")
 
 /-- Trait implementation: [commonty_control_core::{impl core::fmt::Debug for commonty_control_core::Effect}]
-    Source: 'core/control/core/src/lib.rs', lines 53:22-53:27 -/
+    Source: 'core/control/core/src/lib.rs', lines 54:22-54:27 -/
 @[reducible]
 def Effect.Insts.CoreFmtDebug : core.fmt.Debug Effect := {
   fmt := Effect.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_control_core::{impl core::cmp::PartialEq<commonty_control_core::Effect> for commonty_control_core::Effect}::eq]:
-    Source: 'core/control/core/src/lib.rs', lines 53:29-53:38
+    Source: 'core/control/core/src/lib.rs', lines 54:29-54:38
     Visibility: public -/
 def Effect.Insts.CoreCmpPartialEqEffect.eq
   (self : Effect) (other : Effect) : Result Bool := do
@@ -271,21 +271,21 @@ def Effect.Insts.CoreCmpPartialEqEffect.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_control_core::{impl core::cmp::PartialEq<commonty_control_core::Effect> for commonty_control_core::Effect}]
-    Source: 'core/control/core/src/lib.rs', lines 53:29-53:38 -/
+    Source: 'core/control/core/src/lib.rs', lines 54:29-54:38 -/
 @[reducible]
 def Effect.Insts.CoreCmpPartialEqEffect : core.cmp.PartialEq Effect Effect := {
   eq := Effect.Insts.CoreCmpPartialEqEffect.eq
 }
 
 /-- Trait implementation: [commonty_control_core::{impl core::marker::StructuralPartialEq for commonty_control_core::Effect}]
-    Source: 'core/control/core/src/lib.rs', lines 53:29-53:38 -/
+    Source: 'core/control/core/src/lib.rs', lines 54:29-54:38 -/
 @[reducible]
 def Effect.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Effect := {
 }
 
 /-- Trait implementation: [commonty_control_core::{impl core::cmp::Eq for commonty_control_core::Effect}]
-    Source: 'core/control/core/src/lib.rs', lines 53:40-53:42 -/
+    Source: 'core/control/core/src/lib.rs', lines 54:40-54:42 -/
 @[reducible]
 impl_def Effect.Insts.CoreCmpEq : core.cmp.Eq Effect := {
   partialEqInst := Effect.Insts.CoreCmpPartialEqEffect
@@ -294,7 +294,7 @@ impl_def Effect.Insts.CoreCmpEq : core.cmp.Eq Effect := {
 }
 
 /-- [commonty_control_core::retry_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 63:0-69:1
+    Source: 'core/control/core/src/lib.rs', lines 64:0-70:1
     Visibility: public -/
 def retry_allowed
   (effect : Effect) (receiver_receipt : Bool) : Result Bool := do
@@ -305,7 +305,7 @@ def retry_allowed
   | Effect.Unknown => ok false
 
 /-- [commonty_control_core::eligible]:
-    Source: 'core/control/core/src/lib.rs', lines 73:0-82:1
+    Source: 'core/control/core/src/lib.rs', lines 74:0-83:1
     Visibility: public -/
 def eligible
   (admitted : Bool) (active : Bool) (compatible : Bool) (ready : Bool)
@@ -328,7 +328,7 @@ def eligible
   else ok false
 
 /-- [commonty_control_core::accept_result]:
-    Source: 'core/control/core/src/lib.rs', lines 87:0-89:1
+    Source: 'core/control/core/src/lib.rs', lines 88:0-90:1
     Visibility: public -/
 def accept_result
   (accepted : Bool) (current : Bool) (verified : Bool) : Result Bool := do
@@ -339,7 +339,7 @@ def accept_result
        else ok false
 
 /-- [commonty_control_core::first_acceptance]:
-    Source: 'core/control/core/src/lib.rs', lines 92:0-94:1
+    Source: 'core/control/core/src/lib.rs', lines 93:0-95:1
     Visibility: public -/
 def first_acceptance
   (accepted : Bool) (current : Bool) (verified : Bool) : Result Bool := do
@@ -350,7 +350,7 @@ def first_acceptance
        else ok false
 
 /-- [commonty_control_core::plan_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 98:0-106:1
+    Source: 'core/control/core/src/lib.rs', lines 99:0-107:1
     Visibility: public -/
 def plan_allowed
   (pinned_epoch : Std.U64) (plan_epoch : Std.U64) (high_water : Std.U64)
@@ -365,7 +365,7 @@ def plan_allowed
   else ok false
 
 /-- [commonty_control_core::lost]:
-    Source: 'core/control/core/src/lib.rs', lines 110:0-116:1
+    Source: 'core/control/core/src/lib.rs', lines 111:0-117:1
     Visibility: public -/
 def lost
   (last_seen : Std.U64) (now : Std.U64) (recovery_until : Std.U64)
@@ -384,7 +384,7 @@ def lost
            ok (i >= 120#u64)
 
 /-- [commonty_control_core::prefer]:
-    Source: 'core/control/core/src/lib.rs', lines 120:0-135:1
+    Source: 'core/control/core/src/lib.rs', lines 121:0-136:1
     Visibility: public -/
 def prefer
   (existing : Bool) (independent : Bool) (id : Std.U64) (best_existing : Bool)
@@ -397,5 +397,269 @@ def prefer
     if independent != best_independent
     then ok independent
     else ok (id < best_id)
+
+/-- [commonty_control_core::{impl core::clone::Clone for commonty_control_core::Resources}::clone]:
+    Source: 'core/control/core/src/lib.rs', lines 170:9-170:14
+    Visibility: public -/
+def Resources.Insts.CoreCloneClone.clone
+  (self : Resources) : Result Resources := do
+  ok self
+
+/-- Trait implementation: [commonty_control_core::{impl core::clone::Clone for commonty_control_core::Resources}]
+    Source: 'core/control/core/src/lib.rs', lines 170:9-170:14 -/
+@[reducible]
+def Resources.Insts.CoreCloneClone : core.clone.Clone Resources := {
+  clone := Resources.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_control_core::{impl core::marker::Copy for commonty_control_core::Resources}]
+    Source: 'core/control/core/src/lib.rs', lines 170:16-170:20 -/
+@[reducible]
+def Resources.Insts.CoreMarkerCopy : core.marker.Copy Resources := {
+  cloneInst := Resources.Insts.CoreCloneClone
+}
+
+/-- [commonty_control_core::{impl core::fmt::Debug for commonty_control_core::Resources}::fmt]:
+    Source: 'core/control/core/src/lib.rs', lines 170:22-170:27
+    Visibility: public -/
+def Resources.Insts.CoreFmtDebug.fmt
+  (self : Resources) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.cpu_millis
+  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.memory_bytes
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.scratch_bytes
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "Resources cpu_millis memory_bytes scratch_bytes") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_control_core::{impl core::fmt::Debug for commonty_control_core::Resources}]
+    Source: 'core/control/core/src/lib.rs', lines 170:22-170:27 -/
+@[reducible]
+def Resources.Insts.CoreFmtDebug : core.fmt.Debug Resources := {
+  fmt := Resources.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_control_core::{impl core::cmp::PartialEq<commonty_control_core::Resources> for commonty_control_core::Resources}::eq]:
+    Source: 'core/control/core/src/lib.rs', lines 170:29-170:38
+    Visibility: public -/
+def Resources.Insts.CoreCmpPartialEqResources.eq
+  (self : Resources) (other : Resources) : Result Bool := do
+  if self.cpu_millis = other.cpu_millis
+  then
+    if self.memory_bytes = other.memory_bytes
+    then ok (self.scratch_bytes = other.scratch_bytes)
+    else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_control_core::{impl core::cmp::PartialEq<commonty_control_core::Resources> for commonty_control_core::Resources}]
+    Source: 'core/control/core/src/lib.rs', lines 170:29-170:38 -/
+@[reducible]
+def Resources.Insts.CoreCmpPartialEqResources : core.cmp.PartialEq Resources
+  Resources := {
+  eq := Resources.Insts.CoreCmpPartialEqResources.eq
+}
+
+/-- Trait implementation: [commonty_control_core::{impl core::marker::StructuralPartialEq for commonty_control_core::Resources}]
+    Source: 'core/control/core/src/lib.rs', lines 170:29-170:38 -/
+@[reducible]
+def Resources.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq Resources := {
+}
+
+/-- [commonty_control_core::{impl core::cmp::Eq for commonty_control_core::Resources}::assert_fields_are_eq]:
+    Source: 'core/control/core/src/lib.rs', lines 170:40-170:42
+    Visibility: public -/
+def Resources.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : Resources) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_control_core::{impl core::cmp::Eq for commonty_control_core::Resources}]
+    Source: 'core/control/core/src/lib.rs', lines 170:40-170:42 -/
+@[reducible]
+def Resources.Insts.CoreCmpEq : core.cmp.Eq Resources := {
+  partialEqInst := Resources.Insts.CoreCmpPartialEqResources
+  assert_fields_are_eq := Resources.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_control_core::reserve_resources]:
+    Source: 'core/control/core/src/lib.rs', lines 177:0-190:1
+    Visibility: public -/
+def reserve_resources
+  (free : Resources) (need : Resources) : Result (Option Resources) := do
+  if need.cpu_millis > free.cpu_millis
+  then ok none
+  else
+    if need.memory_bytes > free.memory_bytes
+    then ok none
+    else
+      if need.scratch_bytes > free.scratch_bytes
+      then ok none
+      else
+        let i ← free.cpu_millis - need.cpu_millis
+        let i1 ← free.memory_bytes - need.memory_bytes
+        let i2 ← free.scratch_bytes - need.scratch_bytes
+        ok (some { cpu_millis := i, memory_bytes := i1, scratch_bytes := i2 })
+
+/-- [commonty_control_core::reserve_units]:
+    Source: 'core/control/core/src/lib.rs', lines 193:0-195:1
+    Visibility: public -/
+def reserve_units
+  (free : Std.U64) (need : Std.U64) : Result (Option Std.U64) := do
+  ok (U64.checked_sub free need)
+
+/-- [commonty_control_core::desired_replicas]:
+    Source: 'core/control/core/src/lib.rs', lines 201:0-213:1
+    Visibility: public -/
+def desired_replicas
+  (minimum : Std.U64) (maximum : Std.U64) (demand : Std.U64)
+  (per_instance : Std.U64) :
+  Result Std.U64
+  := do
+  if maximum < minimum
+  then ok minimum
+  else
+    if per_instance = 0#u64
+    then ok minimum
+    else
+      let whole ← demand / per_instance
+      let i ← demand % per_instance
+      let rounded ←
+        if i = 0#u64
+        then ok whole
+        else ok (core.num.U64.saturating_add whole 1#u64)
+      let i1 ← lift (core.cmp.impls.OrdU64.max rounded minimum)
+      ok (core.cmp.impls.OrdU64.min i1 maximum)
+
+/-- [commonty_control_core::scale_down_ready]:
+    Source: 'core/control/core/src/lib.rs', lines 215:0-217:1
+    Visibility: public -/
+def scale_down_ready (low_since : Std.U64) (now : Std.U64) : Result Bool := do
+  if now >= low_since
+  then let i ← now - low_since
+       ok (i >= 300#u64)
+  else ok false
+
+/-- [commonty_control_core::may_interrupt_job]:
+    Source: 'core/control/core/src/lib.rs', lines 221:0-228:1
+    Visibility: public -/
+def may_interrupt_job
+  (canceled : Bool) (excluded : Bool) (emergency : Bool)
+  (alternatives_exhausted : Bool) :
+  Result Bool
+  := do
+  if canceled
+  then ok true
+  else
+    if excluded
+    then ok true
+    else if emergency
+         then ok alternatives_exhausted
+         else ok false
+
+/-- [commonty_control_core::fence_matches]:
+    Source: 'core/control/core/src/lib.rs', lines 232:0-239:1
+    Visibility: public -/
+def fence_matches
+  (current_epoch : Std.U64) (current_generation : Std.U64)
+  (grant_epoch : Std.U64) (grant_generation : Std.U64) :
+  Result Bool
+  := do
+  if current_epoch = grant_epoch
+  then ok (current_generation = grant_generation)
+  else ok false
+
+/-- [commonty_control_core::advance_fence]:
+    Source: 'core/control/core/src/lib.rs', lines 242:0-250:1
+    Visibility: public -/
+def advance_fence
+  (current_epoch : Std.U64) (current_generation : Std.U64)
+  (next_epoch : Std.U64) (next_generation : Std.U64) :
+  Result Bool
+  := do
+  if next_epoch > current_epoch
+  then ok true
+  else
+    if next_epoch = current_epoch
+    then ok (next_generation >= current_generation)
+    else ok false
+
+/-- [commonty_control_core::grant_live]:
+    Source: 'core/control/core/src/lib.rs', lines 254:0-262:1
+    Visibility: public -/
+def grant_live
+  (now : Std.U64) (expires : Std.U64) (revoked : Bool) (job_matches : Bool)
+  (recipient_matches : Bool) :
+  Result Bool
+  := do
+  if revoked
+  then ok false
+  else
+    if now < expires
+    then if job_matches
+         then ok recipient_matches
+         else ok false
+    else ok false
+
+/-- [commonty_control_core::reserve_minutes]:
+    Source: 'core/control/core/src/lib.rs', lines 265:0-271:1
+    Visibility: public -/
+def reserve_minutes
+  (spent : Std.U64) (reserved : Std.U64) (requested : Std.U64)
+  (limit : Std.U64) :
+  Result (Option Std.U64)
+  := do
+  if spent > limit
+  then ok none
+  else
+    let i ← limit - spent
+    if reserved > i
+    then ok none
+    else
+      let i1 ← i - reserved
+      if requested > i1
+      then ok none
+      else let i2 ← reserved + requested
+           ok (some i2)
+
+/-- [commonty_control_core::pair_claim_allowed]:
+    Source: 'core/control/core/src/lib.rs', lines 277:0-279:1
+    Visibility: public -/
+def pair_claim_allowed
+  (code_matches : Bool) (unexpired : Bool) (unclaimed : Bool) (member : Bool) :
+  Result Bool
+  := do
+  if code_matches
+  then
+    if unexpired
+    then if unclaimed
+         then ok member
+         else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_control_core::wall_minutes]:
+    Source: 'core/control/core/src/lib.rs', lines 286:0-299:1
+    Visibility: public -/
+def wall_minutes
+  (start : Std.U64) (now : Std.U64) (reserved : Std.U64) :
+  Result (Option Std.U64)
+  := do
+  if now < start
+  then ok none
+  else
+    if reserved = 0#u64
+    then ok none
+    else
+      let seconds ← now - start
+      let whole ← seconds / 60#u64
+      let i ← seconds % 60#u64
+      let rounded ←
+        if i = 0#u64
+        then ok whole
+        else ok (core.num.U64.saturating_add whole 1#u64)
+      let i1 ← lift (core.cmp.impls.OrdU64.max rounded 1#u64)
+      let i2 ← lift (core.cmp.impls.OrdU64.min i1 reserved)
+      ok (some i2)
 
 end ControlCore

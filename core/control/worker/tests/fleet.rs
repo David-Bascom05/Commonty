@@ -1,0 +1,272 @@
+// Members' boxes: codes shared out by home, the record digest kept beside the
+// sealed copies, and a ban that takes the member's boxes out at once.
+use commonty_accounts::transport::Local;
+use commonty_accounts::{ownership, Speaker, Users};
+use commonty_accounts_core::log::{Action, Entry};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_control_worker::{
+    engine::{tagger, Engine},
+    fleet::{self, Claim, Lifecycle, Registry, CODES_PER_HOME},
+};
+use ed25519_dalek::SigningKey;
+use serde_json::json;
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+fn key(i: u8) -> SigningKey {
+    SigningKey::from_bytes(&[i; 32])
+}
+fn hexkey(i: u8) -> String {
+    hex::encode(Speaker::public(&key(i)))
+}
+
+struct World {
+    u: Users,
+    fleet: [u8; 32],
+    david: [u8; 32],
+    ravi: [u8; 32],
+    admin_secret: crypto_box::SecretKey,
+}
+
+fn world() -> World {
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let u = Users::new(Box::new(local), fleet, admins);
+    let st = u.state().unwrap();
+    let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(Speaker::public(&key(1))), at: 0 });
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let david = u.sign_up(&key(1), "david", &key(5), &key(2), None).unwrap();
+    u.invite(&david, &key(2), &Speaker::public(&key(3)), None, None).unwrap();
+    let ravi = u.sign_up(&key(3), "ravi", &key(6), &key(4), None).unwrap();
+    World { u, fleet, david, ravi, admin_secret: crypto_box::SecretKey::from([9; 32]) }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+// ravi's device claims box `b`'s code; returns the claim made
+fn join(w: &World, r: &mut Registry, b: u8, signer: &SigningKey) -> Claim {
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let public = *w.admin_secret.public_key().as_bytes();
+    let ak = ownership::sign_admin_key(&w.fleet, &w.david, &key(2), &public, 1);
+    if r.admin_keys.is_empty() {
+        r.publish_admin_key(&ak, &st, &w.fleet).unwrap();
+    }
+    let (code, _) = r.code_for(&hexkey(b), &format!("src-{b}"), "net-r", now(), &[b; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(b)), &w.ravi, &key(4), count);
+    let claim = Claim {
+        code,
+        box_key: hexkey(b),
+        owner_key: hexkey(60 + b),
+        sealed: ownership::seal(&record, &[public]).unwrap(),
+        record,
+    };
+    r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(signer)).unwrap();
+    claim
+}
+
+#[test]
+fn codes_are_capped_per_address_per_network_and_overall_and_never_taken() {
+    let mut r = Registry::default();
+    let t = now();
+    let mut codes = Vec::new();
+    for i in 0..CODES_PER_HOME as u8 {
+        codes.push(r.code_for(&hexkey(100 + i), "addr-a", "net-1", t, &[i; 8]).unwrap().0);
+    }
+    // an address past its share is refused; nobody's code is taken for it
+    assert!(r.code_for(&hexkey(120), "addr-a", "net-1", t, &[20; 8]).is_err());
+    assert!(codes.iter().all(|c| r.codes.contains_key(c)));
+    // other addresses of the network share the network's larger cap
+    let mut n = 0u8;
+    while r.codes.values().filter(|c| c.network == "net-1").count() < fleet::CODES_PER_NETWORK {
+        n += 1;
+        r.code_for(&hexkey(150 + n), &format!("addr-b{}", n / 4), "net-1", t, &[n; 8]).unwrap();
+    }
+    assert!(r.code_for(&hexkey(200), "addr-z", "net-1", t, &[30; 8]).is_err());
+    // another network is not held up
+    assert!(r.code_for(&hexkey(201), "addr-y", "net-2", t, &[31; 8]).is_ok());
+    // no source seen: no code
+    assert!(r.code_for(&hexkey(202), "", "", t, &[32; 8]).is_err());
+    // a full table refuses everyone, and takes no code away
+    let mut i = 0u32;
+    while r.codes.len() < fleet::CODES_MAX {
+        i += 1;
+        let k = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [8u8; 32]; s[..4].copy_from_slice(&i.to_be_bytes()); s })));
+        r.code_for(&k, &format!("fill-{i}"), &format!("fillnet-{i}"), t, &i.to_be_bytes()).unwrap();
+    }
+    let before = r.codes.clone();
+    assert!(r.code_for(&hexkey(203), "addr-new", "net-new", t, &[33; 8]).is_err());
+    assert_eq!(r.codes.len(), before.len());
+    // codes expire, and the box asks again
+    assert!(r.code_for(&hexkey(203), "addr-new", "net-new", t + fleet::CODE_SECONDS + 1, &[34; 8]).is_ok());
+}
+
+#[test]
+fn the_record_digest_lets_an_admin_catch_a_sealed_copy_that_is_not_the_record() {
+    let w = world();
+    let signer = key(250);
+    let mut r = Registry::default();
+    let claim = join(&w, &mut r, 50, &signer);
+    let joined = &r.boxes[&hexkey(50)];
+    assert_eq!(joined.record_digest, fleet::record_digest(&claim.record).unwrap());
+    // an honest copy opens to the kept digest
+    let opened = ownership::open(&joined.sealed, &w.admin_secret).unwrap();
+    assert_eq!(fleet::record_digest(&opened).unwrap(), joined.record_digest);
+    // a client that sealed another record beside a good one is found out
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let public = *w.admin_secret.public_key().as_bytes();
+    let (code, _) = r.code_for(&hexkey(51), "src-51", "net-s", now(), &[51; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.ravi, &key(4), count);
+    let decoy = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.david, &key(2), count);
+    let bad = Claim { code, box_key: hexkey(51), owner_key: hexkey(111), sealed: ownership::seal(&decoy, &[public]).unwrap(), record };
+    r.claim(&bad, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).unwrap();
+    let joined = &r.boxes[&hexkey(51)];
+    let opened = ownership::open(&joined.sealed, &w.admin_secret).unwrap();
+    assert_ne!(fleet::record_digest(&opened).unwrap(), joined.record_digest, "the admin removes this box");
+}
+
+#[test]
+fn a_ban_takes_the_members_boxes_out_at_once() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 50, &signer);
+    join(&w, &mut engine.fleet, 52, &signer);
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    assert_eq!(engine.fleet.boxes[&hexkey(50)].lifecycle, Lifecycle::Active, "not banned yet");
+    // the stored tag alone says nothing: only the controller's key makes it,
+    // and one owner's two boxes carry unrelated tags
+    let other = key(251);
+    assert_ne!(tagger(&other).tag(&hexkey(50), &w.ravi), engine.fleet.boxes[&hexkey(50)].owner_tag);
+    assert_ne!(engine.fleet.boxes[&hexkey(50)].owner_tag, engine.fleet.boxes[&hexkey(52)].owner_tag);
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    for b in [50, 52] {
+        assert_eq!(engine.fleet.boxes[&hexkey(b)].lifecycle, Lifecycle::Removed);
+        assert!(!engine.fleet.participating(&hexkey(b)));
+    }
+    // and the banned member adds no box again
+    let public = *w.admin_secret.public_key().as_bytes();
+    let (code, _) = engine.fleet.code_for(&hexkey(53), "src-53", "net-t", now(), &[53; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(53)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(53), owner_key: hexkey(113), sealed: ownership::seal(&record, &[public]).unwrap(), record };
+    assert!(engine.fleet.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
+    // nor does an older view of the names log reach the controller
+    let config = commonty_control_worker::engine::Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(&signer)), epoch: 1 };
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: hexkey(4), nonce: hex::encode([1u8; 32]), expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(&key(4), &req.bytes(&config.fleet).unwrap()));
+    let reply = engine.client(&config, &req, Some((&st, count)), "home-r", now(), &signer).unwrap();
+    let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: hexkey(4), nonce: challenge.nonce, expires: now() + 30, operation: "allowance".into(),
+        payload: serde_json::to_string(&hex::encode(w.david)).unwrap(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(&key(4), &req.bytes(&config.fleet).unwrap()));
+    assert!(engine.client(&config, &req, Some((&st, count - 1)), "home-r", now(), &signer).unwrap_err().contains("behind"));
+}
+
+#[test]
+fn one_account_joins_at_most_its_share_of_boxes() {
+    let w = world();
+    let signer = key(250);
+    let mut r = Registry::default();
+    for b in 0..fleet::BOXES_PER_ACCOUNT as u8 {
+        join(&w, &mut r, 100 + b, &signer);
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let public = *w.admin_secret.public_key().as_bytes();
+    let (code, _) = r.code_for(&hexkey(140), "src-140", "net-u", now(), &[140; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(140)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(140), owner_key: hexkey(141), sealed: ownership::seal(&record, &[public]).unwrap(), record };
+    assert!(r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
+}
+
+// Every way out of the fleet takes the member's boxes with it; a demoted
+// admin stays a member and keeps them.
+fn boxes_after(change: impl Fn(&World)) -> Lifecycle {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 50, &signer);
+    change(&w);
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.fleet.boxes[&hexkey(50)].lifecycle
+}
+
+#[test]
+fn removal_and_a_ban_take_boxes_out_and_a_demotion_does_not() {
+    assert_eq!(boxes_after(|_| {}), Lifecycle::Active);
+    assert_eq!(boxes_after(|w| w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap()), Lifecycle::Removed);
+    assert_eq!(boxes_after(|w| w.u.remove_member(&w.david, &key(2), &w.ravi).unwrap()), Lifecycle::Removed);
+    assert_eq!(
+        boxes_after(|w| {
+            assert!(w.u.make_admin(&w.david, &key(2), &w.ravi).unwrap());
+            w.u.make_member(&w.david, &key(2), &w.ravi).unwrap();
+        }),
+        Lifecycle::Active
+    );
+}
+
+// A large fleet: thousands of boxes and accounts, a few new bans per log
+// advance, well within a Worker request's CPU.
+#[test]
+fn a_ban_in_a_large_fleet_costs_little() {
+    let w = world();
+    let signer = key(250);
+    let tag = tagger(&signer);
+    let mut r = Registry::default();
+    for i in 0..fleet::BOXES_MAX as u32 {
+        let b = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [9u8; 32]; s[..4].copy_from_slice(&i.to_be_bytes()); s })));
+        let owner = { let mut a = [3u8; 32]; a[..4].copy_from_slice(&(i % 2000).to_be_bytes()); a };
+        r.boxes.insert(b.clone(), fleet::Joined {
+            owner_key: hexkey(60), record_digest: String::new(), owner_tag: tag.tag(&b, &owner),
+            sealed: vec![], sealed_for: vec![], lifecycle: Lifecycle::Active, joined_at: 0, names_count: 1, left_at: 0,
+        });
+    }
+    let st = w.u.state().unwrap();
+    // nothing failing: no hashing at all
+    let started = std::time::Instant::now();
+    assert!(r.drop_banned(&st, now(), &tag).is_empty());
+    // a ban: one pass over the boxes for the newly banned account
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let st = w.u.state().unwrap();
+    r.drop_banned(&st, now(), &tag);
+    assert!(r.failing.contains(&hex::encode(&w.ravi[..8])));
+    // the next advance looks at nobody new
+    r.drop_banned(&st, now(), &tag);
+    assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_member_turns_a_code_into_a_box_key_with_few_wrong_guesses() {
+    let mut r = Registry::default();
+    let t = now();
+    let (code, _) = r.code_for(&hexkey(90), "a", "n", t, &[90; 8]).unwrap();
+    assert_eq!(r.lookup(&code, "acct", t).unwrap(), hexkey(90));
+    for _ in 0..fleet::GUESSES_PER_HOUR {
+        assert!(r.lookup("00000000", "acct", t).is_err());
+    }
+    // past the hour's wrong guesses even a right code is refused for the hour
+    assert!(r.lookup(&code, "acct", t).unwrap_err().contains("too many"));
+    assert!(r.lookup(&code, "other", t).is_ok());
+    // the next hour it may look again
+    let (later, _) = r.code_for(&hexkey(91), "a", "n", t + 3600, &[91; 8]).unwrap();
+    assert!(r.lookup(&later, "acct", t + 3600).is_ok());
+}

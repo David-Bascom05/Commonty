@@ -1,0 +1,469 @@
+//! Local control-agent protocol. This executable is installed by a signed OS
+//! release and invoked by the privileged agent, never exposed as an HTTP API.
+use crate::{atomic_write, Journal, State};
+use commonty_ci_client::{digest, Output};
+use commonty_control_worker::protocol::{
+    reference, AttemptResult, EffectClass, EffectOutcome, JobAssignment,
+};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub assignment: JobAssignment,
+    pub subject: String,
+    pub action: Action,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Ensure,
+    Cancel,
+    Status,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub job: String,
+    pub assignment: u64,
+    pub attempt: u64,
+    pub generation: u64,
+    pub state: String,
+    pub candidate: Option<AttemptResult>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub spool: PathBuf,
+    pub private_dir: PathBuf,
+    pub runtime: PathBuf,
+    pub target_key: String,
+    pub start_pins: commonty_ci_client::start::Pins,
+    pub installed: crate::vm::Installed,
+    pub systemd_run: PathBuf,
+    pub systemctl: PathBuf,
+    pub executable: PathBuf,
+    /// Service account subject to the installed egress firewall.
+    pub user: String,
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take((commonty_ci_client::MAX_MANIFEST * 4 + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > commonty_ci_client::MAX_MANIFEST * 4 {
+        return Err("oversized local CI message".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+/// Stable per-attempt unit identity: input grant refreshes do not launch another
+/// unit. The full assignment remains checked in the immutable desired record.
+pub fn id(a: &JobAssignment) -> String {
+    digest(
+        format!(
+            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
+            a.job, a.id, a.attempt, a.generation, a.box_epoch
+        )
+        .as_bytes(),
+    )
+}
+
+fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {
+    config
+        .spool
+        .join(&a.job)
+        .join(format!(
+            "{}-{}-{}-{}",
+            a.box_epoch, a.id, a.attempt, a.generation
+        ))
+        .join("journal.json")
+}
+
+fn candidate(output: &Output, effect: EffectClass) -> Result<AttemptResult, String> {
+    Ok(AttemptResult {
+        job: output.job.clone(),
+        assignment: output.assignment,
+        attempt: output.attempt,
+        generation: output.generation,
+        result: digest(&serde_json::to_vec(output).map_err(|e| e.to_string())?),
+        artifacts: output.artifacts.clone(),
+        verification: vec![],
+        effect_outcome: if effect == EffectClass::Pure {
+            EffectOutcome::KnownSucceeded
+        } else {
+            EffectOutcome::Unknown
+        },
+    })
+}
+
+fn remove_staged(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// A failed D-Bus query is not evidence that a VM stopped. Unknown unit names
+/// have ActiveState=inactive; activating/deactivating units still own resources.
+fn unit_inactive(config: &Config, unit: &str) -> Result<bool, String> {
+    let output = Command::new(&config.systemctl)
+        .args(["show", "--property=ActiveState", "--value", unit])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("cannot inspect CI unit state".into());
+    }
+    Ok(matches!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "inactive" | "failed"
+    ))
+}
+
+#[derive(Debug, Serialize)]
+pub struct Busy {
+    pub busy: bool,
+    pub draining: bool,
+}
+fn activation_lock(config: &Config) -> Result<File, String> {
+    fs::create_dir_all(&config.private_dir).map_err(|e| e.to_string())?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config.private_dir.join("activation.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    Ok(lock)
+}
+/// Persist drain before observing services. The same lock encloses every start,
+/// so an updater can wait without a new assignment racing its final busy check.
+/// Query errors fail closed; only an explicit resume removes a persisted drain.
+pub fn busy(config: &Config, drain: Option<bool>) -> Result<Busy, String> {
+    let _lock = activation_lock(config)?;
+    let marker = config.private_dir.join("draining");
+    match drain {
+        Some(true) => atomic_write(&marker, b"draining\n")?,
+        Some(false) => {
+            remove_staged(&marker)?;
+            File::open(&config.private_dir)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        None => {}
+    }
+    let output = Command::new(&config.systemctl)
+        .args([
+            "list-units",
+            "--all",
+            "--no-legend",
+            "--plain",
+            "--no-pager",
+            "--state=activating,active,reloading,deactivating",
+            "commonty-ci-*.service",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("cannot inspect running CI services".into());
+    }
+    Ok(Busy {
+        busy: String::from_utf8(output.stdout)
+            .map_err(|_| "invalid CI unit listing")?
+            .lines()
+            .any(|line| {
+                line.split_whitespace()
+                    .next()
+                    .and_then(|unit| unit.strip_prefix("commonty-ci-"))
+                    .and_then(|unit| unit.strip_suffix(".service"))
+                    .is_some_and(reference)
+            }),
+        draining: marker.exists(),
+    })
+}
+
+pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
+    let _activation = activation_lock(config)?;
+    let a = &request.assignment;
+    a.requirements.validate()?;
+    if !reference(&a.job)
+        || !reference(&a.subject)
+        || a.subject != request.subject
+        || !reference(&a.manifest)
+        || !reference(&a.contract)
+        || !reference(&a.release)
+        || a.id == 0
+        || a.attempt == 0
+        || a.generation == 0
+        || a.box_epoch == 0
+        || a.budget_minutes == 0
+        || a.budget_minutes > 10080
+        || a.grants.iter().any(|g| !reference(g))
+    {
+        return Err("invalid local CI assignment".into());
+    }
+    let id = id(a);
+    let unit = format!("commonty-ci-{id}.service");
+    let desired = config.spool.join("desired");
+    fs::create_dir_all(&desired).map_err(|e| e.to_string())?;
+    let path = desired.join(format!("{id}.json"));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(desired.join(format!("{id}.lock")))
+        .map_err(|e| e.to_string())?;
+    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    match File::open(&path) {
+        Ok(_) => {
+            let previous: JobAssignment = read_json(&path)?;
+            if previous != *a {
+                return Err("attempt identity was already bound to another assignment".into());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if matches!(request.action, Action::Ensure) {
+                atomic_write(&path, &serde_json::to_vec(a).map_err(|e| e.to_string())?)?;
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let cancellation = desired.join(format!("{id}.cancelled"));
+    let staged = config.runtime.join("inbox").join(format!("{id}.json"));
+    if matches!(request.action, Action::Cancel) {
+        atomic_write(&cancellation, b"cancelled\n")?;
+        remove_staged(&staged)?;
+        let status = Command::new(&config.systemctl)
+            .args(["stop", &unit])
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() && !unit_inactive(config, &unit)? {
+            return Err("CI cancellation could not confirm VM termination".into());
+        }
+    }
+    let mut journal = match File::open(journal_path(config, a)) {
+        Ok(_) => Some(read_json::<Journal>(&journal_path(config, a))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(j) = &journal {
+        if j.assignment != *a {
+            return Err("CI journal conflicts with desired assignment".into());
+        }
+    }
+    if journal.as_ref().is_some_and(|j| j.state == State::Running) && unit_inactive(config, &unit)?
+    {
+        crate::AttemptStore::recover_inactive(&journal_path(config, a), a)?;
+        journal = Some(read_json(&journal_path(config, a))?);
+    }
+    if matches!(request.action, Action::Ensure)
+        && !config.private_dir.join("draining").exists()
+        && !cancellation.exists()
+        && staged.is_file()
+        && journal.as_ref().is_none_or(|j| j.state == State::Prepared)
+    {
+        // A private job runs only while its box still has the owner it was
+        // staged under: checked here, as root, against the fresh record.
+        owner_still_current(config, &id, a.box_epoch)?;
+        // Start at most one unit for this attempt. systemd rejects duplicate
+        // live names, and the durable process lock/start gate remains decisive.
+        if unit_inactive(config, &unit)? {
+            let _ = Command::new(&config.systemctl)
+                .args(["reset-failed", &unit])
+                .status();
+            // the owner key the job was staged under, handed to the unit (which
+            // runs as the CI user and cannot read the owner record) as a credential
+            let owner_file = config.runtime.join(format!("owner-{id}"));
+            let owner = crate::transport::staged_owner(config, &id);
+            if let Some(key) = &owner {
+                crate::atomic_write(&owner_file, key.as_bytes())?;
+            }
+            let mut run = Command::new(&config.systemd_run);
+            if owner.is_some() {
+                run.arg(format!("--property=LoadCredential=owner:{}", owner_file.display()));
+            }
+            let status = run
+                .args(["--quiet", "--collect", "--unit", &unit])
+                .arg(format!("--property=User={}", config.user))
+                .arg(format!("--property=RuntimeDirectory=commonty-ci-{id}"))
+                .arg(format!(
+                    "--property=LoadCredential=stage:{}",
+                    staged.display()
+                ))
+                .arg(format!(
+                    "--property=LoadCredential=assignment:{}",
+                    path.display()
+                ))
+                .arg(format!(
+                    "--property=MemoryMax={}",
+                    a.requirements.memory_bytes
+                ))
+                .arg(format!(
+                    "--property=CPUQuota={}%",
+                    a.requirements.cpu_millis / 10
+                ))
+                .arg(format!(
+                    "--property=RuntimeMaxSec={}",
+                    a.budget_minutes * 60
+                ))
+                .args([
+                    "--property=Type=exec",
+                    "--property=MemorySwapMax=0",
+                    "--property=KillMode=control-group",
+                    "--property=TimeoutStopSec=5",
+                    "--property=UMask=0077",
+                    "--property=NoNewPrivileges=yes",
+                    "--property=ProtectHome=yes",
+                ])
+                .arg(&config.executable)
+                .args(["run-attempt", &id])
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("failed to launch installed CI attempt service".into());
+            }
+            // Type=exec confirms systemd copied credentials before this returns.
+            // Keep no second plaintext key copy in the RAM inbox.
+            remove_staged(&staged)?;
+        }
+    }
+    let state = match journal.as_ref().map(|j| j.state) {
+        Some(State::Running) if cancellation.exists() => "unknown",
+        Some(State::Prepared) | None if cancellation.exists() => "cancelled",
+        Some(State::Prepared) => "prepared",
+        Some(State::Running) => "running",
+        Some(State::Candidate) => "candidate",
+        Some(State::Unknown) => "unknown",
+        Some(State::Accepted) => "accepted",
+        Some(State::Cancelled) => "cancelled",
+        None => "awaiting_input",
+    };
+    let output = journal
+        .as_ref()
+        .and_then(|j| j.output.as_ref())
+        .map(|o| candidate(o, a.effect))
+        .transpose()?;
+    Ok(Reply {
+        job: a.job.clone(),
+        assignment: a.id,
+        attempt: a.attempt,
+        generation: a.generation,
+        state: state.into(),
+        candidate: output,
+    })
+}
+
+/// The key of this box's owner and its version (when the box joined), which
+/// the control agent writes once the box has joined and clears when it
+/// leaves: a private job's permit must be signed with it.
+pub fn owner_key(config: &Config) -> Option<String> {
+    owner_record(config).map(|(key, _)| key)
+}
+
+/// How long the control agent's word on the owner lasts: it writes it again
+/// every few minutes from a fresh answer of the controller, and an older word
+/// admits no private job.
+pub const OWNER_FRESH: u64 = 30 * 60;
+
+/// The owner's key and the record's version (when the box joined), if the
+/// control agent wrote it recently.
+pub fn owner_record(config: &Config) -> Option<(String, u64)> {
+    #[derive(serde::Deserialize)]
+    struct Owner {
+        key: String,
+        version: u64,
+        at: u64,
+    }
+    let owner: Owner = serde_json::from_slice(&std::fs::read(config.private_dir.join("owner-key")).ok()?).ok()?;
+    let now = crate::host::now().ok()?;
+    if owner.at > now.saturating_add(60) || now.saturating_sub(owner.at) > OWNER_FRESH {
+        return None;
+    }
+    commonty_control_worker::protocol::reference(&owner.key).then_some((owner.key, owner.version))
+}
+
+/// The box epoch the agent wrote beside the owner record (its current one).
+pub fn owner_epoch(config: &Config) -> Option<u64> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(config.private_dir.join("owner-key")).ok()?).ok()?;
+    v["box_epoch"].as_u64()
+}
+
+/// An owner permit's number is taken once: a higher one, or the same one again
+/// for the same attempt (a retried delivery or the start after it). Numbers
+/// count per owner key, owner record version and box epoch, and only for the
+/// current ones the agent wrote; a mark of an earlier owner or epoch is dropped,
+/// as no permit for it can be accepted again.
+pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attempt: &str) -> Result<(), String> {
+    #[derive(Clone, serde::Serialize, serde::Deserialize)]
+    struct Mark {
+        sequence: u64,
+        attempt: String,
+    }
+    // the first format: one mark, for whatever owner was current then
+    #[derive(serde::Deserialize)]
+    struct Old {
+        sequence: u64,
+        attempt: String,
+    }
+    let (owner, version) = owner_record(config).ok_or("this box has no owner")?;
+    if owner_epoch(config) != Some(box_epoch) {
+        return Err("owner permit is for another epoch of this box".into());
+    }
+    let current = format!("{owner}/{version}/{box_epoch}");
+    let path = config.private_dir.join("owner-sequence");
+    let _lock = {
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock")).map_err(|e| e.to_string())?;
+        fs2::FileExt::lock_exclusive(&f).map_err(|e| e.to_string())?;
+        f
+    };
+    let mut marks: std::collections::BTreeMap<String, Mark> = match std::fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(marks) => marks,
+            Err(_) => {
+                let old: Old = serde_json::from_slice(&bytes).map_err(|_| "owner permit marks are unreadable")?;
+                [(current.clone(), Mark { sequence: old.sequence, attempt: old.attempt })].into()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    // only the current owner, version and epoch are ever accepted: the
+    // marks of earlier ones can go
+    marks.retain(|k, _| *k == current);
+    if let Some(seen) = marks.get(&current) {
+        if sequence < seen.sequence || (sequence == seen.sequence && seen.attempt != attempt) {
+            return Err("owner permit was already used".into());
+        }
+    }
+    marks.insert(current, Mark { sequence, attempt: attempt.into() });
+    if marks.len() > 64 {
+        return Err("too many owner permit marks".into());
+    }
+    crate::atomic_write(&path, &serde_json::to_vec(&marks).map_err(|e| e.to_string())?)
+}
+
+/// A job staged under an owner's key may start only while the agent's fresh
+/// owner record still names that key for this box epoch: an owner who left,
+/// was banned or was replaced since staging runs nothing more here. A public
+/// job (staged under no owner) needs no owner.
+pub fn owner_still_current(config: &Config, id: &str, box_epoch: u64) -> Result<(), String> {
+    let Some(staged) = crate::transport::staged_owner(config, id) else { return Ok(()) };
+    if owner_key(config).as_deref() != Some(staged.as_str()) || owner_epoch(config) != Some(box_epoch) {
+        return Err("the box's owner changed since this job was staged".into());
+    }
+    Ok(())
+}

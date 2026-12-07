@@ -33,6 +33,6 @@ in
     };
     boot.initrd.systemd.services =
       lib.genAttrs initrd (_: pinned)
-      // lib.optionalAttrs config.commonty.unlock.enable { commonty-unlock = pinned; };
+      // lib.optionalAttrs (config.commonty.unlock.enable or false) { commonty-unlock = pinned; };
   };
 }

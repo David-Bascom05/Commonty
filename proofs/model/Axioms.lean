@@ -1,3 +1,4 @@
+import CI
 import Control
 import Storage
 import Accounts
@@ -371,6 +372,21 @@ import Fleet
 #print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
 #print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity
 
+#print axioms Control.all_conserved
+#print axioms Control.all_or_none
+#print axioms Control.receipt_one_use
+#print axioms Control.expired_receipt
+#print axioms Control.stale_revision
+#print axioms Control.hold_settles_once
+#print axioms Control.settlement_conserved
+#print axioms Control.staged_invisible
+#print axioms Control.publish_survives
+#print axioms Control.eligible_progress
+#print axioms Agent.Edge.scoped_run_is_inner
+#print axioms Agent.Edge.scoped_never_account
+#print axioms Agent.Edge.scoped_risky_asks
+#print axioms Agent.Edge.scoped_other_service_refused
+#print axioms Agent.Edge.scoped_locked_serves_nothing
 #print axioms Accounts.Export.banned_upload_denied
 #print axioms Accounts.Export.banned_jobs_denied
 #print axioms Accounts.Export.banned_participation_denied
@@ -391,8 +407,28 @@ import Fleet
 #print axioms Accounts.Export.retire_immediately_unavailable
 #print axioms Accounts.Export.retired_never_resumes
 #print axioms Accounts.Export.revoked_never_resumes
-#print axioms Agent.Edge.scoped_locked_serves_nothing
-#print axioms Agent.Edge.scoped_never_account
-#print axioms Agent.Edge.scoped_other_service_refused
-#print axioms Agent.Edge.scoped_risky_asks
-#print axioms Agent.Edge.scoped_run_is_inner
+
+#print axioms CI.step_valid
+
+#print axioms CI.trace_valid
+
+#print axioms CI.no_repeat_execution_or_publication
+
+#print axioms CI.unknown_never_restarts
+
+#print axioms CI.outage_keeps_computation
+
+#print axioms CI.private_requires_owner
+
+#print axioms CI.stale_policy_cannot_start
+
+#print axioms CI.expired_cannot_start
+
+#print axioms CI.another_attempt_cannot_start
+#print axioms Control.prepare_unbilled
+#print axioms Control.start_clock_sticky
+#print axioms Control.final_charge_sticky
+#print axioms Control.new_charge_bounded
+#print axioms Control.unknown_charges_full
+#print axioms Control.unused_charges_zero
+#print axioms Control.partial_conserved

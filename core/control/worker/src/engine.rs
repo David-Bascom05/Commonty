@@ -1,0 +1,881 @@
+//! Production protocol transitions shared by the Worker and native crash tests.
+//! The adapter persists this whole transaction before returning its signed reply.
+use crate::{
+    authority::{self, Challenges, ClientRequest},
+    protocol::{AttemptResult, JobSubmission},
+    quota::{self, Ledger},
+    releases::ReleaseState,
+    scheduler::{Assignment, JobStatus, State},
+    wire::{Envelope, digest},
+};
+use commonty_accounts_core::policy::Purpose;
+use commonty_accounts_worker::service::State as Accounts;
+use ed25519_dalek::{Signer, SigningKey};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Config {
+    pub fleet: String,
+    pub controller: String,
+    pub epoch: u64,
+}
+impl Config {
+    pub fn validate(&self, signer: &SigningKey) -> Result<(), String> {
+        authority::key(&self.fleet)?;
+        if self.epoch == 0 || self.controller != hex::encode(signer.verifying_key().to_bytes()) {
+            return Err("controller config/key mismatch".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Replay {
+    pub request: String,
+    pub reply: Envelope,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Engine {
+    pub probe_cursor: u64,
+    pub fleet: crate::fleet::Registry,
+    pub accounts_count: u64,
+    pub accounts_head: [u8; 32],
+    pub state: State,
+    pub quota: Ledger,
+    pub challenges: Challenges,
+    pub releases: ReleaseState,
+    pub receiver: crate::receiver::Registry,
+    pub resources: crate::resources::Catalog,
+    pub replay: BTreeMap<String, Replay>,
+    pub replies: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartPermit {
+    pub assignment: u64,
+    pub execute: bool,
+    pub input: String,
+    /// filled by the controller: start_scope(assignment, input)
+    #[serde(default)]
+    pub scope: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectCommit {
+    pub grant: crate::receiver::Grant,
+    pub bytes: Vec<u8>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    pub result: AttemptResult,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailedAttempt {
+    pub assignment: u64,
+    pub generation: u64,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    #[serde(default)]
+    pub failed: Vec<FailedAttempt>,
+    pub applied: Vec<u64>,
+    pub stopped: Vec<u64>,
+    pub candidates: Vec<AttemptResult>,
+    pub acknowledged_events: Vec<u64>,
+    pub pressure: bool,
+    #[serde(default)]
+    pub emergency: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BoxPlan {
+    pub release_descriptor: String,
+    pub report_sequence: u64,
+    pub epoch: u64,
+    pub assignments: Vec<Assignment>,
+    pub stops: Vec<u64>,
+    pub events: Vec<u64>,
+}
+impl Engine {
+    pub fn new(epoch: u64, now: u64) -> Result<Self, String> {
+        Ok(Self {
+            probe_cursor: 0,
+            fleet: crate::fleet::Registry::default(),
+            accounts_count: 0,
+            accounts_head: [0; 32],
+            state: State::new(epoch, now)?,
+            quota: Ledger::default(),
+            challenges: Challenges::default(),
+            releases: ReleaseState::default(),
+            receiver: crate::receiver::Registry::default(),
+            resources: crate::resources::Catalog::default(),
+            replay: BTreeMap::new(),
+            replies: 0,
+        })
+    }
+    pub fn transaction<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut next = self.clone();
+        let answer = f(&mut next)?;
+        next.state.check_invariants()?;
+        *self = next;
+        Ok(answer)
+    }
+    pub(crate) fn reply(
+        &mut self,
+        config: &Config,
+        audience: String,
+        nonce: String,
+        payload: String,
+        now: u64,
+        signer: &SigningKey,
+    ) -> Result<Envelope, String> {
+        self.replies = self
+            .replies
+            .checked_add(1)
+            .ok_or("reply sequence exhausted")?;
+        Envelope {
+            fleet: config.fleet.clone(),
+            audience,
+            sender: 0,
+            epoch: self.state.epoch,
+            sequence: self.replies,
+            expires: now.saturating_add(120),
+            operation: nonce,
+            payload,
+            signature: String::new(),
+        }
+        .sign(signer)
+    }
+    pub(crate) fn record(
+        &mut self,
+        key: String,
+        request: String,
+        reply: Envelope,
+        now: u64,
+    ) -> Result<Envelope, String> {
+        self.replay.retain(|_, r| r.reply.expires >= now);
+        if self.replay.len() >= 8192 {
+            return Err("replay journal capacity".into());
+        }
+        self.replay.insert(
+            key,
+            Replay {
+                request,
+                reply: reply.clone(),
+            },
+        );
+        Ok(reply)
+    }
+    /// One signed client request. `accounts` is the names log replayed by
+    /// the Worker just before (state and entry count), for operations a
+    /// member or an admin asks; operations of boxes and owner keys need none.
+    pub fn client(
+        &mut self,
+        config: &Config,
+        req: &ClientRequest,
+        accounts: Option<(&Accounts, u64)>,
+        home: &str,
+        now: u64,
+        signer: &SigningKey,
+    ) -> Result<Envelope, String> {
+        config.validate(signer)?;
+        req.verify(&config.fleet, now)?;
+        let fingerprint = digest(&req.bytes(&config.fleet)?);
+        let journal = format!("client/{}/{}", req.subject, req.nonce);
+        if let Some(old) = self.replay.get(&journal) {
+            return if old.request == fingerprint {
+                Ok(old.reply.clone())
+            } else {
+                Err("nonce reused with another request".into())
+            };
+        }
+        let fleet = authority::key(&config.fleet)?;
+        let accounts_now = || accounts.ok_or_else(|| "the names log is not available; try again".to_string());
+        self.transaction(|engine| {
+            if engine.state.epoch != config.epoch {
+                return Err("explicit recovery epoch migration required".into());
+            }
+            let payload = if req.operation == "challenge" {
+                if !crate::protocol::reference(&req.nonce) {
+                    return Err("challenge request nonce required".into());
+                }
+                let challenge = engine.challenges.issue(&req.subject, &config.fleet, home, now, signer)?;
+                // a challenge is not journaled: asking twice only gives two
+                let reply = engine.reply(config, req.subject.clone(), "client-v2".into(),
+                    serde_json::to_string(&challenge).map_err(|e| e.to_string())?, now, signer)?;
+                return Ok(reply);
+            } else {
+                engine.challenges.consume(&req.subject, &req.nonce, now)?;
+                if let Some((_, count)) = accounts {
+                    // the names log never goes back under the controller
+                    if count < engine.accounts_count {
+                        return Err("the names log is behind what was already checked".into());
+                    }
+                    engine.accounts_count = count;
+                }
+                match req.operation.as_str() {
+                    // a box asks for the code it shows on its screen
+                    "pair-code" => {
+                        let entropy = signer.sign(&fingerprint.as_bytes()[..]).to_bytes();
+                        let (fine, network) = home.split_once('/').unwrap_or((home, home));
+                        let (code, expires) = engine.fleet.code_for(&req.subject, fine, network, now, &entropy)?;
+                        serde_json::to_string(&serde_json::json!({ "code": code, "expires": expires })).map_err(|e| e.to_string())?
+                    }
+                    // a box asks whether it has joined, and the key its owner controls it with
+                    "pair-status" => {
+                        let joined = engine.fleet.boxes.get(&req.subject);
+                        serde_json::to_string(&serde_json::json!({
+                            "joined": joined.is_some(),
+                            // a box in the controller's pinned inventory
+                            "known": engine.state.nodes.values().any(|n| n.key == req.subject),
+                            "owner_key": joined.map(|j| j.owner_key.clone()),
+                            "lifecycle": joined.map(|j| j.lifecycle),
+                            "joined_at": joined.map(|j| j.joined_at),
+                        })).map_err(|e| e.to_string())?
+                    }
+                    // a member's app turns the code a box shows into its key
+                    "pair-lookup" => {
+                        let (accounts, _) = accounts_now()?;
+                        #[derive(serde::Deserialize)]
+                        struct Ask { account: String, code: String }
+                        let ask: Ask = serde_json::from_str(&req.payload).map_err(|_| "lookup encoding")?;
+                        authority::member(accounts, &ask.account, &req.subject, Purpose::FleetParticipation, now)?;
+                        serde_json::to_string(&engine.fleet.lookup(&ask.code, &ask.account, now)?).map_err(|e| e.to_string())?
+                    }
+                    // a member's device claims the code a box shows
+                    "pair-claim" => {
+                        let (accounts, count) = accounts_now()?;
+                        let claim: crate::fleet::Claim = serde_json::from_str(&req.payload).map_err(|_| "claim encoding")?;
+                        engine.fleet.claim(&claim, &authority::key(&req.subject)?, accounts, count, &fleet, now, &tagger(signer))?;
+                        "\"joined\"".into()
+                    }
+                    // the owner's app pauses, resumes or retires its box
+                    "box-owner" => {
+                        let order: crate::fleet::OwnerOrder = serde_json::from_str(&req.payload).map_err(|_| "order encoding")?;
+                        let lifecycle = engine.fleet.owner(&order, &req.subject)?;
+                        engine.apply_registry(&order.box_key)?;
+                        // resumed: the box takes work again at once
+                        if engine.fleet.participating(&order.box_key) {
+                            for n in engine.state.nodes.values_mut().filter(|n| n.key == order.box_key) {
+                                n.lifecycle = crate::scheduler::Lifecycle::Active;
+                            }
+                            engine.reconcile(now)?;
+                        }
+                        serde_json::to_string(&lifecycle).map_err(|e| e.to_string())?
+                    }
+                    // an admin publishes the key ownership records are sealed to
+                    "admin-key" => {
+                        let (accounts, _) = accounts_now()?;
+                        let k: commonty_accounts_worker::ownership::AdminKey = serde_json::from_str(&req.payload).map_err(|_| "admin key encoding")?;
+                        if k.device != req.subject { return Err("admin key signed by another device".into()); }
+                        engine.fleet.publish_admin_key(&k, accounts, &fleet)?;
+                        "\"published\"".into()
+                    }
+                    // an admin lists, removes or re-seals joined boxes
+                    "admin-boxes" => {
+                        let (accounts, count) = accounts_now()?;
+                        let order: crate::fleet::AdminOrder = serde_json::from_str(&req.payload).map_err(|_| "admin order encoding")?;
+                        if hex::encode(order.command.by) != req.subject { return Err("admin order signed by another device".into()); }
+                        let answer = engine.fleet.admin(&order, accounts, count, &fleet, now)?;
+                        for b in &order.remove { engine.apply_registry(b)?; }
+                        serde_json::to_string(&answer).map_err(|e| e.to_string())?
+                    }
+                    // what is left of an account's public CI minutes this month
+                    "allowance" => {
+                        let (accounts, _) = accounts_now()?;
+                        let account: String = serde_json::from_str(&req.payload).map_err(|_| "account encoding")?;
+                        authority::member(accounts, &account, &req.subject, Purpose::ReadExisting, now)?;
+                        serde_json::to_string(&engine.quota.left(&account, now)).map_err(|e| e.to_string())?
+                    }
+                    "submit" | "renew" => {
+                        let (accounts, _) = accounts_now()?;
+                        let submission: JobSubmission =
+                            serde_json::from_str(&req.payload).map_err(|_| "job encoding")?;
+                        submission.validate()?;
+                        let mut scope = authority::scope(
+                            &engine.state,
+                            accounts,
+                            &submission.account,
+                            &req.subject,
+                            &submission.scope_digest()?,
+                            submission.minutes,
+                            now,
+                        )?;
+                        scope.effect = submission.effect;
+                        let contract = &engine
+                            .state
+                            .services
+                            .get(&submission.service)
+                            .ok_or("service unavailable")?
+                            .digest;
+                        scope.resource_targets = engine
+                            .state
+                            .nodes
+                            .values()
+                            .filter(|node| {
+                                engine
+                                    .resources
+                                    .permits(&submission, contract, node, now)
+                                    .is_ok()
+                            })
+                            .map(|node| node.id)
+                            .collect();
+                        let existing = engine.state.jobs.get(&submission.id);
+                        let attempt = if let Some(old) = existing {
+                            if old.scope.result_key != req.subject
+                                || old.submission.scope_digest()? != submission.scope_digest()?
+                                || old.status != JobStatus::Queued
+                            {
+                                return Err("job is not an authorized queued retry".into());
+                            }
+                            old.attempt.checked_add(1).ok_or("attempt exhausted")?
+                        } else {
+                            1
+                        };
+                        engine.quota.reserve(
+                            &quota::hold_id(&submission.id, attempt),
+                            &submission.account,
+                            submission.minutes,
+                            now,
+                        )?;
+                        if existing.is_some() {
+                            engine
+                                .state
+                                .jobs
+                                .get_mut(&submission.id)
+                                .ok_or("job missing")?
+                                .scope = scope;
+                        } else {
+                            engine.state.admit_job(submission, scope, now)?;
+                        }
+                        engine.reconcile(now)?;
+                        "\"queued\"".into()
+                    }
+                    "start" | "prepare" => {
+                        let (accounts, _) = accounts_now()?;
+                        let mut permit: StartPermit = serde_json::from_str(&req.payload)
+                            .map_err(|_| "start permit encoding")?;
+                        let assignment = engine
+                            .state
+                            .assignments
+                            .get(&permit.assignment)
+                            .ok_or("unknown start assignment")?;
+                        let job = assignment.job.as_ref().ok_or("not a job assignment")?;
+                        if !assignment.desired || job.subject != req.subject {
+                            return Err("start assignment is no longer authorized".into());
+                        }
+                        let account = engine.state.jobs.get(&job.job).map(|j| j.scope.account.clone()).ok_or("job absent")?;
+                        authority::member(accounts, &account, &req.subject, Purpose::JobSubmit, now)?;
+                        engine.eligible(job, now)?;
+                        permit.execute = req.operation == "start";
+                        permit.scope = crate::protocol::start_scope(job, &permit.input)?;
+                        if permit.execute
+                            && engine.quota.start(&quota::hold_id(&job.job, job.attempt), now)? != job.budget_minutes
+                        {
+                            return Err("execution budget differs from quota hold".into());
+                        }
+                        serde_json::to_string(&permit).map_err(|e| e.to_string())?
+                    }
+                    "commit" => {
+                        let (accounts, _) = accounts_now()?;
+                        let commit: EffectCommit = serde_json::from_str(&req.payload)
+                            .map_err(|_| "effect commit encoding")?;
+                        let assignment = engine
+                            .state
+                            .assignments
+                            .get(&commit.grant.assignment)
+                            .and_then(|a| a.job.as_ref())
+                            .ok_or("effect assignment absent")?;
+                        if assignment.subject != req.subject {
+                            return Err("not this effect subject".into());
+                        }
+                        let account = engine.state.jobs.get(&assignment.job).map(|j| j.scope.account.clone()).ok_or("job absent")?;
+                        authority::member(accounts, &account, &req.subject, Purpose::JobSubmit, now)?;
+                        engine.eligible(assignment, now)?;
+                        let result = engine.receiver.commit(
+                            &engine.state,
+                            &config.fleet,
+                            &commit.grant,
+                            commit.bytes,
+                            now,
+                        )?;
+                        serde_json::to_string(&result).map_err(|e| e.to_string())?
+                    }
+                    "inspect-effect" => {
+                        let operation: String =
+                            serde_json::from_str(&req.payload).map_err(|_| "effect id encoding")?;
+                        let commit = engine
+                            .receiver
+                            .commits
+                            .get(&operation)
+                            .ok_or("unknown committed effect")?;
+                        if engine
+                            .state
+                            .jobs
+                            .get(&commit.job)
+                            .is_none_or(|j| j.scope.result_key != req.subject)
+                        {
+                            return Err("not this effect subject".into());
+                        }
+                        serde_json::to_string(commit).map_err(|e| e.to_string())?
+                    }
+                    "approve" => {
+                        let (accounts, _) = accounts_now()?;
+                        let approval: Approval =
+                            serde_json::from_str(&req.payload).map_err(|_| "approval encoding")?;
+                        let job = engine
+                            .state
+                            .jobs
+                            .get(&approval.result.job)
+                            .ok_or("unknown job")?;
+                        if job.scope.result_key != req.subject {
+                            return Err("not this job's verifier".into());
+                        }
+                        authority::member(accounts, &job.scope.account, &req.subject, Purpose::JobSubmit, now)?;
+                        let assigned = engine
+                            .state
+                            .assignments
+                            .get(&approval.result.assignment)
+                            .and_then(|a| a.job.as_ref())
+                            .ok_or("approval assignment absent")?;
+                        if assigned.job != approval.result.job {
+                            return Err("approval names another job's assignment".into());
+                        }
+                        let hold_id = quota::hold_id(&approval.result.job, approval.result.attempt);
+                        let hold = engine.quota.holds.get(&hold_id).ok_or("result quota hold absent")?;
+                        let minutes = if approval.result.effect_outcome == crate::protocol::EffectOutcome::Unknown {
+                            hold.minutes
+                        } else {
+                            quota::terminal_minutes(hold, now)?
+                        };
+                        let result = engine.state.accept_result(approval.result)?;
+                        engine.quota.settle(&hold_id, Some(minutes))?;
+                        engine.settle_retired()?;
+                        serde_json::to_string(&result).map_err(|e| e.to_string())?
+                    }
+                    "resource-release" => {
+                        let released:crate::resources::Released=serde_json::from_str(&req.payload).map_err(|_|"resource release encoding")?;
+                        let a=engine.state.assignments.get(&released.assignment).ok_or("release assignment absent")?;
+                        if released.controller_epoch!=engine.state.epoch||released.generation!=a.generation{return Err("resource receipt belongs to an obsolete controller/assignment".into())}
+                        engine.state.resource_released(released.assignment,&released.resource,&req.subject)?;
+                        engine.reconcile(now)?;
+                        "\"released\"".into()
+                    }
+                    "target" => {
+                        let id:u64=serde_json::from_str(&req.payload).map_err(|_|"assignment ID encoding")?;
+                        let a=engine.state.assignments.get(&id).ok_or("assignment absent")?;
+                        let job=a.job.as_ref().ok_or("not a job assignment")?;
+                        if job.subject!=req.subject{return Err("not this job subject".into())}
+                        let node=engine.state.nodes.get(&a.box_id).ok_or("target absent")?;
+                        serde_json::to_string(&serde_json::json!({"assignment":job,"box_key":node.key})).map_err(|e|e.to_string())?
+                    }
+                    "inspect" | "cancel" => {
+                        let id: String =
+                            serde_json::from_str(&req.payload).map_err(|_| "job id encoding")?;
+                        let job = engine.state.jobs.get(&id).ok_or("unknown job")?;
+                        if job.scope.result_key != req.subject {
+                            return Err("not this job's subject".into());
+                        }
+                        // A banned uploader may still read/download their data.
+                        if req.operation == "cancel" {
+                            let queued = job.status == JobStatus::Queued;
+                            let attempt = job.attempt.checked_add(1).ok_or("attempt exhausted")?;
+                            engine.state.cancel_job(&id)?;
+                            if queued {
+                                let hold = quota::hold_id(&id, attempt);
+                                if engine.quota.holds.contains_key(&hold) {
+                                    engine.quota.settle(&hold, None)?;
+                                }
+                            }
+                            engine.settle_retired()?;
+                        }
+                        serde_json::to_string(&engine.state.jobs[&id]).map_err(|e| e.to_string())?
+                    }
+                    _ => return Err("unsupported client operation".into()),
+                }
+            };
+            let reply = engine.reply(
+                config,
+                req.subject.clone(),
+                "client-v2".into(),
+                payload,
+                now,
+                signer,
+            )?;
+            engine.record(journal, fingerprint, reply, now)
+        })
+    }
+    /// What is done goes: jobs a day after they were accepted or canceled,
+    /// boxes out of placement once nothing refers to them, joined boxes a
+    /// month after they left. Nothing here is needed for a decision.
+    fn forget(&mut self, now: u64) {
+        let referenced: std::collections::BTreeSet<String> = self.state.assignments.values()
+            .filter_map(|a| a.job.as_ref().map(|j| j.job.clone())).collect();
+        self.state.jobs.retain(|id, j| {
+            !(matches!(j.status, JobStatus::Accepted | JobStatus::Canceled)
+                && j.finished_at.saturating_add(86400) <= now
+                && !referenced.contains(id))
+        });
+        let used: std::collections::BTreeSet<u64> = self.state.assignments.values().map(|a| a.box_id).collect();
+        self.state.nodes.retain(|id, n| n.lifecycle == crate::scheduler::Lifecycle::Active || used.contains(id));
+        self.fleet.forget(now);
+    }
+    /// A job assignment may still run: its box is active, it is still the
+    /// job's assignment, and its named resources are still granted.
+    fn eligible(&self, job: &crate::protocol::JobAssignment, now: u64) -> Result<(), String> {
+        let node = self.state.nodes.get(&job.box_id).ok_or("target absent")?;
+        if node.lifecycle != crate::scheduler::Lifecycle::Active || node.epoch != job.box_epoch {
+            return Err("assigned box is no longer eligible".into());
+        }
+        self.resources.permits_assignment(job, node, now)
+    }
+    /// A joined box that is no longer active in the registry (paused,
+    /// retired or removed) gets no work and loses what it has, at once.
+    pub fn apply_registry(&mut self, box_key: &str) -> Result<(), String> {
+        if self.fleet.participating(box_key) {
+            return Ok(());
+        }
+        let excluded: Vec<_> = self.state.nodes.values()
+            .filter(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active)
+            .map(|n| (n.id, n.epoch)).collect();
+        let revision = self.state.authority_revision.saturating_add(1);
+        for (id, epoch) in excluded {
+            self.state.exclude(id, epoch, revision, crate::scheduler::Lifecycle::Revoked)?;
+        }
+        Ok(())
+    }
+    /// After the names log moved: jobs of accounts that may no longer start
+    /// jobs (banned) are canceled, and placement may go on until `until`.
+    pub fn accounts_changed(&mut self, accounts: &Accounts, count: u64, now: u64, until: u64, signer: &SigningKey) -> Result<(), String> {
+        self.transaction(|e| {
+            e.accounts_count = e.accounts_count.max(count);
+            // a banned or removed member's boxes count as leaving at once:
+            // no new work, and what they ran is placed elsewhere
+            for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
+                e.apply_registry(&b)?;
+            }
+            e.state.authority_until = e.state.authority_until.max(until);
+            let canceled: Vec<_> = e.state.jobs.iter()
+                .filter(|(_, j)| !matches!(j.status, JobStatus::Accepted | JobStatus::Canceled))
+                .filter(|(_, j)| authority::key(&j.scope.account).map_or(true, |a| !accounts.access(&a, Purpose::JobSubmit, now)))
+                .map(|(id, _)| id.clone()).collect();
+            for id in canceled {
+                let j = &e.state.jobs[&id];
+                let hold = quota::hold_id(&id, j.attempt.saturating_add(1));
+                if j.status == JobStatus::Queued && e.quota.holds.contains_key(&hold) {
+                    e.quota.settle(&hold, None)?;
+                }
+                e.state.cancel_job(&id)?;
+            }
+            e.reconcile(now)
+        })
+    }
+    fn settle_retired(&mut self) -> Result<(), String> {
+        // These destinations are the durable state itself: route reads and
+        // verified result inspection observe the same published manifest.
+        for event in &mut self.state.outbox {
+            if matches!(
+                event.kind,
+                crate::scheduler::EventKind::Route { .. }
+                    | crate::scheduler::EventKind::Result { .. }
+            ) {
+                event.acknowledged = true;
+            }
+        }
+        for job in self
+            .state
+            .jobs
+            .values_mut()
+            .filter(|j| j.status == JobStatus::Held)
+        {
+            let receipt = self.receiver.fences.contains_key(&job.submission.id);
+            let effect = match job.scope.effect {
+                crate::protocol::EffectClass::Fenced => {
+                    commonty_control_core::Effect::ReceiverFenced
+                }
+                crate::protocol::EffectClass::Idempotent => {
+                    commonty_control_core::Effect::ReceiverIdempotent
+                }
+                _ => commonty_control_core::Effect::Unknown,
+            };
+            if commonty_control_core::retry_allowed(effect, receipt) {
+                job.status = JobStatus::Queued;
+                job.queued_reason = "recipient fenced; awaiting fresh attempt authority".into();
+            }
+        }
+        for assignment in self.state.assignments.values().filter(|a| !a.desired) {
+            if let Some(job) = &assignment.job {
+                self.quota
+                    .settle(&quota::hold_id(&job.job, job.attempt), None)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn reconcile(&mut self, now: u64) -> Result<(), String> {
+        self.transaction(|engine| {
+            engine
+                .state
+                .withdrawals
+                .extend(engine.releases.withdrawn.iter().copied());
+            for service in engine.state.services.values_mut() {
+                service.paused = engine.releases.paused.contains(&service.release_counter);
+            }
+            let referenced = engine
+                .state
+                .assignments
+                .values()
+                .filter_map(|a| a.job.as_ref())
+                .map(|j| quota::hold_id(&j.job, j.attempt))
+                .collect();
+            engine.quota.prune(now, &referenced);
+            let pending: Vec<_> = engine
+                .state
+                .jobs
+                .iter()
+                .filter(|(_, j)| j.status == JobStatus::Queued)
+                .map(|(id, j)| (id.clone(), j.submission.clone()))
+                .collect();
+            for (id, submission) in pending {
+                let contract = &engine
+                    .state
+                    .services
+                    .get(&submission.service)
+                    .ok_or("queued service absent")?
+                    .digest;
+                let targets = engine
+                    .state
+                    .nodes
+                    .values()
+                    .filter(|node| {
+                        engine
+                            .resources
+                            .permits(&submission, contract, node, now)
+                            .is_ok()
+                    })
+                    .map(|node| node.id)
+                    .collect();
+                engine
+                    .state
+                    .jobs
+                    .get_mut(&id)
+                    .ok_or("queued job absent")?
+                    .scope
+                    .resource_targets = targets;
+            }
+            engine.forget(now);
+            let generation = engine.state.generation;
+            engine.state.reconcile(now)?;
+            let replacements: Vec<_> = engine
+                .state
+                .assignments
+                .values()
+                .filter(|a| a.generation > generation)
+                .filter_map(|a| a.job.as_ref())
+                .filter(|j| {
+                    matches!(
+                        j.effect,
+                        crate::protocol::EffectClass::Fenced
+                            | crate::protocol::EffectClass::Idempotent
+                    )
+                })
+                .map(|j| (j.job.clone(), j.generation))
+                .collect();
+            for (job, generation) in replacements {
+                engine
+                    .receiver
+                    .install_fence(&job, engine.state.epoch, generation)?;
+            }
+            engine.settle_retired()
+        })
+    }
+    pub fn report(
+        &mut self,
+        config: &Config,
+        req: &Envelope,
+        now: u64,
+        signer: &SigningKey,
+    ) -> Result<Envelope, String> {
+        config.validate(signer)?;
+        let node = self
+            .state
+            .nodes
+            .get(&req.sender)
+            .ok_or("unknown box identity")?;
+        req.verify(&node.key, &config.fleet, "control-v2", now)?;
+        if req.operation != "report-v2" || req.epoch != node.epoch || req.sequence == 0 {
+            return Err("wrong report scope".into());
+        }
+        let fingerprint = digest(&req.bytes()?);
+        let journal = format!("box/{}", req.sender);
+        if let Some(old) = self.replay.get(&journal) {
+            if old.request == fingerprint {
+                return Ok(old.reply.clone());
+            }
+        }
+        if req.sequence <= node.sequence {
+            return Err("replayed box report".into());
+        }
+        let report: Report = serde_json::from_str(&req.payload).map_err(|_| "invalid report")?;
+        if report.failed.len() > 32
+            || report.applied.len() > 64
+            || report.stopped.len() > 64
+            || report.candidates.len() > 32
+            || report.acknowledged_events.len() > 64
+        {
+            return Err("report bounds".into());
+        }
+        self.transaction(|engine| {
+            let node = engine.state.nodes.get_mut(&req.sender).ok_or("box missing")?;
+            node.sequence = req.sequence; node.seen = now;
+            let unknown_applied: Vec<_> = report.applied.iter().copied().filter(|id|!engine.state.assignments.contains_key(id)).collect();
+            for id in report.applied {
+                let Some(a) = engine.state.assignments.get_mut(&id) else { continue };
+                if a.box_id != req.sender || a.box_epoch != req.epoch { return Err("wrong applied assignment".into()); }
+                if a.desired { a.applied = true; }
+            }
+            for failed in report.failed {
+                let Some(a) = engine.state.assignments.get(&failed.assignment) else { continue };
+                if a.box_id != req.sender || a.box_epoch != req.epoch || a.generation != failed.generation || a.job.is_none() { return Err("failed attempt outside box scope".into()); }
+                engine.state.retire(failed.assignment,"executor lost execution; outcome unknown")?;
+            }
+            for id in report.stopped { engine.state.stopped(req.sender, req.epoch, id)?; }
+            for result in report.candidates { if engine.state.assignments.get(&result.assignment).is_some_and(|a|a.desired) { engine.state.result_candidate(req.sender, req.epoch, result)?; } }
+            for id in report.acknowledged_events {
+                let Some(event) = engine.state.outbox.iter_mut().find(|e| e.id == id) else { continue };
+                match event.kind {
+                    crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == req.sender => event.acknowledged = true,
+                    _ => return Err("event belongs to another recipient".into()),
+                }
+            }
+            if report.pressure||report.emergency {
+                let background_pending=engine.state.assignments.values().any(|a|a.box_id==req.sender&&a.service==crate::protocol::GIT_SERVICE&&(a.desired||a.applied));
+                let lost=engine.state.assignments.values().filter(|a|a.box_id==req.sender&&a.desired).filter_map(|a|a.job.as_ref()).filter_map(|j|engine.quota.holds.get(&crate::quota::hold_id(&j.job,j.attempt)).and_then(|h|h.started_at)).map(|t|now.saturating_sub(t)).max().unwrap_or(0);
+                engine.state.pressure(req.sender,report.emergency,!background_pending,now,lost)?;
+            }
+            engine.reconcile(now)?;
+            let descriptor = engine.releases.history.values().find(|r|r.release == engine.state.nodes[&req.sender].release)
+                .map(|r|digest(r.signed.message.as_bytes())).unwrap_or_default();
+            let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
+                assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),
+                stops: engine.state.assignments.values().filter(|a| a.box_id == req.sender && !a.desired).map(|a| a.id).chain(unknown_applied).take(64).collect(),
+                events: engine.state.outbox.iter().filter(|e| !e.acknowledged && matches!(e.kind, crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == req.sender)).map(|e| e.id).take(64).collect() };
+            let reply = engine.reply(config, format!("box/{}", req.sender), "plan-v2".into(), serde_json::to_string(&plan).map_err(|e| e.to_string())?, now, signer)?;
+            engine.record(journal, fingerprint, reply, now)
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceAdmin {
+    pub command: commonty_accounts_worker::fleet::AdminCommand,
+    pub action: crate::resources::Action,
+}
+impl Engine {
+    pub fn resource_admin(
+        &mut self,
+        config: &Config,
+        req: &ClientRequest,
+        accounts: &commonty_accounts_worker::service::State,
+        count: u64,
+        now: u64,
+        signer: &SigningKey,
+    ) -> Result<Envelope, String> {
+        req.verify(&config.fleet, now)?;
+        if req.operation != "resource-admin" || count < self.accounts_count {
+            return Err("invalid admin operation or names log rollback".into());
+        }
+        let admin: ResourceAdmin =
+            serde_json::from_str(&req.payload).map_err(|_| "resource admin encoding")?;
+        if req.subject != hex::encode(admin.command.by) {
+            return Err("admin command/client signer mismatch".into());
+        }
+        self.transaction(|engine| {
+            engine.challenges.consume(&req.subject, &req.nonce, now)?;
+            engine.resources.apply_admin(
+                accounts,
+                count,
+                &admin.command,
+                &config.fleet,
+                admin.action.clone(),
+                now,
+            )?;
+            engine.state.resources = engine.resources.resources.clone();
+            if let crate::resources::Action::Revoke { grant } = &admin.action {
+                let affected: Vec<_> = engine
+                    .state
+                    .assignments
+                    .values()
+                    .filter(|a| {
+                        a.desired
+                            && a.resources
+                                .named
+                                .iter()
+                                .any(|r| r.grant.as_ref() == Some(grant))
+                    })
+                    .map(|a| a.id)
+                    .collect();
+                for id in affected {
+                    engine
+                        .state
+                        .retire(id, "resource grant explicitly revoked")?;
+                }
+            }
+            engine.accounts_count = count;
+            engine.reconcile(now)?;
+            let reply = engine.reply(
+                config,
+                req.subject.clone(),
+                "client-v2".into(),
+                "\"applied\"".into(),
+                now,
+                signer,
+            )?;
+            engine.record(
+                format!("client/{}/{}", req.subject, req.nonce),
+                digest(&req.bytes(&config.fleet)?),
+                reply,
+                now,
+            )
+        })
+    }
+}
+
+impl Engine {
+    pub fn heartbeat_only(&self, box_id: u64, payload: &str) -> bool {
+        let Ok(report) = serde_json::from_str::<Report>(payload) else {
+            return false;
+        };
+        if report.pressure
+            || report.emergency
+            || !report.failed.is_empty()
+            || !report.stopped.is_empty()
+            || !report.candidates.is_empty()
+            || !report.acknowledged_events.is_empty()
+            || report.applied.len() > 64
+        {
+            return false;
+        }
+        let current: std::collections::BTreeSet<_> = self
+            .state
+            .assignments
+            .values()
+            .filter(|a| a.box_id == box_id && a.desired && a.applied)
+            .map(|a| a.id)
+            .collect();
+        let reported: std::collections::BTreeSet<_> = report.applied.iter().copied().collect();
+        reported.len()==report.applied.len() && reported==current
+            && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired))
+            && !self.state.outbox.iter().any(|e|!e.acknowledged&&matches!(e.kind,crate::scheduler::EventKind::Assign{box_id:id,..}|crate::scheduler::EventKind::Stop{box_id:id,..} if id==box_id))
+    }
+}
+
+/// The owner tagger, keyed from this controller's signing seed.
+pub fn tagger(signer: &SigningKey) -> crate::fleet::Tagger {
+    crate::fleet::Tagger::new(&signer.to_bytes())
+}

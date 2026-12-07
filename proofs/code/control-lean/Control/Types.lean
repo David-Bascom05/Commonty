@@ -35,7 +35,7 @@ structure Issued where
   generation : Std.U64
 
 /-- [commonty_control_core::Effect]
-    Source: 'core/control/core/src/lib.rs', lines 54:0-59:1
+    Source: 'core/control/core/src/lib.rs', lines 55:0-60:1
     Visibility: public -/
 @[discriminant isize]
 inductive Effect where
@@ -43,5 +43,13 @@ inductive Effect where
 | ReceiverIdempotent : Effect
 | ReceiverFenced : Effect
 | Unknown : Effect
+
+/-- [commonty_control_core::Resources]
+    Source: 'core/control/core/src/lib.rs', lines 171:0-175:1
+    Visibility: public -/
+structure Resources where
+  cpu_millis : Std.U64
+  memory_bytes : Std.U64
+  scratch_bytes : Std.U64
 
 end ControlCore

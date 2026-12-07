@@ -142,10 +142,16 @@ with subtest("a release switched to is not healthy until the box has booted it")
     assert running() == RELEASES["boot-proof-2"]
     assert state()["unbooted"] is None and state()["counter"] == n, state()
     report()
-    for _ in range(3):
+    # healthy from the first report whose checks all pass, which after a
+    # restart can be a report or two later; then the settle time (SETTLE)
+    deadline = time.time() + 240
+    while True:
         time.sleep(15)
         report()
-    assert may(n, ["box", "first"]) == {"go": True, "why": ""}
+        answer = may(n, ["box", "first"])
+        if answer == {"go": True, "why": ""} or time.time() > deadline:
+            break
+    assert answer == {"go": True, "why": ""}, answer
     # unsigned, the same question changes nothing and is refused
     unsigned = json.dumps({"box": "first", "counter": n + 50, "before": []})
     worker.fail(

@@ -1271,6 +1271,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ci-client"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "commonty-accounts-worker",
+ "commonty-ci-core",
+ "commonty-control-worker",
+ "crypto_box",
+ "ed25519-dalek",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-ci-core"
+version = "0.1.0"
+
+[[package]]
+name = "commonty-ci-executor"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts-worker",
+ "commonty-ci-client",
+ "commonty-ci-core",
+ "commonty-control-worker",
+ "crypto_box",
+ "ed25519-dalek",
+ "fs2",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-ci-testing"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts-worker",
+ "commonty-ci-client",
+ "commonty-ci-executor",
+ "commonty-control-worker",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "tar",
+]
+
+[[package]]
 name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
@@ -1280,6 +1342,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
+ "tungstenite",
  "ureq",
 ]
 
@@ -1291,13 +1354,19 @@ version = "0.1.0"
 name = "commonty-control-worker"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
  "commonty-control-core",
+ "crypto_box",
  "ed25519-dalek",
  "futures-util",
  "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "ssh-key",
  "wasm-bindgen",
  "worker",
 ]
@@ -2575,6 +2644,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fs2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
+dependencies = [
+ "libc",
+ "winapi",
 ]
 
 [[package]]
@@ -7185,6 +7264,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_yaml"
+version = "0.9.34+deprecated"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
+dependencies = [
+ "indexmap 2.14.2",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
+]
+
+[[package]]
 name = "serialize-to-javascript"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8477,6 +8569,7 @@ dependencies = [
  "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -8566,6 +8659,12 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
 ]
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

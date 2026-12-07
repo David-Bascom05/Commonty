@@ -1,0 +1,336 @@
+//! Guest-only bridge to the pinned upstream engine. Never call this from the
+//! host placement agent. An unsupported engine feature is an explicit failure,
+//! not a successful check against another OS or an unexecuted action.
+use commonty_ci_client::{digest, Input, Os, Verdict, MAX_MANIFEST};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// Installed guest tools, not workflow-supplied executable paths.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tools {
+    pub engine: PathBuf,
+    pub git: PathBuf,
+    pub path: String,
+    pub exporter: PathBuf,
+    pub artifacts: PathBuf,
+}
+
+/// Engine plans are inspected before running. This rejects upstream's silent
+/// platform substitutions and protects the one-job-per-VM resource boundary.
+pub fn check_plan(plan: &Value, input: &Input) -> Result<(), String> {
+    if plan["type"] != "plan" || plan["kind"] != "github" || plan["would_run"] != true {
+        return Err("workflow did not produce an executable GitHub job plan".into());
+    }
+    let jobs = plan["jobs"].as_array().ok_or("engine omitted jobs")?;
+    if jobs.len() != 1 || jobs[0]["id"].as_str() != Some(&input.job_name) {
+        return Err("guest plan must contain exactly the assigned job; dependencies require resolved input context".into());
+    }
+    if !plan["unverified"]
+        .as_array()
+        .ok_or("engine omitted platform evidence")?
+        .is_empty()
+    {
+        return Err("engine would substitute another operating system".into());
+    }
+    let matrix = &jobs[0]["matrix"];
+    if !matrix.is_null()
+        && (matrix["dynamic"] == true
+            || matrix["combinations"]
+                .as_array()
+                .is_none_or(|a| a.len() != 1))
+    {
+        return Err("guest plan must contain one resolved matrix leg".into());
+    }
+    if !plan["missing_secrets"]
+        .as_array()
+        .ok_or("engine omitted secret requirements")?
+        .is_empty()
+    {
+        return Err("workflow requires unavailable protected material".into());
+    }
+    Ok(())
+}
+
+fn actual_os() -> Os {
+    if cfg!(target_os = "windows") {
+        Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else {
+        Os::Linux
+    }
+}
+
+/// Reject mutable remote action refs before the engine can resolve them. The
+/// owner-side action importer rewrites approved pins to local content paths.
+pub fn check_actions(document: &serde_yaml::Value) -> Result<(), String> {
+    match document {
+        serde_yaml::Value::Mapping(map) => {
+            for (key, value) in map {
+                if key.as_str() == Some("uses") {
+                    let uses = value.as_str().ok_or("action reference must be a string")?;
+                    if let Some(local) = uses.strip_prefix("./") {
+                        if !commonty_ci_client::relative_path(local) {
+                            return Err("invalid local action path".into());
+                        }
+                    } else if let Some((image, hash)) = uses
+                        .strip_prefix("docker://")
+                        .and_then(|s| s.split_once("@sha256:"))
+                    {
+                        if image.is_empty() || !commonty_control_worker::protocol::reference(hash) {
+                            return Err("container action must be digest pinned".into());
+                        }
+                    } else if let Some((repository, revision)) = uses.rsplit_once('@') {
+                        if repository.starts_with("github.com/")
+                            || repository.split('/').count() < 2
+                            || revision.len() != 40
+                            || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+                        {
+                            return Err("remote action must be explicitly imported or pinned to an exact commit".into());
+                        }
+                    } else {
+                        return Err("remote actions must first be imported and visibly pinned in the signed action lock".into());
+                    }
+                }
+                check_actions(value)?;
+            }
+        }
+        serde_yaml::Value::Sequence(values) => {
+            for value in values {
+                check_actions(value)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn base(tools: &Tools, workspace: &Path, secrets: &BTreeMap<String, String>) -> Command {
+    let mut command = Command::new(&tools.engine);
+    command
+        .env_clear()
+        .env("PATH", &tools.path)
+        .env("HOME", workspace.join(".ci-home"))
+        .env("XDG_CONFIG_HOME", workspace.join(".ci-home/config"))
+        .env("XDG_DATA_HOME", workspace.join(".ci-home/data"))
+        .env("XDG_CACHE_HOME", workspace.join(".ci-home/cache"))
+        .env("CI", "true")
+        .env("WRKFLW_FRESH_WORKSPACE", "1")
+        .env("WRKFLW_EVERY_MATRIX_LEG", "1")
+        .current_dir(workspace)
+        .arg("--format")
+        .arg("json");
+    for (name, value) in secrets {
+        command.env(name, value);
+    }
+    command
+}
+
+/// Execute only inside an ephemeral VM. `workspace` is a fresh verified Git
+/// bundle checkout on its encrypted disk. The caller owns the VM deadline.
+pub fn run(
+    tools: &Tools,
+    workspace: &Path,
+    input: &Input,
+    secrets: &BTreeMap<String, String>,
+    log: &Path,
+) -> Result<Verdict, String> {
+    input.validate()?;
+    if actual_os() != input.target.os {
+        return Err("guest OS differs from requested target".into());
+    }
+    if input.fork && !secrets.is_empty() {
+        return Err("fork job cannot receive secrets".into());
+    }
+    for (name, value) in secrets {
+        if name.is_empty()
+            || name.len() > 255
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            || [
+                "PATH",
+                "HOME",
+                "SHELL",
+                "BASH_ENV",
+                "ENV",
+                "COMSPEC",
+                "SYSTEMROOT",
+                "CI",
+            ]
+            .contains(&name.as_str())
+            || ["LD_", "DYLD_", "WRKFLW_", "XDG_", "GITHUB_", "PYTHON"]
+                .iter()
+                .any(|p| name.starts_with(p))
+            || value.contains('\0')
+        {
+            return Err("secret cannot override guest engine process controls".into());
+        }
+    }
+    let workflow = workspace.join(&input.workflow);
+    let bytes = fs::read(&workflow).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_MANIFEST || digest(&bytes) != input.workflow_digest {
+        return Err("workflow differs from signed input".into());
+    }
+    let document: serde_yaml::Value = serde_yaml::from_slice(&bytes).map_err(|e| e.to_string())?;
+    check_actions(&document)?;
+    let mut plan = base(tools, workspace, secrets);
+    plan.args(["plan", "--runtime", "emulation", "--job", &input.job_name])
+        .args(["--event", &input.event, "--branch", &input.branch])
+        .arg(&workflow);
+    let result = plan.output().map_err(|e| e.to_string())?;
+    if !result.status.success() || result.stdout.len() > MAX_MANIFEST {
+        return Err("workflow planning failed".into());
+    }
+    let plan: Value = serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())?;
+    check_plan(&plan, input)?;
+    // Upstream deliberately destroys its run artifact store on return. Export
+    // through its built-in download operation while that store still exists,
+    // then copy from the ephemeral job workspace before it too is destroyed.
+    // These adapter steps execute inside the same guest and receive no extra
+    // authority. The original signed workflow bytes are kept unchanged.
+    let mut executable = document;
+    let steps = executable
+        .get_mut("jobs")
+        .and_then(|j| j.get_mut(&input.job_name))
+        .and_then(|j| j.get_mut("steps"))
+        .and_then(serde_yaml::Value::as_sequence_mut)
+        .ok_or("upstream reusable-job export requires a resolved workflow")?;
+    steps.push(serde_yaml::to_value(serde_json::json!({
+        "name":"Commonty: retain uploaded artifacts", "if":"${{ always() }}",
+        "uses":format!("actions/download-artifact@commonty-engine-{}",commonty_ci_client::ENGINE_REV),
+        "with":{"path":".commonty-ci-export"}
+    })).map_err(|e|e.to_string())?);
+    let helper = tools
+        .exporter
+        .to_str()
+        .ok_or("guest exporter path encoding")?
+        .replace('\'', "'\"'\"'");
+    steps.push(
+        serde_yaml::to_value(serde_json::json!({
+            "name":"Commonty: persist artifact output", "if":"${{ always() }}", "shell":"bash",
+            "run":format!("'{helper}' collect-artifacts")
+        }))
+        .map_err(|e| e.to_string())?,
+    );
+    let derived = workspace
+        .parent()
+        .ok_or("guest workspace parent")?
+        .join("execution.yml");
+    fs::write(
+        &derived,
+        serde_yaml::to_string(&executable).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let file = fs::File::create(log).map_err(|e| e.to_string())?;
+    let stderr_file = file.try_clone().map_err(|e| e.to_string())?;
+    let mut command = base(tools, workspace, secrets);
+    command
+        .args([
+            "run",
+            "--runtime",
+            "emulation",
+            "--fresh-workspace",
+            "--every-matrix-leg",
+            "--job",
+            &input.job_name,
+            "--no-record",
+        ])
+        .args(["--event", &input.event, "--branch", &input.branch])
+        .arg(&derived)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Every error path terminates the engine before guest shutdown. An invalid
+    // event never leaves the engine executing after result handling aborts.
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut child = Child(command.spawn().map_err(|e| e.to_string())?);
+    let stderr = child.0.stderr.take().ok_or("missing engine stderr")?;
+    let mut stderr_mask = crate::redact::Redactor::new(secrets.values().map(String::as_str));
+    let stderr_worker = std::thread::spawn(move || stderr_mask.copy(stderr, stderr_file));
+    let mut mask = crate::redact::Redactor::new(secrets.values().map(String::as_str));
+    let stdout = child.0.stdout.take().ok_or("missing engine stdout")?;
+    let mut reader = BufReader::new(stdout);
+    let mut file = file;
+    let mut terminal = None;
+    loop {
+        let mut line = Vec::new();
+        // Each machine event has a bounded metadata size. Logs/artifacts are
+        // streamed separately; no total artifact size is imposed here.
+        use std::io::Read;
+        let n = (&mut reader)
+            .take((MAX_MANIFEST + 1) as u64)
+            .read_until(b'\n', &mut line)
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        if line.len() > MAX_MANIFEST {
+            let _ = child.0.kill();
+            let _ = child.0.wait();
+            return Err("oversized engine event".into());
+        }
+        mask.push(&line, false, &mut file)
+            .map_err(|e| e.to_string())?;
+        let event: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        if event["type"] == "run_finished" {
+            if terminal.is_some() {
+                let _ = child.0.kill();
+                let _ = child.0.wait();
+                return Err("multiple engine terminal events".into());
+            }
+            terminal = Some(match event["verdict"].as_str() {
+                Some("verified") => Verdict::Verified,
+                Some("failed") => Verdict::Failed,
+                Some("partial") => Verdict::Partial,
+                Some("nothing_checked") => Verdict::NothingChecked,
+                _ => return Err("unknown engine verdict".into()),
+            });
+        }
+    }
+    let status = child.0.wait().map_err(|e| e.to_string())?;
+    stderr_worker
+        .join()
+        .map_err(|_| "CI stderr reader stopped")?
+        .map_err(|e| e.to_string())?;
+    mask.push(&[], true, &mut file).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    let verdict = terminal.ok_or("engine did not report completed execution")?;
+    if verdict == Verdict::Verified && !status.success() {
+        return Err("engine exit disagrees with verdict".into());
+    }
+    Ok(verdict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unpinned_or_expression_actions_do_not_resolve_implicitly() {
+        for source in [
+            "uses: actions/checkout@v4",
+            "uses: '${{ inputs.action }}'",
+            "uses: ./../private",
+            "uses: docker://alpine:latest",
+        ] {
+            assert!(check_actions(&serde_yaml::from_str(source).unwrap()).is_err());
+        }
+        assert!(check_actions(
+            &serde_yaml::from_str("uses: ./.commonty/actions/checkout").unwrap()
+        )
+        .is_ok());
+    }
+}

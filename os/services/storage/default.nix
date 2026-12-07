@@ -79,7 +79,10 @@ let
   };
 in
 {
-  imports = [ ../../base/system/memory.nix ];
+  imports = [
+    ../../base/system/memory.nix
+    ../../base/system/tpm.nix
+  ];
 
   options.commonty.storage = {
     enable = lib.mkEnableOption "the piece server";

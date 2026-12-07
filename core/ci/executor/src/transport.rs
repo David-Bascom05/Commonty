@@ -1,0 +1,337 @@
+//! Fixed box-side data plane. Authenticated chunk requests can only address an
+//! admitted attempt and its immutable ciphertext; no caller supplies host paths.
+use crate::{
+    adapter::{self, Config},
+    atomic_write, Journal,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use commonty_ci_client::{
+    digest,
+    transport::{self, Chunk, Read, CHUNK},
+};
+use commonty_control_worker::protocol::{reference, JobAssignment};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read as _, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+};
+use zeroize::Zeroizing;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    assignment: JobAssignment,
+    input_digest: String,
+    source: String,
+    length: u64,
+    upload_until: u64,
+    /// the owner key a private job's permit was checked against at staging
+    /// (run as root, which alone reads the owner record); the attempt unit,
+    /// which runs as the CI user, checks the permit against this
+    #[serde(default)]
+    owner_key: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Info {
+    pub encryption_key: String,
+    pub protocol: u32,
+}
+fn keys(config: &Config) -> PathBuf {
+    config.private_dir.join("transport.key")
+}
+fn key(config: &Config) -> Result<crypto_box::SecretKey, String> {
+    let bytes = Zeroizing::new(fs::read(keys(config)).map_err(|e| e.to_string())?);
+    let secret: [u8; 32] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "invalid CI transport key")?;
+    Ok(crypto_box::SecretKey::from_bytes(secret))
+}
+pub fn initialize(config: &Config) -> Result<(), String> {
+    fs::create_dir_all(&config.private_dir).map_err(|e| e.to_string())?;
+    let _lock = lock(&config.private_dir.join("key.lock"))?;
+    if keys(config).exists() {
+        key(config)?;
+        return Ok(());
+    }
+    let mut secret = Zeroizing::new([0u8; 32]);
+    getrandom::getrandom(secret.as_mut()).map_err(|e| e.to_string())?;
+    atomic_write(&keys(config), secret.as_ref())
+}
+pub fn info(config: &Config) -> Result<Info, String> {
+    Ok(Info {
+        encryption_key: hex::encode(key(config)?.public_key().as_bytes()),
+        protocol: 1,
+    })
+}
+fn lock(path: &Path) -> Result<File, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    file.lock_exclusive().map_err(|e| e.to_string())?;
+    Ok(file)
+}
+fn paths(config: &Config, id: &str) -> Result<(PathBuf, PathBuf), String> {
+    if !reference(id) {
+        return Err("invalid CI transfer attempt".into());
+    }
+    Ok((
+        config
+            .private_dir
+            .join("transfers")
+            .join(format!("{id}.json")),
+        config.spool.join("desired").join(format!("{id}.lock")),
+    ))
+}
+fn active(config: &Config, id: &str) -> Result<(), String> {
+    if config
+        .spool
+        .join("desired")
+        .join(format!("{id}.cancelled"))
+        .exists()
+    {
+        return Err("CI attempt is cancelled".into());
+    }
+    Ok(())
+}
+#[derive(Serialize)]
+pub struct Staged {
+    pub id: String,
+    pub job: String,
+    pub source: String,
+}
+pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, String> {
+    let delivery = transport::open(ciphertext, &key(config)?)?;
+    let a = &delivery.assignment;
+    delivery.stage.verify_manifest(a)?;
+    let authorized = commonty_ci_client::start::verify_preparation(
+        &delivery.stage.evidence,
+        a,
+        &config.start_pins,
+        adapter::owner_key(config).as_deref(),
+        now,
+    )?;
+    if let Some(sequence) = authorized.owner_sequence() {
+        adapter::take_owner_sequence(config, delivery.assignment.box_epoch, sequence, &adapter::id(&delivery.assignment))?;
+    }
+    config.installed.image(authorized.input())?;
+    let input = authorized.input();
+    let id = adapter::id(a);
+    let (record_path, lock_path) = paths(config, &id)?;
+    let _lock = lock(&lock_path)?;
+    active(config, &id)?;
+    let desired: JobAssignment =
+        adapter::read_json(&config.spool.join("desired").join(format!("{id}.json")))?;
+    if desired != *a
+        || delivery.stage.source_length == 0
+        || delivery.stage.source_length > a.requirements.scratch_bytes / 8
+    {
+        return Err("CI delivery lacks current placement or admitted input space".into());
+    }
+    let journal_path = config
+        .spool
+        .join(&a.job)
+        .join(format!(
+            "{}-{}-{}-{}",
+            a.box_epoch, a.id, a.attempt, a.generation
+        ))
+        .join("journal.json");
+    if journal_path.exists() {
+        let journal: Journal = adapter::read_json(&journal_path)?;
+        if journal.assignment != *a || journal.state != crate::State::Prepared {
+            return Err("CI material delivery is only valid before execution".into());
+        }
+    }
+    let record = Record {
+        assignment: a.clone(),
+        input_digest: digest(
+            &serde_json::to_vec(&delivery.stage.evidence.input).map_err(|e| e.to_string())?,
+        ),
+        source: input.source.clone(),
+        length: delivery.stage.source_length,
+        upload_until: now.saturating_add(24 * 3600),
+        owner_key: authorized.owner_sequence().and(adapter::owner_key(config)),
+    };
+    if record_path.exists() {
+        let old: Record = adapter::read_json(&record_path)?;
+        if old.assignment != record.assignment
+            || old.source != record.source
+            || old.length != record.length
+            || old.input_digest != record.input_digest
+        {
+            return Err("CI refresh changed immutable transfer".into());
+        }
+    }
+    fs::create_dir_all(record_path.parent().unwrap()).map_err(|e| e.to_string())?;
+    atomic_write(
+        &record_path,
+        &serde_json::to_vec(&record).map_err(|e| e.to_string())?,
+    )?;
+    fs::create_dir_all(config.runtime.join("inbox")).map_err(|e| e.to_string())?;
+    let bytes = Zeroizing::new(serde_json::to_vec(&delivery.stage).map_err(|e| e.to_string())?);
+    atomic_write(
+        &config.runtime.join("inbox").join(format!("{id}.json")),
+        &bytes,
+    )?;
+    Ok(Staged {
+        id,
+        job: a.job.clone(),
+        source: record.source,
+    })
+}
+#[derive(Serialize)]
+pub struct Stored {
+    pub offset: u64,
+    pub complete: bool,
+}
+pub fn store(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String> {
+    if request.bytes.len() > CHUNK.div_ceil(3) * 4 {
+        return Err("oversized CI chunk".into());
+    }
+    let (path, lock_path) = paths(config, &request.attempt)?;
+    let _lock = lock(&lock_path)?;
+    let record: Record = adapter::read_json(&path)?;
+    request.verify(&record.assignment.subject, now)?;
+    active(config, &request.attempt)?;
+    if record.upload_until <= now {
+        return Err("CI upload reservation expired".into());
+    }
+    let bytes = STANDARD.decode(&request.bytes).map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > CHUNK {
+        return Err("invalid CI chunk size".into());
+    }
+    let end = request
+        .offset
+        .checked_add(bytes.len() as u64)
+        .ok_or("CI chunk offset overflow")?;
+    if end > record.length {
+        return Err("CI input exceeds admitted size".into());
+    }
+    let directory = config.spool.join("inputs");
+    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let final_path = directory.join(&record.source);
+    let partial = directory.join(format!("{}.partial", request.attempt));
+    let finished = final_path.exists();
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(!finished)
+        .create(!finished)
+        .truncate(false)
+        .open(if finished { &final_path } else { &partial })
+        .map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if request.offset > size || (request.offset < size && end > size) {
+        return Err("CI chunks must be sequential or an exact retransmission".into());
+    }
+    file.seek(SeekFrom::Start(request.offset))
+        .map_err(|e| e.to_string())?;
+    if request.offset < size || finished {
+        let mut old = vec![0; bytes.len()];
+        file.read_exact(&mut old).map_err(|e| e.to_string())?;
+        if old != bytes {
+            return Err("CI chunk retransmission differs".into());
+        }
+    } else {
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+    }
+    let offset = size.max(end);
+    if offset == record.length && !finished {
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        if crate::guest::stream_hash(&mut file)? != record.source {
+            return Err("CI source digest mismatch".into());
+        }
+        // Only ciphertext becomes readable by the isolated CI service user.
+        // The inputs directory remains mode0700; transport keys/records do not.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&partial, fs::Permissions::from_mode(0o644))
+                .map_err(|e| e.to_string())?;
+        }
+        fs::rename(&partial, &final_path).map_err(|e| e.to_string())?;
+        File::open(&directory)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(Stored {
+        offset,
+        complete: offset == record.length,
+    })
+}
+#[derive(Serialize)]
+pub struct Part {
+    pub bytes: String,
+    pub eof: bool,
+}
+pub fn read(config: &Config, request: &Read, now: u64) -> Result<Part, String> {
+    if !reference(&request.digest) || request.limit == 0 || request.limit as usize > CHUNK {
+        return Err("invalid CI read range".into());
+    }
+    let (path, _) = paths(config, &request.attempt)?;
+    let record: Record = adapter::read_json(&path)?;
+    request.verify(&record.assignment.subject, now)?;
+    let a = &record.assignment;
+    let journal: Journal = adapter::read_json(
+        &config
+            .spool
+            .join(&a.job)
+            .join(format!(
+                "{}-{}-{}-{}",
+                a.box_epoch, a.id, a.attempt, a.generation
+            ))
+            .join("journal.json"),
+    )?;
+    if journal.assignment != *a {
+        return Err("CI output assignment mismatch".into());
+    }
+    let output = journal.output.ok_or("CI attempt has no candidate")?;
+    let report = serde_json::to_vec(&output).map_err(|e| e.to_string())?;
+    if digest(&report) == request.digest {
+        let offset = usize::try_from(request.offset).map_err(|_| "CI read offset")?;
+        if offset > report.len() {
+            return Err("CI read outside report".into());
+        }
+        let end = report.len().min(offset + request.limit as usize);
+        return Ok(Part {
+            bytes: STANDARD.encode(&report[offset..end]),
+            eof: end == report.len(),
+        });
+    }
+    if request.digest != output.artifacts && request.digest != output.log {
+        return Err("CI read is not a result of this attempt".into());
+    }
+    let mut file = File::open(
+        config
+            .spool
+            .join("outputs")
+            .join(&request.attempt)
+            .join(&request.digest),
+    )
+    .map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if request.offset > size {
+        return Err("CI read outside blob".into());
+    }
+    file.seek(SeekFrom::Start(request.offset))
+        .map_err(|e| e.to_string())?;
+    let mut bytes = vec![0; (size - request.offset).min(request.limit as u64) as usize];
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(Part {
+        eof: request.offset + bytes.len() as u64 == size,
+        bytes: STANDARD.encode(bytes),
+    })
+}
+
+/// The owner key a private job was staged under (None for public jobs).
+pub fn staged_owner(config: &Config, id: &str) -> Option<String> {
+    let (record, _) = paths(config, id).ok()?;
+    adapter::read_json::<Record>(&record).ok()?.owner_key
+}

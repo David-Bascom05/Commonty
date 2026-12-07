@@ -34,6 +34,7 @@ pub struct Issued {
 
 /// The actual assignment admission transition, used by the Worker immediately
 /// before appending the durable reservation. No mutation is returned on denial.
+#[allow(clippy::manual_map)] // Keep the explicit extracted transition/proof structure.
 pub fn issue(free: Capacity, request: Capacity, generation: u64, allowed: bool) -> Option<Issued> {
     if !allowed {
         return None;
@@ -162,5 +163,137 @@ mod tests {
         assert!(!eligible(true, true, true, true, true, false));
         assert!(!lost(500, 1, 0, false));
         assert!(!lost(1, 500, 0, true));
+    }
+}
+
+/// All scalar dimensions reserve together; a failed admission changes none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resources {
+    pub cpu_millis: u64,
+    pub memory_bytes: u64,
+    pub scratch_bytes: u64,
+}
+
+pub fn reserve_resources(free: Resources, need: Resources) -> Option<Resources> {
+    if need.cpu_millis > free.cpu_millis
+        || need.memory_bytes > free.memory_bytes
+        || need.scratch_bytes > free.scratch_bytes
+    {
+        None
+    } else {
+        Some(Resources {
+            cpu_millis: free.cpu_millis - need.cpu_millis,
+            memory_bytes: free.memory_bytes - need.memory_bytes,
+            scratch_bytes: free.scratch_bytes - need.scratch_bytes,
+        })
+    }
+}
+
+/// Used for each constrained resource in a staged, all-or-none reservation.
+pub fn reserve_units(free: u64, need: u64) -> Option<u64> {
+    free.checked_sub(need)
+}
+
+/// Demand has already been bounded by the service contract and trusted ingress.
+/// Missing adapters use baseline. Ceiling division avoids addition overflow.
+// Explicit remainder keeps the extracted code compatible with MSRV 1.85.
+#[allow(clippy::manual_is_multiple_of)]
+pub fn desired_replicas(minimum: u64, maximum: u64, demand: u64, per_instance: u64) -> u64 {
+    if maximum < minimum || per_instance == 0 {
+        minimum
+    } else {
+        let whole = demand / per_instance;
+        let rounded = if demand % per_instance == 0 {
+            whole
+        } else {
+            whole.saturating_add(1)
+        };
+        rounded.max(minimum).min(maximum)
+    }
+}
+
+pub fn scale_down_ready(low_since: u64, now: u64) -> bool {
+    now >= low_since && now - low_since >= 300
+}
+
+/// Routine balancing/scaling never interrupts finite work. A pressure event
+/// must describe an imminent essential-service failure after alternatives fail.
+pub fn may_interrupt_job(
+    canceled: bool,
+    excluded: bool,
+    emergency: bool,
+    alternatives_exhausted: bool,
+) -> bool {
+    canceled || excluded || (emergency && alternatives_exhausted)
+}
+
+/// Receiver equality is essential: an untrusted executor may not invent a
+/// greater fence. Epoch advancement is a separately authenticated transition.
+pub fn fence_matches(
+    current_epoch: u64,
+    current_generation: u64,
+    grant_epoch: u64,
+    grant_generation: u64,
+) -> bool {
+    current_epoch == grant_epoch && current_generation == grant_generation
+}
+
+/// Accepted receiver authority never moves backward, even during restore.
+pub fn advance_fence(
+    current_epoch: u64,
+    current_generation: u64,
+    next_epoch: u64,
+    next_generation: u64,
+) -> bool {
+    next_epoch > current_epoch
+        || (next_epoch == current_epoch && next_generation >= current_generation)
+}
+
+/// Resource authority is scoped to one job, recipient and bounded lifetime.
+/// The adapter checks the signed grant and exact opaque names before this gate.
+pub fn grant_live(
+    now: u64,
+    expires: u64,
+    revoked: bool,
+    job_matches: bool,
+    recipient_matches: bool,
+) -> bool {
+    !revoked && now < expires && job_matches && recipient_matches
+}
+
+/// Reserve finite runner minutes without an overflowing used+held sum.
+pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) -> Option<u64> {
+    if spent > limit || reserved > limit - spent || requested > limit - spent - reserved {
+        None
+    } else {
+        Some(reserved + requested)
+    }
+}
+
+/// A box joins when a member's device claims the code the box shows on its
+/// screen: the code matches the one the controller issued to that box, it has
+/// not expired or been claimed, and the claiming device speaks for a current
+/// member allowed to add hardware.
+pub fn pair_claim_allowed(code_matches: bool, unexpired: bool, unclaimed: bool, member: bool) -> bool {
+    code_matches && unexpired && unclaimed && member
+}
+
+/// Wall-clock billing begins at the first controller-accepted execution grant,
+/// not placement or input preparation. Clock rollback fails closed; the grant
+/// remains the absolute upper bound even after a long outage.
+// is_multiple_of is newer than the repository MSRV.
+#[allow(clippy::manual_is_multiple_of)]
+pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
+    if now < start || reserved == 0 {
+        None
+    } else {
+        let seconds = now - start;
+        let whole = seconds / 60;
+        let rounded = if seconds % 60 == 0 {
+            whole
+        } else {
+            whole.saturating_add(1)
+        };
+        Some(rounded.max(1).min(reserved))
     }
 }
