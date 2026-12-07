@@ -186,6 +186,12 @@ pub fn execute(
         &workspace,
         &["checkout", "--quiet", "--detach", &input.revision],
     )?;
+    // the engine names the repository from origin and the actor from
+    // user.name (commonty_ci_workflow::context)
+    if let Some(context) = &input.context {
+        git(tools, &workspace, &["remote", "add", "origin", &context.origin])?;
+        git(tools, &workspace, &["config", "user.name", &context.actor])?;
+    }
     let artifacts = root.join("artifacts");
     fs::create_dir(&artifacts).map_err(|e| e.to_string())?;
     let log = root.join("engine.log");

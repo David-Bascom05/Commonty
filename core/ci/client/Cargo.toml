@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-ci-core = { path = "../core" }
+commonty-ci-workflow = { path = "../workflow" }
 commonty-control-worker = { path = "../../control/worker" }
 commonty-accounts-worker = { path = "../../accounts/worker", default-features = false }
 serde = { version = "1", features = ["derive"] }

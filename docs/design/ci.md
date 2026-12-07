@@ -37,7 +37,20 @@ storage (storage.md, for logs, artifacts and caches).
   (it needs GitHub's own protocol).
 - The job's VM is the security boundary, not wrkflw's sandbox.
 
-Walls hit so far: none (nothing built).
+Walls hit so far:
+
+- wrkflw makes `github.*` itself, from the checkout and flat `GITHUB_*`
+  variables, and takes no event file: `github.event.*` deeper than its
+  variables, `GITHUB_EVENT_PATH`, `github.run_id` (a timestamp) and
+  `github.server_url` (github.com) are not GitHub's. The guest gives it what
+  it reads: the repository's address as the checkout's `origin` (so
+  `github.repository` is right), the actor as git's `user.name`, `--tag`,
+  `--base-branch`, `--activity-type` and `--changed-files`, and the event's
+  values as `GITHUB_EVENT_*` variables, which its expressions read for
+  `github.event.*`. Those reach its expressions only through the workflow's
+  `env:`, which it evaluates, so only values that cannot hold an expression
+  (no `${{` or `}}`) go there; every value is in its process environment.
+  Upstream: an event-file option.
 
 ## Where jobs run
 
@@ -68,7 +81,25 @@ Walls hit so far: none (nothing built).
   when two or more unrelated boxes build identical output.
 - Targets:
   - Linux: any box.
-  - Windows: a VM on the box's own OEM licence (see Open).
+  - Windows (David's decision, 2026-12-07): a VM on a box with its own
+    Windows licence.
+    - The box's OEM key, read from its firmware (the ACPI MSDM table), used
+      only on that same box and activated the normal way: no SMBIOS, SLIC or
+      MSDM tables copied or spoofed (the terms forbid working "around any
+      technical restrictions"). If it does not activate, the box offers no
+      Windows, or its owner adds their own key as an owner secret.
+    - Who may run jobs on it: the box's owner, and any member who holds a
+      Windows licence of the same or a higher edition. The OEM terms' remote
+      access clause: "Other users, at different times, may access the
+      licensed device ... only on devices separately licensed to run the
+      same or higher edition". A member confirms this once in Settings: an
+      attestation naming the edition, signed and kept on their account.
+      Placement requires it for a Windows job on someone else's box.
+    - One Windows job at a time on a licensed box ("at different times";
+      "one instance ... on one device, whether that device is physical or
+      virtual").
+    - No hand-off to GitHub-hosted runners.
+    - Microsoft's evaluation ISO only for our own tests, never for runners.
   - macOS: members' Macs only. Apple's licence lets macOS run only on Apple
     hardware, and Linux on Apple chips (the XNU route) is ARM only.
   - Android: an emulator on Linux, and real phones over USB (Runner images).
@@ -125,9 +156,37 @@ gollum, discussion, discussion_comment, merge_group, page_build
                               when wikis, discussions, the merge queue and hosting exist
 ```
 
-- Pull requests from forks run without secrets (`pull_request`), as on
-  GitHub. `pull_request_target` runs the base branch's workflow and may get
-  secrets, with GitHub's warning.
+- Workflows come from the event's commit: a push's and a pull request's
+  own, everything else the default branch's, as on GitHub. A pull request
+  runs its head commit (`refs/pull/<n>/head`): merging happens on a device,
+  so there is no merge commit to test.
+- GitHub's filter rules: `branches`, `tags`, `paths` and their `-ignore`
+  forms, `!` patterns, the last match deciding; a workflow with only branch
+  filters skips tags and the other way round; paths are not read for tags,
+  nor when a diff has over 300 files (it runs). `types:` defaults as
+  GitHub's (`opened`, `synchronize`, `reopened` for pull requests). Cron
+  lines in UTC, five minutes apart at least. `workflow_dispatch` inputs are
+  typed and checked (string, boolean, number, choice, environment).
+- An invalid workflow is listed with why; it stops nothing else.
+
+### Who may trigger
+
+Decided 2026-12-07 (David):
+
+- A pull request from someone without Write on the repository, or from a
+  fork, waits until someone with Write approves that revision, and never
+  gets a secret, whatever the mode (`pull_request` and
+  `pull_request_target` alike).
+- Public jobs use the 1,000-minute allowance on other people's boxes, then
+  run on the owner's own hardware by themselves.
+- Private repositories, deploys (a job naming an environment), and
+  repositories set to their own devices run on the owner's hardware.
+- A job that reads secrets, asks for an OIDC token or calls a reusable
+  workflow follows the owner's secret mode (Secrets).
+- These rules are `commonty_ci_core::trigger`, proved on that code
+  (proofs/code/ci-lean: `outsider_no_secrets`, `unrestricted_only_by_mode`,
+  `outsider_waits`, `kept_home`, `owner_mode_home`; that every decision passes
+  the executor's placement check is tested over every request).
 
 ## Secrets
 
@@ -253,14 +312,13 @@ gollum, discussion, discussion_comment, merge_group, page_build
 
 ## Open
 
-- Pull requests from other members on public repositories: do they run CI
-  before an owner approves? Recommended: as GitHub, the first run from
-  someone new waits for approval, and never sees secrets.
 - The exact unit of the 1k allowance (assumed minutes a month).
-- Windows runner licensing: the Windows 11 OEM terms allow one instance on
-  the licensed device, physical or virtual, but Microsoft's virtual-desktop
-  guidance says OEM licences "typically" lack virtualization rights. To be
-  checked before Windows jobs ship.
+- Windows runner licensing, a decided risk, not a blocker: the Windows 11
+  OEM terms allow "one instance ... on one device, whether that device is
+  physical or virtual", but Microsoft's virtual-desktop guidance says OEM
+  licences "typically" lack virtualization rights. We read the terms as
+  allowing one VM at a time on the same licensed machine, for its owner and
+  members licensed for the same or a higher edition (Where jobs run).
 - Which machines count as an organisation's own hardware.
 - How a private job on the owner's box reads the repository while none of
   the owner's devices is online (a schedule at night).
@@ -324,6 +382,16 @@ Built (`core/ci`, `os/services/ci`):
   a public repository's runs at `/api/v1/repos/<owner>/<repo>/runs`, each
   output only once its bytes checked out. `commonty git runs`, `run-output`
   and `run-delete` reach them through the app.
+- Workflows and triggers (`core/ci/workflow`): discovery from the
+  repository's folder (`.commonty` by default, `<folder>/workflows/*.yml`),
+  every GitHub event's `on:` with its filters, types, cron lines and typed
+  dispatch inputs, the `github` context in GitHub's shape for push, tag,
+  pull request, workflow_dispatch, schedule, workflow_run and the
+  collaboration events, and the plan an event makes: each job, its
+  context and its decision (Who may trigger). The job's input carries the
+  context, signed; the guest gives it to the engine (Engine, walls). Filter
+  matching is bounded: patterns up to 1,024 characters, 256 a list, paths up
+  to 4,096, and a work budget per event.
 
 Not yet:
 
@@ -334,4 +402,5 @@ Not yet:
 - The app taking a finished attempt's sealed outputs from the executor's
   spool (kept there a day) and storing them as above; with it, deleting a
   run's log by anyone with Write, not just the owner's devices.
-- Triggers, secrets, actions, caches, releases and packages.
+- Triggers wired to the records that raise them (the dispatcher), secrets,
+  actions, caches, releases and packages.

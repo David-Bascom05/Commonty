@@ -193,6 +193,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ci-workflow" = rec {
+      packageId = "commonty-ci-workflow";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ci-workflow";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-control-agent" = rec {
       packageId = "commonty-control-agent";
       build = internal.buildRustCrateWithFeatures {
@@ -4448,6 +4458,10 @@ rec {
             packageId = "commonty-ci-core";
           }
           {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
           }
@@ -4527,6 +4541,10 @@ rec {
           {
             name = "commonty-ci-core";
             packageId = "commonty-ci-core";
+          }
+          {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
           }
           {
             name = "commonty-control-worker";
@@ -4646,6 +4664,41 @@ rec {
           {
             name = "tar";
             packageId = "tar";
+          }
+        ];
+
+      };
+      "commonty-ci-workflow" = rec {
+        crateName = "commonty-ci-workflow";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/workflow; };
+        libName = "commonty_ci_workflow";
+        dependencies = [
+          {
+            name = "commonty-ci-core";
+            packageId = "commonty-ci-core";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "serde_yaml";
+            packageId = "serde_yaml";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
         ];
 

@@ -113,7 +113,76 @@ pub fn check_actions(document: &serde_yaml::Value) -> Result<(), String> {
     Ok(())
 }
 
-fn base(tools: &Tools, workspace: &Path, secrets: &BTreeMap<String, String>) -> Command {
+/// The event, ref and filter facts the engine needs, from the signed input.
+/// Commonty already decided the workflow runs for this event (the trigger
+/// rules in commonty_ci_workflow); the engine's own filter gets the same facts.
+pub fn event_args(input: &Input) -> Vec<String> {
+    let mut args = vec!["--event".to_string(), input.event.clone()];
+    let Some(c) = &input.context else {
+        args.extend(["--branch".into(), input.branch.clone()]);
+        return args;
+    };
+    match &c.tag {
+        Some(tag) => args.extend(["--tag".into(), tag.clone()]),
+        None => args.extend(["--branch".into(), input.branch.clone()]),
+    }
+    if let Some(base) = &c.base_branch {
+        args.extend(["--base-branch".into(), base.clone()]);
+    }
+    if let Some(activity) = &c.activity {
+        args.extend(["--activity-type".into(), activity.clone()]);
+    }
+    match &c.changed {
+        Some(files) if !files.is_empty() => args.extend(["--changed-files".into(), files.join(",")]),
+        _ => args.push("--no-strict-filter".into()),
+    }
+    args
+}
+
+/// Adds the inert event values to the derived workflow's top-level `env:`.
+pub fn event_env(executable: &mut serde_yaml::Value, input: &Input) -> Result<(), String> {
+    // github.event.* : the engine's expressions read it from GITHUB_EVENT_*
+    // names in its env context, which only the workflow's `env:` feeds (a
+    // wall: upstream takes no event file). Only inert values go there; the
+    // rest are in the process environment alone. A workflow's own env never
+    // replaces the engine's reserved names, and these are all GITHUB_EVENT_
+    // (Context::valid).
+    if let Some(context) = &input.context {
+        let root = executable
+            .as_mapping_mut()
+            .ok_or("workflow is not a mapping")?;
+        let key = serde_yaml::Value::String("env".into());
+        if !root.get(&key).is_some_and(serde_yaml::Value::is_mapping) {
+            root.insert(key.clone(), serde_yaml::Value::Mapping(Default::default()));
+        }
+        let env = root
+            .get_mut(&key)
+            .and_then(serde_yaml::Value::as_mapping_mut)
+            .ok_or("workflow env")?;
+        for (name, value) in context.env.iter().filter(|(_, v)| inert(v)) {
+            let name = serde_yaml::Value::String(name.clone());
+            if !env.contains_key(&name) {
+                env.insert(name, serde_yaml::Value::String(value.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An event value that cannot start or end an expression: only these go
+/// into the evaluated workflow `env:`. The engine evaluates `${{ }}` in a
+/// workflow's env values once, so a branch name or pull request title
+/// holding `${{ secrets.X }}` would otherwise run as an expression.
+pub fn inert(value: &str) -> bool {
+    !value.contains("${{") && !value.contains("}}")
+}
+
+fn base(
+    tools: &Tools,
+    workspace: &Path,
+    secrets: &BTreeMap<String, String>,
+    input: &Input,
+) -> Command {
     let mut command = Command::new(&tools.engine);
     command
         .env_clear()
@@ -130,6 +199,12 @@ fn base(tools: &Tools, workspace: &Path, secrets: &BTreeMap<String, String>) -> 
         .arg("json");
     for (name, value) in secrets {
         command.env(name, value);
+    }
+    // every event value, unevaluated, in the engine's own environment
+    if let Some(context) = &input.context {
+        for (name, value) in &context.env {
+            command.env(name, value);
+        }
     }
     command
 }
@@ -182,9 +257,9 @@ pub fn run(
     }
     let document: serde_yaml::Value = serde_yaml::from_slice(&bytes).map_err(|e| e.to_string())?;
     check_actions(&document)?;
-    let mut plan = base(tools, workspace, secrets);
+    let mut plan = base(tools, workspace, secrets, input);
     plan.args(["plan", "--runtime", "emulation", "--job", &input.job_name])
-        .args(["--event", &input.event, "--branch", &input.branch])
+        .args(event_args(input))
         .arg(&workflow);
     let result = plan.output().map_err(|e| e.to_string())?;
     if !result.status.success() || result.stdout.len() > MAX_MANIFEST {
@@ -221,6 +296,7 @@ pub fn run(
         }))
         .map_err(|e| e.to_string())?,
     );
+    event_env(&mut executable, input)?;
     let derived = workspace
         .parent()
         .ok_or("guest workspace parent")?
@@ -232,7 +308,7 @@ pub fn run(
     .map_err(|e| e.to_string())?;
     let file = fs::File::create(log).map_err(|e| e.to_string())?;
     let stderr_file = file.try_clone().map_err(|e| e.to_string())?;
-    let mut command = base(tools, workspace, secrets);
+    let mut command = base(tools, workspace, secrets, input);
     command
         .args([
             "run",
@@ -244,7 +320,7 @@ pub fn run(
             &input.job_name,
             "--no-record",
         ])
-        .args(["--event", &input.event, "--branch", &input.branch])
+        .args(event_args(input))
         .arg(&derived)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -318,6 +394,87 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn event_flags_follow_the_context() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+            "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "v1",
+            "secrets": []
+        }))
+        .unwrap();
+        assert_eq!(event_args(&input), ["--event", "push", "--branch", "v1"]);
+        input.context = Some(commonty_ci_workflow::context::Context {
+            tag: Some("v1".into()),
+            changed: Some(vec!["a".into(), "b".into()]),
+            ..Default::default()
+        });
+        assert_eq!(event_args(&input), ["--event", "push", "--tag", "v1", "--changed-files", "a,b"]);
+        input.event = "pull_request".into();
+        input.context = Some(commonty_ci_workflow::context::Context {
+            base_branch: Some("main".into()),
+            activity: Some("opened".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            event_args(&input),
+            ["--event", "pull_request", "--branch", "v1", "--base-branch", "main", "--activity-type", "opened", "--no-strict-filter"]
+        );
+    }
+
+    #[test]
+    fn event_values_never_become_expressions() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+            "network": "Outbound", "effect": "Unknown", "event": "pull_request", "branch": "x",
+            "secrets": []
+        }))
+        .unwrap();
+        let mut context = commonty_ci_workflow::context::Context::default();
+        for (k, v) in [
+            ("GITHUB_EVENT_PULL_REQUEST_TITLE", "${{ secrets.X }}"),
+            ("GITHUB_EVENT_PULL_REQUEST_BODY", "a ${{ github.token }} b"),
+            ("GITHUB_EVENT_PULL_REQUEST_HEAD_REF", "x}}"),
+            ("GITHUB_EVENT_NUMBER", "7"),
+        ] {
+            context.env.insert(k.into(), v.into());
+        }
+        input.context = Some(context);
+        let mut doc: serde_yaml::Value =
+            serde_yaml::from_str("on: pull_request\njobs: {test: {steps: []}}").unwrap();
+        event_env(&mut doc, &input).unwrap();
+        let text = serde_yaml::to_string(&doc).unwrap();
+        assert!(!text.contains("${{"), "{text}");
+        assert!(!text.contains("}}"), "{text}");
+        assert_eq!(doc["env"]["GITHUB_EVENT_NUMBER"], serde_yaml::Value::String("7".into()));
+        assert!(doc["env"].get("GITHUB_EVENT_PULL_REQUEST_TITLE").is_none());
+        // the hostile values reach the engine's environment, unevaluated
+        let tools = Tools {
+            engine: "/bin/true".into(),
+            git: "/bin/true".into(),
+            path: "/bin".into(),
+            exporter: "/bin/true".into(),
+            artifacts: "/tmp".into(),
+        };
+        let command = base(&tools, Path::new("/tmp"), &BTreeMap::new(), &input);
+        let env: BTreeMap<_, _> = command
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        assert_eq!(env["GITHUB_EVENT_PULL_REQUEST_TITLE"], "${{ secrets.X }}");
+    }
+
     #[test]
     fn unpinned_or_expression_actions_do_not_resolve_implicitly() {
         for source in [

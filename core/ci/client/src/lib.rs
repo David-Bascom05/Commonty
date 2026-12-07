@@ -74,6 +74,10 @@ pub struct Input {
     /// Secret references are resolved by the owner client/broker after checking
     /// the current owner-to-target grant; the controller never resolves them.
     pub secrets: Vec<String>,
+    /// The run's `github` context and how the engine is given it
+    /// (commonty_ci_workflow::context). Absent in inputs made before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<commonty_ci_workflow::context::Context>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -112,8 +116,9 @@ impl Input {
             || !reference(&self.target.image)
             || self.engine_revision != ENGINE_REV
             || !relative_path(&self.workflow)
-            || !(self.workflow.starts_with(".commonty/workflows/")
-                || self.workflow.starts_with(".github/workflows/"))
+            || !self.workflow.split_once("/workflows/").is_some_and(|(folder, name)| {
+                commonty_ci_workflow::folder_ok(folder) && !name.contains('/')
+            })
             || self.job_name.is_empty()
             || self.job_name.len() > 256
             || self.revision.len() != 40
@@ -134,10 +139,9 @@ impl Input {
                 .any(|(i, s)| self.secrets[..i].contains(s))
             || (self.fork && !self.secrets.is_empty())
             || (self.target.os == Os::Windows && self.target.entitlements.is_empty())
-            || !matches!(
-                self.event.as_str(),
-                "push" | "pull_request" | "workflow_dispatch" | "schedule"
-            )
+            || !commonty_ci_workflow::workflow::known(&self.event)
+            || self.event == "workflow_call"
+            || self.context.as_ref().is_some_and(|c| !c.valid())
             || self.branch.is_empty()
             || self.branch.len() > 1024
             || self.branch.contains(['\0', '\n', '\r'])

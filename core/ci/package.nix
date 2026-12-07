@@ -9,6 +9,7 @@ let
   members = (rust.workspace {
     commonty-ci-core = crate ./core;
     commonty-ci-client = crate ./client;
+    commonty-ci-workflow = crate ./workflow;
     commonty-ci-executor = crate ./executor;
     commonty-ci-testing = crate ./testing;
     commonty-control-core = crate ../control/core;
@@ -18,6 +19,6 @@ let
   }).workspaceMembers;
 in if runTests then pkgs.linkFarm "commonty-ci-tests" (map
   (name: { inherit name; path = (rust.tested members.${name}).test; })
-  [ "commonty-ci-core" "commonty-ci-client" "commonty-ci-executor" ])
+  [ "commonty-ci-core" "commonty-ci-client" "commonty-ci-workflow" "commonty-ci-executor" ])
 else if testing then members.commonty-ci-testing.build
 else members.commonty-ci-executor.build // { meta.mainProgram = "commonty-ci-executor"; }

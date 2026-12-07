@@ -195,6 +195,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         event: "push".into(),
         branch: "main".into(),
         secrets: vec![],
+        context: None,
     };
     let manifest = ci::seal_input(
         &serde_json::to_vec(&sign_input(&input, &key(3)).unwrap()).unwrap(),

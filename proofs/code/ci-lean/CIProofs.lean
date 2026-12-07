@@ -79,4 +79,111 @@ theorem unverified_not_accepted (current result : Attempt) :
 theorem fork_cannot_publish_cache (default_branch trusted : Bool) :
     publish_protected_cache true default_branch trusted = ok false := rfl
 
+
+/-! Who may trigger (core/ci/core/src/trigger.rs; docs/design/ci.md, Required proofs 3 and 5).
+`decide r` is `decide_from (outsider r) r.approved (home r) r.uses_secrets r.mode`. -/
+
+/-- A decision gives no protected material. -/
+def noMaterial : trigger.Decision → Bool
+  | trigger.Decision.Wait => true
+  | trigger.Decision.Run _ trigger.Secrets.None => true
+  | _ => false
+
+/-- The decision runs on the owner's hardware, or waits. -/
+def ownerOnly : trigger.Decision → Bool
+  | trigger.Decision.Wait => true
+  | trigger.Decision.Run trigger.Where.OwnerHardware _ => true
+  | _ => false
+
+/-- An unapproved stranger's pull request waits. -/
+def waits : trigger.Decision → Bool
+  | trigger.Decision.Wait => true
+  | _ => false
+
+theorem outsider_ok (r : trigger.Request) : ∃ b, trigger.outsider r = ok b := by
+  rcases r with ⟨v, pr, f, w, a, u, d, m, o, al⟩
+  cases pr <;> cases f <;> cases w <;> simp [trigger.outsider]
+
+theorem home_ok (r : trigger.Request) : ∃ b, trigger.home r = ok b := by
+  rcases r with ⟨v, pr, f, w, a, u, d, m, o, al⟩
+  cases v <;> cases d <;> cases o <;> cases al <;>
+    simp [trigger.home, Visibility.Insts.CoreCmpPartialEqVisibility.eq, Visibility.read_discriminant]
+
+theorem home_true (r : trigger.Request)
+    (h : r.visibility = Visibility.Private ∨ r.deployment = true ∨ r.own_devices_only = true ∨
+      r.allowance_left = false) : trigger.home r = ok true := by
+  rcases r with ⟨v, pr, f, w, a, u, d, m, o, al⟩
+  cases v <;> cases d <;> cases o <;> cases al <;>
+    simp_all [trigger.home, Visibility.Insts.CoreCmpPartialEqVisibility.eq, Visibility.read_discriminant]
+
+theorem decide_eq (r : trigger.Request) (s b : Bool) (hs : trigger.outsider r = ok s)
+    (hb : trigger.home r = ok b) :
+    trigger.decide r = trigger.decide_from s r.approved b r.uses_secrets r.mode := by
+  simp [trigger.decide, hs, hb]
+
+theorem from_stranger (a b u : Bool) (m : trigger.SecretMode) (d : trigger.Decision)
+    (h : trigger.decide_from true a b u m = ok d) : noMaterial d = true := by
+  cases a <;> cases b <;> cases u <;> cases m <;> simp [trigger.decide_from] at h <;> subst h <;> simp [noMaterial]
+
+theorem from_stranger_waits (b u : Bool) (m : trigger.SecretMode) (d : trigger.Decision)
+    (h : trigger.decide_from true false b u m = ok d) : waits d = true := by
+  cases b <;> cases u <;> cases m <;> simp [trigger.decide_from] at h <;> subst h <;> simp [waits]
+
+theorem from_home (s a u : Bool) (m : trigger.SecretMode) (d : trigger.Decision)
+    (h : trigger.decide_from s a true u m = ok d) : ownerOnly d = true := by
+  cases s <;> cases a <;> cases u <;> cases m <;> simp [trigger.decide_from] at h <;> subst h <;> simp [ownerOnly]
+
+theorem from_owner_mode (s a b u : Bool) (p : trigger.Where)
+    (h : trigger.decide_from s a b u trigger.SecretMode.OwnerHardware =
+      ok (trigger.Decision.Run p trigger.Secrets.OwnerHardware)) : p = trigger.Where.OwnerHardware := by
+  cases s <;> cases a <;> cases b <;> cases u <;> simp_all [trigger.decide_from]
+
+theorem from_unrestricted (s a b u : Bool) (m : trigger.SecretMode) (p : trigger.Where)
+    (h : trigger.decide_from s a b u m = ok (trigger.Decision.Run p trigger.Secrets.Unrestricted)) :
+    m = trigger.SecretMode.Unrestricted := by
+  cases s <;> cases a <;> cases b <;> cases u <;> cases m <;> simp_all [trigger.decide_from]
+
+/-- Proof 5: a pull request from a fork, or from anyone without Write, never
+gets a secret, whatever the mode. -/
+theorem outsider_no_secrets (r : trigger.Request) (d : trigger.Decision)
+    (h : trigger.outsider r = ok true) (hd : trigger.decide r = ok d) : noMaterial d = true := by
+  obtain ⟨b, hb⟩ := home_ok r
+  rw [decide_eq r true b h hb] at hd
+  exact from_stranger _ _ _ _ _ hd
+
+/-- An outsider's pull request runs only once approved. -/
+theorem outsider_waits (r : trigger.Request) (d : trigger.Decision) (h : trigger.outsider r = ok true)
+    (hn : r.approved = false) (hd : trigger.decide r = ok d) : waits d = true := by
+  obtain ⟨b, hb⟩ := home_ok r
+  rw [decide_eq r true b h hb, hn] at hd
+  exact from_stranger_waits _ _ _ _ hd
+
+/-- Proof 3: a private repository, a deploy, a repository kept on its own
+devices, or an account past its allowance runs only on the owner's hardware. -/
+theorem kept_home (r : trigger.Request) (d : trigger.Decision)
+    (h : r.visibility = Visibility.Private ∨ r.deployment = true ∨ r.own_devices_only = true ∨
+      r.allowance_left = false) (hd : trigger.decide r = ok d) : ownerOnly d = true := by
+  obtain ⟨s, hs⟩ := outsider_ok r
+  rw [decide_eq r s true hs (home_true r h)] at hd
+  exact from_home _ _ _ _ _ hd
+
+/-- Owner-hardware mode keeps a job given secrets on the owner's hardware. -/
+theorem owner_mode_home (r : trigger.Request) (p : trigger.Where)
+    (h : r.mode = trigger.SecretMode.OwnerHardware)
+    (hd : trigger.decide r = ok (trigger.Decision.Run p trigger.Secrets.OwnerHardware)) :
+    p = trigger.Where.OwnerHardware := by
+  obtain ⟨s, hs⟩ := outsider_ok r
+  obtain ⟨b, hb⟩ := home_ok r
+  rw [decide_eq r s b hs hb, h] at hd
+  exact from_owner_mode _ _ _ _ _ hd
+
+/-- Secrets go anywhere only in the no-restrictions mode. -/
+theorem unrestricted_only_by_mode (r : trigger.Request) (p : trigger.Where)
+    (hd : trigger.decide r = ok (trigger.Decision.Run p trigger.Secrets.Unrestricted)) :
+    r.mode = trigger.SecretMode.Unrestricted := by
+  obtain ⟨s, hs⟩ := outsider_ok r
+  obtain ⟨b, hb⟩ := home_ok r
+  rw [decide_eq r s b hs hb] at hd
+  exact from_unrestricted _ _ _ _ _ _ hd
+
 end CICore
