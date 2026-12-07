@@ -252,7 +252,8 @@ pub enum Risk {
     /// a CI run with its log and artifacts
     DeleteRun { repo: String, run: String },
     DeleteRelease { repo: String, tag: String },
-    DeletePackage { repo: String, name: String, version: String },
+    /// `registry`: npm, pypi, cargo or oci; one name may be in several
+    DeletePackage { repo: String, registry: String, name: String, version: String },
     /// `key`: one key's caches, or every cache
     DeleteCaches { repo: String, key: Option<String> },
     /// an action's pin moved to another commit: other code runs in the jobs
@@ -292,7 +293,15 @@ impl Risk {
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
-            Risk::DeletePackage { repo, name, version } => format!("delete the package {name} {version} of {repo}, with its files"),
+            Risk::DeletePackage { repo, registry, name, version } => {
+                let kind = match registry.as_str() {
+                    "pypi" => "PyPI",
+                    "cargo" => "crate",
+                    "oci" => "container",
+                    _ => "npm",
+                };
+                format!("delete the {kind} package {name} {version} of {repo}, with its files")
+            }
             Risk::DeleteCaches { repo, key: Some(key) } => format!("delete the CI caches {key} of {repo}"),
             Risk::DeleteCaches { repo, key: None } => format!("delete every CI cache of {repo}"),
             Risk::UpdateAction { repo, uses, to } => {
@@ -504,8 +513,8 @@ impl Request {
             Request::GitActionUpdate { repo, uses, to } => {
                 Some(Risk::UpdateAction { repo: repo.clone(), uses: uses.clone(), to: to.clone() })
             }
-            Request::GitPackageDelete { repo, name, version, .. } => {
-                Some(Risk::DeletePackage { repo: repo.clone(), name: name.clone(), version: version.clone() })
+            Request::GitPackageDelete { repo, kind, name, version } => {
+                Some(Risk::DeletePackage { repo: repo.clone(), registry: kind.clone(), name: name.clone(), version: version.clone() })
             }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
@@ -785,6 +794,18 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Result<Request, String> {
         parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn deleting_a_package_names_its_kind() {
+        let del = |kind: &str| {
+            let r = p(json!({ "do": "git.packageDelete", "repo": "tool", "kind": kind, "name": "hello", "version": "1.0" })).unwrap();
+            r.risk().unwrap()
+        };
+        assert_eq!(del("npm").words(), "delete the npm package hello 1.0 of tool, with its files");
+        assert_eq!(del("pypi").words(), "delete the PyPI package hello 1.0 of tool, with its files");
+        assert_eq!(del("cargo").words(), "delete the crate package hello 1.0 of tool, with its files");
+        assert_eq!(del("oci").in_owner("ann").words(), "delete the container package hello 1.0 of ann/tool, with its files");
     }
 
     #[test]
