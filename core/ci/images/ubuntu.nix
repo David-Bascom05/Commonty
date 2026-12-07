@@ -10,17 +10,18 @@
 let
   vm = pkgs.vmTools;
   # images/ubuntu-slim/ubuntu-slim-Readme.md, "Installed apt packages"
-  # (image 20261129.67.1), and what its build scripts install from apt
+  # (image 20261129.67.1), and what its build scripts install from apt; upx
+  # is upx-ucl in noble, and p7zip-rar (multiverse, non-free) is left out
   slim = [
     "acl" "apt-utils" "autoconf" "automake" "bc" "binutils" "bzip2" "ca-certificates"
     "coreutils" "curl" "dbus" "dnsutils" "dpkg" "dpkg-dev" "fakeroot" "file" "findutils"
     "flex" "fonts-noto-color-emoji" "ftp" "g++" "gcc" "gnupg2" "haveged" "iproute2"
     "iputils-ping" "jq" "libnss3-tools" "libsqlite3-dev" "libssl-dev" "libtool"
     "libyaml-dev" "locales" "lz4" "lzma" "make" "mercurial" "net-tools" "netcat-openbsd"
-    "openssh-client" "p7zip-full" "p7zip-rar" "parallel" "patchelf" "pigz" "pkg-config"
+    "openssh-client" "p7zip-full" "parallel" "patchelf" "pigz" "pkg-config"
     "pollinate" "python-is-python3" "rpm" "rsync" "shellcheck" "sqlite3" "ssh" "sshpass"
     "sudo" "systemd-coredump" "tar" "telnet" "texinfo" "time" "tk" "tree" "tzdata" "unzip"
-    "upx" "wget" "xvfb" "xz-utils" "zip" "zsync"
+    "upx-ucl" "wget" "xvfb" "xz-utils" "zip" "zsync"
     # install-git.sh, install-git-lfs.sh, install-python.sh, install-pipx-packages.sh,
     # install-docker-cli.sh, install-zstd.sh, configure-apt.sh
     "git" "git-lfs" "git-ftp" "python3" "python3-pip" "python3-venv" "pipx" "docker.io"
