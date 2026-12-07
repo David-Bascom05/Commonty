@@ -172,7 +172,7 @@ function admin() {
       if (m.owner || m.me) return row;
       if (m.purged) return row;
       if (m.exportDeadline) {
-        row.update({ subtitle: `Downloads until ${new Date(m.exportDeadline * 1000).toLocaleDateString()}`, action: "Extend 30 days" });
+        row.update({ meta: `Downloads until ${new Date(m.exportDeadline * 1000).toLocaleDateString()}`, action: "Extend 30 days" });
         row.onaction = async () => {
           try {
             const deadline = Math.max(m.exportDeadline, Math.floor(Date.now() / 1000)) + 30 * 86400;

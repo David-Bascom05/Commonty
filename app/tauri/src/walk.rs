@@ -454,8 +454,9 @@ fn admin(action: Value) -> Result<Value, String> {
             members.iter_mut().filter(|m| m["key"] == key).for_each(|m| m["admin"] = json!(false));
             Ok(json!({ "ok": true }))
         }
+        // a ban, as the users log takes it: still listed, downloads for 30 days
         "remove" => {
-            members.retain(|m| m["key"] != key);
+            members.iter_mut().filter(|m| m["key"] == key).for_each(|m| m["exportDeadline"] = json!(now() + 30 * 86400));
             Ok(json!({ "ok": true }))
         }
         _ => Ok(json!({ "ok": true })),
@@ -726,8 +727,8 @@ fn desktop() -> Vec<Step> {
         s("CancelInvite", "__w.click('.open-invites c-row .act', 'Cancel invite')", ".open-invites c-row .ask"),
         s("InviteCancelled", "__w.click('.open-invites c-row .act.danger')", "=!document.querySelector('.open-invites c-row')"),
         s("MakeMember", "__w.click('c-row .act', 'Make member')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('lingyun') && !r.querySelector('c-badge') && r.textContent.includes('Make admin'))"),
-        s("RemoveMember", "__w.click('c-row .act', 'Remove')", "c-row .ask"),
-        s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=![...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'lingyun')"),
+        s("RemoveMember", "__w.click('c-row .act', 'Ban uploads')", "c-row .ask"),
+        s("MemberRemoved", "[...document.querySelectorAll('c-row')].find((r) => r.querySelector('.ask')).querySelector('.act.danger').click()", "=[...document.querySelectorAll('c-row')].some((r) => r.querySelector('.title .text')?.textContent === 'lingyun' && [...r.querySelectorAll('.act')].some((b) => b.textContent === 'Extend 30 days'))"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", ".storage:not([hidden]) .meter"),
         s("HardwareRename", "__w.click('c-row .act', 'Rename')", "c-row input.rename"),
         s("HardwareRenamed", "__w.type('c-row input.rename', 'garage'); __w.click('c-row .act.save')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'garage')"),
