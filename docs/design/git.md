@@ -363,6 +363,48 @@ Picked while building (2026-12-07), for David to review.
   from, and one ticket fits one record. Two different records with one
   number (a counter that signed twice) show as that, never as a thread.
 
+### Where the records are kept
+
+Picked while building (2026-12-07), for David to review.
+
+- A repository gets an opaque id, 16 random bytes in its repository record
+  (`CGM2`), made with its first issue or pull request and kept through
+  renames. The counter knows it by this alone.
+- The counter is in the users Worker: `POST /v1/git/number` takes the
+  repository id, the hash of the opening record (without its number), the
+  account and a device's signature at the Worker's time (5 minutes either
+  way), and answers the next number and its ticket, the names key's
+  signature. Numbers go one after another per id, from 1; each id's last is
+  stored under `~g:<id>`, read when first asked. A member device of an
+  account that may still write, at most 120 numbers an hour.
+  `GET /v1/git/number/<id>` says the last given, so a reader can tell
+  numbers it holds nothing of.
+- Batches are files named by their id: in a private repository,
+  `git/<repo>/talk/<id>` in the owner's storage; in a public one,
+  `git/pub/<repo>/talk/<id>` in the owner's space on every box, or, written
+  by another member, `git/talk/<owner>/<repo>/talk/<id>` in theirs, naming
+  its writer. A batch's records decompress only to the size their frame
+  declares, at most 1 MB.
+- A box takes another member's batch for a public repository when its name is
+  its hash, it is signed by a device of the account of the space it was found
+  in and names that writer, and the repository lets them post: anyone, until
+  the owner narrows it (narrowing to collaborators or people followed takes
+  no one else's for now, failing closed), not blocked, not into a locked
+  conversation, at most 50 batches of a writer looked at a pass (taken or
+  not) and 20,000 kept. A writer's copy that does not check out is noted by
+  writer and id, and looked at again only once their account changes; it
+  never stands in the way of another's copy of the same bytes. It
+  keeps what it took for good and serves, beside the API: 
+
+  ```
+  GET /api/v1/repos/<owner>/<repo>/talk            { rid, owner, batches: [id], writers: [key] }
+  GET /api/v1/repos/<owner>/<repo>/talk/<id>       a batch's bytes
+  GET /api/v1/repos/<owner>/<repo>/account/<key>   a writer's account chain
+  ```
+
+  Readers check every batch again against the writer's account and the
+  counter's tickets against the names key, and fold what checks out.
+
 ### Storing pushes
 
 The intended approach, an engineering choice for the build (as OpenAI's
@@ -703,7 +745,9 @@ Not yet:
 - A packed history in a public repository's old packs stays on the boxes'
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
-- Mirroring to GitHub, sharing, issues and pull requests, CI.
+- Mirroring to GitHub, sharing, CI. Issues and pull requests: the records,
+  the counter and their storage are built (Collaboration); the app's screens
+  for them, forks and notifications are not yet.
 - Organisations' and shared repositories: the box's check of a push against
   the access ladder is built (`core/git/box/src/access.rs`, with Git's own
   rules in `commonty_git_core::rules`: branch protection and per-folder

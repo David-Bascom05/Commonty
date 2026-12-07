@@ -1,0 +1,269 @@
+// Issues, pull requests and comments on a public repository (git.md,
+// Collaboration), as a box takes them in: the owner's batches from their
+// space (git/pub/<repo>/talk/<id>), and other members' from theirs
+// (git/talk/<owner>/<repo>/talk/<id>, where they count against their writer).
+// A batch is taken only when its name is its hash, its device signature
+// checks against its author's account held here, its author is the space
+// it was found in, and the repository's rules let that author post: who may
+// post, blocks, locked conversations and a rate. What is taken is kept for
+// good (a box that loses the writer's copy still serves it) and served for
+// readers, who check it all again (commonty_git::talk).
+
+use commonty_git::record::{hex, id_of, unhex32, Key};
+use commonty_git::talk;
+use commonty_git_core::collab::{self, Access, Body, Rung};
+use commonty_storage::boxes::PieceStore;
+use commonty_storage::keys::Signers;
+use commonty_storage_net::service::signers_in;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+// batches of one writer for one repository looked at in one pass, taken or
+// not: a flood of batches that do not check out costs a pass this much
+pub const MOST_PER_PASS: usize = 50;
+// names collected from one writer's space in one pass, over all repositories
+pub const MOST_NAMES: usize = 25_000;
+// notes kept of one writer's batches that did not check out, per repository;
+// past it nothing more is noted, and the pass's share alone bounds the work
+pub const MOST_MARKS: usize = 1_000;
+// batches kept from one writer for one repository
+pub const MOST_KEPT: usize = 20_000;
+pub const ACCOUNT: &str = commonty_storage::account::ACCOUNT;
+
+#[derive(Clone, Debug, Default)]
+pub struct Talk {
+    // the batches kept, by id
+    pub batches: Arc<Vec<String>>,
+    // their writers' account chains, by key (hex): readers check against them
+    pub accounts: Arc<BTreeMap<String, Vec<u8>>>,
+}
+
+// every other member's batches for repositories, by (owner, repository):
+// (writer, the batch's id)
+pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), Vec<(Key, String)>> {
+    let mut out: BTreeMap<(Key, String), Vec<(Key, String)>> = BTreeMap::new();
+    for (writer, space) in spaces {
+        let mut names = space.list("git/talk/").unwrap_or_default();
+        names.sort();
+        names.truncate(MOST_NAMES);
+        for n in names {
+            let mut parts = n.strip_prefix("git/talk/").unwrap_or("").split('/');
+            let (Some(o), Some(r), Some("talk"), Some(id), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+            let (Some(owner), Some(_)) = (unhex32(o), unhex32(id)) else { continue };
+            if owner == *writer || !commonty_git_core::name::repo_ok(r.as_bytes()) {
+                continue;
+            }
+            out.entry((owner, r.to_string())).or_default().push((*writer, id.to_string()));
+        }
+    }
+    out
+}
+
+fn get_checked(space: &dyn PieceStore, name: &str, id: &str) -> Option<Vec<u8>> {
+    let b = space.get(name).ok()?;
+    (hex(&id_of(&b)) == id).then_some(b)
+}
+
+// what a batch from someone other than the owner may not do, given the
+// repository's records so far: None if it may be taken
+pub fn refused(fold: &collab::Fold, writer: &Key, batch: &talk::Opened) -> Option<&'static str> {
+    // who may post: 0 any member; collaborators only (none but the owner
+    // here yet), members the owner follows (not known to boxes yet) and
+    // closed all refuse, failing closed
+    if fold.posting != 0 {
+        return Some("the repository takes posts only from some people");
+    }
+    if fold.blocked.binary_search(writer).is_ok() {
+        return Some("its writer is blocked here");
+    }
+    for r in &batch.records {
+        let n = r.thread();
+        let locked = fold.threads.binary_search_by_key(&n, |t| t.number).is_ok_and(|i| fold.threads[i].locked != 0);
+        let speaks = matches!(r, Body::Comment { .. } | Body::Line { .. } | Body::Review { .. });
+        if locked && speaks {
+            return Some("the conversation is locked");
+        }
+    }
+    None
+}
+
+// a batch kept: its id, its writer, its bytes, opened
+type Held = (String, Key, Vec<u8>, talk::Opened);
+
+// Takes in what is new for one public repository and says what is kept.
+// `kept` is the owner's scope of the box's own store.
+pub fn intake(
+    owner: &Key,
+    repo: &str,
+    rid: &[u8; 16],
+    own: &Arc<dyn PieceStore>,
+    others: &[(Key, String)],
+    spaces: &BTreeMap<Key, Arc<dyn PieceStore>>,
+    kept: &Arc<dyn PieceStore>,
+) -> Talk {
+    let base = format!("git/pub/{repo}/talk/");
+    let signers_of = |k: &Key| -> Signers {
+        match spaces.get(k) {
+            Some(s) => signers_in(s.as_ref(), k),
+            None => Signers { owner: [0; 32], root: None, devices: vec![] },
+        }
+    };
+    // what was kept before, opened again (a revoked device's go)
+    let mut held: Vec<Held> = Vec::new();
+    for n in kept.list(&base).unwrap_or_default() {
+        let Some(id) = n.strip_prefix(&base) else { continue };
+        let Some(b) = get_checked(kept.as_ref(), &n, id) else { continue };
+        if let Ok(o) = talk::open(&b, rid, owner, &signers_of) {
+            held.push((id.to_string(), o.author, b, o));
+        }
+    }
+    let owned: BTreeSet<String> = held.iter().map(|h| h.0.clone()).collect();
+    // the owner's own: their space says who wrote them
+    for n in own.list(&base).unwrap_or_default() {
+        let Some(id) = n.strip_prefix(&base) else { continue };
+        if owned.contains(id) || unhex32(id).is_none() {
+            continue;
+        }
+        let Some(b) = get_checked(own.as_ref(), &n, id) else { continue };
+        match talk::open(&b, rid, owner, &signers_of) {
+            Ok(o) if o.author == *owner => {
+                if kept.put(&n, &b).is_ok() {
+                    held.push((id.to_string(), o.author, b, o));
+                }
+            }
+            Ok(_) => eprintln!("commonty-git-box: {repo}: {id} names another writer in the owner's space"),
+            Err(e) => eprintln!("commonty-git-box: {repo}: {id}: {e}"),
+        }
+    }
+    // the rules, from what is held: only the owner (Manage and above) sets
+    // who may post, blocks and locks, and their batches are all in by now,
+    // so what others add changes none of it and one fold serves the pass
+    let mut recs = Vec::new();
+    for (_, _, _, o) in &held {
+        let batch: [u8; 16] = o.id[..16].try_into().unwrap_or([0; 16]);
+        for (i, r) in o.records.iter().enumerate() {
+            recs.push(collab::Rec { at: collab::Ref { batch, index: i as u16 }, author: o.author, time: o.header.time, stamp: None, body: r.clone() });
+        }
+    }
+    let fold = collab::fold(&Access { public: true, rungs: vec![(*owner, Rung::Owner)], ..Default::default() }, &recs);
+    let mut sorted = others.to_vec();
+    sorted.sort();
+    // A writer's copy of a batch that did not check out is noted, by writer
+    // and id (another's copy of the same bytes is theirs to be judged on),
+    // with the hash of the writer's account then: it is looked at again only
+    // once that account changes (a device it was signed by may be added).
+    // The notes are read once a pass; those whose batch is gone from its
+    // writer's space are dropped; at most MOST_MARKS a writer are kept.
+    let bad = format!("git/pub/{repo}/talk-bad/");
+    let listed: BTreeSet<(Key, String)> = others.iter().cloned().collect();
+    let mut marks: BTreeMap<(Key, String), Vec<u8>> = BTreeMap::new();
+    let mut marks_of: BTreeMap<Key, usize> = BTreeMap::new();
+    for n in kept.list(&bad).unwrap_or_default() {
+        let Some((w, id)) = n.strip_prefix(&bad).and_then(|x| x.split_once('.')) else { continue };
+        let Some(w) = unhex32(w) else {
+            let _ = kept.delete(&n);
+            continue;
+        };
+        if !listed.contains(&(w, id.to_string())) {
+            let _ = kept.delete(&n);
+            continue;
+        }
+        *marks_of.entry(w).or_default() += 1;
+        marks.insert((w, id.to_string()), kept.get(&n).unwrap_or_default());
+    }
+    let mut hashes: BTreeMap<Key, String> = BTreeMap::new();
+    let mut account_hash = |w: &Key| -> String {
+        hashes
+            .entry(*w)
+            .or_insert_with(|| {
+                let b = spaces.get(w).and_then(|s| s.get(ACCOUNT).ok()).unwrap_or_default();
+                hex(blake3::hash(&b).as_bytes())
+            })
+            .clone()
+    };
+    let mark = |w: &Key, id: &str, hash: &str, marks_of: &mut BTreeMap<Key, usize>| {
+        let c = marks_of.entry(*w).or_default();
+        if *c < MOST_MARKS {
+            let _ = kept.put(&format!("{bad}{}.{id}", hex(w)), hash.as_bytes());
+            *c += 1;
+        }
+    };
+    // what the owner deleted of other people's: no longer kept nor served,
+    // nor taken again (talk-gone/<id>)
+    let gone = format!("git/pub/{repo}/talk-gone/");
+    let mut deleted: BTreeSet<[u8; 16]> = BTreeSet::new();
+    for t in &fold.threads {
+        for c in t.comments.iter().filter(|c| c.hidden == 2 && c.author != *owner) {
+            deleted.insert(c.at.batch);
+        }
+    }
+    held.retain(|(id, a, _, o)| {
+        let drop = *a != *owner && deleted.contains(&<[u8; 16]>::try_from(&o.id[..16]).unwrap_or([0; 16]));
+        if drop {
+            let _ = kept.delete(&format!("{base}{id}"));
+            let _ = kept.put(&format!("{gone}{id}"), b"");
+        }
+        !drop
+    });
+    let mut per: BTreeMap<Key, (usize, usize)> = BTreeMap::new();
+    for (_, a, _, _) in &held {
+        per.entry(*a).or_default().1 += 1;
+    }
+    let mut have: BTreeSet<String> = held.iter().map(|h| h.0.clone()).collect();
+    for (writer, id) in sorted {
+        if have.contains(&id) {
+            continue;
+        }
+        let e = per.entry(writer).or_default();
+        if e.0 >= MOST_PER_PASS || e.1 >= MOST_KEPT {
+            continue;
+        }
+        let hash = account_hash(&writer);
+        if marks.get(&(writer, id.clone())).is_some_and(|m| *m == hash.as_bytes()) || kept.exists(&format!("{gone}{id}")).unwrap_or(false) {
+            continue;
+        }
+        // every look counts toward the pass's share, taken or not
+        e.0 += 1;
+        let Some(space) = spaces.get(&writer) else { continue };
+        let name = format!("git/talk/{}/{repo}/talk/{id}", hex(owner));
+        let Some(b) = get_checked(space.as_ref(), &name, &id) else {
+            mark(&writer, &id, &hash, &mut marks_of);
+            continue;
+        };
+        // a batch in someone else's repository names its writer: the space's
+        let o = match talk::open(&b, rid, owner, &signers_of) {
+            Ok(o) if o.author == writer && o.header.author == Some(writer) => o,
+            Ok(_) => {
+                mark(&writer, &id, &hash, &mut marks_of);
+                continue;
+            }
+            Err(e) => {
+                eprintln!("commonty-git-box: {repo}: {id}: {e}");
+                mark(&writer, &id, &hash, &mut marks_of);
+                continue;
+            }
+        };
+        if let Some(why) = refused(&fold, &writer, &o) {
+            eprintln!("commonty-git-box: {repo}: {id} not taken: {why}");
+            continue;
+        }
+        if kept.put(&format!("{base}{id}"), &b).is_err() {
+            continue;
+        }
+        e.1 += 1;
+        have.insert(id.clone());
+        held.push((id, writer, b, o));
+    }
+    let mut accounts = BTreeMap::new();
+    if let Ok(b) = own.get(ACCOUNT) {
+        accounts.insert(hex(owner), b);
+    }
+    for (_, a, _, _) in &held {
+        if let Some(b) = spaces.get(a).and_then(|s| s.get(ACCOUNT).ok()) {
+            accounts.insert(hex(a), b);
+        }
+    }
+    let mut ids: Vec<String> = held.into_iter().map(|h| h.0).collect();
+    ids.sort();
+    Talk { batches: Arc::new(ids), accounts: Arc::new(accounts) }
+}

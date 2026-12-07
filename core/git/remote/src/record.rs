@@ -17,6 +17,8 @@ pub type Key = [u8; 32];
 const TIP_MAGIC: &[u8; 4] = b"CGT1";
 const TIP_CONTEXT: &[u8] = b"commonty git tip v1\0";
 const META_MAGIC: &[u8; 4] = b"CGM1";
+// the same with the repository's opaque id (git.md, Numbers) after the default branch
+const META_MAGIC_RID: &[u8; 4] = b"CGM2";
 const META_CONTEXT: &[u8] = b"commonty git repository v1\0";
 pub const MOST_DESCRIPTION: usize = 350;
 pub const MOST_TOPICS: usize = 20;
@@ -192,6 +194,9 @@ pub struct Meta {
     pub description: String,
     pub topics: Vec<String>,
     pub default_branch: String,
+    // the repository's opaque id: random, made with its first issue or pull
+    // request and kept through renames; the counter knows it by this alone
+    pub rid: Option<[u8; 16]>,
     pub seq: u64,
     pub time: u64,
     pub signer: Key,
@@ -208,6 +213,7 @@ impl Meta {
             description: String::new(),
             topics: vec![],
             default_branch: "main".into(),
+            rid: None,
             seq: 0,
             time: 0,
             signer: [0; 32],
@@ -217,7 +223,7 @@ impl Meta {
 
     fn body(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(META_MAGIC);
+        w.raw(if self.rid.is_some() { META_MAGIC_RID } else { META_MAGIC });
         w.raw(&self.owner);
         w.str(&self.repo);
         w.str(&self.username);
@@ -228,6 +234,9 @@ impl Meta {
             w.str(t);
         }
         w.str(&self.default_branch);
+        if let Some(r) = &self.rid {
+            w.raw(r);
+        }
         w.u64(self.seq);
         w.u64(self.time);
         w.raw(&self.signer);
@@ -250,7 +259,9 @@ impl Meta {
 
     pub fn decode(bytes: &[u8]) -> Option<Meta> {
         let mut r = Reader::new(bytes);
-        if r.raw(4).ok()? != META_MAGIC {
+        let magic = r.raw(4).ok()?;
+        let with_rid = magic == META_MAGIC_RID;
+        if magic != META_MAGIC && !with_rid {
             return None;
         }
         let owner = r.hash().ok()?;
@@ -267,6 +278,7 @@ impl Meta {
             topics.push(r.string().ok()?);
         }
         let default_branch = r.string().ok()?;
+        let rid = if with_rid { Some(r.raw(16).ok()?.try_into().ok()?) } else { None };
         let seq = r.u64().ok()?;
         let time = r.u64().ok()?;
         let signer = r.hash().ok()?;
@@ -282,6 +294,7 @@ impl Meta {
             description,
             topics,
             default_branch,
+            rid,
             seq,
             time,
             signer,

@@ -21,6 +21,7 @@ pub mod releases;
 pub mod repo;
 pub mod signed;
 pub mod serve;
+pub mod talk;
 
 pub mod storage;
 pub mod shared;

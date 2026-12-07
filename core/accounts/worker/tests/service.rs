@@ -2360,3 +2360,55 @@ fn signed_policy_table_and_mail_names_carry_the_ban() {
     assert_eq!(mail(&w)["state"], "export");
     assert_eq!(mail(&w)["deadline"], w.now + EXPORT_SECONDS);
 }
+
+// Git issue numbers (numbers.rs): a member's device asks with the hash of its
+// record; numbers go one after another per repository id, each signed
+#[test]
+fn git_numbers_go_one_after_another_and_are_signed() {
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_accounts_worker::numbers::request_bytes;
+    let mut w = World::new();
+    owner_in(&mut w);
+    let names = SigningKey::from_bytes(&[91; 32]);
+    w.s.set_mail(Some(MailSide { names: names.clone(), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    let ask = |w: &mut World, rid: [u8; 16], subject: [u8; 32], device: u8, time: u64| -> Result<Value, (u16, String)> {
+        let account = public(OWNER);
+        let sig = signing(device).sign(&request_bytes(&rid, &subject, &account, time));
+        let body = json!({ "rid": hex::encode(rid), "subject": hex::encode(subject), "account": hex::encode(account),
+                           "by": hex::encode(public(device)), "time": time, "signature": hex::encode(sig.to_bytes()) });
+        // as the glue does: what a cold start did not load is read and handed back
+        for _ in 0..3 {
+            let r = w.call("POST", "/v1/git/number", None, body.to_string().as_bytes());
+            if r.need.is_empty() {
+                return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
+            }
+            for k in r.need {
+                let v = w.store.0.get(&k).cloned();
+                w.s.supply(&k, v);
+            }
+        }
+        panic!("asked to read forever")
+    };
+    let (a, b) = ([1u8; 16], [2u8; 16]);
+    let now = w.now;
+    for want in 1..=3u64 {
+        let v = ask(&mut w, a, [want as u8; 32], 50, now).unwrap();
+        assert_eq!(v["number"], want);
+        let mut t = [0u8; 64];
+        hex::decode_to_slice(v["ticket"].as_str().unwrap(), &mut t).unwrap();
+        let msg = commonty_git_core::collab::number_message(&a, want, &[want as u8; 32]);
+        names.verifying_key().verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&t)).unwrap();
+    }
+    // another repository starts at 1
+    assert_eq!(ask(&mut w, b, [9; 32], 50, now).unwrap()["number"], 1);
+    // after a restart the count goes on
+    let mut back = w.restarted();
+    back.set_mail(Some(MailSide { names: names.clone(), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    w.s = back;
+    assert_eq!(ask(&mut w, a, [4; 32], 50, now).unwrap()["number"], 4);
+    // not a device of the account, a stale clock, a changed request
+    refused(ask(&mut w, a, [5; 32], 77, now), "NotSpeaker");
+    refused(ask(&mut w, a, [5; 32], 50, now - 1000), "clock");
+    let r = w.call("GET", &format!("/v1/git/number/{}", hex::encode(a)), None, b"");
+    assert!(r.status == 200 || !r.need.is_empty());
+}

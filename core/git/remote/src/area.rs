@@ -257,6 +257,12 @@ impl Public {
         }
     }
 
+    // files under another base in the device's own space: a member's batches
+    // for someone else's public repository (talk.rs)
+    pub fn at(stores: Vec<Arc<dyn PieceStore>>, base: &str) -> Public {
+        Public { stores, base: base.to_string(), missed: 0 }
+    }
+
     // "git/pub/<repo>/", where its files are in an owner's space
     pub fn base(&self) -> &str {
         &self.base

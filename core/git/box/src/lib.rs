@@ -8,6 +8,7 @@ pub mod access;
 pub mod http;
 pub mod names;
 pub mod scan;
+pub mod talk;
 
 use serde::Deserialize;
 use std::path::PathBuf;
