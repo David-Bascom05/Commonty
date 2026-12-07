@@ -12,7 +12,6 @@ use commonty_control_worker::{
     fleet::{order_scope, AdminOrder, Claim},
     wire::Envelope,
 };
-use commonty_storage::keys::KeySigner;
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
