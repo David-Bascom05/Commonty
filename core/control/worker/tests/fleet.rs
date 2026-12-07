@@ -318,3 +318,43 @@ fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_b
     assert!(ask(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), None, &w.fleet).is_err());
     assert!(ask(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), None, &w.fleet).is_err());
 }
+
+#[test]
+fn a_box_that_leaves_loses_its_tunnel_and_its_name() {
+    use commonty_control_worker::enrollment::{stale_box_resources, tunnel_keep};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    for b in [80, 81, 82, 83] {
+        join(&w, &mut engine.fleet, b, &signer);
+    }
+    let p = |b: u8| hexkey(b)[..20].to_string();
+    let tunnels: Vec<(String, String)> = [80, 81, 82, 83]
+        .iter()
+        .map(|b| (format!("t{b}"), format!("commonty-box-{}", p(*b))))
+        .chain([("other".to_string(), "commonty-os-home1".to_string()), ("ghost".to_string(), format!("commonty-box-{}", "f".repeat(20)))])
+        .collect();
+    let records: Vec<(String, String)> = [80, 81, 82, 83]
+        .iter()
+        .map(|b| (format!("r{b}"), format!("box-{}.commonty.org", p(*b))))
+        .chain([("git".to_string(), "git.commonty.org".to_string())])
+        .collect();
+    let stale = |e: &Engine| stale_box_resources(&tunnels, &records, &tunnel_keep(e), "commonty.org");
+    // all four take part: only a tunnel no box has goes, nothing else is touched
+    assert_eq!(stale(&engine), (vec!["ghost".to_string()], vec![]));
+    // 81 retired by its owner, 82 removed by an admin, 83's owner banned
+    let order = fleet::OwnerOrder { box_key: hexkey(81), change: "retire".into() };
+    engine.fleet.owner(&order, &hexkey(60 + 81)).unwrap();
+    engine.fleet.boxes.get_mut(&hexkey(82)).unwrap().lifecycle = Lifecycle::Removed;
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    let (t, r) = stale(&engine);
+    // the ban took all of ravi's boxes (80 and 83 too)
+    assert_eq!(t, vec!["t80", "t81", "t82", "t83", "ghost"]);
+    assert_eq!(r, vec!["r80", "r81", "r82", "r83"]);
+    // a pinned box never had one of these, and keeps nothing of them
+    engine.pinned.insert(hexkey(80));
+    assert!(!tunnel_keep(&engine).contains(&p(80)));
+}

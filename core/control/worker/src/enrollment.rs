@@ -213,3 +213,45 @@ pub fn box_host(key: &str, domain: &str) -> Result<String, String> {
     }
     Ok(format!("box-{}.{domain}", &key[..20]))
 }
+
+/// The joined boxes' tunnels and DNS names that no longer belong to a box in
+/// the fleet (retired, removed, banned, or never known): declared state
+/// wins. `tunnels` and `records` are (id, name) as Cloudflare lists them;
+/// `keep` the key prefixes (20 hex) of the boxes taking part now. Only names
+/// of the controller's own making are ever touched.
+pub fn stale_box_resources(
+    tunnels: &[(String, String)],
+    records: &[(String, String)],
+    keep: &std::collections::BTreeSet<String>,
+    domain: &str,
+) -> (Vec<String>, Vec<String>) {
+    let ours = |p: &str| p.len() == 20 && p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let suffix = format!(".{domain}");
+    let tunnels = tunnels
+        .iter()
+        .filter_map(|(id, name)| {
+            let p = name.strip_prefix("commonty-box-")?;
+            (ours(p) && !keep.contains(p)).then(|| id.clone())
+        })
+        .collect();
+    let records = records
+        .iter()
+        .filter_map(|(id, name)| {
+            let p = name.strip_prefix("box-")?.strip_suffix(&suffix)?;
+            (ours(p) && !keep.contains(p)).then(|| id.clone())
+        })
+        .collect();
+    (tunnels, records)
+}
+
+/// The key prefixes of the joined boxes taking part now, not pinned: those
+/// whose tunnels stay
+pub fn tunnel_keep(engine: &Engine) -> std::collections::BTreeSet<String> {
+    engine
+        .fleet
+        .boxes
+        .keys()
+        .filter(|k| engine.fleet.participating(k) && !engine.pinned.contains(*k) && k.len() == 64)
+        .map(|k| k[..20].to_string())
+        .collect()
+}

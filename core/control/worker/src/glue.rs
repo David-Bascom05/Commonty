@@ -169,6 +169,8 @@ pub struct Controller {
     accounts: std::cell::RefCell<Option<commonty_accounts_worker::fleet::AuthorityCache>>,
     /// requests routed per service since the last alarm
     traffic: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
+    /// when joined boxes' tunnels were last checked against the fleet
+    swept: std::cell::Cell<u64>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -535,6 +537,38 @@ impl Controller {
         self.save(&engine)?;
         Response::from_json(&reply)
     }
+    /// Deletes the tunnels and DNS names of joined boxes that no longer take
+    /// part (retired, removed, banned): their routes go with the tunnel, and
+    /// its token stops working. Declared state wins: anything of the
+    /// controller's making that no taking-part box has goes.
+    async fn sweep_tunnels(&self) -> Result<()> {
+        let config = self.config()?;
+        let (Some(tunnels), Some(domain)) = (config.tunnels.clone(), config.box_domain.clone()) else {
+            return Ok(());
+        };
+        let token = self.env.secret("TUNNEL_TOKEN")?.to_string();
+        let engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let keep = crate::enrollment::tunnel_keep(&engine);
+        let account = format!("accounts/{}/cfd_tunnel", tunnels.account);
+        let listed = cf(&token, Method::Get, &format!("{account}?is_deleted=false&per_page=1000"), None).await?;
+        let pairs = |v: &serde_json::Value| -> Vec<(String, String)> {
+            v.as_array().into_iter().flatten()
+                .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["name"].as_str()?.to_string())))
+                .collect()
+        };
+        let records = cf(&token, Method::Get, &format!("zones/{}/dns_records?type=CNAME&per_page=5000", tunnels.zone), None).await?;
+        let (stale_tunnels, stale_records) =
+            crate::enrollment::stale_box_resources(&pairs(&listed), &pairs(&records), &keep, &domain);
+        for id in stale_records {
+            cf(&token, Method::Delete, &format!("zones/{}/dns_records/{id}", tunnels.zone), None).await?;
+        }
+        for id in stale_tunnels {
+            // its connections first: a tunnel still connected is not deleted
+            let _ = cf(&token, Method::Delete, &format!("{account}/{id}/connections"), None).await;
+            cf(&token, Method::Delete, &format!("{account}/{id}"), None).await?;
+        }
+        Ok(())
+    }
     /// A box reads the signed release published for it, or one by digest:
     /// only boxes the controller knows ask, with a signed request.
     fn release_for(&self, request: &ClientRequest) -> Result<Response> {
@@ -823,6 +857,7 @@ impl DurableObject for Controller {
             env,
             accounts: std::cell::RefCell::new(None),
             traffic: std::cell::RefCell::new(Default::default()),
+            swept: std::cell::Cell::new(0),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -962,6 +997,14 @@ impl DurableObject for Controller {
         // a users Worker outage never stops this: placement pauses at its window
         let _ = self.accounts().await;
         self.probe_ready().await?;
+        // every five minutes: a box that left loses its tunnel and its name
+        let now = Date::now().as_millis() / 1000;
+        if now >= self.swept.get().saturating_add(300) {
+            self.swept.set(now);
+            if let Err(e) = self.sweep_tunnels().await {
+                console_log!("box tunnels not swept: {e}");
+            }
+        }
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         let mut engine = self.load(&config, now)?;
