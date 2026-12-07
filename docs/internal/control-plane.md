@@ -55,8 +55,11 @@ names the upload (`VERSION`) and waits until the
 Durable Object itself answers it at `/v2/version`. A Durable Object already
 running keeps the code it started with until it restarts, and an upload's
 restart can reach it a while later: a request sent at once could still meet
-the old code (2026-12-07: a pin seemed to need two uploads). The script
-uploads again if the new version is not seen within two minutes.
+the old code. The controller's object is never idle (an alarm every 30
+seconds, the boxes' sockets), and on 2026-12-07 it went on answering the old
+upload for over four minutes, through two uploads, and took the third; that
+is why a pin had seemed to need a second upload. The script uploads again if
+the new version is not seen within two minutes, three times at most.
 
 ## Proof/source/test traceability
 
