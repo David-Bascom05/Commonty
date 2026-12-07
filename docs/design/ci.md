@@ -610,16 +610,23 @@ Built (`core/ci`, `os/services/ci`):
   Pin an action); `commonty git actions`, `action-updates`, `action-update`
   and `action-add`. A shared repository's actions are pinned by its pushes
   only.
+- Carrying a private job (above): the app's side (`ci::private::prepare`,
+  `objects`, the app's `run_private_job` and `collect_private_jobs`, which
+  store the results as a run), the controller passing notices and reports,
+  and the box agent's side (`commonty-control-agent`, its CI key published,
+  jobs staged from the store with the executor's `local-store`/`local-read`,
+  results sealed back). Tested end to end in `private-ci-vm`: a real nested
+  job, the agent under its unit's limits, the store holding only
+  ciphertext, a replayed notice refused.
 
 Not yet:
 
-- Carrying a private job from the owner's app to the owner's box: the app
-  side and the control Worker passing the sealed job on are not built. The
-  executor takes a sealed job from its local command (`secure-stage`); only
-  the VM test's fixture uses it.
-- The app taking a finished attempt's sealed outputs from the executor's
-  spool (kept there a day) and storing them as above; with it, deleting a
-  run's log by anyone with Write, not just the owner's devices.
+- Private jobs on real boxes: the CI module (`commonty.ci`) is enabled on no
+  box yet, and a pinned box has no owner key to take a job with; a box
+  claimed by its console code has one.
+- A page in the app for sending a private job (the `control` command's
+  `runJob` and `collectJobs` do it); deleting a run's log by anyone with
+  Write, not just the owner's devices.
 - Triggers wired to the records that raise them (the dispatcher);
   publishing the core actions under the `commonty` account (`commonty` is a
   reserved username no one can claim, so the system's own account needs a
