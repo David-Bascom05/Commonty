@@ -274,9 +274,6 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
     Ok(json!({ "refs": refs, "head": l.default_branch() }))
 }
 
-// A push: the command's pack taken into the app's copy, the forced updates
-// and deleted refs asked about with the person (the device not held meanwhile), then the
-// records written as the person allowed
 // The jobs a push's refs raise, into the device's CI queue
 fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
     use commonty_ci_workflow::event::{Repo, ZERO};
@@ -320,6 +317,9 @@ fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: 
     Ok(())
 }
 
+// A push: the command's pack taken into the app's copy, the forced updates
+// and deleted refs asked about with the person (the device not held meanwhile), then the
+// records written as the person allowed
 #[allow(clippy::too_many_arguments)]
 fn push(
     with: With,
