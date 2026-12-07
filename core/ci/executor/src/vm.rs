@@ -177,3 +177,53 @@ fn safe_option_path(path: &Path) -> Result<(), String> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a production launch never writes the job's console anywhere: a file
+    // console would be plaintext, persistent and uncapped
+    #[test]
+    fn launch_has_no_console() {
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+            "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "main",
+            "secrets": []
+        }))
+        .unwrap();
+        let installed = Installed {
+            qemu: "/qemu".into(),
+            qemu_img: "/qemu-img".into(),
+            images: BTreeMap::from([(
+                "e".repeat(64),
+                Image {
+                    path: "/image.qcow2".into(),
+                    os: Os::Linux,
+                    architecture: Architecture::X86_64,
+                    firmware: None,
+                    virtual_size: 1 << 20,
+                },
+            )]),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+        };
+        let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
+        let command = installed
+            .launch(&input, &p("disk"), &p("key"), &p("request"), &p("source"), &p("output"))
+            .unwrap();
+        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");
+        assert!(args.windows(2).any(|w| w[0] == "-nodefaults"));
+    }
+}
