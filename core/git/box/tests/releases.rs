@@ -280,3 +280,94 @@ fn releases_and_caches_in_storage() {
     assert_eq!(std::fs::read(&back).unwrap(), payload);
     assert_eq!(caches::list(&mut c, "tools").unwrap().len(), 1);
 }
+
+// Actions (docs/design/ci.md): a workflow's GitHub action copied into the
+// member's own public repository on first use and pinned to the exact
+// commit; a Commonty repository's pinned as it is; an update looked for and
+// taken only as shown, naming what it replaces, the old commit kept.
+#[test]
+fn actions_imported_and_pinned() {
+    use commonty_git::actions;
+    let w = World::new();
+    devices(&w);
+    // "GitHub": a folder of bare repositories
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "up"]);
+    let up = w.p("up");
+    std::fs::write(up.join("action.yml"), "name: thing\nruns: {using: node20, main: index.js}\n").unwrap();
+    w.ok("laptop", &up, &["git", "add", "-A"]);
+    w.ok("laptop", &up, &["git", "commit", "-q", "-m", "one"]);
+    w.ok("laptop", &up, &["git", "tag", "v1"]);
+    std::fs::create_dir_all(w.p("gh/actions")).unwrap();
+    w.ok("laptop", w.tmp.path(), &["git", "clone", "-q", "--bare", "up", "gh/actions/setup-thing.git"]);
+    let one = w.ok("laptop", &up, &["git", "rev-parse", "v1"]).lines().next().unwrap().to_string();
+    // the member's own repositories: the one running workflows, and an action
+    for name in ["tool", "act"] {
+        w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", name]);
+        std::fs::write(w.p(name).join("README.md"), name).unwrap();
+        w.ok("laptop", &w.p(name), &["git", "add", "-A"]);
+        w.ok("laptop", &w.p(name), &["git", "commit", "-q", "-m", "one"]);
+        w.ok("laptop", &w.p(name), &["git", "push", "-q", &format!("commonty://ann/{name}"), "main"]);
+    }
+    let act = w.ok("laptop", &w.p("act"), &["git", "rev-parse", "main"]).lines().next().unwrap().to_string();
+
+    let local = commonty_git::app::Local::new(&w.p("laptop-git"), "ann").with_github(&format!("file://{}", w.p("gh").display()));
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let flow = b"on: push\njobs:\n  a:\n    steps:\n      - uses: actions/setup-thing@v1\n      - uses: ann/act@main\n".to_vec();
+    let broken = b"on: push\njobs:\n  b:\n    steps:\n      - uses: nobody/nothing@v1\n".to_vec();
+    let (lock, failed) = actions::for_workflows(&mut c, &local, "tool", &[("ci.yml".into(), flow.clone()), ("bad.yml".into(), broken)]).unwrap();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].0, "bad.yml");
+    let pin = &lock.pins["actions/setup-thing@v1"];
+    assert_eq!(pin.commit, one);
+    assert_eq!(pin.source, commonty_ci_workflow::actions::Source::GitHub { copy: "ann/github--actions--setup-thing".into() });
+    assert_eq!(lock.pins["ann/act@main"].commit, act);
+    assert_eq!(lock.pins["ann/act@main"].source, commonty_ci_workflow::actions::Source::Commonty);
+    // kept beside the repository, and the copy is public with the pin tagged
+    assert_eq!(actions::lock(&mut c, "tool").unwrap().pins, lock.pins);
+    let (meta, public) = commonty_git::repo::locate(&mut c, "github--actions--setup-thing");
+    assert!(public && meta.unwrap().1.description.starts_with("Copy of https://github.com/actions/setup-thing"));
+    let refs = |c: &mut Client| {
+        let owner = c.owner();
+        let signers = c.signers();
+        let (_, public) = commonty_git::repo::locate(c, "github--actions--setup-thing");
+        let l = commonty_git::repo::Loaded::load(commonty_git::repo::area(c, "github--actions--setup-thing", public).as_mut(), &owner, "github--actions--setup-thing", &signers);
+        l.listing().into_iter().collect::<std::collections::BTreeMap<String, String>>()
+    };
+    let have = refs(&mut c);
+    assert_eq!(have.get(&format!("refs/tags/commonty-pin/{one}")), Some(&one), "{have:?}");
+    assert_eq!(have.get("refs/tags/v1"), Some(&one));
+    // a job carries it signed by the device
+    assert!(actions::signed_for_job(&c, &lock).verify());
+    // nothing new: nothing written
+    let (again, _) = actions::for_workflows(&mut c, &local, "tool", &[("ci.yml".into(), flow)]).unwrap();
+    assert_eq!(again.seq, lock.seq);
+
+    // GitHub moves v1: shown, not taken
+    std::fs::write(up.join("index.js"), "console.log(2)\n").unwrap();
+    w.ok("laptop", &up, &["git", "add", "-A"]);
+    w.ok("laptop", &up, &["git", "commit", "-q", "-m", "two"]);
+    w.ok("laptop", &up, &["git", "tag", "-f", "v1"]);
+    w.ok("laptop", &up, &["git", "push", "-q", "-f", &w.p("gh/actions/setup-thing.git").to_string_lossy(), "main", "v1"]);
+    let two = w.ok("laptop", &up, &["git", "rev-parse", "v1"]).lines().next().unwrap().to_string();
+    let offered = actions::updates(&mut c, &local, "tool").unwrap();
+    assert_eq!(offered.len(), 1, "{offered:?}");
+    assert_eq!(offered[0].latest.as_deref(), Some(two.as_str()));
+    assert_eq!(actions::lock(&mut c, "tool").unwrap().pins["actions/setup-thing@v1"].commit, one);
+    // only the commit shown is taken
+    assert!(actions::take(&mut c, &local, "tool", "actions/setup-thing@v1", &act).is_err());
+    let moved = actions::take(&mut c, &local, "tool", "actions/setup-thing@v1", &two).unwrap();
+    assert_eq!(moved.commit, two);
+    assert_eq!(moved.replaces.as_deref(), Some(one.as_str()));
+    let now = actions::lock(&mut c, "tool").unwrap();
+    assert!(commonty_ci_workflow::actions::visible_change(&lock, &now));
+    // the copy keeps both commits; its v1 is not forced back
+    let have = refs(&mut c);
+    assert_eq!(have.get(&format!("refs/tags/commonty-pin/{one}")), Some(&one));
+    assert_eq!(have.get(&format!("refs/tags/commonty-pin/{two}")), Some(&two));
+    assert_eq!(have.get("refs/tags/v1"), Some(&one));
+    assert_eq!(have.get("refs/heads/main"), Some(&two));
+    // pinned by hand, and only another repository's action
+    let added = actions::add(&mut c, &local, "tool", "github.com/actions/setup-thing@main").unwrap();
+    assert_eq!(added.commit, two);
+    assert!(actions::add(&mut c, &local, "tool", "./local").is_err());
+}

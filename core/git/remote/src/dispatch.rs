@@ -49,6 +49,10 @@ pub struct JobSpec {
     pub context: Context,
     pub run_id: u64,
     pub queued: u64,
+    /// the repository's action lock, signed by the device: every `uses:`
+    /// the job runs, pinned (actions.rs); the job's input carries it
+    #[serde(default)]
+    pub actions: Option<commonty_ci_workflow::actions::Lock>,
 }
 
 pub fn job_id(repo: &str, commit: &str, workflow: &str, job: &str, event: &str, run_id: u64) -> String {
@@ -185,6 +189,8 @@ pub struct Dispatch<'a> {
     /// exists for these jobs, false (they run on the owner's boxes)
     pub allowance_left: bool,
     pub now: u64,
+    /// the action lock the jobs carry, signed
+    pub actions: Option<&'a commonty_ci_workflow::actions::Lock>,
 }
 
 /// The jobs `event` makes, from the workflow files at its commit; queued.
@@ -238,6 +244,7 @@ fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workf
         context: j.context.clone(),
         run_id,
         queued: d.now,
+        actions: d.actions.cloned(),
     }
 }
 
@@ -336,7 +343,7 @@ mod tests {
         let files = workflow_files(&bare, &two, ".commonty").unwrap();
         assert_eq!(files.len(), 1);
         let settings = Settings::default();
-        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000 };
+        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None };
         let queue = Queue::at(tmp.path());
         // README only: the paths filter skips it
         let events = push_events(&repo, &[("refs/heads/main".into(), one.clone(), one.clone())], &bare, "ann");

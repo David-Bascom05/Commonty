@@ -122,6 +122,12 @@ pub enum Action {
         #[serde(default)]
         key: Option<String>,
     },
+    // the actions the repository's workflows use, pinned (actions.rs)
+    Actions { repo: String },
+    ActionUpdates { repo: String },
+    // the person took the update of `uses` to `to`, the commit shown
+    ActionUpdate { repo: String, uses: String, to: String },
+    ActionAdd { repo: String, uses: String },
     // a GET of the site's API, made by the app for the page
     Public {
         path: String,
@@ -190,6 +196,9 @@ pub struct Local {
     pub username: String,
     // the git site, for other members' public repositories (fleet gitUrl)
     pub site: Option<String>,
+    // where GitHub's actions are copied from (https://github.com; a test's
+    // own folder)
+    pub github: String,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -226,7 +235,13 @@ impl Local {
             dir: dir.to_path_buf(),
             username: username.to_string(),
             site: None,
+            github: "https://github.com".into(),
         }
+    }
+
+    pub fn with_github(mut self, url: &str) -> Local {
+        self.github = url.trim_end_matches('/').to_string();
+        self
     }
 
     pub fn with_site(mut self, url: &str) -> Local {
@@ -504,6 +519,10 @@ impl Local {
                 let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
                 Ok(serde_json::json!({ "deleted": n }))
             }
+            Action::Actions { repo } => to_json(json!({ "pins": crate::actions::list(c, &repo)?, "core": crate::actions::core() })),
+            Action::ActionUpdates { repo } => to_json(crate::actions::updates(c, self, &repo)?),
+            Action::ActionUpdate { repo, uses, to } => to_json(crate::actions::take(c, self, &repo, &uses, &to)?),
+            Action::ActionAdd { repo, uses } => to_json(crate::actions::add(c, self, &repo, &uses)?),
             Action::Visibility { repo, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 let m = repo::move_to(c, &repo, public, &fresh)?;

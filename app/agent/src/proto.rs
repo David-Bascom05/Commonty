@@ -145,6 +145,18 @@ pub enum Request {
         #[serde(default)]
         key: Option<String>,
     },
+    /// the actions the repository's workflows use, pinned (ci.md, Actions)
+    #[serde(rename = "git.actions")]
+    GitActions { repo: String },
+    /// the pins whose ref names another commit now; nothing taken
+    #[serde(rename = "git.actionUpdates")]
+    GitActionUpdates { repo: String },
+    /// a pin moved to `to`, the commit the person was shown
+    #[serde(rename = "git.actionUpdate")]
+    GitActionUpdate { repo: String, uses: String, to: String },
+    /// a `uses:` pinned now (GitHub's copied in first)
+    #[serde(rename = "git.actionAdd")]
+    GitActionAdd { repo: String, uses: String },
     #[serde(rename = "files.list")]
     FilesList {
         #[serde(default)]
@@ -218,6 +230,8 @@ pub enum Risk {
     DeleteRelease { repo: String, tag: String },
     /// `key`: one key's caches, or every cache
     DeleteCaches { repo: String, key: Option<String> },
+    /// an action's pin moved to another commit: other code runs in the jobs
+    UpdateAction { repo: String, uses: String, to: String },
     DeleteFile { name: String },
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
@@ -228,7 +242,9 @@ impl Risk {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
             | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
-            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } => *repo = format!("{owner}/{repo}"),
+            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. } => {
+                *repo = format!("{owner}/{repo}")
+            }
             _ => {},
         }
         self
@@ -250,6 +266,9 @@ impl Risk {
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
             Risk::DeleteCaches { repo, key: Some(key) } => format!("delete the CI caches {key} of {repo}"),
             Risk::DeleteCaches { repo, key: None } => format!("delete every CI cache of {repo}"),
+            Risk::UpdateAction { repo, uses, to } => {
+                format!("run {uses} at commit {} in {repo}'s workflows from now on", to.get(..12).unwrap_or(to))
+            }
             Risk::DeleteFile { name } => format!("delete {name}"),
             Risk::SendMail { to, subject, reaching: None } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
             Risk::SendMail { to, subject, reaching: Some(who) } => {
@@ -265,6 +284,21 @@ impl Risk {
 pub fn hidden(c: char) -> bool {
     matches!(c as u32,
         0x00AD | 0x061C | 0x180E | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB)
+}
+
+/// `[github.com/]owner/repo@ref`, as a workflow's `uses:` names another
+/// repository's action
+fn action_uses(u: &str) -> Result<(), String> {
+    let ok = u.len() <= 300
+        && u.split_once('@').is_some_and(|(name, r)| {
+            !r.is_empty()
+                && name.split('/').count() >= 2
+                && name.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
+                && r.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+                && !r.contains("..")
+                && !r.starts_with(['-', '/'])
+        });
+    if ok { Ok(()) } else { Err(format!("{u:?}: not owner/repo@ref")) }
 }
 
 fn plain(s: &str, most: usize) -> bool {
@@ -353,7 +387,8 @@ impl Request {
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRuns { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
-            | GitCacheDelete { .. } => Service::Git,
+            | GitCacheDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
+            | GitActionAdd { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
         }
@@ -383,6 +418,10 @@ impl Request {
             GitReleaseDelete { .. } => "git.releaseDelete",
             GitCaches { .. } => "git.caches",
             GitCacheDelete { .. } => "git.cacheDelete",
+            GitActions { .. } => "git.actions",
+            GitActionUpdates { .. } => "git.actionUpdates",
+            GitActionUpdate { .. } => "git.actionUpdate",
+            GitActionAdd { .. } => "git.actionAdd",
             FilesList { .. } => "files.list",
             FilesGet { .. } => "files.get",
             FilesPut { .. } => "files.put",
@@ -414,6 +453,9 @@ impl Request {
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
             Request::GitCacheDelete { repo, key } => Some(Risk::DeleteCaches { repo: repo.clone(), key: key.clone() }),
+            Request::GitActionUpdate { repo, uses, to } => {
+                Some(Risk::UpdateAction { repo: repo.clone(), uses: uses.clone(), to: to.clone() })
+            }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
             // an alias's member, as the program said it: the app sends only
@@ -438,7 +480,20 @@ impl Request {
             }
             GitRepos => Ok(()),
             GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. }
-            | GitRuns { repo: r } | GitReleases { repo: r } | GitCaches { repo: r } => repo(r),
+            | GitRuns { repo: r } | GitReleases { repo: r } | GitCaches { repo: r } | GitActions { repo: r }
+            | GitActionUpdates { repo: r } => repo(r),
+            GitActionUpdate { repo: r, uses: u, to } => {
+                repo(r)?;
+                action_uses(u)?;
+                if !hex(to, 40) {
+                    return Err("an update names the commit it moves to".into());
+                }
+                Ok(())
+            }
+            GitActionAdd { repo: r, uses: u } => {
+                repo(r)?;
+                action_uses(u)
+            }
             GitReleasePublish { repo: r, tag: t, name: n, notes, assets, .. } => {
                 repo(r)?;
                 tag(t)?;

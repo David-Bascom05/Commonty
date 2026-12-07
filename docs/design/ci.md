@@ -288,7 +288,10 @@ Decided 2026-12-07 (David):
 - Our own core actions (`commonty/checkout` and the rest) are on Commonty.
 - GitHub's actions are the fallback: on first use one is copied into
   Commonty and pinned to the exact commit, and later updates are shown,
-  never taken silently.
+  never taken silently. The copy is a public repository of the member who
+  first used it, `github--<owner>--<repo>` (lowercase), with every branch and
+  tag that only moved forward and a tag `commonty-pin/<commit>` for each
+  commit a lock pins, so a pinned commit stays whatever GitHub does.
 - `uses: github.com/owner/repo@ref` names GitHub explicitly.
 - Every pin is in the repository's action lock, a signed record: a pin moves
   only by a newer lock naming the commit it replaces (proof 10's rule,
@@ -583,6 +586,20 @@ Built (`core/ci`, `os/services/ci`):
   device keeps it beside the repository only when the assignment is its
   account's and both signatures hold, and `checks::required` gives branch
   protection's required checks what they read.
+- Pinning actions on the device (`core/git/remote/src/actions.rs`): the
+  action lock is a signed record beside the repository's (`actions/`), moving
+  with it when it is renamed or changes visibility. After a push every
+  `uses:` of the pushed workflows is pinned before the jobs are queued: the
+  member's own repository from storage, anyone's public one from the site
+  (`git ls-remote`), GitHub's copied in; a workflow whose actions cannot be
+  pinned is listed with why and queues nothing. Each JobSpec carries the lock
+  signed by the device. Updates are looked for (the ref names another commit
+  now) and taken one at a time, only to the commit the person was shown,
+  by a newer lock naming the commit it replaces; the command asks in the app
+  first. The app's Actions tab lists the pins (Look for updates, Update,
+  Pin an action); `commonty git actions`, `action-updates`, `action-update`
+  and `action-add`. A shared repository's actions are pinned by its pushes
+  only.
 
 Not yet:
 
@@ -593,9 +610,10 @@ Not yet:
 - The app taking a finished attempt's sealed outputs from the executor's
   spool (kept there a day) and storing them as above; with it, deleting a
   run's log by anyone with Write, not just the owner's devices.
-- Triggers wired to the records that raise them (the dispatcher); copying a
-  GitHub action into Commonty (the app's side of `Resolver::import`) and
-  publishing the core actions under the `commonty` account; boxes signing
+- Triggers wired to the records that raise them (the dispatcher);
+  publishing the core actions under the `commonty` account (`commonty` is a
+  reserved username no one can claim, so the system's own account needs a
+  way to be made; until then `actions/checkout` cannot be pinned); boxes signing
   check records with their identity key and storing them beside the
   repository's records; the cache service jobs talk to while they run
   (the store below is the device's side); uploading release files from the

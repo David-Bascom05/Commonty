@@ -215,6 +215,18 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
             Ok(Reply::Json(json!({ "deleted": n })))
         }),
+        Request::GitActions { repo } => run(with, |c| {
+            Ok(Reply::Json(json!({ "pins": crate::actions::list(c, &repo)?, "core": crate::actions::core() })))
+        }),
+        Request::GitActionUpdates { repo } => run(with, |c| {
+            Ok(Reply::Json(serde_json::to_value(crate::actions::updates(c, local, &repo)?).map_err(|e| e.to_string())?))
+        }),
+        Request::GitActionUpdate { repo, uses, to } => run(with, |c| {
+            Ok(Reply::Json(serde_json::to_value(crate::actions::take(c, local, &repo, &uses, &to)?).map_err(|e| e.to_string())?))
+        }),
+        Request::GitActionAdd { repo, uses } => run(with, |c| {
+            Ok(Reply::Json(serde_json::to_value(crate::actions::add(c, local, &repo, &uses)?).map_err(|e| e.to_string())?))
+        }),
         _ => Err("not a git request".into()),
     }
 }
@@ -299,19 +311,27 @@ fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: 
         updated.push((dst.clone(), before, after));
     }
     let settings = commonty_ci_workflow::Settings::default();
-    let d = crate::dispatch::Dispatch {
-        repo: &r,
-        settings: &settings,
-        account_mode: commonty_ci_core::trigger::SecretMode::Broker,
-        who: commonty_ci_workflow::Who { writer: true, approved: false },
-        allowance_left: false,
-        now: crate::repo::now(),
-    };
     let queue = crate::dispatch::Queue::at(&local.dir);
     for event in crate::dispatch::push_events(&r, &updated, &bare, &local.username) {
         let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
+        // every action the workflows use pinned, imported on first use; a
+        // workflow whose actions cannot be is listed with why, as invalid
+        let (lock, failed) = run(with, |c| {
+            let (lock, failed) = crate::actions::for_workflows(c, local, repo, &files)?;
+            Ok((crate::actions::signed_for_job(c, &lock), failed))
+        })?;
+        let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
+        let d = crate::dispatch::Dispatch {
+            repo: &r,
+            settings: &settings,
+            account_mode: commonty_ci_core::trigger::SecretMode::Broker,
+            who: commonty_ci_workflow::Who { writer: true, approved: false },
+            allowance_left: false,
+            now: crate::repo::now(),
+            actions: Some(&lock),
+        };
         let (_, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
-        for (path, why) in invalid {
+        for (path, why) in failed.into_iter().chain(invalid) {
             eprintln!("git: {repo}: {path}: {why}");
         }
     }

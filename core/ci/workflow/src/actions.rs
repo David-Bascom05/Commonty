@@ -68,6 +68,11 @@ pub fn parse(uses: &str) -> Result<Uses, String> {
     Ok(Uses::Remote { github, owner: owner.into(), repo: repo.into(), path: path.join("/"), reference: reference.into() })
 }
 
+/// Every `uses:` of a workflow file's bytes
+pub fn all_of(bytes: &[u8]) -> Result<Vec<String>, String> {
+    serde_yaml::from_slice::<Value>(bytes).map(|d| all(&d)).map_err(|e| e.to_string())
+}
+
 /// Every `uses:` in a workflow, steps' and jobs' (reusable workflows).
 pub fn all(document: &Value) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
@@ -159,10 +164,25 @@ impl Lock {
         m
     }
 
-    pub fn sign(mut self, device: &SigningKey) -> Lock {
-        self.signer = device.verifying_key().to_bytes();
-        self.sig = hex::encode(device.sign(&self.message()).to_bytes());
+    pub fn sign(self, device: &SigningKey) -> Lock {
+        self.sign_by(device.verifying_key().to_bytes(), &|m| device.sign(m).to_bytes())
+    }
+
+    /// Signed by a key held elsewhere (the device's key in the app)
+    pub fn sign_by(mut self, public: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Lock {
+        self.signer = public;
+        self.sig.clear();
+        self.sig = hex::encode(sign(&self.message()));
         self
+    }
+
+    /// Every pin an exact commit, kept under its own key
+    pub fn shape_ok(&self) -> bool {
+        self.pins.iter().all(|(k, p)| {
+            commit_ok(&p.commit)
+                && p.replaces.as_deref().is_none_or(commit_ok)
+                && (*k == key(false, &p.owner, &p.repo, &p.reference) || *k == key(true, &p.owner, &p.repo, &p.reference))
+        })
     }
 
     pub fn verify(&self) -> bool {
@@ -189,6 +209,27 @@ impl Lock {
         next.pins.insert(k, pin);
         Ok(next)
     }
+
+    /// The next lock with the pin of `key` moved to `commit`, naming the
+    /// commit it replaces: an update the person took
+    pub fn moved(&self, key: &str, commit: &str) -> Result<Lock, String> {
+        let old = self.pins.get(key).ok_or_else(|| format!("{key} is not pinned"))?;
+        let pin = Pin { commit: commit.into(), replaces: Some(old.commit.clone()), ..old.clone() };
+        self.with(key.starts_with("github.com/"), pin)
+    }
+}
+
+/// The Commonty repository a GitHub action is copied into, in the importing
+/// member's own account: `github--<owner>--<repo>`, lowercase (GitHub's
+/// names are not case sensitive, and an owner never holds "--")
+pub fn copy_name(owner: &str, repo: &str) -> Option<String> {
+    let name = format!("github--{}--{}", owner.to_ascii_lowercase(), repo.to_ascii_lowercase());
+    let ok = name.len() <= 100
+        && !owner.contains("--")
+        && !name.ends_with(".git")
+        && !name.contains("..")
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'));
+    ok.then_some(name)
 }
 
 /// Proof 10's rule, checked between two lock records: every pin the older
@@ -223,7 +264,9 @@ pub fn visible_change(older: &Lock, newer: &Lock) -> bool {
 /// What resolving needs to know: whether a Commonty repository answers to
 /// owner/repo, and which commit a ref names there or on GitHub.
 pub trait Resolver {
-    fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Option<String>;
+    /// the commit `reference` names in Commonty's owner/repo; None when
+    /// there is no such repository or ref, an error when it cannot be told
+    fn commonty(&mut self, owner: &str, repo: &str, reference: &str) -> Result<Option<String>, String>;
     /// copy GitHub's owner/repo into Commonty; the copy's owner/repo and
     /// the commit `reference` names
     fn import(&mut self, owner: &str, repo: &str, reference: &str) -> Result<(String, String), String>;
@@ -242,12 +285,12 @@ pub fn resolve(lock: &Lock, uses: &[String], resolver: &mut dyn Resolver) -> Res
         let core = CORE.iter().find(|(o, r, _)| !github && *o == owner && *r == repo).map(|(_, _, c)| *c);
         if let Some(core) = core {
             let commit = resolver
-                .commonty(CORE_OWNER, core, "main")
+                .commonty(CORE_OWNER, core, "main")?
                 .ok_or_else(|| format!("Commonty's core action {CORE_OWNER}/{core} is not reachable"))?;
             next = next.with(false, Pin { owner: owner.clone(), repo: repo.clone(), reference: reference.clone(), source: Source::Core(core.into()), commit, replaces: None })?;
             continue;
         }
-        let commonty = if github { None } else { resolver.commonty(&owner, &repo, &reference) };
+        let commonty = if github { None } else { resolver.commonty(&owner, &repo, &reference)? };
         let pin = match commonty {
             Some(commit) => Pin { owner: owner.clone(), repo: repo.clone(), reference: reference.clone(), source: Source::Commonty, commit, replaces: None },
             None => {
@@ -307,8 +350,8 @@ mod tests {
 
     struct Fake;
     impl Resolver for Fake {
-        fn commonty(&mut self, owner: &str, repo: &str, _r: &str) -> Option<String> {
-            (owner == CORE_OWNER).then(|| if repo == "checkout" { "d".repeat(40) } else { "c".repeat(40) })
+        fn commonty(&mut self, owner: &str, repo: &str, _r: &str) -> Result<Option<String>, String> {
+            Ok((owner == CORE_OWNER).then(|| if repo == "checkout" { "d".repeat(40) } else { "c".repeat(40) }))
         }
         fn import(&mut self, owner: &str, repo: &str, _r: &str) -> Result<(String, String), String> {
             Ok((format!("david/github--{owner}--{repo}"), "a".repeat(40)))
@@ -383,5 +426,20 @@ mod tests {
         sneaky.pins.get_mut("actions/checkout@v4").unwrap().replaces = None;
         assert!(!visible_change(&one, &sneaky));
         assert!(!sneaky.verify());
+        // taking an update names what it replaces
+        let three = two.moved("actions/checkout@v4", &a).unwrap();
+        assert_eq!(three.pins["actions/checkout@v4"].replaces.as_deref(), Some(b.as_str()));
+        assert!(visible_change(&two, &three));
+        assert!(two.moved("actions/checkout@v4", &b).is_err());
+        let by = two.clone().sign_by(d.verifying_key().to_bytes(), &|m| d.sign(m).to_bytes());
+        assert!(by.verify() && by.sig == two.sig);
+    }
+
+    #[test]
+    fn copies() {
+        assert_eq!(copy_name("Actions", "Setup-Node").as_deref(), Some("github--actions--setup-node"));
+        assert_eq!(copy_name("a", "b.c").as_deref(), Some("github--a--b.c"));
+        assert!(copy_name("a", "x.git").is_none());
+        assert!(copy_name("a", &"r".repeat(100)).is_none());
     }
 }

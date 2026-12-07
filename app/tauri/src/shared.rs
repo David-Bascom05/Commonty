@@ -104,6 +104,9 @@ impl Device {
             | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
+        if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
+            return Err("a shared repository's actions are pinned by its pushes".into());
+        }
         if !allows(&chain.access, &account, &scope, need) { return Err("you may not make that change to this shared repository".into()); }
         // Shared private bytes never go through personal public-storage paths.
         if matches!(action, Action::Create { public: true, .. } | Action::Visibility { public: true, .. }) {
@@ -325,7 +328,11 @@ impl Device {
             | Request::GitPrivate { repo, .. } | Request::GitDescribe { repo, .. } | Request::GitDelete { repo }
             | Request::GitRuns { repo } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. }
             | Request::GitReleases { repo } | Request::GitReleasePublish { repo, .. } | Request::GitReleaseDownload { repo, .. }
-            | Request::GitReleaseDelete { repo, .. } | Request::GitCaches { repo } | Request::GitCacheDelete { repo, .. } => repo,
+            | Request::GitReleaseDelete { repo, .. } | Request::GitCaches { repo } | Request::GitCacheDelete { repo, .. }
+            | Request::GitActions { repo } | Request::GitActionUpdates { repo } => repo,
+            Request::GitActionUpdate { .. } | Request::GitActionAdd { .. } => {
+                return Err("a shared repository's actions are pinned by its pushes".into())
+            }
             _ => return Err("not a shared Git request".into()),
         };
         let need = match &request {
