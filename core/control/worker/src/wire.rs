@@ -20,6 +20,8 @@ pub struct Envelope {
 pub fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
+/// How far ahead of the receiver a sender's clock may be
+pub const CLOCK_SKEW: u64 = 30;
 impl Envelope {
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
         if self.fleet.len() != 64
@@ -47,7 +49,8 @@ impl Envelope {
         if self.fleet != fleet
             || self.audience != audience
             || self.expires < now
-            || self.expires > now.saturating_add(120)
+            // the sender's clock may run a little ahead of this one
+            || self.expires > now.saturating_add(120 + CLOCK_SKEW)
         {
             return Err("wrong scope or expired".into());
         }
