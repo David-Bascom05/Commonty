@@ -419,13 +419,18 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     phone.save_locked("still-forbidden.txt", b"local capture").unwrap();
     assert!(phone.view("still-forbidden.txt").is_err());
     assert!(phone.view("forbidden.txt").is_err(), "unlock did not replay banned content");
+    // banned, she still signs in to take her files out (accounts.md, Bans and
+    // download access): her password works, and nothing she saves goes up
     let cafe = w.device("cafe");
-    assert!(cafe
-        .sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new("violet-tractor-unwinds-slowly-42".into()), pin: pin() })
-        .is_err());
-    assert!(cafe.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery), pin: pin() }).is_err(), "the earlier revoked recovery key stays revoked");
-    cafe.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current), pin: pin() }).unwrap();
+    cafe.sign_in(&SignIn::Password { name: "ann".into(), password: Zeroizing::new("violet-tractor-unwinds-slowly-42".into()), pin: pin() })
+        .unwrap();
     assert_eq!(cafe.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
-    cafe.save_locked("recovery-upload.txt", b"local only").unwrap();
-    assert!(cafe.view("recovery-upload.txt").is_err());
+    cafe.save_locked("cafe-upload.txt", b"local only").unwrap();
+    assert!(cafe.view("cafe-upload.txt").is_err());
+    let kiosk = w.device("kiosk");
+    assert!(kiosk.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery), pin: pin() }).is_err(), "the earlier revoked recovery key stays revoked");
+    kiosk.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(current), pin: pin() }).unwrap();
+    assert_eq!(kiosk.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    kiosk.save_locked("recovery-upload.txt", b"local only").unwrap();
+    assert!(kiosk.view("recovery-upload.txt").is_err());
 }
