@@ -677,7 +677,7 @@ pub fn move_to_with(
             // a public copy a box kept while it was away goes now
             let b = m.encode();
             let mut p = Public::of(c, repo);
-            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches"]
+            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks"]
                 .iter()
                 .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
                 .collect();
@@ -720,6 +720,13 @@ pub fn move_to_with(
         runs.extend(r);
         runs.extend(k);
         run_objects.extend(ro);
+        // check records as they are (each names its repository and commit,
+        // and is the runner's signature)
+        for n in from.names("checks") {
+            if let Ok(b) = from.get(&format!("checks/{n}")) {
+                runs.push((format!("checks/{n}"), b));
+            }
+        }
         run_objects.extend(ko);
     }
     tips.extend(runs);
@@ -1021,7 +1028,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
