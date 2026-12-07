@@ -3,6 +3,7 @@ guest.start()
 guest.wait_for_unit("ubuntu-root.service")
 tools = json.loads(guest.succeed("cat /etc/commonty-ci/guest.json"))
 guest.succeed("grep -qx 'ID=ubuntu' /ubuntu/etc/os-release")
+guest.succeed("mkdir -p /var/lib/commonty-ci/artifacts")
 workflow = """name: ubuntu
 on: push
 jobs:
