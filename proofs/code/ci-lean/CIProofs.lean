@@ -186,4 +186,26 @@ theorem unrestricted_only_by_mode (r : trigger.Request) (p : trigger.RunsOn)
   rw [decide_eq r s b hs hb] at hd
   exact from_unrestricted _ _ _ _ _ _ hd
 
+/-! The OIDC issuer (core/ci/core/src/oidc.rs, used by the controller's
+`oidc::may_redeem`): a token is minted only for a grant the names log backs,
+begun by its owner and not ended, matching its own record (account and job),
+unexpired, for an audience the workflow declared, under its count, and, for a
+job the controller placed, only while the controller knows it unfinished. -/
+
+theorem mint_only_live (f : oidc.Facts) (h : oidc.may_mint f = ok true) :
+    f.grant_verified = true ∧ f.begun = true ∧ f.record_matches = true ∧ f.unexpired = true ∧
+    f.ended = false ∧ f.audience_declared = true ∧ f.under_limit = true ∧
+    (f.placed = true → f.scheduler_knows = true ∧ f.scheduler_ended = false) := by
+  rcases f with ⟨gv, b, rm, u, e, p, k, se, a, l⟩
+  cases gv <;> cases b <;> cases rm <;> cases u <;> cases e <;> cases p <;> cases k <;> cases se <;>
+    cases a <;> cases l <;> simp_all [oidc.may_mint]
+
+/-- A placed job the controller no longer knows (pruned) mints nothing. -/
+theorem pruned_mints_nothing (f : oidc.Facts) (hp : f.placed = true) (hk : f.scheduler_knows = false) :
+    oidc.may_mint f = ok false := by
+  rcases f with ⟨gv, b, rm, u, e, p, k, se, a, l⟩
+  simp only at hp hk; subst hp hk
+  cases gv <;> cases b <;> cases rm <;> cases u <;> cases e <;> cases se <;> cases a <;> cases l <;>
+    simp [oidc.may_mint]
+
 end CICore

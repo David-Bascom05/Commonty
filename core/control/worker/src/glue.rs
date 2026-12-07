@@ -43,7 +43,39 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             .fetch_with_request(routed)
             .await;
     }
-    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" {
+    // the OIDC issuer for CI jobs (oidc.rs): discovery and keys answered
+    // here, tokens by the Durable Object, which holds the names log
+    if host == "oidc.commonty.org" {
+        let mut headers = Headers::new();
+        headers.set("cache-control", "public, max-age=300")?;
+        return match (req.method(), req.path().as_str()) {
+            (Method::Get, "/.well-known/openid-configuration") => {
+                Ok(Response::from_json(&crate::oidc::discovery())?.with_headers(headers))
+            }
+            (Method::Get, "/.well-known/jwks") => {
+                let issuer = crate::oidc::Issuer::from_secret(&env.secret("OIDC_KEY")?.to_string())
+                    .map_err(fault)?;
+                Ok(Response::from_json(&issuer.jwks())?.with_headers(headers))
+            }
+            (Method::Get, "/token") | (Method::Post, "/grants") => {
+                let mut url = req.url()?;
+                let post = req.method() == Method::Post;
+                url.set_path(if post { "/v2/oidc/change" } else { "/v2/oidc/token" });
+                let mut init = RequestInit::new();
+                init.with_method(req.method()).with_headers(req.headers().clone());
+                if post {
+                    init.with_body(req.inner().body().map(Into::into));
+                }
+                let routed = Request::new_with_init(url.as_str(), &init)?;
+                env.durable_object("CONTROLLER")?
+                    .get_by_name("fleet")?
+                    .fetch_with_request(routed)
+                    .await
+            }
+            _ => Response::error("not found", 404),
+        };
+    }
+    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" || req.path().starts_with("/v2/oidc/") {
         return Response::error("not found", 404);
     }
     env.durable_object("CONTROLLER")?
@@ -265,6 +297,159 @@ impl Controller {
         }
         *self.accounts.borrow_mut() = Some(cache);
         Ok((state, count))
+    }
+    /// A job's OIDC token (oidc.rs): GitHub's request shape, the grant as
+    /// the bearer token and `audience` in the query; GitHub's answer shape.
+    /// The grants' use (oidc::Use), by grant id (Grant::id), and the signed requests'
+    /// nonces already taken.
+    fn oidc_table(&self) -> Result<()> {
+        let sql = self.state.storage().sql();
+        sql.exec("CREATE TABLE IF NOT EXISTS oidc_use(nonce TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL)", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS oidc_requests(nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL)", None)?;
+        let now = (Date::now().as_millis() / 1000) as f64;
+        sql.exec("DELETE FROM oidc_use WHERE expires < ?", Some(vec![now.into()]))?;
+        sql.exec("DELETE FROM oidc_requests WHERE expires < ?", Some(vec![now.into()]))?;
+        Ok(())
+    }
+    fn oidc_use(&self, nonce: &str) -> Result<Option<crate::oidc::Use>> {
+        let rows = self
+            .state
+            .storage()
+            .sql()
+            .exec("SELECT value FROM oidc_use WHERE nonce=?", Some(vec![nonce.into()]))?
+            .to_array::<TextRow>()?;
+        rows.first().map(|r| serde_json::from_str(&r.value).map_err(fault)).transpose()
+    }
+    fn oidc_put(&self, nonce: &str, row: &crate::oidc::Use) -> Result<()> {
+        self.state.storage().sql().exec(
+            "INSERT OR REPLACE INTO oidc_use(nonce, value, expires) VALUES(?, ?, ?)",
+            Some(vec![nonce.into(), serde_json::to_string(row).map_err(fault)?.into(), (row.expires as f64).into()]),
+        )?;
+        Ok(())
+    }
+    /// Whether the controller's placed job has ended; None when it does not
+    /// know the job (never placed, or pruned).
+    fn placed_ended(&self, job: &str, now: u64) -> Result<Option<bool>> {
+        let config = self.config()?;
+        let engine = self.load(&config, now)?;
+        Ok(engine.state.jobs.get(job).map(|j| {
+            matches!(j.status, crate::scheduler::JobStatus::Accepted | crate::scheduler::JobStatus::Canceled)
+        }))
+    }
+    /// A job's OIDC token (oidc.rs): GitHub's request shape, the grant as
+    /// the bearer token and `audience` in the query; GitHub's answer shape.
+    async fn oidc_token(&self, req: &Request) -> Result<Response> {
+        let bearer = req.headers().get("authorization")?.unwrap_or_default();
+        let Some(text) = bearer.strip_prefix("Bearer ").or_else(|| bearer.strip_prefix("bearer ")) else {
+            return Response::error("a grant is needed", 401);
+        };
+        let grant = match crate::oidc::Grant::decode(text) {
+            Ok(g) => g,
+            Err(_) => return Response::error("invalid grant", 401),
+        };
+        let audience = req
+            .url()?
+            .query_pairs()
+            .find(|(k, _)| k == "audience")
+            .map(|(_, v)| v.into_owned());
+        let now = Date::now().as_millis() / 1000;
+        let (accounts, _) = self.accounts().await?;
+        if let Err(e) = crate::oidc::verify(&grant, &accounts, now) {
+            return Response::error(e, 403);
+        }
+        self.oidc_table()?;
+        let id = grant.id().map_err(fault)?;
+        let mut row = self.oidc_use(&id)?;
+        let scheduler = self.placed_ended(&grant.job, now)?;
+        // an end seen is written down, so pruning cannot undo it
+        if let (Some(r), true, Some(true)) = (row.as_mut(), grant.placed, scheduler) {
+            if !r.ended {
+                r.ended = true;
+                self.oidc_put(&id, r)?;
+            }
+        }
+        if let Err(e) = crate::oidc::may_redeem(true, row.as_ref(), &grant, scheduler, audience.as_deref(), now) {
+            return Response::error(e, 403);
+        }
+        let mut row = row.ok_or_else(|| fault("grant record"))?;
+        let count = row.count;
+        row.count += 1;
+        self.oidc_put(&id, &row)?;
+        let issuer = crate::oidc::Issuer::from_secret(&self.env.secret("OIDC_KEY")?.to_string()).map_err(fault)?;
+        match issuer.token(&grant, audience.as_deref(), count, now) {
+            Ok(value) => {
+                let mut headers = Headers::new();
+                headers.set("cache-control", "no-store")?;
+                Ok(Response::from_json(&serde_json::json!({ "count": count + 1, "value": value }))?.with_headers(headers))
+            }
+            Err(e) => Response::error(e, 400),
+        }
+    }
+    /// The owner's device begins a job's grant (`oidc-begin`) or ends it
+    /// (`oidc-end`): a client request signed as every other, its nonce taken
+    /// once, payload the grant, which must be wholly valid and the
+    /// requester's account's.
+    async fn oidc_change(&self, mut req: Request) -> Result<Response> {
+        let length = req.headers().get("content-length")?.and_then(|s| s.parse::<usize>().ok());
+        if !matches!(length, Some(n) if n <= 32 * 1024) {
+            return Response::error("bounded content-length required", 413);
+        }
+        let body = req.bytes().await?;
+        if body.len() > 32 * 1024 {
+            return Response::error("too large", 413);
+        }
+        let Ok(request) = serde_json::from_slice::<ClientRequest>(&body) else {
+            return Response::error("invalid request", 400);
+        };
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        if let Err(e) = request.verify(&config.control.fleet, now) {
+            return Response::error(e, 403);
+        }
+        if !matches!(request.operation.as_str(), "oidc-begin" | "oidc-end") || request.nonce.is_empty() || request.nonce.len() > 128 {
+            return Response::error("wrong operation", 400);
+        }
+        let Ok(grant) = crate::oidc::Grant::decode(&request.payload) else {
+            return Response::error("invalid grant", 400);
+        };
+        let (accounts, _) = self.accounts().await?;
+        // the grant holds (signature, expiry, the repository the account's)
+        // and the requester speaks for that same account
+        if let Err(e) = crate::oidc::verify(&grant, &accounts, now).and_then(|_| {
+            crate::authority::member(&accounts, &grant.account, &request.subject, commonty_accounts_core::policy::Purpose::JobSubmit, now)
+        }) {
+            return Response::error(e, 403);
+        }
+        self.oidc_table()?;
+        let sql = self.state.storage().sql();
+        let taken = sql
+            .exec("SELECT nonce AS value FROM oidc_requests WHERE nonce=?", Some(vec![format!("{}:{}", request.subject, request.nonce).into()]))?
+            .to_array::<TextRow>()?;
+        if !taken.is_empty() {
+            return Response::error("request replayed", 409);
+        }
+        sql.exec(
+            "INSERT INTO oidc_requests(nonce, expires) VALUES(?, ?)",
+            Some(vec![format!("{}:{}", request.subject, request.nonce).into(), (request.expires as f64).into()]),
+        )?;
+        let id = grant.id().map_err(fault)?;
+        let existing = self.oidc_use(&id)?;
+        let row = if request.operation == "oidc-begin" {
+            if existing.is_some() {
+                return Response::error("this grant was already begun", 409);
+            }
+            crate::oidc::Use::begin(&grant, now)
+        } else {
+            let Some(mut row) = existing else {
+                return Response::error("this grant was never begun", 404);
+            };
+            if let Err(e) = row.end(&grant) {
+                return Response::error(e, 403);
+            }
+            row
+        };
+        self.oidc_put(&id, &row)?;
+        Response::from_json(&request.operation)
     }
     async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
         let config = self.config()?;
@@ -565,6 +750,12 @@ impl DurableObject for Controller {
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         if req.path().starts_with("/v2/route/") {
             return self.route(req).await;
+        }
+        if req.path() == "/v2/oidc/token" && req.method() == Method::Get {
+            return self.oidc_token(&req).await;
+        }
+        if req.path() == "/v2/oidc/change" && req.method() == Method::Post {
+            return self.oidc_change(req).await;
         }
         if req.path() == "/v2/connect" && req.method() == Method::Get {
             let auth = req

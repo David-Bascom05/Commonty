@@ -11,12 +11,14 @@ crate-type = ["cdylib", "rlib"]
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 commonty-control-core = { path = "../core" }
+commonty-ci-core = { path = "../../ci/core" }
 ed25519-dalek = "2"
 sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = "=0.8.3"
@@ -27,3 +29,4 @@ wasm-bindgen = "=0.2.121"
 # a real names log, built through the client, for the registry's tests
 commonty-accounts = { path = "../../accounts/client" }
 crypto_box = { version = "0.9", features = ["seal", "std"] }
+rand_chacha = "0.3"

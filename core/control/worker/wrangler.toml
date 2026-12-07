@@ -7,6 +7,8 @@ workers_dev = false
 routes = [
   { pattern = "controller.commonty.org", custom_domain = true },
   { pattern = "git.commonty.org", custom_domain = true },
+  # the OIDC issuer for CI jobs (oidc.rs); OIDC_KEY is a Worker secret
+  { pattern = "oidc.commonty.org", custom_domain = true },
 ]
 
 [durable_objects]

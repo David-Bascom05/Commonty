@@ -4676,8 +4676,25 @@ rec {
         libName = "commonty_ci_workflow";
         dependencies = [
           {
+            name = "chacha20poly1305";
+            packageId = "chacha20poly1305";
+          }
+          {
             name = "commonty-ci-core";
             packageId = "commonty-ci-core";
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
           }
           {
             name = "hex";
@@ -4699,6 +4716,10 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
         ];
 
@@ -4785,6 +4806,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-ci-core";
+            packageId = "commonty-ci-core";
+          }
+          {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
           }
@@ -4800,6 +4825,12 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "rsa";
+            packageId = "rsa";
+            usesDefaultFeatures = false;
+            features = [ "std" "sha2" ];
           }
           {
             name = "serde";
@@ -4840,6 +4871,10 @@ rec {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.3.1";
           }
         ];
         features = {

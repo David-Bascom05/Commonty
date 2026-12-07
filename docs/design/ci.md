@@ -205,8 +205,43 @@ Decided 2026-12-07 (David):
   - No restrictions: secrets go wherever the job runs, strangers' boxes
     included. Clearly warned, every time it is turned on.
 - Secrets are kept encrypted in storage, opened only on the owner's
-  hardware (or, with no restrictions, by the job they were given to).
-- Masked in logs, as on GitHub.
+  hardware (or, with no restrictions, by the job they were given to). Each
+  value has a key of its own, sealed to every one of the owner's devices and
+  boxes; the record is signed by the device that wrote it, the newest of a
+  name counts, and the account's, the repository's and the environment's
+  secrets of one name narrow in that order, as on GitHub. Names follow
+  GitHub's rules.
+- The mode and the other CI settings are signed records: the account's Git
+  settings, and each repository's (workflows' folder, mode, own devices
+  only, optional expiry for artifacts and caches). No restrictions is
+  refused without the time its warning was confirmed.
+- Masked in logs, as on GitHub: in the job's VM as it runs, and again on the
+  device before a log is stored.
+- The OIDC issuer is `https://oidc.commonty.org` (decided 2026-12-07): the
+  controller Worker under its own name, its RSA key a Worker secret
+  (`OIDC_KEY`), discovery at `/.well-known/openid-configuration` and keys at
+  `/.well-known/jwks`. A job never holds its owner's keys: the owner's
+  device signs a grant naming the job's claims (its `github` context) and
+  how long it may be redeemed; the job presents it as GitHub's
+  `ACTIONS_ID_TOKEN_REQUEST_TOKEN` at `ACTIONS_ID_TOKEN_REQUEST_URL` and gets
+  a five-minute RS256 token, with GitHub's claims and subject
+  (`repo:<owner>/<repo>:environment:<env>`, `:pull_request`,
+  `:ref:<ref>`). The controller checks the grant's device speaks for the
+  account whose username owns the repository. A grant is bound to its job
+  and fails closed: it gives tokens only once the owner's device has begun
+  it (`POST /grants`, `oidc-begin`), and none once that device ends it
+  (`oidc-end`, sent when the run is stored) or the controller sees its
+  placed job finish or cancelled, or no longer knows the job. Both are
+  signed client requests whose nonce is taken once per signer; the record
+  is kept by the grant's own id (the hash of its signed bytes) until the
+  grant expires. Whether the job goes through the controller is signed in
+  the grant, so begin and placement may come in any order. The rule is
+  `commonty_ci_core::oidc::may_mint`, proved on that code
+  (`mint_only_live`, `pruned_mints_nothing`). Tokens only for the audiences
+  the workflow names
+  (`with: audience:`), or the default (`https://git.commonty.org/<owner>`);
+  at most 20 tokens, each with its own `jti`. A grant is material like a
+  secret: it follows the mode.
 
 ## Logs
 
@@ -322,7 +357,6 @@ Decided 2026-12-07 (David):
 - Which machines count as an organisation's own hardware.
 - How a private job on the owner's box reads the repository while none of
   the owner's devices is online (a schedule at night).
-- Where the OIDC issuer lives and who holds its signing key.
 - Caches written on other people's boxes: whether jobs on the owner's
   hardware, with secrets, use them.
 
@@ -393,6 +427,15 @@ Built (`core/ci`, `os/services/ci`):
   matching is bounded: patterns up to 1,024 characters, 256 a list, paths up
   to 4,096, and a work budget per event.
 
+- Secrets and settings (`core/ci/workflow/src/secrets.rs`): sealed,
+  signed records and the order they narrow in; the OIDC issuer
+  (`core/control/worker/src/oidc.rs`, its routes in the controller), the
+  grant the owner's device signs (`core/ci/client/src/oidc.rs`), and the job
+  given GitHub's two variables when it carries one (the engine strips
+  credential-named variables from remote actions and knows nothing of
+  `id-token`: a wall, so they go in the job's own `env:` as an expression
+  over the secret).
+
 Not yet:
 
 - Carrying a private job from the owner's app to the owner's box: the app
@@ -402,5 +445,9 @@ Not yet:
 - The app taking a finished attempt's sealed outputs from the executor's
   spool (kept there a day) and storing them as above; with it, deleting a
   run's log by anyone with Write, not just the owner's devices.
-- Triggers wired to the records that raise them (the dispatcher), secrets,
-  actions, caches, releases and packages.
+- Triggers wired to the records that raise them (the dispatcher), actions,
+  caches, releases and packages.
+- The broker: handing a step that needs a secret to the owner's hardware in
+  the middle of a job placed elsewhere. Until it exists a brokered job runs
+  whole on the owner's hardware (`brokered_home`): the secret still never
+  leaves it.

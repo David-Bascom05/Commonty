@@ -291,6 +291,8 @@ open StorageCore
 #print axioms CICore.outsider_waits
 #print axioms CICore.kept_home
 #print axioms CICore.owner_mode_home
+#print axioms CICore.mint_only_live
+#print axioms CICore.pruned_mints_nothing
 #print axioms ControlCore.resources_spec
 #print axioms ControlCore.units_spec
 #print axioms ControlCore.minutes_spec
